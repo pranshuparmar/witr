@@ -3,6 +3,7 @@
 package launchd
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -39,5 +40,56 @@ func TestParsePlistXML_KeysAfterCalendarInterval(t *testing.T) {
 	}
 	if info.StartCalendarInterval == "" {
 		t.Error("StartCalendarInterval was not parsed")
+	}
+}
+
+// witr parses `plutil -convert xml1` output, which writes dictionary keys
+// sorted, so the keys that went missing in practice were the ones sorting after
+// StartCalendarInterval.
+func TestParsePlistXML_SortedKeysAfterCalendarInterval(t *testing.T) {
+	data := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.example.backup</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/backup</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>3</integer>
+	</dict>
+	<key>StartInterval</key>
+	<integer>3600</integer>
+	<key>WatchPaths</key>
+	<array>
+		<string>/etc/backup.conf</string>
+	</array>
+</dict>
+</plist>
+`)
+
+	info := &LaunchdInfo{}
+	if err := parsePlistXML(data, info); err != nil {
+		t.Fatalf("parsePlistXML: %v", err)
+	}
+	if info.StartInterval != 3600 {
+		t.Errorf("StartInterval after StartCalendarInterval = %d, want 3600", info.StartInterval)
+	}
+	if len(info.WatchPaths) != 1 || info.WatchPaths[0] != "/etc/backup.conf" {
+		t.Errorf("WatchPaths after StartCalendarInterval = %q, want [/etc/backup.conf]", info.WatchPaths)
+	}
+	triggers := strings.Join(info.FormatTriggers(), "\n")
+	for _, want := range []string{"StartInterval (every", "WatchPaths: /etc/backup.conf"} {
+		if !strings.Contains(triggers, want) {
+			t.Errorf("FormatTriggers() = %q, want it to include %q", triggers, want)
+		}
 	}
 }
