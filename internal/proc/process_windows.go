@@ -43,7 +43,7 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	procSockets := GetSocketsForPID(pid)
 	serviceName := detectWindowsServiceSource(pid)
-	container := detectContainerFromCmdline(info.CommandLine)
+	container := detectContainerFromCmdline(info.Exe, info.CommandLine)
 	gitRepo, gitBranch := detectGitInfo(info.Cwd)
 
 	// Resident memory (working set) and lifetime-average CPU%. CPU mirrors the

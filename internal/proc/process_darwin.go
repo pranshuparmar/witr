@@ -114,7 +114,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	user := readUserByUID(uid)
-	container := detectContainerFromCmdline(cmdline)
+	container := detectContainerFromCmdline(binPath, cmdline)
 
 	if displayName == "docker-proxy" && container == "" {
 		container = resolveDockerProxyContainer(cmdline)

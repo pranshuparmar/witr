@@ -122,7 +122,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	user := readUserByUID(uid)
-	container := detectContainerFreeBSD(jid, cmdline)
+	container := detectContainerFreeBSD(jid, binPath, cmdline)
 
 	if displayName == "docker-proxy" && container == "" {
 		container = resolveDockerProxyContainer(cmdline)
@@ -265,14 +265,14 @@ func getEnvironment(pid int) []string {
 
 // detectContainerFreeBSD checks for jail membership first, then falls back
 // to cmdline-based container detection shared with other platforms.
-func detectContainerFreeBSD(jid, cmdline string) string {
+func detectContainerFreeBSD(jid, exe, cmdline string) string {
 	if jid != "" && jid != "0" {
 		if name := resolveJailName(jid); name != "" {
 			return "jail: " + name
 		}
 		return "jail (" + jid + ")"
 	}
-	return detectContainerFromCmdline(cmdline)
+	return detectContainerFromCmdline(exe, cmdline)
 }
 
 func detectRcService(pid int) string {
