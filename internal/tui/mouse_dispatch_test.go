@@ -22,6 +22,24 @@ func TestMouseTitleClickGoesHome(t *testing.T) {
 	}
 }
 
+func TestMouseTitleClickLeavesSearch(t *testing.T) {
+	m := InitialModel("test")
+	m, _ = step(t, m, keyRunes("2"))
+	m, _ = step(t, m, keyRunes("/"))
+	if !m.portInput.Focused() {
+		t.Fatal("setup: / on the Ports tab should focus its search")
+	}
+
+	m, _ = step(t, m, click(3, 1))
+	if m.searchFocused() {
+		t.Error("the title click should leave the search box")
+	}
+	m, _ = step(t, m, keyRunes("3"))
+	if m.activeTab != tabContainers {
+		t.Errorf("after the title click, 3 should open Containers; got %v", m.activeTab)
+	}
+}
+
 func TestMouseTabClick(t *testing.T) {
 	m := InitialModel("test")       // starts on Processes
 	m, _ = step(t, m, click(24, 1)) // "2. Ports" header range

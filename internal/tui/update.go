@@ -60,7 +60,7 @@ func (m MainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m MainModel) handleTick(msg tickMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
-	if m.state == stateList && !m.quitting && !m.actionActive() && !m.input.Focused() && !m.portInput.Focused() && !m.containerInput.Focused() && !m.lockInput.Focused() && m.refreshDue() {
+	if m.state == stateList && !m.quitting && !m.actionActive() && !m.searchFocused() && m.refreshDue() {
 		m.lastRefresh = time.Now()
 		m.refreshStartedAt = m.lastRefresh
 		cmd = m.refreshProcesses()
@@ -167,6 +167,7 @@ func (m MainModel) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	// Handle "witr" Title Click (Home)
 	if msg.Y == 1 && isClick && msg.X >= 1 && msg.X <= 6 {
+		m.blurSearch()
 		m.state = stateList
 		m.activeTab = tabProcesses
 		return m, m.refreshProcesses()
@@ -179,18 +180,7 @@ func (m MainModel) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	// Handle Search Clicks: blur search if clicking outside the input row
 	if isClick && msg.Y != 5 {
-		if m.input.Focused() {
-			m.input.Blur()
-		}
-		if m.portInput.Focused() {
-			m.portInput.Blur()
-		}
-		if m.containerInput.Focused() {
-			m.containerInput.Blur()
-		}
-		if m.lockInput.Focused() {
-			m.lockInput.Blur()
-		}
+		m.blurSearch()
 	}
 
 	// Tabs. X ranges are inactiveTabStyle widths: "1. Processes"=14,
@@ -271,13 +261,13 @@ func (m MainModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "1":
-		if !m.input.Focused() && !m.portInput.Focused() && !m.containerInput.Focused() && !m.lockInput.Focused() {
+		if !m.searchFocused() {
 			m.activeTab = tabProcesses
 			m.listFocus = focusMain
 			return m, nil
 		}
 	case "2":
-		if !m.input.Focused() && !m.portInput.Focused() && !m.containerInput.Focused() && !m.lockInput.Focused() {
+		if !m.searchFocused() {
 			m.activeTab = tabPorts
 			m.listFocus = focusMain
 			m.portTable.Focus()
@@ -285,13 +275,13 @@ func (m MainModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.refreshPorts()
 		}
 	case "3":
-		if !m.input.Focused() && !m.portInput.Focused() && !m.containerInput.Focused() && !m.lockInput.Focused() {
+		if !m.searchFocused() {
 			m.activeTab = tabContainers
 			m.listFocus = focusMain
 			return m, m.refreshContainers()
 		}
 	case "4":
-		if locksTabEnabled && !m.input.Focused() && !m.portInput.Focused() && !m.containerInput.Focused() && !m.lockInput.Focused() {
+		if locksTabEnabled && !m.searchFocused() {
 			m.activeTab = tabLocks
 			m.listFocus = focusMain
 			return m, m.refreshLocks()
@@ -1156,7 +1146,7 @@ func (m MainModel) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	// Focus Switching
 	case "tab", "right", "left", "l", "L", "h", "H":
-		if m.input.Focused() || m.portInput.Focused() || m.containerInput.Focused() || m.lockInput.Focused() {
+		if m.searchFocused() {
 			break
 		}
 		// Tabs without a side panel — these keys are no-ops there.
@@ -1233,6 +1223,19 @@ func (m MainModel) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // renice input is open.
 func (m MainModel) actionActive() bool {
 	return m.actionMenuOpen || m.pendingAction != actionNone
+}
+
+// searchFocused reports whether one of the search boxes has the keyboard.
+func (m MainModel) searchFocused() bool {
+	return m.input.Focused() || m.portInput.Focused() || m.containerInput.Focused() || m.lockInput.Focused()
+}
+
+// blurSearch takes the keyboard away from every search box.
+func (m *MainModel) blurSearch() {
+	m.input.Blur()
+	m.portInput.Blur()
+	m.containerInput.Blur()
+	m.lockInput.Blur()
 }
 
 // openActionMenu opens the action menu for a snapshot of p.
