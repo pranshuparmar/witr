@@ -815,7 +815,7 @@ function integrityNote(level) {
 
 function securityLabel(p) {
   if (!p.securityLabel || p.securityLabel.includes('unconfined')) return '';
-  return `${p.securityModule} ${p.securityLabel}`;
+  return p.securityModule ? `${p.securityModule} ${p.securityLabel}` : p.securityLabel;
 }
 
 // restartsValue mirrors output.restartsValue: a restart count, with a
