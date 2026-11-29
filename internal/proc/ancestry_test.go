@@ -130,6 +130,54 @@ func TestResolveAncestryWindowsSessionProcesses(t *testing.T) {
 	}
 }
 
+func TestResolveAncestryStopsAtUnverifiableSessionParent(t *testing.T) {
+	// wininit.exe's launcher exited and its PID now belongs to a service host
+	// whose parent is services.exe, a child of wininit. Without elevation none
+	// of their start times can be read.
+	processes := map[int]model.Process{
+		1044: {PID: 1044, PPID: 1444, Command: "svchost.exe"},
+		1320: {PID: 1320, PPID: 1044, Command: "wininit.exe"},
+		1444: {PID: 1444, PPID: 1320, Command: "services.exe"},
+		4980: {PID: 4980, PPID: 1444, Command: "spoolsv.exe"},
+	}
+
+	chain, err := resolveAncestry(4980, processMapReader(processes), allGone)
+	if err != nil {
+		t.Fatalf("resolveAncestry: %v", err)
+	}
+	want := []int{1044, 1320, 1444, 4980}
+	if runtime.GOOS == "windows" {
+		want = []int{1320, 1444, 4980}
+	}
+	var got []int
+	for _, p := range chain {
+		got = append(got, p.PID)
+		if p.ParentExited {
+			t.Errorf("pid %d marked ParentExited; session processes never are, and nothing else lost its parent", p.PID)
+		}
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("chain = %v, want %v on %s", got, want, runtime.GOOS)
+	}
+}
+
+func TestResolveAncestryKeepsVerifiedSessionParent(t *testing.T) {
+	// explorer.exe started from a shell that is still running keeps it.
+	now := time.Now()
+	processes := map[int]model.Process{
+		900:  {PID: 900, Command: "cmd.exe", StartedAt: now.Add(-2 * time.Hour)},
+		5228: {PID: 5228, PPID: 900, Command: "explorer.exe", StartedAt: now.Add(-time.Hour)},
+	}
+
+	chain, err := resolveAncestry(5228, processMapReader(processes), allGone)
+	if err != nil {
+		t.Fatalf("resolveAncestry: %v", err)
+	}
+	if len(chain) != 2 || chain[0].PID != 900 {
+		t.Errorf("chain = %+v, want PIDs [900 5228]", chain)
+	}
+}
+
 func TestResolveAncestryDetectsAdoption(t *testing.T) {
 	now := time.Now()
 	initProc := model.Process{PID: 1, Command: "init", Session: 1, StartedAt: now.Add(-3 * time.Hour)}

@@ -49,7 +49,7 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			// walked the chain. Stop here instead of stitching an unrelated
 			// process onto the ancestry. Some platforms can leave start times
 			// unavailable, so only enforce the invariant when both are known.
-			if startedAfter(p, *child) {
+			if startedAfter(p, *child) || unverifiedSessionParent(*child, p) {
 				markParentExited(child)
 				break
 			}
@@ -104,6 +104,16 @@ var windowsSessionProcesses = map[string]bool{
 	"csrss.exe":    true,
 	"winlogon.exe": true,
 	"explorer.exe": true,
+}
+
+// unverifiedSessionParent reports whether child is a Windows session process
+// whose recorded parent can't be checked against it. Their launchers always
+// exit, so when either start time is unreadable (protected processes, without
+// elevation), whatever holds the parent PID now is most likely a process that
+// reused it.
+func unverifiedSessionParent(child, parent model.Process) bool {
+	return runtime.GOOS == "windows" && windowsSessionProcesses[strings.ToLower(child.Command)] &&
+		(child.StartedAt.IsZero() || parent.StartedAt.IsZero())
 }
 
 // markParentExited records that the process that started p has exited,
