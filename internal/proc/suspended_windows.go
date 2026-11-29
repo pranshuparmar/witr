@@ -56,6 +56,14 @@ func suspendedPIDs() map[int]bool {
 	return suspendedCache.pids
 }
 
+// ForgetSuspended drops the cached snapshot, so the next read sees a change
+// witr itself just made.
+func ForgetSuspended() {
+	suspendedCache.Lock()
+	suspendedCache.pids = nil
+	suspendedCache.Unlock()
+}
+
 // Suspended reports whether every thread of pid is suspended right now,
 // bypassing the cache.
 func Suspended(pid int) bool { return readSuspendedPIDs()[pid] }

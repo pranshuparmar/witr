@@ -50,7 +50,16 @@ func pauseProcess(pid int) error {
 		if proc.Suspended(pid) {
 			return nil
 		}
-		return ntCall(procNtSuspendProcess, h, pid)
+		if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
+			return err
+		}
+		// Threads reach the suspended state asynchronously; wait briefly so
+		// what witr shows next reflects the pause.
+		for deadline := time.Now().Add(500 * time.Millisecond); !proc.Suspended(pid) && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		proc.ForgetSuspended()
+		return nil
 	})
 }
 
@@ -63,6 +72,7 @@ func resumeProcess(pid int) error {
 				return err
 			}
 			if !proc.Suspended(pid) {
+				proc.ForgetSuspended()
 				return nil
 			}
 			time.Sleep(10 * time.Millisecond)

@@ -188,3 +188,49 @@ func TestListActionRefusesReusedPID(t *testing.T) {
 		t.Errorf("status = %q, want a PID-changed refusal", m.statusMsg)
 	}
 }
+
+// A pause, resume or renice from a process's detail view reloads the view, so
+// it shows the state the action left the process in.
+func TestDetailViewReloadsAfterAction(t *testing.T) {
+	c := startSleeper(t)
+	defer func() { _ = c.Process.Kill() }()
+	p := readChild(t, c)
+	m := listWith(t, p)
+	m.state = stateDetail
+	m.selectedDetail = &model.Result{Process: p}
+
+	act := func(keys ...string) model.Process {
+		t.Helper()
+		m.openActionMenu(p)
+		var cmd tea.Cmd
+		for _, k := range keys {
+			m, cmd = step(t, m, keyRunes(k))
+		}
+		if cmd == nil {
+			t.Fatalf("%v from the detail view should reload it", keys)
+		}
+		res, ok := cmd().(model.Result)
+		if !ok || res.Process.PID != p.PID {
+			t.Fatalf("%v: reload returned %T, want the process's report", keys, res)
+		}
+		m, _ = step(t, m, res)
+		return m.selectedDetail.Process
+	}
+
+	if got := act("p", "y").Health; got != "stopped" {
+		t.Errorf("after pause the detail view shows health %q, want stopped", got)
+	}
+	if got := act("r", "y").Health; got == "stopped" {
+		t.Error("after resume the detail view still shows the process as stopped")
+	}
+	act("n", "1", "0", "enter")
+
+	// From the list there's no detail view to reload.
+	l := listWith(t, p)
+	l.openActionMenu(p)
+	l, _ = step(t, l, keyRunes("p"))
+	if _, cmd := step(t, l, keyRunes("y")); cmd != nil {
+		t.Error("a pause from the list shouldn't reload a detail view")
+	}
+	_ = resumeProcess(p.PID)
+}

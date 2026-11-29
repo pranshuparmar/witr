@@ -1285,6 +1285,8 @@ func (m MainModel) handleActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.statusMsg = fmt.Sprintf("Renice failed: %v", err)
 				} else {
 					m.statusMsg = reniceDone(actionTargetLabel(t), val)
+					m.closeAction()
+					return m, m.refreshDetailAfterAction(t.PID)
 				}
 			}
 			m.closeAction()
@@ -1321,6 +1323,23 @@ func (m MainModel) handleActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
+// actionSettle gives a paused or resumed process a moment to change state
+// before its detail view is read again.
+const actionSettle = 150 * time.Millisecond
+
+// refreshDetailAfterAction reloads the open detail view of pid, so it shows
+// the state an action left the process in.
+func (m MainModel) refreshDetailAfterAction(pid int) tea.Cmd {
+	if m.state != stateDetail || m.selectedDetail == nil || m.selectedDetail.Process.PID != pid {
+		return nil
+	}
+	fetch := m.fetchProcessDetail(pid)
+	return func() tea.Msg {
+		time.Sleep(actionSettle)
+		return fetch()
+	}
+}
+
 // executeAction runs the confirmed action on t.
 func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 	action := m.pendingAction
@@ -1352,7 +1371,7 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 		m.selectedDetail = nil
 		return m, m.refreshProcesses()
 	}
-	return m, nil
+	return m, m.refreshDetailAfterAction(t.PID)
 }
 
 func (m MainModel) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {

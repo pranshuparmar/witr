@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/pkg/model"
 	"golang.org/x/sys/windows"
 )
 
@@ -153,5 +155,43 @@ func TestWindowsActionsRefuseExitedProcess(t *testing.T) {
 		if err := act(); err == nil || !strings.Contains(err.Error(), "has already exited") {
 			t.Errorf("%s on an exited process: err = %v, want \"has already exited\"", name, err)
 		}
+	}
+}
+
+// Pausing from the detail view reloads it showing the process as stopped, and
+// resuming clears that, despite the cached suspended snapshot.
+func TestWindowsDetailViewReloadsAfterPauseAndResume(t *testing.T) {
+	c := startPing(t)
+	p, err := proc.ReadProcess(c.Process.Pid)
+	if err != nil {
+		t.Skipf("can't read ping: %v", err)
+	}
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	m.processes = []model.Process{p}
+	m.filterProcesses()
+	m.state = stateDetail
+	m.selectedDetail = &model.Result{Process: p}
+
+	act := func(key string) string {
+		t.Helper()
+		m.openActionMenu(p)
+		m, _ = step(t, m, keyRunes(key))
+		var cmd tea.Cmd
+		m, cmd = step(t, m, keyRunes("y"))
+		if cmd == nil {
+			t.Fatalf("%s from the detail view should reload it", key)
+		}
+		res, ok := cmd().(model.Result)
+		if !ok {
+			t.Fatalf("%s: reload returned %T, want the process's report", key, cmd())
+		}
+		m, _ = step(t, m, res)
+		return m.selectedDetail.Process.Health
+	}
+	if got := act("p"); got != "stopped" {
+		t.Errorf("after pause the detail view shows health %q, want stopped", got)
+	}
+	if got := act("r"); got == "stopped" {
+		t.Error("after resume the detail view still shows the process as stopped")
 	}
 }
