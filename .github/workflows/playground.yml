@@ -33,7 +33,7 @@ jobs:
         run: node docs/scripts/check-fixtures.mjs
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.25'
+          go-version: '1.26'
       - name: Check the engine against fixtures regenerated from the Go renderers
         run: |
           go run -tags fixtures ./docs/fixtures/gen

@@ -25,7 +25,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
 
 ## Building from source
 
-When you need to verify a change locally, compile the CLI with Go 1.25+
+When you need to verify a change locally, compile the CLI with Go 1.26+
 so that the embedded version data stays accurate:
 
 ```bash
@@ -128,13 +128,13 @@ make lint
 # Tests
 make test
 
-# golangci-lint, once per platform as CI does (CI uses v2.12.2)
+# golangci-lint, once per platform as CI does (CI uses v2.15.0)
 for t in linux/amd64 linux/loong64 darwin/amd64 windows/amd64 freebsd/amd64; do
   GOOS=${t%/*} GOARCH=${t#*/} golangci-lint run ./...
 done
 
 # Known vulnerabilities
-go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
 # Every release target still builds
 for t in linux/amd64 linux/arm64 linux/loong64 darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64; do
