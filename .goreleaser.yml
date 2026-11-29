@@ -6,7 +6,7 @@ before:
   hooks:
     # Shell completions for the packages below. GoReleaser runs hooks without a
     # shell, so the loop and redirection need an explicit sh -c.
-    - sh -c 'mkdir -p completions && for sh in bash zsh fish; do go run ./cmd/witr completion "$sh" > "completions/witr.$sh"; done'
+    - sh -c 'set -e; mkdir -p completions; for sh in bash zsh fish; do go run ./cmd/witr completion "$sh" > "completions/witr.$sh"; done'
 
 builds:
   - id: witr
