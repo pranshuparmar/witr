@@ -153,6 +153,12 @@ func TestResolvePortWithExactFlag(t *testing.T) {
 	}{
 		{"exact flag true", true, "22"},
 		{"exact flag false", false, "22"},
+		{
+			name:    "empty name never matches an absolute path",
+			cmdline: "/usr/bin/foo",
+			needle:  "",
+			want:    false,
+		},
 	}
 
 	for _, tt := range tests {
