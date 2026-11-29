@@ -994,7 +994,7 @@ Only **one primary source** is selected. If the original parent has exited and n
 
 Non‑blocking observations:
 
-- Process is a zombie (defunct) or stopped (T state)
+- Process is a zombie (defunct) or stopped (T state; suspended on Windows)
 - Process is using high CPU (>2h total) or high memory (>1GB RSS)
 - Process is listening on a public interface (0.0.0.0 / ::)
 - Process is running as root

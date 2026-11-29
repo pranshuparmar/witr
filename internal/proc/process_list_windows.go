@@ -21,6 +21,7 @@ func ListProcesses() ([]model.Process, error) {
 		return nil, err
 	}
 
+	suspended := suspendedPIDs()
 	out := make([]model.Process, 0, len(procs))
 	for _, p := range procs {
 		// PID 0 is the System Idle Process, a placeholder rather than a
@@ -39,7 +40,7 @@ func ListProcesses() ([]model.Process, error) {
 			CPUPercent:    cpu,
 			MemoryRSS:     rss,
 			MemoryPercent: windowsMemoryPercent(rss),
-			Health:        windowsHealth(rss, cpuTime),
+			Health:        windowsHealth(rss, cpuTime, suspended[p.PID]),
 		})
 	}
 	return out, nil

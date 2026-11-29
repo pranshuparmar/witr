@@ -43,12 +43,16 @@ func contains(haystack []string, needle string) bool {
 func TestWarningsHealthStates(t *testing.T) {
 	t.Parallel()
 
+	stopped := "stopped"
+	if runtime.GOOS == "windows" {
+		stopped = "suspended"
+	}
 	tests := []struct {
 		health string
 		want   string
 	}{
 		{"zombie", "zombie"},
-		{"stopped", "stopped"},
+		{"stopped", stopped},
 		{"high-cpu", "high CPU"},
 		{"high-mem", "high memory"},
 	}

@@ -265,7 +265,11 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 	case "zombie":
 		w = append(w, "Process is a zombie (defunct)")
 	case "stopped":
-		w = append(w, "Process is stopped (T state)")
+		if runtime.GOOS == "windows" {
+			w = append(w, "Process is suspended (all its threads are paused)")
+		} else {
+			w = append(w, "Process is stopped (T state)")
+		}
 	case "high-cpu":
 		w = append(w, "Process is using high CPU (>2h total)")
 	case "high-mem":

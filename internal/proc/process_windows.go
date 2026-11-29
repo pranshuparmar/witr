@@ -68,7 +68,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		GitRepo:        gitRepo,
 		GitBranch:      gitBranch,
 		Sockets:        procSockets,
-		Health:         windowsHealth(rss, cpuTime),
+		Health:         windowsHealth(rss, cpuTime, suspendedPIDs()[pid]),
 		Forked:         "unknown",
 		Env:            info.Env,
 		Service:        serviceName,
