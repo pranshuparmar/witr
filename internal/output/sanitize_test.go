@@ -62,14 +62,19 @@ func TestSanitizeTerminalEscapesControlBytes(t *testing.T) {
 }
 
 // TestSanitizeTerminalLineEscapesLineBreakers verifies the single-line variant
-// neutralizes the two characters SanitizeTerminal preserves (newline and tab),
-// so an attacker-controlled field can't forge extra lines or shift columns,
-// while still escaping ESC like the base sanitizer.
+// neutralizes the two characters SanitizeTerminal preserves (newline and tab)
+// and the Unicode line and paragraph separators (U+2028, U+2029), so an
+// attacker-controlled field can't forge extra lines or shift columns, while
+// still escaping ESC like the base sanitizer.
 func TestSanitizeTerminalLineEscapesLineBreakers(t *testing.T) {
 	cases := map[string]string{
 		"cmd\nWarnings : none": `cmd\nWarnings : none`,
 		"a\tb":                 `a\tb`,
 		"x\x1b[2Jy":            `x\x1b[2Jy`,
+		"a\u2028b":             `a\u2028b`,
+		"a\u2029b":             `a\u2029b`,
+		"\u2028header":         `\u2028header`,
+		"a\nb\u2028c":          `a\nb\u2028c`,
 		"plain":                "plain",
 	}
 	for in, want := range cases {
