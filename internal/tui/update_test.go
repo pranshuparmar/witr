@@ -512,6 +512,17 @@ func TestWithTargetsSeedsInitialState(t *testing.T) {
 		}
 	})
 
+	t.Run("name target is trimmed, and a blank one sets no filter", func(t *testing.T) {
+		m := InitialModel("test").withTargets([]model.Target{{Type: model.TargetName, Value: " nginx "}}, false)
+		if m.input.Value() != "nginx" {
+			t.Errorf("filter = %q, want \"nginx\"", m.input.Value())
+		}
+		m = InitialModel("test").withTargets([]model.Target{{Type: model.TargetName, Value: "  "}}, false)
+		if m.input.Value() != "" || m.statusMsg != "" {
+			t.Errorf("blank name: filter = %q, status = %q; want both empty", m.input.Value(), m.statusMsg)
+		}
+	})
+
 	t.Run("no targets leaves defaults", func(t *testing.T) {
 		m := InitialModel("test").withTargets(nil, false)
 		if m.activeTab != tabProcesses || m.initialPID != 0 || m.input.Value() != "" {

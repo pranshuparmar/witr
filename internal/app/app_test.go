@@ -26,6 +26,7 @@ func TestClassifyError(t *testing.T) {
 		{"no process → 2", "no process listening on port 80", ExitNotFound},
 
 		{"invalid → 4", "invalid pid", ExitInvalidInput},
+		{"empty name → 4", "invalid name: must not be empty", ExitInvalidInput},
 		{"must specify → 4", "must specify --pid, --port, --file, or a process name", ExitInvalidInput},
 
 		{"unknown error → internal", "something exploded", ExitInternalError},

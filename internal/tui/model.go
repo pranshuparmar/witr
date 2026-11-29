@@ -386,8 +386,11 @@ func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
 				used = true
 			}
 		case model.TargetName:
-			if m.input.Value() == "" {
-				m.input.SetValue(t.Value)
+			name := strings.TrimSpace(t.Value)
+			if name == "" {
+				used = true // nothing to filter by
+			} else if m.input.Value() == "" {
+				m.input.SetValue(name)
 				m.exactName = exact
 				used = true
 			}
