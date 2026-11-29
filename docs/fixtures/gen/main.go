@@ -38,8 +38,8 @@ type socket struct {
 	RemotePort               int
 }
 type source struct {
-	Type, Name, Description, UnitFile string
-	Details                           map[string]string
+	Type, Name, Description, UnitFile, Logs string
+	Details                                 map[string]string
 }
 type proc struct {
 	PID, PPID                      int
@@ -364,9 +364,10 @@ func buildResult(w world, byPID map[int]proc, pid int, now time.Time, f fixture)
 	}
 	if c := findContainerByID(w, target.ContainerID); c != nil {
 		r.Container = c.toMatch(now)
-		// Mirrors pipeline.AnalyzePID: a container's restarts come from its runtime.
+		// Mirrors pipeline.AnalyzePID: a container's restarts and logs come from its runtime.
 		if src.Type == model.SourceContainer {
 			r.RestartCount = c.RestartCount
+			r.Source.Logs = model.ContainerLogsCommand(r.Container.Runtime, r.Container.Name, r.Container.ID)
 		}
 	}
 	if len(target.LockedFiles) > 0 {
@@ -391,7 +392,7 @@ func resolveSource(byPID map[int]proc, target proc) model.Source {
 	for {
 		if p.Source != nil {
 			s := p.Source
-			return model.Source{Type: model.SourceType(s.Type), Name: s.Name, Description: s.Description, UnitFile: s.UnitFile, Details: s.Details}
+			return model.Source{Type: model.SourceType(s.Type), Name: s.Name, Description: s.Description, UnitFile: s.UnitFile, Logs: s.Logs, Details: s.Details}
 		}
 		parent, ok := byPID[p.PPID]
 		if !ok || p.PPID == 0 {

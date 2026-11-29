@@ -465,6 +465,7 @@ export class Engine {
       const pad = ul.length < 12 ? ' '.repeat(12 - ul.length) : ' ';
       o += color ? `${ESC.cyan}${ul}${ESC.reset}${pad}: ${r.source.unitFile}\n` : `${ul}${pad}: ${r.source.unitFile}\n`;
     }
+    o += logsLine(sourceLogs(r), color);
 
     // Context group.
     if (proc.workingDir && proc.workingDir !== 'unknown') {
@@ -733,6 +734,35 @@ function renderEnvOnly(r, color) {
 
 // ---- container renders (docker.go) -----------------------------------
 
+// containerLogsCommand mirrors model.ContainerLogsCommand.
+function containerLogsCommand(runtime, name, id) {
+  id = (id || '').slice(0, 12);
+  name = name || id;
+  switch (runtime) {
+    case 'docker': case 'podman': case 'nerdctl':
+      return name ? `${runtime} logs ${name}` : '';
+    case 'container':
+      return name ? `container logs ${name}` : '';
+    case 'k8s': case 'crictl':
+      return id ? `crictl logs ${id}` : '';
+  }
+  return '';
+}
+
+// sourceLogs is Source.Logs: a container's comes from its runtime, as in
+// pipeline.AnalyzePID; other sources carry it.
+function sourceLogs(r) {
+  if (r.source.type === 'container') {
+    return r.container ? containerLogsCommand(r.container.runtime, r.container.name, r.container.id) : '';
+  }
+  return r.source.logs || '';
+}
+
+function logsLine(logs, color) {
+  if (!logs) return '';
+  return color ? `${ESC.cyan}Logs${ESC.reset}        : ${logs}\n` : `Logs        : ${logs}\n`;
+}
+
 function containerSourceLabel(m) {
   if (m.runtime === 'docker' && m.composeProject && m.composeService) {
     return `docker-compose: ${m.composeProject}/${m.composeService}`;
@@ -793,6 +823,7 @@ function renderContainerFallback(label, m, color, verbose, engine) {
   o += chainInline(containerChain(m), color) + '\n';
 
   o += color ? `\n${ESC.cyan}Source${ESC.reset}      : ${containerSourceLabel(m)}\n` : `\nSource      : ${containerSourceLabel(m)}\n`;
+  o += logsLine(containerLogsCommand(m.runtime, m.name, m.id), color);
 
   if (m.ports) o += containerSockets(m.ports, color);
 
@@ -917,7 +948,7 @@ function toJSON(r, engine) {
       GitBranch: r.process.gitBranch || '',
     },
     Ancestry: r.ancestry.map(shortEntry),
-    Source: { Type: r.source.type, Name: r.source.name || '', Description: r.source.description || '' },
+    Source: { Type: r.source.type, Name: r.source.name || '', Description: r.source.description || '', Logs: sourceLogs(r) },
     Warnings: r.warnings || [],
   };
   if (r.container) {
@@ -974,7 +1005,7 @@ function containerToJSON(label, m) {
     Networks: m.networks, Mounts: m.mounts, Ports: m.ports,
     ComposeProject: m.composeProject, ComposeService: m.composeService,
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
-    Source: containerSourceLabel(m), Chain: containerChain(m),
+    Source: containerSourceLabel(m), Logs: containerLogsCommand(m.runtime, m.name, m.id), Chain: containerChain(m),
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
   // Drop empty optional fields to mirror `json:",omitempty"`.

@@ -15,6 +15,7 @@ Why It Exists :
   systemd (pid 1) → containerd-shim (pid 3120) → gunicorn (pid 3141)
 
 Source      : docker (container)
+Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 

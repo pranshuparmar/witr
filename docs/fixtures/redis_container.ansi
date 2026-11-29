@@ -14,6 +14,7 @@
   docker [95m→[0m expense-manager (docker-compose) [95m→[0m [92mexpense-manager-cache-1[0m
 
 [96mSource[0m      : docker-compose: expense-manager/cache
+[96mLogs[0m        : docker logs expense-manager-cache-1
 [92mSockets[0m     : 127.0.0.1:6379->6379/tcp
 
 [93mNote[0m        : The owning process is not visible in this environment.

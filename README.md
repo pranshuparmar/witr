@@ -628,6 +628,7 @@ Why It Exists :
 Source      : pm2-deploy.service (systemd)
 Description : PM2 process manager for user deploy (app: expense-manager)
 Unit File   : /etc/systemd/system/pm2-deploy.service
+Logs        : journalctl -u pm2-deploy.service
 
 Working Dir : /srv/expense-manager
 Git Repo    : expense-manager (main)
@@ -719,6 +720,7 @@ Why It Exists :
 Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
+Logs        : journalctl -u apt-daily-upgrade.service
 ```
 
 ---
@@ -747,6 +749,7 @@ Why It Exists :
   systemd (pid 1) → containerd-shim (pid 3120) → gunicorn (pid 3141)
 
 Source      : docker (container)
+Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
@@ -869,6 +872,7 @@ witr --port 5000 --json
     "Name": "pm2-deploy.service",
     "Description": "PM2 process manager for user deploy (app: expense-manager)",
     "UnitFile": "/etc/systemd/system/pm2-deploy.service",
+    "Logs": "journalctl -u pm2-deploy.service",
     "Details": { "NRestarts": "3" }
   },
   "Warnings": null,
@@ -980,6 +984,8 @@ Examples:
 - interactive shell (detects tmux/screen sessions)
 - Snap/Flatpak sandbox (Linux)
 
+When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read): `journalctl -u <unit>` for systemd (`--user` for a user's own units), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, and `pm2 logs` for PM2.
+
 Only **one primary source** is selected. If the original parent has exited and nothing about the process itself (its container, service unit, login session or app scope, or launchd job) explains it, the source is reported as `unknown` rather than guessed. On systems without such a service manager it stays `init`, with a note that init only adopted it.
 
 #### Context (best effort)
@@ -1070,6 +1076,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | Service Manager | ✅ | ✅ | ✅ | ✅ | Linux: systemd, macOS: launchd, Windows: Services, FreeBSD: rc.d |
 | Service Description | ✅ | ✅ | ✅ | ✅ | Linux: `Description`, macOS: `Comment`, Windows: `Display Name`, FreeBSD: `rc` header |
 | Configuration Source | ✅ | ✅ | ✅ | ✅ | Linux: Unit File, macOS: Plist, Windows: Registry Key, FreeBSD: Rc Script |
+| Log location | ✅ | ✅ | ✅ | ✅ | Linux: journalctl, macOS: launchd output files or the unified log, Windows: Event Viewer, FreeBSD: `/var/log/messages`; containers and PM2 everywhere. |
 | Supervisor | ✅ | ✅ | ✅ | ✅ | |
 | Containers | ✅ | ✅ | ✅ | ✅ | Docker (plus compose mappings), Podman, nerdctl, K8s (Kubepods/crictl), Containerd. Colima on macOS/Linux. Incus/LXC/LXD on Linux. Jails on FreeBSD. |
 | SSH session detection | ✅ | ✅ | ✅ | ✅ | Detects remote IP and terminal. |

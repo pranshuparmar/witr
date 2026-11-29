@@ -44,6 +44,7 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 		Type:        model.SourceLaunchd,
 		Name:        info.Label,
 		Description: info.Comment,
+		Logs:        launchdLogs(info.StandardOutPath, info.StandardErrorPath, target.Command),
 		Details:     make(map[string]string),
 	}
 

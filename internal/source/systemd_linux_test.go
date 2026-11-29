@@ -99,11 +99,35 @@ func TestFormatRelativeTime(t *testing.T) {
 func TestGetUnitNameFromCgroupSelf(t *testing.T) {
 	// The result depends on the host's cgroup layout (a .scope, a .service, or
 	// nothing), so we only exercise the read+parse without asserting a value.
-	_ = getUnitNameFromCgroup(os.Getpid())
+	_, _ = getUnitNameFromCgroup(os.Getpid())
 
 	// PID 0 has no cgroup file, so the read fails and we get "".
-	if got := getUnitNameFromCgroup(0); got != "" {
+	if got, _ := getUnitNameFromCgroup(0); got != "" {
 		t.Errorf("getUnitNameFromCgroup(0) = %q, want empty", got)
+	}
+}
+
+func TestUnitFromCgroupAndJournalLogs(t *testing.T) {
+	tests := []struct {
+		cgroup, unit string
+		user         bool
+		logs         string
+	}{
+		{"0::/system.slice/cron.service\n", "cron.service", false, "journalctl -u cron.service"},
+		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/myapp.service\n", "myapp.service", true, "journalctl --user -u myapp.service"},
+		{"0::/user.slice/user-1000.slice/user@1000.service\n", "user@1000.service", false, "journalctl -u user@1000.service"},
+		{"0::/user.slice/user-1000.slice/session-3.scope\n", "session-3.scope", false, "journalctl -u session-3.scope"},
+		{"0::/init.scope\n", "init.scope", false, ""},
+		{"12:pids:/\n0::/\n", "", false, ""},
+	}
+	for _, tt := range tests {
+		unit, user := unitFromCgroup(tt.cgroup)
+		if unit != tt.unit || user != tt.user {
+			t.Errorf("unitFromCgroup(%q) = %q, %v; want %q, %v", tt.cgroup, unit, user, tt.unit, tt.user)
+		}
+		if got := journalLogs(unit, user); got != tt.logs {
+			t.Errorf("journalLogs(%q, %v) = %q, want %q", unit, user, got, tt.logs)
+		}
 	}
 }
 

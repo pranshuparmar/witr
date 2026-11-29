@@ -235,3 +235,19 @@ func TestDomainDescription(t *testing.T) {
 		}
 	}
 }
+
+func TestParsePlistXML_OutputPaths(t *testing.T) {
+	data := []byte(`<plist version="1.0"><dict>
+	<key>Label</key><string>com.example.backup</string>
+	<key>StandardErrorPath</key><string>/var/log/backup.err</string>
+	<key>StandardOutPath</key><string>/var/log/backup.log</string>
+</dict></plist>`)
+
+	info := &LaunchdInfo{}
+	if err := parsePlistXML(data, info); err != nil {
+		t.Fatalf("parsePlistXML: %v", err)
+	}
+	if info.StandardOutPath != "/var/log/backup.log" || info.StandardErrorPath != "/var/log/backup.err" {
+		t.Errorf("output paths = %q, %q; want /var/log/backup.log and /var/log/backup.err", info.StandardOutPath, info.StandardErrorPath)
+	}
+}

@@ -12,6 +12,7 @@
 [96mSource[0m      : pm2-deploy.service (systemd)
 [96mDescription[0m : PM2 process manager for user deploy (app: expense-manager)
 [96mUnit File[0m   : /etc/systemd/system/pm2-deploy.service
+[96mLogs[0m        : journalctl -u pm2-deploy.service
 
 [96mWorking Dir[0m : /srv/expense-manager
 [96mGit Repo[0m    : expense-manager (main)

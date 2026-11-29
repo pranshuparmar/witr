@@ -11,3 +11,4 @@ Why It Exists :
 Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
+Logs        : journalctl -u apt-daily-upgrade.service

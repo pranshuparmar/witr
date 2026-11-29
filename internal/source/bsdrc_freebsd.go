@@ -57,6 +57,7 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 			src := &model.Source{
 				Type: model.SourceBsdRc,
 				Name: p.Service,
+				Logs: bsdRcLogs,
 				Details: map[string]string{
 					"service": p.Service,
 				},
@@ -93,6 +94,7 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 			src := &model.Source{
 				Type: model.SourceBsdRc,
 				Name: name,
+				Logs: bsdRcLogs,
 			}
 
 			if path != "" {

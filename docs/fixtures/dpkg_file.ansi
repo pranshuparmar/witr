@@ -11,3 +11,4 @@
 [96mSource[0m      : apt-daily-upgrade.service (systemd)
 [96mDescription[0m : Daily apt upgrade and clean activities
 [96mUnit File[0m   : /lib/systemd/system/apt-daily-upgrade.service
+[96mLogs[0m        : journalctl -u apt-daily-upgrade.service

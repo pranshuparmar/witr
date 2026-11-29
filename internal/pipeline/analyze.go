@@ -108,6 +108,10 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		fileCtx = procpkg.GetFileContext(cfg.PID)
 	}
 
+	if src.Type == model.SourceContainer {
+		src.Logs = containerLogs(container, proc)
+	}
+
 	// Restarts by the managing system: a systemd unit's NRestarts, or the
 	// container runtime's restart count.
 	restartCount := 0

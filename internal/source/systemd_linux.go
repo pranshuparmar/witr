@@ -47,11 +47,12 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 	// The unit name comes for free from the process cgroup; description, unit
 	// file, restart count and timer schedule are best-effort enrichment over
 	// systemd's D-Bus API.
-	unitName := getUnitNameFromCgroup(ancestry[len(ancestry)-1].PID)
+	unitName, userUnit := getUnitNameFromCgroup(ancestry[len(ancestry)-1].PID)
 
 	src := &model.Source{
 		Type:    model.SourceSystemd,
 		Name:    unitName,
+		Logs:    journalLogs(unitName, userUnit),
 		Details: map[string]string{},
 	}
 	enrichFromSystemd(src, unitName)
@@ -261,13 +262,18 @@ func formatRelativeTime(t time.Time) string {
 	}
 }
 
-func getUnitNameFromCgroup(pid int) string {
+// getUnitNameFromCgroup returns the systemd unit pid runs in, and whether a
+// user's service manager (user@<uid>.service) runs that unit.
+func getUnitNameFromCgroup(pid int) (string, bool) {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
 	if err != nil {
-		return ""
+		return "", false
 	}
+	return unitFromCgroup(string(data))
+}
 
-	lines := strings.Split(string(data), "\n")
+func unitFromCgroup(data string) (string, bool) {
+	lines := strings.Split(data, "\n")
 	for _, line := range lines {
 		parts := strings.SplitN(line, ":", 3)
 		if len(parts) < 3 {
@@ -283,10 +289,21 @@ func getUnitNameFromCgroup(pid int) string {
 			for i := len(pathParts) - 1; i >= 0; i-- {
 				part := pathParts[i]
 				if strings.HasSuffix(part, ".service") || strings.HasSuffix(part, ".scope") {
-					return part
+					return part, underUserManager(pathParts[:i])
 				}
 			}
 		}
 	}
-	return ""
+	return "", false
+}
+
+// underUserManager reports whether a cgroup path runs through a user's
+// service manager, user@<uid>.service.
+func underUserManager(parents []string) bool {
+	for _, p := range parents {
+		if strings.HasPrefix(p, "user@") && strings.HasSuffix(p, ".service") {
+			return true
+		}
+	}
+	return false
 }

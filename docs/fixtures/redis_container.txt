@@ -14,6 +14,7 @@ Why It Exists :
   docker → expense-manager (docker-compose) → expense-manager-cache-1
 
 Source      : docker-compose: expense-manager/cache
+Logs        : docker logs expense-manager-cache-1
 Sockets     : 127.0.0.1:6379->6379/tcp
 
 Note        : The owning process is not visible in this environment.

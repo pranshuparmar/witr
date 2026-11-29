@@ -10,5 +10,6 @@ Why It Exists :
 
 Source      : session-3.scope (systemd)
 Description : Session 3 of User deploy
+Logs        : journalctl -u session-3.scope
 
 Working Dir : /home/deploy

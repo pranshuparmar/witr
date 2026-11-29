@@ -307,6 +307,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
+	printLogs(out, r.Source.Logs, colorEnabled)
+
 	// Source details (launchd triggers, plist path, etc.)
 	if len(r.Source.Details) > 0 {
 		// Display in consistent order
@@ -807,4 +809,17 @@ func sortSockets(sockets []model.Socket) {
 		}
 		return a.RemotePort < b.RemotePort
 	})
+}
+
+// printLogs prints where to read the process's logs, when that's known.
+func printLogs(out Printer, logs string, colorEnabled bool) {
+	if logs == "" {
+		return
+	}
+	logs = SanitizeTerminalLine(logs)
+	if colorEnabled {
+		out.Printf("%sLogs%s        : %s\n", ColorCyan, ColorReset, logs)
+	} else {
+		out.Printf("Logs        : %s\n", logs)
+	}
 }

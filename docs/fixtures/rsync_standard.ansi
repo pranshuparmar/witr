@@ -10,5 +10,6 @@
 
 [96mSource[0m      : session-3.scope (systemd)
 [96mDescription[0m : Session 3 of User deploy
+[96mLogs[0m        : journalctl -u session-3.scope
 
 [96mWorking Dir[0m : /home/deploy

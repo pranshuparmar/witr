@@ -31,6 +31,10 @@ type LaunchdInfo struct {
 	// Program info
 	Program          string
 	ProgramArguments []string
+
+	// Where launchd sends the job's output
+	StandardOutPath   string
+	StandardErrorPath string
 }
 
 // plistDict represents a plist dictionary for XML parsing
@@ -397,6 +401,10 @@ func handleStringValue(info *LaunchdInfo, key, val string) {
 		info.Comment = val
 	case "Program":
 		info.Program = val
+	case "StandardOutPath":
+		info.StandardOutPath = val
+	case "StandardErrorPath":
+		info.StandardErrorPath = val
 	}
 }
 

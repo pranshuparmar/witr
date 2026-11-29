@@ -66,6 +66,7 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 			return &model.Source{
 				Type: model.SourceSupervisor,
 				Name: label,
+				Logs: supervisorLogs(label),
 			}
 		}
 		// Match individual tokens from the cmdline against supervisor keys
@@ -73,6 +74,7 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 			return &model.Source{
 				Type: model.SourceSupervisor,
 				Name: label,
+				Logs: supervisorLogs(label),
 			}
 		}
 	}

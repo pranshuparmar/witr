@@ -11,6 +11,7 @@ Why It Exists :
 Source      : postgresql@16-main.service (systemd)
 Description : PostgreSQL Cluster 16-main
 Unit File   : /lib/systemd/system/postgresql@.service
+Logs        : journalctl -u postgresql@16-main.service
 Sockets     : 127.0.0.1:5432 (TCP | LISTENING)
 
 

@@ -23,3 +23,30 @@ type ContainerMatch struct {
 	ComposeConfigFile string `json:",omitempty"`
 	ComposeWorkingDir string `json:",omitempty"`
 }
+
+// ContainerLogsCommand is the runtime's command for a container's logs, or ""
+// for a runtime without one. Docker, Podman and nerdctl take the name;
+// Kubernetes, through crictl, takes the ID.
+func ContainerLogsCommand(runtime, name, id string) string {
+	if len(id) > 12 {
+		id = id[:12]
+	}
+	if name == "" {
+		name = id
+	}
+	switch runtime {
+	case "docker", "podman", "nerdctl":
+		if name != "" {
+			return runtime + " logs " + name
+		}
+	case "container": // Apple's container, where the ID is the name
+		if name != "" {
+			return "container logs " + name
+		}
+	case "k8s", "crictl":
+		if id != "" {
+			return "crictl logs " + id
+		}
+	}
+	return ""
+}

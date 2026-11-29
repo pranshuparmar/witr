@@ -190,6 +190,7 @@ SocketInfo.State string
 SocketInfo.Workaround string
 Source.Description string
 Source.Details.* string
+Source.Logs string
 Source.Name string
 Source.Type string
 Source.UnitFile string
@@ -237,6 +238,7 @@ ContainerName string
 CreatedAt string
 Health string
 Image string
+Logs string
 Mounts string
 Networks string
 Note string

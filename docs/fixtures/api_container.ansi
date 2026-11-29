@@ -15,6 +15,7 @@
   systemd[0m ([90mpid 1[0m) [95m→[0m containerd-shim[0m ([90mpid 3120[0m) [95m→[0m [92mgunicorn[0m ([90mpid 3141[0m)
 
 [96mSource[0m      : docker (container)
+[96mLogs[0m        : docker logs expense-manager-api-1
 
 [96mWorking Dir[0m : /app
 

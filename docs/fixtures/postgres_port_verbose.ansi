@@ -11,6 +11,7 @@
 [96mSource[0m      : postgresql@16-main.service (systemd)
 [96mDescription[0m : PostgreSQL Cluster 16-main
 [96mUnit File[0m   : /lib/systemd/system/postgresql@.service
+[96mLogs[0m        : journalctl -u postgresql@16-main.service
 [92mSockets[0m     : 127.0.0.1:5432 (TCP | LISTENING)
 
 
