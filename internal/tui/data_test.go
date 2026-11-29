@@ -38,6 +38,9 @@ func TestTruncate(t *testing.T) {
 		{"hello", 3, "he…"},
 		{"hello", 1, "…"},
 		{"hello", 0, "…"},
+		{"Ωμέγα-δοκιμή", 6, "Ωμέγα…"},
+		{"日本語テキスト", 7, "日本語…"}, // each character is two cells wide
+		{"日本語", 6, "日本語"},
 	}
 	for _, tt := range tests {
 		if got := truncate(tt.s, tt.n); got != tt.want {

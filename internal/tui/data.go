@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/bubbles/table"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/reflow/wrap"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
@@ -546,8 +547,8 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 					cols := m.portDetailTable.Columns()
 					if len(cols) > 3 {
 						width := cols[3].Width
-						if width > 3 && len(cmd) > width {
-							cmd = cmd[:width-3] + "..."
+						if width > 3 {
+							cmd = ansi.Truncate(cmd, width, "...")
 						}
 					}
 					rows = append(rows, table.Row{
@@ -973,14 +974,16 @@ func centerCursor(t *table.Model, i int) {
 	}
 }
 
+// truncate cuts s to at most n terminal cells, ending in an ellipsis when it
+// doesn't fit. Wide characters count as two cells, and none is split.
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	if ansi.StringWidth(s) <= n {
 		return s
 	}
 	if n <= 1 {
 		return "…"
 	}
-	return s[:n-1] + "…"
+	return ansi.Truncate(s, n, "…")
 }
 
 // truncateMiddle preserves the head and tail of s and replaces the middle

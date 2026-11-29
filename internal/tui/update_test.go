@@ -5,8 +5,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -582,6 +584,26 @@ func TestPortsTabOpensOwner(t *testing.T) {
 	m, _ = step(t, m, msg)
 	if m.state != stateList || !strings.Contains(m.statusMsg, "isn't visible") {
 		t.Errorf("after the lookup: state %v, status %q", m.state, m.statusMsg)
+	}
+}
+
+// A command with non-English text fills the Command column before it's cut,
+// and the cut never splits a character.
+func TestPortsTabTruncatesCommandByWidth(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	m.activeTab = tabPorts
+	m.processes = []model.Process{{PID: 4321, Command: "server", User: "root", Cmdline: strings.Repeat("Ωμέγα-δοκιμή ", 20)}}
+	m.ports = []model.OpenPort{{Port: 8080, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN", PID: 4321}}
+	m.updatePortTable()
+	m.updatePortDetails()
+
+	row := m.portDetailTable.SelectedRow()
+	if len(row) != 4 {
+		t.Fatalf("owner row = %q, want 4 cells", row)
+	}
+	width := m.portDetailTable.Columns()[3].Width
+	if cell := row[3]; !utf8.ValidString(cell) || !strings.HasSuffix(cell, "...") || ansi.StringWidth(cell) != width {
+		t.Errorf("command cell %q is %d cells; want valid text ending in ... that fills the %d-cell column", cell, ansi.StringWidth(cell), width)
 	}
 }
 
