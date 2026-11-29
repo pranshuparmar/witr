@@ -1,6 +1,6 @@
 {
   "name": "witr",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Explains why a process is running and what started it: the official skill for using the witr CLI.",
   "author": {
     "name": "Pranshu Parmar",
