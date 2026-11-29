@@ -1,0 +1,619 @@
+//go:build linux || darwin || freebsd || windows
+
+package app
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/user"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/pipeline"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/target"
+	"github.com/pranshuparmar/witr/pkg/model"
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+)
+
+var allCmd = &cobra.Command{
+	Use:   "all [process name...]",
+	Short: "Explain every running process, or every one that matches",
+	Long: "witr all explains every running process at one moment, with the same answer witr gives for one process: " +
+		"what started it and what keeps it running. Names and the filter flags narrow it to the processes that match. " +
+		"Every output mode of witr works here too, and --summary shows the whole set at a glance.",
+	Args:    cobra.ArbitraryArgs,
+	Example: allExamples,
+	RunE:    runAll,
+}
+
+const allExamples = `
+  # Explain every running process
+  witr all
+
+  # The whole machine at a glance, grouped by what keeps each process running
+  witr all --summary
+
+  # One tree of every process, labelled with what started each one
+  witr all --summary --tree
+
+  # Every process named nginx, where witr nginx would ask you to pick one
+  witr all nginx
+
+  # Every process with warnings
+  witr all --warnings
+
+  # What nothing explains, one line each
+  witr all --source unknown --short
+
+  # Everything listening on this machine, and why it runs
+  witr all --listening
+
+  # A user's processes that started in the last hour
+  witr all --user postgres --since 1h
+
+  # Everything a process started, directly or through others
+  witr all --parent 1234
+
+  # A snapshot to keep, for review later with your own tools
+  witr all --json > snapshot.json
+`
+
+// addAllFlags adds witr all's flags to cmd.
+func addAllFlags(cmd *cobra.Command) {
+	f := cmd.Flags()
+	f.StringSliceP("pid", "p", nil, "only these pids (repeatable)")
+	f.StringSliceP("port", "o", nil, "only processes listening on these ports (repeatable)")
+	f.StringSliceP("file", "f", nil, "only processes holding these files open (repeatable)")
+	f.StringSliceP("container", "c", nil, "only processes in these containers (repeatable)")
+	f.BoolP("exact", "x", false, "match names and containers exactly (no substring search)")
+	f.StringSliceP("user", "u", nil, "only processes owned by these users, by name or uid (repeatable)")
+	f.StringSlice("source", nil, "only processes started by these sources: "+strings.Join(sourceTypes(), ", ")+" (repeatable)")
+	f.String("since", "", "only processes started at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)")
+	f.Bool("listening", false, "only processes with a listening socket")
+	f.StringSlice("parent", nil, "only processes started by these pids, directly or through others (repeatable)")
+	f.Bool("summary", false, "show the processes as a whole: grouped by source, or one tree with --tree")
+	addOutputFlags(cmd)
+	f.Bool("warnings", false, "show only processes with warnings")
+	f.Bool("env", false, "show environment variables for each process")
+	for _, name := range []string{"pid", "port", "file", "container", "user", "source", "parent"} {
+		fl := f.Lookup(name)
+		fl.Value = &emptyAware{Value: fl.Value}
+		// Help shows no default for an empty list, as it did for the plain
+		// slice flag.
+		fl.DefValue = ""
+	}
+	_ = cmd.RegisterFlagCompletionFunc("source", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		return sourceTypes(), cobra.ShellCompDirectiveNoFileComp
+	})
+}
+
+// sourceTypes lists the values --source takes.
+func sourceTypes() []string {
+	return []string{
+		string(model.SourceContainer), string(model.SourceSSH), string(model.SourceShell),
+		string(model.SourceSystemd), string(model.SourceLaunchd), string(model.SourceBsdRc),
+		string(model.SourceSupervisor), string(model.SourceCron), string(model.SourceWindowsService),
+		string(model.SourceInit), string(model.SourceUnknown),
+	}
+}
+
+// allSpec is what witr all was asked for: the target filters, resolved to
+// processes before the run, and the filters checked on each analysis.
+type allSpec struct {
+	names      []string
+	pids       []int
+	ports      []int
+	files      []string
+	containers []string
+	filter     snapshot.Filter
+	record     *model.SnapshotFilters
+}
+
+func (s allSpec) hasTargets() bool {
+	return len(s.names)+len(s.pids)+len(s.ports)+len(s.files)+len(s.containers) > 0
+}
+
+func runAll(cmd *cobra.Command, args []string) error {
+	flags := appFlags{
+		short:   boolFlag(cmd, "short"),
+		tree:    boolFlag(cmd, "tree"),
+		json:    boolFlag(cmd, "json"),
+		warn:    boolFlag(cmd, "warnings"),
+		noColor: boolFlag(cmd, "no-color"),
+		verbose: boolFlag(cmd, "verbose"),
+		exact:   boolFlag(cmd, "exact"),
+		env:     boolFlag(cmd, "env"),
+	}
+	view := allView(flags, boolFlag(cmd, "summary"))
+	spec, err := parseAllSpec(cmd, args, flags, time.Now())
+	if err != nil {
+		return allFailed(cmd, flags, view, ExitInvalidInput, err)
+	}
+
+	outw := cmd.OutOrStdout()
+	opts := output.AllOptions{View: view, Verbose: flags.verbose, Color: useColor(flags, outw)}
+
+	// The targets are looked up in the run's batch, so the run reuses what
+	// finding them listed, such as each container runtime's containers.
+	end := batch.Begin()
+	defer end()
+	only, matches, targetErrs, targetCode, err := resolveAllTargets(spec, flags.exact)
+	if err != nil {
+		return allFailed(cmd, flags, view, ExitInvalidInput, err)
+	}
+
+	cfg := pipeline.AllConfig{
+		Verbose:    flags.verbose && view == output.AllStandard,
+		Tree:       view == output.AllTree,
+		Env:        view == output.AllEnv,
+		Only:       only,
+		Containers: matches,
+		Filter:     spec.filter,
+	}
+	// Per-process views print each process as it is explained and keep none.
+	streaming := view.PerProcess()
+	var jw *output.AllJSONWriter
+	shown := 0
+	if streaming {
+		cfg.Discard = true
+		cfg.OnStart = func(s model.Snapshot) {
+			s.Version, s.Filters = version, spec.record
+			switch {
+			case flags.json:
+				jw = output.NewAllJSONWriter(outw, s, view)
+			case view != output.AllShort:
+				output.RenderAllHeader(outw, s, opts.Color)
+			}
+		}
+		cfg.OnResult = func(r model.Result) {
+			if jw != nil {
+				jw.Add(r)
+			} else {
+				output.RenderAllEntry(outw, r, shown, opts)
+			}
+			shown++
+		}
+	}
+
+	snap, targeted, err := pipeline.AnalyzeAll(cfg)
+	if err != nil {
+		code := classifyError(err)
+		if code != ExitPermission {
+			code = ExitInternalError
+		}
+		if !flags.json {
+			cmd.PrintErrln(err.Error())
+			cmd.SilenceErrors = true
+		}
+		return allFailed(cmd, flags, view, code, err)
+	}
+	snap.Version = version
+	snap.Filters = spec.record
+	snap.Errors = append(targetErrs, snap.Errors...)
+	if spec.filter.Listening {
+		if n, users := hiddenListeners(); n > 0 {
+			snap.Notes = append(snap.Notes, hiddenListenersNote(n, users))
+		}
+	}
+
+	switch {
+	case jw != nil:
+		if err := jw.Close(snap); err != nil {
+			return withExitCode(ExitInternalError, fmt.Errorf("failed to write json output: %w", err))
+		}
+	case flags.json:
+		jsonStr, err := output.AllToJSON(snap, view)
+		if err != nil {
+			return withExitCode(ExitInternalError, fmt.Errorf("failed to generate json output: %w", err))
+		}
+		fmt.Fprintln(outw, jsonStr)
+	case view == output.AllShort:
+		output.RenderAllErrors(cmd.ErrOrStderr(), snap, useColor(flags, cmd.ErrOrStderr()))
+	case streaming:
+		output.RenderAllFooter(outw, snap, shown, opts)
+	default:
+		output.RenderAll(outw, snap, opts)
+	}
+
+	if spec.hasTargets() && targeted == 0 {
+		cmd.SilenceErrors = true
+		return withExitCode(targetCode, errors.New("no process matched"))
+	}
+	return nil
+}
+
+// allFailed ends a run that couldn't explain anything. With --json, stdout
+// still gets the snapshot document, with the reason in Errors (and the target
+// it concerns, for a bad target value), as the main command answers a failed
+// lookup with {Target, Error}.
+func allFailed(cmd *cobra.Command, flags appFlags, view output.AllView, code int, err error) error {
+	if flags.json {
+		e := model.SnapshotError{Error: err.Error()}
+		var bad *filterError
+		if errors.As(err, &bad) {
+			e.Target = bad.target
+		}
+		failed := model.Snapshot{CapturedAt: time.Now(), Version: version, Errors: []model.SnapshotError{e}}
+		failed.Hostname, _ = os.Hostname()
+		if jsonStr, jerr := output.AllToJSON(failed, view); jerr == nil {
+			fmt.Fprintln(cmd.OutOrStdout(), jsonStr)
+		}
+		cmd.SilenceErrors = true
+	}
+	return withExitCode(code, err)
+}
+
+// filterError is a filter value witr all can't use; target is set when the
+// filter is a target filter.
+type filterError struct {
+	target *model.Target
+	msg    string
+}
+
+func (e *filterError) Error() string { return e.msg }
+
+func badFilter(t model.TargetType, value, msg string) error {
+	e := &filterError{msg: msg}
+	if t != "" {
+		e.target = &model.Target{Type: t, Value: value}
+	}
+	return e
+}
+
+// hiddenListeners counts the listening sockets whose process witr can't see
+// without root, and their owners. A variable for tests.
+var hiddenListeners = func() (int, []string) {
+	if !ownersHidden() {
+		return 0, nil
+	}
+	ports, err := procpkg.ListOpenPorts()
+	if err != nil {
+		return 0, nil
+	}
+	n, users := 0, map[string]bool{}
+	for _, p := range ports {
+		if p.PID == 0 && p.Port > 0 && (p.State == "LISTEN" || (p.State == "OPEN" && p.RemotePort == 0)) {
+			n++
+			if p.User != "" {
+				users[p.User] = true
+			}
+		}
+	}
+	return n, slices.Sorted(maps.Keys(users))
+}
+
+func hiddenListenersNote(n int, users []string) string {
+	owners := ""
+	if len(users) > 0 {
+		owners = " (owned by " + strings.Join(users, ", ") + ")"
+	}
+	what := fmt.Sprintf("%d listening sockets belong to processes", n)
+	if n == 1 {
+		what = "1 listening socket belongs to a process"
+	}
+	return what + " witr can't see" + owners + "; run witr with sudo to include them"
+}
+
+// allView picks the view with the main command's precedence: --env first,
+// then --summary (as one tree with --tree), then with --json --short, --tree,
+// --warnings, and in text --warnings, --tree, --short.
+func allView(f appFlags, summary bool) output.AllView {
+	switch {
+	case f.env:
+		return output.AllEnv
+	case summary && f.tree:
+		return output.AllSummaryTree
+	case summary:
+		return output.AllSummary
+	case f.json && f.short:
+		return output.AllShort
+	case f.json && f.tree:
+		return output.AllTree
+	case f.warn:
+		return output.AllWarnings
+	case f.tree:
+		return output.AllTree
+	case f.short:
+		return output.AllShort
+	}
+	return output.AllStandard
+}
+
+// parseAllSpec checks and collects the filters; a bad value is a usage error.
+func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Time) (allSpec, error) {
+	var spec allSpec
+	rec := model.SnapshotFilters{Exact: flags.exact && (len(args) > 0 || len(stringsFlag(cmd, "container")) > 0)}
+
+	for _, name := range args {
+		if strings.TrimSpace(name) == "" {
+			return spec, badFilter(model.TargetName, name, "invalid name: must not be empty")
+		}
+		spec.names = append(spec.names, name)
+	}
+	rec.Names = spec.names
+
+	var err error
+	if spec.pids, err = positiveInts(stringsFlag(cmd, "pid"), "pid", model.TargetPID); err != nil {
+		return spec, err
+	}
+	rec.PIDs = spec.pids
+	for _, v := range stringsFlag(cmd, "port") {
+		port, err := strconv.Atoi(v)
+		if err != nil || port < 1 || port > 65535 {
+			return spec, badFilter(model.TargetPort, v, fmt.Sprintf("invalid port %q: must be between 1 and 65535", v))
+		}
+		spec.ports = append(spec.ports, port)
+	}
+	rec.Ports = spec.ports
+	spec.files = stringsFlag(cmd, "file")
+	for _, f := range spec.files {
+		if f == "" {
+			return spec, badFilter(model.TargetFile, f, "invalid file: must not be empty")
+		}
+	}
+	rec.Files = spec.files
+	spec.containers = stringsFlag(cmd, "container")
+	for _, c := range spec.containers {
+		if c == "" {
+			return spec, badFilter(model.TargetContainer, c, "invalid container: must not be empty")
+		}
+	}
+	rec.Containers = spec.containers
+
+	for _, u := range stringsFlag(cmd, "user") {
+		if u == "" {
+			return spec, errors.New("invalid user: must not be empty")
+		}
+		spec.filter.Users = append(spec.filter.Users, u)
+		rec.Users = append(rec.Users, u)
+		if _, err := strconv.Atoi(u); err == nil {
+			if found, err := user.LookupId(u); err == nil {
+				spec.filter.Users = append(spec.filter.Users, found.Username)
+			}
+		}
+	}
+	for _, s := range stringsFlag(cmd, "source") {
+		st := model.SourceType(strings.ToLower(s))
+		if !slices.Contains(sourceTypes(), string(st)) {
+			return spec, fmt.Errorf("invalid source %q: use one of %s", s, strings.Join(sourceTypes(), ", "))
+		}
+		spec.filter.Sources = append(spec.filter.Sources, st)
+		rec.Sources = append(rec.Sources, string(st))
+	}
+	if s, _ := cmd.Flags().GetString("since"); s != "" || cmd.Flags().Changed("since") {
+		since, err := parseSince(s, now)
+		if err != nil {
+			return spec, err
+		}
+		spec.filter.Since, rec.Since = since, since
+	}
+	spec.filter.Listening = boolFlag(cmd, "listening")
+	rec.Listening = spec.filter.Listening
+	if spec.filter.Parents, err = positiveInts(stringsFlag(cmd, "parent"), "parent", ""); err != nil {
+		return spec, err
+	}
+	rec.Parents = spec.filter.Parents
+	spec.filter.Warnings = flags.warn
+	rec.Warnings = flags.warn
+
+	if spec.hasTargets() || len(rec.Users)+len(rec.Sources)+len(rec.Parents) > 0 || !rec.Since.IsZero() || rec.Listening || rec.Warnings {
+		spec.record = &rec
+	}
+	return spec, nil
+}
+
+// stringsFlag returns a repeatable flag's values, trimmed. An empty value is
+// kept as "" for the flag's own check to reject: a script passing an unset
+// variable (--pid "$PID") must not quietly lose the filter and match every
+// process.
+func stringsFlag(cmd *cobra.Command, name string) []string {
+	values, _ := cmd.Flags().GetStringSlice(name)
+	out := make([]string, 0, len(values)+1)
+	for _, v := range values {
+		out = append(out, strings.TrimSpace(v))
+	}
+	if v, ok := cmd.Flags().Lookup(name).Value.(*emptyAware); ok && v.empty {
+		out = append(out, "")
+	}
+	return out
+}
+
+// emptyAware wraps a repeatable flag's value to remember being given an empty
+// value, which the slice flag itself drops: an empty --user adds no item.
+type emptyAware struct {
+	pflag.Value
+	empty bool
+}
+
+func (v *emptyAware) Set(s string) error {
+	if s == "" {
+		v.empty = true
+	}
+	return v.Value.Set(s)
+}
+
+// positiveInts reads the values of a flag taking PIDs; target is the target
+// type when the flag is a target filter.
+func positiveInts(values []string, what string, target model.TargetType) ([]int, error) {
+	var out []int
+	for _, v := range values {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			return nil, badFilter(target, v, fmt.Sprintf("invalid %s %q: must be a positive integer", what, v))
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+var daysPattern = regexp.MustCompile(`(\d+)d`)
+
+// sinceLayouts are the times --since takes, in local time; a time of day
+// alone means today.
+var sinceLayouts = []string{
+	time.RFC3339,
+	"2006-01-02T15:04:05",
+	"2006-01-02 15:04:05",
+	"2006-01-02T15:04",
+	"2006-01-02 15:04",
+	"2006-01-02",
+	"15:04:05",
+	"15:04",
+}
+
+// parseSince reads --since: a duration back from now (90m, 1h, 2d, 1d12h) or
+// a time.
+func parseSince(s string, now time.Time) (time.Time, error) {
+	hours := daysPattern.ReplaceAllStringFunc(s, func(m string) string {
+		days, _ := strconv.Atoi(strings.TrimSuffix(m, "d"))
+		return strconv.Itoa(days*24) + "h"
+	})
+	if d, err := time.ParseDuration(hours); err == nil && d >= 0 {
+		return now.Add(-d), nil
+	}
+	for _, layout := range sinceLayouts {
+		t, err := time.ParseInLocation(layout, s, time.Local)
+		if err != nil {
+			continue
+		}
+		if !strings.Contains(layout, "2006") {
+			y, m, d := now.Date()
+			t = time.Date(y, m, d, t.Hour(), t.Minute(), t.Second(), 0, time.Local)
+		}
+		return t, nil
+	}
+	return time.Time{}, fmt.Errorf("invalid --since %q: use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)", s)
+}
+
+// resolveAllTargets finds the processes the name, PID, port and file filters
+// match, and the containers the container filter names. A filter that finds
+// nothing becomes an error entry; code is the exit code for when none of them
+// finds anything. err is a usage error, such as a filter this OS can't do.
+func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers []pipeline.ContainerTarget, errs []model.SnapshotError, code int, err error) {
+	if !spec.hasTargets() {
+		return nil, nil, nil, ExitNotFound, nil
+	}
+	only = map[int]bool{}
+	code = ExitNotFound
+	fail := func(t model.Target, msg string, c int) {
+		errs = append(errs, model.SnapshotError{Target: &t, Error: msg})
+		if exitSeverity[c] > exitSeverity[code] {
+			code = c
+		}
+	}
+	record := func(t model.Target, pids []int, err error) error {
+		switch {
+		case errors.Is(err, target.ErrUnsupported):
+			return badFilter(t.Type, t.Value, err.Error())
+		case errors.Is(err, target.ErrSocketOwnerUnknown) && ownersHidden():
+			fail(t, err.Error()+" (try sudo)", ExitPermission)
+		case errors.Is(err, target.ErrSocketOwnerUnknown):
+			fail(t, err.Error()+" (no process on this system holds it)", ExitNotFound)
+		case err != nil:
+			fail(t, err.Error(), classifyError(err))
+		case len(pids) == 0:
+			fail(t, "no matching process found", ExitNotFound)
+		}
+		for _, pid := range pids {
+			only[pid] = true
+		}
+		return nil
+	}
+	resolve := func(t model.Target) error {
+		pids, err := target.Resolve(t, exact)
+		return record(t, pids, err)
+	}
+
+	for _, name := range spec.names {
+		if err := resolve(model.Target{Type: model.TargetName, Value: name}); err != nil {
+			return nil, nil, nil, 0, err
+		}
+	}
+	for _, pid := range spec.pids {
+		if procpkg.Gone(pid) {
+			fail(model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}, fmt.Sprintf("process %d does not exist", pid), ExitNotFound)
+			continue
+		}
+		only[pid] = true
+	}
+	for _, port := range spec.ports {
+		t := model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)}
+		// As with witr --port, a port published for a container stands for
+		// the container: its forwarders (docker-proxy, Docker Desktop,
+		// rootlessport) and a port no visible process holds are explained by it.
+		pids, rerr := target.Resolve(t, exact)
+		if rerr == nil && len(pids) > 0 {
+			if match, _ := procpkg.PublishedContainer(port, pids); match != nil {
+				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
+				continue
+			}
+		}
+		if rerr != nil && (errors.Is(rerr, target.ErrSocketOwnerUnknown) || classifyError(rerr) == ExitNotFound) {
+			if match := containerByPort(port, ""); match != nil {
+				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
+				continue
+			}
+		}
+		if err := record(t, pids, rerr); err != nil {
+			return nil, nil, nil, 0, err
+		}
+	}
+	for _, file := range spec.files {
+		if err := resolve(model.Target{Type: model.TargetFile, Value: file}); err != nil {
+			return nil, nil, nil, 0, err
+		}
+	}
+	for _, name := range spec.containers {
+		found := procpkg.ResolveContainer(name, exact)
+		if len(found) == 0 {
+			fail(model.Target{Type: model.TargetContainer, Value: name}, fmt.Sprintf("no container found matching %q", name), ExitNotFound)
+		}
+		for _, m := range found {
+			containers = append(containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})
+		}
+	}
+	return only, containers, errs, code, nil
+}
+
+// allHint is the witr all command that explains every match of an ambiguous
+// target, or "" for targets it doesn't take.
+func allHint(t model.Target, exact, env bool) string {
+	var cmd string
+	switch t.Type {
+	case model.TargetName:
+		cmd = "witr all " + shellQuote(t.Value)
+	case model.TargetPort:
+		cmd = "witr all --port " + shellQuote(t.Value)
+	case model.TargetFile:
+		cmd = "witr all --file " + shellQuote(t.Value)
+	default:
+		return ""
+	}
+	if exact && t.Type == model.TargetName {
+		cmd += " --exact"
+	}
+	if env {
+		cmd += " --env"
+	}
+	return cmd
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._/:@%+=,-]+$`)
+
+// shellQuote quotes s for a POSIX shell when it needs it.
+func shellQuote(s string) string {
+	if shellSafe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

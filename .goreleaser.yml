@@ -62,8 +62,9 @@ nfpms:
     homepage: https://github.com/pranshuparmar/witr
     license: Apache-2.0
     contents:
-      - src: docs/cli/witr.1
-        dst: /usr/share/man/man1/witr.1
+      # Every generated man page: witr.1 and one per subcommand (witr-all.1, ...).
+      - src: docs/cli/*.1
+        dst: /usr/share/man/man1/
         file_info:
           mode: 0644
       - src: completions/witr.bash
@@ -97,4 +98,4 @@ changelog:
 
 release:
   extra_files:
-    - glob: docs/cli/witr.1
+    - glob: docs/cli/*.1

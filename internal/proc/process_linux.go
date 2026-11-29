@@ -309,6 +309,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Forked:           forked,
 		Session:          session,
 		Env:              env,
+		EnvUnreadable:    errEnv != nil,
 		ExeDeleted:       isBinaryDeleted(pid),
 		Capabilities:     ReadCapabilities(pid),
 		SecurityModule:   securityModule,

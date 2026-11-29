@@ -1,0 +1,187 @@
+package app
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/pkg/model"
+	"github.com/spf13/cobra"
+)
+
+func TestAllView(t *testing.T) {
+	cases := []struct {
+		name    string
+		f       appFlags
+		summary bool
+		want    output.AllView
+	}{
+		{"default", appFlags{}, false, output.AllStandard},
+		{"env wins", appFlags{env: true, tree: true, json: true}, true, output.AllEnv},
+		{"summary", appFlags{short: true, warn: true}, true, output.AllSummary},
+		{"summary tree", appFlags{tree: true, json: true}, true, output.AllSummaryTree},
+		{"json: short before tree", appFlags{json: true, short: true, tree: true, warn: true}, false, output.AllShort},
+		{"json: tree before warnings", appFlags{json: true, tree: true, warn: true}, false, output.AllTree},
+		{"json: warnings", appFlags{json: true, warn: true}, false, output.AllWarnings},
+		{"text: warnings before tree", appFlags{warn: true, tree: true, short: true}, false, output.AllWarnings},
+		{"text: tree before short", appFlags{tree: true, short: true}, false, output.AllTree},
+		{"text: short", appFlags{short: true}, false, output.AllShort},
+	}
+	for _, tc := range cases {
+		if got := allView(tc.f, tc.summary); got != tc.want {
+			t.Errorf("%s: view %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestParseSince(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 30, 0, 0, time.Local)
+	cases := map[string]time.Time{
+		"90m":                 now.Add(-90 * time.Minute),
+		"1h":                  now.Add(-time.Hour),
+		"2d":                  now.Add(-48 * time.Hour),
+		"1d12h":               now.Add(-36 * time.Hour),
+		"2026-11-29 10:00":    time.Date(2026, 11, 29, 10, 0, 0, 0, time.Local),
+		"2026-11-28":          time.Date(2026, 11, 28, 0, 0, 0, 0, time.Local),
+		"2026-11-29T10:00:05": time.Date(2026, 11, 29, 10, 0, 5, 0, time.Local),
+		"09:15":               time.Date(2026, 11, 29, 9, 15, 0, 0, time.Local),
+	}
+	for in, want := range cases {
+		got, err := parseSince(in, now)
+		if err != nil || !got.Equal(want) {
+			t.Errorf("parseSince(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"yesterday", "-1h", "2026-13-01", "1x"} {
+		if _, err := parseSince(bad, now); err == nil {
+			t.Errorf("parseSince(%q) should fail", bad)
+		}
+	}
+}
+
+// allFlagsCmd is a fresh command with witr all's flags, so tests don't share
+// flag values through the package's command.
+func allFlagsCmd(t *testing.T, args ...string) *cobra.Command {
+	t.Helper()
+	cmd := &cobra.Command{}
+	addAllFlags(cmd)
+	if err := cmd.ParseFlags(args); err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
+
+func TestParseAllSpec(t *testing.T) {
+	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.Local)
+	cmd := allFlagsCmd(t, "--pid", "10,20", "--port", "80", "-u", "root", "--source", "Systemd",
+		"--since", "1h", "--listening", "--parent", "1", "--warnings", "-x")
+	spec, err := parseAllSpec(cmd, []string{"nginx"}, appFlags{warn: true, exact: true}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !spec.hasTargets() || len(spec.pids) != 2 || spec.ports[0] != 80 || spec.names[0] != "nginx" {
+		t.Errorf("targets wrong: %+v", spec)
+	}
+	f := spec.filter
+	if f.Sources[0] != model.SourceSystemd || !f.Listening || f.Parents[0] != 1 || !f.Warnings || !f.Since.Equal(now.Add(-time.Hour)) {
+		t.Errorf("filter wrong: %+v", f)
+	}
+	r := spec.record
+	if r == nil || !r.Exact || r.Sources[0] != "systemd" || r.Users[0] != "root" || !r.Warnings {
+		t.Errorf("record wrong: %+v", r)
+	}
+
+	spec, err = parseAllSpec(allFlagsCmd(t), nil, appFlags{}, now)
+	if err != nil || spec.record != nil || spec.hasTargets() {
+		t.Errorf("no filters should record none: %+v, %v", spec, err)
+	}
+
+	for _, args := range [][]string{
+		{"--source", "nope"},
+		{"--port", "0"},
+		{"--pid", "-3"},
+		{"--parent", "x"},
+		{"--since", "soon"},
+	} {
+		if _, err := parseAllSpec(allFlagsCmd(t, args...), nil, appFlags{}, now); err == nil {
+			t.Errorf("%v should be rejected", args)
+		}
+	}
+	if _, err := parseAllSpec(allFlagsCmd(t), []string{" "}, appFlags{}, now); err == nil {
+		t.Error("an empty name should be rejected")
+	}
+
+	// An empty value (an unset shell variable) is an error, not a filter
+	// that quietly disappears and leaves every process matching.
+	for _, tc := range []struct {
+		args   []string
+		target *model.Target
+		error  string
+	}{
+		{[]string{"--pid", ""}, &model.Target{Type: model.TargetPID}, `invalid pid "": must be a positive integer`},
+		{[]string{"--pid=1,,2"}, &model.Target{Type: model.TargetPID}, `invalid pid "": must be a positive integer`},
+		{[]string{"--port", " "}, &model.Target{Type: model.TargetPort}, `invalid port "": must be between 1 and 65535`},
+		{[]string{"--file", ""}, &model.Target{Type: model.TargetFile}, "invalid file: must not be empty"},
+		{[]string{"--container", ""}, &model.Target{Type: model.TargetContainer}, "invalid container: must not be empty"},
+		{[]string{"--parent", ""}, nil, `invalid parent "": must be a positive integer`},
+		{[]string{"--user", "", "--pid", "1"}, nil, "invalid user: must not be empty"},
+		{[]string{"--source="}, nil, `invalid source "": use one of ` + strings.Join(sourceTypes(), ", ")},
+		{[]string{"--since", ""}, nil, `invalid --since "": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`},
+	} {
+		_, err := parseAllSpec(allFlagsCmd(t, tc.args...), nil, appFlags{}, now)
+		var bad *filterError
+		target := (*model.Target)(nil)
+		if errors.As(err, &bad) {
+			target = bad.target
+		}
+		if err == nil || err.Error() != tc.error || !reflect.DeepEqual(target, tc.target) {
+			t.Errorf("%q: got %v (target %+v), want %q (target %+v)", tc.args, err, target, tc.error, tc.target)
+		}
+	}
+}
+
+func TestAllHint(t *testing.T) {
+	cases := []struct {
+		t          model.Target
+		exact, env bool
+		want       string
+	}{
+		{model.Target{Type: model.TargetName, Value: "nginx"}, false, false, "witr all nginx"},
+		{model.Target{Type: model.TargetName, Value: "my app"}, true, false, "witr all 'my app' --exact"},
+		{model.Target{Type: model.TargetPort, Value: "80"}, true, true, "witr all --port 80 --env"},
+		{model.Target{Type: model.TargetFile, Value: "/var/lib/it's"}, false, false, `witr all --file '/var/lib/it'\''s'`},
+		{model.Target{Type: model.TargetPID, Value: "1"}, false, false, ""},
+	}
+	for _, tc := range cases {
+		if got := allHint(tc.t, tc.exact, tc.env); got != tc.want {
+			t.Errorf("allHint(%+v) = %q, want %q", tc.t, got, tc.want)
+		}
+	}
+}
+
+func TestSourceTypesCoverDetection(t *testing.T) {
+	// Every source type detection can report must be one --source accepts.
+	for _, st := range []model.SourceType{
+		model.SourceContainer, model.SourceSystemd, model.SourceLaunchd, model.SourceBsdRc,
+		model.SourceSupervisor, model.SourceCron, model.SourceSSH, model.SourceShell,
+		model.SourceWindowsService, model.SourceInit, model.SourceUnknown,
+	} {
+		if !strings.Contains(strings.Join(sourceTypes(), ","), string(st)) {
+			t.Errorf("--source doesn't take %q", st)
+		}
+	}
+}
+
+func TestHiddenListenersNote(t *testing.T) {
+	got := hiddenListenersNote(3, []string{"postgres", "root"})
+	want := "3 listening sockets belong to processes witr can't see (owned by postgres, root); run witr with sudo to include them"
+	if got != want {
+		t.Errorf("got %q", got)
+	}
+	if got := hiddenListenersNote(1, nil); got != "1 listening socket belongs to a process witr can't see; run witr with sudo to include them" {
+		t.Errorf("one socket, no owners known: %q", got)
+	}
+}

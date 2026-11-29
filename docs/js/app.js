@@ -14,6 +14,9 @@ const VERSION_URL = 'https://raw.githubusercontent.com/pranshuparmar/witr/main/i
 const WORLD_IDS = ['webbox', 'devbox'];
 const COMPLETIONS = ['witr', 'ls', 'cat', 'ps', 'top', 'kill', 'pwd', 'cd', 'whoami', 'hostname', 'uname', 'neofetch', 'clear', 'help', 'scenario'];
 const WITR_FLAGS = ['--pid', '--port', '--file', '--container', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--interactive', '--help', '--version'];
+const WITR_ALL_FLAGS = ['--pid', '--port', '--file', '--container', '--user', '--source', '--since', '--listening', '--parent', '--summary', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--help'];
+const WITR_COMMANDS = ['all', 'help', 'completion'];
+const WITR_SOURCE_TYPES = ['container', 'ssh', 'shell', 'systemd', 'launchd', 'bsdrc', 'supervisor', 'cron', 'windows_service', 'init', 'unknown'];
 const INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash';
 // Shown (middle trimmed so it fits without a scrollbar); the full command is copied.
 const INSTALL_CMD_SHORT = 'curl -fsSL …/install.sh | bash';
@@ -230,8 +233,10 @@ class App {
   analyze(line, res) {
     const tokens = tokenize(line.trim());
     const isWitr = tokens[0] === 'witr';
-    const { targets, flags } = isWitr ? parse(tokens.slice(1)) : { targets: [], flags: {} };
-    return { line, isWitr, targets, flags, exit: res.exit, action: res.action, world: this.currentWorld() };
+    const parsed = isWitr ? parse(tokens.slice(1)) : { command: '', targets: [], flags: {} };
+    // help and completion take a command's name, not a target.
+    const targets = parsed.command === 'witr' || parsed.command === 'all' ? parsed.targets : [];
+    return { line, isWitr, command: parsed.command, targets, flags: parsed.flags, exit: res.exit, action: res.action, world: this.currentWorld() };
   }
 
   updateMap(ctx) {
@@ -481,8 +486,8 @@ class App {
   welcome() {
     const w = this.currentWorld();
     const hints = this.worldId === 'devbox'
-      ? 'Try <code>witr code</code>, inspect the <code>witr --port 5173</code> dev server, reap the <code>witr --pid 6120</code> zombie, or open the <code>witr</code> dashboard.'
-      : 'Try <code>witr node</code>, see what’s on <code>witr --port 5000</code>, trace <code>witr nginx</code>, or open the <code>witr</code> dashboard.';
+      ? 'Try <code>witr code</code>, inspect the <code>witr --port 5173</code> dev server, reap the <code>witr --pid 6120</code> zombie, see the whole box with <code>witr all --summary</code>, or open the <code>witr</code> dashboard.'
+      : 'Try <code>witr node</code>, see what’s on <code>witr --port 5000</code>, trace <code>witr nginx</code>, see the whole box with <code>witr all --summary</code>, or open the <code>witr</code> dashboard.';
     this.term.printHtml(`<div class="welcome">
       <div class="welcome-logo">witr <span>· why is this running?</span></div>
       <div class="welcome-sub">Free play on <b>${escapeHtml(w.promptUser)}@${escapeHtml(w.hostname)}</b> — a <span class="sim-badge">simulated</span> ${escapeHtml(w.distro)}. Nothing here touches your real computer; it’s a recreation, so the real witr may look and behave slightly differently.</div>
@@ -501,9 +506,17 @@ class App {
       return { value, hints: hits };
     }
     if (tokens[0] === 'witr') {
+      const all = tokens.slice(1, -1).includes('all');
+      const words = tokens.slice(1, -1).filter((t) => t !== '' && !t.startsWith('-'));
       let pool;
-      if (last.startsWith('-')) pool = WITR_FLAGS.filter((f) => f.startsWith(last));
-      else pool = this.currentWorld().processes.map((p) => p.command).filter((c, i, a) => a.indexOf(c) === i).filter((c) => c.startsWith(last));
+      if (all && tokens[tokens.length - 2] === '--source') pool = WITR_SOURCE_TYPES.filter((t) => t.startsWith(last));
+      else if (last.startsWith('-')) pool = (all ? WITR_ALL_FLAGS : WITR_FLAGS).filter((f) => f.startsWith(last));
+      else {
+        pool = this.currentWorld().processes.map((p) => p.command).filter((c, i, a) => a.indexOf(c) === i);
+        // The first word may name a subcommand.
+        if (words.length === 0) pool = [...WITR_COMMANDS, ...pool];
+        pool = pool.filter((c) => c.startsWith(last));
+      }
       if (pool.length === 1) { tokens[tokens.length - 1] = pool[0]; return tokens.join(' ') + ' '; }
       if (pool.length > 1) {
         const pre = commonPrefix(pool);

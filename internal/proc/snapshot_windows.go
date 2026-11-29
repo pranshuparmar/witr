@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 type processSnapshot struct {
@@ -30,7 +32,7 @@ func enumerateProcesses() ([]processSnapshot, error) {
 	snapshotCacheMu.Lock()
 	defer snapshotCacheMu.Unlock()
 
-	if snapshotCache != nil && time.Since(snapshotCacheTime) < snapshotCacheTTL {
+	if snapshotCache != nil && batch.Fresh(time.Since(snapshotCacheTime), snapshotCacheTTL) {
 		return snapshotCache, nil
 	}
 

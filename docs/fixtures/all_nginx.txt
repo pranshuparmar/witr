@@ -1,0 +1,53 @@
+Snapshot    : webbox · Mon 2026-11-30 12:22:48 +00:00
+
+----- [pid: 1201] -----
+Target      : nginx
+
+Process     : nginx (pid 1201)
+User        : root
+Command     : nginx: master process /usr/sbin/nginx -g daemon off;
+Started     : 6 days ago (Tue 2026-11-24 12:22:48 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → nginx (pid 1201)
+
+Source      : nginx.service (systemd)
+Description : A high performance web server and a reverse proxy server
+Unit File   : /lib/systemd/system/nginx.service
+Logs        : journalctl -u nginx.service
+Sockets     : 0.0.0.0:80 (TCP | LISTENING)
+              0.0.0.0:443 (TCP | LISTENING)
+
+----- [pid: 1202] -----
+Target      : nginx
+
+Process     : nginx (pid 1202)
+User        : www-data
+Command     : nginx: worker process
+Started     : 6 days ago (Tue 2026-11-24 12:22:48 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → nginx (pid 1201) → nginx (pid 1202)
+
+Source      : nginx.service (systemd)
+Description : A high performance web server and a reverse proxy server
+Unit File   : /lib/systemd/system/nginx.service
+Logs        : journalctl -u nginx.service
+
+----- [pid: 1203] -----
+Target      : nginx
+
+Process     : nginx (pid 1203)
+User        : www-data
+Command     : nginx: worker process
+Started     : 6 days ago (Tue 2026-11-24 12:22:48 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → nginx (pid 1201) → nginx (pid 1203)
+
+Source      : nginx.service (systemd)
+Description : A high performance web server and a reverse proxy server
+Unit File   : /lib/systemd/system/nginx.service
+Logs        : journalctl -u nginx.service
+
+Processes   : 3 of 26 match

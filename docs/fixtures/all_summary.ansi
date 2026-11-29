@@ -1,0 +1,25 @@
+[94mSnapshot[0m    : webbox · Mon 2026-11-30 12:22:48 +00:00
+
+[96msystemd[0m [90m· 21 processes[0m
+  postgresql@16-main.service      4  postgres
+  nginx.service                   3  nginx
+  ssh.service                     3  sshd
+  containerd.service              2  containerd, containerd-shim
+  pm2-deploy.service              2  PM2 v5.3.1: God, node
+  session-3.scope                 2  rsync, ssh
+  apt-daily-upgrade.service       1  unattended-upgr
+  cron.service                    1  cron
+  docker.service                  1  dockerd
+  systemd-journald.service        1  systemd-journald
+  systemd-logind.service          1  systemd-logind
+[96mshell[0m [90m· 2 processes[0m
+  bash                            2  python3, ngrok  [91m⚠ 1[0m
+[96mcontainer[0m [90m· 1 process[0m
+  expense-manager-api-1 (docker)  1  gunicorn  [91m⚠ 1[0m
+[96minit[0m [90m· 1 process[0m
+  systemd                         1  systemd
+[96mssh[0m [90m· 1 process[0m
+  sshd                            1  bash
+
+[94mProcesses[0m   : 26
+[91mWarnings[0m    : 2 processes with warnings (witr all --warnings)

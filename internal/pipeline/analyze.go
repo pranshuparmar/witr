@@ -72,7 +72,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	var childPIDs []int
 	var childProcesses []model.Process
 	if (cfg.Verbose || cfg.Tree) && proc.PID > 0 {
-		snapshot, err := procpkg.ListProcessSnapshot()
+		snapshot, err := procpkg.SharedProcessSnapshot()
 		if err == nil {
 			for _, p := range snapshot {
 				if p.PPID == proc.PID {

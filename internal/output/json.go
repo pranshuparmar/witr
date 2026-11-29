@@ -42,19 +42,27 @@ func toShort(p model.Process) shortProcess {
 }
 
 func ToShortJSON(r model.Result) (string, error) {
+	return MarshalJSON(shortValue(r))
+}
+
+func shortValue(r model.Result) []shortProcess {
 	ancestry := make([]shortProcess, len(r.Ancestry))
 	for i, p := range r.Ancestry {
 		ancestry[i] = toShort(p)
 	}
-	return MarshalJSON(ancestry)
+	return ancestry
 }
 
 func ToTreeJSON(r model.Result) (string, error) {
-	type treeResult struct {
-		Ancestry []shortProcess
-		Children []shortProcess `json:",omitempty"`
-	}
+	return MarshalJSON(treeValue(r))
+}
 
+type treeResult struct {
+	Ancestry []shortProcess
+	Children []shortProcess `json:",omitempty"`
+}
+
+func treeValue(r model.Result) treeResult {
 	res := treeResult{
 		Ancestry: make([]shortProcess, len(r.Ancestry)),
 	}
@@ -69,17 +77,21 @@ func ToTreeJSON(r model.Result) (string, error) {
 			res.Children[i] = toShort(p)
 		}
 	}
-
-	return MarshalJSON(res)
+	return res
 }
 
 func ToWarningsJSON(r model.Result) (string, error) {
-	type warningResult struct {
-		PID      int
-		Process  string
-		Command  string
-		Warnings []string
-	}
+	return MarshalJSON(warningsValue(r))
+}
+
+type warningResult struct {
+	PID      int
+	Process  string
+	Command  string
+	Warnings []string
+}
+
+func warningsValue(r model.Result) warningResult {
 
 	procName := "unknown"
 	if len(r.Ancestry) > 0 {
@@ -98,23 +110,26 @@ func ToWarningsJSON(r model.Result) (string, error) {
 		warnings = []string{}
 	}
 
-	res := warningResult{
+	return warningResult{
 		PID:      r.Process.PID,
 		Process:  procName,
 		Command:  cmdLine,
 		Warnings: warnings,
 	}
-
-	return MarshalJSON(res)
 }
 
 func ToEnvJSON(r model.Result) (string, error) {
-	type envResult struct {
-		PID     int
-		Process string
-		Command string
-		Env     []string
-	}
+	return MarshalJSON(envValue(r))
+}
+
+type envResult struct {
+	PID     int
+	Process string
+	Command string
+	Env     []string
+}
+
+func envValue(r model.Result) envResult {
 
 	procName := "unknown"
 	if len(r.Ancestry) > 0 {
@@ -123,12 +138,10 @@ func ToEnvJSON(r model.Result) (string, error) {
 		procName = r.Process.Command
 	}
 
-	res := envResult{
+	return envResult{
 		PID:     r.Process.PID,
 		Process: procName,
 		Command: r.Process.Cmdline,
 		Env:     r.Process.Env,
 	}
-
-	return MarshalJSON(res)
 }

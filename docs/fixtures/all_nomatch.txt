@@ -1,0 +1,5 @@
+Snapshot    : webbox · Mon 2026-11-30 12:22:48 +00:00
+
+Processes   : 0 of 26 match
+Not read    : 1
+  name nosuchthing: no running process or service named "nosuchthing"

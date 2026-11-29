@@ -30,32 +30,155 @@ const HELP = `Available commands in this playground:
 Everything here runs against a ${ESC.dimYellow}simulated${ESC.reset} machine — nothing touches your computer.
 Type ${ESC.cyan}witr node${ESC.reset} to start, or open the tutorial with the button on the left.`;
 
-const WITR_HELP = `witr — Why Is This Running?
-
-Explains where a running thing came from, how it started, and what chain of
-systems is responsible for it existing right now.
+// witr --help and witr all --help, exactly as cobra prints them;
+// scripts/check-fixtures.mjs compares them with docs/fixtures/help_*.txt.
+export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.
 
 Usage:
-  witr [flags] [name...]
+  witr [process name...] [flags]
+  witr [command]
+
+Examples:
+
+  # Inspect a running process by name
+  witr redis-server
+
+  # Look up a process by PID
+  witr --pid 1234
+
+  # Find the process listening on a specific port
+  witr --port 5432
+
+  # Find the process holding a file open
+  witr --file /var/lib/dpkg/lock
+
+  # Inspect a container by name
+  witr --container redis
+
+  # Inspect a process by name with exact matching (no fuzzy search)
+  witr bun --exact
+
+  # Show the full process ancestry (who started whom)
+  witr mysqld --tree
+
+  # Show only warnings (running as root, public bind, restarts, ...)
+  witr dockerd --warnings
+
+  # Display only environment variables of the process
+  witr --pid 1234 --env
+
+  # Short, single-line output (useful for scripts)
+  witr --port 22 --short
+
+  # Disable colorized output (CI or piping)
+  witr --port 5432 --no-color
+
+  # Output machine-readable JSON
+  witr --port 3000 --json
+
+  # Show extended process information (memory, I/O, file descriptors)
+  witr mysqld --verbose
+
+  # Combine flags: inspect port, show environment variables, output JSON
+  witr --port 8080 --env --json
+
+  # Multiple inputs
+  witr mysqld redis-server
+  witr --port 8080 --port 3000
+  witr --pid 1234 --pid 5678
+
+  # Mixed inputs
+  witr redis-server --pid 1234 --port 8080
+
+  # Every running process, or every one that matches (see witr all --help)
+  witr all --summary
+  witr all nginx
+
+
+Available Commands:
+  all         Explain every running process, or every one that matches
+  completion  Generate the autocompletion script for the specified shell
+  help        Help about any command
 
 Flags:
-  -c, --container strings  container(s) to look up (repeatable)
-      --env                show environment variables for the process
-  -x, --exact              use exact name matching (no substring search)
-  -f, --file strings       file(s) held open by a process (repeatable)
-  -h, --help               help for witr
-  -i, --interactive        interactive mode (TUI)
-      --json               show result as JSON
-      --no-color           disable colorized output
-  -p, --pid strings        pid(s) to look up (repeatable)
-  -o, --port strings       port(s) to look up (repeatable)
-  -s, --short              show only ancestry
-  -t, --tree               show only ancestry as a tree
-      --verbose            show extended process information
-  -v, --version            version for witr
-      --warnings           show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               use exact name matching (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 
-Positional arguments are treated as process or service names (substring match).`;
+Use "witr [command] --help" for more information about a command.
+`;
+
+export const WITR_ALL_HELP = `witr all explains every running process at one moment, with the same answer witr gives for one process: what started it and what keeps it running. Names and the filter flags narrow it to the processes that match. Every output mode of witr works here too, and --summary shows the whole set at a glance.
+
+Usage:
+  witr all [process name...] [flags]
+
+Examples:
+
+  # Explain every running process
+  witr all
+
+  # The whole machine at a glance, grouped by what keeps each process running
+  witr all --summary
+
+  # One tree of every process, labelled with what started each one
+  witr all --summary --tree
+
+  # Every process named nginx, where witr nginx would ask you to pick one
+  witr all nginx
+
+  # Every process with warnings
+  witr all --warnings
+
+  # What nothing explains, one line each
+  witr all --source unknown --short
+
+  # Everything listening on this machine, and why it runs
+  witr all --listening
+
+  # A user's processes that started in the last hour
+  witr all --user postgres --since 1h
+
+  # Everything a process started, directly or through others
+  witr all --parent 1234
+
+  # A snapshot to keep, for review later with your own tools
+  witr all --json > snapshot.json
+
+
+Flags:
+  -c, --container strings   only processes in these containers (repeatable)
+      --env                 show environment variables for each process
+  -x, --exact               match names and containers exactly (no substring search)
+  -f, --file strings        only processes holding these files open (repeatable)
+  -h, --help                help for all
+      --json                show result as JSON
+      --listening           only processes with a listening socket
+      --no-color            disable colorized output
+      --parent strings      only processes started by these pids, directly or through others (repeatable)
+  -p, --pid strings         only these pids (repeatable)
+  -o, --port strings        only processes listening on these ports (repeatable)
+  -s, --short               show only ancestry
+      --since string        only processes started at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)
+      --source strings      only processes started by these sources: container, ssh, shell, systemd, launchd, bsdrc, supervisor, cron, windows_service, init, unknown (repeatable)
+      --summary             show the processes as a whole: grouped by source, or one tree with --tree
+  -t, --tree                show only ancestry as a tree
+  -u, --user strings        only processes owned by these users, by name or uid (repeatable)
+      --verbose             show extended process information
+      --warnings            show only processes with warnings
+`;
 
 export class Shell {
   constructor(world) {
@@ -160,18 +283,34 @@ export class Shell {
   }
 
   witr(args) {
-    const { targets, flags, errors } = parse(args);
-    if (flags.help) return { output: WITR_HELP + '\n', exit: 0 };
-    if (flags.version) return { output: `witr ${this.version}\n`, exit: 0 };
+    const parsed = parse(args);
+    const { targets, flags, errors } = parsed;
+    if (parsed.command === 'help') return this.witrHelp(parsed.args);
+    if (parsed.command === 'completion') {
+      return { output: `Shell completion scripts aren't part of the playground. On your machine, run ${ESC.cyan}witr completion bash${ESC.reset} (or zsh, fish, powershell).\n`, exit: 0 };
+    }
+    if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
     if (errors.length > 0) {
       return { output: errors.map((e) => `Error: ${e}`).join('\n') + '\n', exit: EXIT.INVALID_INPUT };
     }
+    if (parsed.command === 'all') {
+      const { text, exit } = this.engine.runAll(parsed, this.version);
+      return { output: text, exit };
+    }
+    if (flags.version) return { output: `witr ${this.version}\n`, exit: 0 };
     // No targets, or explicit -i → launch the TUI.
     if (targets.length === 0 || flags.interactive) {
       return { output: '', exit: 0, action: 'tui' };
     }
     const { text, exit } = this.engine.run({ targets, flags });
     return { output: text, exit };
+  }
+
+  // witrHelp mirrors cobra's help command: witr help [command].
+  witrHelp(args) {
+    if (args.length === 0) return { output: WITR_HELP, exit: 0 };
+    if (args[0] === 'all') return { output: WITR_ALL_HELP, exit: 0 };
+    return { output: `Unknown help topic [\`${args.join(' ')}\`]\nRun 'witr --help' for usage.\n`, exit: 0 };
   }
 
   // ---- filesystem flavour ----------------------------------------------
@@ -289,7 +428,7 @@ export class Shell {
   }
 
   man(args) {
-    if (args[0] === 'witr') return { output: WITR_HELP + '\n', exit: 0 };
+    if (args[0] === 'witr') return { output: WITR_HELP, exit: 0 };
     return { output: `No manual entry for ${args[0] || ''}\n`, exit: 1 };
   }
 }

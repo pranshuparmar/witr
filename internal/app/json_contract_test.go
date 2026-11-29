@@ -34,6 +34,17 @@ func TestJSONContract(t *testing.T) {
 	contractFill(reflect.ValueOf(&cm).Elem())
 	target := model.Target{Type: model.TargetName, Value: "x"}
 
+	// A snapshot whose one result has a parent above it, so the tree of
+	// --summary --tree has a node with children.
+	var snap model.Snapshot
+	contractFill(reflect.ValueOf(&snap).Elem())
+	parent := snap.Results[0].Process
+	parent.PID = 2
+	snap.Results[0].Ancestry = []model.Process{parent, snap.Results[0].Process}
+	all := func(view output.AllView) func() (string, error) {
+		return func() (string, error) { return output.AllToJSON(snap, view) }
+	}
+
 	shapes := []struct {
 		name string
 		json func() (string, error)
@@ -51,6 +62,13 @@ func TestJSONContract(t *testing.T) {
 		{"ambiguous container", func() (string, error) {
 			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}), nil
 		}},
+		{"witr all --json", all(output.AllStandard)},
+		{"witr all --short --json", all(output.AllShort)},
+		{"witr all --tree --json", all(output.AllTree)},
+		{"witr all --warnings --json", all(output.AllWarnings)},
+		{"witr all --env --json", all(output.AllEnv)},
+		{"witr all --summary --json", all(output.AllSummary)},
+		{"witr all --summary --tree --json", all(output.AllSummaryTree)},
 	}
 
 	var b strings.Builder

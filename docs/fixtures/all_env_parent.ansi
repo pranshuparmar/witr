@@ -1,0 +1,16 @@
+[94mSnapshot[0m    : webbox · Mon 2026-11-30 12:22:48 +00:00
+
+[96m----- [pid: 14233] -----[0m
+[94mProcess[0m     : [92mnode[0m ([90mpid 14233[0m)
+[94mCommand[0m     : node /srv/expense-manager/index.js
+[94mEnvironment[0m :
+  NODE_ENV=production
+  PORT=5000
+  PM2_HOME=/home/deploy/.pm2
+  PM2_USAGE=CLI
+  DATABASE_URL=postgres://app@127.0.0.1:5432/expenses
+  REDIS_URL=redis://127.0.0.1:6379
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  PWD=/srv/expense-manager
+
+[94mProcesses[0m   : 1 of 26 match

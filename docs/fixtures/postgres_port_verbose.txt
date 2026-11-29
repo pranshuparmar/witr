@@ -3,7 +3,7 @@ Target      : postgres
 Process     : postgres (pid 2010)
 User        : postgres
 Command     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
-Started     : 6 days ago (Mon 2026-09-28 10:28:38 +00:00)
+Started     : 6 days ago (Tue 2026-11-24 12:22:48 +00:00)
 
 Why It Exists :
   systemd (pid 1) → postgres (pid 2010)

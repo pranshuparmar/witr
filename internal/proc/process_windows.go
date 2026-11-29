@@ -71,6 +71,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:         windowsHealth(rss, cpuTime, suspendedPIDs()[pid]),
 		Forked:         "unknown",
 		Env:            info.Env,
+		EnvUnreadable:  !info.EnvRead,
 		Service:        serviceName,
 		Container:      container,
 		ExeDeleted:     isWindowsBinaryDeleted(info.Exe),

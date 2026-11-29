@@ -20,9 +20,9 @@ func TestPrintMultiMatch(t *testing.T) {
 		var buf bytes.Buffer
 		outp := output.NewPrinter(&buf)
 		// Anchor on our own PID so ReadProcess succeeds deterministically.
-		printMultiMatch(outp, []int{os.Getpid()}, color, "witr --pid 1234")
+		printMultiMatch(outp, []int{os.Getpid()}, color, "witr --pid 1234", "witr all node")
 		out := buf.String()
-		if !strings.Contains(out, "Multiple matching processes") || !strings.Contains(out, "witr --pid 1234") {
+		if !strings.Contains(out, "Multiple matching processes") || !strings.Contains(out, "witr --pid 1234") || !strings.Contains(out, "Or explain every match:\n  witr all node") {
 			t.Errorf("color=%v: printMultiMatch output wrong:\n%s", color, out)
 		}
 		if strings.Contains(out, `\n`) {

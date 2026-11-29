@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -37,7 +38,14 @@ var rootlessBins = map[string]bool{
 // dockerLikeList lists running containers via a docker-compatible CLI,
 // narrowed by any extra `ps` arguments (e.g. "--filter", "id=<id>").
 func dockerLikeList(bin, runtime string, filters ...string) []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	matches, _ := dockerLikeListWithin(runtimeQueryTimeout, bin, runtime, filters...)
+	return matches
+}
+
+// dockerLikeListWithin is dockerLikeList with its own time limit, reporting
+// whether the runtime answered.
+func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 
 	// {{.Labels}} returns the full label map as comma-separated key=value
@@ -60,9 +68,9 @@ func dockerLikeList(bin, runtime string, filters ...string) []*model.ContainerMa
 	args := append([]string{"ps", "--no-trunc", "--format", format}, filters...)
 	out, err := runtimeCommand(ctx, bin, args...).Output()
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return parseDockerLikeList(string(out), runtime)
+	return parseDockerLikeList(string(out), runtime), nil
 }
 
 // listFieldSep separates the fields of a `ps --format` line. A command can hold
@@ -171,6 +179,7 @@ func dockerLikeHostPID(bin, id string) int {
 // Reading the whole document rather than a template keeps a field one runtime
 // lacks from failing the rest.
 type containerInspect struct {
+	ID    string `json:"Id"`
 	Name  string
 	State struct {
 		Pid       int
@@ -207,11 +216,14 @@ type cachedInspect struct {
 // each call to a rootless runtime costs most of a second, so documents are
 // kept briefly.
 func inspectContainer(bin, id string) (containerInspect, bool) {
+	if batch.Active() {
+		prefetchInspect(bin)
+	}
 	key := bin + "|" + id
 	inspectMu.Lock()
 	c, hit := inspectCache[key]
 	inspectMu.Unlock()
-	if hit && time.Since(c.at) < inspectCacheTTL {
+	if hit && batch.Fresh(time.Since(c.at), inspectCacheTTL) {
 		return c.doc, c.ok
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
@@ -224,6 +236,78 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 	inspectCache[key] = c
 	inspectMu.Unlock()
 	return c.doc, c.ok
+}
+
+// A batch run lists each runtime's containers once and inspects them all in
+// one call, instead of twice per container: a rootless runtime takes most of a
+// second per call.
+var (
+	runtimeListings batch.Memo[string, []*model.ContainerMatch]
+	inspectedAll    batch.Memo[string, bool]
+)
+
+// listedContainers is bin's running containers, listed once per batch run.
+// Every container of the run depends on this one listing, so a slow runtime
+// gets a longer limit and a second try.
+func listedContainers(bin string) []*model.ContainerMatch {
+	return runtimeListings.Get(bin, func() []*model.ContainerMatch {
+		label, ok := dockerLikeRuntimeLabels[bin]
+		if !ok {
+			return nil
+		}
+		for range 2 {
+			if matches, err := dockerLikeListWithin(2*runtimeQueryTimeout, bin, label); err == nil {
+				return matches
+			}
+		}
+		return nil
+	})
+}
+
+// runtimeContainers is bin's running containers. In a batch run every lookup
+// shares the run's one listing (copied, so no caller changes another's);
+// outside one each call lists afresh.
+func runtimeContainers(bin string) []*model.ContainerMatch {
+	if !batch.Active() {
+		return dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
+	}
+	listed := listedContainers(bin)
+	out := make([]*model.ContainerMatch, len(listed))
+	for i, c := range listed {
+		m := *c
+		out[i] = &m
+	}
+	return out
+}
+
+// prefetchInspect inspects every listed container of bin in one call and
+// keeps the documents for the rest of the run.
+func prefetchInspect(bin string) {
+	inspectedAll.Get(bin, func() bool {
+		var ids []string
+		for _, c := range listedContainers(bin) {
+			if isValidContainerID(c.ID) {
+				ids = append(ids, c.ID)
+			}
+		}
+		if len(ids) == 0 {
+			return true
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*runtimeQueryTimeout)
+		defer cancel()
+		// A container that stops meanwhile fails its part only; the rest
+		// still print, one document per line.
+		out, _ := runtimeCommand(ctx, bin, append([]string{"inspect", "--format", "{{json .}}"}, ids...)...).Output()
+		now := time.Now()
+		inspectMu.Lock()
+		defer inspectMu.Unlock()
+		for _, line := range strings.Split(string(out), "\n") {
+			if doc, ok := parseContainerInspect([]byte(line)); ok && doc.ID != "" {
+				inspectCache[bin+"|"+doc.ID] = cachedInspect{doc: doc, ok: true, at: now}
+			}
+		}
+		return true
+	})
 }
 
 func parseContainerInspect(doc []byte) (containerInspect, bool) {

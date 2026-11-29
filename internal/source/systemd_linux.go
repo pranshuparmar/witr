@@ -12,6 +12,7 @@ import (
 	"time"
 
 	sd "github.com/coreos/go-systemd/v22/dbus"
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -62,36 +63,90 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 // enrichFromSystemd fills Description, UnitFile, NRestarts and (for timer-
 // triggered services) the schedule via systemd's D-Bus API. Every step is
 // best-effort: a missing bus, a permission error, or an unloaded unit just
-// leaves the corresponding field empty rather than failing detection. This
-// replaces forking `systemctl show` (2-3 processes per report) with a single
-// short-lived D-Bus connection.
+// leaves the corresponding field empty rather than failing detection. A run
+// over many processes reads each unit once, over one connection.
 func enrichFromSystemd(src *model.Source, unitName string) {
 	if unitName == "" {
 		return
 	}
+	unit := unitMemo.Get(unitName, func() model.Source { return readUnit(unitName) })
+	if unit.Description != "" {
+		src.Description = unit.Description
+	}
+	if unit.UnitFile != "" {
+		src.UnitFile = unit.UnitFile
+	}
+	for k, v := range unit.Details {
+		src.Details[k] = v
+	}
+}
+
+var unitMemo batch.Memo[string, model.Source]
+
+// readUnit reads what enrichFromSystemd shows of a unit.
+func readUnit(unitName string) model.Source {
+	unit := model.Source{Details: map[string]string{}}
 
 	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
 	defer cancel()
 
-	conn, err := sd.NewSystemConnectionContext(ctx)
-	if err != nil {
-		return // no usable bus — keep the cgroup-derived unit name only
+	conn, release := systemdConn(ctx)
+	if conn == nil {
+		return unit // no usable bus — keep the cgroup-derived unit name only
 	}
-	defer conn.Close()
+	defer release()
 
-	if unit, err := conn.GetUnitPropertiesContext(ctx, unitName); err == nil {
-		applyUnitProperties(src, unitName, unit)
+	if props, err := conn.GetUnitPropertiesContext(ctx, unitName); err == nil {
+		applyUnitProperties(&unit, unitName, props)
 	}
 
 	if strings.HasSuffix(unitName, ".service") {
 		if svc, err := conn.GetUnitTypePropertiesContext(ctx, unitName, "Service"); err == nil {
-			src.Details["NRestarts"] = restartCount(svc)
+			unit.Details["NRestarts"] = restartCount(svc)
 		}
 		timerUnit := strings.TrimSuffix(unitName, ".service") + ".timer"
 		if sched := timerSchedule(ctx, conn, timerUnit); sched != "" {
-			src.Details["schedule"] = sched
+			unit.Details["schedule"] = sched
 		}
 	}
+	return unit
+}
+
+// systemdConn connects to systemd for one lookup. A batch run shares one
+// connection, closed when the run ends.
+func systemdConn(ctx context.Context) (conn *sd.Conn, release func()) {
+	if !batch.Active() {
+		conn, err := sd.NewSystemConnectionContext(ctx)
+		if err != nil {
+			return nil, nil
+		}
+		return conn, conn.Close
+	}
+	conn = connMemo.Get(struct{}{}, sharedSystemdConn)
+	return conn, func() {}
+}
+
+var connMemo batch.Memo[struct{}, *sd.Conn]
+
+// sharedSystemdConn opens the connection a batch run shares. Its context
+// lives as long as the run, since the connection closes when it is done; only
+// connecting is bounded by the usual timeout.
+func sharedSystemdConn() *sd.Conn {
+	ctx, cancel := context.WithCancel(context.Background())
+	timer := time.AfterFunc(dbusTimeout, cancel)
+	conn, err := sd.NewSystemConnectionContext(ctx)
+	if !timer.Stop() || err != nil {
+		cancel()
+		if conn != nil {
+			conn.Close()
+		}
+		return nil
+	}
+	batch.OnEnd(func() {
+		conn.Close()
+		cancel()
+	})
+	return conn
 }
 
 // applyUnitProperties takes a unit's description and file from its D-Bus

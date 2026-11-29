@@ -28,19 +28,23 @@ func resolveDockerProxyContainer(cmdline string) string {
 // serving every port it publishes, so only the runtime can say which
 // container a port belongs to: Docker Desktop's backend on Windows and macOS
 // (older releases: vpnkit and com.docker.proxy) and, on Windows, the relay
-// for a WSL2 VM's ports; rootless Podman's rootlessport and pasta; and
-// RootlessKit, behind rootless nerdctl and Docker's rootless mode.
+// for a WSL2 VM's ports; rootless Podman's rootlessport and pasta, and
+// gvproxy, which publishes the ports of a Podman machine's VM (macOS,
+// Windows); and RootlessKit, behind rootless nerdctl and Docker's rootless
+// mode.
 var portForwarders = map[string]bool{
 	"com.docker.backend.exe": true,
 	"com.docker.proxy.exe":   true,
 	"vpnkit.exe":             true,
 	"wslrelay.exe":           true,
+	"gvproxy.exe":            true,
 	"com.docker.backend":     true,
 	"com.docker.vpnkit":      true,
 	"vpnkit-bridge":          true,
 	"rootlessport":           true,
 	"rootlesskit":            true,
 	"pasta":                  true,
+	"gvproxy":                true,
 }
 
 // isPortForwarder reports whether a process name is one of portForwarders;

@@ -93,6 +93,10 @@ func _genExamples() string {
 
   # Mixed inputs
   witr redis-server --pid 1234 --port 8080
+
+  # Every running process, or every one that matches (see witr all --help)
+  witr all --summary
+  witr all nginx
 `
 }
 
@@ -153,6 +157,8 @@ func Execute() {
 }
 
 func init() {
+	addAllFlags(allCmd)
+	rootCmd.AddCommand(allCmd)
 	rootCmd.InitDefaultCompletionCmd()
 	rootCmd.Version = version
 	rootCmd.SetVersionTemplate(fmt.Sprintf("witr {{.Version}} (commit %s, built %s)\n", commit, buildDate))
@@ -162,16 +168,20 @@ func init() {
 	rootCmd.Flags().StringSliceP("port", "o", nil, "port(s) to look up (repeatable)")
 	rootCmd.Flags().StringSliceP("file", "f", nil, "file(s) held open by a process (repeatable)")
 	rootCmd.Flags().StringSliceP("container", "c", nil, "container(s) to look up (repeatable)")
-	rootCmd.Flags().BoolP("short", "s", false, "show only ancestry")
-	rootCmd.Flags().BoolP("tree", "t", false, "show only ancestry as a tree")
-	rootCmd.Flags().Bool("json", false, "show result as JSON")
+	addOutputFlags(rootCmd)
 	rootCmd.Flags().Bool("warnings", false, "show only warnings")
-	rootCmd.Flags().Bool("no-color", false, "disable colorized output")
 	rootCmd.Flags().Bool("env", false, "show environment variables for the process")
-	rootCmd.Flags().Bool("verbose", false, "show extended process information")
 	rootCmd.Flags().BoolP("exact", "x", false, "use exact name matching (no substring search)")
 	rootCmd.Flags().BoolP("interactive", "i", false, "interactive mode (TUI)")
+}
 
+// addOutputFlags adds the output flags witr and witr all share.
+func addOutputFlags(cmd *cobra.Command) {
+	cmd.Flags().BoolP("short", "s", false, "show only ancestry")
+	cmd.Flags().BoolP("tree", "t", false, "show only ancestry as a tree")
+	cmd.Flags().Bool("json", false, "show result as JSON")
+	cmd.Flags().Bool("no-color", false, "disable colorized output")
+	cmd.Flags().Bool("verbose", false, "show extended process information")
 }
 
 // appFlags holds all parsed CLI flags for convenience.
@@ -234,7 +244,7 @@ func runApp(cmd *cobra.Command, args []string) error {
 
 	for i, t := range targets {
 		if multiMode && !flags.json {
-			printDivider(outp, t, colorEnabled, i > 0)
+			printDivider(outw, t, colorEnabled, i > 0)
 		}
 
 		exitCode := processTarget(cmd, outw, outp, t, flags, multiMode, &jsonResults)
@@ -494,16 +504,8 @@ func targetLabel(t model.Target) string {
 	}
 }
 
-func printDivider(outp output.Printer, t model.Target, colorEnabled bool, needsNewline bool) {
-	label := targetLabel(t)
-	if needsNewline {
-		outp.Println()
-	}
-	if colorEnabled {
-		outp.Printf("%s----- [%s] -----%s\n", output.ColorCyan, label, output.ColorReset)
-	} else {
-		outp.Printf("----- [%s] -----\n", label)
-	}
+func printDivider(w io.Writer, t model.Target, colorEnabled bool, needsNewline bool) {
+	output.PrintDivider(w, targetLabel(t), colorEnabled, needsNewline)
 }
 
 // jsonErrorEntry returns a JSON string representing a failed target lookup.
@@ -595,7 +597,7 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 			if flags.env {
 				hint = "witr --pid <pid> --env"
 			}
-			printMultiMatch(outp, pids, colorEnabled, hint)
+			printMultiMatch(outp, pids, colorEnabled, hint, allHint(t, flags.exact, flags.env))
 		}
 		return ExitInvalidInput
 	}
@@ -684,7 +686,7 @@ func processEnvTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 			if flags.json {
 				emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(pids)), processMatches(pids)), multiMode, jsonResults)
 			} else {
-				printMultiMatch(outp, pids, colorEnabled, "witr --pid <pid> --env")
+				printMultiMatch(outp, pids, colorEnabled, "witr --pid <pid> --env", allHint(t, flags.exact, true))
 			}
 			return ExitInvalidInput
 		}
@@ -863,7 +865,7 @@ func processMatches(pids []int) []processMatch {
 	return matches
 }
 
-func printMultiMatch(outp output.Printer, pids []int, colorEnabled bool, hint string) {
+func printMultiMatch(outp output.Printer, pids []int, colorEnabled bool, hint, allHint string) {
 	outp.Printf("Multiple matching processes found:\n\n")
 	for i, m := range processMatches(pids) {
 		if colorEnabled {
@@ -877,6 +879,10 @@ func printMultiMatch(outp output.Printer, pids []int, colorEnabled bool, hint st
 	}
 	outp.Printf("\nRe-run with:\n")
 	outp.Printf("  %s\n", hint)
+	if allHint != "" {
+		outp.Printf("\nOr explain every match:\n")
+		outp.Printf("  %s\n", allHint)
+	}
 }
 
 func printContainerMultiMatch(outp output.Printer, matches []*model.ContainerMatch, colorEnabled bool) {

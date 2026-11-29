@@ -19,14 +19,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/colorprofile"
+	"github.com/pranshuparmar/witr/internal/app"
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/snapshot"
 	"github.com/pranshuparmar/witr/pkg/model"
+	"github.com/spf13/cobra"
 )
 
 // ---- world schema (subset the fixtures need) --------------------------------
@@ -60,6 +65,7 @@ type proc struct {
 	Warnings                       []string
 }
 type world struct {
+	Hostname   string                `json:"hostname"`
 	Processes  []proc                `json:"processes"`
 	Containers []container           `json:"containers"`
 	Locks      []lock                `json:"locks"`
@@ -92,8 +98,10 @@ type fixture struct {
 }
 
 func main() {
-	// The playground (docs/js/ansi.js) renders a 256-color terminal.
+	// The playground (docs/js/ansi.js) renders a 256-color terminal, and shows
+	// times in UTC.
 	output.SetColorProfile(colorprofile.ANSI256)
+	time.Local = time.UTC
 
 	root := repoRoot()
 	var w world
@@ -180,12 +188,249 @@ func main() {
 			"pid": strconv.Itoa(pid),
 		})
 	}
+
+	for _, c := range allCases() {
+		snap := buildSnapshot(w, byPID, now, c)
+		for _, color := range []bool{false, true} {
+			var buf bytes.Buffer
+			output.RenderAll(&buf, snap, output.AllOptions{View: c.view, Verbose: c.verbose, Color: color})
+			if c.view == output.AllShort {
+				// What the terminal shows: --short's errors go to stderr.
+				output.RenderAllErrors(&buf, snap, color)
+			}
+			ext := ".txt"
+			if color {
+				ext = ".ansi"
+			}
+			if err := os.WriteFile(filepath.Join(outDir, c.name+ext), buf.Bytes(), 0o644); err != nil {
+				panic(err)
+			}
+		}
+		cases = append(cases, map[string]string{"name": c.name, "kind": "all", "args": c.args})
+	}
+
+	// The playground's copies of witr's help must match cobra's own.
+	witr := app.Root()
+	witr.InitDefaultHelpCmd()
+	witr.InitDefaultVersionFlag()
+	allCmd, _, _ := witr.Find([]string{"all"})
+	for name, cmd := range map[string]*cobra.Command{"help_witr": witr, "help_witr_all": allCmd} {
+		cmd.InitDefaultHelpFlag()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		if err := cmd.Help(); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".txt"), buf.Bytes(), 0o644); err != nil {
+			panic(err)
+		}
+	}
+
 	meta["cases"] = cases
 	b, _ := json.MarshalIndent(meta, "", "  ")
 	if err := os.WriteFile(filepath.Join(outDir, "_meta.json"), b, 0o644); err != nil {
 		panic(err)
 	}
-	fmt.Printf("wrote %d fixtures to %s\n", len(fixtures), outDir)
+	fmt.Printf("wrote %d fixtures to %s\n", len(cases), outDir)
+}
+
+// allCase is a `witr all` fixture: args is the command line the playground
+// runs, and the rest is what witr makes of it.
+type allCase struct {
+	name, args  string
+	view        output.AllView
+	verbose     bool
+	names       []string
+	exact       bool
+	pids, ports []int
+	containers  []string
+	filter      snapshot.Filter
+	since       time.Duration // filter.Since, back from the pinned clock
+}
+
+func allCases() []allCase {
+	return []allCase{
+		{name: "all_summary", args: "--summary", view: output.AllSummary},
+		{name: "all_summary_tree", args: "--summary --tree", view: output.AllSummaryTree},
+		{name: "all_short", args: "--short", view: output.AllShort},
+		{name: "all_nginx", args: "nginx", view: output.AllStandard, names: []string{"nginx"}},
+		{name: "all_warnings", args: "--warnings", view: output.AllWarnings, filter: snapshot.Filter{Warnings: true}},
+		{name: "all_tree_deploy", args: "--tree --user deploy", view: output.AllTree, filter: snapshot.Filter{Users: []string{"deploy"}}},
+		{name: "all_env_parent", args: "--env --parent 5034", view: output.AllEnv, filter: snapshot.Filter{Parents: []int{5034}}},
+		{name: "all_listening_tree", args: "--listening --summary --tree", view: output.AllSummaryTree, filter: snapshot.Filter{Listening: true}},
+		{name: "all_since_short", args: "--since 1h --short", view: output.AllShort, since: time.Hour},
+		{name: "all_containers", args: "--container expense-manager --summary", view: output.AllSummary, containers: []string{"expense-manager"}},
+		{name: "all_port_pid", args: "--port 5432 --pid 8123 --source systemd,shell", view: output.AllStandard, ports: []int{5432}, pids: []int{8123},
+			filter: snapshot.Filter{Sources: []model.SourceType{model.SourceSystemd, model.SourceShell}}},
+		{name: "all_verbose", args: "node --exact --verbose", view: output.AllStandard, verbose: true, names: []string{"node"}, exact: true},
+		{name: "all_nomatch", args: "nosuchthing --summary", view: output.AllSummary, names: []string{"nosuchthing"}},
+		{name: "all_port_container", args: "--port 8081 --port 6379 --short", view: output.AllShort, ports: []int{8081, 6379}},
+	}
+}
+
+// buildSnapshot is what `witr all` finds on the world for c: the target
+// filters as the playground resolves them, then every result checked
+// against the filter, as pipeline.AnalyzeAll does.
+func buildSnapshot(w world, byPID map[int]proc, now time.Time, c allCase) model.Snapshot {
+	snap := model.Snapshot{CapturedAt: now, Hostname: w.Hostname, Total: len(w.Processes)}
+	if c.since > 0 {
+		c.filter.Since = now.Add(-c.since)
+	}
+	targeted := len(c.names)+len(c.pids)+len(c.ports)+len(c.containers) > 0
+	f := c.filter
+	if targeted || len(f.Users)+len(f.Sources)+len(f.Parents) > 0 || !f.Since.IsZero() || f.Listening || f.Warnings {
+		snap.Filters = &model.SnapshotFilters{}
+	}
+
+	var allowed map[int]bool
+	var hidden []model.SnapshotError
+	type publishedBy struct {
+		c    container
+		port int
+	}
+	var published []publishedBy
+	fail := func(typ model.TargetType, value, msg string) model.SnapshotError {
+		return model.SnapshotError{Target: &model.Target{Type: typ, Value: value}, Error: msg}
+	}
+	if targeted {
+		allowed = map[int]bool{}
+		for _, name := range c.names {
+			hits := matchNames(w, name, c.exact)
+			if len(hits) == 0 {
+				snap.Errors = append(snap.Errors, fail(model.TargetName, name, fmt.Sprintf("no running process or service named %q", name)))
+			}
+			for _, pid := range hits {
+				allowed[pid] = true
+			}
+		}
+		for _, pid := range c.pids {
+			if _, ok := byPID[pid]; !ok {
+				snap.Errors = append(snap.Errors, fail(model.TargetPID, strconv.Itoa(pid), fmt.Sprintf("process %d does not exist", pid)))
+			}
+			allowed[pid] = true
+		}
+		for _, port := range c.ports {
+			hits := 0
+			for _, p := range w.Processes {
+				if snapshot.Listening(model.Process{Sockets: toModelProc(p, now).Sockets}) && listensOn(p, port) {
+					allowed[p.PID] = true
+					hits++
+				}
+			}
+			if hits == 0 {
+				// As with witr --port, a port only a container publishes
+				// stands for that container.
+				if m := publishingContainer(w, port); m != nil {
+					published = append(published, publishedBy{*m, port})
+				} else {
+					snap.Errors = append(snap.Errors, fail(model.TargetPort, strconv.Itoa(port), fmt.Sprintf("no process bound to or connected on port %d", port)))
+				}
+			}
+		}
+		inside := func(m container) int {
+			n := 0
+			for _, p := range w.Processes {
+				if p.ContainerID != "" && p.ContainerID == m.ID {
+					allowed[p.PID] = true
+					n++
+				}
+			}
+			return n
+		}
+		for _, pb := range published {
+			if inside(pb.c) == 0 {
+				hidden = append(hidden, fail(model.TargetPort, strconv.Itoa(pb.port), fmt.Sprintf("port %d is published by container %s, whose processes aren't visible from here; witr --port %d shows the container", pb.port, pb.c.Name, pb.port)))
+			}
+		}
+		for _, q := range c.containers {
+			matches := matchContainers(w, q, c.exact)
+			if len(matches) == 0 {
+				snap.Errors = append(snap.Errors, fail(model.TargetContainer, q, fmt.Sprintf("no container found matching %q", q)))
+			}
+			for _, m := range matches {
+				if inside(m) == 0 {
+					hidden = append(hidden, fail(model.TargetContainer, m.Name, fmt.Sprintf("container %s has no process visible from here; witr --container %s shows the container", m.Name, m.Name)))
+				}
+			}
+		}
+	}
+	snap.Errors = append(snap.Errors, hidden...)
+
+	pids := make([]int, 0, len(w.Processes))
+	for _, p := range w.Processes {
+		pids = append(pids, p.PID)
+	}
+	sort.Ints(pids)
+	for _, pid := range pids {
+		if allowed != nil && !allowed[pid] {
+			continue
+		}
+		r := buildResult(w, byPID, pid, now, fixture{kind: "pid"})
+		r.Target = model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}
+		if c.filter.Match(r) {
+			snap.Results = append(snap.Results, r)
+		}
+	}
+	return snap
+}
+
+// matchNames mirrors the playground's name resolution: a substring of the
+// command or command line, or with exact the command or a command-line token.
+func matchNames(w world, name string, exact bool) []int {
+	lower := strings.ToLower(name)
+	var hits []int
+	for _, p := range w.Processes {
+		comm, cmd := strings.ToLower(p.Command), strings.ToLower(p.Cmdline)
+		match := strings.Contains(comm, lower) || strings.Contains(cmd, lower)
+		if exact {
+			match = comm == lower || slices.ContainsFunc(strings.Fields(cmd), func(tok string) bool {
+				return tok == lower || tok[strings.LastIndex(tok, "/")+1:] == lower
+			})
+		}
+		if match {
+			hits = append(hits, p.PID)
+		}
+	}
+	return hits
+}
+
+// publishingContainer mirrors the playground's resolveContainerByPort: the
+// container whose published ports include port.
+func publishingContainer(w world, port int) *container {
+	re := regexp.MustCompile(`:(\d+)->`)
+	for i, c := range w.Containers {
+		for _, m := range re.FindAllStringSubmatch(c.Ports, -1) {
+			if m[1] == strconv.Itoa(port) {
+				return &w.Containers[i]
+			}
+		}
+	}
+	return nil
+}
+
+func listensOn(p proc, port int) bool {
+	for _, s := range p.Sockets {
+		if s.Port == port && (s.State == "LISTEN" || (s.State == "OPEN" && s.RemotePort == 0)) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchContainers(w world, q string, exact bool) []container {
+	lower := strings.ToLower(q)
+	var out []container
+	for _, c := range w.Containers {
+		fields := []string{c.Name, c.Image, c.Command, c.ComposeProject, c.ComposeService}
+		match := slices.ContainsFunc(fields, func(f string) bool { return strings.Contains(strings.ToLower(f), lower) })
+		if exact {
+			match = strings.ToLower(c.Name) == lower
+		}
+		if match {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func render(buf *bytes.Buffer, r model.Result, mode string, color bool) {

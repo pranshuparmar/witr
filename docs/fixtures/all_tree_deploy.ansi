@@ -1,0 +1,57 @@
+[94mSnapshot[0m    : webbox · Mon 2026-11-30 12:22:48 +00:00
+
+[96m----- [pid: 5034] -----[0m
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0m[92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
+    [95m└─ [0mnode ([90mpid 14233[0m)
+
+[96m----- [pid: 8123] -----[0m
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0msshd[0m ([90mpid 711[0m)
+    [95m└─ [0msshd[0m ([90mpid 40122[0m)
+      [95m└─ [0msshd[0m ([90mpid 40140[0m)
+        [95m└─ [0mbash[0m ([90mpid 40141[0m)
+          [95m└─ [0m[92mpython3[0m ([90mpid 8123[0m)
+
+[96m----- [pid: 14233] -----[0m
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
+    [95m└─ [0m[92mnode[0m ([90mpid 14233[0m)
+
+[96m----- [pid: 14290] -----[0m
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0msshd[0m ([90mpid 711[0m)
+    [95m└─ [0msshd[0m ([90mpid 40122[0m)
+      [95m└─ [0msshd[0m ([90mpid 40140[0m)
+        [95m└─ [0mbash[0m ([90mpid 40141[0m)
+          [95m└─ [0m[92mngrok[0m ([90mpid 14290[0m)
+
+[96m----- [pid: 27310] -----[0m
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0m[93m? (original parent exited)[0m
+    [95m└─ [0m[92mrsync[0m ([90mpid 27310[0m)
+      [95m└─ [0mssh ([90mpid 27311[0m)
+
+[96m----- [pid: 27311] -----[0m
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0m[93m? (original parent exited)[0m
+    [95m└─ [0mrsync[0m ([90mpid 27310[0m)
+      [95m└─ [0m[92mssh[0m ([90mpid 27311[0m)
+
+[96m----- [pid: 40140] -----[0m
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0msshd[0m ([90mpid 711[0m)
+    [95m└─ [0msshd[0m ([90mpid 40122[0m)
+      [95m└─ [0m[92msshd[0m ([90mpid 40140[0m)
+        [95m└─ [0mbash ([90mpid 40141[0m)
+
+[96m----- [pid: 40141] -----[0m
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0msshd[0m ([90mpid 711[0m)
+    [95m└─ [0msshd[0m ([90mpid 40122[0m)
+      [95m└─ [0msshd[0m ([90mpid 40140[0m)
+        [95m└─ [0m[92mbash[0m ([90mpid 40141[0m)
+          [95m├─ [0mpython3 ([90mpid 8123[0m)
+          [95m└─ [0mngrok ([90mpid 14290[0m)
+
+[94mProcesses[0m   : 8 of 26 match

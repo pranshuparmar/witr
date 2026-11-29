@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -142,7 +143,7 @@ func enrichMultiplexer(src *model.Source, ancestry []model.Process) {
 			// ("/tmp/tmux-1000/default,12345,3"), not the session's name.
 			parts := strings.Split(findEnvVar(ancestry, "TMUX"), ",")
 			if len(parts) == 3 && parts[0] != "" && parts[2] != "" {
-				if name := tmuxSessionName(parts[0], parts[2]); name != "" {
+				if name := tmuxNames.Get(parts[0]+","+parts[2], func() string { return tmuxSessionName(parts[0], parts[2]) }); name != "" {
 					desc = fmt.Sprintf("tmux session '%s'", name)
 				}
 			}
@@ -159,6 +160,9 @@ func enrichMultiplexer(src *model.Source, ancestry []model.Process) {
 		}
 	}
 }
+
+// tmuxNames shares session names across a batch run, keyed by socket and id.
+var tmuxNames batch.Memo[string, string]
 
 // tmuxSessionName asks the tmux server on socket for the name of session id,
 // or returns "" when it can't.

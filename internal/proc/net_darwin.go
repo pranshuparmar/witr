@@ -36,12 +36,17 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 // owner when netstat knows it (PID 0 otherwise). Unlike lsof, netstat sees
 // other users' sockets without root.
 func NetstatSockets() []model.OpenPort {
-	// -l prints IPv6 addresses in full; -v adds the owner.
-	out, err := exec.Command("netstat", "-anvl").Output()
-	if err != nil {
-		return nil
+	// -l prints IPv6 addresses in full; -v adds the owner. netstat can exit
+	// non-zero after printing its tables, when one section can't be read, so
+	// whatever it printed is used; a release that rejects -l is asked again
+	// without it.
+	for _, flags := range []string{"-anvl", "-anv"} {
+		out, _ := exec.Command("netstat", flags).Output()
+		if ports := parseNetstatSockets(string(out)); len(ports) > 0 {
+			return ports
+		}
 	}
-	return parseNetstatSockets(string(out))
+	return nil
 }
 
 // parseLsofPorts parses `lsof -i -P -n` output.
@@ -187,8 +192,18 @@ func parseNetstatSockets(out string) []model.OpenPort {
 // netstatOwner reads the owner PID from the -v columns of a netstat row. The
 // layout depends on the macOS release: the PID follows rhiwat and shiwat,
 // which newer releases precede with rxbytes and txbytes, and current releases
-// print it as process:pid, where the process name may contain spaces.
+// print it as process:pid, where the process name may contain spaces. That
+// form is recognised wherever it appears, since no other -v column holds a
+// colon, so a release that moves the column or renames its header still
+// gives the owner.
 func netstatOwner(cols []string, withBytes, procPID bool) int {
+	if j := slices.IndexFunc(cols, isProcessPID); j >= 0 {
+		pid, _ := strconv.Atoi(cols[j][strings.LastIndex(cols[j], ":")+1:])
+		return pid
+	}
+	if procPID {
+		return 0
+	}
 	i := 2 // rhiwat, shiwat
 	if withBytes {
 		i += 2
@@ -196,19 +211,22 @@ func netstatOwner(cols []string, withBytes, procPID bool) int {
 	if i >= len(cols) {
 		return 0
 	}
-	f := cols[i]
-	if procPID {
-		j := slices.IndexFunc(cols[i:], func(s string) bool { return strings.Contains(s, ":") })
-		if j < 0 {
-			return 0
-		}
-		f = cols[i+j][strings.LastIndex(cols[i+j], ":")+1:]
-	}
-	pid, err := strconv.Atoi(f)
+	pid, err := strconv.Atoi(cols[i])
 	if err != nil || pid < 0 {
 		return 0
 	}
 	return pid
+}
+
+// isProcessPID reports whether a netstat column is a process:pid owner, such
+// as "mDNSResponder:547".
+func isProcessPID(s string) bool {
+	i := strings.LastIndex(s, ":")
+	if i < 0 || i == len(s)-1 {
+		return false
+	}
+	_, err := strconv.Atoi(s[i+1:])
+	return err == nil
 }
 
 // parseNetstatAddr parses addresses like "*.8080", "127.0.0.1.8080", "[::1].8080"

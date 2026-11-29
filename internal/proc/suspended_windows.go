@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"golang.org/x/sys/windows"
 )
 
@@ -50,7 +51,7 @@ var suspendedCache struct {
 func suspendedPIDs() map[int]bool {
 	suspendedCache.Lock()
 	defer suspendedCache.Unlock()
-	if suspendedCache.pids == nil || time.Since(suspendedCache.at) > time.Second {
+	if suspendedCache.pids == nil || !batch.Fresh(time.Since(suspendedCache.at), time.Second) {
 		suspendedCache.pids, suspendedCache.at = readSuspendedPIDs(), time.Now()
 	}
 	return suspendedCache.pids

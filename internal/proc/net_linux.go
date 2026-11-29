@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -30,7 +31,7 @@ func readSocketsCached() (map[string]model.Socket, error) {
 	socketCacheMu.Lock()
 	defer socketCacheMu.Unlock()
 
-	if socketCache != nil && time.Since(socketCacheTime) < socketCacheTTL {
+	if socketCache != nil && batch.Fresh(time.Since(socketCacheTime), socketCacheTTL) {
 		return socketCache, nil
 	}
 

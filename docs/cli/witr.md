@@ -64,6 +64,10 @@ witr [process name...] [flags]
   # Mixed inputs
   witr redis-server --pid 1234 --port 8080
 
+  # Every running process, or every one that matches (see witr all --help)
+  witr all --summary
+  witr all nginx
+
 ```
 
 ### Options
@@ -85,6 +89,11 @@ witr [process name...] [flags]
   -v, --version             version for witr
       --warnings            show only warnings
 ```
+
+### SEE ALSO
+
+* [witr all](witr_all.md)	 - Explain every running process, or every one that matches
+* [witr completion](witr_completion.md)	 - Generate the autocompletion script for the specified shell
 
 
 ### Exit codes

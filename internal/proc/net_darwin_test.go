@@ -127,6 +127,12 @@ udp4       0      0  *.123                  *.*                                 
 tcp4       0      0  *.22                   *.*                    LISTEN                 0            0  131072  131072  Some Daemon Name:1      00002 00000006
 udp4       0      0  *.123                  *.*                                        0            0  786896    9216             timed:180    00000 00000000
 `,
+		// The owner keeps its process:pid form under a header that no longer
+		// names it, and in a column that has moved.
+		"process:pid, new header": `Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat  owner    state  options  extra
+tcp4       0      0  *.22                   *.*                    LISTEN                 0            0  131072  131072  12 34  Some Daemon Name:1      00002 00000006
+udp4       0      0  *.123                  *.*                                        0            0  786896    9216             timed:180    00000 00000000
+`,
 	}
 	for name, out := range layouts {
 		got := parseNetstatSockets(out)

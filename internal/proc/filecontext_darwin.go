@@ -45,20 +45,27 @@ func getOpenFileCount(pid int) (int, int) {
 	// lsof -p <pid> returns all open files. lsof may exit non-zero when one
 	// of the process's FDs is inaccessible while still emitting valid data
 	// on stdout; salvage stdout when present.
-	out, err := exec.Command("lsof", "-p", strconv.Itoa(pid)).Output()
-	if err != nil && len(out) == 0 {
-		return 0, 0
-	}
-
-	// Count lines (subtract 1 for header)
-	openFiles := 0
-	for line := range strings.Lines(string(out)) {
-		if strings.TrimSpace(line) != "" {
-			openFiles++
+	var openFiles int
+	if rows, ok := lsofListing(pid); ok {
+		if len(rows) == 0 {
+			return 0, 0
 		}
-	}
-	if openFiles > 0 {
-		openFiles-- // Subtract header line
+		openFiles = len(rows)
+	} else {
+		out, err := exec.Command("lsof", "-p", strconv.Itoa(pid)).Output()
+		if err != nil && len(out) == 0 {
+			return 0, 0
+		}
+
+		// Count lines (subtract 1 for header)
+		for line := range strings.Lines(string(out)) {
+			if strings.TrimSpace(line) != "" {
+				openFiles++
+			}
+		}
+		if openFiles > 0 {
+			openFiles-- // Subtract header line
+		}
 	}
 
 	// Get file limit using launchctl or ulimit
@@ -74,7 +81,7 @@ func getFileLimit(pid int) int {
 	// Default to common macOS limits
 
 	// Try launchctl limit (system-wide soft limit)
-	out, err := exec.Command("launchctl", "limit", "maxfiles").Output()
+	out, err := sharedOutput("launchctl", "limit", "maxfiles")
 	if err == nil {
 		// Format: maxfiles    256            unlimited
 		fields := strings.Fields(string(out))
@@ -90,6 +97,16 @@ func getFileLimit(pid int) int {
 	return 256
 }
 
+// lsofListing returns pid's rows of the run's open-file listing, and whether
+// the run listed it.
+func lsofListing(pid int) ([]string, bool) {
+	t := prefetched()
+	if t == nil || !t.full || !t.asked[pid] {
+		return nil, false
+	}
+	return t.rows[pid], true
+}
+
 // getLockedFiles returns files with locks held by the process
 func getLockedFiles(pid int) []string {
 	var locked []string
@@ -99,9 +116,18 @@ func getLockedFiles(pid int) []string {
 	// Look for lock indicators in the output
 	// lsof may exit non-zero when one of the process's FDs is inaccessible
 	// while still emitting valid data on stdout; salvage stdout when present.
-	out, err := exec.Command("lsof", "-p", strconv.Itoa(pid), "-F", "fn").Output()
-	if err != nil && len(out) == 0 {
-		return locked
+	var out []byte
+	rows, listed := lsofListing(pid)
+	if listed {
+		out = []byte(prefetched().names[pid])
+		if len(out) == 0 {
+			return locked
+		}
+	} else {
+		var err error
+		if out, err = exec.Command("lsof", "-p", strconv.Itoa(pid), "-F", "fn").Output(); err != nil && len(out) == 0 {
+			return locked
+		}
 	}
 
 	// Parse lsof -F output
@@ -131,7 +157,13 @@ func getLockedFiles(pid int) []string {
 	}
 
 	// Also check for actual fcntl/flock locks using lsof -F with lock info
-	out2, err := exec.Command("lsof", "-p", strconv.Itoa(pid)).Output()
+	var out2 []byte
+	var err error
+	if listed {
+		out2 = []byte(strings.Join(rows, "\n"))
+	} else {
+		out2, err = exec.Command("lsof", "-p", strconv.Itoa(pid)).Output()
+	}
 	if err == nil || len(out2) > 0 {
 		for line := range strings.Lines(string(out2)) {
 			fields := strings.Fields(line)

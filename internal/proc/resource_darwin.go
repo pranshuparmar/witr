@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -38,7 +39,7 @@ func GetResourceContext(pid int) *model.ResourceContext {
 // checkPreventsSleep checks if a process has sleep prevention assertions
 func checkPreventsSleep(pid int) bool {
 	// pmset -g assertions shows all power assertions
-	out, err := exec.Command("pmset", "-g", "assertions").Output()
+	out, err := sharedOutput("pmset", "-g", "assertions")
 	if err != nil {
 		return false
 	}
@@ -63,7 +64,7 @@ func checkPreventsSleep(pid int) bool {
 // getThermalState returns the current thermal pressure state
 func getThermalState() string {
 	// pmset -g therm shows thermal conditions
-	out, err := exec.Command("pmset", "-g", "therm").Output()
+	out, err := sharedOutput("pmset", "-g", "therm")
 	if err != nil {
 		return ""
 	}
@@ -121,17 +122,22 @@ func getThermalState() string {
 }
 
 func getCPUAndMemoryUsage(pid int) (float64, uint64, error) {
-	// Construct the command to execute
-	cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=")
-	cmd.Env = buildEnvForPS()
-	out, err := cmd.Output()
-
-	if err != nil {
-		return 0, 0, err
+	var fields []string
+	if batch.Active() {
+		row, err := psRow(pid, "%cpu=,rss=")
+		if err != nil {
+			return 0, 0, err
+		}
+		fields = row
+	} else {
+		cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=")
+		cmd.Env = buildEnvForPS()
+		out, err := cmd.Output()
+		if err != nil {
+			return 0, 0, err
+		}
+		fields = strings.Fields(string(out))
 	}
-
-	output := string(out)
-	fields := strings.Fields(output)
 	if len(fields) < 2 {
 		return 0, 0, fmt.Errorf("could not read CPU and memory usage")
 	}

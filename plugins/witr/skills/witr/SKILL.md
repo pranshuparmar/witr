@@ -18,7 +18,7 @@ Check that it's installed with `witr --version`. If it isn't, tell the user and 
 - Windows: `winget install -e --id PranshuParmar.witr`
 - With Go: `go install github.com/pranshuparmar/witr/cmd/witr@latest`
 
-Always give a target and `--json`. Without a target, `--json` exits with code 4 and asks for one; a bare `witr` opens an interactive dashboard, or exits with code 4 when there's no terminal.
+Always give a target and `--json`, or use `witr all`. Without a target, `--json` exits with code 4 and asks for one; a bare `witr` opens an interactive dashboard, or exits with code 4 when there's no terminal.
 
 ## Pick the command
 
@@ -31,6 +31,9 @@ Always give a target and `--json`. Without a target, `--json` exits with code 4 
 | What holds a file or lock | `witr --file /var/lib/dpkg/lock --json` |
 | Just the chain of parents | `witr --pid 1234 --short` (one line) or `--tree` |
 | Several things at once | `witr --port 3000 --port 5432 --json` (a JSON list, one entry per target, in order) |
+| Every process with a name (nginx and its workers) | `witr all nginx --json` |
+| The whole machine at a glance | `witr all --summary --json` (processes grouped by what keeps them running) |
+| Everything matching a question | `witr all --json` with filters: `--user postgres`, `--source unknown` (nothing explains it), `--listening`, `--since 1h`, `--parent 1234` (everything it started), `--warnings` |
 | A process's environment, only when the user asks for it (environment variables may hold secrets) | `witr --pid 1234 --env --json` |
 | More detail | add `--verbose` (memory, I/O, open files, socket state) |
 
@@ -44,11 +47,13 @@ Check the exit code first:
 | 1 | Found, with warnings. Not a failure | Report it and mention the warnings that matter |
 | 2 | Not found | Nothing on this system runs or listens there; say so. For a port, `Error` may say something outside this system (another WSL distro, a VM) holds it |
 | 3 | Permission denied | It belongs to another user; suggest re-running with `sudo`, and ask first |
-| 4 | Ambiguous or bad input | `Matches` lists the candidates: re-run with `--pid` for the right one, or fix the input. Servers with same-named workers (nginx, postgres) list every worker; the one you want is usually the parent |
+| 4 | Ambiguous or bad input | `Matches` lists the candidates: re-run with `--pid` for the right one, use `witr all <name> --json` to explain them all, or fix the input. Servers with same-named workers (nginx, postgres) list every worker; the one you want is usually the parent |
 | 5 | Internal error | Report the `Error` |
 | 6 | Found, but what started it can't be traced (Linux, macOS, FreeBSD) | The process that started it has exited; say so |
 
 With several targets, the most severe result wins.
+
+`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner is hidden (suggest `sudo`, and ask first), and 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset). With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
 
 Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
 
@@ -56,6 +61,7 @@ Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
 - **Failed lookup:** `{Target, Error}`, plus `Matches` when the target was ambiguous.
 - **`--short --json`:** a list of `{PID, Command}`. Where the process that started one has exited, that entry also has `PPID` and `ParentExited: true`.
 - **A container whose processes aren't visible** (Docker Desktop, a VM): `{ContainerName, Image, Ports, ..., Note}`.
+- **`witr all --json`:** one object, `{CapturedAt, Hostname, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order (with `--short` or `--warnings`, their shapes instead). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it). With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
 
 Match on fields and exit codes, not on wording: the text of `Error`, `Note`, `Description` and warnings can change between releases.
 

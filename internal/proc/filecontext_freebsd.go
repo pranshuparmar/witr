@@ -81,7 +81,7 @@ func getFileLimit(pid int) int {
 	}
 
 	// Fallback: get system-wide limit
-	out, err = exec.Command("sysctl", "-n", "kern.maxfilesperproc").Output()
+	out, err = sharedOutput("sysctl", "-n", "kern.maxfilesperproc")
 	if err == nil {
 		limit, err := strconv.Atoi(strings.TrimSpace(string(out)))
 		if err == nil {

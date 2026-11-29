@@ -227,7 +227,7 @@ export class Engine {
         return { text: '', exit: EXIT.INVALID_INPUT };
       }
       const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
-      return { text: this.printMultiMatch(pids, flags.color, hint), exit: EXIT.INVALID_INPUT };
+      return { text: this.printMultiMatch(pids, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
     }
 
     return this.renderResult(this.buildResult(pids[0]), t, flags, multiMode, jsonResults);
@@ -290,7 +290,7 @@ export class Engine {
       const pids = this.resolvePids(t, flags.exact);
       if (pids.length === 0) return fail(notFoundMessage(t), EXIT.NOT_FOUND);
       if (pids.length > 1) {
-        return { text: this.printMultiMatch(pids, flags.color, 'witr --pid <pid> --env'), exit: EXIT.INVALID_INPUT };
+        return { text: this.printMultiMatch(pids, flags.color, 'witr --pid <pid> --env', allHint(t, flags.exact, true)), exit: EXIT.INVALID_INPUT };
       }
       pid = pids[0];
     }
@@ -352,7 +352,7 @@ export class Engine {
       `For usage and options, run: witr --help\n`;
   }
 
-  printMultiMatch(pids, color, hint) {
+  printMultiMatch(pids, color, hint, everyHint) {
     let s = 'Multiple matching processes found:\n\n';
     pids.forEach((pid, i) => {
       const p = this.procByPid.get(pid);
@@ -366,6 +366,7 @@ export class Engine {
     });
     s += '\nRe-run with:\n';
     s += `  ${hint}\n`;
+    if (everyHint) s += `\nOr explain every match:\n  ${everyHint}\n`;
     return s;
   }
 
@@ -574,6 +575,112 @@ export class Engine {
     const s = (proc.sockets || []).find((x) => x.port === port);
     if (!s) return null;
     return { state: displayState(s.state), explanation: '', workaround: '' };
+  }
+
+  // ---- witr all (internal/app/all.go, pipeline/all.go) -----------------
+
+  // runAll explains every process of the world, or every one matching the
+  // filters, in the view the flags pick. version names the witr in --json.
+  runAll(parsed, version) {
+    const { targets, flags, filters } = parsed;
+    const view = allView(flags);
+    let spec;
+    try {
+      spec = allSpec(targets, flags, filters, this.now());
+    } catch (e) {
+      if (!flags.json) return { text: `Error: ${e.message}\n`, exit: EXIT.INVALID_INPUT };
+      // As allFailed: with --json, the wrapper with the reason in Errors.
+      const failed = {
+        capturedAt: this.now(), hostname: this.world.hostname, version: version || '', total: 0,
+        filters: null, results: [], errors: [e.target ? { target: e.target, error: e.message } : { error: e.message }],
+      };
+      return { text: allToJSON(failed, view, this) + '\n', exit: EXIT.INVALID_INPUT };
+    }
+    const snap = this.analyzeAll(spec, view);
+    snap.version = version || '';
+
+    let text;
+    if (flags.json) text = allToJSON(snap, view, this) + '\n';
+    else text = renderAll(snap, { view, verbose: flags.verbose, color: flags.color }, this);
+
+    const exit = spec.hasTargets && snap.targeted === 0 ? EXIT.NOT_FOUND : EXIT.OK;
+    return { text, exit };
+  }
+
+  // analyzeAll mirrors resolveAllTargets and pipeline.AnalyzeAll on the world.
+  analyzeAll(spec, view) {
+    const procs = [...this.world.processes].sort((a, b) => a.pid - b.pid);
+    const snap = {
+      capturedAt: this.now(), hostname: this.world.hostname, total: procs.length,
+      filters: spec.record, results: [], errors: [], targeted: 0,
+    };
+    const fail = (type, value, error) => ({ target: { type, value }, error });
+
+    let allowed = null;
+    const hidden = [];
+    if (spec.hasTargets) {
+      allowed = new Set();
+      for (const name of spec.names) {
+        const hits = this.resolveName(name, spec.exact);
+        if (hits.length === 0) snap.errors.push(fail('name', name, notFoundMessage({ type: 'name', value: name })));
+        hits.forEach((pid) => allowed.add(pid));
+      }
+      for (const pid of spec.pids) {
+        if (!this.procByPid.has(pid)) snap.errors.push(fail('pid', String(pid), `process ${pid} does not exist`));
+        allowed.add(pid);
+      }
+      const containerTargets = [];
+      for (const port of spec.ports) {
+        const hits = procs.filter((p) => (p.sockets || []).some((s) => s.port === port && listeningSocket(s)));
+        if (hits.length === 0) {
+          // As with witr --port, a port only a container publishes stands
+          // for that container.
+          const c = this.resolveContainerByPort(port);
+          if (c) containerTargets.push({ match: c, target: { type: 'port', value: String(port) } });
+          else snap.errors.push(fail('port', String(port), notFoundMessage({ type: 'port', value: port })));
+        }
+        hits.forEach((p) => allowed.add(p.pid));
+      }
+      for (const file of spec.files) {
+        const pid = this.resolveFile(file);
+        if (pid == null) snap.errors.push(fail('file', file, notFoundMessage({ type: 'file', value: file })));
+        else allowed.add(pid);
+      }
+      for (const q of spec.containers) {
+        const matches = this.resolveContainer(q, spec.exact);
+        if (matches.length === 0) snap.errors.push(fail('container', q, notFoundMessage({ type: 'container', value: q })));
+        for (const m of matches) containerTargets.push({ match: m, target: { type: 'container', value: q } });
+      }
+      for (const { match: m, target } of containerTargets) {
+        const inside = procs.filter((p) => p.containerId && p.containerId === m.id);
+        if (inside.length === 0) {
+          const name = m.name || m.id.slice(0, 12);
+          hidden.push(target.type === 'port'
+            ? fail('port', target.value, `port ${target.value} is published by container ${name}, whose processes aren't visible from here; witr --port ${target.value} shows the container`)
+            : fail('container', name, `container ${name} has no process visible from here; witr --container ${name} shows the container`));
+        }
+        inside.forEach((p) => allowed.add(p.pid));
+      }
+    }
+    snap.errors.push(...hidden);
+
+    let unknownOwners = 0;
+    for (const p of procs) {
+      if (allowed && !allowed.has(p.pid)) continue;
+      snap.targeted++;
+      const r = this.buildResult(p.pid);
+      if (spec.filter.users.length > 0 && (!r.process.user || r.process.user === 'unknown')) unknownOwners++;
+      if (!matchFilter(spec.filter, r, this)) continue;
+      snap.results.push(r);
+    }
+    snap.notes = [];
+    if (unknownOwners > 0) {
+      // As unknownOwnersNote, for a user without root (the playground's).
+      snap.notes.push(unknownOwners === 1
+        ? "the owner of 1 process couldn't be read, so --user can't match it; run witr with sudo to include it"
+        : `the owners of ${unknownOwners} processes couldn't be read, so --user can't match them; run witr with sudo to include them`);
+    }
+    return snap;
   }
 }
 
@@ -1194,4 +1301,523 @@ function matchesExactToken(cmdLower, nameLower) {
     const base = tok.split('/').pop();
     return tok === nameLower || base === nameLower;
   });
+}
+
+// ---- witr all (internal/app/all.go, internal/output/all.go, internal/snapshot)
+
+const SOURCE_TYPES = ['container', 'ssh', 'shell', 'systemd', 'launchd', 'bsdrc', 'supervisor', 'cron', 'windows_service', 'init', 'unknown'];
+
+const VIEW = {
+  STANDARD: 'standard', SHORT: 'short', TREE: 'tree', WARNINGS: 'warnings',
+  ENV: 'env', SUMMARY: 'summary', SUMMARY_TREE: 'summary-tree',
+};
+
+function perProcess(view) { return view !== VIEW.SUMMARY && view !== VIEW.SUMMARY_TREE; }
+
+// allView mirrors app.allView: --env first, then --summary (one tree with
+// --tree), then the main command's precedence.
+function allView(f) {
+  if (f.env) return VIEW.ENV;
+  if (f.summary && f.tree) return VIEW.SUMMARY_TREE;
+  if (f.summary) return VIEW.SUMMARY;
+  if (f.json && f.short) return VIEW.SHORT;
+  if (f.json && f.tree) return VIEW.TREE;
+  if (f.warnings) return VIEW.WARNINGS;
+  if (f.tree) return VIEW.TREE;
+  if (f.short) return VIEW.SHORT;
+  return VIEW.STANDARD;
+}
+
+// allSpec mirrors app.parseAllSpec, throwing its usage errors.
+function allSpec(targets, flags, filters, nowMs) {
+  const of = (type) => targets.filter((t) => t.type === type).map((t) => t.value);
+  // A bad target value names its target, as app.badFilter does.
+  const bad = (message, type, value) => Object.assign(new Error(message), type ? { target: { type, value } } : {});
+  const positive = (values, what, type) => values.map((v) => {
+    const n = /^[+-]?\d+$/.test(v) ? parseInt(v, 10) : NaN;
+    if (!(n > 0)) throw bad(`invalid ${what} "${v}": must be a positive integer`, type, v);
+    return n;
+  });
+
+  const names = of('name');
+  const empty = names.find((n) => n.trim() === '');
+  if (empty !== undefined) throw bad('invalid name: must not be empty', 'name', empty);
+  const pids = positive(of('pid'), 'pid', 'pid');
+  const ports = of('port').map((v) => {
+    const n = /^[+-]?\d+$/.test(v) ? parseInt(v, 10) : NaN;
+    if (!(n >= 1 && n <= 65535)) throw bad(`invalid port "${v}": must be between 1 and 65535`, 'port', v);
+    return n;
+  });
+  const files = of('file');
+  if (files.includes('')) throw bad('invalid file: must not be empty', 'file', '');
+  const containers = of('container');
+  if (containers.includes('')) throw bad('invalid container: must not be empty', 'container', '');
+  if (filters.user.includes('')) throw new Error('invalid user: must not be empty');
+  const sources = filters.source.map((s) => {
+    const st = s.toLowerCase();
+    if (!SOURCE_TYPES.includes(st)) throw new Error(`invalid source "${s}": use one of ${SOURCE_TYPES.join(', ')}`);
+    return st;
+  });
+  const since = filters.since || filters.sinceGiven ? parseSince(filters.since, nowMs) : null;
+  const parents = positive(filters.parent, 'parent');
+
+  const filter = {
+    users: filters.user, sources, since, listening: flags.listening, parents, warnings: flags.warnings,
+  };
+  const hasTargets = names.length + pids.length + ports.length + files.length + containers.length > 0;
+  let record = null;
+  if (hasTargets || filter.users.length + sources.length + parents.length > 0 || since != null || filter.listening || filter.warnings) {
+    record = {};
+    if (names.length) record.Names = names;
+    if (flags.exact && (names.length || containers.length)) record.Exact = true;
+    if (pids.length) record.PIDs = pids;
+    if (ports.length) record.Ports = ports;
+    if (files.length) record.Files = files;
+    if (containers.length) record.Containers = containers;
+    if (filter.users.length) record.Users = filter.users;
+    if (sources.length) record.Sources = sources;
+    if (since != null) record.Since = new Date(since).toISOString();
+    if (filter.listening) record.Listening = true;
+    if (parents.length) record.Parents = parents;
+    if (filter.warnings) record.Warnings = true;
+  }
+  return { names, exact: flags.exact, pids, ports, files, containers, filter, hasTargets, record };
+}
+
+// parseSince mirrors app.parseSince: a duration back from now (90m, 1h, 2d,
+// 1d12h) or a time. The playground's clock is UTC.
+function parseSince(s, nowMs) {
+  const hours = s.replace(/(\d+)d/g, (_, n) => `${parseInt(n, 10) * 24}h`);
+  const d = parseGoDuration(hours);
+  if (d != null && d >= 0) return nowMs - d;
+
+  const now = new Date(nowMs);
+  const layouts = [
+    [/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(Z|[+-]\d{2}:\d{2})$/, 'ymdhms', true],
+    [/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})$/, 'ymdhms'],
+    [/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/, 'ymdhm'],
+    [/^(\d{4})-(\d{2})-(\d{2})$/, 'ymd'],
+    [/^(\d{2}):(\d{2}):(\d{2})$/, 'hms'],
+    [/^(\d{2}):(\d{2})$/, 'hm'],
+  ];
+  for (const [re, kind, zoned] of layouts) {
+    const m = s.match(re);
+    if (!m) continue;
+    const n = m.slice(1).map((x) => parseInt(x, 10));
+    let y = now.getUTCFullYear(), mo = now.getUTCMonth() + 1, da = now.getUTCDate(), h = 0, mi = 0, se = 0;
+    if (kind.startsWith('ymd')) [y, mo, da] = n;
+    if (kind === 'ymdhms') [h, mi, se] = n.slice(3, 6);
+    if (kind === 'ymdhm') [h, mi] = n.slice(3, 5);
+    if (kind === 'hms') [h, mi, se] = n;
+    if (kind === 'hm') [h, mi] = n;
+    let ms = Date.UTC(y, mo - 1, da, h, mi, se);
+    const back = new Date(ms);
+    if (back.getUTCMonth() + 1 !== mo || back.getUTCDate() !== da || h > 23 || mi > 59 || se > 59) continue;
+    if (zoned && m[7] !== 'Z') {
+      const sign = m[7][0] === '-' ? -1 : 1;
+      ms -= sign * (parseInt(m[7].slice(1, 3), 10) * 60 + parseInt(m[7].slice(4, 6), 10)) * 60000;
+    }
+    return ms;
+  }
+  throw new Error(`invalid --since "${s}": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`);
+}
+
+// parseGoDuration reads a Go duration ("1h30m", "90m", "0") in ms, or null.
+function parseGoDuration(s) {
+  const units = { ns: 1e-6, us: 1e-3, 'µs': 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000 };
+  let rest = s;
+  let sign = 1;
+  if (rest[0] === '-' || rest[0] === '+') { sign = rest[0] === '-' ? -1 : 1; rest = rest.slice(1); }
+  if (rest === '0') return 0;
+  if (rest === '') return null;
+  let total = 0;
+  while (rest !== '') {
+    const m = rest.match(/^(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)/);
+    if (!m) return null;
+    total += parseFloat(m[1]) * units[m[2]];
+    rest = rest.slice(m[0].length);
+  }
+  return sign * total;
+}
+
+// listeningSocket mirrors snapshot.Listening for one socket.
+function listeningSocket(s) {
+  return s.port > 0 && (s.state === 'LISTEN' || (s.state === 'OPEN' && !s.remotePort));
+}
+
+// matchFilter mirrors snapshot.Filter.Match.
+function matchFilter(f, r, engine) {
+  const p = r.process;
+  if (f.users.length > 0 && !matchUser(f.users, p.user || '')) return false;
+  if (f.sources.length > 0 && !f.sources.includes(r.source.type)) return false;
+  if (f.since != null) {
+    const started = engine.startedAtMs(p);
+    if (started == null || started < f.since) return false;
+  }
+  if (f.listening && !(p.sockets || []).some(listeningSocket)) return false;
+  if (f.parents.length > 0 && !r.ancestry.slice(0, -1).some((a) => f.parents.includes(a.pid))) return false;
+  if (f.warnings && (r.warnings || []).length === 0) return false;
+  return true;
+}
+
+function matchUser(users, user) {
+  if (user === '' || user === 'unknown') return false;
+  const cut = user.indexOf('\\');
+  const short = cut >= 0 ? user.slice(cut + 1) : '';
+  return users.some((u) => u.toLowerCase() === user.toLowerCase() || (short !== '' && u.toLowerCase() === short.toLowerCase()));
+}
+
+// groupName mirrors snapshot's: containers are told apart by the container.
+function groupName(r) {
+  if (r.source.type === 'container') {
+    const c = r.container;
+    if (c && c.name && c.runtime) return `${c.name} (${c.runtime})`;
+    if (c && c.name) return c.name;
+    if (r.process.container) return containerLabel(r.process.container);
+  }
+  return r.source.name || '';
+}
+
+// containerLabel mirrors snapshot's: "runtime: name" becomes "name (runtime)".
+function containerLabel(line) {
+  const i = line.indexOf(': ');
+  if (i > 0 && !/[ ()]/.test(line.slice(0, i))) return `${line.slice(i + 2)} (${line.slice(0, i)})`;
+  return line;
+}
+
+// shortIDs mirrors output.shortIDs: 64-character IDs shown as 12.
+function shortIDs(s) { return s.replace(/[0-9a-f]{64}/g, (id) => id.slice(0, 12)); }
+
+const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// summarize mirrors snapshot.Summarize.
+function summarize(results) {
+  const index = new Map();
+  const groups = [];
+  for (const r of [...results].sort((a, b) => a.process.pid - b.process.pid)) {
+    const key = `${r.source.type}\x00${groupName(r)}`;
+    if (!index.has(key)) {
+      index.set(key, groups.length);
+      groups.push({ type: r.source.type, name: groupName(r), count: 0, pids: [], warningPids: [], commands: [] });
+    }
+    const g = groups[index.get(key)];
+    g.count++;
+    g.pids.push(r.process.pid);
+    if ((r.warnings || []).length > 0) g.warningPids.push(r.process.pid);
+    const cmd = r.process.command;
+    if (cmd && !g.commands.includes(cmd)) g.commands.push(cmd);
+  }
+  const typeCount = {};
+  for (const g of groups) typeCount[g.type] = (typeCount[g.type] || 0) + g.count;
+  groups.sort((a, b) => {
+    if (a.type !== b.type) {
+      const au = a.type === 'unknown', bu = b.type === 'unknown';
+      if (au !== bu) return au ? 1 : -1;
+      if (typeCount[a.type] !== typeCount[b.type]) return typeCount[b.type] - typeCount[a.type];
+      return cmpStr(a.type, b.type);
+    }
+    if (a.count !== b.count) return b.count - a.count;
+    return cmpStr(a.name, b.name);
+  });
+  return groups;
+}
+
+// snapshotTree mirrors snapshot.Tree: each result's ancestry merged into one
+// tree, a process placed by its own analysis.
+function snapshotTree(results) {
+  const nodes = new Map();
+  const parent = new Map();
+  const fromOwn = new Map();
+  const place = (chain, i, own) => {
+    const p = chain[i];
+    let n = nodes.get(p.pid);
+    if (!n) {
+      n = { pid: p.pid, command: p.command || '', ppid: 0, parentExited: false, source: null, warnings: [], context: true, children: [] };
+      nodes.set(p.pid, n);
+    }
+    if (fromOwn.get(p.pid) || (parent.has(p.pid) && !own)) return;
+    parent.set(p.pid, i > 0 ? chain[i - 1].pid : 0);
+    n.parentExited = !!p.parentExited;
+    n.ppid = p.parentExited ? p.ppid : 0;
+    fromOwn.set(p.pid, own);
+  };
+  for (const r of [...results].sort((a, b) => a.process.pid - b.process.pid)) {
+    const chain = r.ancestry.length > 0 ? r.ancestry : [r.process];
+    chain.forEach((p, i) => place(chain, i, i === chain.length - 1 && p.pid === r.process.pid));
+    const n = nodes.get(r.process.pid);
+    n.context = false;
+    n.command = r.process.command || '';
+    n.source = { type: r.source.type, name: groupName(r) };
+    n.warnings = r.warnings || [];
+  }
+  const reaches = (pid, target) => {
+    const seen = new Set();
+    while (pid !== 0 && pid !== undefined && !seen.has(pid)) {
+      if (pid === target) return true;
+      seen.add(pid);
+      pid = parent.get(pid);
+    }
+    return false;
+  };
+  const roots = [];
+  for (const [pid, n] of nodes) {
+    const up = parent.get(pid);
+    const p = nodes.get(up);
+    if (up !== 0 && p && !reaches(up, pid)) p.children.push(n);
+    else roots.push(n);
+  }
+  const sortNodes = (list) => {
+    list.sort((a, b) => a.pid - b.pid);
+    list.forEach((n) => sortNodes(n.children));
+  };
+  sortNodes(roots);
+  return roots;
+}
+
+// ---- rendering (internal/output/all.go)
+
+function renderAll(snap, opts, engine) {
+  const { view, color } = opts;
+  let o = '';
+  if (view === VIEW.SHORT) {
+    snap.results.forEach((r, i) => { o += renderAllEntry(r, i, opts, engine); });
+    // The binary prints these on stderr, which the terminal shows after.
+    return o + renderAllErrors(snap, color);
+  }
+  o += renderAllHeader(snap, color);
+  if (view === VIEW.SUMMARY) o += renderSummary(snap, color);
+  else if (view === VIEW.SUMMARY_TREE) o += renderSnapshotTree(snapshotTree(snap.results), color);
+  else snap.results.forEach((r, i) => { o += renderAllEntry(r, i, opts, engine); });
+  return o + renderAllFooter(snap, snap.results.length, opts);
+}
+
+function renderAllHeader(snap, color) {
+  const [blue, reset] = color ? [ESC.blue, ESC.reset] : ['', ''];
+  return `${blue}Snapshot${reset}    : ${snap.hostname} · ${formatAbsUTC(snap.capturedAt)}\n\n`;
+}
+
+function renderAllEntry(r, i, opts, engine) {
+  const { view, color, verbose } = opts;
+  if (view === VIEW.SHORT) return renderShort(r, color);
+  const target = { type: 'pid', value: String(r.process.pid) };
+  let o = printDivider(target, color, i > 0);
+  if (view === VIEW.TREE) o += renderTree(r, color);
+  else if (view === VIEW.WARNINGS) o += renderWarnings(r, color);
+  else if (view === VIEW.ENV) o += renderEnvOnly(r, color);
+  else o += engine.renderStandard(r, color, verbose, target);
+  return o;
+}
+
+function renderAllFooter(snap, shown, opts) {
+  const [blue, red, reset] = opts.color ? [ESC.blue, ESC.red, ESC.reset] : ['', '', ''];
+  let o = shown > 0 ? '\n' : '';
+  const count = snap.filters == null ? String(shown) : `${shown} of ${snap.total} match`;
+  o += `${blue}Processes${reset}   : ${count}\n`;
+  if (!perProcess(opts.view) && !(snap.filters && snap.filters.Warnings)) {
+    const n = snap.results.filter((r) => (r.warnings || []).length > 0).length;
+    if (n > 0) o += `${red}Warnings${reset}    : ${plural(n, 'process', 'processes')} with warnings (witr all --warnings)\n`;
+  }
+  return o + renderAllErrors(snap, opts.color);
+}
+
+// renderAllErrors mirrors output.RenderAllErrors: what couldn't be read, then
+// the notes.
+function renderAllErrors(snap, color) {
+  const [red, yellow, reset] = color ? [ESC.red, ESC.dimYellow, ESC.reset] : ['', '', ''];
+  let o = '';
+  if (snap.errors.length > 0) {
+    o += `${red}Not read${reset}    : ${snap.errors.length}\n`;
+    for (const e of snap.errors) o += `  ${errorSubject(e)}: ${e.error}\n`;
+  }
+  for (const n of snap.notes || []) o += `${yellow}Note${reset}        : ${n}\n`;
+  return o;
+}
+
+function errorSubject(e) {
+  if (e.target) return `${e.target.type} ${e.target.value}`;
+  if (e.command) return `${e.command} (pid ${e.pid})`;
+  return `pid ${e.pid}`;
+}
+
+function plural(n, one, many) { return n === 1 ? `1 ${one}` : `${n} ${many}`; }
+
+const SUMMARY_SHOWN = 4;
+const SUMMARY_LABEL_WIDTH = 40;
+
+function renderSummary(snap, color) {
+  const groups = summarize(snap.results);
+  const commands = new Map(snap.results.map((r) => [r.process.pid, chainName(r.process)]));
+  let labelWidth = 1, countWidth = 1;
+  for (const g of groups) {
+    labelWidth = Math.max(labelWidth, [...summaryLabel(g.name)].length);
+    countWidth = Math.max(countWidth, String(g.count).length);
+  }
+  labelWidth = Math.min(labelWidth, SUMMARY_LABEL_WIDTH);
+  const [cyan, dim, red, reset] = color ? [ESC.cyan, ESC.dim, ESC.red, ESC.reset] : ['', '', '', ''];
+  const typeCount = {};
+  for (const g of groups) typeCount[g.type] = (typeCount[g.type] || 0) + g.count;
+
+  let o = '';
+  let current = null;
+  groups.forEach((g, i) => {
+    if (i === 0 || g.type !== current) {
+      current = g.type;
+      o += `${cyan}${g.type}${reset} ${dim}· ${plural(typeCount[g.type], 'process', 'processes')}${reset}\n`;
+    }
+    const label = truncateRunes(summaryLabel(g.name), labelWidth);
+    o += `  ${padRunes(label, labelWidth)}  ${String(g.count).padStart(countWidth)}  ${summaryCommands(g, commands)}`;
+    if (g.warningPids.length > 0) o += `  ${red}⚠ ${g.warningPids.length}${reset}`;
+    o += '\n';
+  });
+  return o;
+}
+
+function summaryLabel(name) { return name === '' ? '-' : shortIDs(name); }
+
+function summaryCommands(g, commands) {
+  const items = g.type === 'unknown' ? g.pids.map((pid) => `${commands.get(pid)} (pid ${pid})`) : g.commands;
+  if (items.length > SUMMARY_SHOWN) return items.slice(0, SUMMARY_SHOWN).join(', ') + `, +${items.length - SUMMARY_SHOWN} more`;
+  return items.join(', ');
+}
+
+function truncateRunes(s, n) {
+  const r = [...s];
+  return r.length <= n ? s : r.slice(0, n - 1).join('') + '…';
+}
+
+function padRunes(s, n) { return s + ' '.repeat(Math.max(0, n - [...s].length)); }
+
+function renderSnapshotTree(roots, color) {
+  const c = color
+    ? { branch: ESC.magenta, dim: ESC.dim, label: ESC.cyan, warn: ESC.red, gap: ESC.dimYellow, reset: ESC.reset }
+    : { branch: '', dim: '', label: '', warn: '', gap: '', reset: '' };
+  // Processes whose shared parent has exited stand together under one marker.
+  const orphans = new Map();
+  for (const n of roots) {
+    if (n.parentExited && n.ppid > 0) {
+      if (!orphans.has(n.ppid)) orphans.set(n.ppid, []);
+      orphans.get(n.ppid).push(n);
+    }
+  }
+  let o = '';
+  for (const n of roots) {
+    if (n.parentExited && n.ppid > 0) {
+      const group = orphans.get(n.ppid);
+      if (!group) continue;
+      orphans.delete(n.ppid);
+      o += `${c.gap}? (parent pid ${n.ppid} exited)${c.reset}\n`;
+      group.forEach((m, i) => {
+        const last = i === group.length - 1;
+        o += treeLine(m, last ? '└─ ' : '├─ ', '', c);
+        o += treeChildren(m, last ? '   ' : '│  ', c);
+      });
+    } else if (n.parentExited) {
+      o += `${c.gap}? (original parent exited)${c.reset}\n`;
+      o += treeLine(n, '└─ ', '', c);
+      o += treeChildren(n, '   ', c);
+    } else {
+      o += treeLine(n, '', '', c);
+      o += treeChildren(n, '', c);
+    }
+  }
+  return o;
+}
+
+function treeNode(n, prefix, last, parentLabel, c) {
+  let connector = last ? '└─ ' : '├─ ';
+  let next = prefix + (last ? '   ' : '│  ');
+  let o = '';
+  if (n.parentExited) {
+    o += `${c.branch}${prefix}${connector}${c.reset}${c.gap}? (original parent exited)${c.reset}\n`;
+    prefix = next;
+    connector = '└─ ';
+    next += '   ';
+    parentLabel = '';
+  }
+  o += treeLine(n, prefix + connector, parentLabel, c);
+  return o + treeChildren(n, next, c);
+}
+
+function treeChildren(n, prefix, c) {
+  const label = nodeLabel(n);
+  return n.children.map((child, i) => treeNode(child, prefix, i === n.children.length - 1, label, c)).join('');
+}
+
+function treeLine(n, lead, parentLabel, c) {
+  const name = n.command || '(unknown)';
+  let o = `${c.branch}${lead}${c.reset}`;
+  if (n.context) return o + `${c.dim}${name} (pid ${n.pid})${c.reset}\n`;
+  o += `${name} ${c.dim}(pid ${n.pid})${c.reset}`;
+  const label = nodeLabel(n);
+  if (label !== '' && label !== parentLabel) o += `  ${c.label}${label}${c.reset}`;
+  if (n.warnings.length > 0) o += `  ${c.warn}⚠ ${n.warnings.length}${c.reset}`;
+  return o + '\n';
+}
+
+function nodeLabel(n) {
+  if (!n.source) return '';
+  return n.source.name === '' ? n.source.type : `${n.source.type}: ${shortIDs(n.source.name)}`;
+}
+
+// allToJSON mirrors output.AllToJSON: the snapshot's header, then
+// Processes, Sources or Tree, then Errors.
+function allToJSON(snap, view, engine) {
+  const doc = {
+    CapturedAt: new Date(snap.capturedAt).toISOString(),
+    Hostname: snap.hostname,
+    Version: snap.version,
+    Total: snap.total,
+  };
+  if (snap.filters) doc.Filters = snap.filters;
+  if (view === VIEW.SUMMARY) {
+    doc.Sources = summarize(snap.results).map((g) => ({
+      Type: g.type, Name: g.name, Count: g.count, PIDs: g.pids, WarningPIDs: g.warningPids, Commands: g.commands,
+    }));
+  } else if (view === VIEW.SUMMARY_TREE) {
+    const node = (n) => {
+      const o = { PID: n.pid, Command: n.command };
+      if (n.parentExited) { o.PPID = n.ppid; o.ParentExited = true; }
+      if (n.source) o.Source = { Type: n.source.type, Name: n.source.name };
+      if (n.warnings.length > 0) o.Warnings = n.warnings;
+      if (n.context) o.Context = true;
+      if (n.children.length > 0) o.Children = n.children.map(node);
+      return o;
+    };
+    doc.Tree = snapshotTree(snap.results).map(node);
+  } else {
+    const one = {
+      [VIEW.SHORT]: (r) => r.ancestry.map(shortEntry),
+      [VIEW.TREE]: (r) => JSON.parse(toTreeJSON(r)),
+      [VIEW.WARNINGS]: (r) => JSON.parse(toWarningsJSON(r)),
+      [VIEW.ENV]: (r) => JSON.parse(toEnvJSON(r)),
+    }[view] || ((r) => {
+      const full = JSON.parse(toJSON(r, engine));
+      full.Target = { Type: 'pid', Value: String(r.process.pid) };
+      return full;
+    });
+    doc.Processes = snap.results.map(one);
+  }
+  doc.Errors = snap.errors.map((e) => (e.target
+    ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error }
+    : { PID: e.pid, Command: e.command, Error: e.error }));
+  if ((snap.notes || []).length > 0) doc.Notes = snap.notes;
+  return JSON.stringify(doc, null, 2);
+}
+
+// allHint mirrors app.allHint: the witr all command that explains every
+// match of an ambiguous target.
+function allHint(t, exact, env) {
+  let cmd;
+  if (t.type === 'name') cmd = 'witr all ' + shellQuote(t.value);
+  else if (t.type === 'port') cmd = 'witr all --port ' + shellQuote(String(t.value));
+  else if (t.type === 'file') cmd = 'witr all --file ' + shellQuote(t.value);
+  else return '';
+  if (exact && t.type === 'name') cmd += ' --exact';
+  if (env) cmd += ' --env';
+  return cmd;
+}
+
+function shellQuote(s) {
+  if (/^[A-Za-z0-9._/:@%+=,-]+$/.test(s)) return s;
+  return "'" + s.replace(/'/g, "'\\''") + "'";
 }

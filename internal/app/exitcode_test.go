@@ -2,8 +2,10 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -69,6 +71,84 @@ func TestJSONFailureIsJSON(t *testing.T) {
 	}
 }
 
+func TestAllSourceCompletion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	out, err := exec.Command(buildWitr(t), "__complete", "all", "--source", "").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"systemd\n", "windows_service\n", "unknown\n", ":4\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("completion of --source lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// witr all --json prints one wrapper document, even when a filter matches
+// nothing.
+func TestAllJSON(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+
+	out, err := exec.Command(bin, "all", "--json").Output()
+	if err != nil {
+		t.Fatalf("witr all --json: %v", err)
+	}
+	var snap struct {
+		Hostname  string
+		Total     int
+		Processes []model.Result
+		Errors    []model.SnapshotError
+	}
+	if err := json.Unmarshal(out, &snap); err != nil {
+		t.Fatalf("stdout should be one JSON document: %v", err)
+	}
+	if snap.Total == 0 || len(snap.Processes) == 0 || snap.Processes[0].Process.PID == 0 {
+		t.Errorf("expected every process explained, got total %d and %d processes", snap.Total, len(snap.Processes))
+	}
+
+	out, _ = exec.Command(bin, "all", "witr-no-such-process", "--json").Output()
+	if err := json.Unmarshal(out, &snap); err != nil || len(snap.Processes) != 0 || len(snap.Errors) != 1 {
+		t.Errorf("a name that matches nothing should still print the wrapper with its error, got %q (%v)", out, err)
+	}
+
+	// A bad value is a usage error, but with --json stdout is still the
+	// wrapper, naming the target when the value was one.
+	for _, tc := range []struct {
+		args   []string
+		target *model.Target
+		error  string
+	}{
+		{[]string{"--pid", "x"}, &model.Target{Type: model.TargetPID, Value: "x"}, `invalid pid "x": must be a positive integer`},
+		{[]string{"--port", "70000", "--summary"}, &model.Target{Type: model.TargetPort, Value: "70000"}, `invalid port "70000": must be between 1 and 65535`},
+		{[]string{"--since", "yesterday", "--short"}, nil, `invalid --since "yesterday": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`},
+	} {
+		cmd := exec.Command(bin, append([]string{"all", "--json"}, tc.args...)...)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInvalidInput {
+			t.Errorf("%v: want exit %d, got %v", tc.args, ExitInvalidInput, err)
+		}
+		var failed struct {
+			Total  int
+			Errors []model.SnapshotError
+		}
+		want := []model.SnapshotError{{Target: tc.target, Error: tc.error}}
+		if err := json.Unmarshal(out, &failed); err != nil || failed.Total != 0 || !reflect.DeepEqual(failed.Errors, want) {
+			t.Errorf("%v: stdout = %q (%v), want the wrapper with %+v", tc.args, out, err, want)
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("%v: nothing should go to stderr with --json, got %q", tc.args, stderr.String())
+		}
+	}
+}
+
 func TestExitCodes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the witr binary; skipped under -short")
@@ -103,6 +183,14 @@ func TestExitCodes(t *testing.T) {
 		// invalid(4) target.
 		{"multi: not-found then invalid", []string{"--pid", ghostPID, "--port", "70000"}, ExitInvalidInput},
 		{"multi: invalid then not-found", []string{"--port", "70000", "--pid", ghostPID}, ExitInvalidInput},
+		{"all: every process", []string{"all", "--summary", "--no-color"}, ExitOK},
+		{"all: filters that leave nothing", []string{"all", "--user", "witr-no-such-user", "--short"}, ExitOK},
+		{"all: name that matches nothing", []string{"all", "witr-no-such-process", "--short"}, ExitNotFound},
+		{"all: ghost pid", []string{"all", "--pid", ghostPID, "--json"}, ExitNotFound},
+		{"all: unknown source", []string{"all", "--source", "nope"}, ExitInvalidInput},
+		{"all: unreadable since", []string{"all", "--since", "yesterday"}, ExitInvalidInput},
+		{"all: invalid port", []string{"all", "--port", "70000"}, ExitInvalidInput},
+		{"all: a flag it doesn't take", []string{"all", "-i"}, ExitInvalidInput},
 	}
 
 	for _, tc := range tests {

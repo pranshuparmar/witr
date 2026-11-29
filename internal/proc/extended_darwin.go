@@ -4,7 +4,6 @@ package proc
 
 import (
 	"errors"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -30,7 +29,7 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 // compute descriptor headroom, falling back to the shell's ulimit if launchctl
 // is unavailable.
 func detectDarwinFileLimit() uint64 {
-	if data, err := exec.Command("launchctl", "limit", "maxfiles").Output(); err == nil {
+	if data, err := sharedOutput("launchctl", "limit", "maxfiles"); err == nil {
 		for line := range strings.Lines(string(data)) {
 			if strings.Contains(line, "maxfiles") {
 				if limit, ok := parseLaunchctlLimitLine(line); ok {
@@ -39,7 +38,7 @@ func detectDarwinFileLimit() uint64 {
 			}
 		}
 	}
-	if data, err := exec.Command("sh", "-c", "ulimit -n").Output(); err == nil {
+	if data, err := sharedOutput("sh", "-c", "ulimit -n"); err == nil {
 		if limit, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64); err == nil {
 			return limit
 		}

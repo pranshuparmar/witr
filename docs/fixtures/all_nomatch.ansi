@@ -1,0 +1,5 @@
+[94mSnapshot[0m    : webbox · Mon 2026-11-30 12:22:48 +00:00
+
+[94mProcesses[0m   : 0 of 26 match
+[91mNot read[0m    : 1
+  name nosuchthing: no running process or service named "nosuchthing"

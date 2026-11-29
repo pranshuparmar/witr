@@ -14,3 +14,7 @@ import (
 func processGone(pid int) bool {
 	return pid != 1 && errors.Is(unix.Kill(pid, 0), unix.ESRCH)
 }
+
+// Gone reports whether pid no longer names a running process. A process that
+// exists but can't be read is not gone.
+func Gone(pid int) bool { return processGone(pid) }

@@ -55,7 +55,7 @@
 
             nativeBuildInputs = [ pkgs.installShellFiles ];
             postInstall = ''
-              installManPage ./docs/cli/witr.1
+              installManPage ./docs/cli/*.1
             ''
             # Completions come from running the built binary, which a cross build can't do.
             + lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''

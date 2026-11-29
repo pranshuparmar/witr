@@ -3,7 +3,7 @@
 [94mProcess[0m     : [92mrsync[0m ([90mpid 27310[0m)
 [94mUser[0m        : deploy
 [94mCommand[0m     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
-[95mStarted[0m     : 1 hour ago (Sun 2026-10-04 08:58:38 +00:00)
+[95mStarted[0m     : 1 hour ago (Mon 2026-11-30 10:52:48 +00:00)
 
 [95mWhy It Exists[0m :
   systemd[0m ([90mpid 1[0m) [95m→[0m [93m? (original parent exited)[0m [95m→[0m [92mrsync[0m ([90mpid 27310[0m)

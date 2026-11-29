@@ -90,8 +90,78 @@
       "name": "redis_container",
       "pid": "0",
       "value": "expense-manager-cache-1"
+    },
+    {
+      "args": "--summary",
+      "kind": "all",
+      "name": "all_summary"
+    },
+    {
+      "args": "--summary --tree",
+      "kind": "all",
+      "name": "all_summary_tree"
+    },
+    {
+      "args": "--short",
+      "kind": "all",
+      "name": "all_short"
+    },
+    {
+      "args": "nginx",
+      "kind": "all",
+      "name": "all_nginx"
+    },
+    {
+      "args": "--warnings",
+      "kind": "all",
+      "name": "all_warnings"
+    },
+    {
+      "args": "--tree --user deploy",
+      "kind": "all",
+      "name": "all_tree_deploy"
+    },
+    {
+      "args": "--env --parent 5034",
+      "kind": "all",
+      "name": "all_env_parent"
+    },
+    {
+      "args": "--listening --summary --tree",
+      "kind": "all",
+      "name": "all_listening_tree"
+    },
+    {
+      "args": "--since 1h --short",
+      "kind": "all",
+      "name": "all_since_short"
+    },
+    {
+      "args": "--container expense-manager --summary",
+      "kind": "all",
+      "name": "all_containers"
+    },
+    {
+      "args": "--port 5432 --pid 8123 --source systemd,shell",
+      "kind": "all",
+      "name": "all_port_pid"
+    },
+    {
+      "args": "node --exact --verbose",
+      "kind": "all",
+      "name": "all_verbose"
+    },
+    {
+      "args": "nosuchthing --summary",
+      "kind": "all",
+      "name": "all_nomatch"
+    },
+    {
+      "args": "--port 8081 --port 6379 --short",
+      "kind": "all",
+      "name": "all_port_container"
     }
   ],
-  "generatedAtMs": 1791109718313,
+  "generatedAtMs": 1796041368972,
   "world": "webbox"
 }

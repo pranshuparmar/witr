@@ -13,6 +13,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Engine } from '../js/engine.js';
+import { Shell } from '../js/shell.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturesDir = join(here, '..', 'fixtures');
@@ -31,6 +32,12 @@ function flagsFor(mode, color) {
 }
 
 function runCase(c, color) {
+  if (c.kind === 'all') {
+    // Through the shell, so parsing and routing are checked too.
+    const shell = new Shell(structuredClone(world));
+    shell.engine.setNow(() => NOW);
+    return shell.exec(`witr all ${c.args}${color ? '' : ' --no-color'}`).output;
+  }
   const eng = new Engine(world);
   eng.setNow(() => NOW);
   const target = { type: c.kind, value: c.value };
@@ -54,6 +61,19 @@ for (const c of meta.cases) {
       console.error(`\n✗ MISMATCH ${c.name}${ext} (${c.mode} ${c.kind} ${c.value})`);
       printDiff(golden, got);
     }
+  }
+}
+
+// The playground's help texts are cobra's own.
+for (const [name, line] of [['help_witr', 'witr --help'], ['help_witr', 'witr help'], ['help_witr_all', 'witr all --help'], ['help_witr_all', 'witr help all']]) {
+  const golden = readFileSync(join(fixturesDir, name + '.txt'), 'utf8');
+  const got = new Shell(structuredClone(world)).exec(line).output;
+  if (got === golden) {
+    passed++;
+  } else {
+    failed++;
+    console.error(`\n✗ MISMATCH ${name}.txt (${line})`);
+    printDiff(golden, got);
   }
 }
 

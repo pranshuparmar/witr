@@ -5,11 +5,29 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 func ResolveAncestry(pid int) ([]model.Process, error) {
-	return resolveAncestry(pid, ReadProcess, processGone)
+	return resolveAncestry(pid, readProcessShared, processGone)
+}
+
+type readResult struct {
+	p   model.Process
+	err error
+}
+
+// readMemo shares process reads across a batch run, where every process
+// would otherwise read its ancestors again.
+var readMemo batch.Memo[int, readResult]
+
+func readProcessShared(pid int) (model.Process, error) {
+	r := readMemo.Get(pid, func() readResult {
+		p, err := ReadProcess(pid)
+		return readResult{p, err}
+	})
+	return r.p, r.err
 }
 
 // resolveAncestry walks from pid up through its parents. gone reports whether

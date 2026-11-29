@@ -65,7 +65,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	cmdline := rawCmdline
 
 	cwd, binPath := getCwdAndBinaryPath(pid)
-	env := getEnvironment(pid)
+	env, envErr := getEnvironment(pid)
 
 	health := "healthy"
 	var forked string
@@ -165,6 +165,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Forked:           forked,
 		Session:          sessionID(pid),
 		Env:              env,
+		EnvUnreadable:    envErr != nil,
 		ExeDeleted:       exeDeleted,
 	}, nil
 }
@@ -235,14 +236,14 @@ func parseLstart(lstartStr string) time.Time {
 	return time.Time{}
 }
 
-func getEnvironment(pid int) []string {
+func getEnvironment(pid int) ([]string, error) {
 	var env []string
 
 	// Use procstat -e to get environment variables
 	// procstat does not require procfs to be mounted
 	out, err := exec.Command("procstat", "-e", strconv.Itoa(pid)).Output()
 	if err != nil {
-		return env
+		return env, err
 	}
 
 	// Parse procstat -e output
@@ -260,7 +261,7 @@ func getEnvironment(pid int) []string {
 		}
 	}
 
-	return env
+	return env, nil
 }
 
 // detectContainerFreeBSD checks for jail membership first, then falls back

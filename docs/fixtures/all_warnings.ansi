@@ -1,0 +1,16 @@
+[94mSnapshot[0m    : webbox · Mon 2026-11-30 12:22:48 +00:00
+
+[96m----- [pid: 3141] -----[0m
+[94mProcess[0m     : [92mgunicorn[0m ([90mpid 3141[0m)
+[94mCommand[0m     : /usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2
+[91mWarnings[0m    :
+  • Process is running as root
+  • Container has no healthcheck configured
+
+[96m----- [pid: 8123] -----[0m
+[94mProcess[0m     : [92mpython3[0m ([90mpid 8123[0m)
+[94mCommand[0m     : python3 -m http.server 8000
+[91mWarnings[0m    :
+  • Process is listening on a public interface
+
+[94mProcesses[0m   : 2 of 26 match

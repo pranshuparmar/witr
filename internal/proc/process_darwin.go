@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/launchd"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -18,21 +19,12 @@ func ReadProcess(pid int) (model.Process, error) {
 	if pid <= 0 {
 		return model.Process{}, fmt.Errorf("invalid pid %d", pid)
 	}
-	pidStr := strconv.Itoa(pid)
-
 	// Format: pid(0) ppid(1) uid(2) lstart(3-7) state(8) pcpu(9) rss(10) args(11+)
 	// ucomm is excluded because it can contain spaces (e.g. "Microsoft Teams"),
 	// which breaks strings.Fields parsing. The display name is derived from args instead.
-	cmd := exec.Command("ps", "-p", pidStr, "-o", "pid=,ppid=,uid=,lstart=,state=,pcpu=,rss=,args=")
-	cmd.Env = buildEnvForPS()
-	out, err := cmd.Output()
+	line, err := processRow(pid)
 	if err != nil {
-		return model.Process{}, fmt.Errorf("process %d not found: %w", pid, err)
-	}
-
-	line := strings.TrimSpace(string(out))
-	if line == "" {
-		return model.Process{}, fmt.Errorf("process %d not found", pid)
+		return model.Process{}, err
 	}
 
 	fields := strings.Fields(line)
@@ -60,7 +52,10 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 	cmdline := rawCmdline
 
-	env := getEnvironment(pid)
+	env, envErr := getEnvironment(pid)
+	// ps leaves out the environment of other users' processes rather than
+	// failing, so an empty one there means it couldn't be read.
+	envUnreadable := envErr != nil || (len(env) == 0 && uid != os.Geteuid() && os.Geteuid() != 0)
 	cwd, binPath := getCwdAndBinaryPath(pid)
 
 	health := "healthy"
@@ -96,9 +91,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	//      truncate names when the executable path contains spaces (issue #201).
 	displayName := binaryBasename(binPath)
 	if displayName == "" {
-		if commOut, commErr := exec.Command("ps", "-p", pidStr, "-o", "comm=").Output(); commErr == nil {
-			displayName = binaryBasename(string(commOut))
-		}
+		displayName = binaryBasename(processComm(pid))
 	}
 	if displayName == "" {
 		displayName = extractExecutableName(rawCmdline)
@@ -150,6 +143,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Forked:        forked,
 		Session:       sessionID(pid),
 		Env:           env,
+		EnvUnreadable: envUnreadable,
 		ExeDeleted:    exeDeleted,
 	}, nil
 }
@@ -173,9 +167,50 @@ func totalMemoryBytes() uint64 {
 	return totalMemBytes
 }
 
+// processRow returns pid's psProcessFormat row: from the run's table, or from
+// its own ps call.
+func processRow(pid int) (string, error) {
+	if t := prefetched(); t != nil {
+		if row, ok := t.ps[pid]; ok {
+			return row, nil
+		}
+	}
+	cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", psProcessFormat)
+	cmd.Env = buildEnvForPS()
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("process %d not found: %w", pid, err)
+	}
+	line := strings.TrimSpace(string(out))
+	if line == "" {
+		return "", fmt.Errorf("process %d not found", pid)
+	}
+	return line, nil
+}
+
+// processComm returns ps's comm for pid (its executable path), or "".
+func processComm(pid int) string {
+	if t := prefetched(); t != nil {
+		if comm, ok := t.comm[pid]; ok {
+			return comm
+		}
+	}
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
 // getCwdAndBinaryPath returns the working directory and executable path for a process.
 func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
 	cwd = "unknown"
+	if t := prefetched(); t != nil && t.files != nil && t.asked[pid] {
+		if f, ok := t.files[pid]; ok {
+			return f.cwd, f.bin
+		}
+		return cwd, ""
+	}
 
 	// lsof may exit non-zero when one of the requested FDs (e.g., txt for a
 	// deleted/inaccessible binary) is unavailable, but still emit valid cwd
@@ -215,16 +250,21 @@ func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
 	return cwd, binPath
 }
 
-func getEnvironment(pid int) []string {
+func getEnvironment(pid int) ([]string, error) {
 	var env []string
 
 	// On macOS, getting environment of another process requires elevated privileges
 	// or using the proc_pidinfo syscall. For simplicity, we use ps -E when available
 	// Note: This might not work for all processes due to SIP restrictions
 
-	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-E", "-o", "command=").Output()
-	if err != nil {
-		return env
+	var out []byte
+	if t := prefetched(); t != nil && hasRow(t.env, pid) {
+		out = []byte(t.env[pid])
+	} else {
+		var err error
+		if out, err = exec.Command("ps", "-p", strconv.Itoa(pid), "-E", "-o", "command=").Output(); err != nil {
+			return env, err
+		}
 	}
 
 	// The -E output appends environment to the command
@@ -246,7 +286,12 @@ func getEnvironment(pid int) []string {
 		}
 	}
 
-	return env
+	return env, nil
+}
+
+func hasRow(rows map[int]string, pid int) bool {
+	_, ok := rows[pid]
+	return ok
 }
 
 func isEnvVarName(name string) bool {
@@ -266,7 +311,7 @@ func detectLaunchdService(pid int) string {
 	// Try to find the launchd service managing this process
 	// Use launchctl blame on macOS 10.10+
 
-	out, err := exec.Command("launchctl", "blame", strconv.Itoa(pid)).Output()
+	out, err := launchd.Blame(pid)
 	if err == nil {
 		blame := strings.TrimSpace(string(out))
 		if blame != "" && !strings.Contains(blame, "unknown") {

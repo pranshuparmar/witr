@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // LaunchdInfo contains parsed information about a launchd service
@@ -63,7 +66,7 @@ var plistSearchPaths = []string{
 // GetServiceLabel uses launchctl blame to get the service label for a PID
 func GetServiceLabel(pid int) (string, string, error) {
 	// launchctl blame <pid> returns the service that started the process
-	out, err := exec.Command("launchctl", "blame", strconv.Itoa(pid)).Output()
+	out, err := Blame(pid)
 	if err != nil {
 		return "", "", fmt.Errorf("launchctl blame failed: %w", err)
 	}
@@ -111,7 +114,10 @@ func GetServiceLabel(pid int) (string, string, error) {
 // findServiceByPID queries launchctl list to find a service matching the given PID
 func findServiceByPID(pid int) (string, string) {
 	// launchctl list shows: PID Status Label
-	out, err := exec.Command("launchctl", "list").Output()
+	out, err := launchctlList.Get(struct{}{}, func() commandOutput {
+		out, err := exec.Command("launchctl", "list").Output()
+		return commandOutput{out, err}
+	}).values()
 	if err != nil {
 		return "", ""
 	}
@@ -451,8 +457,11 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 		}, nil
 	}
 
-	info, err := ParsePlist(plistPath)
-	if err != nil {
+	parsed := plists.Get(plistPath, func() parsedPlist {
+		info, err := ParsePlist(plistPath)
+		return parsedPlist{info, err}
+	})
+	if parsed.err != nil {
 		// Return basic info on parse error
 		return &LaunchdInfo{
 			Label:     label,
@@ -461,8 +470,66 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 		}, nil
 	}
 
+	info := *parsed.info
 	info.Domain = domain
-	return info, nil
+	return &info, nil
+}
+
+// A batch run lists launchd jobs, parses each plist and asks launchctl about
+// each process once.
+var (
+	launchctlList batch.Memo[struct{}, commandOutput]
+	plists        batch.Memo[string, parsedPlist]
+	blames        batch.Memo[int, commandOutput]
+)
+
+// Blame returns what `launchctl blame` says started pid: a job such as
+// "gui/501/com.example.app", or a reason such as "speculative".
+func Blame(pid int) ([]byte, error) {
+	return blames.Get(pid, func() commandOutput {
+		out, err := exec.Command("launchctl", "blame", strconv.Itoa(pid)).Output()
+		return commandOutput{out, err}
+	}).values()
+}
+
+// blameWorkers is how many launchctl calls PrefetchBlame runs at once.
+const blameWorkers = 8
+
+// PrefetchBlame asks launchctl about each of pids, a few at a time, for a
+// batch run about to look them all up; one call takes a few milliseconds,
+// which adds up over every process on the machine.
+func PrefetchBlame(pids []int) {
+	if !batch.Active() {
+		return
+	}
+	work := make(chan int)
+	var wg sync.WaitGroup
+	for range blameWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for pid := range work {
+				_, _ = Blame(pid)
+			}
+		}()
+	}
+	for _, pid := range pids {
+		work <- pid
+	}
+	close(work)
+	wg.Wait()
+}
+
+type commandOutput struct {
+	out []byte
+	err error
+}
+
+func (c commandOutput) values() ([]byte, error) { return c.out, c.err }
+
+type parsedPlist struct {
+	info *LaunchdInfo
+	err  error
 }
 
 // FormatTriggers returns a human-readable description of what triggers the service

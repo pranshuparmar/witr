@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -47,7 +48,7 @@ var listRuntimeContainers = func(bin string) []*model.ContainerMatch {
 	if !binAvailable(bin) {
 		return nil
 	}
-	return dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
+	return runtimeContainers(bin)
 }
 
 // publishesPort reports whether a container's published ports, as `ps` lists
@@ -91,6 +92,15 @@ func ContainerByID(id, runtime string) *model.ContainerMatch {
 	if !ok || !isValidContainerID(id) {
 		return nil
 	}
+	if batch.Active() {
+		for _, c := range listedContainers(runtime) {
+			if strings.HasPrefix(c.ID, id) {
+				m := *c
+				return &m
+			}
+		}
+		return nil
+	}
 	if ms := dockerLikeList(runtime, label, "--filter", "id="+id); len(ms) == 1 {
 		return ms[0]
 	}
@@ -109,6 +119,25 @@ var dockerLikeRuntimeLabels = map[string]string{
 // a healthcheck: "present", "absent", or "" when that can't be told. known, if
 // set, is the container already looked up, sparing another runtime query.
 func ContainerDetails(id, runtime string, known *model.ContainerMatch) (*model.ContainerMatch, string) {
+	if known != nil {
+		return containerDetails(id, runtime, known)
+	}
+	// A batch run asks once per container, not once per process in it.
+	d := detailsMemo.Get(runtime+"|"+id, func() containerDetail {
+		c, hc := containerDetails(id, runtime, nil)
+		return containerDetail{c, hc}
+	})
+	return d.match, d.healthcheck
+}
+
+type containerDetail struct {
+	match       *model.ContainerMatch
+	healthcheck string
+}
+
+var detailsMemo batch.Memo[string, containerDetail]
+
+func containerDetails(id, runtime string, known *model.ContainerMatch) (*model.ContainerMatch, string) {
 	c := known
 	if c == nil {
 		// The list scan has no restart count, policy or start time.

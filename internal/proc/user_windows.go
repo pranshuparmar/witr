@@ -17,32 +17,57 @@ func readUser(pid int) string {
 // readTokenInfo reads a process's token: the account it runs as ("unknown"
 // when the token can't be read) and its integrity level ("" then).
 func readTokenInfo(pid int) (user, integrity string) {
+	// The System process (the kernel) has no token anyone can open, even as
+	// administrator, but always runs as LocalSystem at System integrity.
+	unreadable := func() (string, string) {
+		if pid == systemPID {
+			if sid, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid); err == nil {
+				if name := accountName(sid); name != "" {
+					return name, "System"
+				}
+			}
+		}
+		return "unknown", ""
+	}
 	// PROCESS_QUERY_LIMITED_INFORMATION is enough to open the token and is
 	// granted for more processes than PROCESS_QUERY_INFORMATION.
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		if h, err = windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION, false, uint32(pid)); err != nil {
-			return "unknown", ""
+			return unreadable()
 		}
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
 
 	var token windows.Token
 	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &token); err != nil {
-		return "unknown", ""
+		return unreadable()
 	}
 	defer func() { _ = token.Close() }()
 
 	user = "unknown"
 	if tu, err := token.GetTokenUser(); err == nil {
-		if name, domain, _, err := tu.User.Sid.LookupAccount(""); err == nil {
+		if name := accountName(tu.User.Sid); name != "" {
 			user = name
-			if domain != "" {
-				user = domain + `\` + name
-			}
 		}
 	}
 	return user, tokenIntegrity(token)
+}
+
+// systemPID is the System process, the kernel's own, on every Windows NT.
+const systemPID = 4
+
+// accountName is a SID's account as DOMAIN\name (localized, as Windows names
+// it), or "" when it can't be looked up.
+func accountName(sid *windows.SID) string {
+	name, domain, _, err := sid.LookupAccount("")
+	if err != nil {
+		return ""
+	}
+	if domain != "" {
+		return domain + `\` + name
+	}
+	return name
 }
 
 // tokenIntegrity returns a token's integrity level, or "" when it can't be

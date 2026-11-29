@@ -49,6 +49,10 @@ type Process struct {
 	// chain; --env --json prints the target's own through ToEnvJSON.
 	Env []string `json:"-"`
 
+	// EnvUnreadable is set when the environment exists but couldn't be read,
+	// such as another user's process without root.
+	EnvUnreadable bool `json:"-"`
+
 	// True if the executable was deleted after the process started
 	ExeDeleted bool
 

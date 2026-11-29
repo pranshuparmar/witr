@@ -1,0 +1,16 @@
+Snapshot    : webbox · Mon 2026-11-30 12:22:48 +00:00
+
+----- [pid: 3141] -----
+Process     : gunicorn (pid 3141)
+Command     : /usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2
+Warnings    :
+  • Process is running as root
+  • Container has no healthcheck configured
+
+----- [pid: 8123] -----
+Process     : python3 (pid 8123)
+Command     : python3 -m http.server 8000
+Warnings    :
+  • Process is listening on a public interface
+
+Processes   : 2 of 26 match

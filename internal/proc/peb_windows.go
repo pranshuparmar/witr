@@ -77,6 +77,7 @@ type Win32ProcessInfo struct {
 	Exe         string
 	Cwd         string
 	Env         []string
+	EnvRead     bool // false when the environment couldn't be read
 	StartedAt   time.Time
 }
 
@@ -178,7 +179,7 @@ func getFullProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) 
 	info.Cwd = readUnicodeString(handle, params.CurrentDirectoryPath)
 	info.CommandLine = readUnicodeString(handle, params.CommandLine)
 	info.Exe = readUnicodeString(handle, params.ImagePathName)
-	info.Env = readEnvironmentBlock(handle, params.Environment)
+	info.Env, info.EnvRead = readEnvironmentBlock(handle, params.Environment)
 
 	return nil
 }
@@ -202,10 +203,11 @@ func readProcessMemory(handle syscall.Handle, addr uintptr, dest unsafe.Pointer,
 // readEnvironmentBlock reads a process's environment from its PEB. The block is
 // a run of "KEY=VALUE\0" entries terminated by an empty entry (a \0\0). It is
 // read in chunks until that terminator appears or a read fails, and bounded so a
-// corrupt pointer can't drive an unbounded read of remote memory.
-func readEnvironmentBlock(handle syscall.Handle, addr uintptr) []string {
+// corrupt pointer can't drive an unbounded read of remote memory. ok is false
+// when none of it could be read.
+func readEnvironmentBlock(handle syscall.Handle, addr uintptr) (env []string, ok bool) {
 	if addr == 0 {
-		return nil
+		return nil, true
 	}
 	const chunkWords = 2048    // 4 KiB per read
 	const maxWords = 64 * 1024 // cap at 128 KiB
@@ -220,7 +222,7 @@ func readEnvironmentBlock(handle syscall.Handle, addr uintptr) []string {
 			break
 		}
 	}
-	return parseEnvBlock(block)
+	return parseEnvBlock(block), len(block) > 0
 }
 
 // envBlockEnd returns the index of the \0\0 terminator, or -1 if not yet read.
