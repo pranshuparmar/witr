@@ -56,6 +56,10 @@ func suspendedPIDs() map[int]bool {
 	return suspendedCache.pids
 }
 
+// Suspended reports whether every thread of pid is suspended right now,
+// bypassing the cache.
+func Suspended(pid int) bool { return readSuspendedPIDs()[pid] }
+
 func readSuspendedPIDs() map[int]bool {
 	buf, err := systemProcessInformation()
 	if err != nil {

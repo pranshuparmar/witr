@@ -1284,7 +1284,7 @@ func (m MainModel) handleActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if err := setNice(t.PID, val); err != nil {
 					m.statusMsg = fmt.Sprintf("Renice failed: %v", err)
 				} else {
-					m.statusMsg = fmt.Sprintf("%s reniced to %d", actionTargetLabel(t), val)
+					m.statusMsg = reniceDone(actionTargetLabel(t), val)
 				}
 			}
 			m.closeAction()
@@ -1321,7 +1321,7 @@ func (m MainModel) handleActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
-// executeAction sends the confirmed signal to t.
+// executeAction runs the confirmed action on t.
 func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 	action := m.pendingAction
 	m.closeAction()
@@ -1345,7 +1345,7 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 		m.statusMsg = fmt.Sprintf("Error: %v", err)
 		return m, nil
 	}
-	m.statusMsg = fmt.Sprintf("Signal sent to %s", actionTargetLabel(t))
+	m.statusMsg = actionDone(action, actionTargetLabel(t))
 	if action == actionKill || action == actionTerm {
 		// The process is gone, so leave its detail view for the list.
 		m.state = stateList

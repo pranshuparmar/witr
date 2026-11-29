@@ -10,6 +10,9 @@ import (
 
 const actionsSupported = true
 
+// terminateNote is added to the Terminate prompt; SIGTERM needs no note.
+const terminateNote = ""
+
 func killProcess(pid int) error   { return sendSignal(pid, syscall.SIGKILL) }
 func termProcess(pid int) error   { return sendSignal(pid, syscall.SIGTERM) }
 func pauseProcess(pid int) error  { return sendSignal(pid, syscall.SIGSTOP) }
@@ -24,6 +27,14 @@ func sendSignal(pid int, sig syscall.Signal) error {
 		return fmt.Errorf("signal %v to PID %d failed: %w", sig, pid, err)
 	}
 	return nil
+}
+
+// actionDone is the status line after an action succeeds.
+func actionDone(_ actionKind, label string) string { return "Signal sent to " + label }
+
+// reniceDone is the status line after a renice succeeds.
+func reniceDone(label string, nice int) string {
+	return fmt.Sprintf("%s reniced to %d", label, nice)
 }
 
 // sets the scheduling priority (nice value) for the given PID.

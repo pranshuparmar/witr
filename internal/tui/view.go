@@ -287,7 +287,7 @@ func (m MainModel) actionFooter() string {
 	case actionKill:
 		return confirmStyle.Render(fmt.Sprintf("Kill %s? [y]es / [n]o", label))
 	case actionTerm:
-		return confirmStyle.Render(fmt.Sprintf("Terminate %s? [y]es / [n]o", label))
+		return confirmStyle.Render(fmt.Sprintf("Terminate %s%s? [y]es / [n]o", label, terminateNote))
 	case actionPause:
 		return confirmStyle.Render(fmt.Sprintf("Pause %s? [y]es / [n]o", label))
 	case actionResume:
