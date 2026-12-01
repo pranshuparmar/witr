@@ -81,3 +81,23 @@ func TestPm2AppID(t *testing.T) {
 		t.Errorf("pm2Logs = %q, want %q", got, want)
 	}
 }
+
+// PM2_HOME is set unless the daemon's home is the one a plain "pm2 logs" reads:
+// ~/.pm2 of whoever runs witr. Another user's ~/.pm2 is another home.
+func TestPm2LogsHome(t *testing.T) {
+	orig := ownPM2Home
+	ownPM2Home = func() string { return "/home/alice/.pm2" }
+	defer func() { ownPM2Home = orig }()
+	for home, want := range map[string]string{
+		"/home/alice/.pm2":   "pm2 logs",
+		"/home/alice/.pm2/":  "pm2 logs",
+		"/home/deploy/.pm2":  "PM2_HOME=/home/deploy/.pm2 pm2 logs",
+		"/srv/pm2 home":      "PM2_HOME='/srv/pm2 home' pm2 logs",
+		"/home/alice/custom": "PM2_HOME=/home/alice/custom pm2 logs",
+	} {
+		daemon := model.Process{Cmdline: "PM2 v5.4.3: God Daemon (" + home + ")"}
+		if got := pm2Logs(daemon, nil); got != want {
+			t.Errorf("home %q: %q, want %q", home, got, want)
+		}
+	}
+}

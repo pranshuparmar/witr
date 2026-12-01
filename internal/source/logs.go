@@ -46,16 +46,16 @@ var pm2Home = regexp.MustCompile(`God Daemon \((.+)\)$`)
 
 // pm2Logs is pm2's logs command for the app under daemon (below is the chain
 // from the app down to the target). It sets PM2_HOME when the daemon keeps
-// its files elsewhere than a ~/.pm2, as plain "pm2 logs" would read another
-// home's apps, and names the app: by the name pm2 puts in its environment
-// (with pm_id), or else by the id in its pid file. Without either it covers
-// every app.
+// its files elsewhere than the ~/.pm2 of whoever runs witr (a home of its own,
+// or another user's), as plain "pm2 logs" would read that one, and names the
+// app: by the name pm2 puts in its environment (with pm_id), or else by the
+// id in its pid file. Without either it covers every app.
 func pm2Logs(daemon model.Process, below []model.Process) string {
 	cmd := "pm2 logs"
 	home := ""
 	if m := pm2Home.FindStringSubmatch(daemon.Cmdline); m != nil {
 		home = m[1]
-		if filepath.Base(home) != ".pm2" {
+		if filepath.Clean(home) != filepath.Clean(ownPM2Home()) {
 			cmd = "PM2_HOME=" + shellWord(home) + " " + cmd
 		}
 	}
@@ -80,6 +80,16 @@ func pm2Logs(daemon model.Process, below []model.Process) string {
 		}
 	}
 	return cmd
+}
+
+// ownPM2Home is the home a plain "pm2 logs" reads: ~/.pm2 of the user
+// running witr, who would run the command. A variable for tests.
+var ownPM2Home = func() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".pm2")
 }
 
 // pm2AppID finds an app's id in pm2's pid files, <home>/pids/<name>-<id>.pid,

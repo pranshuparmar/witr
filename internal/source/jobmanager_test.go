@@ -17,6 +17,9 @@ const (
 )
 
 func TestDetectJobManager(t *testing.T) {
+	orig := ownPM2Home
+	ownPM2Home = func() string { return "/home/deploy/.pm2" }
+	defer func() { ownPM2Home = orig }()
 	tests := []struct {
 		name     string
 		chain    []model.Process
