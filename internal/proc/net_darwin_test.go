@@ -100,13 +100,17 @@ Address          Type   Recv-Q Send-Q            Inode             Conn         
 
 // Without root, lsof misses other users' sockets; netstat fills them in with
 // their owners, once each, skipping sockets lsof already accounts for and
-// TIME_WAIT sockets that no process owns.
+// TIME_WAIT sockets that no process owns. A wildcard bind keeps its family, so
+// an IPv4 and an IPv6 socket on the same port (launchd's *.22, timed's *.123)
+// are two sockets, as lsof reports them.
 func TestMissingPorts(t *testing.T) {
 	want := []model.OpenPort{
+		{PID: 1, Port: 22, Address: "::", Protocol: "TCP", State: "LISTEN"},
 		{PID: 1, Port: 22, Address: "0.0.0.0", Protocol: "TCP", State: "LISTEN"},
 		{PID: 250, Port: 631, Address: "127.0.0.1", Protocol: "TCP", State: "LISTEN"},
 		{PID: 250, Port: 631, Address: "::1", Protocol: "TCP", State: "LISTEN"},
 		{PID: 180, Port: 123, Address: "0.0.0.0", Protocol: "UDP", State: "OPEN"},
+		{PID: 180, Port: 123, Address: "::", Protocol: "UDP", State: "OPEN"},
 	}
 	got := missingPorts(parseNetstatSockets(sampleNetstat), parseLsofPorts(sampleLsof))
 	if !slices.Equal(got, want) {
