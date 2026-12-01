@@ -4,6 +4,8 @@ package proc
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -170,5 +172,31 @@ udp46      0      0  *.45215                *.*                                 
 	}
 	if want := map[int]string{100: "0.0.0.0", 101: "::", 103: "::", 104: "::"}; !maps.Equal(got, want) {
 		t.Errorf("netstat addresses = %v, want %v", got, want)
+	}
+}
+
+// netstat is asked per protocol: the full listing on macOS 27 gave none of
+// other users' sockets. The stand-in answers only when asked for tcp or udp.
+func TestNetstatSocketsPerProtocol(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "netstat")
+	const header = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options"
+	body := `#!/bin/sh
+case "$*" in
+*"-p tcp"*) printf '%s\n' "` + header + `" "tcp4       0      0  127.0.0.1.45120        *.*                    LISTEN                 0            0  131072  131072  witre2e-rootlist:8873  00100 00000006" ;;
+*"-p udp"*) printf '%s\n' "` + header + `" "udp4 0 0 *.137 *.* 321020 6828 786896 9216 netbiosd:702 00080 00000024" "udp6 0 0 *.5353 *.* 290046 115263 786896 9216 mDNSResponder:547 00100 00050200" ;;
+*) printf '%s\n' "` + header + `" "tcp4       0      0  127.0.0.1.8080         *.*                    LISTEN                 0            0  131072  131072  other:1  00100 00000006"; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	useFakeTool(t, "netstat", script)
+
+	owners := map[int]int{}
+	for _, s := range NetstatSockets() {
+		owners[s.Port] = s.PID
+	}
+	if want := map[int]int{45120: 8873, 137: 702, 5353: 547}; !maps.Equal(owners, want) {
+		t.Errorf("NetstatSockets owners = %v, want %v", owners, want)
 	}
 }

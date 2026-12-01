@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -37,12 +38,29 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 // owner when netstat knows it (PID 0 otherwise). Unlike lsof, netstat sees
 // other users' sockets without root.
 func NetstatSockets() []model.OpenPort {
-	// -l prints IPv6 addresses in full; -v adds the owner. netstat can exit
-	// non-zero after printing its tables, when one section can't be read, so
-	// whatever it printed is used; a release that rejects -l is asked again
-	// without it.
+	// Each protocol is asked for on its own: on macOS 27 the full listing
+	// gave none of other users' sockets, while the per-protocol ones list
+	// them all.
+	var byProto [2][]model.OpenPort
+	var wg sync.WaitGroup
+	for i, proto := range []string{"tcp", "udp"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			byProto[i] = netstatProtocol(proto)
+		}()
+	}
+	wg.Wait()
+	return append(byProto[0], byProto[1]...)
+}
+
+// netstatProtocol lists one protocol's sockets. -l prints IPv6 addresses in
+// full; -v adds the owner. netstat can exit non-zero after printing what it
+// could read, so whatever it printed is used; a release that rejects -l is
+// asked again without it.
+func netstatProtocol(proto string) []model.OpenPort {
 	for _, flags := range []string{"-anvl", "-anv"} {
-		out, _ := sysbin.Command("netstat", flags).Output()
+		out, _ := sysbin.Command("netstat", flags, "-p", proto).Output()
 		if ports := parseNetstatSockets(string(out)); len(ports) > 0 {
 			return ports
 		}
