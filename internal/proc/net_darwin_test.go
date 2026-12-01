@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -66,7 +67,7 @@ mDNSResp    300  alice    8u  IPv4 0x1234567890abcde8      0t0  UDP *:5353
 func TestParseLsofPorts(t *testing.T) {
 	want := []model.OpenPort{
 		{PID: 512, Port: 49152, Address: "0.0.0.0", Protocol: "TCP", State: "LISTEN"},
-		{PID: 512, Port: 49152, Address: "0.0.0.0", Protocol: "TCP", State: "LISTEN"},
+		{PID: 512, Port: 49152, Address: "::", Protocol: "TCP", State: "LISTEN"},
 		{PID: 700, Port: 51234, Address: "192.168.1.10", Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "17.57.146.20", RemotePort: 443},
 		{PID: 700, Port: 51235, Address: "2001:db8::10", Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "2001:db8::20", RemotePort: 443},
 		{PID: 300, Port: 5353, Address: "0.0.0.0", Protocol: "UDP", State: "OPEN"},
@@ -139,5 +140,35 @@ udp4       0      0  *.123                  *.*                                 
 		if len(got) != 2 || got[0].Port != 22 || got[0].PID != 1 || got[1].Port != 123 || got[1].PID != 180 {
 			t.Errorf("%s: parseNetstatSockets = %+v, want port 22 owned by 1 and port 123 by 180", name, got)
 		}
+	}
+}
+
+// A wildcard bind keeps its address family: "*" is 0.0.0.0 for an IPv4
+// socket but [::] for an IPv6 or dual-stack one.
+func TestWildcardFamily(t *testing.T) {
+	lsof := "COMMAND   PID USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME\n" +
+		"v4      100 me    3u  IPv4 0x1      0t0  TCP *:45211 (LISTEN)\n" +
+		"v6only  101 me    3u  IPv6 0x2      0t0  TCP *:45212 (LISTEN)\n" +
+		"loop6   102 me    3u  IPv6 0x3      0t0  TCP [::1]:45213 (LISTEN)\n"
+	got := map[int]string{}
+	for _, p := range parseLsofPorts(lsof) {
+		got[p.PID] = p.Address
+	}
+	if want := map[int]string{100: "0.0.0.0", 101: "::", 102: "::1"}; !maps.Equal(got, want) {
+		t.Errorf("lsof addresses = %v, want %v", got, want)
+	}
+
+	netstat := `Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options
+tcp4       0      0  *.45211                *.*                    LISTEN                 0            0  131072  131072  v4:100      00002 00000006
+tcp6       0      0  *.45212                *.*                    LISTEN                 0            0  131072  131072  v6only:101  00002 00000006
+tcp46      0      0  *.45214                *.*                    LISTEN                 0            0  131072  131072  dual:103    00002 00000006
+udp46      0      0  *.45215                *.*                                           0            0  786896    9216  dualu:104    00000 00000000
+`
+	got = map[int]string{}
+	for _, p := range parseNetstatSockets(netstat) {
+		got[p.PID] = p.Address
+	}
+	if want := map[int]string{100: "0.0.0.0", 101: "::", 103: "::", 104: "::"}; !maps.Equal(got, want) {
+		t.Errorf("netstat addresses = %v, want %v", got, want)
 	}
 }

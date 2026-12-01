@@ -12,6 +12,25 @@ import (
 
 var suspiciousDirs = map[string]bool{"/": true, "/tmp": true, "/var/tmp": true}
 
+// serviceManagers start jobs in "/" unless told otherwise (systemd's and
+// launchd's default working directory), as daemons chdir to it by
+// convention, so "/" is no warning sign for what they run.
+var serviceManagers = map[model.SourceType]bool{
+	model.SourceSystemd: true, model.SourceLaunchd: true, model.SourceBsdRc: true,
+	model.SourceInit: true, model.SourceWindowsService: true,
+}
+
+// suspiciousWorkingDir reports whether dir is a working directory to warn
+// about for a process started by st. macOS's /tmp and /var/tmp are links to
+// /private/tmp and /private/var/tmp, which is what a process there reports.
+func suspiciousWorkingDir(dir string, st model.SourceType) bool {
+	dir = strings.TrimPrefix(dir, "/private")
+	if dir == "" {
+		return false
+	}
+	return suspiciousDirs[dir] && (dir != "/" || !serviceManagers[st])
+}
+
 var dangerousCapabilities = map[string]bool{
 	"CAP_SYS_ADMIN":       true,
 	"CAP_SYS_PTRACE":      true,
@@ -317,7 +336,7 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 
 	// A container's working directory is a path inside the container's own
 	// filesystem (usually "/"), so this host-path check doesn't apply.
-	if suspiciousDirs[last.WorkingDir] && last.ContainerID == "" {
+	if suspiciousWorkingDir(last.WorkingDir, st) && last.ContainerID == "" {
 		w = append(w, "Process is running from a suspicious working directory: "+last.WorkingDir)
 	}
 

@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -233,5 +234,24 @@ func TestOutputModeNeedsATarget(t *testing.T) {
 		if !strings.Contains(string(out), tc.want) {
 			t.Errorf("witr %v: output %q, want it to mention %q", tc.args, out, tc.want)
 		}
+	}
+}
+
+// An environment witr can't read is a permission error, not an empty one.
+func TestEnvUnreadableIsPermissionDenied(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a process whose environment this user can't read: PID 1, without root")
+	}
+	out, err := exec.Command(buildWitr(t), "--pid", "1", "--env", "--json").Output()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitPermission {
+		t.Errorf("want exit %d, got %v", ExitPermission, err)
+	}
+	var res struct{ Error string }
+	if err := json.Unmarshal(out, &res); err != nil || res.Error != "can't read the environment of process 1 (insufficient permissions)" {
+		t.Errorf("stdout = %q (%v)", out, err)
 	}
 }

@@ -30,6 +30,13 @@ func readProcessShared(pid int) (model.Process, error) {
 	return r.p, r.err
 }
 
+// deepChain is how many processes up a chain prefetchChain takes over.
+const deepChain = 8
+
+// prefetchChain, where set (macOS), reads the rest of a deep chain from pid
+// up ahead of the walk and returns the function that ends what it began.
+var prefetchChain func(pid int) (end func())
+
 // resolveAncestry walks from pid up through its parents. gone reports whether
 // a PID that couldn't be read no longer exists at all.
 func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone func(int) bool) ([]model.Process, error) {
@@ -44,6 +51,11 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			break // loop protection
 		}
 		seen[current] = true
+		// A chain this deep is read ahead in one go where every read is
+		// costly (macOS), rather than one process at a time.
+		if len(chain) == deepChain && prefetchChain != nil {
+			defer prefetchChain(current)()
+		}
 
 		p, err := readProcess(current)
 		if err != nil {

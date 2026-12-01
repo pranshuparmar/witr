@@ -3,6 +3,7 @@ package proc
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +272,33 @@ func TestResolveAncestryKeepsEqualStartTimes(t *testing.T) {
 	}
 	if len(chain) != 3 || chain[0].PID != 1 || chain[1].PID != 100 || chain[2].PID != 200 {
 		t.Fatalf("chain = %+v, want PIDs [1 100 200]", chain)
+	}
+}
+
+// A chain deeper than deepChain is handed to prefetchChain once, from the
+// process the walk has reached, so the rest reads ahead in one go.
+func TestDeepChainPrefetch(t *testing.T) {
+	old := prefetchChain
+	t.Cleanup(func() { prefetchChain = old })
+	var asked []int
+	ended := 0
+	prefetchChain = func(pid int) func() {
+		asked = append(asked, pid)
+		return func() { ended++ }
+	}
+	read := func(pid int) (model.Process, error) {
+		return model.Process{PID: pid, PPID: pid - 1, Command: "p"}, nil
+	}
+	gone := func(int) bool { return false }
+
+	if _, err := resolveAncestry(5, read, gone); err != nil || len(asked) != 0 {
+		t.Errorf("a short chain shouldn't prefetch: %v (%v)", asked, err)
+	}
+	chain, err := resolveAncestry(30, read, gone)
+	if err != nil || len(chain) != 30 {
+		t.Fatalf("chain of %d (%v), want 30", len(chain), err)
+	}
+	if want := []int{30 - deepChain}; !slices.Equal(asked, want) || ended != 1 {
+		t.Errorf("prefetch asked for %v and ended %d times, want %v once", asked, ended, want)
 	}
 }

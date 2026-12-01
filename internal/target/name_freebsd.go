@@ -43,7 +43,9 @@ func ResolveName(name string, exact bool) ([]int, error) {
 
 	// Use ps to list all processes on FreeBSD
 	// FreeBSD syntax: ps -axww -o pid -o comm -o args
-	out, err := exec.Command("ps", "-axww", "-o", "pid", "-o", "comm", "-o", "args").Output()
+	cmd := exec.Command("ps", "-axww", "-o", "pid", "-o", "comm", "-o", "args")
+	cmd.Env = procpkg.PSEnv()
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to list processes: %w", err)
 	}

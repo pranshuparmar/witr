@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 func ResolveFile(path string) ([]int, error) {
@@ -15,7 +17,7 @@ func ResolveFile(path string) ([]int, error) {
 		absPath = path
 	}
 
-	cmd := exec.Command("lsof", "-F", "p", absPath)
+	cmd := sysbin.Command("lsof", "-F", "p", absPath)
 	out, err := cmd.Output()
 	if err != nil {
 		if exitError, ok := err.(*exec.ExitError); ok && exitError.ExitCode() == 1 {

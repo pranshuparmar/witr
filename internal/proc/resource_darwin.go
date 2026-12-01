@@ -4,11 +4,11 @@ package proc
 
 import (
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -130,7 +130,7 @@ func getCPUAndMemoryUsage(pid int) (float64, uint64, error) {
 		}
 		fields = row
 	} else {
-		cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=")
+		cmd := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=")
 		cmd.Env = buildEnvForPS()
 		out, err := cmd.Output()
 		if err != nil {

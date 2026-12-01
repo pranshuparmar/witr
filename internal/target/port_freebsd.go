@@ -69,6 +69,11 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 				}
 
 				localAddr := fields[5]
+				// sockstat -p matches the foreign port too; a listener is a
+				// socket whose local end is the port, not a client of it.
+				if listenersOnly && !strings.HasSuffix(localAddr, ":"+strconv.Itoa(port)) {
+					continue
+				}
 				addressToPIDs[localAddr] = append(addressToPIDs[localAddr], pid)
 			}
 		}

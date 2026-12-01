@@ -1137,7 +1137,7 @@ Only **one primary source** is selected. If the original parent has exited and n
 Non‑blocking observations:
 
 - Process is a zombie (defunct) or stopped (T state; suspended on Windows)
-- Process is using high CPU (>2h total) or high memory (>1GB RSS)
+- Process is using high CPU (more than 2 hours of CPU time in total) or high memory (>1GB RSS)
 - Process is listening on a public interface (0.0.0.0 / ::)
 - Process is running as root
 - Dangerous Linux capabilities on a non-root process (CAP_SYS_ADMIN, CAP_SYS_PTRACE, etc.)
@@ -1145,7 +1145,7 @@ Non‑blocking observations:
 - No known supervisor or service manager detected
 - Original parent process has exited, so what started the process can't be traced (shown instead of the one above)
 - Process has been running for over 90 days
-- Process is running from a suspicious working directory (`/`, `/tmp` or `/var/tmp`)
+- Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started)
 - Container has no healthcheck configured
 - Service name and process name do not match
 - Process is running from a deleted binary

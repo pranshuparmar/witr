@@ -3,7 +3,6 @@
 package proc
 
 import (
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,7 +51,7 @@ func getOpenFileCount(pid int) (int, int) {
 		}
 		openFiles = len(rows)
 	} else {
-		out, err := exec.Command("lsof", "-p", strconv.Itoa(pid)).Output()
+		out, err := toolCommand("lsof", "-p", strconv.Itoa(pid)).Output()
 		if err != nil && len(out) == 0 {
 			return 0, 0
 		}
@@ -125,7 +124,7 @@ func getLockedFiles(pid int) []string {
 		}
 	} else {
 		var err error
-		if out, err = exec.Command("lsof", "-p", strconv.Itoa(pid), "-F", "fn").Output(); err != nil && len(out) == 0 {
+		if out, err = toolCommand("lsof", "-p", strconv.Itoa(pid), "-F", "fn").Output(); err != nil && len(out) == 0 {
 			return locked
 		}
 	}
@@ -162,7 +161,7 @@ func getLockedFiles(pid int) []string {
 	if listed {
 		out2 = []byte(strings.Join(rows, "\n"))
 	} else {
-		out2, err = exec.Command("lsof", "-p", strconv.Itoa(pid)).Output()
+		out2, err = toolCommand("lsof", "-p", strconv.Itoa(pid)).Output()
 	}
 	if err == nil || len(out2) > 0 {
 		for line := range strings.Lines(string(out2)) {

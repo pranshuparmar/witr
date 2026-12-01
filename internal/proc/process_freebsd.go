@@ -22,12 +22,12 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 	pidStr := strconv.Itoa(pid)
 
-	// Format: pid(0) ppid(1) uid(2) jid(3) state(4) pcpu(5) rss(6) lstart(7-11) args(12+)
+	// Format: pid(0) ppid(1) uid(2) jid(3) state(4) pcpu(5) rss(6) time(7) lstart(8-12) args(13+)
 	// comm is excluded because it can contain spaces, which breaks strings.Fields parsing.
 	// The display name is derived from args instead.
 	cmd := exec.Command("ps", "-p", pidStr,
 		"-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "jid=",
-		"-o", "state=", "-o", "pcpu=", "-o", "rss=",
+		"-o", "state=", "-o", "pcpu=", "-o", "rss=", "-o", "time=",
 		"-o", "lstart=", "-o", "args=")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
@@ -41,7 +41,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	fields := strings.Fields(line)
-	if len(fields) < 12 {
+	if len(fields) < 13 {
 		return model.Process{}, fmt.Errorf("unexpected ps output format for pid %d: got %d fields in %q", pid, len(fields), line)
 	}
 
@@ -51,16 +51,17 @@ func ReadProcess(pid int) (model.Process, error) {
 	state := fields[4]
 	cpuPct, _ := strconv.ParseFloat(fields[5], 64)
 	rssKB, _ := strconv.ParseFloat(fields[6], 64)
+	cpuSeconds := cpuTimeSeconds(fields[7])
 
-	lstartStr := strings.Join(fields[7:12], " ")
+	lstartStr := strings.Join(fields[8:13], " ")
 	startedAt := parseLstart(lstartStr)
 	if startedAt.IsZero() {
 		startedAt = time.Now().UTC()
 	}
 
 	rawCmdline := ""
-	if len(fields) > 12 {
-		rawCmdline = strings.Join(fields[12:], " ")
+	if len(fields) > 13 {
+		rawCmdline = strings.Join(fields[13:], " ")
 	}
 	cmdline := rawCmdline
 
@@ -80,7 +81,8 @@ func ReadProcess(pid int) (model.Process, error) {
 		}
 	}
 
-	if health == "healthy" && cpuPct > 90 {
+	// Flag high CPU (>2h total), as on Linux.
+	if health == "healthy" && cpuSeconds > 60*60*2 {
 		health = "high-cpu"
 	}
 	rssMB := rssKB / 1024
@@ -104,7 +106,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	//      (issue #201).
 	displayName := binaryBasename(binPath)
 	if displayName == "" {
-		if commOut, commErr := exec.Command("ps", "-p", pidStr, "-o", "comm=").Output(); commErr == nil {
+		if commOut, commErr := toolCommand("ps", "-p", pidStr, "-o", "comm=").Output(); commErr == nil {
 			displayName = binaryBasename(string(commOut))
 		}
 	}

@@ -5,11 +5,11 @@ package proc
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 type commandResult struct {
@@ -24,7 +24,7 @@ var sharedCommands batch.Memo[string, commandResult]
 func sharedOutput(name string, args ...string) ([]byte, error) {
 	key := name + "\x00" + strings.Join(args, "\x00")
 	r := sharedCommands.Get(key, func() commandResult {
-		out, err := exec.Command(name, args...).Output()
+		out, err := sysbin.Command(name, args...).Output()
 		return commandResult{out, err}
 	})
 	return r.out, r.err
@@ -37,7 +37,7 @@ var psTables batch.Memo[string, map[int][]string]
 // otherwise run ps once per process.
 func psRow(pid int, format string) ([]string, error) {
 	table := psTables.Get(format, func() map[int][]string {
-		cmd := exec.Command("ps", "-A", "-o", "pid=,"+format)
+		cmd := sysbin.Command("ps", "-A", "-o", "pid=,"+format)
 		cmd.Env = append(os.Environ(), "LC_ALL=C")
 		out, err := cmd.Output()
 		if err != nil {

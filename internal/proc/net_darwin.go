@@ -11,13 +11,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 func ListOpenPorts() ([]model.OpenPort, error) {
 	// lsof exits 1 when it has nothing to list (e.g. a user with no sockets);
 	// its output is still valid.
-	out, err := exec.Command("lsof", "-i", "-P", "-n").Output()
+	out, err := sysbin.Command("lsof", "-i", "-P", "-n").Output()
 	var exitErr *exec.ExitError
 	if err != nil && !errors.As(err, &exitErr) {
 		return nil, err
@@ -41,7 +42,7 @@ func NetstatSockets() []model.OpenPort {
 	// whatever it printed is used; a release that rejects -l is asked again
 	// without it.
 	for _, flags := range []string{"-anvl", "-anv"} {
-		out, _ := exec.Command("netstat", flags).Output()
+		out, _ := sysbin.Command("netstat", flags).Output()
 		if ports := parseNetstatSockets(string(out)); len(ports) > 0 {
 			return ports
 		}
@@ -92,6 +93,11 @@ func parseLsofPorts(out string) []model.OpenPort {
 		}
 
 		addr, port := parseNetstatAddr(nameField)
+		// lsof prints every wildcard bind as "*"; its TYPE column says
+		// whether it's IPv6 (or dual-stack, which is an IPv6 socket too).
+		if strings.HasPrefix(nameField, "*") && fields[4] == "IPv6" {
+			addr = "::"
+		}
 		if port == 0 {
 			lastColon := strings.LastIndex(nameField, ":")
 			if lastColon != -1 {
@@ -179,6 +185,11 @@ func parseNetstatSockets(out string) []model.OpenPort {
 			continue
 		}
 		p.Address, p.Port = parseNetstatAddr(fields[3])
+		// netstat prints every wildcard bind as "*"; tcp6/udp6 and the
+		// dual-stack tcp46/udp46 sockets are IPv6 ones.
+		if strings.HasPrefix(fields[3], "*") && strings.Contains(fields[0], "6") {
+			p.Address = "::"
+		}
 		p.RemoteAddress, p.RemotePort = parseNetstatAddr(fields[4])
 		if p.Port == 0 {
 			continue

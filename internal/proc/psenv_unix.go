@@ -7,11 +7,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // imageName returns the executable name of pid, or "".
 func imageName(pid int) string {
-	cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=")
+	cmd := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
 	if err != nil {
@@ -21,16 +23,55 @@ func imageName(pid int) string {
 	return name[strings.LastIndex(name, "/")+1:]
 }
 
+// buildEnvForPS is the environment witr runs ps and lsof in: the C locale and
+// UTC, so dates and numbers parse the same whatever the user's settings, but
+// UTF-8 characters. In the C locale both tools escape every byte outside
+// ASCII (ps prints "é" as "M-CM-)"), which mangles names and paths and makes
+// an executable's path look missing.
 func buildEnvForPS() []string {
 	var env []string
 	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "LC_ALL=") && !strings.HasPrefix(e, "TZ=") {
+		if !strings.HasPrefix(e, "LC_") && !strings.HasPrefix(e, "LANG=") && !strings.HasPrefix(e, "TZ=") {
 			env = append(env, e)
 		}
 	}
-	env = append(env, "LC_ALL=C", "TZ=UTC")
-	return env
+	return append(env, "LANG=C", "LC_CTYPE="+utf8Locale, "TZ=UTC")
 }
+
+// utf8Locale is a UTF-8 locale every macOS and FreeBSD install has.
+const utf8Locale = "en_US.UTF-8"
+
+// cpuTimeSeconds reads ps's cumulative CPU time, "[dd-][hh:]mm:ss[.ss]"
+// (minutes may run past 59), as seconds; 0 when it can't be read.
+func cpuTimeSeconds(s string) float64 {
+	days := 0.0
+	if d, rest, ok := strings.Cut(s, "-"); ok {
+		n, err := strconv.Atoi(d)
+		if err != nil {
+			return 0
+		}
+		days, s = float64(n), rest
+	}
+	total := 0.0
+	for _, part := range strings.Split(s, ":") {
+		v, err := strconv.ParseFloat(part, 64)
+		if err != nil || v < 0 {
+			return 0
+		}
+		total = total*60 + v
+	}
+	return days*86400 + total
+}
+
+// toolCommand is exec.Command for ps or lsof, in buildEnvForPS's environment.
+func toolCommand(name string, args ...string) *exec.Cmd {
+	cmd := sysbin.Command(name, args...)
+	cmd.Env = buildEnvForPS()
+	return cmd
+}
+
+// PSEnv is buildEnvForPS for the commands target resolution runs.
+func PSEnv() []string { return buildEnvForPS() }
 
 // readPIDCommMap returns a pid->comm map produced by a single `ps -axo pid=,comm=`
 // invocation. On macOS comm holds the full executable path (spaces included);
@@ -38,7 +79,7 @@ func buildEnvForPS() []string {
 // authoritative source for the display name and is parsed by splitting on the
 // first whitespace only, so values containing spaces survive intact.
 func readPIDCommMap() map[int]string {
-	cmd := exec.Command("ps", "-axo", "pid=,comm=")
+	cmd := sysbin.Command("ps", "-axo", "pid=,comm=")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
 	if err != nil {

@@ -697,6 +697,10 @@ func processEnvTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 	if err != nil {
 		return fail(err.Error(), classifyError(err))
 	}
+	// An environment witr isn't allowed to read is not an empty one.
+	if procInfo.EnvUnreadable {
+		return fail(fmt.Sprintf("can't read the environment of process %d (insufficient permissions)", pid), ExitPermission)
+	}
 
 	resEnv := model.Result{
 		Target:   t,

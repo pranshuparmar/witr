@@ -4,6 +4,7 @@ package target
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
@@ -35,5 +36,41 @@ func TestNetstatPortPIDs(t *testing.T) {
 	}
 	if got, err := netstatPortPIDs([]model.OpenPort{{Port: 80, Protocol: "TCP", State: "LISTEN", PID: 1}}, 81); err == nil || got != nil {
 		t.Errorf("nothing on the port: %v, %v; want an error", got, err)
+	}
+}
+
+// A socket connected to the port from elsewhere (a QUIC client of :443) is
+// no listener; one bound to it is, connected or not.
+func TestUDPLocalPIDs(t *testing.T) {
+	out := "p547\nf12\nn*:5353\nf13\nn[::]:5353\n" +
+		"p1172\nf40\nn[2401:4900::7c48]:51550->[2607:6bc0::10]:443\n" +
+		"p900\nf5\nn127.0.0.1:443->127.0.0.1:60000\n"
+	if got := udpLocalPIDs(out, 5353); !slices.Equal(got, []int{547}) {
+		t.Errorf("port 5353: %v, want [547]", got)
+	}
+	if got := udpLocalPIDs(out, 443); !slices.Equal(got, []int{900}) {
+		t.Errorf("port 443: %v, want [900] (not the client 1172)", got)
+	}
+}
+
+// launchd holds a socket-activated job's socket alongside the running job;
+// the job is the answer, and launchd only when nothing else holds it.
+func TestDropLaunchd(t *testing.T) {
+	both := map[int]bool{1: true, 702: true}
+	dropLaunchd(both)
+	if !maps.Equal(both, map[int]bool{702: true}) {
+		t.Errorf("with the job running: %v, want just the job", both)
+	}
+	alone := map[int]bool{1: true}
+	dropLaunchd(alone)
+	if !alone[1] {
+		t.Error("launchd alone should stay")
+	}
+	pids, err := netstatPortPIDs([]model.OpenPort{
+		{Protocol: "UDP", Port: 137, PID: 1, State: "OPEN"},
+		{Protocol: "UDP", Port: 137, PID: 702, State: "OPEN"},
+	}, 137)
+	if err != nil || !slices.Equal(pids, []int{702}) {
+		t.Errorf("netstat holders of 137 = %v (%v), want [702]", pids, err)
 	}
 }

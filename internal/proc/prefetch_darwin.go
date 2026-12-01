@@ -3,17 +3,17 @@
 package proc
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/launchd"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // psProcessFormat is the ps columns ReadProcess reads for a process.
-const psProcessFormat = "pid=,ppid=,uid=,lstart=,state=,pcpu=,rss=,args="
+const psProcessFormat = "pid=,ppid=,uid=,lstart=,state=,pcpu=,rss=,time=,args="
 
 // prefetchMin is the smallest run worth reading in one go: below it, a few
 // per-process calls cost less than listing every process.
@@ -26,7 +26,6 @@ const prefetchMin = 8
 type darwinTables struct {
 	asked map[int]bool      // the processes lsof was asked about
 	ps    map[int]string    // psProcessFormat row
-	env   map[int]string    // ps -E command text, environment included
 	comm  map[int]string    // ps comm (the executable path)
 	files map[int]cwdBinary // lsof cwd and txt; nil when lsof didn't run
 	rows  map[int][]string  // lsof listing rows (--verbose)
@@ -88,37 +87,32 @@ func readDarwinTables(pids []int, verbose bool) *darwinTables {
 		}()
 	}
 	run(func() {
-		cmd := exec.Command("ps", "-axo", psProcessFormat)
+		cmd := sysbin.Command("ps", "-axo", psProcessFormat)
 		cmd.Env = buildEnvForPS()
 		if out, err := cmd.Output(); err == nil {
 			t.ps = psRows(string(out), true)
 		}
 	})
 	run(func() {
-		if out, err := exec.Command("ps", "-axE", "-o", "pid=,command=").Output(); err == nil {
-			t.env = psRows(string(out), false)
-		}
-	})
-	run(func() {
-		if out, err := exec.Command("ps", "-axo", "pid=,comm=").Output(); err == nil {
+		if out, err := toolCommand("ps", "-axo", "pid=,comm=").Output(); err == nil {
 			t.comm = psRows(string(out), false)
 		}
 	})
 	run(func() {
 		// lsof exits non-zero when it can't read some of the processes; what
 		// it printed for the others still stands.
-		out, err := exec.Command("lsof", "-a", "-p", pidList, "-d", "cwd,txt", "-F", "fn").Output()
+		out, err := toolCommand("lsof", "-a", "-p", pidList, "-d", "cwd,txt", "-F", "fn").Output()
 		if err == nil || len(out) > 0 {
 			t.files = parseLsofCwdTxt(string(out))
 		}
 	})
 	if verbose {
 		run(func() {
-			out, _ := exec.Command("lsof", "-p", pidList).Output()
+			out, _ := toolCommand("lsof", "-p", pidList).Output()
 			t.rows = lsofRowsByPID(string(out))
 		})
 		run(func() {
-			out, _ := exec.Command("lsof", "-p", pidList, "-F", "fn").Output()
+			out, _ := toolCommand("lsof", "-p", pidList, "-F", "fn").Output()
 			t.names = lsofFieldsByPID(string(out))
 		})
 	}
@@ -228,4 +222,32 @@ func lsofFieldsByPID(out string) map[int]string {
 		names[pid] = b.String()
 	}
 	return names
+}
+
+func init() { prefetchChain = prefetchAncestors }
+
+// prefetchAncestors reads pid and every process above it with the batch run's
+// few commands, for an ancestry walk that turned out deep: one witr --pid
+// otherwise spends tens of milliseconds per ancestor (123 took 6.7 s). Inside
+// a run, the run's own prefetch already covers them.
+func prefetchAncestors(pid int) func() {
+	if batch.Active() {
+		return func() {}
+	}
+	procs, err := ListProcessSnapshot()
+	if err != nil {
+		return func() {}
+	}
+	parents := make(map[int]int, len(procs))
+	for _, p := range procs {
+		parents[p.PID] = p.PPID
+	}
+	var chain []int
+	for cur, seen := pid, map[int]bool{}; cur > 0 && !seen[cur]; cur = parents[cur] {
+		seen[cur] = true
+		chain = append(chain, cur)
+	}
+	end := batch.Begin()
+	Prefetch(chain, false)
+	return end
 }

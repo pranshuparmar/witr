@@ -5,13 +5,13 @@ package proc
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -19,7 +19,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	if pid <= 0 {
 		return model.Process{}, fmt.Errorf("invalid pid %d", pid)
 	}
-	// Format: pid(0) ppid(1) uid(2) lstart(3-7) state(8) pcpu(9) rss(10) args(11+)
+	// Format: pid(0) ppid(1) uid(2) lstart(3-7) state(8) pcpu(9) rss(10) time(11) args(12+)
 	// ucomm is excluded because it can contain spaces (e.g. "Microsoft Teams"),
 	// which breaks strings.Fields parsing. The display name is derived from args instead.
 	line, err := processRow(pid)
@@ -28,7 +28,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	fields := strings.Fields(line)
-	if len(fields) < 11 {
+	if len(fields) < 12 {
 		return model.Process{}, fmt.Errorf("unexpected ps output format for pid %d", pid)
 	}
 
@@ -45,17 +45,19 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	cpuPct, _ := strconv.ParseFloat(fields[9], 64)
 	rssKB, _ := strconv.ParseFloat(fields[10], 64)
+	cpuSeconds := cpuTimeSeconds(fields[11])
 
 	rawCmdline := ""
-	if len(fields) > 11 {
-		rawCmdline = strings.Join(fields[11:], " ")
+	if len(fields) > 12 {
+		rawCmdline = strings.Join(fields[12:], " ")
 	}
 	cmdline := rawCmdline
 
-	env, envErr := getEnvironment(pid)
-	// ps leaves out the environment of other users' processes rather than
-	// failing, so an empty one there means it couldn't be read.
-	envUnreadable := envErr != nil || (len(env) == 0 && uid != os.Geteuid() && os.Geteuid() != 0)
+	_, env, envErr := procArgs(pid)
+	// Only root can read another user's process; for witr's own user, or as
+	// root, a process the kernel gives no environment for (a zombie, a
+	// protected system process) has none to show.
+	envUnreadable := (envErr != nil || len(env) == 0) && uid != os.Geteuid() && os.Geteuid() != 0
 	cwd, binPath := getCwdAndBinaryPath(pid)
 
 	health := "healthy"
@@ -70,7 +72,8 @@ func ReadProcess(pid int) (model.Process, error) {
 		health = "stopped"
 	}
 
-	if health == "healthy" && cpuPct > 90 {
+	// Flag high CPU (>2h total), as on Linux.
+	if health == "healthy" && cpuSeconds > 60*60*2 {
 		health = "high-cpu"
 	}
 	rssMB := rssKB / 1024
@@ -119,11 +122,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	gitRepo, gitBranch := detectGitInfo(cwd)
 	procSockets := socketsForPID(pid)
 
-	exeDeleted := false
-	if binPath != "" {
-		_, statErr := os.Stat(binPath)
-		exeDeleted = os.IsNotExist(statErr)
-	}
+	exeDeleted := executableDeleted(binPath)
 
 	return model.Process{
 		PID:           pid,
@@ -160,13 +159,61 @@ var (
 // resolved once rather than spawning sysctl on every ancestry hop.
 func totalMemoryBytes() uint64 {
 	totalMemOnce.Do(func() {
-		out, err := exec.Command("sysctl", "-n", "hw.memsize").Output()
+		out, err := sysbin.Command("sysctl", "-n", "hw.memsize").Output()
 		if err != nil {
 			return
 		}
 		totalMemBytes, _ = strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
 	})
 	return totalMemBytes
+}
+
+// executableDeleted reports whether the executable lsof names for a process
+// no longer exists. A path lsof had to escape ("\t", "^[", "\xNN" for
+// characters it can't print) isn't the file's real name, so only a path
+// printed as is can be reported deleted: a false "deleted binary" warning
+// reads like an attack.
+func executableDeleted(printed string) bool {
+	return printed != "" && unescapeLsof(printed) == printed && !pathExists(printed)
+}
+
+func pathExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil || !os.IsNotExist(err)
+}
+
+// unescapeLsof undoes lsof's escapes for unprintable characters in a name:
+// \b \f \n \r \t, \xNN, and ^X for other control characters (^? for DEL).
+func unescapeLsof(s string) string {
+	if !strings.ContainsAny(s, "\\^") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '\\' && i+1 < len(s) && strings.IndexByte("bfnrt", s[i+1]) >= 0:
+			b.WriteByte("\b\f\n\r\t"[strings.IndexByte("bfnrt", s[i+1])])
+			i++
+		case c == '\\' && i+3 < len(s) && s[i+1] == 'x' && isHex(s[i+2]) && isHex(s[i+3]):
+			v, _ := strconv.ParseUint(s[i+2:i+4], 16, 8)
+			b.WriteByte(byte(v))
+			i += 3
+		case c == '^' && i+1 < len(s) && s[i+1] >= '@' && s[i+1] <= '_':
+			b.WriteByte(s[i+1] - '@')
+			i++
+		case c == '^' && i+1 < len(s) && s[i+1] == '?':
+			b.WriteByte(0x7f)
+			i++
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 }
 
 // processRow returns pid's psProcessFormat row: from the run's table, or from
@@ -177,7 +224,7 @@ func processRow(pid int) (string, error) {
 			return row, nil
 		}
 	}
-	cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", psProcessFormat)
+	cmd := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", psProcessFormat)
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
 	if err != nil {
@@ -197,7 +244,7 @@ func processComm(pid int) string {
 			return comm
 		}
 	}
-	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	out, err := toolCommand("ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
 	if err != nil {
 		return ""
 	}
@@ -217,7 +264,7 @@ func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
 	// lsof may exit non-zero when one of the requested FDs (e.g., txt for a
 	// deleted/inaccessible binary) is unavailable, but still emit valid cwd
 	// data on stdout. Salvage stdout when present instead of bailing out.
-	out, err := exec.Command("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd,txt", "-F", "fn").Output()
+	out, err := toolCommand("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd,txt", "-F", "fn").Output()
 	if err != nil && len(out) == 0 {
 		return cwd, ""
 	}
@@ -252,76 +299,18 @@ func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
 	return cwd, binPath
 }
 
-func getEnvironment(pid int) ([]string, error) {
-	var env []string
-
-	// On macOS, getting environment of another process requires elevated privileges
-	// or using the proc_pidinfo syscall. For simplicity, we use ps -E when available
-	// Note: This might not work for all processes due to SIP restrictions
-
-	var out []byte
-	if t := prefetched(); t != nil && hasRow(t.env, pid) {
-		out = []byte(t.env[pid])
-	} else {
-		var err error
-		if out, err = exec.Command("ps", "-p", strconv.Itoa(pid), "-E", "-o", "command=").Output(); err != nil {
-			return env, err
-		}
-	}
-
-	// The -E output appends environment to the command
-	// This is a simplified approach; full env parsing would need libproc
-	output := string(out)
-
-	// Look for common environment variable patterns
-	for _, part := range strings.Fields(output) {
-		if strings.Contains(part, "=") && !strings.HasPrefix(part, "-") {
-			// Basic validation - should look like VAR=value
-			eqIdx := strings.Index(part, "=")
-			if eqIdx > 0 {
-				varName := part[:eqIdx]
-				// Check if it looks like an env var name (uppercase or common patterns)
-				if isEnvVarName(varName) {
-					env = append(env, part)
-				}
-			}
-		}
-	}
-
-	return env, nil
-}
-
-func hasRow(rows map[int]string, pid int) bool {
-	_, ok := rows[pid]
-	return ok
-}
-
-func isEnvVarName(name string) bool {
-	if len(name) == 0 {
-		return false
-	}
-	// Common env var patterns
-	for _, c := range name {
-		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
-			return false
-		}
-	}
-	return true
-}
-
+// detectLaunchdService returns the label of the launchd job pid runs as, when
+// launchctl blame names one ("system/com.apple.logd", "gui/501/com.x.app").
+// Otherwise blame gives why launchd started it ("speculative", "ipc (mach)"),
+// which is no service name.
 func detectLaunchdService(pid int) string {
-	// Try to find the launchd service managing this process
-	// Use launchctl blame on macOS 10.10+
-
 	out, err := launchd.Blame(pid)
-	if err == nil {
-		blame := strings.TrimSpace(string(out))
-		if blame != "" && !strings.Contains(blame, "unknown") {
-			return blame
-		}
+	if err != nil {
+		return ""
 	}
-
-	// Fallback: check if process is a known launchd service
-	// by looking at the parent chain or service database
-	return ""
+	blame := strings.TrimSpace(string(out))
+	if !strings.Contains(blame, "/") || strings.ContainsAny(blame, " ()") {
+		return ""
+	}
+	return blame[strings.LastIndex(blame, "/")+1:]
 }

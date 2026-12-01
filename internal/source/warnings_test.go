@@ -191,7 +191,7 @@ func TestWarningsZeroStartTimeNotLongRunning(t *testing.T) {
 func TestWarningsSuspiciousWorkingDirs(t *testing.T) {
 	t.Parallel()
 
-	for _, dir := range []string{"/", "/tmp", "/var/tmp"} {
+	for _, dir := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"} {
 		dir := dir
 		t.Run(dir, func(t *testing.T) {
 			t.Parallel()
@@ -201,6 +201,33 @@ func TestWarningsSuspiciousWorkingDirs(t *testing.T) {
 				t.Errorf("expected suspicious-dir warning for %q, got: %v", dir, wrap(p))
 			}
 		})
+	}
+}
+
+// "/" is where service managers start jobs and daemons settle, so it is only
+// unusual for something started by hand.
+func TestWarningsRootWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	parent := baseProc()
+	parent.PID = 1
+	p := baseProc()
+	p.WorkingDir = "/"
+	for st, want := range map[model.SourceType]bool{
+		model.SourceSystemd: false, model.SourceLaunchd: false, model.SourceBsdRc: false,
+		model.SourceInit: false, model.SourceWindowsService: false,
+		model.SourceShell: true, model.SourceSSH: true, model.SourceCron: true,
+	} {
+		got := contains(Warnings([]model.Process{parent, p}, 0, st), "suspicious working directory")
+		if got != want {
+			t.Errorf("source %s, working dir /: warned %v, want %v", st, got, want)
+		}
+	}
+	for _, dir := range []string{"/private", "/srv/tmp", ""} {
+		p.WorkingDir = dir
+		if contains(wrap(p), "suspicious working directory") {
+			t.Errorf("working dir %q should not warn", dir)
+		}
 	}
 }
 

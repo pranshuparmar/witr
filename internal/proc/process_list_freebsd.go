@@ -112,7 +112,7 @@ func ListProcesses() ([]model.Process, error) {
 // ListProcessSnapshot collects a lightweight view of running processes
 // for child/descendant discovery. We use ps on FreeBSD similar to Darwin.
 func ListProcessSnapshot() ([]model.Process, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,comm=").Output()
+	out, err := toolCommand("ps", "-axo", "pid=,ppid=,comm=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("ps process list: %w", err)
 	}
