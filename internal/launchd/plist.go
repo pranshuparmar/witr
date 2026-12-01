@@ -7,13 +7,15 @@ import (
 	"encoding/xml"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
+	"golang.org/x/sys/unix"
 )
 
 // LaunchdInfo contains parsed information about a launchd service
@@ -26,6 +28,7 @@ type LaunchdInfo struct {
 	// Triggers
 	RunAtLoad             bool
 	KeepAlive             bool
+	KeepAliveConditional  bool   // KeepAlive is a dict of conditions, not just true
 	StartInterval         int    // seconds
 	StartCalendarInterval string // human-readable schedule
 	WatchPaths            []string
@@ -87,6 +90,9 @@ func GetServiceLabel(pid int) (string, string, error) {
 		if label != "" {
 			return label, domain, nil
 		}
+		if label, domain := jobByPID(pid); label != "" {
+			return label, domain, nil
+		}
 		return "", "", fmt.Errorf("process not managed by a named launchd service: %s", line)
 	}
 
@@ -115,7 +121,7 @@ func GetServiceLabel(pid int) (string, string, error) {
 func findServiceByPID(pid int) (string, string) {
 	// launchctl list shows: PID Status Label
 	out, err := launchctlList.Get(struct{}{}, func() commandOutput {
-		out, err := exec.Command("launchctl", "list").Output()
+		out, err := sysbin.Command("launchctl", "list").Output()
 		return commandOutput{out, err}
 	}).values()
 	if err != nil {
@@ -161,7 +167,7 @@ func FindPlistPath(label string) string {
 // ParsePlist reads and parses a launchd plist file
 func ParsePlist(path string) (*LaunchdInfo, error) {
 	// Use plutil to convert to XML (handles binary plists)
-	out, err := exec.Command("plutil", "-convert", "xml1", "-o", "-", path).Output()
+	out, err := sysbin.Command("plutil", "-convert", "xml1", "-o", "-", path).Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert plist: %w", err)
 	}
@@ -205,6 +211,11 @@ func parsePlistXML(data []byte, info *LaunchdInfo) error {
 					// of the root dictionary is still parsed.
 					dictDepth--
 					continue
+				}
+				// KeepAlive given as conditions ({SuccessfulExit: false}, …):
+				// launchd keeps the job running while they hold.
+				if dictDepth == 2 && currentKey == "KeepAlive" {
+					info.KeepAlive, info.KeepAliveConditional = true, true
 				}
 				// Skip other nested dicts by clearing currentKey
 				if dictDepth > 1 {
@@ -449,11 +460,19 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 	}
 
 	plistPath := FindPlistPath(label)
+	files := jobFilesFor(pid, label, domain)
+	if plistPath == "" && files.plist != "" {
+		if _, err := os.Stat(files.plist); err == nil {
+			plistPath = files.plist
+		}
+	}
 	if plistPath == "" {
 		// Return basic info even if we can't find the plist
 		return &LaunchdInfo{
-			Label:  label,
-			Domain: domain,
+			Label:             label,
+			Domain:            domain,
+			StandardOutPath:   files.stdout,
+			StandardErrorPath: files.stderr,
 		}, nil
 	}
 
@@ -472,7 +491,171 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 
 	info := *parsed.info
 	info.Domain = domain
+	if info.StandardOutPath == "" {
+		info.StandardOutPath = files.stdout
+	}
+	if info.StandardErrorPath == "" {
+		info.StandardErrorPath = files.stderr
+	}
 	return &info, nil
+}
+
+// domainJobs maps the PIDs of a launchd domain's running jobs to their
+// labels, from `launchctl print <domain>`: system, gui/<uid> (apps and
+// agents of a login session) or user/<uid>.
+var domainJobs = newCache[map[int]string]()
+
+func jobsIn(domain string) map[int]string {
+	return domainJobs.get(domain, func() map[int]string {
+		out, err := sysbin.Command("launchctl", "print", domain).Output()
+		if err != nil {
+			return nil
+		}
+		return parseDomainJobs(string(out))
+	})
+}
+
+// jobByPID finds the job pid runs as in the launchd domains it can belong to:
+// its owner's login session and background domains, then the system's.
+// launchctl blame only names a job for some processes, and launchctl list
+// only covers the caller's own domain, which for root is the system's.
+func jobByPID(pid int) (label, domain string) {
+	for _, d := range jobDomains(pid) {
+		if l := jobsIn(d)[pid]; l != "" {
+			return l, d
+		}
+	}
+	return "", ""
+}
+
+// jobDomains lists the launchd domains pid's job can be in: its owner's,
+// when witr may read them (its own, or anyone's as root), then the system's.
+func jobDomains(pid int) []string {
+	uid, ok := processUID(pid)
+	if !ok || uid == 0 || (os.Geteuid() != 0 && uid != os.Geteuid()) {
+		return []string{"system"}
+	}
+	u := strconv.Itoa(uid)
+	return []string{"gui/" + u, "user/" + u, "system"}
+}
+
+// processUID returns the effective uid pid runs as.
+func processUID(pid int) (int, bool) {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(kp.Proc.P_pid) != pid {
+		return 0, false
+	}
+	return int(kp.Eproc.Ucred.Uid), true
+}
+
+// parseDomainJobs reads the services block of `launchctl print <domain>`,
+// lines of "pid status label", keeping the jobs that run (pid above 0).
+func parseDomainJobs(out string) map[int]string {
+	jobs := map[int]string{}
+	depth := 0
+	for line := range strings.Lines(out) {
+		t := strings.TrimSpace(line)
+		switch {
+		case depth == 0:
+			if strings.HasPrefix(t, "services = {") {
+				depth = 1
+			}
+			continue
+		case strings.HasSuffix(t, "{"):
+			depth++
+			continue
+		case t == "}":
+			if depth--; depth == 0 {
+				return jobs
+			}
+			continue
+		}
+		f := strings.Fields(t)
+		if depth != 1 || len(f) < 3 {
+			continue
+		}
+		if pid, err := strconv.Atoi(f[0]); err == nil && pid > 0 {
+			jobs[pid] = f[len(f)-1]
+		}
+	}
+	return jobs
+}
+
+// jobFiles are where a job's plist and output are, as launchd knows them.
+type jobFiles struct{ plist, stdout, stderr string }
+
+var printedJobs = newCache[jobFiles]()
+
+// jobFilesFor asks launchd where label's plist and output files are, which
+// finds jobs loaded from outside the usual LaunchAgents/LaunchDaemons
+// folders, and a user's agents when witr runs as root.
+func jobFilesFor(pid int, label, domain string) jobFiles {
+	var targets []string
+	switch {
+	case domain == "system" || strings.HasPrefix(domain, "gui/") || strings.HasPrefix(domain, "user/"):
+		targets = []string{domain + "/" + label}
+	default:
+		// launchctl list doesn't say which of the caller's domains a job is in.
+		for _, d := range jobDomains(pid) {
+			targets = append(targets, d+"/"+label)
+		}
+	}
+	for _, target := range targets {
+		f := printedJobs.get(target, func() jobFiles {
+			out, err := sysbin.Command("launchctl", "print", target).Output()
+			if err != nil {
+				return jobFiles{}
+			}
+			return parseJobPrint(string(out))
+		})
+		if f != (jobFiles{}) {
+			return f
+		}
+	}
+	return jobFiles{}
+}
+
+// parseJobPrint reads a job's own path, stdout path and stderr path from
+// `launchctl print <domain>/<label>`; nested blocks (sockets, endpoints)
+// have paths of their own, so only the top level counts.
+func parseJobPrint(out string) jobFiles {
+	var f jobFiles
+	for line := range strings.Lines(out) {
+		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
+			continue
+		}
+		k, v, ok := strings.Cut(strings.TrimSpace(line), " = ")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "path":
+			f.plist = v
+		case "stdout path":
+			f.stdout = v
+		case "stderr path":
+			f.stderr = v
+		}
+	}
+	return f
+}
+
+// CleanLabel is how a job's label reads to a person: an app's launchd label
+// ("application.com.apple.Terminal.1152921500311915999.1152921500311916004")
+// loses its "application." prefix and instance numbers.
+func CleanLabel(label string) string {
+	rest, ok := strings.CutPrefix(label, "application.")
+	if !ok {
+		return label
+	}
+	parts := strings.Split(rest, ".")
+	for len(parts) > 1 {
+		if _, err := strconv.ParseUint(parts[len(parts)-1], 10, 64); err != nil {
+			break
+		}
+		parts = parts[:len(parts)-1]
+	}
+	return strings.Join(parts, ".")
 }
 
 // A batch run lists launchd jobs, parses each plist and asks launchctl about
@@ -487,7 +670,7 @@ var (
 // "gui/501/com.example.app", or a reason such as "speculative".
 func Blame(pid int) ([]byte, error) {
 	return blames.Get(pid, func() commandOutput {
-		out, err := exec.Command("launchctl", "blame", strconv.Itoa(pid)).Output()
+		out, err := sysbin.Command("launchctl", "blame", strconv.Itoa(pid)).Output()
 		return commandOutput{out, err}
 	}).values()
 }
@@ -583,9 +766,42 @@ func (info *LaunchdInfo) DomainDescription() string {
 		return "Launch Daemon"
 	case strings.HasPrefix(info.Domain, "gui/"):
 		return "Launch Agent"
-	case info.Domain == "user":
+	case info.Domain == "user", strings.HasPrefix(info.Domain, "user/"):
 		return "Launch Agent"
 	default:
 		return "launchd service"
 	}
+}
+
+// cache keeps launchctl's answers for a whole batch run, or for a few seconds
+// otherwise, so one witr --pid, which looks up a process and its ancestors,
+// asks launchctl once per domain or job.
+type cache[V any] struct {
+	mu      sync.Mutex
+	entries map[string]cacheEntry[V]
+}
+
+type cacheEntry[V any] struct {
+	v  V
+	at time.Time
+}
+
+const cacheTTL = 5 * time.Second
+
+func newCache[V any]() *cache[V] {
+	return &cache[V]{entries: map[string]cacheEntry[V]{}}
+}
+
+func (c *cache[V]) get(key string, f func() V) V {
+	c.mu.Lock()
+	e, ok := c.entries[key]
+	c.mu.Unlock()
+	if ok && batch.Fresh(time.Since(e.at), cacheTTL) {
+		return e.v
+	}
+	v := f()
+	c.mu.Lock()
+	c.entries[key] = cacheEntry[V]{v, time.Now()}
+	c.mu.Unlock()
+	return v
 }

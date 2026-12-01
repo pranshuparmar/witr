@@ -3,6 +3,7 @@
 package launchd
 
 import (
+	"maps"
 	"reflect"
 	"testing"
 )
@@ -249,5 +250,90 @@ func TestParsePlistXML_OutputPaths(t *testing.T) {
 	}
 	if info.StandardOutPath != "/var/log/backup.log" || info.StandardErrorPath != "/var/log/backup.err" {
 		t.Errorf("output paths = %q, %q; want /var/log/backup.log and /var/log/backup.err", info.StandardOutPath, info.StandardErrorPath)
+	}
+}
+
+// The running jobs of a domain, from the services block of launchctl print;
+// jobs that don't run (pid 0 or "-") and nested blocks are left out.
+func TestParseDomainJobs(t *testing.T) {
+	t.Parallel()
+	out := `gui/501 = {
+	type = gui
+	handle = 501
+	services = {
+		      1109      -     com.apple.Finder
+		         0      -     com.apple.idle
+		         -     78     com.apple.never
+		     12668      0     application.com.microsoft.VSCode.1152921500311915999.1152921500311916004
+	}
+	endpoints = {
+		"com.apple.x" = {
+			port = 0x1
+		}
+	}
+}
+`
+	got := parseDomainJobs(out)
+	want := map[int]string{1109: "com.apple.Finder", 12668: "application.com.microsoft.VSCode.1152921500311915999.1152921500311916004"}
+	if !maps.Equal(got, want) {
+		t.Errorf("parseDomainJobs = %v, want %v", got, want)
+	}
+}
+
+// A job's own plist and output files; the paths of nested blocks (a socket's)
+// aren't the job's.
+func TestParseJobPrint(t *testing.T) {
+	t.Parallel()
+	out := "gui/501/com.witre2e.agent = {\n" +
+		"\tactive count = 1\n" +
+		"\tpath = /Users/me/witr-macos-e2e/launchd/com.witre2e.agent.plist\n" +
+		"\tstdout path = /Users/me/witr-macos-e2e/logs/agent.out.log\n" +
+		"\tstderr path = /Users/me/witr-macos-e2e/logs/agent.err.log\n" +
+		"\tsockets = {\n" +
+		"\t\tListener = {\n" +
+		"\t\t\tpath = /tmp/not-the-plist.sock\n" +
+		"\t\t}\n" +
+		"\t}\n" +
+		"}\n"
+	want := jobFiles{
+		plist:  "/Users/me/witr-macos-e2e/launchd/com.witre2e.agent.plist",
+		stdout: "/Users/me/witr-macos-e2e/logs/agent.out.log",
+		stderr: "/Users/me/witr-macos-e2e/logs/agent.err.log",
+	}
+	if got := parseJobPrint(out); got != want {
+		t.Errorf("parseJobPrint = %+v, want %+v", got, want)
+	}
+}
+
+func TestCleanLabel(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"application.com.apple.Terminal.1152921500311915999.1152921500311916004": "com.apple.Terminal",
+		"application.com.anthropic.claudefordesktop.1234":                        "com.anthropic.claudefordesktop",
+		"com.apple.Finder":     "com.apple.Finder",
+		"com.apple.Dock.agent": "com.apple.Dock.agent",
+		"application.123":      "123",
+	} {
+		if got := CleanLabel(in); got != want {
+			t.Errorf("CleanLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// KeepAlive given as conditions keeps the job alive while they hold.
+func TestKeepAliveConditions(t *testing.T) {
+	t.Parallel()
+	data := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+	<key>Label</key><string>com.witre2e.keepalive</string>
+	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+	<key>RunAtLoad</key><true/>
+</dict></plist>`)
+	var info LaunchdInfo
+	if err := parsePlistXML(data, &info); err != nil {
+		t.Fatal(err)
+	}
+	if !info.KeepAlive || !info.KeepAliveConditional || !info.RunAtLoad || info.Label != "com.witre2e.keepalive" {
+		t.Errorf("parsed %+v", info)
 	}
 }

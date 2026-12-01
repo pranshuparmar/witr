@@ -3,6 +3,7 @@
 package source
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
@@ -29,8 +30,15 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 	}
 	target := ancestry[len(ancestry)-1]
 
-	// Try to get detailed launchd info for the target process
+	// The target's own job, or else the job of the nearest process that
+	// started it: an app's helpers and a daemon's workers run as part of it.
 	info, err := launchd.GetLaunchdInfo(target.PID)
+	via := model.Process{}
+	for i := len(ancestry) - 2; err != nil && i > 0; i-- {
+		if info, err = launchd.GetLaunchdInfo(ancestry[i].PID); err == nil {
+			via = ancestry[i]
+		}
+	}
 	if err != nil {
 		// Fall back to basic launchd detection
 		return &model.Source{
@@ -42,10 +50,16 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 	// Build the source with details
 	source := &model.Source{
 		Type:        model.SourceLaunchd,
-		Name:        info.Label,
+		Name:        launchd.CleanLabel(info.Label),
 		Description: info.Comment,
 		Logs:        launchdLogs(info.StandardOutPath, info.StandardErrorPath, target.Command),
 		Details:     make(map[string]string),
+	}
+	if source.Name != info.Label {
+		source.Details["label"] = info.Label
+	}
+	if via.PID != 0 {
+		source.Details["job process"] = fmt.Sprintf("%s (pid %d)", via.Command, via.PID)
 	}
 
 	// Add domain description (Launch Agent vs Launch Daemon)
@@ -74,7 +88,10 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 	}
 
 	// Add KeepAlive status
-	if info.KeepAlive {
+	switch {
+	case info.KeepAliveConditional:
+		source.Details["keepalive"] = "While its KeepAlive conditions hold"
+	case info.KeepAlive:
 		source.Details["keepalive"] = "Yes (restarts if killed)"
 	}
 
