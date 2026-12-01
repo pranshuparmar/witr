@@ -44,6 +44,7 @@ func TestParseSince(t *testing.T) {
 		"1h":                  now.Add(-time.Hour),
 		"2d":                  now.Add(-48 * time.Hour),
 		"1d12h":               now.Add(-36 * time.Hour),
+		"1.5d":                now.Add(-36 * time.Hour),
 		"2026-11-29 10:00":    time.Date(2026, 11, 29, 10, 0, 0, 0, time.Local),
 		"2026-11-28":          time.Date(2026, 11, 28, 0, 0, 0, 0, time.Local),
 		"2026-11-29T10:00:05": time.Date(2026, 11, 29, 10, 0, 5, 0, time.Local),
