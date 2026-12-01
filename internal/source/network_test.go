@@ -66,6 +66,27 @@ func TestIsPublicBind(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "UDP bound to every interface is public",
+			sockets: []model.Socket{
+				{Address: "::", Port: 5353, Protocol: "UDP", State: "OPEN"},
+			},
+			want: true,
+		},
+		{
+			name: "UDP connected to one peer is not a public bind",
+			sockets: []model.Socket{
+				{Address: "0.0.0.0", Port: 51550, Protocol: "UDP", State: "OPEN", RemoteAddress: "93.184.216.34", RemotePort: 443},
+			},
+			want: false,
+		},
+		{
+			name: "UDP on loopback is not public",
+			sockets: []model.Socket{
+				{Address: "127.0.0.1", Port: 53, Protocol: "UDP", State: "OPEN"},
+			},
+			want: false,
+		},
+		{
 			name:    "empty",
 			sockets: nil,
 			want:    false,

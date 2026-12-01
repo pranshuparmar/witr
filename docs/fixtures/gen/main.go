@@ -30,6 +30,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/app"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/snapshot"
+	witrsource "github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
 )
@@ -171,7 +172,7 @@ func main() {
 		for _, color := range []bool{false, true} {
 			var buf bytes.Buffer
 			if fallback != nil {
-				output.RenderContainerFallback(&buf, "container "+fallback.Name, fallback, color, f.mode == "verbose")
+				output.RenderContainerFallback(&buf, "container "+fallback.Name, fallback, witrsource.ContainerWarnings(fallback), color, f.mode == "verbose")
 			} else {
 				render(&buf, r, f.mode, color)
 			}

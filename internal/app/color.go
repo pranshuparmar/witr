@@ -25,9 +25,33 @@ func useColor(flags appFlags, w io.Writer) bool {
 // isTerminal reports whether w is an interactive terminal/console rather than a
 // pipe or regular file.
 func isTerminal(w io.Writer) bool {
-	f, ok := w.(*os.File)
+	f, ok := fileOf(w)
 	if !ok {
 		return false
 	}
 	return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())
+}
+
+// fileOf returns the file w writes to, looking through stdout's wrapper.
+func fileOf(w io.Writer) (*os.File, bool) {
+	if s, ok := w.(*stdoutWriter); ok {
+		w = s.w
+	}
+	f, ok := w.(*os.File)
+	return f, ok
+}
+
+// stdoutWriter remembers the first write to stdout that failed, so a run whose
+// output went nowhere (stdout closed, or a full disk) doesn't report success.
+type stdoutWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *stdoutWriter) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if err != nil && s.err == nil {
+		s.err = err
+	}
+	return n, err
 }

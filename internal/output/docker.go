@@ -83,14 +83,14 @@ func FormatContainerLine(match *model.ContainerMatch) string {
 
 // RenderContainerFallback renders a container whose owning process witr
 // can't see from here.
-func RenderContainerFallback(w io.Writer, targetLabel string, match *model.ContainerMatch, colorEnabled bool, verbose bool) {
-	renderContainerView(w, targetLabel, match, colorEnabled, verbose, "The owning process is not visible in this environment.")
+func RenderContainerFallback(w io.Writer, targetLabel string, match *model.ContainerMatch, warnings []string, colorEnabled bool, verbose bool) {
+	renderContainerView(w, targetLabel, match, warnings, colorEnabled, verbose, "The owning process is not visible in this environment.")
 }
 
 // RenderProxiedContainer renders the container behind a port that host
 // processes publish for it, with note (from PublishedNote) naming them.
-func RenderProxiedContainer(w io.Writer, targetLabel string, match *model.ContainerMatch, colorEnabled bool, verbose bool, note string) {
-	renderContainerView(w, targetLabel, match, colorEnabled, verbose, note)
+func RenderProxiedContainer(w io.Writer, targetLabel string, match *model.ContainerMatch, warnings []string, colorEnabled bool, verbose bool, note string) {
+	renderContainerView(w, targetLabel, match, warnings, colorEnabled, verbose, note)
 }
 
 // PublishedNote explains a container view reached through the host processes
@@ -123,7 +123,7 @@ func PublishedNote(names []string, pids []int) string {
 	return fmt.Sprintf("Published on the host by %s; the container's own processes are not visible from here.", strings.Join(parts, ", "))
 }
 
-func renderContainerView(w io.Writer, targetLabel string, match *model.ContainerMatch, colorEnabled bool, verbose bool, note string) {
+func renderContainerView(w io.Writer, targetLabel string, match *model.ContainerMatch, warnings []string, colorEnabled bool, verbose bool, note string) {
 	out := NewPrinter(w)
 
 	name := SanitizeTerminalLine(match.Name)
@@ -230,6 +230,17 @@ func renderContainerView(w io.Writer, targetLabel string, match *model.Container
 		printContainerSockets(out, match.Ports, colorEnabled)
 	}
 
+	if len(warnings) > 0 {
+		if colorEnabled {
+			out.Printf("\n%sWarnings%s    :\n", ColorRed, ColorReset)
+		} else {
+			out.Printf("\nWarnings    :\n")
+		}
+		for _, w := range warnings {
+			out.Printf("  • %s\n", SanitizeTerminal(w))
+		}
+	}
+
 	if verbose {
 		mounts := SanitizeTerminal(match.Mounts)
 		if mounts != "" {
@@ -326,15 +337,30 @@ func RenderContainerFallbackTree(w io.Writer, match *model.ContainerMatch, color
 	}
 }
 
-func RenderContainerFallbackWarnings(w io.Writer, match *model.ContainerMatch, colorEnabled bool) {
+// RenderContainerFallbackWarnings renders a container's own warnings, for
+// one whose processes aren't visible: theirs can't be checked.
+func RenderContainerFallbackWarnings(w io.Writer, match *model.ContainerMatch, warnings []string, colorEnabled bool) {
 	out := NewPrinter(w)
 	name := SanitizeTerminalLine(match.Name)
 	if colorEnabled {
 		out.Printf("%sContainer%s   : %s%s%s\n", ColorBlue, ColorReset, ColorGreen, ansiString(name), ColorReset)
-		out.Printf("%sWarnings%s    : %sNo warnings (workload process not visible).%s\n", ColorRed, ColorReset, ColorGreen, ColorReset)
 	} else {
 		out.Printf("Container   : %s\n", name)
+	}
+	switch {
+	case len(warnings) == 0 && colorEnabled:
+		out.Printf("%sWarnings%s    : %sNo warnings (workload process not visible).%s\n", ColorRed, ColorReset, ColorGreen, ColorReset)
+	case len(warnings) == 0:
 		out.Println("Warnings    : No warnings (workload process not visible).")
+	default:
+		if colorEnabled {
+			out.Printf("%sWarnings%s    :\n", ColorRed, ColorReset)
+		} else {
+			out.Println("Warnings    :")
+		}
+		for _, w := range warnings {
+			out.Printf("  • %s\n", SanitizeTerminal(w))
+		}
 	}
 }
 
@@ -358,7 +384,7 @@ func writeContainerChainInline(out Printer, segs []string, colorEnabled bool) {
 
 // ContainerFallbackToJSON renders the container view as JSON. note, when
 // set, are the docker-proxy processes that publish the target port.
-func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, note string) (string, error) {
+func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, warnings []string, note string) (string, error) {
 	type containerResult struct {
 		Target            string
 		Runtime           string
@@ -383,6 +409,7 @@ func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, no
 		Source            string
 		Logs              string
 		Chain             []string
+		Warnings          []string
 		Note              string
 	}
 
@@ -419,6 +446,7 @@ func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, no
 		Source:            containerSourceLabel(match),
 		Logs:              model.ContainerLogsCommand(match.Runtime, match.Name, match.ID),
 		Chain:             containerChain(match),
+		Warnings:          warnings,
 		Note:              "The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).",
 	}
 	if note != "" {

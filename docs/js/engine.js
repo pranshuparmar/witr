@@ -275,7 +275,7 @@ export class Engine {
         jsonResults.push(jsonErrorEntry(t, msg));
         return { text: '', exit };
       }
-      return { text: multiMode ? `Error: ${msg}\n` : `error: ${msg}\n`, exit };
+      return { text: `Error: ${msg}\n`, exit };
     };
     let pid;
     if (t.type === 'container') {
@@ -329,15 +329,17 @@ export class Engine {
   }
 
   renderSingleContainer(match, label, flags, multiMode, jsonResults) {
+    // The container's own warnings make it exit 1, as a process's do.
+    const exit = containerWarnings(match).length ? EXIT.WARNINGS : EXIT.OK;
     if (flags.json) {
       const js = containerToJSON(label, match);
-      if (multiMode) { jsonResults.push(js); return { text: '', exit: EXIT.OK }; }
-      return { text: js + '\n', exit: EXIT.OK };
+      if (multiMode) { jsonResults.push(js); return { text: '', exit }; }
+      return { text: js + '\n', exit };
     }
-    if (flags.short) return { text: renderContainerShort(match, flags.color), exit: EXIT.OK };
-    if (flags.tree) return { text: renderContainerTree(match, flags.color), exit: EXIT.OK };
-    if (flags.warnings) return { text: renderContainerWarnings(match, flags.color), exit: EXIT.OK };
-    return { text: renderContainerFallback(label, match, flags.color, flags.verbose, this), exit: EXIT.OK };
+    if (flags.short) return { text: renderContainerShort(match, flags.color), exit };
+    if (flags.tree) return { text: renderContainerTree(match, flags.color), exit };
+    if (flags.warnings) return { text: renderContainerWarnings(match, flags.color), exit };
+    return { text: renderContainerFallback(label, match, flags.color, flags.verbose, this), exit };
   }
 
   notFound(t, flags, multiMode, jsonResults) {
@@ -934,6 +936,12 @@ function renderContainerFallback(label, m, color, verbose, engine) {
 
   if (m.ports) o += containerSockets(m.ports, color);
 
+  const warnings = containerWarnings(m);
+  if (warnings.length) {
+    o += color ? `\n${ESC.red}Warnings${ESC.reset}    :\n` : `\nWarnings    :\n`;
+    for (const w of warnings) o += `  • ${w}\n`;
+  }
+
   if (verbose && m.mounts) {
     o += color ? `\n${ESC.blue}Mounts${ESC.reset}      : ${m.mounts}\n` : `\nMounts      : ${m.mounts}\n`;
   }
@@ -942,6 +950,15 @@ function renderContainerFallback(label, m, color, verbose, engine) {
     ? `\n${ESC.dimYellow}Note${ESC.reset}        : The owning process is not visible in this environment.\n`
     : `\nNote        : The owning process is not visible in this environment.\n`;
   return o;
+}
+
+// containerWarnings mirrors source.ContainerWarnings: a container's own
+// warnings, for the view shown when its processes aren't visible.
+function containerWarnings(m) {
+  const w = [];
+  if ((m.restartCount || 0) > 5) w.push(`Container has restarted ${m.restartCount} times`);
+  if ((m.runtime === 'docker' || m.runtime === 'podman') && !m.health) w.push('Container has no healthcheck configured');
+  return w;
 }
 
 // integrityNote and securityLabel mirror the output helpers of the same name.
@@ -1034,11 +1051,16 @@ function renderContainerTree(m, color) {
 }
 
 function renderContainerWarnings(m, color) {
-  if (color) {
-    return `${ESC.blue}Container${ESC.reset}   : ${ESC.green}${m.name}${ESC.reset}\n` +
-      `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings (workload process not visible).${ESC.reset}\n`;
+  let o = color ? `${ESC.blue}Container${ESC.reset}   : ${ESC.green}${m.name}${ESC.reset}\n` : `Container   : ${m.name}\n`;
+  const warnings = containerWarnings(m);
+  if (!warnings.length) {
+    return o + (color
+      ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings (workload process not visible).${ESC.reset}\n`
+      : `Warnings    : No warnings (workload process not visible).\n`);
   }
-  return `Container   : ${m.name}\nWarnings    : No warnings (workload process not visible).\n`;
+  o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
+  for (const w of warnings) o += `  • ${w}\n`;
+  return o;
 }
 
 // ---- JSON (json.go, docker.go) ---------------------------------------
@@ -1113,6 +1135,7 @@ function containerToJSON(label, m) {
     ComposeProject: m.composeProject, ComposeService: m.composeService,
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
     Source: containerSourceLabel(m), Logs: containerLogsCommand(m.runtime, m.name, m.id), Chain: containerChain(m),
+    Warnings: containerWarnings(m).length ? containerWarnings(m) : null,
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
   // Drop empty optional fields to mirror `json:",omitempty"`.

@@ -275,6 +275,16 @@ func ReadProcess(pid int) (model.Process, error) {
 		cmdline = strings.TrimSpace(cmd)
 	}
 
+	// Only root reads other users' environments; what anyone can read
+	// still tells a snap.
+	if container == "" {
+		if name, ok := snapOf(pid, cmdline); ok && name != "" {
+			container = "snap: " + name
+		} else if ok {
+			container = "snap"
+		}
+	}
+
 	// Recover full process name when kernel comm field is truncated
 	displayName := deriveDisplayCommand(comm, cmdline)
 	if displayName == "" {
@@ -286,6 +296,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	securityModule, securityLabel := readSecurityLabel("", pid)
+	exe, exeDeleted := readExe(pid)
 
 	return model.Process{
 		PID:              pid,
@@ -310,7 +321,8 @@ func ReadProcess(pid int) (model.Process, error) {
 		Session:          session,
 		Env:              env,
 		EnvUnreadable:    errEnv != nil,
-		ExeDeleted:       isBinaryDeleted(pid),
+		Exe:              exe,
+		ExeDeleted:       exeDeleted,
 		Capabilities:     ReadCapabilities(pid),
 		SecurityModule:   securityModule,
 		SecurityLabel:    securityLabel,
@@ -345,12 +357,15 @@ func totalMemoryBytes() uint64 {
 	return totalMemBytes
 }
 
-func isBinaryDeleted(pid int) bool {
-	exePath, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+// readExe returns the process's executable and whether it was deleted after
+// the process started; "" when it can't be read (another user's process,
+// without root, or a kernel thread).
+func readExe(pid int) (path string, deleted bool) {
+	link, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 	if err != nil {
-		return false
+		return "", false
 	}
-	return strings.HasSuffix(exePath, " (deleted)")
+	return strings.CutSuffix(link, " (deleted)")
 }
 
 // The kernel emits the state immediately after the command, so fields[0] always carries it.

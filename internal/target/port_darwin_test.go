@@ -39,17 +39,19 @@ func TestNetstatPortPIDs(t *testing.T) {
 	}
 }
 
-// A socket connected to the port from elsewhere (a QUIC client of :443) is
-// no listener; one bound to it is, connected or not.
-func TestUDPLocalPIDs(t *testing.T) {
+// A socket connected to the port on another machine (a client of :443, over
+// QUIC or TCP) doesn't own it; one whose local end is the port does,
+// connected or not.
+func TestLocalPIDs(t *testing.T) {
 	out := "p547\nf12\nn*:5353\nf13\nn[::]:5353\n" +
 		"p1172\nf40\nn[2401:4900::7c48]:51550->[2607:6bc0::10]:443\n" +
+		"p1180\nf41\nn192.168.1.5:51551->140.82.112.3:443\n" +
 		"p900\nf5\nn127.0.0.1:443->127.0.0.1:60000\n"
-	if got := udpLocalPIDs(out, 5353); !slices.Equal(got, []int{547}) {
+	if got := localPIDs(out, 5353); !slices.Equal(got, []int{547}) {
 		t.Errorf("port 5353: %v, want [547]", got)
 	}
-	if got := udpLocalPIDs(out, 443); !slices.Equal(got, []int{900}) {
-		t.Errorf("port 443: %v, want [900] (not the client 1172)", got)
+	if got := localPIDs(out, 443); !slices.Equal(got, []int{900}) {
+		t.Errorf("port 443: %v, want [900] (not the clients 1172 and 1180)", got)
 	}
 }
 

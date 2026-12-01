@@ -31,6 +31,26 @@ func suspiciousWorkingDir(dir string, st model.SourceType) bool {
 	return suspiciousDirs[dir] && (dir != "/" || !serviceManagers[st])
 }
 
+// tempDirs are folders anyone can write to and that don't last, so software
+// that's installed doesn't run from them.
+var tempDirs = []string{"/tmp/", "/var/tmp/", "/dev/shm/"}
+
+// inTempDir reports whether exe lives in a temporary folder (macOS's are
+// under /private). An AppImage's program runs from the image's mount under
+// /tmp/.mount_*, which is how those apps ship, so it doesn't count.
+func inTempDir(exe string) bool {
+	exe = strings.TrimPrefix(exe, "/private")
+	if strings.HasPrefix(exe, "/tmp/.mount_") {
+		return false
+	}
+	for _, dir := range tempDirs {
+		if strings.HasPrefix(exe, dir) {
+			return true
+		}
+	}
+	return false
+}
+
 var dangerousCapabilities = map[string]bool{
 	"CAP_SYS_ADMIN":       true,
 	"CAP_SYS_PTRACE":      true,
@@ -343,6 +363,10 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 	// filesystem (usually "/"), so this host-path check doesn't apply.
 	if suspiciousWorkingDir(last.WorkingDir, st) && last.ContainerID == "" {
 		w = append(w, "Process is running from a suspicious working directory: "+last.WorkingDir)
+	}
+	// The same holds for its executable's path.
+	if inTempDir(last.Exe) && last.ContainerID == "" {
+		w = append(w, "Process is running an executable from a temporary directory: "+last.Exe)
 	}
 
 	// Warn only when the runtime confirms no healthcheck is configured. Unknown

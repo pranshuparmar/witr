@@ -457,3 +457,31 @@ func TestWarningsContainerRestarts(t *testing.T) {
 		t.Errorf("expected the service restart warning, got: %v", got)
 	}
 }
+
+// An executable in a temporary folder warns, wherever the process runs from;
+// an AppImage's mount and a container's own paths don't.
+func TestWarningsTempExecutable(t *testing.T) {
+	const want = "Process is running an executable from a temporary directory: "
+	for _, tc := range []struct {
+		p    model.Process
+		warn bool
+	}{
+		{model.Process{PID: 9, Exe: "/tmp/payload", WorkingDir: "/home/u"}, true},
+		{model.Process{PID: 9, Exe: "/private/var/tmp/x", WorkingDir: "/Users/u"}, true},
+		{model.Process{PID: 9, Exe: "/dev/shm/.x", WorkingDir: "/home/u"}, true},
+		{model.Process{PID: 9, Exe: "/tmp/.mount_CursorAbc/cursor", WorkingDir: "/home/u"}, false},
+		{model.Process{PID: 9, Exe: "/usr/bin/tmp/x", WorkingDir: "/home/u"}, false},
+		{model.Process{PID: 9, Exe: "/tmp/app", WorkingDir: "/srv", ContainerID: "abc"}, false},
+		{model.Process{PID: 9, WorkingDir: "/home/u"}, false},
+	} {
+		got := false
+		for _, w := range Warnings([]model.Process{{PID: 1, Command: "init"}, tc.p}, 0, model.SourceShell) {
+			if strings.HasPrefix(w, want) {
+				got = w == want+tc.p.Exe
+			}
+		}
+		if got != tc.warn {
+			t.Errorf("exe %q (container %q): warned %v, want %v", tc.p.Exe, tc.p.ContainerID, got, tc.warn)
+		}
+	}
+}

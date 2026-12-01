@@ -95,6 +95,7 @@ func addAllFlags(cmd *cobra.Command) {
 	_ = cmd.RegisterFlagCompletionFunc("source", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return sourceTypes(), cobra.ShellCompDirectiveNoFileComp
 	})
+	registerTargetCompletions(cmd, "pid", "parent")
 }
 
 // sourceTypes lists the values --source takes.
@@ -519,6 +520,8 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 			fail(t, err.Error()+" (try sudo)", ExitPermission)
 		case errors.Is(err, target.ErrSocketOwnerUnknown):
 			fail(t, err.Error()+" (no process on this system holds it)", ExitNotFound)
+		case errors.Is(err, target.ErrFileHolderHidden):
+			fail(t, err.Error()+" (try sudo)", ExitPermission)
 		case err != nil:
 			fail(t, err.Error(), classifyError(err))
 		case len(pids) == 0:
@@ -587,7 +590,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 	for _, name := range spec.containers {
 		found := procpkg.ResolveContainer(name, exact)
 		if len(found) == 0 {
-			fail(model.Target{Type: model.TargetContainer, Value: name}, fmt.Sprintf("no container found matching %q", name), ExitNotFound)
+			fail(model.Target{Type: model.TargetContainer, Value: name}, noContainerError(name, exact).Error(), ExitNotFound)
 		}
 		for _, m := range found {
 			containers = append(containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})

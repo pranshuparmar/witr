@@ -4,7 +4,6 @@ package app
 
 import (
 	"io"
-	"os"
 
 	"golang.org/x/sys/windows"
 )
@@ -14,7 +13,7 @@ import (
 // "←[0m"). Some console hosts and elevated launches start with it disabled.
 // It is best-effort: if the destination isn't a console, the call is skipped.
 func enableVirtualTerminal(w io.Writer) {
-	f, ok := w.(*os.File)
+	f, ok := fileOf(w)
 	if !ok {
 		return
 	}

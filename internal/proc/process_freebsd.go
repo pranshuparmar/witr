@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
+	"golang.org/x/sys/unix"
 )
 
 func ReadProcess(pid int) (model.Process, error) {
@@ -168,6 +169,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Session:          sessionID(pid),
 		Env:              env,
 		EnvUnreadable:    envErr != nil,
+		Exe:              binPath,
 		ExeDeleted:       exeDeleted,
 	}, nil
 }
@@ -238,32 +240,27 @@ func parseLstart(lstartStr string) time.Time {
 	return time.Time{}
 }
 
+// getEnvironment reads a process's environment from the kernel
+// (kern.proc.env), as NUL-separated strings: values keep their spaces, and
+// arguments never read as variables. Only root, or the process's owner, may
+// read it.
 func getEnvironment(pid int) ([]string, error) {
-	var env []string
-
-	// Use procstat -e to get environment variables
-	// procstat does not require procfs to be mounted
-	out, err := exec.Command("procstat", "-e", strconv.Itoa(pid)).Output()
+	buf, err := unix.SysctlRaw("kern.proc.env", pid)
 	if err != nil {
-		return env, err
+		return nil, err
 	}
+	return parseProcEnv(buf), nil
+}
 
-	// Parse procstat -e output
-	// Format: PID COMM ENVVAR=VALUE ...
-	for line := range strings.Lines(string(out)) {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		// Skip header and PID/COMM columns
-		for _, field := range fields[2:] {
-			if strings.Contains(field, "=") {
-				env = append(env, field)
-			}
+// parseProcEnv splits kern.proc.env's NUL-separated "KEY=value" strings.
+func parseProcEnv(buf []byte) []string {
+	var env []string
+	for _, s := range strings.Split(string(buf), "\x00") {
+		if strings.Contains(s, "=") {
+			env = append(env, s)
 		}
 	}
-
-	return env, nil
+	return env
 }
 
 // detectContainerFreeBSD checks for jail membership first, then falls back

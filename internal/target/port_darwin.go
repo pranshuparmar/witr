@@ -29,19 +29,17 @@ func ResolvePort(port int) ([]int, error) {
 	// connected *to* the port, such as a browser's QUIC connection to 443, so
 	// only sockets whose local end is the port count.
 	if out, err := sysbin.Command("lsof", "-i", fmt.Sprintf("UDP:%d", port), "-n", "-P", "-F", "pn").Output(); err == nil {
-		for _, pid := range udpLocalPIDs(string(out), port) {
+		for _, pid := range localPIDs(string(out), port) {
 			pidSet[pid] = true
 		}
 	}
 
 	if len(pidSet) == 0 {
-		// Fallback: include processes with connected (non-listening) sockets
-		// on this port — `lsof -i :port` matches either side of the connection.
-		if out, err := sysbin.Command("lsof", "-i", fmt.Sprintf(":%d", port), "-n", "-P", "-t").Output(); err == nil {
-			for _, pidStr := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-				if pid, err := strconv.Atoi(strings.TrimSpace(pidStr)); err == nil && pid > 0 {
-					pidSet[pid] = true
-				}
+		// Fallback: processes with a TCP connection from this port. A
+		// connection to the port on another machine doesn't count.
+		if out, err := sysbin.Command("lsof", "-i", fmt.Sprintf("TCP:%d", port), "-n", "-P", "-F", "pn").Output(); err == nil {
+			for _, pid := range localPIDs(string(out), port) {
+				pidSet[pid] = true
 			}
 		}
 		if len(pidSet) == 0 {
@@ -61,9 +59,9 @@ func ResolvePort(port int) ([]int, error) {
 	return result, nil
 }
 
-// udpLocalPIDs returns the processes in `lsof -F pn` output with a socket
-// whose local end is port: "*:5353" or "[::1]:5353", alone or before "->".
-func udpLocalPIDs(out string, port int) []int {
+// localPIDs returns the processes in `lsof -F pn` output with a socket whose
+// local end is port: "*:5353" or "[::1]:5353", alone or before "->".
+func localPIDs(out string, port int) []int {
 	var pids []int
 	pid := 0
 	for line := range strings.Lines(out) {

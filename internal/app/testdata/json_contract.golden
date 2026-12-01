@@ -251,6 +251,7 @@ StartedAt string
 State string
 Status string
 Target string
+Warnings[] string
 
 # failed lookup
 Error string

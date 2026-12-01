@@ -18,7 +18,9 @@ import (
 // since Podman has no publish filter, and lists the runtimes at once, since a
 // rootless runtime takes most of a second to answer.
 func ResolveContainerByPort(port int, proto string) *model.ContainerMatch {
-	bins := []string{"docker", "podman", "nerdctl"}
+	// In runtimeRank's order: the first that publishes the port is the
+	// engine's own view of the container.
+	bins := []string{"podman", "docker", "nerdctl"}
 	found := make([]*model.ContainerMatch, len(bins))
 	var wg sync.WaitGroup
 	for i, bin := range bins {
@@ -49,6 +51,53 @@ var listRuntimeContainers = func(bin string) []*model.ContainerMatch {
 		return nil
 	}
 	return runtimeContainers(bin)
+}
+
+// StoppedContainers returns the containers matching query, as ResolveContainer
+// matches them, that exist but aren't running, from Podman, Docker and
+// nerdctl: what a lookup that found nothing running can point to.
+func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
+	q := strings.ToLower(query)
+	bins := []string{"podman", "docker", "nerdctl"}
+	found := make([][]*model.ContainerMatch, len(bins))
+	var wg sync.WaitGroup
+	for i, bin := range bins {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, c := range listAllRuntimeContainers(bin) {
+				if !runningState(c.State) && matchContainer(c, q, exact) {
+					found[i] = append(found[i], c)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	var out []*model.ContainerMatch
+	for _, list := range found {
+		out = append(out, list...)
+	}
+	return dedupeContainers(out)
+}
+
+// runningState reports whether a container in state is still up: running,
+// paused or being restarted.
+func runningState(state string) bool {
+	switch strings.ToLower(state) {
+	case "running", "paused", "restarting":
+		return true
+	}
+	return false
+}
+
+// listAllRuntimeContainers lists every container of a docker-compatible
+// runtime, stopped ones included, or nothing when it isn't installed. A
+// variable for tests.
+var listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
+	if !binAvailable(bin) {
+		return nil
+	}
+	return dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
 }
 
 // publishesPort reports whether a container's published ports, as `ps` lists

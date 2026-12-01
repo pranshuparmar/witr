@@ -63,12 +63,7 @@ func matchUser(users []string, user string) bool {
 // Listening reports whether p accepts connections or datagrams: a TCP
 // listener, or a bound UDP socket with no fixed peer.
 func Listening(p model.Process) bool {
-	for _, s := range p.Sockets {
-		if s.Port > 0 && (s.State == "LISTEN" || (s.State == "OPEN" && s.RemotePort == 0)) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(p.Sockets, model.Socket.Listening)
 }
 
 // startedBy reports whether one of parents appears above the process in its

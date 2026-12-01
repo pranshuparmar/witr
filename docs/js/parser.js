@@ -173,9 +173,24 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
       continue;
     }
 
-    // Grouped short bool flags: -st, -sx, etc.
-    if (tok.length > 2 && tok[0] === '-' && tok[1] !== '-' && [...tok.slice(1)].every((c) => boolFlags['-' + c])) {
-      for (const c of tok.slice(1)) flags[boolFlags['-' + c]] = true;
+    // Grouped short flags, as witr splits them (expandShortFlags) before
+    // pflag reads them: booleans, then at most one value flag, which takes
+    // the rest of the token (-sp1, -sp=1) or the next one (-sp 1).
+    if (tok.length > 2 && tok[0] === '-' && tok[1] !== '-') {
+      let stop = false;
+      for (let j = 1; j < tok.length && !stop; j++) {
+        const c = '-' + tok[j];
+        if (boolFlags[c] !== undefined) { flags[boolFlags[c]] = true; continue; }
+        stop = true;
+        if (valueFlags[c] === undefined) { errors.push(`unknown shorthand flag: '${tok[j]}' in ${c}`); break; }
+        let val = tok.slice(j + 1);
+        if (val.startsWith('=')) val = val.slice(1);
+        else if (val === '') {
+          if (tokens[i + 1] === undefined) { errors.push(`flag needs an argument: '${tok[j]}' in ${c}`); break; }
+          val = tokens[++i];
+        }
+        pushValue(valueFlags[c], val);
+      }
       continue;
     }
 

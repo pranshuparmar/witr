@@ -326,3 +326,21 @@ func TestEnrichSocketInfoNilSafe(t *testing.T) {
 	}()
 	EnrichSocketInfo(nil)
 }
+
+// A container's own warnings: restarts past 5, and no healthcheck where the
+// runtime reports health (Docker, Podman).
+func TestContainerWarnings(t *testing.T) {
+	tests := []struct {
+		m    model.ContainerMatch
+		want []string
+	}{
+		{model.ContainerMatch{Runtime: "docker", Health: "healthy", RestartCount: 5}, nil},
+		{model.ContainerMatch{Runtime: "podman", RestartCount: 6}, []string{"Container has restarted 6 times", "Container has no healthcheck configured"}},
+		{model.ContainerMatch{Runtime: "crictl"}, nil},
+	}
+	for _, tc := range tests {
+		if got := ContainerWarnings(&tc.m); !slices.Equal(got, tc.want) {
+			t.Errorf("ContainerWarnings(%+v) = %v, want %v", tc.m, got, tc.want)
+		}
+	}
+}

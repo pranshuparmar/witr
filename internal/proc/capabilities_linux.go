@@ -127,14 +127,28 @@ func ReadCapabilities(pid int) []string {
 
 // inOtherUserNamespace reports whether pid runs in a different user namespace
 // than witr. Another user's namespace link can't be read without privileges;
-// then it reports false and the capabilities stand.
+// then the uid maps, which anyone can read, tell: a namespace of its own maps
+// uids differently. With neither, it reports false and the capabilities stand.
 func inOtherUserNamespace(pid int) bool {
 	own, err := os.Readlink("/proc/self/ns/user")
 	if err != nil {
 		return false
 	}
-	theirs, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/user", pid))
-	return err == nil && theirs != own
+	if theirs, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/user", pid)); err == nil {
+		return theirs != own
+	}
+	ownMap, err := os.ReadFile("/proc/self/uid_map")
+	if err != nil {
+		return false
+	}
+	theirMap, err := os.ReadFile(fmt.Sprintf("/proc/%d/uid_map", pid))
+	return err == nil && !sameUIDMap(ownMap, theirMap)
+}
+
+// sameUIDMap reports whether two uid_map files map the same ranges, whatever
+// their column padding.
+func sameUIDMap(a, b []byte) bool {
+	return slices.Equal(strings.Fields(string(a)), strings.Fields(string(b)))
 }
 
 // decodeCapabilities converts a hex capability bitmask into named capabilities.

@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -221,8 +222,9 @@ func TestPublishesPort(t *testing.T) {
 	}
 }
 
-// Every installed runtime is listed; Docker's answer wins over Podman's, and
-// Podman's over nerdctl's.
+// Every installed runtime is listed; Podman's answer wins over Docker's (two
+// runtimes publishing one port are one engine: docker pointed at Podman's
+// socket), and Docker's over nerdctl's.
 func TestResolveContainerByPort(t *testing.T) {
 	orig := listRuntimeContainers
 	defer func() { listRuntimeContainers = orig }()
@@ -237,8 +239,8 @@ func TestResolveContainerByPort(t *testing.T) {
 		port        int
 		proto, want string
 	}{
-		{8080, "tcp", "d-web"},
-		{8080, "", "d-web"},
+		{8080, "tcp", "p-web"},
+		{8080, "", "p-web"},
 		{5353, "udp", "p-dns"},
 		{5353, "tcp", ""},
 		{9001, "", "n-range"},
@@ -252,5 +254,59 @@ func TestResolveContainerByPort(t *testing.T) {
 		if got != tt.want {
 			t.Errorf("ResolveContainerByPort(%d, %q) = %q, want %q", tt.port, tt.proto, got, tt.want)
 		}
+	}
+}
+
+// One container listed by two runtimes (docker's command talking to Podman)
+// is one entry, from the engine's own runtime, where it was first seen.
+func TestDedupeContainers(t *testing.T) {
+	in := []*model.ContainerMatch{
+		{Runtime: "docker", ID: "6E12CDF88ECE01", Name: "web"},
+		{Runtime: "docker", ID: "aaaa", Name: "only-docker"},
+		{Runtime: "podman", ID: "6e12cdf88ece01", Name: "web"},
+		{Runtime: "lxc", Name: "no-id"},
+		{Runtime: "lxd", Name: "no-id-either"},
+		{Runtime: "nerdctl", ID: "aaaa", Name: "only-docker"},
+	}
+	var got []string
+	for _, c := range dedupeContainers(in) {
+		got = append(got, c.Runtime+":"+c.Name)
+	}
+	want := []string{"podman:web", "docker:only-docker", "lxc:no-id", "lxd:no-id-either"}
+	if !slices.Equal(got, want) {
+		t.Errorf("dedupeContainers = %v, want %v", got, want)
+	}
+}
+
+// A lookup that finds nothing running can name the stopped containers that
+// match, once each, from the engine's own runtime.
+func TestStoppedContainers(t *testing.T) {
+	orig := listAllRuntimeContainers
+	defer func() { listAllRuntimeContainers = orig }()
+	lists := map[string][]*model.ContainerMatch{
+		"podman": {
+			{Runtime: "podman", ID: "aa11", Name: "migrate", State: "exited", Status: "Exited (0) 2 hours ago"},
+			{Runtime: "podman", ID: "bb22", Name: "web", State: "running"},
+		},
+		"docker": {
+			{Runtime: "docker", ID: "aa11", Name: "migrate", State: "exited", Status: "Exited (0) 2 hours ago"},
+			{Runtime: "docker", ID: "cc33", Name: "migrate-old", State: "created", Status: "Created"},
+			{Runtime: "docker", ID: "dd44", Name: "paused", State: "paused"},
+		},
+	}
+	listAllRuntimeContainers = func(bin string) []*model.ContainerMatch { return lists[bin] }
+
+	var got []string
+	for _, c := range StoppedContainers("migrate", false) {
+		got = append(got, c.Runtime+":"+c.Name)
+	}
+	if want := []string{"podman:migrate", "docker:migrate-old"}; !slices.Equal(got, want) {
+		t.Errorf("StoppedContainers(migrate) = %v, want %v", got, want)
+	}
+	if got := StoppedContainers("migrate", true); len(got) != 1 || got[0].Name != "migrate" {
+		t.Errorf("exact: %v", got)
+	}
+	if got := StoppedContainers("paused", false); len(got) != 0 {
+		t.Errorf("a paused container is up, not stopped: %v", got)
 	}
 }

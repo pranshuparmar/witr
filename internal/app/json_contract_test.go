@@ -54,7 +54,9 @@ func TestJSONContract(t *testing.T) {
 		{"--tree --json", func() (string, error) { return output.ToTreeJSON(r) }},
 		{"--warnings --json", func() (string, error) { return output.ToWarningsJSON(r) }},
 		{"--env --json", func() (string, error) { return output.ToEnvJSON(r) }},
-		{"container view", func() (string, error) { return output.ContainerFallbackToJSON("container x", &cm, "note") }},
+		{"container view", func() (string, error) {
+			return output.ContainerFallbackToJSON("container x", &cm, []string{"w"}, "note")
+		}},
 		{"failed lookup", func() (string, error) { return jsonErrorEntry(target, "error"), nil }},
 		{"ambiguous process", func() (string, error) {
 			return jsonMatchEntry(target, "error", []processMatch{{PID: 1, Command: "x", Cmdline: "x"}}), nil

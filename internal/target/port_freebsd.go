@@ -35,7 +35,7 @@ func ResolvePort(port int) ([]int, error) {
 
 // sockstatPortLookup queries sockstat for the given port. When listenersOnly
 // is true, only listening sockets are returned (the historical behavior). When
-// false, all sockets bound to or connected on the local port are returned so
+// false, all sockets bound to or connected from the local port are returned so
 // processes with established connections become discoverable.
 func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) {
 	addressToPIDs := make(map[string][]int)
@@ -69,9 +69,9 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 				}
 
 				localAddr := fields[5]
-				// sockstat -p matches the foreign port too; a listener is a
-				// socket whose local end is the port, not a client of it.
-				if listenersOnly && !strings.HasSuffix(localAddr, ":"+strconv.Itoa(port)) {
+				// sockstat -p matches the foreign port too; only sockets
+				// whose local end is the port count, not clients of it.
+				if !strings.HasSuffix(localAddr, ":"+strconv.Itoa(port)) {
 					continue
 				}
 				addressToPIDs[localAddr] = append(addressToPIDs[localAddr], pid)

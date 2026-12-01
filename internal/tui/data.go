@@ -16,6 +16,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	"github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -608,7 +609,7 @@ func (m *MainModel) updateDetailViewport() {
 			m.viewport.Width = w
 		}
 		label := "container " + m.selectedContainer.Name
-		output.RenderContainerFallback(&b, label, m.selectedContainer, !noColor, true)
+		output.RenderContainerFallback(&b, label, m.selectedContainer, source.ContainerWarnings(m.selectedContainer), !noColor, true)
 	default:
 		return
 	}

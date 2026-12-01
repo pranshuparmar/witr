@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -253,5 +254,74 @@ func TestEnvUnreadableIsPermissionDenied(t *testing.T) {
 	var res struct{ Error string }
 	if err := json.Unmarshal(out, &res); err != nil || res.Error != "can't read the environment of process 1 (insufficient permissions)" {
 		t.Errorf("stdout = %q (%v)", out, err)
+	}
+}
+
+// A file nothing visible holds: a missing path is not found; another user's
+// file may be held by a process hidden from this user, so it's a permission
+// problem with a sudo hint.
+func TestFileLookupErrors(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	missing := filepath.Join(t.TempDir(), "no-such-file")
+	cases := []struct {
+		path  string
+		code  int
+		error string
+	}{
+		{missing, ExitNotFound, "file " + missing + " does not exist"},
+	}
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		cases = append(cases, struct {
+			path  string
+			code  int
+			error string
+		}{"/etc/passwd", ExitPermission, "no visible process holds file: /etc/passwd; it belongs to root (try sudo)"})
+	}
+	for _, tc := range cases {
+		for _, sub := range [][]string{{"--file", tc.path, "--json"}, {"all", "--file", tc.path, "--json"}} {
+			out, err := exec.Command(bin, sub...).Output()
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.code {
+				t.Errorf("witr %v: exit %v, want %d", sub, err, tc.code)
+			}
+			if !strings.Contains(string(out), strconvQuote(tc.error)) {
+				t.Errorf("witr %v: output %s lacks %q", sub, out, tc.error)
+			}
+		}
+	}
+}
+
+// strconvQuote is s as it appears in JSON output.
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// Output that can't be written (a full disk) is a failure, not a success with
+// nothing printed. A closed stdout can't be told apart: Go reopens it on
+// /dev/null before witr runs.
+func TestUnwritableStdout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip("needs /dev/full")
+	}
+	bin := buildWitr(t)
+	for _, args := range []string{"--pid " + strconv.Itoa(os.Getpid()) + " --short", "all --summary"} {
+		cmd := exec.Command("sh", "-c", bin+" "+args+" >/dev/full")
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInternalError {
+			t.Errorf("witr %s >/dev/full: exit %v, want %d", args, err, ExitInternalError)
+		}
+		if !strings.Contains(stderr.String(), "can't write the output") {
+			t.Errorf("witr %s >/dev/full: stderr %q", args, stderr.String())
+		}
 	}
 }

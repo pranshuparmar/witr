@@ -3,7 +3,10 @@
 package target
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
 	"syscall"
@@ -48,6 +51,9 @@ func ResolveFile(path string) ([]int, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = path
+	}
+	if _, err := os.Stat(abs); errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("file %s does not exist", abs)
 	}
 	pathPtr, err := syscall.UTF16PtrFromString(abs)
 	if err != nil {

@@ -11,6 +11,12 @@ type Socket struct {
 	RemotePort    int    `json:",omitempty"`
 }
 
+// Listening reports whether the socket accepts connections or datagrams: a
+// TCP listener, or a bound UDP socket with no fixed peer.
+func (s Socket) Listening() bool {
+	return s.Port > 0 && (s.State == "LISTEN" || (s.State == "OPEN" && s.RemotePort == 0))
+}
+
 // SocketInfo holds information about a socket's state
 type SocketInfo struct {
 	Port        int

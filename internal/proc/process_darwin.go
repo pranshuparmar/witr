@@ -145,6 +145,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Session:       sessionID(pid),
 		Env:           env,
 		EnvUnreadable: envUnreadable,
+		Exe:           unescapeLsof(binPath),
 		ExeDeleted:    exeDeleted,
 	}, nil
 }

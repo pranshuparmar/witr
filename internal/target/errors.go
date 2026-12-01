@@ -12,6 +12,11 @@ var (
 	// runtime, etc.). It triggers the container/socket fallback.
 	ErrSocketOwnerUnknown = errors.New("socket found but owning process not detected")
 
+	// ErrFileHolderHidden means no process this user can see holds the file,
+	// but it isn't this user's, so another user's process may: their open
+	// files are hidden without root.
+	ErrFileHolderHidden = errors.New("no visible process holds file")
+
 	// ErrUnsupported means the operation is unavailable on this platform
 	// (e.g. resolving by file on Windows).
 	ErrUnsupported = errors.New("not supported on this platform")

@@ -77,6 +77,25 @@ for (const [name, line] of [['help_witr', 'witr --help'], ['help_witr', 'witr he
   }
 }
 
+// Grouped short flags read as the real CLI splits them.
+for (const [grouped, spelled] of [
+  ['witr -sp 2010', 'witr --short --pid 2010'],
+  ['witr -sp2010', 'witr --short --pid 2010'],
+  ['witr -tp=8123', 'witr --tree --pid 8123'],
+  ['witr all -sp 2010,8123', 'witr all --short --pid 2010,8123'],
+  ['witr -sz', 'witr -s -z'],
+]) {
+  const a = new Shell(structuredClone(world)).exec(grouped).output;
+  const b = new Shell(structuredClone(world)).exec(spelled).output;
+  if (a === b) {
+    passed++;
+  } else {
+    failed++;
+    console.error(`\n✗ MISMATCH ${grouped} vs ${spelled}`);
+    printDiff(b, a);
+  }
+}
+
 console.log(`\n${failed === 0 ? '✓' : '✗'} fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
 

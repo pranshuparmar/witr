@@ -14,74 +14,23 @@ import (
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
-// findSocketInodes returns the inodes of the sockets on port, each with the
-// uid that owns it.
+// findSocketInodes returns the inodes of the sockets whose local end is port,
+// each with the uid that owns it: listeners, or with listenersOnly false any
+// socket using the port. A connection to the port on another machine doesn't
+// count, as that port isn't this machine's.
 func findSocketInodes(port int, listenersOnly bool) (map[string]int, error) {
 	inodes := make(map[string]int)
-
-	type procNetFile struct {
+	for _, f := range []struct {
 		path  string
 		isTCP bool
-	}
-	files := []procNetFile{
+	}{
 		{"/proc/net/tcp", true},
 		{"/proc/net/tcp6", true},
 		{"/proc/net/udp", false},
 		{"/proc/net/udp6", false},
-	}
-	targetHex := fmt.Sprintf("%04X", port)
-
-	for _, f := range files {
-		data, err := os.ReadFile(f.path)
-		if err != nil {
-			continue
-		}
-
-		lines := strings.Split(string(data), "\n")
-		for _, line := range lines[1:] {
-			fields := strings.Fields(line)
-			if len(fields) < 10 {
-				continue
-			}
-
-			localParts := strings.Split(fields[1], ":")
-			if len(localParts) != 2 {
-				continue
-			}
-			remoteParts := strings.Split(fields[2], ":")
-
-			state := fields[3]
-			if f.isTCP {
-				if listenersOnly {
-					// 0A = TCP_LISTEN — only report actual listeners
-					if state != "0A" {
-						continue
-					}
-				}
-				// In fallback mode, accept any TCP state so connected sockets
-				// (ESTABLISHED, TIME_WAIT, etc.) are also surfaced.
-			} else {
-				// UDP is connectionless; state 07 (CLOSE) means the socket is
-				// bound and ready to receive. Also accept 01 (ESTABLISHED) for
-				// connected UDP sockets.
-				if state != "07" && state != "01" {
-					continue
-				}
-			}
-
-			matches := localParts[1] == targetHex
-			if !listenersOnly && !matches && len(remoteParts) == 2 {
-				// Match either side of the connection so a process with an
-				// outbound connection to :port is also found.
-				matches = remoteParts[1] == targetHex
-			}
-			if matches {
-				uid, err := strconv.Atoi(fields[7])
-				if err != nil {
-					uid = -1
-				}
-				inodes[fields[9]] = uid
-			}
+	} {
+		if data, err := os.ReadFile(f.path); err == nil {
+			matchProcNet(string(data), f.isTCP, port, listenersOnly, inodes)
 		}
 	}
 
@@ -91,8 +40,43 @@ func findSocketInodes(port int, listenersOnly bool) (map[string]int, error) {
 		}
 		return nil, fmt.Errorf("no process bound to or connected on port %d", port)
 	}
-
 	return inodes, nil
+}
+
+// matchProcNet adds to inodes the sockets in a /proc/net table whose local
+// end is port, each with its owner's uid. A socket with inode 0 belongs to no
+// process: a closed connection the kernel keeps until it times out.
+func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes map[string]int) {
+	targetHex := fmt.Sprintf("%04X", port)
+	lines := strings.Split(table, "\n")
+	for _, line := range lines[1:] {
+		fields := strings.Fields(line)
+		if len(fields) < 10 {
+			continue
+		}
+		localParts := strings.Split(fields[1], ":")
+		if len(localParts) != 2 || localParts[1] != targetHex || fields[9] == "0" {
+			continue
+		}
+		state := fields[3]
+		switch {
+		case isTCP && listenersOnly && state != "0A":
+			// 0A = TCP_LISTEN. In fallback mode any TCP state counts, so
+			// connected sockets (ESTABLISHED, TIME_WAIT, etc.) using the
+			// port are surfaced.
+			continue
+		case !isTCP && state != "07" && state != "01":
+			// UDP is connectionless; state 07 (CLOSE) means the socket is
+			// bound and ready to receive, and 01 (ESTABLISHED) is a
+			// connected UDP socket.
+			continue
+		}
+		uid, err := strconv.Atoi(fields[7])
+		if err != nil {
+			uid = -1
+		}
+		inodes[fields[9]] = uid
+	}
 }
 
 func ResolvePort(port int) ([]int, error) {

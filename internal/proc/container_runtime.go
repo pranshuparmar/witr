@@ -45,6 +45,40 @@ func ResolveContainer(query string, exact bool) []*model.ContainerMatch {
 			out = append(out, c)
 		}
 	}
+	return dedupeContainers(out)
+}
+
+// runtimeRank orders the runtimes that can list one engine's containers under
+// the same IDs, the engine's own first: docker's command pointed at Podman's
+// socket lists Podman's containers, and nerdctl in the moby namespace lists
+// Docker's. Other runtimes rank after them.
+var runtimeRank = map[string]int{"podman": 0, "docker": 1, "nerdctl": 2}
+
+func rankOf(runtime string) int {
+	if r, ok := runtimeRank[runtime]; ok {
+		return r
+	}
+	return len(runtimeRank)
+}
+
+// dedupeContainers keeps one entry per container ID, from the best-ranked
+// runtime that lists it, in the order the IDs were first seen.
+func dedupeContainers(list []*model.ContainerMatch) []*model.ContainerMatch {
+	at := make(map[string]int, len(list))
+	var out []*model.ContainerMatch
+	for _, c := range list {
+		id := strings.ToLower(c.ID)
+		i, dup := at[id]
+		switch {
+		case id == "" || !dup:
+			if id != "" {
+				at[id] = len(out)
+			}
+			out = append(out, c)
+		case rankOf(c.Runtime) < rankOf(out[i].Runtime):
+			out[i] = c
+		}
+	}
 	return out
 }
 
@@ -89,7 +123,7 @@ func matchContainerID(id, query string, exact bool) bool {
 }
 
 // ListAllContainers returns every container reported by every available
-// runtime, deduped by runtime|id. Used by the TUI's Containers tab.
+// runtime, one entry per container. Used by the TUI's Containers tab.
 func ListAllContainers() []*model.ContainerMatch {
 	var out []*model.ContainerMatch
 	seen := make(map[string]bool)
@@ -106,7 +140,7 @@ func ListAllContainers() []*model.ContainerMatch {
 			out = append(out, c)
 		}
 	}
-	return out
+	return dedupeContainers(out)
 }
 
 // ResolveContainerHostPID returns the PID of the container's main process on

@@ -2,6 +2,7 @@ package target
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,9 @@ func ResolveFile(path string) ([]int, error) {
 	cmd := exec.Command("fstat", absPath)
 	out, err := cmd.Output()
 	if err != nil {
+		if _, statErr := os.Stat(absPath); statErr != nil {
+			return nil, noHolderError(absPath)
+		}
 		return nil, fmt.Errorf("fstat failed: %w", err)
 	}
 
@@ -38,7 +42,7 @@ func ResolveFile(path string) ([]int, error) {
 	}
 
 	if len(pids) == 0 {
-		return nil, fmt.Errorf("no process found holding file: %s", path)
+		return nil, noHolderError(absPath)
 	}
 	return pids, nil
 }

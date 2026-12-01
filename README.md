@@ -1009,7 +1009,7 @@ Positional arguments (without flags) are treated as process or service names. Mu
 
 All target flags (`--pid`, `--port`, `--file`, `--container`) are repeatable and can be mixed with each other and with positional name arguments. When multiple targets are provided, results are shown sequentially with labeled dividers. All output modes (standard, short, tree, JSON, env, warnings, verbose) work with multiple inputs.
 
-The `--container` flag searches across Docker, Podman, nerdctl, K8s/crictl, Incus, LXC, LXD, and FreeBSD jails, and matches against container name, image, command, and compose project/service labels, or a container ID (full, short, or a prefix of at least 4 characters).
+The `--container` flag searches across Docker, Podman, nerdctl, K8s/crictl, Incus, LXC, LXD, and FreeBSD jails, and matches against container name, image, command, and compose project/service labels, or a container ID (full, short, or a prefix of at least 4 characters). A container two runtimes list (Docker's command talking to Podman) is shown once. When no running container matches, witr names the stopped ones that do (`container migrate (docker) is not running: Exited (0) 2 hours ago`, exit `2`). When a container's processes aren't visible (Docker Desktop, a Podman machine), its view still carries the container's own warnings: no healthcheck, or more than 5 restarts.
 
 The TUI is launched if no arguments or relevant flags (`--pid`, `--port`, `--file`, `--container`) are provided, or if the `--interactive` flag is explicitly used. It needs a terminal: run without one (from a script, a pipe or CI) and witr exits with code 4 and asks for a target instead. An output mode with no target (`witr --json`, `--short`, `--tree`, `--warnings`, `--verbose` or `--env`) also exits with code 4 and asks for a target, rather than opening the TUI.
 
@@ -1067,7 +1067,7 @@ witr returns meaningful exit codes for use in scripts, CI pipelines, and monitor
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).
 
-`witr all` exits `0` whenever it ran, whatever it found: almost every machine has a process with warnings, so a scheduled snapshot would otherwise always look failed. It exits `2` when names, `--pid`, `--port`, `--file` or `--container` match no process at all (`3` when a port's owner is hidden from a user without root), `4` on bad input, and `5` (or `3`) when the process list itself can't be read. With `--json`, stdout is the snapshot document in every case, with the reason in `Errors` when the run couldn't start.
+`witr all` exits `0` whenever it ran, whatever it found: almost every machine has a process with warnings, so a scheduled snapshot would otherwise always look failed. It exits `2` when names, `--pid`, `--port`, `--file` or `--container` match no process at all (`3` when a port's owner, or a file's holder, may be hidden from a user without root), `4` on bad input, and `5` (or `3`) when the process list itself can't be read. With `--json`, stdout is the snapshot document in every case, with the reason in `Errors` when the run couldn't start.
 
 #### Example Usage:
 
@@ -1140,7 +1140,7 @@ Non‑blocking observations:
 
 - Process is a zombie (defunct) or stopped (T state; suspended on Windows)
 - Process is using high CPU (more than 2 hours of CPU time in total) or high memory (>1GB RSS)
-- Process is listening on a public interface (0.0.0.0 / ::)
+- Process is listening on a public interface (0.0.0.0 / ::, TCP or UDP)
 - Process is running as root
 - Dangerous Linux capabilities on a non-root process (CAP_SYS_ADMIN, CAP_SYS_PTRACE, etc.)
 - Service or container has restarted more than 5 times
@@ -1148,6 +1148,7 @@ Non‑blocking observations:
 - Original parent process has exited, so what started the process can't be traced (shown instead of the one above)
 - Process has been running for over 90 days
 - Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started)
+- Process is running an executable from a temporary directory (`/tmp`, `/var/tmp` or `/dev/shm`; not an AppImage's own mount)
 - Container has no healthcheck configured
 - Service name and process name do not match
 - Process is running from a deleted binary
@@ -1171,7 +1172,7 @@ Non‑blocking observations:
 | `--tree --json` | `{Ancestry, Children}`, each a list of the same entries |
 | `--warnings --json` | `{PID, Process, Command, Warnings}` |
 | `--env --json` | `{PID, Process, Command, Env}` |
-| A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Note}` |
+| A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}` |
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous |
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` holds the per-process shape of the mode used (the full report, or the `--short`, `--tree`, `--warnings` or `--env` one), one entry per process in PID order. `Total` counts the processes running before any filter; `Filters` records the filters given; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and filters that found nothing (`{Target, Error}`), or why the run couldn't start (a bad value, as `{Target, Error}` when it was a target, or a process list that can't be read); `Notes`, when present, says what the results may be missing for lack of access |
@@ -1226,7 +1227,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | Schedule detection | ✅ | ✅ | ❌ | ❌ | Linux: systemd timers, macOS: launchd intervals/calendar. |
 | Restart count | ✅ | ⚠️ | ⚠️ | ❌ | systemd restarts on Linux; container restart count and policy wherever Docker, Podman, nerdctl or Kubernetes runs. |
 | Exited parent detection | ✅ | ✅ | ⚠️ | ✅ | Marks where the process that started it exited. Windows shows the break but doesn't treat it as a finding (no exit code 6): its launchers routinely exit. |
-| Snap/Flatpak detection | ✅ | ❌ | ❌ | ❌ | |
+| Snap/Flatpak detection | ✅ | ❌ | ❌ | ❌ | Snaps are recognised without root too, from their program's path or their own mount namespace. |
 | **Health & Diagnostics** |
 | CPU usage detection | ✅ | ✅ | ✅ | ✅ | |
 | Memory usage detection | ✅ | ✅ | ✅ | ✅ | |
@@ -1262,7 +1263,7 @@ If you are not seeing the expected information, try running witr with sudo:
 sudo witr [your arguments]
 ```
 
-Without root, a port held by another user's process still shows which user it belongs to (`it belongs to postgres`), but not the process. With root, a port that no process on the system holds is reported as such (exit code 2): on WSL that's usually a process in another distro, since all distros share one network.
+Without root, a port held by another user's process still shows which user it belongs to (`it belongs to postgres`), but not the process. Likewise, a file that isn't yours and that no process you can see holds may be held by another user's process: witr says so, with the file's owner, and exits `3`. A path that doesn't exist is reported as such (exit `2`). With root, a port that no process on the system holds is reported as such (exit code 2): on WSL that's usually a process in another distro, since all distros share one network.
 
 #### macOS
 

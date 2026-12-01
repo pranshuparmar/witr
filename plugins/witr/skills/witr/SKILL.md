@@ -53,14 +53,14 @@ Check the exit code first:
 
 With several targets, the most severe result wins.
 
-`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner is hidden (suggest `sudo`, and ask first), and 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset). With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
+`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden (suggest `sudo`, and ask first), and 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset). With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
 
 Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
 
 - **Found:** `Process` (`PID`, `Command`, `Cmdline`, `User`, `StartedAt`, `WorkingDir`, `Sockets`, ...), `Ancestry` (the chain from the top down to the process), `Source` (`Type`: `systemd`, `launchd`, `bsdrc`, `container`, `shell`, `ssh`, `cron`, `supervisor`, `windows_service`, `init` or `unknown`; `Name`; `Description`; `Logs`, where to read its logs, e.g. `journalctl -u nginx.service` or `docker logs web`, empty when unknown), `Warnings`, and `Container` when it runs in one. Environment variables aren't included: only `--env --json` prints them, and they may hold secrets.
 - **Failed lookup:** `{Target, Error}`, plus `Matches` when the target was ambiguous.
 - **`--short --json`:** a list of `{PID, Command}`. Where the process that started one has exited, that entry also has `PPID` and `ParentExited: true`.
-- **A container whose processes aren't visible** (Docker Desktop, a VM): `{ContainerName, Image, Ports, ..., Note}`.
+- **A container whose processes aren't visible** (Docker Desktop, a VM): `{ContainerName, Image, Ports, ..., Warnings, Note}`, with the container's own warnings (no healthcheck, many restarts).
 - **`witr all --json`:** one object, `{CapturedAt, Hostname, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order (with `--short` or `--warnings`, their shapes instead). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it). With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
 
 Match on fields and exit codes, not on wording: the text of `Error`, `Note`, `Description` and warnings can change between releases.
