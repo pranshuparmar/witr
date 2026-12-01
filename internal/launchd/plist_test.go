@@ -308,8 +308,10 @@ func TestParseJobPrint(t *testing.T) {
 func TestCleanLabel(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		"application.com.apple.Terminal.1152921500311915999.1152921500311916004": "com.apple.Terminal",
-		"application.com.anthropic.claudefordesktop.1234":                        "com.anthropic.claudefordesktop",
+		"application.com.apple.Terminal.1152921500311915999.1152921500311916004":              "com.apple.Terminal",
+		"application.com.anthropic.claudefordesktop.1234":                                     "com.anthropic.claudefordesktop",
+		"application.com.microsoft.VSCode.742761.742767.8B626215-8817-4D00-B9E7-0EB28D9A0536": "com.microsoft.VSCode",
+		"application.com.example.App.8B626215-8817-4D00-B9E7":                                 "com.example.App.8B626215-8817-4D00-B9E7",
 		"com.apple.Finder":     "com.apple.Finder",
 		"com.apple.Dock.agent": "com.apple.Dock.agent",
 		"application.123":      "123",

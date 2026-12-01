@@ -642,20 +642,41 @@ func parseJobPrint(out string) jobFiles {
 
 // CleanLabel is how a job's label reads to a person: an app's launchd label
 // ("application.com.apple.Terminal.1152921500311915999.1152921500311916004")
-// loses its "application." prefix and instance numbers.
+// loses its "application." prefix and instance parts, numbers and a UUID.
 func CleanLabel(label string) string {
 	rest, ok := strings.CutPrefix(label, "application.")
 	if !ok {
 		return label
 	}
 	parts := strings.Split(rest, ".")
-	for len(parts) > 1 {
-		if _, err := strconv.ParseUint(parts[len(parts)-1], 10, 64); err != nil {
-			break
-		}
+	for len(parts) > 1 && isInstancePart(parts[len(parts)-1]) {
 		parts = parts[:len(parts)-1]
 	}
 	return strings.Join(parts, ".")
+}
+
+// isInstancePart reports whether part of an app's label names one launch of
+// it: a number, or a UUID ("8B626215-8817-4D00-B9E7-0EB28D9A0536").
+func isInstancePart(part string) bool {
+	if _, err := strconv.ParseUint(part, 10, 64); err == nil {
+		return true
+	}
+	if len(part) != 36 {
+		return false
+	}
+	for i, c := range part {
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // A batch run lists launchd jobs, parses each plist and asks launchctl about
