@@ -1208,7 +1208,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | Full command line | ✅ | ✅ | ✅ | ✅ | |
 | Process start time | ✅ | ✅ | ✅ | ✅ | |
 | Working directory | ✅ | ✅ | ✅ | ✅ | |
-| Environment variables | ✅ | ⚠️ | ⚠️ | ✅ | macOS: SIP restrictions; Windows: protected processes inaccessible. |
+| Environment variables | ✅ | ⚠️ | ⚠️ | ✅ | macOS: its own programs' (`/bin/zsh`) are kept private; Windows: protected processes inaccessible. |
 | **Network** |
 | Listening ports | ✅ | ✅ | ✅ | ✅ | |
 | Connections (remote end) | ✅ | ✅ | ✅ | ✅ | Connections show their remote end; connections a listener accepted are counted on its row. |
@@ -1274,6 +1274,8 @@ sudo witr [your arguments]
 ```
 
 Note: Due to macOS System Integrity Protection (SIP), some system process details may not be accessible even with sudo.
+
+On macOS 27, witr without root sees only your own processes' sockets: the system hides everyone else's from it. A port none of your processes uses reads `no process of yours is listening on port N, and other users' sockets are hidden from witr` (exit `3`), and `witr all --listening` says so in its `Notes`. macOS also keeps the environment of its own programs (such as `/bin/zsh`) from witr, so `--env` says that instead of showing an empty environment.
 
 #### Windows
 

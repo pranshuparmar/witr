@@ -152,11 +152,15 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		if !cfg.Filter.Match(res) {
 			continue
 		}
-		if cfg.Env && res.Process.EnvUnreadable {
+		if cfg.Env && (res.Process.EnvUnreadable || res.Process.EnvHidden) {
+			reason := "insufficient permissions"
+			if !res.Process.EnvUnreadable {
+				reason = model.EnvHiddenReason
+			}
 			snap.Errors = append(snap.Errors, model.SnapshotError{
 				PID:     p.PID,
 				Command: res.Process.Command,
-				Error:   "can't read its environment (insufficient permissions)",
+				Error:   "can't read its environment (" + reason + ")",
 			})
 			continue
 		}

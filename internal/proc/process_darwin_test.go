@@ -99,3 +99,55 @@ func TestExecutableDeleted(t *testing.T) {
 		}
 	}
 }
+
+// A working directory removed after the process started reads as deleted,
+// as on Linux. A path with a space or an accent is a real one, and a path
+// lsof escaped can't be checked, so neither is marked.
+func TestMarkDeletedDir(t *testing.T) {
+	dir := t.TempDir()
+	accented := filepath.Join(dir, "café dir")
+	if err := os.Mkdir(accented, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ cwd, want string }{
+		{"unknown", "unknown"},
+		{"", ""},
+		{dir, dir},
+		{accented, accented},
+		{filepath.Join(dir, "gone"), filepath.Join(dir, "gone") + " (deleted)"},
+		{filepath.Join(dir, `gone\ttoo`), filepath.Join(dir, `gone\ttoo`)},
+	}
+	for _, tc := range cases {
+		if got := markDeletedDir(tc.cwd); got != tc.want {
+			t.Errorf("markDeletedDir(%q) = %q, want %q", tc.cwd, got, tc.want)
+		}
+	}
+}
+
+// macOS gives other processes no environment for its own programs; an empty
+// environment from any other program is a real one.
+func TestEnvHiddenFor(t *testing.T) {
+	cases := []struct {
+		name       string
+		err        error
+		env        []string
+		unreadable bool
+		bin        string
+		want       bool
+	}{
+		{"Apple's zsh", nil, nil, false, "/bin/zsh", true},
+		{"Apple's sshd-session", nil, nil, false, "/usr/libexec/sshd-session", true},
+		{"a system app", nil, nil, false, "/System/Applications/Calculator.app/Contents/MacOS/Calculator", true},
+		{"Homebrew", nil, nil, false, "/usr/local/bin/node", false},
+		{"an app of the user's", nil, nil, false, "/Applications/Foo.app/Contents/MacOS/Foo", false},
+		{"variables read", nil, []string{"A=1"}, false, "/bin/zsh", false},
+		{"another user's, without root", nil, nil, true, "/bin/zsh", false},
+		{"the read failed", fmt.Errorf("gone"), nil, false, "/bin/zsh", false},
+		{"no executable path", nil, nil, false, "", false},
+	}
+	for _, tc := range cases {
+		if got := envHiddenFor(tc.err, tc.env, tc.unreadable, tc.bin); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -633,8 +633,16 @@ func (m *MainModel) updateEnvViewport() {
 			fmt.Fprintf(&b, "%s\n", output.SanitizeTerminalLine(env))
 		}
 	} else {
+		// An environment witr can't read is not an empty one.
+		msg := "No environment variables found."
+		switch {
+		case res.Process.EnvUnreadable:
+			msg = "Can't read the environment (insufficient permissions)."
+		case res.Process.EnvHidden:
+			msg = "Can't read the environment: " + model.EnvHiddenReason + "."
+		}
 		dimStyle := lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
-		fmt.Fprintf(&b, "%s\n", dimStyle.Render("No environment variables found."))
+		fmt.Fprintf(&b, "%s\n", dimStyle.Render(msg))
 	}
 
 	content := b.String()

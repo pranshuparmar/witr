@@ -17,6 +17,11 @@ var (
 	// files are hidden without root.
 	ErrFileHolderHidden = errors.New("no visible process holds file")
 
+	// ErrSocketsHidden means none of this user's processes uses the port, and
+	// the kernel hides every other socket from witr (macOS 27 without root),
+	// so another user's process may.
+	ErrSocketsHidden = errors.New("other users' sockets are hidden from witr")
+
 	// ErrUnsupported means the operation is unavailable on this platform
 	// (e.g. resolving by file on Windows).
 	ErrUnsupported = errors.New("not supported on this platform")

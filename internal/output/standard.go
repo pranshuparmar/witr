@@ -320,23 +320,27 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
-	printLogs(out, r.Source.Logs, colorEnabled)
-
-	// Source details (launchd triggers, plist path, etc.)
+	// Source details (a launchd job's type, triggers and KeepAlive) belong to
+	// the Source group, before Logs, which ends it as for every source. The
+	// plist is the Plist File line already.
 	if len(r.Source.Details) > 0 {
 		// Display in consistent order
 		detailKeys := []string{"type", "plist", "triggers", "keepalive"}
 		for _, key := range detailKeys {
-			if val, ok := r.Source.Details[key]; ok {
-				label := formatDetailLabel(key)
-				if colorEnabled {
-					out.Printf("%s%s%s : %s\n", ColorDim, label, ColorReset, SanitizeTerminal(val))
-				} else {
-					out.Printf("%s : %s\n", label, SanitizeTerminal(val))
-				}
+			val, ok := r.Source.Details[key]
+			if !ok || (key == "plist" && val == r.Source.UnitFile) {
+				continue
+			}
+			label := formatDetailLabel(key)
+			if colorEnabled {
+				out.Printf("%s%s%s : %s\n", ColorDim, label, ColorReset, SanitizeTerminal(val))
+			} else {
+				out.Printf("%s : %s\n", label, SanitizeTerminal(val))
 			}
 		}
 	}
+
+	printLogs(out, r.Source.Logs, colorEnabled)
 
 	// Context group
 	if colorEnabled {

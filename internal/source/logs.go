@@ -1,6 +1,15 @@
 package source
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
 
 // windowsServiceLogs is where Windows records a service's starts, stops and
 // crashes.
@@ -29,6 +38,83 @@ func supervisorLogs(label string) string {
 		return "pm2 logs"
 	}
 	return ""
+}
+
+// pm2Home matches the home pm2's daemon names in its title:
+// "PM2 v5.4.3: God Daemon (/home/deploy/.pm2)".
+var pm2Home = regexp.MustCompile(`God Daemon \((.+)\)$`)
+
+// pm2Logs is pm2's logs command for the app under daemon (below is the chain
+// from the app down to the target). It sets PM2_HOME when the daemon keeps
+// its files elsewhere than a ~/.pm2, as plain "pm2 logs" would read another
+// home's apps, and names the app: by the name pm2 puts in its environment
+// (with pm_id), or else by the id in its pid file. Without either it covers
+// every app.
+func pm2Logs(daemon model.Process, below []model.Process) string {
+	cmd := "pm2 logs"
+	home := ""
+	if m := pm2Home.FindStringSubmatch(daemon.Cmdline); m != nil {
+		home = m[1]
+		if filepath.Base(home) != ".pm2" {
+			cmd = "PM2_HOME=" + shellWord(home) + " " + cmd
+		}
+	}
+	for _, p := range below {
+		var name string
+		var managed bool
+		for _, e := range p.Env {
+			switch k, v, _ := strings.Cut(e, "="); k {
+			case "name":
+				name = v
+			case "pm_id":
+				managed = true
+			}
+		}
+		if managed && name != "" {
+			return cmd + " " + shellWord(name)
+		}
+	}
+	if home != "" && len(below) > 0 {
+		if id := pm2AppID(home, below[0].PID); id != "" {
+			return cmd + " " + id
+		}
+	}
+	return cmd
+}
+
+// pm2AppID finds an app's id in pm2's pid files, <home>/pids/<name>-<id>.pid,
+// each holding its app's PID. The name in a file's name is mangled ("web app"
+// becomes web-app), the id isn't. An app's environment, where pm2 puts its
+// name, is often unreadable: on macOS, the title pm2 gives the app overwrites
+// it.
+func pm2AppID(home string, pid int) string {
+	dir := filepath.Join(home, "pids")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		stem, ok := strings.CutSuffix(e.Name(), ".pid")
+		i := strings.LastIndex(stem, "-")
+		if !ok || i < 0 {
+			continue
+		}
+		if _, err := strconv.Atoi(stem[i+1:]); err != nil {
+			continue
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil && strings.TrimSpace(string(b)) == strconv.Itoa(pid) {
+			return stem[i+1:]
+		}
+	}
+	return ""
+}
+
+// shellWord quotes s for a POSIX shell when it needs it.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/@:+,=-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // launchdLogs names the files a job's output goes to. Without them, launchd

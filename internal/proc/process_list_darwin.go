@@ -137,7 +137,13 @@ func ListProcessSnapshot() ([]model.Process, error) {
 			continue
 		}
 
+		// comm is the executable's full path on macOS; a process is named by
+		// its base name everywhere else (Process.Command, the ancestry), so
+		// children in --tree read the same way.
 		command := strings.Join(fields[2:], " ")
+		if base := binaryBasename(command); base != "" {
+			command = base
+		}
 		processes = append(processes, model.Process{
 			PID:     pid,
 			PPID:    ppid,

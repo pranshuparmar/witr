@@ -468,6 +468,15 @@ export class Engine {
       const pad = ul.length < 12 ? ' '.repeat(12 - ul.length) : ' ';
       o += color ? `${ESC.cyan}${ul}${ESC.reset}${pad}: ${r.source.unitFile}\n` : `${ul}${pad}: ${r.source.unitFile}\n`;
     }
+    // Source details (a launchd job's type, triggers and KeepAlive), before
+    // Logs; the plist is the Plist File line already.
+    const details = r.source.details || {};
+    for (const [key, dl] of [['type', 'Type'], ['plist', 'Plist'], ['triggers', 'Trigger'], ['keepalive', 'KeepAlive']]) {
+      const val = details[key];
+      if (val === undefined || (key === 'plist' && val === r.source.unitFile)) continue;
+      const lbl = ' '.repeat(14) + dl;
+      o += color ? `${ESC.dim}${lbl}${ESC.reset} : ${val}\n` : `${lbl} : ${val}\n`;
+    }
     o += logsLine(sourceLogs(r), color);
 
     // Context group.

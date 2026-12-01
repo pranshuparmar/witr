@@ -71,6 +71,17 @@ func detectSSH(ancestry []model.Process) *model.Source {
 		}
 	}
 
+	// The environment isn't always readable: macOS hides that of its own
+	// programs (/bin/zsh) from every other process. The connection itself
+	// is held by sshd's per-session process, the user's own, whose title also
+	// names the terminal ("sshd-session: alice@ttys003", or "@notty").
+	if remoteIP == "" {
+		remoteIP = sshPeer(ancestry[:len(ancestry)-1])
+	}
+	if tty == "" {
+		tty = sshTitleTTY(ancestry[:len(ancestry)-1])
+	}
+
 	desc := "SSH session"
 	if remoteIP != "" {
 		if tty != "" {
@@ -87,4 +98,41 @@ func detectSSH(ancestry []model.Process) *model.Source {
 		Name:        "sshd",
 		Description: desc,
 	}
+}
+
+// sshPeer returns the client's address from the connection an sshd process
+// in chain holds, the nearest one first: an established TCP socket with a
+// remote end. "" when none is visible (another user's sshd without root).
+func sshPeer(chain []model.Process) string {
+	for i := len(chain) - 1; i >= 0; i-- {
+		if !isSSHDaemon(chain[i].Command) {
+			continue
+		}
+		for _, s := range chain[i].Sockets {
+			if s.Protocol == "TCP" && s.State == "ESTABLISHED" && s.RemoteAddress != "" {
+				return s.RemoteAddress
+			}
+		}
+	}
+	return ""
+}
+
+// sshTitleTTY returns the terminal an sshd process in chain names in its
+// title ("sshd: alice@pts/3", "sshd-session: alice@ttys003"), or "" for a
+// session without one ("@notty").
+func sshTitleTTY(chain []model.Process) string {
+	for i := len(chain) - 1; i >= 0; i-- {
+		if !isSSHDaemon(chain[i].Command) {
+			continue
+		}
+		_, title, _ := strings.Cut(chain[i].Cmdline, ": ")
+		fields := strings.Fields(title)
+		if len(fields) == 0 {
+			continue
+		}
+		if _, tty, ok := strings.Cut(fields[0], "@"); ok && tty != "" && tty != "notty" {
+			return tty
+		}
+	}
+	return ""
 }

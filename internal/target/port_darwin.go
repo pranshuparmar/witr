@@ -3,7 +3,9 @@
 package target
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -97,7 +99,22 @@ func dropLaunchd(pids map[int]bool) {
 }
 
 func resolvePortNetstat(port int) ([]int, error) {
-	return netstatPortPIDs(procpkg.NetstatSockets(), port)
+	pids, err := netstatPortPIDs(procpkg.NetstatSockets(), port)
+	return pids, hiddenPortError(err, port, os.Geteuid() != 0 && socketTableHidden())
+}
+
+// socketTableHidden is procpkg.SocketTableHidden; a variable for tests.
+var socketTableHidden = procpkg.SocketTableHidden
+
+// hiddenPortError turns "no process listening" into ErrSocketsHidden when
+// the kernel hides other users' sockets: lsof found none of this user's
+// processes on the port, and netstat, which would name the others, was given
+// an empty table. Root needs no netstat, as lsof sees every socket.
+func hiddenPortError(err error, port int, hidden bool) error {
+	if err == nil || !hidden || errors.Is(err, ErrSocketOwnerUnknown) {
+		return err
+	}
+	return fmt.Errorf("no process of yours is listening on port %d, and %w", port, ErrSocketsHidden)
 }
 
 // netstatPortPIDs picks the processes behind port from netstat's sockets:

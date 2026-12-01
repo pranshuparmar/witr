@@ -14,6 +14,7 @@ import (
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
+	"golang.org/x/sys/unix"
 )
 
 func ListOpenPorts() ([]model.OpenPort, error) {
@@ -52,6 +53,34 @@ func NetstatSockets() []model.OpenPort {
 	}
 	wg.Wait()
 	return append(byProto[0], byProto[1]...)
+}
+
+// SocketTableHidden reports whether the kernel hides the TCP and UDP socket
+// tables from witr: netstat lists none of them, though the kernel counts
+// some. macOS 27 does this to a process started by an ad-hoc-signed program,
+// as every witr build is, so without root witr sees only the sockets lsof
+// shows for this user's own processes.
+func SocketTableHidden() bool { return socketTableHidden() }
+
+var socketTableHidden = sync.OnceValue(func() bool {
+	return socketTableHiddenFrom(socketCount(), len(NetstatSockets()))
+})
+
+// socketTableHiddenFrom: the kernel counts sockets, yet netstat listed none.
+func socketTableHiddenFrom(counted uint32, listed int) bool {
+	return counted > 0 && listed == 0
+}
+
+// socketCount is the number of TCP and UDP sockets the kernel counts. The
+// counts stay readable when the tables themselves are hidden.
+func socketCount() uint32 {
+	var n uint32
+	for _, name := range []string{"net.inet.tcp.pcbcount", "net.inet.udp.pcbcount"} {
+		if c, err := unix.SysctlUint32(name); err == nil {
+			n += c
+		}
+	}
+	return n
 }
 
 // netstatProtocol lists one protocol's sockets. -l prints IPv6 addresses in

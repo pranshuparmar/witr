@@ -39,6 +39,25 @@ func TestNetstatPortPIDs(t *testing.T) {
 	}
 }
 
+// When the kernel hides the socket tables, "no process listening" would be a
+// wrong answer: another user's process may be listening.
+func TestHiddenPortError(t *testing.T) {
+	notFound := errors.New("no process listening on port 5353")
+	if err := hiddenPortError(notFound, 5353, true); !errors.Is(err, ErrSocketsHidden) ||
+		err.Error() != "no process of yours is listening on port 5353, and other users' sockets are hidden from witr" {
+		t.Errorf("hidden: %v", err)
+	}
+	if err := hiddenPortError(notFound, 5353, false); err != notFound {
+		t.Errorf("visible: %v, want the error unchanged", err)
+	}
+	if err := hiddenPortError(ErrSocketOwnerUnknown, 445, true); err != ErrSocketOwnerUnknown {
+		t.Errorf("a listener without an owner: %v, want it unchanged", err)
+	}
+	if err := hiddenPortError(nil, 80, true); err != nil {
+		t.Errorf("found: %v", err)
+	}
+}
+
 // A socket connected to the port on another machine (a client of :443, over
 // QUIC or TCP) doesn't own it; one whose local end is the port does,
 // connected or not.

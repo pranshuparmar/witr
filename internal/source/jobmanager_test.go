@@ -67,6 +67,29 @@ func TestDetectJobManager(t *testing.T) {
 			wantType: model.SourceSupervisor, wantName: "pm2", wantPID: "5000001", wantLogs: "pm2 logs",
 		},
 		{
+			// pm2 puts the app's name in its environment; a home other than a
+			// ~/.pm2 needs PM2_HOME, or pm2 logs reads the wrong one.
+			name: "pm2 app with its name, under a daemon with its own home",
+			chain: []model.Process{
+				{PID: 1, Command: "launchd"},
+				{PID: cronPID, Command: "node", Cmdline: "PM2 v5.4.3: God Daemon (/Users/alice/work dir/p)"},
+				{PID: childPID, Command: "node", Cmdline: "node /srv/app.js", Env: []string{"PATH=/usr/bin", "name=web app", "pm_id=0"}},
+				{PID: jobPID, Command: "ffmpeg", Cmdline: "ffmpeg -i x"},
+			},
+			wantType: model.SourceSupervisor, wantName: "pm2", wantPID: "5000001",
+			wantLogs: "PM2_HOME='/Users/alice/work dir/p' pm2 logs 'web app'",
+		},
+		{
+			// "name" alone is any program's variable, not pm2's.
+			name: "pm2 app whose environment isn't pm2's",
+			chain: []model.Process{
+				{PID: 1, Command: "systemd"},
+				{PID: cronPID, Command: "PM2 v5.3.1: God", Cmdline: "PM2 v5.3.1: God Daemon (/home/deploy/.pm2)"},
+				{PID: jobPID, Command: "node", Cmdline: "node /srv/app/server.js", Env: []string{"name=x"}},
+			},
+			wantType: model.SourceSupervisor, wantName: "pm2", wantPID: "5000001", wantLogs: "pm2 logs",
+		},
+		{
 			name: "supervisord run by its interpreter",
 			chain: []model.Process{
 				{PID: 1, Command: "launchd"},

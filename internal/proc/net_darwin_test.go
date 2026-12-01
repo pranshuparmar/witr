@@ -204,3 +204,21 @@ esac
 		t.Errorf("NetstatSockets owners = %v, want %v", owners, want)
 	}
 }
+
+// macOS 27 gives witr an empty socket table while the kernel still counts the
+// sockets: that's hidden, not empty.
+func TestSocketTableHiddenFrom(t *testing.T) {
+	for _, tt := range []struct {
+		counted uint32
+		listed  int
+		want    bool
+	}{
+		{70, 0, true},
+		{70, 64, false},
+		{0, 0, false},
+	} {
+		if got := socketTableHiddenFrom(tt.counted, tt.listed); got != tt.want {
+			t.Errorf("counted %d, listed %d: %v, want %v", tt.counted, tt.listed, got, tt.want)
+		}
+	}
+}

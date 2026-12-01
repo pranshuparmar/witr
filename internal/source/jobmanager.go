@@ -56,7 +56,11 @@ func detectJobManager(ancestry []model.Process) *model.Source {
 		}
 		for _, name := range managerNames(p) {
 			if label, ok := jobSupervisors[name]; ok {
-				return jobManagerSource(model.SourceSupervisor, label, "Kept running by", ancestry[:i+1], supervisorLogs(label))
+				logs := supervisorLogs(label)
+				if label == "pm2" {
+					logs = pm2Logs(p, ancestry[i+1:])
+				}
+				return jobManagerSource(model.SourceSupervisor, label, "Kept running by", ancestry[:i+1], logs)
 			}
 		}
 	}

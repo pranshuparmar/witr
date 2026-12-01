@@ -59,6 +59,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	// protected system process) has none to show.
 	envUnreadable := (envErr != nil || len(env) == 0) && uid != os.Geteuid() && os.Geteuid() != 0
 	cwd, binPath := getCwdAndBinaryPath(pid)
+	envHidden := envHiddenFor(envErr, env, envUnreadable, binPath)
+	cwd = markDeletedDir(cwd)
 
 	health := "healthy"
 	var forked string
@@ -146,6 +148,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Session:       sessionID(pid),
 		Env:           env,
 		EnvUnreadable: envUnreadable,
+		EnvHidden:     envHidden,
 		Exe:           unescapeLsof(binPath),
 		ExeDeleted:    exeDeleted,
 	}, nil
@@ -168,6 +171,40 @@ func totalMemoryBytes() uint64 {
 		totalMemBytes, _ = strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
 	})
 	return totalMemBytes
+}
+
+// envHiddenFor reports whether macOS kept a process's environment from witr:
+// the kernel returns no environment at all for its own programs, those on
+// the sealed system volume, to other processes, even the same user's (ps -E
+// shows none either). An empty environment from any other program is a real
+// one, and another user's process without root is EnvUnreadable instead.
+func envHiddenFor(envErr error, env []string, unreadable bool, binPath string) bool {
+	return envErr == nil && len(env) == 0 && !unreadable && systemBinary(binPath)
+}
+
+// systemBinary reports whether path is one of macOS's own programs: on the
+// sealed, read-only system volume (/System, /bin, /sbin, /usr outside
+// /usr/local) or in /Library/Apple.
+func systemBinary(path string) bool {
+	if strings.HasPrefix(path, "/usr/local/") {
+		return false
+	}
+	for _, dir := range []string{"/System/", "/bin/", "/sbin/", "/usr/", "/Library/Apple/"} {
+		if strings.HasPrefix(path, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// markDeletedDir marks a working directory deleted after the process
+// started, as Linux's kernel does ("/path (deleted)"): lsof still prints
+// its old path. A path lsof escaped is left alone, as it can't be checked.
+func markDeletedDir(cwd string) string {
+	if cwd == "" || cwd == "unknown" || unescapeLsof(cwd) != cwd || pathExists(cwd) {
+		return cwd
+	}
+	return cwd + " (deleted)"
 }
 
 // executableDeleted reports whether the executable lsof names for a process

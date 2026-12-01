@@ -719,6 +719,9 @@ func processEnvTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 	if procInfo.EnvUnreadable {
 		return fail(fmt.Sprintf("can't read the environment of process %d (insufficient permissions)", pid), ExitPermission)
 	}
+	if procInfo.EnvHidden {
+		return fail(fmt.Sprintf("can't read the environment of process %d: %s", pid, model.EnvHiddenReason), ExitPermission)
+	}
 
 	resEnv := model.Result{
 		Target:   t,
@@ -789,6 +792,19 @@ func handleResolveError(cmd *cobra.Command, outw io.Writer, outp output.Printer,
 		default:
 			errorMsg := fmt.Sprintf("%s\n\nA socket was found for the port, but the owning process could not be detected.\nThis may be due to insufficient permissions. Try running with sudo:\n  sudo %s", errStr, strings.Join(os.Args, " "))
 			cmd.PrintErrln(errorMsg)
+		}
+		return ExitPermission
+	}
+
+	if errors.Is(err, target.ErrSocketsHidden) {
+		short := errStr + " (try sudo)"
+		switch {
+		case flags.json:
+			jsonError(cmd, t, short, multiMode, jsonResults)
+		case multiMode:
+			outp.Printf("Error: %s\n", short)
+		default:
+			cmd.PrintErrln(fmt.Sprintf("%s\n\nmacOS shows witr only your own processes' sockets unless it runs as root. Try running with sudo:\n  sudo %s", errStr, strings.Join(os.Args, " ")))
 		}
 		return ExitPermission
 	}

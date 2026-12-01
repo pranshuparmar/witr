@@ -181,3 +181,40 @@ func TestHandleResolveErrorHeldOutside(t *testing.T) {
 		t.Errorf("json: exit %d, stdout %q", code, out)
 	}
 }
+
+// When macOS hides other users' sockets, a port none of this user's processes
+// uses is a permission problem (exit 3), never "no process listening": the
+// container check still comes first, and every output mode says to try sudo.
+func TestHandleResolveErrorSocketsHidden(t *testing.T) {
+	orig := containerByPort
+	defer func() { containerByPort = orig }()
+	lookups := 0
+	containerByPort = func(int, string) *model.ContainerMatch { lookups++; return nil }
+	err := fmt.Errorf("no process of yours is listening on port 5353, and %w", target.ErrSocketsHidden)
+	port := model.Target{Type: model.TargetPort, Value: "5353"}
+	run := func(flags appFlags, multi bool) (int, string, string, []string) {
+		cmd := &cobra.Command{}
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		var jsonResults []string
+		code := handleResolveError(cmd, &out, output.NewPrinter(&out), port, err, flags, multi, &jsonResults)
+		return code, out.String(), errOut.String(), jsonResults
+	}
+
+	if code, _, errOut, _ := run(appFlags{}, false); code != ExitPermission || !strings.Contains(errOut, "other users' sockets are hidden from witr") || !strings.Contains(errOut, "Try running with sudo") {
+		t.Errorf("text: exit %d, stderr %q", code, errOut)
+	}
+	code, out, _, _ := run(appFlags{json: true}, false)
+	var entry struct{ Error string }
+	if code != ExitPermission || json.Unmarshal([]byte(out), &entry) != nil ||
+		entry.Error != "no process of yours is listening on port 5353, and other users' sockets are hidden from witr (try sudo)" {
+		t.Errorf("json: exit %d, stdout %q", code, out)
+	}
+	if code, out, _, _ := run(appFlags{}, true); code != ExitPermission || !strings.Contains(out, "(try sudo)") {
+		t.Errorf("multi-target: exit %d, output %q", code, out)
+	}
+	if lookups != 3 {
+		t.Errorf("container lookups = %d, want one per failure", lookups)
+	}
+}

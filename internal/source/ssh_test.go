@@ -34,6 +34,24 @@ func TestDetectSSH(t *testing.T) {
 			{PID: 950, Command: "x", Env: []string{"SSH_CONNECTION=192.0.2.1 1 192.0.2.2 22"}},
 		}, "SSH session from 192.0.2.1"},
 		{"no variables in reach", []model.Process{{PID: 1, Command: "systemd"}, sshd, {PID: 950, Command: "x"}}, "SSH session"},
+		// macOS hides /bin/zsh's environment; sshd's session process holds the
+		// connection and names the terminal in its title.
+		{"variables hidden: the connection of sshd's session process", []model.Process{
+			{PID: 1, Command: "launchd"},
+			{PID: 890, Command: "sshd-session: alice [postauth]", Cmdline: "sshd-session: alice [postauth]"},
+			{PID: 900, Command: "sshd-session", Cmdline: "sshd-session: alice@ttys003", Sockets: []model.Socket{
+				{Protocol: "TCP", State: "ESTABLISHED", Port: 22, Address: "192.0.2.10", RemoteAddress: "203.0.113.5", RemotePort: 50000},
+			}},
+			{PID: 950, Command: "zsh", User: "alice"},
+		}, "SSH session from 203.0.113.5 (alice@ttys003)"},
+		{"variables hidden, no terminal", []model.Process{
+			{PID: 1, Command: "launchd"},
+			{PID: 900, Command: "sshd-session", Cmdline: "sshd-session: alice@notty", Sockets: []model.Socket{
+				{Protocol: "TCP", State: "LISTEN", Port: 22}, {Protocol: "TCP", State: "ESTABLISHED", Port: 22, RemoteAddress: "127.0.0.1", RemotePort: 65127},
+			}},
+			{PID: 950, Command: "zsh", User: "alice"},
+		}, "SSH session from 127.0.0.1 (alice)"},
+		{"an empty sshd title", []model.Process{{PID: 1, Command: "launchd"}, {PID: 900, Command: "sshd", Cmdline: "sshd: "}, {PID: 950, Command: "x"}}, "SSH session"},
 		{"OpenSSH 9.8 session process", []model.Process{{PID: 1, Command: "systemd"}, {PID: 900, Command: "sshd-session"}, {PID: 950, Command: "x"}}, "SSH session"},
 		{"a name that only starts with sshd", []model.Process{{PID: 1, Command: "systemd"}, {PID: 900, Command: "sshdump"}, {PID: 950, Command: "x"}}, ""},
 		{"Windows OpenSSH", []model.Process{

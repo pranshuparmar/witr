@@ -205,6 +205,9 @@ func runAll(cmd *cobra.Command, args []string) error {
 		if n, users := hiddenListeners(); n > 0 {
 			snap.Notes = append(snap.Notes, hiddenListenersNote(n, users))
 		}
+		if ownersHidden() && socketTableHidden() {
+			snap.Notes = append(snap.Notes, socketTableHiddenNote)
+		}
 	}
 
 	switch {
@@ -292,6 +295,14 @@ var hiddenListeners = func() (int, []string) {
 	}
 	return n, slices.Sorted(maps.Keys(users))
 }
+
+// socketTableHidden reports whether the kernel hides every socket but this
+// user's own from witr (macOS 27). A variable for tests.
+var socketTableHidden = procpkg.SocketTableHidden
+
+// socketTableHiddenNote says why --listening shows only this user's
+// listeners when the kernel hides the rest, and can't count them.
+const socketTableHiddenNote = "macOS hides other users' sockets from witr, so only your own processes' listeners are included; run witr with sudo to include everyone's"
 
 func hiddenListenersNote(n int, users []string) string {
 	owners := ""
@@ -520,7 +531,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 			fail(t, err.Error()+" (try sudo)", ExitPermission)
 		case errors.Is(err, target.ErrSocketOwnerUnknown):
 			fail(t, err.Error()+" (no process on this system holds it)", ExitNotFound)
-		case errors.Is(err, target.ErrFileHolderHidden):
+		case errors.Is(err, target.ErrFileHolderHidden), errors.Is(err, target.ErrSocketsHidden):
 			fail(t, err.Error()+" (try sudo)", ExitPermission)
 		case err != nil:
 			fail(t, err.Error(), classifyError(err))

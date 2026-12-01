@@ -367,3 +367,58 @@ func TestGitCheckout(t *testing.T) {
 		}
 	}
 }
+
+// A launchd job's details sit in the Source group, before Logs, which ends
+// it; its plist prints once, as Plist File; its schedule is a Schedule line
+// without --verbose, as a systemd timer's is.
+func TestRenderStandardLaunchdDetails(t *testing.T) {
+	t.Parallel()
+
+	r := model.Result{
+		Ancestry: []model.Process{{PID: 5, Command: "worker"}},
+		Source: model.Source{
+			Type: model.SourceLaunchd, Name: "com.example.worker", UnitFile: "/Users/a/Library/LaunchAgents/com.example.worker.plist",
+			Logs: "/tmp/worker.log",
+			Details: map[string]string{
+				"type": "Launch Agent", "plist": "/Users/a/Library/LaunchAgents/com.example.worker.plist",
+				"schedule": "StartInterval (every 1h)", "triggers": "RunAtLoad", "keepalive": "Yes (restarts if killed)",
+			},
+		},
+	}
+	got := renderPlain(r)
+	want := "Source      : com.example.worker (launchd)\n" +
+		"Plist File  : /Users/a/Library/LaunchAgents/com.example.worker.plist\n" +
+		"              Type : Launch Agent\n" +
+		"              Trigger : RunAtLoad\n" +
+		"              KeepAlive : Yes (restarts if killed)\n" +
+		"Logs        : /tmp/worker.log\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("launchd Source group: want\n%s\nin\n%s", want, got)
+	}
+	if n := strings.Count(got, "com.example.worker.plist"); n != 1 {
+		t.Errorf("plist path printed %d times:\n%s", n, got)
+	}
+	if !strings.Contains(got, "Schedule    : StartInterval (every 1h)\n") {
+		t.Errorf("no Schedule line:\n%s", got)
+	}
+
+	// A plist detail that isn't the unit file still shows.
+	r.Source.UnitFile = ""
+	if got := renderPlain(r); !strings.Contains(got, "              Plist : /Users/a/Library/LaunchAgents/com.example.worker.plist\n") {
+		t.Errorf("plist detail without a unit file:\n%s", got)
+	}
+
+	// systemd is unchanged: its timer's schedule, unit file, then Logs.
+	sd := model.Result{
+		Ancestry: []model.Process{{PID: 5, Command: "backup"}},
+		Source: model.Source{
+			Type: model.SourceSystemd, Name: "backup.service", UnitFile: "/etc/systemd/system/backup.service",
+			Logs: "journalctl -u backup.service", Details: map[string]string{"schedule": "daily (backup.timer)"},
+		},
+	}
+	got = renderPlain(sd)
+	if !strings.Contains(got, "Schedule    : daily (backup.timer)\n") ||
+		!strings.Contains(got, "Unit File   : /etc/systemd/system/backup.service\nLogs        : journalctl -u backup.service\n") {
+		t.Errorf("systemd Source group:\n%s", got)
+	}
+}
