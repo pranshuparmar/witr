@@ -191,3 +191,42 @@ func TestToEnvJSON(t *testing.T) {
 		t.Errorf("ToEnvJSON env = %v", got.Env)
 	}
 }
+
+// Each view of the main command names the target it answers (on --short,
+// the process itself), so one entry of several targets' list stands on its
+// own. witr all's entries don't: their PID says which process each is.
+func TestViewJSONNamesTarget(t *testing.T) {
+	t.Parallel()
+	r := jsonFixture()
+	want := `"Target": {
+    "Type": "name",
+    "Value": "nginx"
+  }`
+	for name, render := range map[string]func(model.Result) (string, error){
+		"tree": ToTreeJSON, "warnings": ToWarningsJSON, "env": ToEnvJSON,
+	} {
+		s, err := render(r)
+		if err != nil || !strings.HasPrefix(s, "{\n  "+want) {
+			t.Errorf("%s: Target should come first:\n%s", name, s)
+		}
+	}
+
+	s, err := ToShortJSON(r)
+	var short []struct {
+		PID    int
+		Target *model.Target
+	}
+	if err != nil || json.Unmarshal([]byte(s), &short) != nil || len(short) != 2 {
+		t.Fatalf("short: %v\n%s", err, s)
+	}
+	if short[0].Target != nil || short[1].Target == nil || *short[1].Target != r.Target {
+		t.Errorf("short: only the process itself should name the target: %+v", short)
+	}
+
+	for _, view := range []AllView{AllShort, AllTree, AllWarnings, AllEnv} {
+		js, err := AllToJSON(model.Snapshot{Results: []model.Result{r}}, view)
+		if err != nil || strings.Contains(js, `"Target"`) {
+			t.Errorf("witr all view %v shouldn't carry Target (%v):\n%s", view, err, js)
+		}
+	}
+}

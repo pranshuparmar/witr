@@ -1122,7 +1122,7 @@ Examples:
 
 A cron job, or a program a process manager keeps running, is credited to cron or that manager rather than to the shell it runs in or the service manager behind it; the description says what runs the manager itself (for example `which systemd runs as cron.service`).
 
-When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read): `journalctl -u <unit>` for systemd (`--user` for a user's own units), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, cron's own log for a cron job, and `pm2 logs` for PM2.
+When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read): `journalctl -u <unit>` for systemd (`--user` for a user's own units), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, cron's own log for a cron job, `pm2 logs <app>` for PM2 (with `PM2_HOME` when the app's pm2 isn't your own), and `supervisorctl tail <program>` for supervisord.
 
 Only **one primary source** is selected. If the original parent has exited and nothing about the process itself (its container, service unit, login session or app scope, or launchd job) explains it, the source is reported as `unknown` rather than guessed. On systems without such a service manager it stays `init`, with a note that init only adopted it.
 
@@ -1168,14 +1168,14 @@ Non‑blocking observations:
 | Command | Output |
 |---------|--------|
 | `witr <target> --json` | The full report: `Target`, `Process`, `Ancestry`, `Source`, `Warnings` and the rest. Environment variables are left out: use `--env --json` |
-| `--short --json` | A list of `{PID, Command}` from the top of the chain to the process, with `PPID` and `ParentExited` where the process that started it has exited |
-| `--tree --json` | `{Ancestry, Children}`, each a list of the same entries |
-| `--warnings --json` | `{PID, Process, Command, Warnings}` |
-| `--env --json` | `{PID, Process, Command, Env}` |
+| `--short --json` | A list of `{PID, Command}` from the top of the chain to the process, with `PPID` and `ParentExited` where the process that started it has exited; the process's own entry also names the `Target` it answers |
+| `--tree --json` | `{Target, Ancestry, Children}`, each a list of the same entries |
+| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
+| `--env --json` | `{Target, PID, Process, Command, Env}` |
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}` |
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous |
 | Several targets | A list of the above, one entry per target, in the order given |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` holds the per-process shape of the mode used (the full report, or the `--short`, `--tree`, `--warnings` or `--env` one), one entry per process in PID order. `Total` counts the processes running before any filter; `Filters` records the filters given; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and filters that found nothing (`{Target, Error}`), or why the run couldn't start (a bad value, as `{Target, Error}` when it was a target, or a process list that can't be read); `Notes`, when present, says what the results may be missing for lack of access |
+| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` holds the per-process shape of the mode used (the full report, or the `--short`, `--tree`, `--warnings` or `--env` one, without its `Target`: the `PID` says which process each is), one entry per process in PID order. `Total` counts the processes running before any filter; `Filters` records the filters given; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and filters that found nothing (`{Target, Error}`), or why the run couldn't start (a bad value, as `{Target, Error}` when it was a target, or a process list that can't be read); `Notes`, when present, says what the results may be missing for lack of access |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |
 | `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Children}`, with `PPID` and `ParentExited` where the parent exited, and `Context` on ancestors shown only to connect the processes that matched |
 

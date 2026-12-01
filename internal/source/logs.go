@@ -119,6 +119,40 @@ func pm2AppID(home string, pid int) string {
 	return ""
 }
 
+// supervisordLogs is supervisorctl's command for the program's output (below
+// is the chain from the program down to the target), from what supervisord
+// puts in the program's environment: its name and group, and the URL of the
+// supervisord to ask. "" when no environment says, as for another user's
+// program without root.
+func supervisordLogs(below []model.Process) string {
+	for _, p := range below {
+		var name, group, url string
+		for _, e := range p.Env {
+			switch k, v, _ := strings.Cut(e, "="); k {
+			case "SUPERVISOR_PROCESS_NAME":
+				name = v
+			case "SUPERVISOR_GROUP_NAME":
+				group = v
+			case "SUPERVISOR_SERVER_URL":
+				url = v
+			}
+		}
+		if name == "" {
+			continue
+		}
+		// A program of several processes, or in a group, is group:name.
+		if group != "" && group != name {
+			name = group + ":" + name
+		}
+		cmd := "supervisorctl"
+		if url != "" {
+			cmd += " -s " + shellWord(url)
+		}
+		return cmd + " tail " + shellWord(name)
+	}
+	return ""
+}
+
 // shellWord quotes s for a POSIX shell when it needs it.
 func shellWord(s string) string {
 	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/@:+,=-") == "" {

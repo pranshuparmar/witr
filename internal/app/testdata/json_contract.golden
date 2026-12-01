@@ -206,6 +206,8 @@ Warnings[] string
 [].PID number
 [].PPID number
 [].ParentExited bool
+[].Target.Type string
+[].Target.Value string
 
 # --tree --json
 Ancestry[].Command string
@@ -216,11 +218,15 @@ Children[].Command string
 Children[].PID number
 Children[].PPID number
 Children[].ParentExited bool
+Target.Type string
+Target.Value string
 
 # --warnings --json
 Command string
 PID number
 Process string
+Target.Type string
+Target.Value string
 Warnings[] string
 
 # --env --json
@@ -228,6 +234,8 @@ Command string
 Env[] string
 PID number
 Process string
+Target.Type string
+Target.Value string
 
 # container view
 Chain[] string

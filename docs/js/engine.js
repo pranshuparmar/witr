@@ -252,9 +252,9 @@ export class Engine {
   renderResult(r, t, flags, multiMode, jsonResults) {
     if (flags.json) {
       let js;
-      if (flags.short) js = toTreeJSON(r);
-      else if (flags.tree) js = toTreeJSON(r);
-      else if (flags.warnings) js = toWarningsJSON(r);
+      if (flags.short) js = toShortJSON(r, t);
+      else if (flags.tree) js = toTreeJSON(r, t);
+      else if (flags.warnings) js = toWarningsJSON(r, t);
       else js = toJSON(r, this);
       if (multiMode) { jsonResults.push(js); return { text: '', exit: exitFor(r) }; }
       return { text: js + '\n', exit: exitFor(r) };
@@ -296,7 +296,7 @@ export class Engine {
     }
     const r = this.buildResult(pid);
     if (flags.json) {
-      const js = toEnvJSON(r);
+      const js = toEnvJSON(r, t);
       if (multiMode) { jsonResults.push(js); return { text: '', exit: EXIT.OK }; }
       return { text: js + '\n', exit: EXIT.OK };
     }
@@ -1125,24 +1125,36 @@ function shortEntry(p) {
   return e;
 }
 
-function toTreeJSON(r) {
-  const obj = { Ancestry: r.ancestry.map(shortEntry) };
+// targetEntry mirrors output.targetOf: the target a main-command result
+// answers, for its JSON; witr all passes none.
+function targetEntry(t) {
+  return t ? { Target: { Type: t.type, Value: String(t.value) } } : {};
+}
+
+function toShortJSON(r, t) {
+  const list = r.ancestry.map(shortEntry);
+  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t));
+  return JSON.stringify(list, null, 2);
+}
+
+function toTreeJSON(r, t) {
+  const obj = { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry) };
   if (r.children.length > 0) obj.Children = r.children.map(shortEntry);
   return JSON.stringify(obj, null, 2);
 }
 
-function toWarningsJSON(r) {
+function toWarningsJSON(r, t) {
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   return JSON.stringify({
-    PID: r.process.pid, Process: proc.command,
+    ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || r.process.command, Warnings: r.warnings || [],
   }, null, 2);
 }
 
-function toEnvJSON(r) {
+function toEnvJSON(r, t) {
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   return JSON.stringify({
-    PID: r.process.pid, Process: proc.command,
+    ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || '', Env: r.process.env || [],
   }, null, 2);
 }

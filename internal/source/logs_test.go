@@ -101,3 +101,26 @@ func TestPm2LogsHome(t *testing.T) {
 		}
 	}
 }
+
+// supervisord's programs are named for supervisorctl as their environment
+// says, group:name in a group, with the supervisord to ask.
+func TestSupervisordLogs(t *testing.T) {
+	env := func(kv ...string) []model.Process { return []model.Process{{PID: 9, Env: kv}} }
+	for _, tc := range []struct {
+		below []model.Process
+		want  string
+	}{
+		{env("SUPERVISOR_PROCESS_NAME=web", "SUPERVISOR_GROUP_NAME=web", "SUPERVISOR_SERVER_URL=unix:///run/supervisor.sock"),
+			"supervisorctl -s unix:///run/supervisor.sock tail web"},
+		{env("SUPERVISOR_PROCESS_NAME=worker_01", "SUPERVISOR_GROUP_NAME=worker", "SUPERVISOR_SERVER_URL=http://127.0.0.1:9001"),
+			"supervisorctl -s http://127.0.0.1:9001 tail worker:worker_01"},
+		{env("SUPERVISOR_PROCESS_NAME=my app", "SUPERVISOR_GROUP_NAME=my app"), "supervisorctl tail 'my app'"},
+		{append([]model.Process{{PID: 8}}, env("SUPERVISOR_PROCESS_NAME=child", "SUPERVISOR_GROUP_NAME=child")...), "supervisorctl tail child"},
+		{env("PATH=/usr/bin"), ""},
+		{nil, ""},
+	} {
+		if got := supervisordLogs(tc.below); got != tc.want {
+			t.Errorf("supervisordLogs(%+v) = %q, want %q", tc.below, got, tc.want)
+		}
+	}
+}

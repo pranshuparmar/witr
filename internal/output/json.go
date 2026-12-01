@@ -27,8 +27,9 @@ func ToJSON(r model.Result) (string, error) {
 type shortProcess struct {
 	PID          int
 	Command      string
-	PPID         int  `json:",omitempty"`
-	ParentExited bool `json:",omitempty"`
+	PPID         int           `json:",omitempty"`
+	ParentExited bool          `json:",omitempty"`
+	Target       *model.Target `json:",omitempty"` // on the main command's process, the target it answers
 }
 
 // toShort trims a process to the fields short and tree JSON carry, keeping
@@ -41,8 +42,25 @@ func toShort(p model.Process) shortProcess {
 	return s
 }
 
+// ToShortJSON is the main command's --short --json: the chain, with the
+// process itself naming the target it answers, so an entry of several
+// targets' list stands on its own.
 func ToShortJSON(r model.Result) (string, error) {
-	return MarshalJSON(shortValue(r))
+	v := shortValue(r)
+	if n := len(v); n > 0 {
+		v[n-1].Target = targetOf(r)
+	}
+	return MarshalJSON(v)
+}
+
+// targetOf is the target a main-command result answers, or nil. witr all's
+// entries leave it out: their PID says which process each one is.
+func targetOf(r model.Result) *model.Target {
+	if r.Target.Type == "" {
+		return nil
+	}
+	t := r.Target
+	return &t
 }
 
 func shortValue(r model.Result) []shortProcess {
@@ -54,10 +72,13 @@ func shortValue(r model.Result) []shortProcess {
 }
 
 func ToTreeJSON(r model.Result) (string, error) {
-	return MarshalJSON(treeValue(r))
+	v := treeValue(r)
+	v.Target = targetOf(r)
+	return MarshalJSON(v)
 }
 
 type treeResult struct {
+	Target   *model.Target `json:",omitempty"`
 	Ancestry []shortProcess
 	Children []shortProcess `json:",omitempty"`
 }
@@ -81,10 +102,13 @@ func treeValue(r model.Result) treeResult {
 }
 
 func ToWarningsJSON(r model.Result) (string, error) {
-	return MarshalJSON(warningsValue(r))
+	v := warningsValue(r)
+	v.Target = targetOf(r)
+	return MarshalJSON(v)
 }
 
 type warningResult struct {
+	Target   *model.Target `json:",omitempty"`
 	PID      int
 	Process  string
 	Command  string
@@ -119,10 +143,13 @@ func warningsValue(r model.Result) warningResult {
 }
 
 func ToEnvJSON(r model.Result) (string, error) {
-	return MarshalJSON(envValue(r))
+	v := envValue(r)
+	v.Target = targetOf(r)
+	return MarshalJSON(v)
 }
 
 type envResult struct {
+	Target  *model.Target `json:",omitempty"`
 	PID     int
 	Process string
 	Command string
