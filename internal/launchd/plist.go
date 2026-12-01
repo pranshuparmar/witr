@@ -383,8 +383,8 @@ func formatCalendarInterval(cal map[string]int) string {
 	weekdays := []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 
 	var parts []string
-	if w, ok := cal["Weekday"]; ok && w >= 0 && w < len(weekdays) {
-		parts = append(parts, weekdays[w])
+	if w, ok := cal["Weekday"]; ok && w >= 0 && w <= len(weekdays) {
+		parts = append(parts, weekdays[w%len(weekdays)])
 	}
 	if m, ok := cal["Month"]; ok {
 		parts = append(parts, fmt.Sprintf("month %d", m))
