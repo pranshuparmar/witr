@@ -61,10 +61,12 @@ func ReadProcess(pid int) (model.Process, error) {
 	health := "healthy"
 	var forked string
 
-	switch state {
-	case "Z":
+	// ps adds modifiers to the state letter ("T+" in the foreground, "TN" at
+	// lowered priority), so only the letter says whether it is stopped.
+	switch {
+	case strings.HasPrefix(state, "Z"):
 		health = "zombie"
-	case "T":
+	case strings.HasPrefix(state, "T"):
 		health = "stopped"
 	}
 
