@@ -29,14 +29,14 @@ func TestDetectGitInfo(t *testing.T) {
 	mustMkdir(t, repoGit)
 	mustWrite(t, filepath.Join(repoGit, "HEAD"), "ref: refs/heads/main\n")
 
-	if name, branch := detectGitInfo(repo); name != "repo" || branch != "main" {
+	if name, branch, _ := detectGitInfo(repo); name != "repo" || branch != "main" {
 		t.Errorf("dir repo: got (%q, %q), want (repo, main)", name, branch)
 	}
 
 	// A nested subdirectory walks up to the repo.
 	sub := filepath.Join(repo, "a", "b")
 	mustMkdir(t, sub)
-	if name, branch := detectGitInfo(sub); name != "repo" || branch != "main" {
+	if name, branch, _ := detectGitInfo(sub); name != "repo" || branch != "main" {
 		t.Errorf("subdir: got (%q, %q), want (repo, main)", name, branch)
 	}
 
@@ -49,8 +49,17 @@ func TestDetectGitInfo(t *testing.T) {
 	mustWrite(t, filepath.Join(wtGitDir, "HEAD"), "ref: refs/heads/feature\n")
 	mustWrite(t, filepath.Join(wt, ".git"), "gitdir: "+wtGitDir+"\n")
 
-	if name, branch := detectGitInfo(wt); name != "wt" || branch != "feature" {
+	if name, branch, _ := detectGitInfo(wt); name != "wt" || branch != "feature" {
 		t.Errorf("worktree: got (%q, %q), want (wt, feature)", name, branch)
+	}
+
+	// A detached HEAD has no branch, only its commit.
+	detached := filepath.Join(root, "detached")
+	mustMkdir(t, filepath.Join(detached, ".git"))
+	const sha = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+	mustWrite(t, filepath.Join(detached, ".git", "HEAD"), sha+"\n")
+	if name, branch, commit := detectGitInfo(detached); name != "detached" || branch != "" || commit != sha {
+		t.Errorf("detached: got (%q, %q, %q), want (detached, \"\", %s)", name, branch, commit, sha)
 	}
 
 	// No .git within reach: the walk caps at 10 ancestors, so a directory 12
@@ -65,7 +74,7 @@ func TestDetectGitInfo(t *testing.T) {
 		deep = filepath.Join(deep, "d")
 		mustMkdir(t, deep)
 	}
-	if name, branch := detectGitInfo(deep); name != "" || branch != "" {
+	if name, branch, _ := detectGitInfo(deep); name != "" || branch != "" {
 		t.Errorf("no repo in reach: got (%q, %q), want empty", name, branch)
 	}
 }
@@ -93,17 +102,24 @@ func TestGitDirFromFile(t *testing.T) {
 	}
 }
 
-func TestGitBranchFromHEAD(t *testing.T) {
+func TestGitHEAD(t *testing.T) {
 	dir := t.TempDir()
 
 	mustWrite(t, filepath.Join(dir, "HEAD"), "ref: refs/heads/dev\n")
-	if got := gitBranchFromHEAD(dir); got != "dev" {
-		t.Errorf("ref HEAD: got %q, want dev", got)
+	if branch, commit := gitHEAD(dir); branch != "dev" || commit != "" {
+		t.Errorf("ref HEAD: got (%q, %q), want (dev, \"\")", branch, commit)
 	}
 
-	// Detached HEAD (raw commit) yields no branch.
-	mustWrite(t, filepath.Join(dir, "HEAD"), "0123456789abcdef0123456789abcdef01234567\n")
-	if got := gitBranchFromHEAD(dir); got != "" {
-		t.Errorf("detached HEAD: got %q, want empty", got)
+	// A detached HEAD (a raw commit) yields the commit, no branch.
+	const sha = "0123456789abcdef0123456789abcdef01234567"
+	mustWrite(t, filepath.Join(dir, "HEAD"), sha+"\n")
+	if branch, commit := gitHEAD(dir); branch != "" || commit != sha {
+		t.Errorf("detached HEAD: got (%q, %q), want (\"\", %s)", branch, commit, sha)
+	}
+
+	// Anything else is neither.
+	mustWrite(t, filepath.Join(dir, "HEAD"), "garbage\n")
+	if branch, commit := gitHEAD(dir); branch != "" || commit != "" {
+		t.Errorf("garbage HEAD: got (%q, %q), want empty", branch, commit)
 	}
 }

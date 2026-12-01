@@ -15,6 +15,7 @@ Ancestry[].FDLimit number
 Ancestry[].FileDescs[] string
 Ancestry[].Forked string
 Ancestry[].GitBranch string
+Ancestry[].GitCommit string
 Ancestry[].GitRepo string
 Ancestry[].Health string
 Ancestry[].IO.ReadBytes number
@@ -66,6 +67,7 @@ Children[].FDLimit number
 Children[].FileDescs[] string
 Children[].Forked string
 Children[].GitBranch string
+Children[].GitCommit string
 Children[].GitRepo string
 Children[].Health string
 Children[].IO.ReadBytes number
@@ -139,6 +141,7 @@ Process.FDLimit number
 Process.FileDescs[] string
 Process.Forked string
 Process.GitBranch string
+Process.GitCommit string
 Process.GitRepo string
 Process.Health string
 Process.IO.ReadBytes number
@@ -328,6 +331,7 @@ Processes[].Ancestry[].FDLimit number
 Processes[].Ancestry[].FileDescs[] string
 Processes[].Ancestry[].Forked string
 Processes[].Ancestry[].GitBranch string
+Processes[].Ancestry[].GitCommit string
 Processes[].Ancestry[].GitRepo string
 Processes[].Ancestry[].Health string
 Processes[].Ancestry[].IO.ReadBytes number
@@ -379,6 +383,7 @@ Processes[].Children[].FDLimit number
 Processes[].Children[].FileDescs[] string
 Processes[].Children[].Forked string
 Processes[].Children[].GitBranch string
+Processes[].Children[].GitCommit string
 Processes[].Children[].GitRepo string
 Processes[].Children[].Health string
 Processes[].Children[].IO.ReadBytes number
@@ -452,6 +457,7 @@ Processes[].Process.FDLimit number
 Processes[].Process.FileDescs[] string
 Processes[].Process.Forked string
 Processes[].Process.GitBranch string
+Processes[].Process.GitCommit string
 Processes[].Process.GitRepo string
 Processes[].Process.Health string
 Processes[].Process.IO.ReadBytes number

@@ -67,10 +67,78 @@ func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...s
 	}, listFieldSep)
 	args := append([]string{"ps", "--no-trunc", "--format", format}, filters...)
 	out, err := runtimeCommand(ctx, bin, args...).Output()
+	var matches []*model.ContainerMatch
+	if err == nil {
+		matches = parseDockerLikeList(string(out), runtime)
+	}
+	// Root without sudo also lists every user's rootless containers, as
+	// that user.
+	for _, uid := range rootlessOwners(bin) {
+		cmd := commandAsUID(ctx, uid, bin, args...)
+		if cmd == nil {
+			continue
+		}
+		userOut, userErr := cmd.Output()
+		if userErr != nil {
+			continue
+		}
+		found := parseDockerLikeList(string(userOut), runtime)
+		for _, c := range found {
+			rememberOwner(bin, c.ID, uid)
+		}
+		matches, err = append(matches, found...), nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	return parseDockerLikeList(string(out), runtime), nil
+	return matches, nil
+}
+
+// containerOwners records, for root without sudo, which user's rootless
+// runtime listed a container (keyed by bin|id), so commands about it run as
+// that user.
+var (
+	ownersMu        sync.Mutex
+	containerOwners = map[string]int{}
+)
+
+func rememberOwner(bin, id string, uid int) {
+	ownersMu.Lock()
+	containerOwners[bin+"|"+id] = uid
+	ownersMu.Unlock()
+}
+
+func ownerOf(bin, id string) (int, bool) {
+	ownersMu.Lock()
+	defer ownersMu.Unlock()
+	uid, ok := containerOwners[bin+"|"+id]
+	return uid, ok
+}
+
+// runtimeOutputForID runs bin with args about container id: as the user whose
+// rootless runtime listed it, else as runtimeCommand does; and for root
+// without sudo, as each user with rootless containers until one knows it.
+func runtimeOutputForID(ctx context.Context, bin, id string, args ...string) ([]byte, error) {
+	if uid, ok := ownerOf(bin, id); ok {
+		if cmd := commandAsUID(ctx, uid, bin, args...); cmd != nil {
+			return cmd.Output()
+		}
+	}
+	out, err := runtimeCommand(ctx, bin, args...).Output()
+	if err == nil {
+		return out, nil
+	}
+	for _, uid := range rootlessOwners(bin) {
+		cmd := commandAsUID(ctx, uid, bin, args...)
+		if cmd == nil {
+			continue
+		}
+		if userOut, userErr := cmd.Output(); userErr == nil {
+			rememberOwner(bin, id, uid)
+			return userOut, nil
+		}
+	}
+	return out, err
 }
 
 // listFieldSep separates the fields of a `ps --format` line. A command can hold
@@ -229,7 +297,7 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
 	c = cachedInspect{at: time.Now()}
-	if out, err := runtimeCommand(ctx, bin, "inspect", "--format", "{{json .}}", id).Output(); err == nil {
+	if out, err := runtimeOutputForID(ctx, bin, id, "inspect", "--format", "{{json .}}", id); err == nil {
 		c.doc, c.ok = parseContainerInspect(out)
 	}
 	inspectMu.Lock()
@@ -284,27 +352,41 @@ func runtimeContainers(bin string) []*model.ContainerMatch {
 // keeps the documents for the rest of the run.
 func prefetchInspect(bin string) {
 	inspectedAll.Get(bin, func() bool {
-		var ids []string
+		// Each user's rootless containers (root without sudo) are inspected
+		// as that user; 0 stands for the usual command.
+		byOwner := map[int][]string{}
+		var owners []int
 		for _, c := range listedContainers(bin) {
-			if isValidContainerID(c.ID) {
-				ids = append(ids, c.ID)
+			if !isValidContainerID(c.ID) {
+				continue
 			}
-		}
-		if len(ids) == 0 {
-			return true
+			uid, _ := ownerOf(bin, c.ID)
+			if _, seen := byOwner[uid]; !seen {
+				owners = append(owners, uid)
+			}
+			byOwner[uid] = append(byOwner[uid], c.ID)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*runtimeQueryTimeout)
 		defer cancel()
-		// A container that stops meanwhile fails its part only; the rest
-		// still print, one document per line.
-		out, _ := runtimeCommand(ctx, bin, append([]string{"inspect", "--format", "{{json .}}"}, ids...)...).Output()
-		now := time.Now()
-		inspectMu.Lock()
-		defer inspectMu.Unlock()
-		for _, line := range strings.Split(string(out), "\n") {
-			if doc, ok := parseContainerInspect([]byte(line)); ok && doc.ID != "" {
-				inspectCache[bin+"|"+doc.ID] = cachedInspect{doc: doc, ok: true, at: now}
+		for _, uid := range owners {
+			args := append([]string{"inspect", "--format", "{{json .}}"}, byOwner[uid]...)
+			cmd := runtimeCommand(ctx, bin, args...)
+			if uid != 0 {
+				if cmd = commandAsUID(ctx, uid, bin, args...); cmd == nil {
+					continue
+				}
 			}
+			// A container that stops meanwhile fails its part only; the
+			// rest still print, one document per line.
+			out, _ := cmd.Output()
+			now := time.Now()
+			inspectMu.Lock()
+			for _, line := range strings.Split(string(out), "\n") {
+				if doc, ok := parseContainerInspect([]byte(line)); ok && doc.ID != "" {
+					inspectCache[bin+"|"+doc.ID] = cachedInspect{doc: doc, ok: true, at: now}
+				}
+			}
+			inspectMu.Unlock()
 		}
 		return true
 	})

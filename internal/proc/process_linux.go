@@ -163,7 +163,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	// probe whose parser never matched, so the field used to be empty.)
 	service := serviceFromCgroup(pid)
 
-	gitRepo, gitBranch := detectGitInfo(cwd)
+	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
 
 	// stat format is evil, command is inside ()
 	raw := string(stat)
@@ -311,6 +311,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		WorkingDir:       cwd,
 		GitRepo:          gitRepo,
 		GitBranch:        gitBranch,
+		GitCommit:        gitCommit,
 		Container:        container,
 		ContainerID:      containerID,
 		ContainerRuntime: containerRuntime,

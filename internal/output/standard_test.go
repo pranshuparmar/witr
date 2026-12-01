@@ -351,3 +351,19 @@ func TestContainerStateTag(t *testing.T) {
 		}
 	}
 }
+
+// A detached HEAD reads as such, with its commit, where a branch would be.
+func TestGitCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		p    model.Process
+		want string
+	}{
+		{model.Process{GitRepo: "r", GitBranch: "main"}, "main"},
+		{model.Process{GitRepo: "r", GitCommit: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"}, "detached at 1a2b3c4"},
+		{model.Process{GitRepo: "r"}, ""},
+	} {
+		if got := gitCheckout(tc.p); got != tc.want {
+			t.Errorf("gitCheckout(%+v) = %q, want %q", tc.p, got, tc.want)
+		}
+	}
+}

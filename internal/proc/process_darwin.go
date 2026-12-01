@@ -119,7 +119,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	service := detectLaunchdService(pid)
-	gitRepo, gitBranch := detectGitInfo(cwd)
+	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
 	procSockets := socketsForPID(pid)
 
 	exeDeleted := executableDeleted(binPath)
@@ -137,6 +137,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		WorkingDir:    cwd,
 		GitRepo:       gitRepo,
 		GitBranch:     gitBranch,
+		GitCommit:     gitCommit,
 		Container:     container,
 		Service:       service,
 		Sockets:       procSockets,

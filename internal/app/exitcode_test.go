@@ -325,3 +325,28 @@ func TestUnwritableStdout(t *testing.T) {
 		}
 	}
 }
+
+// -i checks its targets and refuses output modes before it needs a terminal,
+// as the other commands do.
+func TestInteractiveRejectsBadInput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-i", "--pid", "x"}, "invalid pid"},
+		{[]string{"-i", "--pid", "0"}, "invalid pid: must be a positive integer"},
+		{[]string{"-i", "--port", "99999"}, "invalid port: must be between 1 and 65535"},
+		{[]string{"-i", "--json", "--pid", "1"}, "--json can't be used with --interactive"},
+		{[]string{"-i", "-s"}, "--short can't be used with --interactive"},
+	} {
+		out, err := exec.Command(bin, tc.args...).CombinedOutput()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInvalidInput || !strings.Contains(string(out), tc.want) {
+			t.Errorf("witr %v: exit %v, output %q; want exit %d and %q", tc.args, err, out, ExitInvalidInput, tc.want)
+		}
+	}
+}

@@ -8,6 +8,23 @@ import { Engine, EXIT } from './engine.js';
 import { ESC } from './ansi.js';
 import { tokenize, parse } from './parser.js';
 
+// targetValueError mirrors target.Validate: a positive PID, a port from 1 to
+// 65535, a name that isn't empty; "" when the value is fine.
+function targetValueError(t) {
+  const v = String(t.value).trim();
+  const n = /^[+-]?\d+$/.test(v) ? parseInt(v, 10) : NaN;
+  if (t.type === 'pid') {
+    if (Number.isNaN(n)) return 'invalid pid';
+    if (n <= 0) return 'invalid pid: must be a positive integer';
+  }
+  if (t.type === 'port') {
+    if (Number.isNaN(n)) return 'invalid port';
+    if (n < 1 || n > 65535) return 'invalid port: must be between 1 and 65535';
+  }
+  if (t.type === 'name' && v === '') return 'invalid name: must not be empty';
+  return '';
+}
+
 // Fallback until app.js fetches the real value from internal/version/VERSION.
 const WITR_VERSION_FALLBACK = 'v0.4.0';
 
@@ -298,6 +315,14 @@ export class Shell {
       return { output: text, exit };
     }
     if (flags.version) return { output: `witr ${this.version}\n`, exit: 0 };
+    // -i refuses output modes and bad target values before the TUI starts,
+    // as runApp does.
+    if (flags.interactive) {
+      const mode = ['json', 'short', 'tree', 'warnings', 'env', 'verbose'].find((m) => flags[m]);
+      if (mode) return { output: `Error: --${mode} can't be used with --interactive\n`, exit: EXIT.INVALID_INPUT };
+      const bad = targets.map(targetValueError).find(Boolean);
+      if (bad) return { output: `Error: ${bad}\n`, exit: EXIT.INVALID_INPUT };
+    }
     // No targets, or explicit -i → launch the TUI.
     if (targets.length === 0 || flags.interactive) {
       return { output: '', exit: 0, action: 'tui' };

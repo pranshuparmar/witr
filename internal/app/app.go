@@ -208,7 +208,19 @@ type appFlags struct {
 func runApp(cmd *cobra.Command, args []string) error {
 	interactiveFlag, _ := cmd.Flags().GetBool("interactive")
 	if interactiveFlag {
-		return runInteractive(orderedTargets(cmd, os.Args[1:], args), boolFlag(cmd, "exact"))
+		// The TUI is a view of its own: an output mode would be ignored.
+		for _, mode := range []string{"json", "short", "tree", "warnings", "env", "verbose"} {
+			if boolFlag(cmd, mode) {
+				return withExitCode(ExitInvalidInput, fmt.Errorf("--%s can't be used with --interactive", mode))
+			}
+		}
+		targets := orderedTargets(cmd, os.Args[1:], args)
+		for _, t := range targets {
+			if err := target.Validate(t); err != nil {
+				return withExitCode(ExitInvalidInput, err)
+			}
+		}
+		return runInteractive(targets, boolFlag(cmd, "exact"))
 	}
 
 	envFlag, _ := cmd.Flags().GetBool("env")
@@ -891,9 +903,9 @@ func printMultiMatch(outp output.Printer, pids []int, colorEnabled bool, hint, a
 			outp.Printf("[%d] %s%s%s (%spid %d%s)\n    %s\n",
 				i+1, output.ColorGreen, m.Command, output.ColorReset,
 				output.ColorDim, m.PID, output.ColorReset,
-				m.Cmdline)
+				output.CommandLine(m.Cmdline))
 		} else {
-			outp.Printf("[%d] %s (pid %d)\n    %s\n", i+1, m.Command, m.PID, m.Cmdline)
+			outp.Printf("[%d] %s (pid %d)\n    %s\n", i+1, m.Command, m.PID, output.CommandLine(m.Cmdline))
 		}
 	}
 	outp.Printf("\nRe-run with:\n")

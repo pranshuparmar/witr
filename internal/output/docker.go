@@ -128,7 +128,7 @@ func renderContainerView(w io.Writer, targetLabel string, match *model.Container
 
 	name := SanitizeTerminalLine(match.Name)
 	image := SanitizeTerminalLine(match.Image)
-	command := SanitizeTerminal(match.Command)
+	command := SanitizeTerminal(CommandLine(match.Command))
 	id := SanitizeTerminal(ShortContainerID(match.ID))
 	stateTag := SanitizeTerminal(containerStateTag(match))
 	networks := SanitizeTerminal(match.Networks)

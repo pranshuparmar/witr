@@ -38,6 +38,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 	}
 
 	proc.Command = SanitizeTerminal(proc.Command)
+	proc.Cmdline = CommandLine(proc.Cmdline)
 
 	if colorEnabled {
 		out.Printf("%sProcess%s     : %s%s%s (%spid %d%s)\n", ColorBlue, ColorReset, ColorGreen, proc.Command, ColorReset, ColorDim, proc.PID, ColorReset)
@@ -77,6 +78,18 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 	}
 }
 
+// gitCheckout is what a process's repository has checked out: the branch, or
+// the commit of a detached HEAD, or "".
+func gitCheckout(p model.Process) string {
+	switch {
+	case p.GitBranch != "":
+		return p.GitBranch
+	case len(p.GitCommit) >= 7:
+		return "detached at " + SanitizeTerminal(p.GitCommit[:7])
+	}
+	return ""
+}
+
 func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool) {
 	out := NewPrinter(w)
 	if len(r.Ancestry) == 0 {
@@ -93,7 +106,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 
 	var proc = r.Ancestry[len(r.Ancestry)-1]
 	proc.Command = SanitizeTerminal(proc.Command)
-	proc.Cmdline = SanitizeTerminal(proc.Cmdline)
+	proc.Cmdline = SanitizeTerminal(CommandLine(proc.Cmdline))
 	proc.User = SanitizeTerminal(proc.User)
 	proc.Container = SanitizeTerminal(proc.Container)
 	proc.Service = SanitizeTerminal(proc.Service)
@@ -331,8 +344,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			out.Printf("\n%sWorking Dir%s : %s\n", ColorCyan, ColorReset, proc.WorkingDir)
 		}
 		if proc.GitRepo != "" {
-			if proc.GitBranch != "" {
-				out.Printf("%sGit Repo%s    : %s (%s)\n", ColorCyan, ColorReset, proc.GitRepo, proc.GitBranch)
+			if at := gitCheckout(proc); at != "" {
+				out.Printf("%sGit Repo%s    : %s (%s)\n", ColorCyan, ColorReset, proc.GitRepo, at)
 			} else {
 				out.Printf("%sGit Repo%s    : %s\n", ColorCyan, ColorReset, proc.GitRepo)
 			}
@@ -342,8 +355,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			out.Printf("\nWorking Dir : %s\n", proc.WorkingDir)
 		}
 		if proc.GitRepo != "" {
-			if proc.GitBranch != "" {
-				out.Printf("Git Repo    : %s (%s)\n", proc.GitRepo, proc.GitBranch)
+			if at := gitCheckout(proc); at != "" {
+				out.Printf("Git Repo    : %s (%s)\n", proc.GitRepo, at)
 			} else {
 				out.Printf("Git Repo    : %s\n", proc.GitRepo)
 			}

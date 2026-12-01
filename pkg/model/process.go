@@ -17,8 +17,11 @@ type Process struct {
 	WorkingDir string
 	GitRepo    string
 	GitBranch  string
-	Container  string
-	Service    string
+	// GitCommit is the commit checked out when no branch is (a detached
+	// HEAD).
+	GitCommit string `json:",omitempty"`
+	Container string
+	Service   string
 
 	// Container runtime identity (from Linux cgroup detection) and the runtime's
 	// healthcheck verdict for the target: "", "present", or "absent".

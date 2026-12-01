@@ -40,23 +40,44 @@ func commandAsOriginalUser(ctx context.Context, bin string, args ...string) *exe
 	if err != nil {
 		return cmd
 	}
-
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{
-			Uid: uint32(uid),
-			Gid: uint32(gid),
-		},
-	}
-
-	// Rootless container tools resolve sockets and state under HOME and
-	// XDG_RUNTIME_DIR. Re-derive both so the child sees the original user's
-	// environment, not root's.
-	env := os.Environ()
-	env = append(env, "HOME="+u.HomeDir)
-	env = append(env, "USER="+sudoUser)
-	env = append(env, "LOGNAME="+sudoUser)
-	env = append(env, "XDG_RUNTIME_DIR=/run/user/"+uidStr)
-	cmd.Env = env
-
+	runAs(cmd, uint32(uid), uint32(gid), sudoUser, u.HomeDir)
 	return cmd
+}
+
+// rootWithoutSudo reports whether witr runs as root other than through sudo (a
+// root shell, su -, root's cron), where nothing names the user whose rootless
+// containers to look at.
+func rootWithoutSudo() bool {
+	return os.Geteuid() == 0 && os.Getenv("SUDO_UID") == ""
+}
+
+// commandAsUID builds a command that runs as the user with uid, in that user's
+// environment, for root to reach the user's rootless containers; nil when the
+// user can't be looked up.
+func commandAsUID(ctx context.Context, uid int, bin string, args ...string) *exec.Cmd {
+	u, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil {
+		return nil
+	}
+	gid, err := strconv.ParseUint(u.Gid, 10, 32)
+	if err != nil {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	runAs(cmd, uint32(uid), uint32(gid), u.Username, u.HomeDir)
+	return cmd
+}
+
+// runAs makes cmd run as the user, with the HOME and XDG_RUNTIME_DIR that
+// rootless container tools resolve their sockets and state under, not root's.
+func runAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: uid, Gid: gid},
+	}
+	cmd.Env = append(os.Environ(),
+		"HOME="+home,
+		"USER="+name,
+		"LOGNAME="+name,
+		"XDG_RUNTIME_DIR=/run/user/"+strconv.FormatUint(uint64(uid), 10),
+	)
 }

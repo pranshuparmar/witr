@@ -6,9 +6,11 @@ import (
 	"strings"
 )
 
-func detectGitInfo(cwd string) (string, string) {
+// detectGitInfo finds the git repository holding cwd: its name, and the branch
+// checked out, or the commit when HEAD is detached.
+func detectGitInfo(cwd string) (repo, branch, commit string) {
 	if cwd == "" || cwd == "unknown" {
-		return "", ""
+		return "", "", ""
 	}
 
 	searchDir := cwd
@@ -22,7 +24,8 @@ func detectGitInfo(cwd string) (string, string) {
 				gitDir = gitDirFromFile(gitPath, searchDir)
 			}
 			if gitDir != "" {
-				return filepath.Base(searchDir), gitBranchFromHEAD(gitDir)
+				branch, commit := gitHEAD(gitDir)
+				return filepath.Base(searchDir), branch, commit
 			}
 		}
 
@@ -33,7 +36,7 @@ func detectGitInfo(cwd string) (string, string) {
 		searchDir = parent
 	}
 
-	return "", ""
+	return "", "", ""
 }
 
 // gitDirFromFile parses the "gitdir: <path>" pointer in a .git file (used by
@@ -61,15 +64,19 @@ func gitDirFromFile(gitFile, baseDir string) string {
 	return ""
 }
 
-// gitBranchFromHEAD reads <gitDir>/HEAD and returns the checked-out branch name,
-// or "" when HEAD is detached or unreadable.
-func gitBranchFromHEAD(gitDir string) string {
+// gitHEAD reads <gitDir>/HEAD: the checked-out branch, or the commit when HEAD
+// is detached; both "" when it's unreadable.
+func gitHEAD(gitDir string) (branch, commit string) {
 	head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	if ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: "); ok {
-		return strings.TrimPrefix(ref, "refs/heads/")
+	h := strings.TrimSpace(string(head))
+	if ref, ok := strings.CutPrefix(h, "ref: "); ok {
+		return strings.TrimPrefix(ref, "refs/heads/"), ""
 	}
-	return ""
+	if (len(h) == 40 || len(h) == 64) && strings.Trim(h, "0123456789abcdef") == "" {
+		return "", h
+	}
+	return "", ""
 }

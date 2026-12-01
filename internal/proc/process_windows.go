@@ -44,7 +44,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	procSockets := GetSocketsForPID(pid)
 	serviceName := detectWindowsServiceSource(pid)
 	container := detectContainerFromCmdline(info.Exe, info.CommandLine)
-	gitRepo, gitBranch := detectGitInfo(info.Cwd)
+	gitRepo, gitBranch, gitCommit := detectGitInfo(info.Cwd)
 
 	// Resident memory (working set) and lifetime-average CPU%. CPU mirrors the
 	// figure shown in the verbose report (ResourceContext) so every output mode
@@ -67,6 +67,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		WorkingDir:     info.Cwd,
 		GitRepo:        gitRepo,
 		GitBranch:      gitBranch,
+		GitCommit:      gitCommit,
 		Sockets:        procSockets,
 		Health:         windowsHealth(rss, cpuTime, suspendedPIDs()[pid]),
 		Forked:         "unknown",

@@ -359,7 +359,7 @@ export class Engine {
     pids.forEach((pid, i) => {
       const p = this.procByPid.get(pid);
       const command = p ? p.command : 'unknown';
-      const cmdline = p ? p.cmdline : '';
+      const cmdline = commandLine(p ? p.cmdline : '');
       if (color) {
         s += `[${i + 1}] ${ESC.green}${command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})\n    ${cmdline}\n`;
       } else {
@@ -415,7 +415,7 @@ export class Engine {
       o += color ? `${ESC.blue}Service${ESC.reset}     : ${proc.service}\n` : `Service     : ${proc.service}\n`;
     }
 
-    const cmd = proc.cmdline || proc.command;
+    const cmd = commandLine(proc.cmdline || proc.command);
     o += color ? `${ESC.blue}Command${ESC.reset}     : ${cmd}\n` : `Command     : ${cmd}\n`;
 
     const [rel, abs] = formatStartedAt(this.startedAtMs(proc), this.now());
@@ -475,8 +475,10 @@ export class Engine {
       o += color ? `\n${ESC.cyan}Working Dir${ESC.reset} : ${proc.workingDir}\n` : `\nWorking Dir : ${proc.workingDir}\n`;
     }
     if (proc.gitRepo) {
-      if (proc.gitBranch) {
-        o += color ? `${ESC.cyan}Git Repo${ESC.reset}    : ${proc.gitRepo} (${proc.gitBranch})\n` : `Git Repo    : ${proc.gitRepo} (${proc.gitBranch})\n`;
+      // Mirrors gitCheckout: the branch, or the commit of a detached HEAD.
+      const at = proc.gitBranch || (proc.gitCommit && proc.gitCommit.length >= 7 ? `detached at ${proc.gitCommit.slice(0, 7)}` : '');
+      if (at) {
+        o += color ? `${ESC.cyan}Git Repo${ESC.reset}    : ${proc.gitRepo} (${at})\n` : `Git Repo    : ${proc.gitRepo} (${at})\n`;
       } else {
         o += color ? `${ESC.cyan}Git Repo${ESC.reset}    : ${proc.gitRepo}\n` : `Git Repo    : ${proc.gitRepo}\n`;
       }
@@ -806,10 +808,10 @@ function renderWarnings(r, color) {
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   if (color) {
     o += `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})\n`;
-    o += `${ESC.blue}Command${ESC.reset}     : ${proc.cmdline || proc.command}\n`;
+    o += `${ESC.blue}Command${ESC.reset}     : ${commandLine(proc.cmdline || proc.command)}\n`;
   } else {
     o += `Process     : ${proc.command} (pid ${proc.pid})\n`;
-    o += `Command     : ${proc.cmdline || proc.command}\n`;
+    o += `Command     : ${commandLine(proc.cmdline || proc.command)}\n`;
   }
   if (r.warnings.length === 0) {
     return o + (color ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings.${ESC.reset}\n` : `Warnings    : No warnings.\n`);
@@ -828,7 +830,7 @@ function renderEnvOnly(r, color) {
   } else {
     o += `Process     : ${name} (pid ${r.process.pid})\n`;
   }
-  o += color ? `${ESC.blue}Command${ESC.reset}     : ${r.process.cmdline}\n` : `Command     : ${r.process.cmdline}\n`;
+  o += color ? `${ESC.blue}Command${ESC.reset}     : ${commandLine(r.process.cmdline)}\n` : `Command     : ${commandLine(r.process.cmdline)}\n`;
   const env = r.process.env || [];
   if (env.length > 0) {
     o += color ? `${ESC.blue}Environment${ESC.reset} :\n` : `Environment :\n`;
@@ -896,6 +898,14 @@ function containerStateTag(m) {
   return '';
 }
 
+// commandLine mirrors output.CommandLine: a command line cut after 1000
+// characters, saying how many more there are.
+function commandLine(s) {
+  const chars = [...(s || '')];
+  if (chars.length <= 1000) return s || '';
+  return `${chars.slice(0, 1000).join('')} … (${chars.length - 1000} more characters)`;
+}
+
 function shortContainerID(id) {
   return id && id.length > 12 ? id.slice(0, 12) : id;
 }
@@ -915,7 +925,7 @@ function renderContainerFallback(label, m, color, verbose, engine) {
   o += '\n';
   if (m.image) o += color ? `${ESC.blue}Image${ESC.reset}       : ${m.image}\n` : `Image       : ${m.image}\n`;
   o += composeOrigin(m, color);
-  if (m.command) o += color ? `${ESC.blue}Command${ESC.reset}     : ${m.command}\n` : `Command     : ${m.command}\n`;
+  if (m.command) o += color ? `${ESC.blue}Command${ESC.reset}     : ${commandLine(m.command)}\n` : `Command     : ${commandLine(m.command)}\n`;
   if (m.startedAgo != null) {
     const [rel, abs] = formatStartedAt(engine.now() - m.startedAgo * 1000, engine.now());
     o += color ? `${ESC.magenta}Started${ESC.reset}     : ${rel} (${abs})\n` : `Started     : ${rel} (${abs})\n`;
@@ -1075,6 +1085,7 @@ function toJSON(r, engine) {
       StartedAt: formatStartedAt(engine.now() - (r.process.startedAgo || 0) * 1000, engine.now())[1],
       WorkingDir: r.process.workingDir || '', GitRepo: r.process.gitRepo || '',
       GitBranch: r.process.gitBranch || '',
+      ...(r.process.gitCommit ? { GitCommit: r.process.gitCommit } : {}),
     },
     Ancestry: r.ancestry.map(shortEntry),
     Source: { Type: r.source.type, Name: r.source.name || '', Description: r.source.description || '', Logs: sourceLogs(r) },
