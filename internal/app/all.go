@@ -469,7 +469,7 @@ func positiveInts(values []string, what string, target model.TargetType) ([]int,
 	return out, nil
 }
 
-var daysPattern = regexp.MustCompile(`(\d+)d`)
+var daysPattern = regexp.MustCompile(`\d+(\.\d+)?d`)
 
 // sinceLayouts are the times --since takes, in local time; a time of day
 // alone means today.
@@ -488,8 +488,8 @@ var sinceLayouts = []string{
 // a time.
 func parseSince(s string, now time.Time) (time.Time, error) {
 	hours := daysPattern.ReplaceAllStringFunc(s, func(m string) string {
-		days, _ := strconv.Atoi(strings.TrimSuffix(m, "d"))
-		return strconv.Itoa(days*24) + "h"
+		days, _ := strconv.ParseFloat(strings.TrimSuffix(m, "d"), 64)
+		return strconv.FormatFloat(days*24, 'f', -1, 64) + "h"
 	})
 	if d, err := time.ParseDuration(hours); err == nil && d >= 0 {
 		return now.Add(-d), nil
