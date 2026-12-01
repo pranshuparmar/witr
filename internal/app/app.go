@@ -804,7 +804,7 @@ func handleResolveError(cmd *cobra.Command, outw io.Writer, outp output.Printer,
 		case multiMode:
 			outp.Printf("Error: %s\n", short)
 		default:
-			cmd.PrintErrln(fmt.Sprintf("%s\n\nmacOS shows witr only your own processes' sockets unless it runs as root. Try running with sudo:\n  sudo %s", errStr, strings.Join(os.Args, " ")))
+			cmd.PrintErrln(fmt.Sprintf("%s\n\nmacOS hides other users' sockets from this copy of witr, as it does when witr was re-signed\n(ad-hoc or with a self-signed certificate) or was started by a program that is only ad-hoc\nsigned, such as a Homebrew tool or a Go program. Try running with sudo:\n  sudo %s", errStr, strings.Join(os.Args, " ")))
 		}
 		return ExitPermission
 	}
@@ -1081,11 +1081,18 @@ func analyzeContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 	return renderResult(outw, res, flags, multiMode, jsonResults), true
 }
 
-// ownersHidden reports whether other users' processes are hidden from witr:
-// Windows reports every socket's owner, elsewhere only root sees them all. A
-// variable for tests.
+// ownersHidden reports whether other users' sockets hide their owners from
+// witr: Windows reports every socket's owner, and so does macOS's socket
+// table, unless the kernel hides it from witr; elsewhere only root sees them
+// all. A variable for tests.
 var ownersHidden = func() bool {
-	return runtime.GOOS != "windows" && os.Geteuid() != 0
+	switch {
+	case runtime.GOOS == "windows" || os.Geteuid() == 0:
+		return false
+	case runtime.GOOS == "darwin":
+		return procpkg.SocketTableHidden()
+	}
+	return true
 }
 
 // onWSL reports whether witr runs in a WSL distro. A variable for tests.

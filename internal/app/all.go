@@ -297,12 +297,13 @@ var hiddenListeners = func() (int, []string) {
 }
 
 // socketTableHidden reports whether the kernel hides every socket but this
-// user's own from witr (macOS 27). A variable for tests.
+// user's own from witr (macOS 27, for a re-signed copy or one started under
+// ad-hoc-signed code). A variable for tests.
 var socketTableHidden = procpkg.SocketTableHidden
 
 // socketTableHiddenNote says why --listening shows only this user's
 // listeners when the kernel hides the rest, and can't count them.
-const socketTableHiddenNote = "macOS hides other users' sockets from witr, so only your own processes' listeners are included; run witr with sudo to include everyone's"
+const socketTableHiddenNote = "macOS hides other users' sockets from this copy of witr (re-signed, or started by a program that is only ad-hoc signed), so only your own processes' listeners are included; run witr with sudo to include everyone's"
 
 func hiddenListenersNote(n int, users []string) string {
 	owners := ""

@@ -27,46 +27,69 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 	}
 	ports := parseLsofPorts(string(out))
 
-	// Without root, lsof only sees this user's processes; netstat sees every
-	// socket, and usually its owner too.
+	// Without root, lsof only sees this user's processes; the kernel's socket
+	// tables have every socket, and usually its owner too.
 	if os.Geteuid() != 0 {
-		ports = append(ports, missingPorts(NetstatSockets(), ports)...)
+		ports = append(ports, missingPorts(SocketTable(), ports)...)
 	}
 	return ports, nil
 }
 
-// NetstatSockets lists every TCP and UDP socket netstat reports, with its
-// owner when netstat knows it (PID 0 otherwise). Unlike lsof, netstat sees
-// other users' sockets without root.
-func NetstatSockets() []model.OpenPort {
-	// Each protocol is asked for on its own: on macOS 27 the full listing
-	// gave none of other users' sockets, while the per-protocol ones list
-	// them all.
+// SocketTable lists every TCP and UDP socket on the system, with its owner
+// when the kernel names it (PID 0 otherwise). Unlike lsof, it sees other
+// users' sockets without root.
+func SocketTable() []model.OpenPort {
 	var byProto [2][]model.OpenPort
 	var wg sync.WaitGroup
 	for i, proto := range []string{"tcp", "udp"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			byProto[i] = netstatProtocol(proto)
+			byProto[i] = protocolSockets(proto)
 		}()
 	}
 	wg.Wait()
 	return append(byProto[0], byProto[1]...)
 }
 
+// protocolSockets lists one protocol's sockets from the kernel's table, as
+// netstat does internally: macOS 27 gives netstat an empty table when witr
+// starts it, but witr itself the full one. netstat, asked for the one
+// protocol, is the fallback for a table that doesn't parse (a release may
+// lay it out differently) or that the kernel restricted to witr's own
+// sockets.
+func protocolSockets(proto string) []model.OpenPort {
+	if socks, ok := readPcblist(proto); ok && !onlyOwnSockets(socks) {
+		return socks
+	}
+	return netstatProtocol(proto)
+}
+
+// onlyOwnSockets reports whether socks has nothing but witr's own sockets,
+// none included: all a process the kernel restricts gets.
+func onlyOwnSockets(socks []model.OpenPort) bool {
+	self := os.Getpid()
+	for _, s := range socks {
+		if s.PID != self {
+			return false
+		}
+	}
+	return true
+}
+
 // SocketTableHidden reports whether the kernel hides the TCP and UDP socket
-// tables from witr: netstat lists none of them, though the kernel counts
-// some. macOS 27 does this to a process started by an ad-hoc-signed program,
-// as every witr build is, so without root witr sees only the sockets lsof
-// shows for this user's own processes.
+// tables from witr: it counts sockets, yet neither the tables nor netstat
+// list any. macOS 27 does this to a copy re-signed ad-hoc or with a
+// self-signed certificate, and to witr started under a program that is only
+// ad-hoc signed (a Homebrew tool, a Go program); without root, witr then sees
+// only the sockets lsof shows for this user's own processes.
 func SocketTableHidden() bool { return socketTableHidden() }
 
 var socketTableHidden = sync.OnceValue(func() bool {
-	return socketTableHiddenFrom(socketCount(), len(NetstatSockets()))
+	return socketTableHiddenFrom(socketCount(), len(SocketTable()))
 })
 
-// socketTableHiddenFrom: the kernel counts sockets, yet netstat listed none.
+// socketTableHiddenFrom: the kernel counts sockets, yet none were listed.
 func socketTableHiddenFrom(counted uint32, listed int) bool {
 	return counted > 0 && listed == 0
 }

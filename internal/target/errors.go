@@ -18,8 +18,10 @@ var (
 	ErrFileHolderHidden = errors.New("no visible process holds file")
 
 	// ErrSocketsHidden means none of this user's processes uses the port, and
-	// the kernel hides every other socket from witr (macOS 27 without root),
-	// so another user's process may.
+	// the kernel hides every other socket from witr, so another user's
+	// process may. macOS 27 does this, without root, to a copy re-signed
+	// ad-hoc or with a self-signed certificate, and to witr started under a
+	// program that is only ad-hoc signed.
 	ErrSocketsHidden = errors.New("other users' sockets are hidden from witr")
 
 	// ErrUnsupported means the operation is unavailable on this platform

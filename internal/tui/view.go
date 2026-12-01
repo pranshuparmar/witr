@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -490,9 +491,16 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 	)
 }
 
-// ownersHidden reports whether other users' processes are hidden from witr:
-// Windows reports every socket's owner, elsewhere only root sees them all. A
-// variable for tests.
+// ownersHidden reports whether other users' sockets hide their owners from
+// witr: Windows reports every socket's owner, and so does macOS's socket
+// table, unless the kernel hides it from witr; elsewhere only root sees them
+// all. A variable for tests.
 var ownersHidden = func() bool {
-	return runtime.GOOS != "windows" && os.Geteuid() != 0
+	switch {
+	case runtime.GOOS == "windows" || os.Geteuid() == 0:
+		return false
+	case runtime.GOOS == "darwin":
+		return proc.SocketTableHidden()
+	}
+	return true
 }

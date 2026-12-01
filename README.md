@@ -1275,7 +1275,7 @@ sudo witr [your arguments]
 
 Note: Due to macOS System Integrity Protection (SIP), some system process details may not be accessible even with sudo.
 
-On macOS 27, witr without root sees only your own processes' sockets: the system hides everyone else's from it. A port none of your processes uses reads `no process of yours is listening on port N, and other users' sockets are hidden from witr` (exit `3`), and `witr all --listening` says so in its `Notes`. macOS also keeps the environment of its own programs (such as `/bin/zsh`) from witr, so `--env` says that instead of showing an empty environment.
+Without root, witr reads macOS's socket tables itself, so it sees every user's listeners and their owners. macOS 27 hides them from a copy of witr that was re-signed (ad-hoc or with a self-signed certificate), or that runs under a program that is only ad-hoc signed, such as a Homebrew-built tmux or a Go program. There, a port none of your processes uses reads `no process of yours is listening on port N, and other users' sockets are hidden from witr` (exit `3`), and `witr all --listening` says so in its `Notes`. macOS also keeps the environment of its own programs (such as `/bin/zsh`) from witr, so `--env` says that instead of showing an empty environment.
 
 #### Windows
 

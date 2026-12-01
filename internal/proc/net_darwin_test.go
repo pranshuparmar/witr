@@ -179,9 +179,14 @@ udp46      0      0  *.45215                *.*                                 
 	}
 }
 
-// netstat is asked per protocol: the full listing on macOS 27 gave none of
-// other users' sockets. The stand-in answers only when asked for tcp or udp.
-func TestNetstatSocketsPerProtocol(t *testing.T) {
+// When the kernel's table can't be used, netstat is asked, per protocol: the
+// full listing on macOS 27 gave none of other users' sockets. The stand-in
+// answers only when asked for tcp or udp.
+func TestSocketTableNetstatFallback(t *testing.T) {
+	orig := readPcblist
+	t.Cleanup(func() { readPcblist = orig })
+	readPcblist = func(string) ([]model.OpenPort, bool) { return nil, false }
+
 	script := filepath.Join(t.TempDir(), "netstat")
 	const header = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options"
 	body := `#!/bin/sh
@@ -197,11 +202,26 @@ esac
 	useFakeTool(t, "netstat", script)
 
 	owners := map[int]int{}
-	for _, s := range NetstatSockets() {
+	for _, s := range SocketTable() {
 		owners[s.Port] = s.PID
 	}
 	if want := map[int]int{45120: 8873, 137: 702, 5353: 547}; !maps.Equal(owners, want) {
-		t.Errorf("NetstatSockets owners = %v, want %v", owners, want)
+		t.Errorf("SocketTable owners = %v, want %v", owners, want)
+	}
+
+	// A table that reads fine is used, and netstat isn't asked.
+	readPcblist = func(proto string) ([]model.OpenPort, bool) {
+		if proto == "tcp" {
+			return []model.OpenPort{{PID: 77, Port: 8080, Address: "127.0.0.1", Protocol: "TCP", State: "LISTEN"}}, true
+		}
+		return []model.OpenPort{{PID: 547, Port: 5353, Address: "::", Protocol: "UDP", State: "OPEN"}}, true
+	}
+	owners = map[int]int{}
+	for _, s := range SocketTable() {
+		owners[s.Port] = s.PID
+	}
+	if want := map[int]int{8080: 77, 5353: 547}; !maps.Equal(owners, want) {
+		t.Errorf("SocketTable from the table = %v, want %v", owners, want)
 	}
 }
 
@@ -220,5 +240,17 @@ func TestSocketTableHiddenFrom(t *testing.T) {
 		if got := socketTableHiddenFrom(tt.counted, tt.listed); got != tt.want {
 			t.Errorf("counted %d, listed %d: %v, want %v", tt.counted, tt.listed, got, tt.want)
 		}
+	}
+}
+
+// A table with nothing but witr's own sockets is what the kernel gives a
+// process it restricts: the fallback is asked, as for an empty one.
+func TestOnlyOwnSockets(t *testing.T) {
+	self := os.Getpid()
+	if !onlyOwnSockets(nil) || !onlyOwnSockets([]model.OpenPort{{PID: self, Port: 1}}) {
+		t.Error("an empty table, or witr's own sockets alone, should count as restricted")
+	}
+	if onlyOwnSockets([]model.OpenPort{{PID: self, Port: 1}, {PID: 547, Port: 5353}}) {
+		t.Error("a table with another process's socket isn't restricted")
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-func TestNetstatPortPIDs(t *testing.T) {
+func TestSocketPortPIDs(t *testing.T) {
 	tests := []struct {
 		name    string
 		socks   []model.OpenPort
@@ -29,12 +29,12 @@ func TestNetstatPortPIDs(t *testing.T) {
 		{"a listener without an owner", []model.OpenPort{{Port: 445, Protocol: "TCP", State: "LISTEN", PID: 0}}, nil, ErrSocketOwnerUnknown},
 	}
 	for _, tt := range tests {
-		got, err := netstatPortPIDs(tt.socks, tt.socks[0].Port)
+		got, err := socketPortPIDs(tt.socks, tt.socks[0].Port)
 		if !slices.Equal(got, tt.want) || !errors.Is(err, tt.wantErr) {
 			t.Errorf("%s: %v, %v; want %v, %v", tt.name, got, err, tt.want, tt.wantErr)
 		}
 	}
-	if got, err := netstatPortPIDs([]model.OpenPort{{Port: 80, Protocol: "TCP", State: "LISTEN", PID: 1}}, 81); err == nil || got != nil {
+	if got, err := socketPortPIDs([]model.OpenPort{{Port: 80, Protocol: "TCP", State: "LISTEN", PID: 1}}, 81); err == nil || got != nil {
 		t.Errorf("nothing on the port: %v, %v; want an error", got, err)
 	}
 }
@@ -87,7 +87,7 @@ func TestDropLaunchd(t *testing.T) {
 	if !alone[1] {
 		t.Error("launchd alone should stay")
 	}
-	pids, err := netstatPortPIDs([]model.OpenPort{
+	pids, err := socketPortPIDs([]model.OpenPort{
 		{Protocol: "UDP", Port: 137, PID: 1, State: "OPEN"},
 		{Protocol: "UDP", Port: 137, PID: 702, State: "OPEN"},
 	}, 137)

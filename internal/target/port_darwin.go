@@ -45,8 +45,8 @@ func ResolvePort(port int) ([]int, error) {
 			}
 		}
 		if len(pidSet) == 0 {
-			// Try alternative: netstat fallback
-			return resolvePortNetstat(port)
+			// Other users' sockets, which lsof doesn't show without root.
+			return resolvePortSocketTable(port)
 		}
 	}
 
@@ -98,8 +98,8 @@ func dropLaunchd(pids map[int]bool) {
 	}
 }
 
-func resolvePortNetstat(port int) ([]int, error) {
-	pids, err := netstatPortPIDs(procpkg.NetstatSockets(), port)
+func resolvePortSocketTable(port int) ([]int, error) {
+	pids, err := socketPortPIDs(procpkg.SocketTable(), port)
 	return pids, hiddenPortError(err, port, os.Geteuid() != 0 && socketTableHidden())
 }
 
@@ -108,8 +108,8 @@ var socketTableHidden = procpkg.SocketTableHidden
 
 // hiddenPortError turns "no process listening" into ErrSocketsHidden when
 // the kernel hides other users' sockets: lsof found none of this user's
-// processes on the port, and netstat, which would name the others, was given
-// an empty table. Root needs no netstat, as lsof sees every socket.
+// processes on the port, and the socket table, which would name the others,
+// came back empty. Root needs no table, as lsof sees every socket.
 func hiddenPortError(err error, port int, hidden bool) error {
 	if err == nil || !hidden || errors.Is(err, ErrSocketOwnerUnknown) {
 		return err
@@ -117,10 +117,10 @@ func hiddenPortError(err error, port int, hidden bool) error {
 	return fmt.Errorf("no process of yours is listening on port %d, and %w", port, ErrSocketsHidden)
 }
 
-// netstatPortPIDs picks the processes behind port from netstat's sockets:
+// socketPortPIDs picks the processes behind port from the socket table:
 // listening TCP and bound UDP sockets first, connected TCP sockets only when
 // nothing listens. A listener without an owner means the owner isn't visible.
-func netstatPortPIDs(socks []model.OpenPort, port int) ([]int, error) {
+func socketPortPIDs(socks []model.OpenPort, port int) ([]int, error) {
 	pidSet := make(map[int]bool)
 	fallbackSet := make(map[int]bool)
 	sawListenNoOwner := false
