@@ -185,3 +185,27 @@ func TestHiddenListenersNote(t *testing.T) {
 		t.Errorf("one socket, no owners known: %q", got)
 	}
 }
+
+// A --pid the run would leave out (a kernel thread) gets an error entry
+// rather than disappearing without a word.
+func TestResolveAllTargetsLeftOutPID(t *testing.T) {
+	oldGone, oldListed := gonePID, listedPIDs
+	t.Cleanup(func() { gonePID, listedPIDs = oldGone, oldListed })
+	gonePID = func(pid int) bool { return pid == 99 }
+	listedPIDs = func() map[int]bool { return map[int]bool{1: true, 300: true} }
+
+	only, _, errs, code, err := resolveAllTargets(allSpec{pids: []int{1, 2, 99}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(only, map[int]bool{1: true}) {
+		t.Errorf("only = %v, want just pid 1", only)
+	}
+	want := []model.SnapshotError{
+		{Target: &model.Target{Type: model.TargetPID, Value: "2"}, Error: "process 2 belongs to the kernel, which witr all leaves out"},
+		{Target: &model.Target{Type: model.TargetPID, Value: "99"}, Error: "process 99 does not exist"},
+	}
+	if !reflect.DeepEqual(errs, want) || code != ExitNotFound {
+		t.Errorf("errors = %+v (code %d), want %+v", errs, code, want)
+	}
+}

@@ -2,6 +2,7 @@ package proc
 
 import (
 	"os"
+	"strconv"
 	"testing"
 )
 
@@ -11,5 +12,15 @@ func TestGone(t *testing.T) {
 	}
 	if !Gone(2147483646) {
 		t.Error("a PID no process has reads as running")
+	}
+	// A number past 32 bits can't be a PID; it mustn't wrap around to one
+	// (1<<32 to 0, witr's own process group).
+	if strconv.IntSize == 64 {
+		big := int64(1) << 32
+		for _, pid := range []int64{big, big + 1} {
+			if !Gone(int(pid)) {
+				t.Errorf("Gone(%d) = false: a 64-bit number wrapped to a running PID", pid)
+			}
+		}
 	}
 }

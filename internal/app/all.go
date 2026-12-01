@@ -539,9 +539,20 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 			return nil, nil, nil, 0, err
 		}
 	}
+	var listed map[int]bool
 	for _, pid := range spec.pids {
-		if procpkg.Gone(pid) {
-			fail(model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}, fmt.Sprintf("process %d does not exist", pid), ExitNotFound)
+		t := model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}
+		if gonePID(pid) {
+			fail(t, fmt.Sprintf("process %d does not exist", pid), ExitNotFound)
+			continue
+		}
+		// A process the run leaves out (a kernel thread) would otherwise
+		// vanish without a word.
+		if listed == nil {
+			listed = listedPIDs()
+		}
+		if len(listed) > 0 && !listed[pid] {
+			fail(t, fmt.Sprintf("process %d belongs to the kernel, which witr all leaves out", pid), ExitNotFound)
 			continue
 		}
 		only[pid] = true
@@ -584,6 +595,23 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 	}
 	return only, containers, errs, code, nil
 }
+
+// gonePID and listedPIDs read the system for resolveAllTargets; variables so
+// tests needn't.
+var (
+	gonePID    = procpkg.Gone
+	listedPIDs = func() map[int]bool {
+		list, err := procpkg.ListAll()
+		if err != nil {
+			return map[int]bool{}
+		}
+		pids := make(map[int]bool, len(list))
+		for _, p := range list {
+			pids[p.PID] = true
+		}
+		return pids
+	}
+)
 
 // allHint is the witr all command that explains every match of an ambiguous
 // target, or "" for targets it doesn't take.
