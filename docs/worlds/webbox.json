@@ -48,7 +48,7 @@
 
     { "pid": 5034, "cpuPercent": 0.4, "memory": { "vms": 650117120, "rss": 65011712, "shared": 23068672 }, "ppid": 1, "command": "PM2 v5.3.1: God", "cmdline": "PM2 v5.3.1: God Daemon (/home/deploy/.pm2)",
       "user": "deploy", "startedAgo": 432000,
-      "source": { "type": "systemd", "name": "pm2-deploy.service", "unitFile": "/etc/systemd/system/pm2-deploy.service", "description": "PM2 process manager for user deploy", "logs": "journalctl -u pm2-deploy.service" } },
+      "source": { "type": "systemd", "name": "pm2-deploy.service", "unitFile": "/etc/systemd/system/pm2-deploy.service", "description": "PM2 process manager for user deploy", "details": { "NRestarts": "3" }, "logs": "journalctl -u pm2-deploy.service" } },
     { "pid": 14233, "cpuPercent": 2.3, "ppid": 5034, "command": "node", "cmdline": "node /srv/expense-manager/index.js",
       "user": "deploy", "startedAgo": 172800,
       "workingDir": "/srv/expense-manager", "gitRepo": "expense-manager", "gitBranch": "main",
@@ -71,7 +71,7 @@
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "PWD=/srv/expense-manager"
       ],
-      "source": { "type": "systemd", "name": "pm2-deploy.service", "unitFile": "/etc/systemd/system/pm2-deploy.service", "description": "PM2 process manager for user deploy (app: expense-manager)", "details": { "NRestarts": "3" }, "logs": "journalctl -u pm2-deploy.service" } },
+      "source": { "type": "supervisor", "name": "pm2", "description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service", "details": { "pid": "5034", "service": "pm2-deploy.service" }, "logs": "pm2 logs" } },
     { "pid": 14290, "cpuPercent": 0.6, "memory": { "vms": 786432000, "rss": 37748736, "shared": 14680064 }, "ppid": 40141, "command": "ngrok", "cmdline": "ngrok http 5000", "user": "deploy", "startedAgo": 3000,
       "forked": "forked", "workingDir": "/home/deploy",
       "sockets": [ { "address": "127.0.0.1", "port": 4040, "protocol": "TCP", "state": "LISTEN" } ],

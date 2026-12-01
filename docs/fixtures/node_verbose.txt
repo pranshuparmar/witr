@@ -3,16 +3,14 @@ Target      : node
 Process     : node (pid 14233)
 User        : deploy
 Command     : node /srv/expense-manager/index.js
-Started     : 2 days ago (Sat 2026-11-28 12:22:48 +00:00)
-Restarts    : 3
+Started     : 2 days ago (Sun 2026-11-29 07:04:32 +00:00)
 
 Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
-Source      : pm2-deploy.service (systemd)
-Description : PM2 process manager for user deploy (app: expense-manager)
-Unit File   : /etc/systemd/system/pm2-deploy.service
-Logs        : journalctl -u pm2-deploy.service
+Source      : pm2 (supervisor)
+Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
 Git Repo    : expense-manager (main)

@@ -1,0 +1,159 @@
+package source
+
+import (
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// cronDaemons are the names cron daemons run under: cron (Debian, macOS,
+// FreeBSD), crond (cronie, busybox) and anacron, which runs the jobs a
+// machine missed while it was off.
+var cronDaemons = map[string]bool{"cron": true, "crond": true, "anacron": true}
+
+// jobSupervisors are the process managers that start programs and keep them
+// running, by the name their daemon runs under, with the name witr reports.
+// Init systems are left out, and so are app servers (gunicorn, uwsgi) that
+// only manage their own workers: what started those says more.
+var jobSupervisors = map[string]string{
+	"pm2":          "pm2",
+	"supervisord":  "supervisord",
+	"circusd":      "circus",
+	"runsv":        "runit",
+	"s6-supervise": "s6",
+	"monit":        "monit",
+	"god":          "god",
+	"nssm":         "nssm",
+}
+
+// interpreter matches the runtimes a process manager may run under, so the
+// script it runs names it (python3 /usr/bin/supervisord).
+var interpreter = regexp.MustCompile(`^(python[0-9.]*|node|nodejs|ruby|perl)$`)
+
+// detectJobManager finds the cron daemon or process manager that started the
+// target: the nearest one above it, past whatever ran in between (the shell a
+// cron job runs in, a script's interpreter, an app's own parent process). It
+// stops where a login session starts (sshd, tmux, screen), as a manager above
+// that only started the session. What runs the manager itself (its systemd
+// unit, launchd job, ...) is kept as context.
+func detectJobManager(ancestry []model.Process) *model.Source {
+	for i := len(ancestry) - 2; i >= 0; i-- {
+		p := ancestry[i]
+		if isSSHDaemon(p.Command) || multiplexer(filepath.Base(p.Command)) != "" {
+			return nil
+		}
+		if name := cronName(p); name != "" {
+			// cron runs each job from a child of its own; the daemon is the
+			// outermost of them.
+			for i > 0 && cronName(ancestry[i-1]) != "" {
+				i--
+			}
+			return jobManagerSource(model.SourceCron, name, "Started by", ancestry[:i+1], "")
+		}
+		for _, name := range managerNames(p) {
+			if label, ok := jobSupervisors[name]; ok {
+				return jobManagerSource(model.SourceSupervisor, label, "Kept running by", ancestry[:i+1], supervisorLogs(label))
+			}
+		}
+	}
+	return nil
+}
+
+// cronName is the name of the cron daemon p runs, or "".
+func cronName(p model.Process) string {
+	for _, name := range managerNames(p) {
+		if cronDaemons[name] {
+			return name
+		}
+	}
+	return ""
+}
+
+// managerNames returns the names p may run under as a manager, lowercased: its
+// executable, the first word of its command line (pm2's daemon retitles
+// itself "PM2 v5.3.0: God Daemon"), and the script an interpreter runs.
+func managerNames(p model.Process) []string {
+	clean := func(s string) string {
+		s = strings.ToLower(filepath.Base(strings.TrimSuffix(s, ":")))
+		return strings.TrimSuffix(s, ".exe")
+	}
+	names := []string{clean(p.Command)}
+	fields := strings.Fields(p.Cmdline)
+	if len(fields) == 0 {
+		return names
+	}
+	names = append(names, clean(fields[0]))
+	if interpreter.MatchString(clean(fields[0])) || interpreter.MatchString(names[0]) {
+		for _, arg := range fields[1:] {
+			if !strings.HasPrefix(arg, "-") {
+				names = append(names, clean(arg))
+				break
+			}
+		}
+	}
+	return names
+}
+
+// jobManagerSource is the source for a job that manager (the last process in
+// chain) started, with what runs the manager itself as context.
+func jobManagerSource(st model.SourceType, name, verb string, chain []model.Process, logs string) *model.Source {
+	manager := chain[len(chain)-1]
+	runner := detect(chain)
+	src := &model.Source{
+		Type:        st,
+		Name:        name,
+		Description: fmt.Sprintf("%s %s (pid %d)", verb, name, manager.PID),
+		Logs:        logs,
+		Details:     map[string]string{"pid": strconv.Itoa(manager.PID)},
+	}
+	if how, service := runBy(runner); how != "" {
+		src.Description += ", which " + how
+		if service != "" {
+			src.Details["service"] = service
+		}
+	}
+	// cron records each job it runs in its own log.
+	if st == model.SourceCron {
+		src.Logs = runner.Logs
+	}
+	return src
+}
+
+// runBy says what runs a cron daemon or process manager, from its own source,
+// and the service it runs as; "" when that adds nothing (init, or unknown).
+func runBy(src model.Source) (how, service string) {
+	switch src.Type {
+	case model.SourceSystemd:
+		if src.Name != "" && src.Name != "init.scope" {
+			return "systemd runs as " + src.Name, src.Name
+		}
+	case model.SourceLaunchd:
+		if src.Name != "" && src.Name != "launchd" {
+			return "launchd runs as " + src.Name, src.Name
+		}
+	case model.SourceBsdRc:
+		if src.Name != "" {
+			return "rc.d runs as " + src.Name, src.Name
+		}
+	case model.SourceWindowsService:
+		if src.Name != "" {
+			return "runs as the Windows service " + src.Name, src.Name
+		}
+	case model.SourceCron:
+		return fmt.Sprintf("%s (pid %s) started", src.Name, src.Details["pid"]), ""
+	case model.SourceSupervisor:
+		return fmt.Sprintf("%s (pid %s) keeps running", src.Name, src.Details["pid"]), ""
+	case model.SourceShell:
+		if src.Description != "" {
+			return fmt.Sprintf("was started from %s (%s)", src.Name, src.Description), ""
+		}
+		return "was started from " + src.Name, ""
+	case model.SourceSSH:
+		return "was started over SSH", ""
+	}
+	return "", ""
+}

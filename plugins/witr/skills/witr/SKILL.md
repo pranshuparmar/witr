@@ -83,10 +83,11 @@ When they agree, stop it through whatever manages it, or it will come straight b
 | Docker / Podman / nerdctl | `docker stop <name>` / `podman stop <name>` / `nerdctl stop <name>` |
 | Kubernetes (`Source.Name` is `kubernetes`) | Deleting the pod only gets it rescheduled: scale down or remove what owns it, e.g. `kubectl scale deployment <name> --replicas=0` |
 | Incus / LXD / LXC | `incus stop <name>` / `lxc stop <name>` / `lxc-stop -n <name>` |
-| PM2 | `pm2 stop <name>` |
-| supervisor | `supervisorctl stop <name>` |
+| supervisor, `Source.Name` `pm2` | `pm2 stop <name>` |
+| supervisor, `Source.Name` `supervisord` | `supervisorctl stop <name>` |
+| supervisor, `Source.Name` `runit` / `s6` | `sv down <service>` / `s6-svc -d <service dir>` |
 | cron | `kill <pid>` stops this run only; the job runs again on schedule until its crontab entry is removed |
 | Windows service | `Stop-Service <name>` |
 | A shell or nothing traceable | `kill <pid>` (`Stop-Process -Id <pid>` on Windows) |
 
-Check `Ancestry` as well: when PM2 or supervisord sits between a systemd unit and the process (for example `systemd → PM2 → node`, with `Source` the `pm2-<user>.service` unit), stop the one app through PM2 or supervisor. Stopping the unit stops every app it runs.
+A cron job or a program a process manager runs has the manager as its `Source` (`systemd → PM2 → node` reads `supervisor`, `pm2`), and `Source.Details.service` names the unit or job that runs the manager itself (`pm2-<user>.service`). Stop the one app through the manager: stopping that unit stops every app it runs.

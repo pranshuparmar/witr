@@ -1,4 +1,4 @@
-Snapshot    : webbox · Mon 2026-11-30 12:22:48 +00:00
+Snapshot    : webbox · Tue 2026-12-01 07:04:32 +00:00
 
 systemd (pid 1)  init: systemd
 ├─ systemd-journald (pid 402)  systemd: systemd-journald.service
@@ -22,7 +22,7 @@ systemd (pid 1)  init: systemd
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
 │  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
 ├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
-│  └─ node (pid 14233)
+│  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
 │     └─ ssh (pid 27311)

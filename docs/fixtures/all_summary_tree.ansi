@@ -1,4 +1,4 @@
-[94mSnapshot[0m    : webbox · Mon 2026-11-30 12:22:48 +00:00
+[94mSnapshot[0m    : webbox · Tue 2026-12-01 07:04:32 +00:00
 
 [95m[0msystemd [90m(pid 1)[0m  [96minit: systemd[0m
 [95m├─ [0msystemd-journald [90m(pid 402)[0m  [96msystemd: systemd-journald.service[0m
@@ -22,7 +22,7 @@
 [95m├─ [0mcontainerd-shim [90m(pid 3120)[0m  [96msystemd: containerd.service[0m
 [95m│  └─ [0mgunicorn [90m(pid 3141)[0m  [96mcontainer: expense-manager-api-1 (docker)[0m  [91m⚠ 2[0m
 [95m├─ [0mPM2 v5.3.1: God [90m(pid 5034)[0m  [96msystemd: pm2-deploy.service[0m
-[95m│  └─ [0mnode [90m(pid 14233)[0m
+[95m│  └─ [0mnode [90m(pid 14233)[0m  [96msupervisor: pm2[0m
 [95m├─ [0m[93m? (original parent exited)[0m
 [95m│  └─ [0mrsync [90m(pid 27310)[0m  [96msystemd: session-3.scope[0m
 [95m│     └─ [0mssh [90m(pid 27311)[0m

@@ -1,0 +1,15 @@
+Target      : PM2 v5.3.1: God
+
+Process     : PM2 v5.3.1: God (pid 5034)
+User        : deploy
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Started     : 5 days ago (Thu 2026-11-26 07:04:32 +00:00)
+Restarts    : 3
+
+Why It Exists :
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034)
+
+Source      : pm2-deploy.service (systemd)
+Description : PM2 process manager for user deploy
+Unit File   : /etc/systemd/system/pm2-deploy.service
+Logs        : journalctl -u pm2-deploy.service

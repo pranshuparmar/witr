@@ -623,15 +623,13 @@ Process     : node (pid 14233)
 User        : deploy
 Command     : node /srv/expense-manager/index.js
 Started     : 2 days ago (Fri 2026-10-02 10:28:38 +00:00)
-Restarts    : 3
 
 Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
-Source      : pm2-deploy.service (systemd)
-Description : PM2 process manager for user deploy (app: expense-manager)
-Unit File   : /etc/systemd/system/pm2-deploy.service
-Logs        : journalctl -u pm2-deploy.service
+Source      : pm2 (supervisor)
+Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
 Git Repo    : expense-manager (main)
@@ -869,19 +867,19 @@ witr --port 5000 --json
     ],
     ...
   },
-  "RestartCount": 3,
+  "RestartCount": 0,
   "Ancestry": [
     { "PID": 1, "Command": "systemd", ... },
     { "PID": 5034, "Command": "PM2 v5.3.1: God", ... },
     { "PID": 14233, "Command": "node", ... }
   ],
   "Source": {
-    "Type": "systemd",
-    "Name": "pm2-deploy.service",
-    "Description": "PM2 process manager for user deploy (app: expense-manager)",
-    "UnitFile": "/etc/systemd/system/pm2-deploy.service",
-    "Logs": "journalctl -u pm2-deploy.service",
-    "Details": { "NRestarts": "3" }
+    "Type": "supervisor",
+    "Name": "pm2",
+    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "UnitFile": "",
+    "Logs": "pm2 logs",
+    "Details": { "pid": "5034", "service": "pm2-deploy.service" }
   },
   "Warnings": null,
   ...
@@ -904,16 +902,16 @@ witr all --summary
 ```
 Snapshot    : webbox · Sun 2026-11-29 10:15:02 +00:00
 
-systemd · 21 processes
+systemd · 20 processes
   postgresql@16-main.service      4  postgres
   nginx.service                   3  nginx
   ssh.service                     3  sshd
   containerd.service              2  containerd, containerd-shim
-  pm2-deploy.service              2  PM2 v5.3.1: God, node
   session-3.scope                 2  rsync, ssh
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
+  pm2-deploy.service              1  PM2 v5.3.1: God
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
 shell · 2 processes
@@ -924,6 +922,8 @@ init · 1 process
   systemd                         1  systemd
 ssh · 1 process
   sshd                            1  bash
+supervisor · 1 process
+  pm2                             1  node
 
 Processes   : 26
 Warnings    : 2 processes with warnings (witr all --warnings)
@@ -960,7 +960,7 @@ systemd (pid 1)  init: systemd
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
 │  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
 ├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
-│  └─ node (pid 14233)
+│  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
 │     └─ ssh (pid 27311)
@@ -1115,12 +1115,14 @@ Examples:
 - launchd service with schedule/trigger details (macOS)
 - SSH session (with remote IP and terminal)
 - docker container
-- pm2
-- cron
+- process manager (pm2, supervisord, runit, s6, circus, monit, god, nssm)
+- cron job
 - interactive shell (detects tmux/screen sessions)
 - Snap/Flatpak sandbox (Linux)
 
-When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read): `journalctl -u <unit>` for systemd (`--user` for a user's own units), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, and `pm2 logs` for PM2.
+A cron job, or a program a process manager keeps running, is credited to cron or that manager rather than to the shell it runs in or the service manager behind it; the description says what runs the manager itself (for example `which systemd runs as cron.service`).
+
+When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read): `journalctl -u <unit>` for systemd (`--user` for a user's own units), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, cron's own log for a cron job, and `pm2 logs` for PM2.
 
 Only **one primary source** is selected. If the original parent has exited and nothing about the process itself (its container, service unit, login session or app scope, or launchd job) explains it, the source is reported as `unknown` rather than guessed. On systems without such a service manager it stays `init`, with a note that init only adopted it.
 

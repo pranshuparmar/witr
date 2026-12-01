@@ -121,6 +121,7 @@ func main() {
 		{"dpkg_file", "standard", "file", "/var/lib/dpkg/lock"},
 		{"python_warnings", "warnings", "pid", "8123"},
 		{"node_env", "env", "pid", "14233"},
+		{"pm2_standard", "standard", "pid", "5034"},
 		{"postgres_port_verbose", "verbose", "port", "5432"},
 		{"rsync_standard", "standard", "pid", "27310"},
 		{"rsync_short", "short", "pid", "27310"},

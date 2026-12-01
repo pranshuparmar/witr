@@ -8,7 +8,7 @@
 [94mCompose File[0m: /srv/expense-manager/docker-compose.yml
 [94mCompose Dir[0m : /srv/expense-manager
 [94mCommand[0m     : /usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2
-[95mStarted[0m     : 5 days ago (Wed 2026-11-25 12:22:48 +00:00)
+[95mStarted[0m     : 5 days ago (Thu 2026-11-26 07:04:32 +00:00)
 [95mRestarts[0m    : 1 (policy: unless-stopped)
 
 [95mWhy It Exists[0m :

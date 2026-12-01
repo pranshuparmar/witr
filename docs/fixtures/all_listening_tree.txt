@@ -1,4 +1,4 @@
-Snapshot    : webbox · Mon 2026-11-30 12:22:48 +00:00
+Snapshot    : webbox · Tue 2026-12-01 07:04:32 +00:00
 
 systemd (pid 1)
 ├─ sshd (pid 711)  systemd: ssh.service
@@ -11,7 +11,7 @@ systemd (pid 1)
 ├─ dockerd (pid 1480)  systemd: docker.service
 ├─ postgres (pid 2010)  systemd: postgresql@16-main.service
 └─ PM2 v5.3.1: God (pid 5034)
-   └─ node (pid 14233)  systemd: pm2-deploy.service
+   └─ node (pid 14233)  supervisor: pm2
 
 Processes   : 7 of 26 match
 Warnings    : 1 process with warnings (witr all --warnings)

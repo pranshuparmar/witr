@@ -1,4 +1,4 @@
-[94mSnapshot[0m    : webbox · Mon 2026-11-30 12:22:48 +00:00
+[94mSnapshot[0m    : webbox · Tue 2026-12-01 07:04:32 +00:00
 
 [95m[0m[90msystemd (pid 1)[0m
 [95m├─ [0msshd [90m(pid 711)[0m  [96msystemd: ssh.service[0m
@@ -11,7 +11,7 @@
 [95m├─ [0mdockerd [90m(pid 1480)[0m  [96msystemd: docker.service[0m
 [95m├─ [0mpostgres [90m(pid 2010)[0m  [96msystemd: postgresql@16-main.service[0m
 [95m└─ [0m[90mPM2 v5.3.1: God (pid 5034)[0m
-[95m   └─ [0mnode [90m(pid 14233)[0m  [96msystemd: pm2-deploy.service[0m
+[95m   └─ [0mnode [90m(pid 14233)[0m  [96msupervisor: pm2[0m
 
 [94mProcesses[0m   : 7 of 26 match
 [91mWarnings[0m    : 1 process with warnings (witr all --warnings)

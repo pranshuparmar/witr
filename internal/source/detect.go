@@ -12,12 +12,12 @@ import (
 
 var suspiciousDirs = map[string]bool{"/": true, "/tmp": true, "/var/tmp": true}
 
-// serviceManagers start jobs in "/" unless told otherwise (systemd's and
-// launchd's default working directory), as daemons chdir to it by
-// convention, so "/" is no warning sign for what they run.
+// serviceManagers start jobs in "/" unless told otherwise (systemd's,
+// launchd's and supervisord's default working directory), as daemons chdir
+// to it by convention, so "/" is no warning sign for what they run.
 var serviceManagers = map[model.SourceType]bool{
 	model.SourceSystemd: true, model.SourceLaunchd: true, model.SourceBsdRc: true,
-	model.SourceInit: true, model.SourceWindowsService: true,
+	model.SourceInit: true, model.SourceWindowsService: true, model.SourceSupervisor: true,
 }
 
 // suspiciousWorkingDir reports whether dir is a working directory to warn
@@ -156,9 +156,9 @@ func explainsOrphan(src model.Source, below []model.Process) bool {
 	case model.SourceSSH:
 		return detectSSH(below) != nil
 	case model.SourceSupervisor:
-		return detectSupervisor(below) != nil
+		return detectJobManager(below) != nil || detectSupervisor(below) != nil
 	case model.SourceCron:
-		return detectCron(below) != nil
+		return detectJobManager(below) != nil || detectCron(below) != nil
 	case model.SourceWindowsService:
 		return detectWindowsService(below) != nil
 	}
@@ -166,9 +166,14 @@ func explainsOrphan(src model.Source, below []model.Process) bool {
 }
 
 func detect(ancestry []model.Process) model.Source {
-	// Detection order prioritizes platform-specific init systems
-	// over generic supervisor detection to avoid false positives
+	// A cron daemon or process manager above the target says more than the
+	// session, shell or init system that runs it, so it comes right after
+	// containers. The generic supervisor check stays behind the init systems
+	// to avoid false positives.
 	if src := detectContainer(ancestry); src != nil {
+		return *src
+	}
+	if src := detectJobManager(ancestry); src != nil {
 		return *src
 	}
 	if src := detectSSH(ancestry); src != nil {
@@ -346,8 +351,9 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		w = append(w, "Container has no healthcheck configured")
 	}
 
-	// Warn if service name and process name are genuinely unrelated
-	if last.Service != "" && last.Command != "" {
+	// Warn if service name and process name are genuinely unrelated. A cron
+	// job or a supervised program is in its manager's service.
+	if last.Service != "" && last.Command != "" && st != model.SourceCron && st != model.SourceSupervisor {
 		svcCore := last.Service
 		for _, suffix := range []string{".service", ".socket", ".timer", ".scope", ".slice", ".plist"} {
 			svcCore = strings.TrimSuffix(svcCore, suffix)

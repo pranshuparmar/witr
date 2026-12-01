@@ -1,15 +1,15 @@
-Snapshot    : webbox · Mon 2026-11-30 12:22:48 +00:00
+Snapshot    : webbox · Tue 2026-12-01 07:04:32 +00:00
 
-systemd · 21 processes
+systemd · 20 processes
   postgresql@16-main.service      4  postgres
   nginx.service                   3  nginx
   ssh.service                     3  sshd
   containerd.service              2  containerd, containerd-shim
-  pm2-deploy.service              2  PM2 v5.3.1: God, node
   session-3.scope                 2  rsync, ssh
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
+  pm2-deploy.service              1  PM2 v5.3.1: God
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
 shell · 2 processes
@@ -20,6 +20,8 @@ init · 1 process
   systemd                         1  systemd
 ssh · 1 process
   sshd                            1  bash
+supervisor · 1 process
+  pm2                             1  node
 
 Processes   : 26
 Warnings    : 2 processes with warnings (witr all --warnings)
