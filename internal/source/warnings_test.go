@@ -2,6 +2,7 @@ package source
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -483,5 +484,43 @@ func TestWarningsTempExecutable(t *testing.T) {
 		if got != tc.warn {
 			t.Errorf("exe %q (container %q): warned %v, want %v", tc.p.Exe, tc.p.ContainerID, got, tc.warn)
 		}
+	}
+}
+
+// Only the process a service is named for gets the name check: everything a
+// CI runner's service starts (job steps, through a shell or not) runs inside
+// it under other names, while a service whose own process is something else
+// still warns.
+func TestWarningsServiceNameOnlyForTopProcess(t *testing.T) {
+	const mismatch = "Service name and process name do not match"
+	const runner = "hosted-compute-agent.service"
+	chain := []model.Process{
+		{PID: 1, Command: "systemd", Service: "init.scope"},
+		{PID: 1959, PPID: 1, Command: "hosted-compute-agent", Service: runner},
+		{PID: 2028, PPID: 1959, Command: "Runner.Listener", Service: runner},
+		{PID: 2048, PPID: 2028, Command: "Runner.Worker", Service: runner},
+		{PID: 2250, PPID: 2048, Command: "bash", Service: runner},
+		{PID: 2251, PPID: 2250, Command: "python3", Service: runner},
+	}
+	for _, tc := range []struct {
+		name string
+		n    int
+		st   model.SourceType
+	}{
+		{"a job step through a shell", 6, model.SourceShell},
+		{"the runner's own worker", 4, model.SourceSystemd},
+		{"the service's top process, named after it", 2, model.SourceSystemd},
+	} {
+		if w := Warnings(chain[:tc.n], 0, tc.st); slices.Contains(w, mismatch) {
+			t.Errorf("%s: unexpected %q", tc.name, mismatch)
+		}
+	}
+
+	masquerade := []model.Process{
+		{PID: 1, Command: "systemd", Service: "init.scope"},
+		{PID: 700, PPID: 1, Command: "xmrig", Service: "nginx.service"},
+	}
+	if w := Warnings(masquerade, 0, model.SourceSystemd); !slices.Contains(w, mismatch) {
+		t.Errorf("a service whose own process is something else should warn: %v", w)
 	}
 }

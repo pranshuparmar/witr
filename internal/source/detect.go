@@ -20,6 +20,13 @@ var serviceManagers = map[model.SourceType]bool{
 	model.SourceInit: true, model.SourceWindowsService: true, model.SourceSupervisor: true,
 }
 
+// inParentService reports whether the last process in chain runs in the same
+// service as its parent, so it isn't the process the service is named for.
+func inParentService(chain []model.Process) bool {
+	n := len(chain)
+	return n >= 2 && chain[n-2].Service == chain[n-1].Service
+}
+
 // suspiciousWorkingDir reports whether dir is a working directory to warn
 // about for a process started by st. macOS's /tmp and /var/tmp are links to
 // /private/tmp and /private/var/tmp, which is what a process there reports.
@@ -375,9 +382,11 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		w = append(w, "Container has no healthcheck configured")
 	}
 
-	// Warn if service name and process name are genuinely unrelated. A cron
-	// job or a supervised program is in its manager's service.
-	if last.Service != "" && last.Command != "" && st != model.SourceCron && st != model.SourceSupervisor {
+	// Warn if service name and process name are genuinely unrelated. Only
+	// the service's own top process is named after it: one started by another
+	// process of the same service (a CI runner's job steps, a server's
+	// helpers, a cron job, a supervised program) just runs inside it.
+	if last.Service != "" && last.Command != "" && st != model.SourceCron && st != model.SourceSupervisor && !inParentService(p) {
 		svcCore := last.Service
 		for _, suffix := range []string{".service", ".socket", ".timer", ".scope", ".slice", ".plist"} {
 			svcCore = strings.TrimSuffix(svcCore, suffix)

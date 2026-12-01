@@ -1150,7 +1150,7 @@ Non‑blocking observations:
 - Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started)
 - Process is running an executable from a temporary directory (`/tmp`, `/var/tmp` or `/dev/shm`; not an AppImage's own mount)
 - Container has no healthcheck configured
-- Service name and process name do not match
+- Service name and process name do not match (for the process a service runs, not for what that process starts, such as a CI runner's job steps)
 - Process is running from a deleted binary
 - Library injection indicators (`LD_PRELOAD`, `DYLD_*`)
 
