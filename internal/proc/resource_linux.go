@@ -63,7 +63,22 @@ func getThermalState() string {
 
 // checkPreventsSleep checks if a process has sleep prevention assertions
 func checkPreventsSleep(pid int) bool {
-	for _, in := range inhibitorMemo.Get(struct{}{}, listInhibitors) {
+	return preventsSleep(pid, inhibitorMemo.Get(struct{}{}, listInhibitors), parentOf)
+}
+
+// preventsSleep reports whether pid keeps the machine awake: it holds a
+// sleep, idle or shutdown inhibitor, or systemd-inhibit holds one for it, as
+// the command it runs (the lock is the parent's, for the command's lifetime).
+func preventsSleep(pid int, inhibitors []inhibitor, parent func(int) (int, string)) bool {
+	if holdsSleepInhibitor(inhibitors, pid) {
+		return true
+	}
+	ppid, comm := parent(pid)
+	return ppid > 0 && comm == "systemd-inhibit" && holdsSleepInhibitor(inhibitors, ppid)
+}
+
+func holdsSleepInhibitor(inhibitors []inhibitor, pid int) bool {
+	for _, in := range inhibitors {
 		if int(in.PID) != pid {
 			continue
 		}
@@ -73,6 +88,32 @@ func checkPreventsSleep(pid int) bool {
 		}
 	}
 	return false
+}
+
+// parentOf returns pid's parent and the parent's name, or 0 when unreadable.
+func parentOf(pid int) (int, string) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, ""
+	}
+	s := string(data)
+	end := strings.LastIndex(s, ")")
+	if end < 0 {
+		return 0, ""
+	}
+	fields := strings.Fields(s[end+1:])
+	if len(fields) < 2 {
+		return 0, ""
+	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil || ppid <= 0 {
+		return 0, ""
+	}
+	comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", ppid))
+	if err != nil {
+		return ppid, ""
+	}
+	return ppid, strings.TrimSpace(string(comm))
 }
 
 type inhibitor struct {
