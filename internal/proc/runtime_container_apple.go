@@ -5,11 +5,11 @@ package proc
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -126,7 +126,7 @@ func appleContainerList() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, "container", "ls", "--format", "json", "--all").Output()
+	out, err := sysbin.Tool(ctx, "container", "ls", "--format", "json", "--all").Output()
 	if err != nil {
 		return nil
 	}

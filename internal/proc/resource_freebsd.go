@@ -4,11 +4,11 @@ package proc
 
 import (
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -44,7 +44,7 @@ func cpuAndRSS(pid int) []string {
 		row, _ := psRow(pid, "%cpu=,rss=")
 		return row
 	}
-	cmd := exec.Command("ps", "-p", fmt.Sprintf("%d", pid), "-o", "%cpu,rss")
+	cmd := sysbin.Command("ps", "-p", fmt.Sprintf("%d", pid), "-o", "%cpu,rss")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
 	if err != nil {

@@ -3,10 +3,10 @@
 package proc
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -16,7 +16,7 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 	sockets := make(map[string]model.Socket)
 
 	for _, flag := range []string{"-4", "-6"} {
-		out, err := exec.Command("sockstat", flag).Output()
+		out, err := sysbin.Command("sockstat", flag).Output()
 		if err != nil {
 			continue
 		}

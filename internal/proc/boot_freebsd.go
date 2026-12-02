@@ -3,15 +3,16 @@
 package proc
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 func bootTime() time.Time {
 	// Use sysctl kern.boottime on FreeBSD (same format as macOS)
-	out, err := exec.Command("sysctl", "-n", "kern.boottime").Output()
+	out, err := sysbin.Command("sysctl", "-n", "kern.boottime").Output()
 	if err != nil {
 		return time.Now()
 	}

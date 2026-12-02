@@ -5,13 +5,13 @@ package target
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // isValidServiceLabel validates that a service name contains only
@@ -43,7 +43,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 
 	// Use ps to list all processes on FreeBSD
 	// FreeBSD syntax: ps -axww -o pid -o comm -o args
-	cmd := exec.Command("ps", "-axww", "-o", "pid", "-o", "comm", "-o", "args")
+	cmd := sysbin.Command("ps", "-axww", "-o", "pid", "-o", "comm", "-o", "args")
 	cmd.Env = procpkg.PSEnv()
 	out, err := cmd.Output()
 	if err != nil {
@@ -154,7 +154,7 @@ func resolveRcServicePID(name string) (int, error) {
 		pid, err := strconv.Atoi(strings.TrimSpace(string(content)))
 		if err == nil && pid > 0 {
 			// Verify process exists using ps command
-			out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "pid=").Output()
+			out, err := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", "pid=").Output()
 			if err == nil && strings.TrimSpace(string(out)) != "" {
 				return pid, nil
 			}
@@ -162,7 +162,7 @@ func resolveRcServicePID(name string) (int, error) {
 	}
 
 	// Try service <name> status
-	out, err := exec.Command("service", name, "status").Output()
+	out, err := sysbin.Command("service", name, "status").Output()
 	if err == nil {
 		outStr := string(out)
 		// Look for "is running as pid <number>" or "PID: <number>"

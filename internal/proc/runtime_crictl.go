@@ -3,10 +3,10 @@ package proc
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -20,7 +20,7 @@ func (crictlRuntime) Available() bool { return binAvailable("crictl") }
 func (crictlRuntime) List() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "crictl", "ps", "-o", "json").Output()
+	out, err := sysbin.Tool(ctx, "crictl", "ps", "-o", "json").Output()
 	if err != nil {
 		return nil
 	}
@@ -118,7 +118,7 @@ func crictlInspect(id string) (crictlInspectPayload, bool) {
 	var p crictlInspectPayload
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "crictl", "inspect", id).Output()
+	out, err := sysbin.Tool(ctx, "crictl", "inspect", id).Output()
 	if err != nil {
 		return p, false
 	}

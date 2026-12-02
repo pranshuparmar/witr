@@ -3,11 +3,11 @@
 package proc
 
 import (
-	"fmt"
-	"os/exec"
+	"context"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -24,7 +24,7 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 	// 1. Get Memory info using ps
 	// rss = resident set size in 1024 byte blocks
 	// vsz = virtual size in 1024 byte blocks
-	cmd := exec.Command("ps", "-o", "rss,vsz", "-p", strconv.Itoa(pid))
+	cmd := sysbin.Command("ps", "-o", "rss,vsz", "-p", strconv.Itoa(pid))
 	out, err := cmd.Output()
 	if err == nil {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
@@ -47,7 +47,7 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 
 	// 2. Count threads using ps -H (threads) check
 	// `ps -H`
-	threadCmd := exec.Command("ps", "-H", "-p", strconv.Itoa(pid))
+	threadCmd := sysbin.Command("ps", "-H", "-p", strconv.Itoa(pid))
 	if threadOut, err := threadCmd.Output(); err == nil {
 		lines := strings.Split(strings.TrimSpace(string(threadOut)), "\n")
 		if len(lines) > 1 {
@@ -56,14 +56,10 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 	}
 
 	// 3. Get file descriptors using lsof (best effort)
-	fdCmd := exec.Command("sh", "-c", fmt.Sprintf("lsof -p %d | wc -l", pid))
-	if fdOut, err := fdCmd.Output(); err == nil {
-		str := strings.TrimSpace(string(fdOut))
-		if count, err := strconv.Atoi(str); err == nil {
-			if count > 0 {
-				fdCount = count - 1
-			}
-		}
+	// lsof lists one line per descriptor after its header.
+	fdOut, _ := sysbin.Tool(context.Background(), "lsof", "-p", strconv.Itoa(pid)).Output()
+	if count := strings.Count(string(fdOut), "\n"); count > 0 {
+		fdCount = count - 1
 	}
 
 	return memInfo, ioStats, fileDescs, fdCount, fdLimit, threadCount, nil

@@ -1277,6 +1277,12 @@ Note: Due to macOS System Integrity Protection (SIP), some system process detail
 
 Without root, witr reads macOS's socket tables itself, so it sees every user's listeners and their owners. macOS 27 hides them from a copy of witr that was re-signed (ad-hoc or with a self-signed certificate), or that runs under a program that is only ad-hoc signed, such as a Homebrew-built tmux or a Go program. There, a port none of your processes uses reads `no process of yours is listening on port N, and other users' sockets are hidden from witr` (exit `3`), and `witr all --listening` says so in its `Notes`. macOS also keeps the environment of its own programs (such as `/bin/zsh`) from witr, so `--env` says that instead of showing an empty environment.
 
+#### Running witr as root (Linux, macOS, FreeBSD)
+
+As root, witr runs a helper program such as `docker`, `crictl` or `tmux` as root only from a folder that only root can change. A copy that comes first in your `PATH` from anywhere else, such as Homebrew's or one in your home folder, is passed over for a root-only copy further down `PATH`. When there's none, it runs as the user who ran `sudo`, or not at all without `sudo`. On a Mac, that means Docker Desktop's and Homebrew's `docker` run as you under `sudo`, which is also where your containers are.
+
+Don't let anyone run witr with `sudo` without a password unless you'd trust them with root: its interactive mode can stop or pause any process.
+
 #### Windows
 
 On Windows, witr talks directly to Win32 APIs (ToolHelp32, PSAPI, Service Control Manager) rather than spawning PowerShell or WMI, so startup is fast and there's no `Get-CimInstance` hang. To see details for processes owned by other users or system services, you must run the terminal as **Administrator**.

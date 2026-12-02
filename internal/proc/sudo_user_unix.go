@@ -8,40 +8,28 @@ import (
 	"os/exec"
 	"os/user"
 	"strconv"
-	"syscall"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // commandAsOriginalUser builds an *exec.Cmd that, when invoked under sudo,
 // runs as the original (non-root) user. This matters for tools like rootless
 // podman and nerdctl whose state lives in $HOME/.local — invisible to root.
 //
-// When not running as root, or when SUDO_UID/SUDO_GID/SUDO_USER aren't set,
-// it behaves identically to exec.CommandContext.
+// When not running as root it behaves identically to exec.CommandContext.
+// As root without sudo, bin runs as sysbin.Tool runs it: only a copy that only
+// root can change.
 func commandAsOriginalUser(ctx context.Context, bin string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, bin, args...)
 	if os.Geteuid() != 0 {
-		return cmd
+		return exec.CommandContext(ctx, bin, args...)
 	}
-
-	uidStr := os.Getenv("SUDO_UID")
-	gidStr := os.Getenv("SUDO_GID")
-	sudoUser := os.Getenv("SUDO_USER")
-	if uidStr == "" || gidStr == "" || sudoUser == "" {
-		return cmd
+	if path, _ := sysbin.Find(bin); path != "" {
+		cmd := exec.CommandContext(ctx, path, args...)
+		if sysbin.AsSudoUser(cmd) {
+			return cmd
+		}
 	}
-
-	uid, err1 := strconv.ParseUint(uidStr, 10, 32)
-	gid, err2 := strconv.ParseUint(gidStr, 10, 32)
-	if err1 != nil || err2 != nil || uid == 0 {
-		return cmd
-	}
-
-	u, err := user.Lookup(sudoUser)
-	if err != nil {
-		return cmd
-	}
-	runAs(cmd, uint32(uid), uint32(gid), sudoUser, u.HomeDir)
-	return cmd
+	return sysbin.Tool(ctx, bin, args...)
 }
 
 // rootWithoutSudo reports whether witr runs as root other than through sudo (a
@@ -53,8 +41,13 @@ func rootWithoutSudo() bool {
 
 // commandAsUID builds a command that runs as the user with uid, in that user's
 // environment, for root to reach the user's rootless containers; nil when the
-// user can't be looked up.
+// user can't be looked up, or when bin could have been changed by someone
+// other than root (it would then run as this user on their behalf).
 func commandAsUID(ctx context.Context, uid int, bin string, args ...string) *exec.Cmd {
+	path, trusted := sysbin.Find(bin)
+	if path == "" || !trusted {
+		return nil
+	}
 	u, err := user.LookupId(strconv.Itoa(uid))
 	if err != nil {
 		return nil
@@ -63,21 +56,7 @@ func commandAsUID(ctx context.Context, uid int, bin string, args ...string) *exe
 	if err != nil {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	runAs(cmd, uint32(uid), uint32(gid), u.Username, u.HomeDir)
+	cmd := exec.CommandContext(ctx, path, args...)
+	sysbin.RunAs(cmd, uint32(uid), uint32(gid), u.Username, u.HomeDir)
 	return cmd
-}
-
-// runAs makes cmd run as the user, with the HOME and XDG_RUNTIME_DIR that
-// rootless container tools resolve their sockets and state under, not root's.
-func runAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: uid, Gid: gid},
-	}
-	cmd.Env = append(os.Environ(),
-		"HOME="+home,
-		"USER="+name,
-		"LOGNAME="+name,
-		"XDG_RUNTIME_DIR=/run/user/"+strconv.FormatUint(uint64(uid), 10),
-	)
 }

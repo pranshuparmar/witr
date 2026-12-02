@@ -3,10 +3,11 @@ package target
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 func ResolveFile(path string) ([]int, error) {
@@ -16,7 +17,7 @@ func ResolveFile(path string) ([]int, error) {
 		absPath = path
 	}
 
-	cmd := exec.Command("fstat", absPath)
+	cmd := sysbin.Command("fstat", absPath)
 	out, err := cmd.Output()
 	if err != nil {
 		if _, statErr := os.Stat(absPath); statErr != nil {

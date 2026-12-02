@@ -4,11 +4,11 @@ package proc
 
 import (
 	"context"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -20,7 +20,7 @@ func ContainerProcesses(m *model.ContainerMatch, pids []int) []int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-J", m.ID, "-o", "pid=").Output()
+	out, err := sysbin.CommandContext(ctx, "ps", "-J", m.ID, "-o", "pid=").Output()
 	if err != nil {
 		return nil
 	}

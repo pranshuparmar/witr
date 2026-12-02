@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -424,18 +425,19 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 	}
 }
 
-// runtimeCommand wraps exec.CommandContext but, for rootless-typical runtimes
-// (podman, nerdctl), drops privileges back to the original user when invoked
-// under sudo. Daemon-based runtimes (docker) are left as-is so users who rely
-// on `sudo` for docker socket access still work.
+// runtimeCommand runs a container runtime. Under sudo, rootless-typical ones
+// (podman, nerdctl) run as the original user. The rest run as sysbin.Tool
+// runs them: daemon-based runtimes (docker) stay root when only root can
+// change them, so users who rely on `sudo` for docker socket access still
+// work.
 func runtimeCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	if rootlessBins[bin] {
 		return commandAsOriginalUser(ctx, bin, args...)
 	}
-	return exec.CommandContext(ctx, bin, args...)
+	return sysbin.Tool(ctx, bin, args...)
 }
 
+// binAvailable reports whether witr can run the program name (sysbin.Available).
 func binAvailable(name string) bool {
-	_, err := exec.LookPath(name)
-	return err == nil
+	return sysbin.Available(name)
 }

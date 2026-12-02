@@ -4,9 +4,10 @@ package target
 
 import (
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 func ResolvePort(port int) ([]int, error) {
@@ -46,7 +47,7 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 			if listenersOnly {
 				args = append([]string{"-l"}, args...)
 			}
-			out, err := exec.Command("sockstat", args...).Output()
+			out, err := sysbin.Command("sockstat", args...).Output()
 			if err != nil {
 				continue
 			}
@@ -89,7 +90,7 @@ func resolvePortNetstat(port int) ([]int, error) {
 	// Check both TCP and UDP via netstat. Any match — listener or connected —
 	// is enough to forward to fstat for PID resolution.
 	for _, proto := range []string{"tcp", "udp"} {
-		out, err := exec.Command("netstat", "-an", "-p", proto).Output()
+		out, err := sysbin.Command("netstat", "-an", "-p", proto).Output()
 		if err != nil {
 			continue
 		}
@@ -111,7 +112,7 @@ func resolvePortNetstat(port int) ([]int, error) {
 func resolvePortFstat(port int) ([]int, error) {
 	// Use fstat to find processes with open sockets
 	// This is less efficient but works as a fallback
-	out, err := exec.Command("fstat").Output()
+	out, err := sysbin.Command("fstat").Output()
 	if err != nil {
 		return nil, fmt.Errorf("no process listening on port %d", port)
 	}

@@ -4,12 +4,12 @@ package proc
 
 import (
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -23,7 +23,7 @@ func ListProcesses() ([]model.Process, error) {
 	// instead of being re-derived from the space-joined args.
 	// LC_ALL=C is required so lstart yields the expected 5-token English format;
 	// otherwise field offsets shift and %cpu picks up the rss column
-	cmd := exec.Command("ps", "-axo", "pid,ppid,user,lstart,%cpu,rss,%mem,args")
+	cmd := sysbin.Command("ps", "-axo", "pid,ppid,user,lstart,%cpu,rss,%mem,args")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
 	if err != nil {

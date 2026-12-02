@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -44,7 +44,7 @@ type lxdLikeNetworkEntry struct {
 func lxdLikeList(bin, runtime string) []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "list", "--format", "json").Output()
+	out, err := sysbin.Tool(ctx, bin, "list", "--format", "json").Output()
 	if err != nil {
 		return nil
 	}
@@ -57,7 +57,7 @@ func lxdLikeHostPID(bin, id string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "list", id, "--format", "json").Output()
+	out, err := sysbin.Tool(ctx, bin, "list", id, "--format", "json").Output()
 	if err != nil {
 		return 0
 	}
@@ -82,7 +82,7 @@ func lxdLikeEnrich(bin string, match *model.ContainerMatch) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "list", match.Name, "--format", "json").Output()
+	out, err := sysbin.Tool(ctx, bin, "list", match.Name, "--format", "json").Output()
 	if err != nil {
 		return
 	}

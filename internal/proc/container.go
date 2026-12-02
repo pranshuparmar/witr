@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -239,10 +240,10 @@ func resolveContainerName(id, runtime string) string {
 	case "docker", "podman", "nerdctl":
 		return dockerLikeContainerName(id, runtime)
 	case "crictl":
-		if _, err := exec.LookPath("crictl"); err != nil {
+		if !binAvailable("crictl") {
 			return ""
 		}
-		cmd = exec.CommandContext(ctx, "crictl", "inspect", id, "-o", "go-template", "--template", "{{.status.metadata.name}}")
+		cmd = sysbin.Tool(ctx, "crictl", "inspect", id, "-o", "go-template", "--template", "{{.status.metadata.name}}")
 		prefix = "" // crictl names are usually clean
 	default:
 		return ""

@@ -3,10 +3,10 @@ package proc
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -24,7 +24,7 @@ func (lxcRuntime) Available() bool { return binAvailable("lxc-ls") }
 func (lxcRuntime) List() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "lxc-ls", "--fancy", "--format", "json").Output()
+	out, err := sysbin.Tool(ctx, "lxc-ls", "--fancy", "--format", "json").Output()
 	if err != nil {
 		return nil
 	}
@@ -34,7 +34,7 @@ func (lxcRuntime) List() []*model.ContainerMatch {
 func (lxcRuntime) HostPID(id string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "lxc-info", "-n", id, "-p", "-H").Output()
+	out, err := sysbin.Tool(ctx, "lxc-info", "-n", id, "-p", "-H").Output()
 	if err != nil {
 		return 0
 	}

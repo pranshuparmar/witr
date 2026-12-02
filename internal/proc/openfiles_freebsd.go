@@ -3,10 +3,10 @@
 package proc
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -14,7 +14,7 @@ import (
 // Non-file entries (pipes, sockets, kqueue) and obvious noise are dropped so
 // the result resembles "files a user would recognize on disk".
 func ListAllOpenFiles() []*model.LockedFile {
-	out, err := exec.Command("fstat").Output()
+	out, err := sysbin.Command("fstat").Output()
 	if err != nil {
 		return nil
 	}

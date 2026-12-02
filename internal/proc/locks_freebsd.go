@@ -3,10 +3,10 @@
 package proc
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -14,7 +14,7 @@ import (
 // expose a clean system-wide lock table the way /proc/locks does, so this is
 // best-effort: lines whose path or fd flags indicate a lock are emitted.
 func ListLockedFiles() []*model.LockedFile {
-	out, err := exec.Command("fstat").Output()
+	out, err := sysbin.Command("fstat").Output()
 	if err != nil {
 		return nil
 	}

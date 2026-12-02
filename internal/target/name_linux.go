@@ -5,12 +5,12 @@ package target
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 func ResolveName(name string, exact bool) ([]int, error) {
@@ -124,7 +124,7 @@ func resolveSystemdServiceMainPID(name string) (int, error) {
 	if !strings.HasSuffix(svcName, ".service") {
 		svcName += ".service"
 	}
-	out, err := exec.Command("systemctl", "show", "-p", "MainPID", "--value", "--", svcName).Output()
+	out, err := sysbin.Command("systemctl", "show", "-p", "MainPID", "--value", "--", svcName).Output()
 	if err != nil {
 		return 0, err
 	}

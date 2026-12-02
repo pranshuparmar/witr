@@ -1,0 +1,279 @@
+//go:build unix
+
+package sysbin
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"os/user"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// entry is one file in a fake filesystem.
+type entry struct {
+	mode     fs.FileMode
+	uid, gid uint32
+	link     string
+}
+
+type fakeInfo struct {
+	name string
+	e    entry
+}
+
+func (f fakeInfo) Name() string       { return f.name }
+func (f fakeInfo) Size() int64        { return 0 }
+func (f fakeInfo) Mode() fs.FileMode  { return f.e.mode }
+func (f fakeInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeInfo) IsDir() bool        { return f.e.mode.IsDir() }
+func (f fakeInfo) Sys() any           { return &syscall.Stat_t{Uid: f.e.uid, Gid: f.e.gid} }
+
+func dir(uid, gid uint32, perm fs.FileMode) entry {
+	return entry{mode: fs.ModeDir | perm, uid: uid, gid: gid}
+}
+func file(uid, gid uint32, perm fs.FileMode) entry { return entry{mode: perm, uid: uid, gid: gid} }
+func link(to string) entry                         { return entry{mode: fs.ModeSymlink | 0o777, link: to} }
+
+// useFS points the package's file lookups at a fake filesystem, running as
+// uid, for the length of the test.
+func useFS(t *testing.T, files map[string]entry, uid int) {
+	t.Helper()
+	oldEuid, oldLstat, oldStat, oldReadlink := geteuid, lstat, stat, readlink
+	t.Cleanup(func() { geteuid, lstat, stat, readlink = oldEuid, oldLstat, oldStat, oldReadlink })
+	geteuid = func() int { return uid }
+	lstat = func(p string) (fs.FileInfo, error) {
+		e, ok := files[filepath.Clean(p)]
+		if !ok {
+			return nil, fs.ErrNotExist
+		}
+		return fakeInfo{filepath.Base(p), e}, nil
+	}
+	readlink = func(p string) (string, error) {
+		e, ok := files[filepath.Clean(p)]
+		if !ok || e.link == "" {
+			return "", fs.ErrInvalid
+		}
+		return e.link, nil
+	}
+	stat = func(p string) (fs.FileInfo, error) {
+		for i := 0; i < maxLinks; i++ {
+			fi, err := lstat(p)
+			if err != nil {
+				return nil, err
+			}
+			if fi.Mode()&fs.ModeSymlink == 0 {
+				return fi, nil
+			}
+			to, _ := readlink(p)
+			if !filepath.IsAbs(to) {
+				to = filepath.Join(filepath.Dir(p), to)
+			}
+			p = to
+		}
+		return nil, fs.ErrInvalid
+	}
+}
+
+// machine is a small filesystem with the shapes that matter.
+func machine() map[string]entry {
+	return map[string]entry{
+		"/":                               dir(0, 0, 0o755),
+		"/usr":                            dir(0, 0, 0o755),
+		"/usr/bin":                        dir(0, 0, 0o755),
+		"/usr/bin/docker":                 file(0, 0, 0o755),
+		"/usr/bin/ps":                     file(0, 0, 0o755),
+		"/usr/bin/busybox":                file(0, 0, 0o755),
+		"/usr/bin/top":                    link("busybox"),
+		"/usr/bin/groupw":                 file(0, 0, 0o775),
+		"/usr/bin/staffw":                 file(0, 50, 0o775),
+		"/bin":                            link("usr/bin"),
+		"/usr/local":                      dir(0, 0, 0o755),
+		"/usr/local/bin":                  dir(0, 0, 0o755),
+		"/usr/local/bin/docker":           link("/Applications/Docker.app/docker"),
+		"/usr/local/bin/wheeldock":        link("/Wheel/docker"),
+		"/usr/local/bin/loop":             link("/usr/local/bin/loop"),
+		"/Applications":                   dir(0, 80, 0o775),
+		"/Applications/Docker.app":        dir(501, 80, 0o755),
+		"/Applications/Docker.app/docker": file(501, 80, 0o755),
+		"/Wheel":                          dir(0, 0, 0o775),
+		"/Wheel/docker":                   file(0, 0, 0o755),
+		"/opt":                            dir(0, 0, 0o755),
+		"/opt/homebrew":                   dir(501, 80, 0o755),
+		"/opt/homebrew/bin":               dir(501, 80, 0o755),
+		"/opt/homebrew/bin/docker":        file(501, 80, 0o755),
+		"/opt/homebrew/bin/ps":            file(501, 80, 0o755),
+		"/opt/homebrew/bin/tmux":          file(501, 80, 0o755),
+		"/home":                           dir(0, 0, 0o755),
+		"/home/u":                         dir(1000, 1000, 0o750),
+		"/home/u/bin":                     dir(1000, 1000, 0o755),
+		"/home/u/bin/ps":                  link("/usr/bin/ps"),
+		"/tmp":                            dir(0, 0, 0o1777),
+		"/tmp/ps":                         file(0, 0, 0o755),
+		"/usr/share":                      dir(0, 0, 0o755),
+		"/usr/share/notexec":              file(0, 0, 0o644),
+	}
+}
+
+func TestTrusted(t *testing.T) {
+	useFS(t, machine(), 0)
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"/usr/bin/docker", true},
+		{"/usr/bin/top", true},     // a relative link to a root-only file
+		{"/bin/ps", true},          // through a symlinked folder (merged /usr)
+		{"/usr/bin/groupw", true},  // group-writable by root's own group
+		{"/usr/bin/staffw", false}, // group-writable by another group
+		{"/opt/homebrew/bin/docker", false},
+		{"/usr/local/bin/docker", false},   // links into a folder the admin group can write
+		{"/usr/local/bin/wheeldock", true}, // links into one only root's group can write
+		{"/home/u/bin/ps", false},          // the link itself sits in a user's folder
+		{"/tmp/ps", false},                 // a world-writable folder, sticky or not
+		{"/usr/local/bin/loop", false},     // a symlink loop
+		{"/usr/bin", false},                // a folder, not a program
+		{"/usr/bin/missing", false},
+		{"usr/bin/docker", false}, // relative
+	}
+	for _, c := range cases {
+		if got := Trusted(c.path); got != c.want {
+			t.Errorf("Trusted(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+}
+
+func TestFind(t *testing.T) {
+	useFS(t, machine(), 0)
+	t.Setenv("PATH", "relative/bin:/home/u/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin")
+	cases := []struct {
+		name        string
+		wantPath    string
+		wantTrusted bool
+	}{
+		{"ps", "/usr/bin/ps", true},               // past the user's and Homebrew's copies
+		{"docker", "/usr/bin/docker", true},       // past Homebrew's and Docker Desktop's link
+		{"tmux", "/opt/homebrew/bin/tmux", false}, // only an untrusted copy
+		{"missing", "", false},
+		{"/usr/bin/docker", "/usr/bin/docker", true}, // a path is checked as given
+		{"/opt/homebrew/bin/docker", "/opt/homebrew/bin/docker", false},
+		{"/usr/share/notexec", "", false},
+	}
+	for _, c := range cases {
+		path, trusted := Find(c.name)
+		if path != c.wantPath || trusted != c.wantTrusted {
+			t.Errorf("Find(%q) = %q, %v; want %q, %v", c.name, path, trusted, c.wantPath, c.wantTrusted)
+		}
+	}
+}
+
+func TestFindUnprivileged(t *testing.T) {
+	useFS(t, machine(), 1000)
+	t.Setenv("PATH", "/opt/homebrew/bin:/usr/bin")
+	if path, trusted := Find("docker"); path != "docker" || !trusted {
+		t.Errorf(`Find("docker") as a user = %q, %v; want "docker", true (PATH decides as before)`, path, trusted)
+	}
+	if got := Path("tmux"); got != "tmux" {
+		t.Errorf(`Path("tmux") as a user = %q, want "tmux"`, got)
+	}
+	cmd := Tool(context.Background(), "tmux", "ls")
+	if cmd.Err != nil || cmd.SysProcAttr != nil {
+		t.Errorf("Tool as a user changed the command: Err %v, SysProcAttr %v", cmd.Err, cmd.SysProcAttr)
+	}
+}
+
+// useSudo sets the variables sudo sets, naming a user the stubbed lookup
+// knows, or (set false) clears them.
+func useSudo(t *testing.T, set bool) {
+	t.Helper()
+	old := lookupUser
+	t.Cleanup(func() { lookupUser = old })
+	lookupUser = func(name string) (*user.User, error) {
+		if name != "someone" {
+			return nil, errors.New("unknown user")
+		}
+		return &user.User{Username: "someone", HomeDir: "/home/someone"}, nil
+	}
+	for k, v := range map[string]string{"SUDO_UID": "1000", "SUDO_GID": "1000", "SUDO_USER": "someone"} {
+		if !set {
+			v = ""
+		}
+		t.Setenv(k, v)
+	}
+}
+
+func TestToolAsRoot(t *testing.T) {
+	useFS(t, machine(), 0)
+	t.Setenv("PATH", "/opt/homebrew/bin:/usr/bin")
+	ctx := context.Background()
+
+	t.Run("trusted runs as root", func(t *testing.T) {
+		useSudo(t, true)
+		cmd := Tool(ctx, "docker", "ps")
+		if cmd.Path != "/usr/bin/docker" || cmd.SysProcAttr != nil || cmd.Err != nil {
+			t.Errorf("Tool(docker) = %q, SysProcAttr %v, Err %v; want /usr/bin/docker as root", cmd.Path, cmd.SysProcAttr, cmd.Err)
+		}
+		if !Available("docker") {
+			t.Error("Available(docker) = false, want true")
+		}
+	})
+
+	t.Run("untrusted runs as the sudo user", func(t *testing.T) {
+		useSudo(t, true)
+		cmd := Tool(ctx, "tmux", "ls")
+		if cmd.Path != "/opt/homebrew/bin/tmux" || cmd.Err != nil {
+			t.Fatalf("Tool(tmux) = %q, Err %v; want Homebrew's tmux", cmd.Path, cmd.Err)
+		}
+		if cmd.SysProcAttr == nil || cmd.SysProcAttr.Credential == nil || cmd.SysProcAttr.Credential.Uid != 1000 {
+			t.Errorf("Tool(tmux) under sudo doesn't run as uid 1000: %+v", cmd.SysProcAttr)
+		}
+		if !Available("tmux") {
+			t.Error("Available(tmux) under sudo = false, want true")
+		}
+	})
+
+	t.Run("untrusted without sudo doesn't run", func(t *testing.T) {
+		useSudo(t, false)
+		cmd := Tool(ctx, "tmux", "ls")
+		if !errors.Is(cmd.Err, ErrUntrusted) {
+			t.Fatalf("Tool(tmux) as root without sudo: Err %v, want ErrUntrusted", cmd.Err)
+		}
+		if _, err := cmd.Output(); !errors.Is(err, ErrUntrusted) {
+			t.Errorf("running it gave %v, want ErrUntrusted", err)
+		}
+		if Available("tmux") {
+			t.Error("Available(tmux) as root without sudo = true, want false")
+		}
+	})
+
+	t.Run("system tools come only from root's folders", func(t *testing.T) {
+		useSudo(t, true)
+		if cmd := Command("ps", "-p", "1"); cmd.Path != "/usr/bin/ps" {
+			t.Errorf("Command(ps).Path = %q, want /usr/bin/ps", cmd.Path)
+		}
+		t.Setenv("PATH", "/opt/homebrew/bin")
+		cmd := CommandContext(ctx, "ps", "-p", "1")
+		if !errors.Is(cmd.Err, ErrUntrusted) {
+			t.Errorf("CommandContext(ps) with only Homebrew's copy: Err %v, want ErrUntrusted", cmd.Err)
+		}
+		if cmd := Command("missing"); errors.Is(cmd.Err, ErrUntrusted) {
+			t.Error("a program that isn't installed reads as untrusted, want exec's own not-found error")
+		}
+	})
+}
+
+// TestTrustedLive checks the real filesystem: a program in a temporary folder
+// is never trusted, whoever runs the test.
+func TestTrustedLive(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "tool")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if Trusted(p) {
+		t.Errorf("Trusted(%q) = true for a file in a temporary folder", p)
+	}
+}

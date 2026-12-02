@@ -3,11 +3,11 @@
 package proc
 
 import (
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -16,7 +16,7 @@ func GetFileContext(pid int) *model.FileContext {
 	ctx := &model.FileContext{}
 
 	// Run fstat once and reuse output for both open file count and lock detection
-	fstatOutput, _ := exec.Command("fstat", "-p", strconv.Itoa(pid)).Output()
+	fstatOutput, _ := sysbin.Command("fstat", "-p", strconv.Itoa(pid)).Output()
 
 	openFiles, fileLimit := getOpenFileCount(fstatOutput, pid)
 	ctx.OpenFiles = openFiles
@@ -64,7 +64,7 @@ func getOpenFileCount(fstatOut []byte, pid int) (int, int) {
 // getFileLimit returns the file descriptor limit for a process
 func getFileLimit(pid int) int {
 	// Try procstat to get limits
-	out, err := exec.Command("procstat", "-l", strconv.Itoa(pid)).Output()
+	out, err := sysbin.Command("procstat", "-l", strconv.Itoa(pid)).Output()
 	if err == nil {
 		// Parse procstat -l output for openfiles limit
 		for line := range strings.Lines(string(out)) {

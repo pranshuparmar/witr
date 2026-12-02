@@ -5,12 +5,12 @@ package proc
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"golang.org/x/sys/unix"
 )
@@ -26,7 +26,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	// Format: pid(0) ppid(1) uid(2) jid(3) state(4) pcpu(5) rss(6) time(7) lstart(8-12) args(13+)
 	// comm is excluded because it can contain spaces, which breaks strings.Fields parsing.
 	// The display name is derived from args instead.
-	cmd := exec.Command("ps", "-p", pidStr,
+	cmd := sysbin.Command("ps", "-p", pidStr,
 		"-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "jid=",
 		"-o", "state=", "-o", "pcpu=", "-o", "rss=", "-o", "time=",
 		"-o", "lstart=", "-o", "args=")
@@ -185,7 +185,7 @@ var (
 // resolved once rather than spawning sysctl on every ancestry hop.
 func totalMemoryBytes() uint64 {
 	totalMemOnce.Do(func() {
-		out, err := exec.Command("sysctl", "-n", "hw.physmem").Output()
+		out, err := sysbin.Command("sysctl", "-n", "hw.physmem").Output()
 		if err != nil {
 			return
 		}
@@ -198,7 +198,7 @@ func totalMemoryBytes() uint64 {
 func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
 	cwd = "unknown"
 
-	out, err := exec.Command("procstat", "-f", strconv.Itoa(pid)).Output()
+	out, err := sysbin.Command("procstat", "-f", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return cwd, ""
 	}
@@ -308,7 +308,7 @@ func detectRcService(pid int) string {
 }
 
 func resolveJailName(jid string) string {
-	out, err := exec.Command("jls", "-j", jid, "name").Output()
+	out, err := sysbin.Command("jls", "-j", jid, "name").Output()
 	if err != nil {
 		return ""
 	}

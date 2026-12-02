@@ -5,10 +5,10 @@ package proc
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -31,7 +31,7 @@ func (jailRuntime) List() []*model.ContainerMatch {
 func jailListJSON() ([]*model.ContainerMatch, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "jls", "--libxo=json", "jid", "name", "host.hostname", "path", "dying").Output()
+	out, err := sysbin.CommandContext(ctx, "jls", "--libxo=json", "jid", "name", "host.hostname", "path", "dying").Output()
 	if err != nil {
 		return nil, false
 	}
@@ -69,7 +69,7 @@ func jailListJSON() ([]*model.ContainerMatch, bool) {
 func jailListText() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "jls", "-h", "jid", "name", "host.hostname", "path", "dying").Output()
+	out, err := sysbin.CommandContext(ctx, "jls", "-h", "jid", "name", "host.hostname", "path", "dying").Output()
 	if err != nil {
 		return nil
 	}
@@ -104,7 +104,7 @@ func jailListText() []*model.ContainerMatch {
 func (jailRuntime) HostPID(id string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-J", id, "-o", "pid=").Output()
+	out, err := sysbin.CommandContext(ctx, "ps", "-J", id, "-o", "pid=").Output()
 	if err != nil {
 		return 0
 	}
