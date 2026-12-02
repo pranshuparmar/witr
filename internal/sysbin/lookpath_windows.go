@@ -99,6 +99,6 @@ func mayMatch(pattern string) bool {
 	if err != nil {
 		return !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) && !errors.Is(err, windows.ERROR_PATH_NOT_FOUND)
 	}
-	windows.FindClose(h)
+	_ = windows.FindClose(h)
 	return true
 }

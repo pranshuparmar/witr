@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func resetLookups(t *testing.T) {
@@ -68,11 +70,15 @@ func TestLookPathAgreesWithExec(t *testing.T) {
 			t.Setenv("PATH", c.path)
 			t.Setenv("PATHEXT", c.pathext)
 			if c.pathext == "" {
-				os.Unsetenv("PATHEXT")
+				if err := os.Unsetenv("PATHEXT"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			t.Setenv("NoDefaultCurrentDirectoryInExePath", "")
 			if !c.noDot {
-				os.Unsetenv("NoDefaultCurrentDirectoryInExePath")
+				if err := os.Unsetenv("NoDefaultCurrentDirectoryInExePath"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for _, name := range names {
 				resetLookups(t)
@@ -109,6 +115,63 @@ func TestAbsent(t *testing.T) {
 	t.Setenv("PATHEXT", ";")
 	if absent("witre2e-gone") {
 		t.Error("absent with a PATHEXT that lists nothing, where exec tries the bare name")
+	}
+}
+
+// setDACL replaces path's permissions with sddl's, not inheriting any.
+func setDACL(t *testing.T, path, sddl string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A folder that can be passed through but not listed fails the directory
+// query, yet exec.LookPath finds a program in it, so it mustn't count as
+// holding nothing.
+func TestLookPathInFolderThatCantBeListed(t *testing.T) {
+	resetLookups(t)
+	bin := t.TempDir()
+	exe := filepath.Join(bin, "witre2e-unlisted.exe")
+	touch(t, exe)
+	// Everyone: all rights but listing on the folder, all rights on what's in it.
+	setDACL(t, bin, "D:P(A;;0x1F01FE;;;WD)(A;OICIIO;FA;;;WD)")
+	t.Cleanup(func() { setDACL(t, bin, "D:P(A;OICI;FA;;;WD)") })
+	t.Chdir(t.TempDir())
+	t.Setenv("PATH", bin)
+	t.Setenv("PATHEXT", ".EXE")
+
+	p, err := windows.UTF16PtrFromString(filepath.Join(bin, "witre2e-unlisted.*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data windows.Win32finddata
+	if h, err := windows.FindFirstFile(p, &data); err == nil {
+		_ = windows.FindClose(h)
+		t.Fatal("the folder can still be listed; the case isn't set up")
+	} else if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Fatalf("listing the folder: %v; want access denied", err)
+	}
+
+	if absent("witre2e-unlisted") {
+		t.Error("absent: a folder that can't be listed counted as holding nothing")
+	}
+	want, wantErr := exec.LookPath("witre2e-unlisted")
+	if wantErr != nil || want != exe {
+		t.Fatalf("exec.LookPath = %q, %v; want %q", want, wantErr, exe)
+	}
+	if got, err := lookPath("witre2e-unlisted"); err != nil || got != want {
+		t.Errorf("lookPath = %q, %v; want %q", got, err, want)
 	}
 }
 
