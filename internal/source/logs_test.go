@@ -54,6 +54,7 @@ func TestWindowsServiceLogs(t *testing.T) {
 // pm2's pid files name an app by a mangled name and its id; the id is what
 // pm2 logs can be given.
 func TestPm2AppID(t *testing.T) {
+	posixShell(t)
 	home := t.TempDir()
 	pids := filepath.Join(home, "pids")
 	if err := os.Mkdir(pids, 0o755); err != nil {
@@ -88,6 +89,7 @@ func TestPm2LogsHome(t *testing.T) {
 	orig := ownPM2Home
 	ownPM2Home = func() string { return "/home/alice/.pm2" }
 	defer func() { ownPM2Home = orig }()
+	posixShell(t)
 	for home, want := range map[string]string{
 		"/home/alice/.pm2":   "pm2 logs",
 		"/home/alice/.pm2/":  "pm2 logs",
@@ -99,6 +101,23 @@ func TestPm2LogsHome(t *testing.T) {
 		if got := pm2Logs(daemon, nil); got != want {
 			t.Errorf("home %q: %q, want %q", home, got, want)
 		}
+	}
+}
+
+// On Windows the Logs command is written for PowerShell.
+func TestPm2LogsPowerShell(t *testing.T) {
+	orig, origShell := ownPM2Home, windowsShell
+	ownPM2Home = func() string { return `C:\Users\alice\.pm2` }
+	windowsShell = true
+	defer func() { ownPM2Home, windowsShell = orig, origShell }()
+	daemon := model.Process{Cmdline: `node.exe C:\npm\node_modules\pm2\lib\Daemon.js`, Env: []string{`PM2_HOME=C:\pm2 home's`}}
+	app := model.Process{Env: []string{"name=web app", "pm_id=0"}}
+	want := `$env:PM2_HOME='C:\pm2 home''s'; pm2 logs 'web app'`
+	if got := pm2Logs(daemon, []model.Process{app}); got != want {
+		t.Errorf("pm2Logs = %q, want %q", got, want)
+	}
+	if got := pm2Logs(model.Process{}, []model.Process{{Env: []string{"name=api", "pm_id=1"}}}); got != "pm2 logs api" {
+		t.Errorf("pm2Logs in the default home = %q, want %q", got, "pm2 logs api")
 	}
 }
 

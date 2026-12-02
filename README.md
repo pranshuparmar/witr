@@ -1122,7 +1122,7 @@ Examples:
 
 A cron job, or a program a process manager keeps running, is credited to cron or that manager rather than to the shell it runs in or the service manager behind it; the description says what runs the manager itself (for example `which systemd runs as cron.service`).
 
-When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read): `journalctl -u <unit>` for systemd (`--user` for a user's own units), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, cron's own log for a cron job, `pm2 logs <app>` for PM2 (with `PM2_HOME` when the app's pm2 isn't your own), and `supervisorctl tail <program>` for supervisord.
+When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read): `journalctl -u <unit>` for systemd (`--user` for a user's own units), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, cron's own log for a cron job, `pm2 logs <app>` for PM2 (with `PM2_HOME` when the app's pm2 isn't your own, written for PowerShell on Windows), and `supervisorctl tail <program>` for supervisord.
 
 Only **one primary source** is selected. If the original parent has exited and nothing about the process itself (its container, service unit, login session or app scope, or launchd job) explains it, the source is reported as `unknown` rather than guessed. On systems without such a service manager it stays `init`, with a note that init only adopted it.
 

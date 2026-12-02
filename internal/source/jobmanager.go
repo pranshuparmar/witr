@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -33,6 +34,11 @@ var jobSupervisors = map[string]string{
 // interpreter matches the runtimes a process manager may run under, so the
 // script it runs names it (python3 /usr/bin/supervisord).
 var interpreter = regexp.MustCompile(`^(python[0-9.]*|node|nodejs|ruby|perl)$`)
+
+// managerScripts name a process manager by the script its daemon runs, for
+// where its command line doesn't name it: pm2 retitles its daemon on Unix,
+// but on Windows the command line stays node.exe …\pm2\lib\Daemon.js.
+var managerScripts = map[string]string{"/pm2/lib/daemon.js": "pm2"}
 
 // detectJobManager finds the cron daemon or process manager that started the
 // target: the nearest one above it, past whatever ran in between (the shell a
@@ -89,7 +95,7 @@ func managerNames(p model.Process) []string {
 		return strings.TrimSuffix(s, ".exe")
 	}
 	names := []string{clean(p.Command)}
-	fields := strings.Fields(p.Cmdline)
+	fields := procpkg.SplitCommandLine(p.Cmdline)
 	if len(fields) == 0 {
 		return names
 	}
@@ -98,6 +104,12 @@ func managerNames(p model.Process) []string {
 		for _, arg := range fields[1:] {
 			if !strings.HasPrefix(arg, "-") {
 				names = append(names, clean(arg))
+				script := strings.ToLower(strings.ReplaceAll(arg, `\`, "/"))
+				for suffix, name := range managerScripts {
+					if strings.HasSuffix(script, suffix) {
+						names = append(names, name)
+					}
+				}
 				break
 			}
 		}

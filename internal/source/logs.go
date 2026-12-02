@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -49,15 +50,19 @@ var pm2Home = regexp.MustCompile(`God Daemon \((.+)\)$`)
 // its files elsewhere than the ~/.pm2 of whoever runs witr (a home of its own,
 // or another user's), as plain "pm2 logs" would read that one, and names the
 // app: by the name pm2 puts in its environment (with pm_id), or else by the
-// id in its pid file. Without either it covers every app.
+// id in its pid file. Without either it covers every app. The daemon's home
+// is in its title on Unix; on Windows, which keeps no title in the command
+// line, it's the PM2_HOME the daemon was started with, if any.
 func pm2Logs(daemon model.Process, below []model.Process) string {
 	cmd := "pm2 logs"
 	home := ""
 	if m := pm2Home.FindStringSubmatch(daemon.Cmdline); m != nil {
 		home = m[1]
-		if filepath.Clean(home) != filepath.Clean(ownPM2Home()) {
-			cmd = "PM2_HOME=" + shellWord(home) + " " + cmd
-		}
+	} else {
+		home = envValue(daemon.Env, "PM2_HOME")
+	}
+	if home != "" && filepath.Clean(home) != filepath.Clean(ownPM2Home()) {
+		cmd = withEnv("PM2_HOME", home, cmd)
 	}
 	for _, p := range below {
 		var name string
@@ -71,7 +76,7 @@ func pm2Logs(daemon model.Process, below []model.Process) string {
 			}
 		}
 		if managed && name != "" {
-			return cmd + " " + shellWord(name)
+			return cmd + " " + commandWord(name)
 		}
 	}
 	if home != "" && len(below) > 0 {
@@ -151,6 +156,46 @@ func supervisordLogs(below []model.Process) string {
 		return cmd + " tail " + shellWord(name)
 	}
 	return ""
+}
+
+// envValue is the value of key in env, a process's environment.
+func envValue(env []string, key string) string {
+	for _, e := range env {
+		if k, v, ok := strings.Cut(e, "="); ok && k == key {
+			return v
+		}
+	}
+	return ""
+}
+
+// windowsShell is whether commands are written for PowerShell, the shell
+// people use on Windows, rather than a POSIX shell. A variable for tests.
+var windowsShell = runtime.GOOS == "windows"
+
+// withEnv is cmd run with the variable key set to value, written for the
+// shell people use here.
+func withEnv(key, value, cmd string) string {
+	if windowsShell {
+		return "$env:" + key + "=" + powerShellWord(value, true) + "; " + cmd
+	}
+	return key + "=" + shellWord(value) + " " + cmd
+}
+
+// commandWord quotes s as an argument for the shell people use here.
+func commandWord(s string) string {
+	if windowsShell {
+		return powerShellWord(s, false)
+	}
+	return shellWord(s)
+}
+
+// powerShellWord quotes s for PowerShell when it needs it (always, when
+// always is set), in single quotes, where only a single quote is special.
+func powerShellWord(s string, always bool) string {
+	if !always && s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:+,=-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 // shellWord quotes s for a POSIX shell when it needs it.

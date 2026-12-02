@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -84,12 +85,12 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 // matchCmdlineTokens extracts the executable basename and each argument token
 // from a command line, then looks up each against knownSupervisors by exact match.
 func matchCmdlineTokens(cmdline string, hasShell bool) string {
-	for _, token := range strings.Fields(strings.ToLower(cmdline)) {
+	for _, token := range procpkg.SplitCommandLine(strings.ToLower(cmdline)) {
 		// Skip flags and env assignments
 		if strings.HasPrefix(token, "-") || strings.Contains(token, "=") {
 			continue
 		}
-		base := filepath.Base(token)
+		base := strings.TrimSuffix(filepath.Base(token), ".exe")
 		if label, ok := knownSupervisors[base]; ok {
 			if label == "init" && hasShell {
 				continue

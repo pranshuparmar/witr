@@ -16,10 +16,19 @@ const (
 	jobPID   = 5000005
 )
 
+// posixShell writes Logs commands for a POSIX shell, whatever the test host.
+func posixShell(t *testing.T) {
+	t.Helper()
+	orig := windowsShell
+	windowsShell = false
+	t.Cleanup(func() { windowsShell = orig })
+}
+
 func TestDetectJobManager(t *testing.T) {
 	orig := ownPM2Home
 	ownPM2Home = func() string { return "/home/deploy/.pm2" }
 	defer func() { ownPM2Home = orig }()
+	posixShell(t)
 	tests := []struct {
 		name     string
 		chain    []model.Process
@@ -91,6 +100,18 @@ func TestDetectJobManager(t *testing.T) {
 				{PID: jobPID, Command: "node", Cmdline: "node /srv/app/server.js", Env: []string{"name=x"}},
 			},
 			wantType: model.SourceSupervisor, wantName: "pm2", wantPID: "5000001", wantLogs: "pm2 logs",
+		},
+		{
+			// A daemon whose command line wasn't retitled (as on Windows) is
+			// known by the script it runs, and its home by its environment.
+			name: "pm2 daemon known by its script, with PM2_HOME in its environment",
+			chain: []model.Process{
+				{PID: 1, Command: "systemd"},
+				{PID: cronPID, Command: "node", Cmdline: "node /usr/lib/node_modules/pm2/lib/Daemon.js", Env: []string{"PM2_HOME=/srv/pm2home"}},
+				{PID: jobPID, Command: "node", Cmdline: "node /srv/app.js", Env: []string{"name=api", "pm_id=3"}},
+			},
+			wantType: model.SourceSupervisor, wantName: "pm2", wantPID: "5000001",
+			wantLogs: "PM2_HOME=/srv/pm2home pm2 logs api",
 		},
 		{
 			name: "supervisord run by its interpreter",

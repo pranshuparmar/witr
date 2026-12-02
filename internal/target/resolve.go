@@ -2,11 +2,11 @@ package target
 
 import (
 	"fmt"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -52,40 +52,10 @@ func matchesExactToken(cmdline, name string) bool {
 	return false
 }
 
-// splitCmdlineTokens splits a command line into argv tokens. Windows command
-// lines quote arguments containing spaces with double quotes; apostrophes are
-// ordinary characters there. Other platforms join argv with spaces without
-// shell quoting, so strings.Fields is the correct splitter.
+// splitCmdlineTokens splits a command line into argv tokens, as the process's
+// own OS does (proc.SplitCommandLine).
 func splitCmdlineTokens(cmdline string) []string {
-	if runtime.GOOS != "windows" {
-		return strings.Fields(cmdline)
-	}
-	return splitWindowsCmdline(cmdline)
-}
-
-// splitWindowsCmdline splits a Windows command line, honouring double-quoted
-// arguments. A single quote is data, not a quote delimiter.
-func splitWindowsCmdline(cmdline string) []string {
-	var tokens []string
-	var current strings.Builder
-	inQuotes := false
-	for _, r := range cmdline {
-		switch {
-		case r == '"':
-			inQuotes = !inQuotes
-		case r == ' ' && !inQuotes:
-			if current.Len() > 0 {
-				tokens = append(tokens, current.String())
-				current.Reset()
-			}
-		default:
-			current.WriteRune(r)
-		}
-	}
-	if current.Len() > 0 {
-		tokens = append(tokens, current.String())
-	}
-	return tokens
+	return procpkg.SplitCommandLine(cmdline)
 }
 
 func Resolve(t model.Target, exact bool) ([]int, error) {
