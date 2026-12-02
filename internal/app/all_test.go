@@ -44,6 +44,13 @@ func TestParseSince(t *testing.T) {
 		"1h":                  now.Add(-time.Hour),
 		"2d":                  now.Add(-48 * time.Hour),
 		"1d12h":               now.Add(-36 * time.Hour),
+		"1.5d":                now.Add(-36 * time.Hour),
+		".5d":                 now.Add(-12 * time.Hour),
+		"1.5d12h":             now.Add(-48 * time.Hour),
+		"12h1d":               now.Add(-36 * time.Hour),
+		"1d1d":                now.Add(-48 * time.Hour),
+		"+1d":                 now.Add(-24 * time.Hour),
+		"0.1d":                now.Add(-144 * time.Minute),
 		"2026-11-29 10:00":    time.Date(2026, 11, 29, 10, 0, 0, 0, time.Local),
 		"2026-11-28":          time.Date(2026, 11, 28, 0, 0, 0, 0, time.Local),
 		"2026-11-29T10:00:05": time.Date(2026, 11, 29, 10, 0, 5, 0, time.Local),
@@ -55,7 +62,7 @@ func TestParseSince(t *testing.T) {
 			t.Errorf("parseSince(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"yesterday", "-1h", "2026-13-01", "1x"} {
+	for _, bad := range []string{"yesterday", "-1h", "-1d", "2026-13-01", "1x", "1.5.5d", "d", "1dd", "1d x", "999999999999d"} {
 		if _, err := parseSince(bad, now); err == nil {
 			t.Errorf("parseSince(%q) should fail", bad)
 		}

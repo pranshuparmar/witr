@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"os/user"
 	"regexp"
@@ -469,7 +470,41 @@ func positiveInts(values []string, what string, target model.TargetType) ([]int,
 	return out, nil
 }
 
-var daysPattern = regexp.MustCompile(`(\d+)d`)
+// durationTerm is one number and unit of a duration, as time.ParseDuration
+// reads them: 90m, 1.5h, .5d.
+var durationTerm = regexp.MustCompile(`(\d+\.?\d*|\.\d+)([^\d.]+)`)
+
+// expandDays rewrites the day terms of a duration (2d, 1.5d) into
+// nanoseconds, which time.ParseDuration reads; it has no unit for days.
+// Fractions count as they do for its own units. Anything that isn't a whole
+// duration comes back unchanged, for ParseDuration to reject.
+func expandDays(s string) string {
+	sign, rest := "", s
+	if strings.HasPrefix(rest, "+") || strings.HasPrefix(rest, "-") {
+		sign, rest = rest[:1], rest[1:]
+	}
+	var b strings.Builder
+	at := 0
+	for _, m := range durationTerm.FindAllStringSubmatchIndex(rest, -1) {
+		if m[0] != at {
+			return s
+		}
+		at = m[1]
+		if unit := rest[m[4]:m[5]]; unit != "d" {
+			b.WriteString(rest[m[0]:m[1]])
+			continue
+		}
+		perHour, err := time.ParseDuration(rest[m[2]:m[3]] + "h")
+		if err != nil || perHour > time.Duration(math.MaxInt64)/24 {
+			return s
+		}
+		b.WriteString(strconv.FormatInt(int64(perHour*24), 10) + "ns")
+	}
+	if at != len(rest) {
+		return s
+	}
+	return sign + b.String()
+}
 
 // sinceLayouts are the times --since takes, in local time; a time of day
 // alone means today.
@@ -484,14 +519,10 @@ var sinceLayouts = []string{
 	"15:04",
 }
 
-// parseSince reads --since: a duration back from now (90m, 1h, 2d, 1d12h) or
-// a time.
+// parseSince reads --since: a duration back from now (90m, 1h, 2d, 1.5d,
+// 1d12h) or a time.
 func parseSince(s string, now time.Time) (time.Time, error) {
-	hours := daysPattern.ReplaceAllStringFunc(s, func(m string) string {
-		days, _ := strconv.Atoi(strings.TrimSuffix(m, "d"))
-		return strconv.Itoa(days*24) + "h"
-	})
-	if d, err := time.ParseDuration(hours); err == nil && d >= 0 {
+	if d, err := time.ParseDuration(expandDays(s)); err == nil && d >= 0 {
 		return now.Add(-d), nil
 	}
 	for _, layout := range sinceLayouts {

@@ -1440,10 +1440,9 @@ function allSpec(targets, flags, filters, nowMs) {
 }
 
 // parseSince mirrors app.parseSince: a duration back from now (90m, 1h, 2d,
-// 1d12h) or a time. The playground's clock is UTC.
+// 1.5d, 1d12h) or a time. The playground's clock is UTC.
 function parseSince(s, nowMs) {
-  const hours = s.replace(/(\d+)d/g, (_, n) => `${parseInt(n, 10) * 24}h`);
-  const d = parseGoDuration(hours);
+  const d = parseGoDuration(s, true);
   if (d != null && d >= 0) return nowMs - d;
 
   const now = new Date(nowMs);
@@ -1477,9 +1476,11 @@ function parseSince(s, nowMs) {
   throw new Error(`invalid --since "${s}": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`);
 }
 
-// parseGoDuration reads a Go duration ("1h30m", "90m", "0") in ms, or null.
-function parseGoDuration(s) {
+// parseGoDuration reads a Go duration ("1h30m", "90m", "0") in ms, or null;
+// withDays also takes the day unit --since adds (2d, 1.5d).
+function parseGoDuration(s, withDays = false) {
   const units = { ns: 1e-6, us: 1e-3, 'µs': 1e-3, ms: 1, s: 1000, m: 60000, h: 3600000 };
+  if (withDays) units.d = 86400000;
   let rest = s;
   let sign = 1;
   if (rest[0] === '-' || rest[0] === '+') { sign = rest[0] === '-' ? -1 : 1; rest = rest.slice(1); }
@@ -1487,11 +1488,13 @@ function parseGoDuration(s) {
   if (rest === '') return null;
   let total = 0;
   while (rest !== '') {
-    const m = rest.match(/^(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)/);
+    const m = rest.match(withDays ? /^(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h|d)/ : /^(\d+(?:\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)/);
     if (!m) return null;
     total += parseFloat(m[1]) * units[m[2]];
     rest = rest.slice(m[0].length);
   }
+  // Go's durations stop at about 292 years (int64 nanoseconds).
+  if (total > 9223372036854.775) return null;
   return sign * total;
 }
 
