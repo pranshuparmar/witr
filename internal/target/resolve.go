@@ -29,6 +29,18 @@ func addressOwnerPIDs(addressToPIDs map[string][]int) []int {
 	return pids
 }
 
+// untruncated is a process's name when the system keeps only max characters
+// of it: the program name from argv0, when that begins with what was kept.
+func untruncated(comm, argv0 string, max int) string {
+	if len(comm) < max {
+		return comm
+	}
+	if base := argv0[strings.LastIndex(argv0, "/")+1:]; strings.HasPrefix(base, comm) {
+		return base
+	}
+	return comm
+}
+
 // matchesExactToken checks whether name matches any token in the cmdline,
 // including path components. For example, "core24" matches the argument
 // "/snap/core24/1349" because "core24" is a complete path segment.

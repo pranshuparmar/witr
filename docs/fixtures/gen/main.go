@@ -490,11 +490,16 @@ func resolve(w world, byPID map[int]proc, kind, value string) int {
 		}
 	case "name":
 		lower := strings.ToLower(value)
-		var hits []int
+		var hits, byCmdline []int
 		for _, p := range w.Processes {
-			if strings.Contains(strings.ToLower(p.Command), lower) || strings.Contains(strings.ToLower(p.Cmdline), lower) {
+			if strings.Contains(strings.ToLower(p.Command), lower) {
 				hits = append(hits, p.PID)
+			} else if strings.Contains(strings.ToLower(p.Cmdline), lower) {
+				byCmdline = append(byCmdline, p.PID)
 			}
+		}
+		if len(hits) == 0 {
+			hits = byCmdline
 		}
 		sort.Ints(hits)
 		if len(hits) == 1 {

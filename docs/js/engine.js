@@ -70,20 +70,18 @@ export class Engine {
       .sort((a, b) => a.pid - b.pid);
   }
 
+  // Processes by name, and by command line only when none has the name.
   resolveName(name, exact) {
     const lower = name.toLowerCase();
-    const out = [];
+    const byName = [];
+    const byCmdline = [];
     for (const p of this.world.processes) {
       const comm = (p.command || '').toLowerCase();
       const cmd = (p.cmdline || '').toLowerCase();
-      let match;
-      if (exact) {
-        match = comm === lower || matchesExactToken(cmd, lower);
-      } else {
-        match = comm.includes(lower) || cmd.includes(lower);
-      }
-      if (match) out.push(p.pid);
+      if (exact ? comm === lower : comm.includes(lower)) byName.push(p.pid);
+      else if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
     }
+    const out = byName.length ? byName : byCmdline;
     out.sort((a, b) => a - b);
     return out;
   }

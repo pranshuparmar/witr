@@ -57,3 +57,23 @@ func TestProgramName(t *testing.T) {
 		}
 	}
 }
+
+func TestUntruncated(t *testing.T) {
+	tests := []struct {
+		comm, argv0 string
+		max         int
+		want        string
+	}{
+		{"nginx", "nginx: master process", 15, "nginx"},
+		{"containerd-shim", "/usr/bin/containerd-shim-runc-v2", 15, "containerd-shim-runc-v2"},
+		{"containerd-shim", "containerd-shim-runc-v2", 15, "containerd-shim-runc-v2"},
+		{"kube-controller", "/usr/bin/python3", 15, "kube-controller"},
+		{"witre2e-longname-ov", "/tmp/x/witre2e-longname-over19", 19, "witre2e-longname-over19"},
+		{"witre2e-longname", "/tmp/x/witre2e-longname-over19", 19, "witre2e-longname"},
+	}
+	for _, tt := range tests {
+		if got := untruncated(tt.comm, tt.argv0, tt.max); got != tt.want {
+			t.Errorf("untruncated(%q, %q, %d) = %q, want %q", tt.comm, tt.argv0, tt.max, got, tt.want)
+		}
+	}
+}

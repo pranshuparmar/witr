@@ -25,8 +25,10 @@ func isValidServiceLabel(label string) bool {
 	return validServiceLabelRegex.MatchString(label)
 }
 
+// ResolveName finds processes by name, and by command line only when no
+// process has that name, as on every OS.
 func ResolveName(name string, exact bool) ([]int, error) {
-	var procPIDs []int
+	var byName, byCmdline []int
 
 	lowerName := strings.ToLower(name)
 	skip, nameOnly := callerChain()
@@ -63,23 +65,24 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			match = strings.Contains(comm, lowerName)
 		}
 		if match {
-			procPIDs = append(procPIDs, pid)
+			byName = append(byName, pid)
 			continue
 		}
 		if nameOnly[pid] {
 			continue
 		}
-		// Match against full command line
 		if exact {
 			match = matchesExactToken(args, lowerName)
-			if match {
-				procPIDs = append(procPIDs, pid)
-			}
 		} else {
-			if strings.Contains(args, lowerName) {
-				procPIDs = append(procPIDs, pid)
-			}
+			match = strings.Contains(args, lowerName)
 		}
+		if match {
+			byCmdline = append(byCmdline, pid)
+		}
+	}
+	procPIDs := byName
+	if len(procPIDs) == 0 {
+		procPIDs = byCmdline
 	}
 
 	// Service detection (launchd)

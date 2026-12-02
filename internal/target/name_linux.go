@@ -12,8 +12,10 @@ import (
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
+// ResolveName finds processes by name, and by command line only when no
+// process has that name, as on every OS.
 func ResolveName(name string, exact bool) ([]int, error) {
-	var procPIDs []int
+	var byName, byCmdline []int
 
 	entries, _ := os.ReadDir("/proc")
 	lowerName := strings.ToLower(name)
@@ -35,7 +37,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 
 		comm, err := os.ReadFile("/proc/" + e.Name() + "/comm")
 		if err == nil {
-			commLower := strings.ToLower(strings.TrimSpace(string(comm)))
+			commLower := strings.ToLower(programNameOf(e.Name(), strings.TrimSpace(string(comm))))
 			var match bool
 			if exact {
 				match = commLower == lowerName
@@ -43,11 +45,11 @@ func ResolveName(name string, exact bool) ([]int, error) {
 				match = strings.Contains(commLower, lowerName)
 			}
 			if match {
-				procPIDs = append(procPIDs, pid)
+				byName = append(byName, pid)
 				continue
 			}
 		}
-		if nameOnly[pid] {
+		if nameOnly[pid] || len(byName) > 0 {
 			continue
 		}
 
@@ -62,9 +64,13 @@ func ResolveName(name string, exact bool) ([]int, error) {
 				match = strings.Contains(cmdLower, lowerName)
 			}
 			if match {
-				procPIDs = append(procPIDs, pid)
+				byCmdline = append(byCmdline, pid)
 			}
 		}
+	}
+	procPIDs := byName
+	if len(procPIDs) == 0 {
+		procPIDs = byCmdline
 	}
 
 	// Only consult systemd when the /proc scan found nothing. A running
@@ -98,6 +104,23 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		return nil, fmt.Errorf("no running process or service named %q", name)
 	}
 	return pids, nil
+}
+
+// commLen is the longest name the kernel keeps for a process (TASK_COMM_LEN - 1).
+const commLen = 15
+
+// programNameOf is a process's name: its comm, or, when the kernel cut that
+// short, the program name from its argv[0] that comm begins.
+func programNameOf(pid, comm string) string {
+	if len(comm) < commLen {
+		return comm
+	}
+	cmdline, err := os.ReadFile("/proc/" + pid + "/cmdline")
+	if err != nil {
+		return comm
+	}
+	argv0, _, _ := strings.Cut(string(cmdline), "\x00")
+	return untruncated(comm, argv0, commLen)
 }
 
 // resolveSystemdServiceMainPID tries to resolve a systemd service and returns its MainPID if running.
