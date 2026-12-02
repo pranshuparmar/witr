@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
 // Integration smoke tests for the target package's platform-specific
@@ -45,9 +47,10 @@ func startSleeper(t *testing.T) (pid int, name string, cleanup func()) {
 
 // TestIntegration_ResolveNameFindsSpawnedChild proves the name resolver talks
 // to the real OS process table. We can't ResolveName against the test binary
-// itself because every platform's name resolver excludes self+ancestors —
-// that's a feature (so `witr bash` doesn't always match the user's own
-// shell), but it forces this test to use a spawned child instead.
+// itself because every platform's name resolver leaves out witr and the
+// launchers right above it — that's a feature (so `witr bash` doesn't always
+// match the user's own shell), but it forces this test to use a spawned child
+// instead.
 func TestIntegration_ResolveNameFindsSpawnedChild(t *testing.T) {
 	childPID, name, cleanup := startSleeper(t)
 	defer cleanup()
@@ -187,4 +190,26 @@ func TestIntegration_ResolveFileSelf(t *testing.T) {
 		t.Skipf("ResolveFile on %s did not attribute the file to self (got %v, err %v); tolerated", runtime.GOOS, pids, lastErr)
 	}
 	t.Errorf("ResolveFile(%q) did not find self PID %d; got %v (last err: %v)", f.Name(), self, pids, lastErr)
+}
+
+// TestIntegration_ResolveNameFindsAncestorByName checks that the top of the
+// test's own ancestry (PID 1 on Unix) is found by its name: only witr and the
+// launchers right above it are left out of a name lookup.
+func TestIntegration_ResolveNameFindsAncestorByName(t *testing.T) {
+	skip, nameOnly := callerChain()
+	chain, err := procpkg.ResolveAncestry(os.Getpid())
+	if err != nil || len(chain) == 0 {
+		t.Skipf("ancestry unreadable: %v", err)
+	}
+	root := chain[0]
+	if skip[root.PID] || !nameOnly[root.PID] || root.Command == "" {
+		t.Skipf("the top of the ancestry (%d %q) is a launcher", root.PID, root.Command)
+	}
+	pids, err := ResolveName(root.Command, false)
+	if err != nil {
+		t.Fatalf("ResolveName(%q): %v", root.Command, err)
+	}
+	if !slices.Contains(pids, root.PID) {
+		t.Errorf("ResolveName(%q) = %v, want it to include pid %d", root.Command, pids, root.PID)
+	}
 }

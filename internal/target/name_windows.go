@@ -4,7 +4,6 @@ package target
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -23,13 +22,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	}
 
 	lowerName := strings.ToLower(name)
-	selfPid := os.Getpid()
-	ignoredPids := map[int]bool{selfPid: true}
-	if ancestry, err := procpkg.ResolveAncestry(selfPid); err == nil {
-		for _, p := range ancestry {
-			ignoredPids[p.PID] = true
-		}
-	}
+	skip, nameOnly := callerChain()
 
 	// Pass 1: name-only match against the executable basename. This is
 	// equivalent to what `Get-CimInstance Win32_Process | Select Name`
@@ -37,7 +30,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	var pids []int
 	var nameMatched bool
 	for _, p := range procs {
-		if ignoredPids[p.PID] {
+		if skip[p.PID] {
 			continue
 		}
 		exeLower := strings.ToLower(p.Command)
@@ -59,9 +52,9 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	// Pass 2: cmdline match. Resolving the command line on Windows requires
 	// reading each candidate's PEB, which is more expensive than the snapshot
 	// scan. Only do it when the name pass produced nothing, and bound the
-	// work by skipping ignored PIDs.
+	// work by skipping witr's callers.
 	for _, p := range procs {
-		if ignoredPids[p.PID] {
+		if skip[p.PID] || nameOnly[p.PID] {
 			continue
 		}
 		// Best-effort PEB read; if denied (e.g. SYSTEM-owned), skip.

@@ -4,7 +4,6 @@ package target
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -30,16 +29,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	var procPIDs []int
 
 	lowerName := strings.ToLower(name)
-	selfPid := os.Getpid()
-
-	// Resolve own ancestry to exclude parents (sudo, shell, etc.) from matching
-	ignoredPids := make(map[int]bool)
-	ignoredPids[selfPid] = true
-	if ancestry, err := procpkg.ResolveAncestry(selfPid); err == nil {
-		for _, p := range ancestry {
-			ignoredPids[p.PID] = true
-		}
-	}
+	skip, nameOnly := callerChain()
 
 	// The executable (comm, a full path that may hold spaces) and the command
 	// line come from separate listings, so neither is split at a space.
@@ -58,8 +48,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			continue
 		}
 
-		// Exclude self and ancestry (parent, witr, sudo, etc.)
-		if ignoredPids[pid] {
+		if skip[pid] {
 			continue
 		}
 
@@ -75,6 +64,9 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		}
 		if match {
 			procPIDs = append(procPIDs, pid)
+			continue
+		}
+		if nameOnly[pid] {
 			continue
 		}
 		// Match against full command line

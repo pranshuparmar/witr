@@ -30,16 +30,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	var procPIDs []int
 
 	lowerName := strings.ToLower(name)
-	selfPid := os.Getpid()
-
-	// Resolve own ancestry to exclude parents (sudo, shell, etc.) from matching
-	ignoredPids := make(map[int]bool)
-	ignoredPids[selfPid] = true
-	if ancestry, err := procpkg.ResolveAncestry(selfPid); err == nil {
-		for _, p := range ancestry {
-			ignoredPids[p.PID] = true
-		}
-	}
+	skip, nameOnly := callerChain()
 
 	// Use ps to list all processes on FreeBSD
 	// FreeBSD syntax: ps -axww -o pid -o comm -o args
@@ -77,8 +68,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			continue
 		}
 
-		// Exclude self and ancestry (parent, witr, sudo, etc.)
-		if ignoredPids[pid] {
+		if skip[pid] {
 			continue
 		}
 
@@ -97,6 +87,9 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		}
 		if match {
 			procPIDs = append(procPIDs, pid)
+			continue
+		}
+		if nameOnly[pid] {
 			continue
 		}
 

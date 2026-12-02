@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
@@ -18,26 +17,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 
 	entries, _ := os.ReadDir("/proc")
 	lowerName := strings.ToLower(name)
-	selfPid := os.Getpid()
-
-	// Build ignored PID set lazily — only resolve ancestry if we actually
-	// need to filter matches (avoids walking the chain on every invocation)
-	var ignoredPids map[int]bool
-	isIgnored := func(pid int) bool {
-		if pid == selfPid {
-			return true
-		}
-		if ignoredPids == nil {
-			ignoredPids = make(map[int]bool)
-			ignoredPids[selfPid] = true
-			if ancestry, err := procpkg.ResolveAncestry(selfPid); err == nil {
-				for _, p := range ancestry {
-					ignoredPids[p.PID] = true
-				}
-			}
-		}
-		return ignoredPids[pid]
-	}
+	skip, nameOnly := callerChain()
 
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -49,7 +29,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			continue
 		}
 
-		if isIgnored(pid) {
+		if skip[pid] {
 			continue
 		}
 
@@ -66,6 +46,9 @@ func ResolveName(name string, exact bool) ([]int, error) {
 				procPIDs = append(procPIDs, pid)
 				continue
 			}
+		}
+		if nameOnly[pid] {
+			continue
 		}
 
 		cmdline, err := os.ReadFile("/proc/" + e.Name() + "/cmdline")
