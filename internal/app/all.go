@@ -74,7 +74,7 @@ func addAllFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringSliceP("pid", "p", nil, "only these pids (repeatable)")
 	f.StringSliceP("port", "o", nil, "only processes listening on these ports (repeatable)")
-	f.StringSliceP("file", "f", nil, "only processes holding these files open (repeatable)")
+	addPathsFlag(f, "file", "f", "only processes holding these files open (repeatable)")
 	f.StringSliceP("container", "c", nil, "only processes in these containers (repeatable)")
 	f.BoolP("exact", "x", false, "match names and containers exactly (no substring search)")
 	f.StringSliceP("user", "u", nil, "only processes owned by these users, by name or uid (repeatable)")
@@ -86,7 +86,7 @@ func addAllFlags(cmd *cobra.Command) {
 	addOutputFlags(cmd)
 	f.Bool("warnings", false, "show only processes with warnings")
 	f.Bool("env", false, "show environment variables for each process")
-	for _, name := range []string{"pid", "port", "file", "container", "user", "source", "parent"} {
+	for _, name := range []string{"pid", "port", "container", "user", "source", "parent"} {
 		fl := f.Lookup(name)
 		fl.Value = &emptyAware{Value: fl.Value}
 		// Help shows no default for an empty list, as it did for the plain
@@ -431,6 +431,9 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 // variable (--pid "$PID") must not quietly lose the filter and match every
 // process.
 func stringsFlag(cmd *cobra.Command, name string) []string {
+	if p, ok := cmd.Flags().Lookup(name).Value.(*pathsValue); ok {
+		return slices.Clone(*p) // paths as given, empty ones included
+	}
 	values, _ := cmd.Flags().GetStringSlice(name)
 	out := make([]string, 0, len(values)+1)
 	for _, v := range values {
@@ -440,6 +443,30 @@ func stringsFlag(cmd *cobra.Command, name string) []string {
 		out = append(out, "")
 	}
 	return out
+}
+
+// pathsValue is a repeatable flag that takes one path per value, as given: a
+// file name may hold commas and quotes, which a comma-separated list flag
+// would split or reject. Help names its type "strings", as for the lists.
+type pathsValue []string
+
+func (v *pathsValue) Set(s string) error { *v = append(*v, s); return nil }
+func (v *pathsValue) Type() string       { return "strings" }
+func (v *pathsValue) String() string     { return "[" + strings.Join(*v, ",") + "]" }
+
+// addPathsFlag adds a pathsValue flag. Help shows no default for it, as for
+// the list flags.
+func addPathsFlag(f *pflag.FlagSet, name, short, usage string) {
+	f.VarP(new(pathsValue), name, short, usage)
+	f.Lookup(name).DefValue = ""
+}
+
+// pathsFlag returns the paths given to the flag name.
+func pathsFlag(cmd *cobra.Command, name string) []string {
+	if p, ok := cmd.Flags().Lookup(name).Value.(*pathsValue); ok {
+		return slices.Clone(*p)
+	}
+	return nil
 }
 
 // emptyAware wraps a repeatable flag's value to remember being given an empty

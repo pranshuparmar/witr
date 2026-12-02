@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -174,7 +175,7 @@ func init() {
 
 	rootCmd.Flags().StringSliceP("pid", "p", nil, "pid(s) to look up (repeatable)")
 	rootCmd.Flags().StringSliceP("port", "o", nil, "port(s) to look up (repeatable)")
-	rootCmd.Flags().StringSliceP("file", "f", nil, "file(s) held open by a process (repeatable)")
+	addPathsFlag(rootCmd.Flags(), "file", "f", "file(s) held open by a process (repeatable)")
 	rootCmd.Flags().StringSliceP("container", "c", nil, "container(s) to look up (repeatable)")
 	addOutputFlags(rootCmd)
 	rootCmd.Flags().Bool("warnings", false, "show only warnings")
@@ -226,7 +227,7 @@ func runApp(cmd *cobra.Command, args []string) error {
 	envFlag, _ := cmd.Flags().GetBool("env")
 	pidFlags, _ := cmd.Flags().GetStringSlice("pid")
 	portFlags, _ := cmd.Flags().GetStringSlice("port")
-	fileFlags, _ := cmd.Flags().GetStringSlice("file")
+	fileFlags := slices.DeleteFunc(pathsFlag(cmd, "file"), func(p string) bool { return p == "" })
 	containerFlags, _ := cmd.Flags().GetStringSlice("container")
 
 	// With no target the TUI opens, unless an output mode was asked for: that
@@ -357,12 +358,7 @@ func collectTargetsInOrder(rawArgs []string, positionalArgs []string, takesValue
 				flagName := arg[:eqIdx]
 				flagVal := arg[eqIdx+1:]
 				if tt, ok := flagType[flagName]; ok {
-					for _, v := range strings.Split(flagVal, ",") {
-						v = strings.TrimSpace(v)
-						if v != "" {
-							targets = append(targets, model.Target{Type: tt, Value: v})
-						}
-					}
+					targets = appendTargetValues(targets, tt, flagVal)
 				}
 				i++
 				continue
@@ -373,12 +369,7 @@ func collectTargetsInOrder(rawArgs []string, positionalArgs []string, takesValue
 		if tt, ok := flagType[arg]; ok {
 			if i+1 < len(rawArgs) {
 				i++
-				for _, v := range strings.Split(rawArgs[i], ",") {
-					v = strings.TrimSpace(v)
-					if v != "" {
-						targets = append(targets, model.Target{Type: tt, Value: v})
-					}
-				}
+				targets = appendTargetValues(targets, tt, rawArgs[i])
 			}
 			i++
 			continue
@@ -415,6 +406,24 @@ func collectTargetsInOrder(rawArgs []string, positionalArgs []string, takesValue
 // orderedTargets returns the targets in the order they were typed. The walk
 // over the raw arguments only exists to recover that order, so whenever it
 // disagrees with what cobra parsed, cobra's values win and no target is lost.
+// appendTargetValues adds the targets one flag value names: a comma list's
+// items, or for --file the one path, as given. Empty values add nothing.
+func appendTargetValues(targets []model.Target, tt model.TargetType, raw string) []model.Target {
+	values := strings.Split(raw, ",")
+	if tt == model.TargetFile {
+		values = []string{raw}
+	}
+	for _, v := range values {
+		if tt != model.TargetFile {
+			v = strings.TrimSpace(v)
+		}
+		if v != "" {
+			targets = append(targets, model.Target{Type: tt, Value: v})
+		}
+	}
+	return targets
+}
+
 func orderedTargets(cmd *cobra.Command, rawArgs, args []string) []model.Target {
 	ordered := collectTargetsInOrder(expandShortFlags(rawArgs, shortFlagArity(cmd)), args, flagTakesValue(cmd))
 	if parsed := parsedTargets(cmd, args); !sameTargets(ordered, parsed) {
@@ -483,8 +492,14 @@ func parsedTargets(cmd *cobra.Command, args []string) []model.Target {
 		{"container", model.TargetContainer},
 	} {
 		values, _ := cmd.Flags().GetStringSlice(f.name)
+		if f.typ == model.TargetFile {
+			values = pathsFlag(cmd, f.name)
+		}
 		for _, v := range values {
-			if v = strings.TrimSpace(v); v != "" {
+			if f.typ != model.TargetFile {
+				v = strings.TrimSpace(v)
+			}
+			if v != "" {
 				targets = append(targets, model.Target{Type: f.typ, Value: v})
 			}
 		}

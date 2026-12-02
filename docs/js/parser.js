@@ -125,11 +125,13 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
   const errors = [];
 
   // witr all keeps empty values for allSpec to reject (app.stringsFlag); the
-  // main command drops them.
+  // main command drops them. A --file value is one path, as given
+  // (app.pathsValue); the other lists split on commas.
   const pushValue = (kind, raw) => {
     if (STRING_FLAGS.has(kind)) { filters[kind] = String(raw); filters[`${kind}Given`] = true; return; }
-    for (const v of String(raw).split(',')) {
-      const val = v.trim();
+    const values = kind === 'file' ? [String(raw)] : String(raw).split(',');
+    for (const v of values) {
+      const val = kind === 'file' ? v : v.trim();
       if (val === '' && command !== 'all') continue;
       if (TARGET_TYPES.has(kind)) targets.push({ type: kind, value: val });
       else filters[kind].push(val);

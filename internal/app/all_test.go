@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,17 @@ func TestParseSince(t *testing.T) {
 		if _, err := parseSince(bad, now); err == nil {
 			t.Errorf("parseSince(%q) should fail", bad)
 		}
+	}
+}
+
+func TestAllFileFlagKeepsPaths(t *testing.T) {
+	cmd := allFlagsCmd(t, "--file", "/tmp/witr a,b.dat", "-f", `/tmp/witr q"x.dat`, "--file=/tmp/ünï", "--file", "")
+	want := []string{"/tmp/witr a,b.dat", `/tmp/witr q"x.dat`, "/tmp/ünï", ""}
+	if got := stringsFlag(cmd, "file"); !slices.Equal(got, want) {
+		t.Errorf("stringsFlag(file) = %q, want %q", got, want)
+	}
+	if got := stringsFlag(allFlagsCmd(t, "--pid", "1, 2"), "pid"); !slices.Equal(got, []string{"1", "2"}) {
+		t.Errorf("--pid is still a comma list: got %q", got)
 	}
 }
 
