@@ -154,6 +154,8 @@ func TestFormatCalendarInterval(t *testing.T) {
 		{"minute only", map[string]int{"Minute": 5}, "at *:05"},
 		{"weekday only", map[string]int{"Weekday": 1}, "Mon"},
 		{"weekday with time", map[string]int{"Weekday": 0, "Hour": 8, "Minute": 0}, "Sun at 08:00"},
+		{"weekday 7 is Sunday", map[string]int{"Weekday": 7, "Hour": 8, "Minute": 0}, "Sun at 08:00"},
+		{"weekday out of range", map[string]int{"Weekday": 8, "Hour": 8}, "at 08:00"},
 		{"month and day", map[string]int{"Month": 6, "Day": 15}, "month 6 day 15"},
 	}
 
