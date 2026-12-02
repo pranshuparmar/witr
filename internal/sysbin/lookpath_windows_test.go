@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -158,7 +159,7 @@ func TestLookPathInFolderThatCantBeListed(t *testing.T) {
 	var data windows.Win32finddata
 	if h, err := windows.FindFirstFile(p, &data); err == nil {
 		_ = windows.FindClose(h)
-		t.Fatal("the folder can still be listed; the case isn't set up")
+		t.Skip("this account lists the folder anyway (CI runners can); TestMayMatch covers the failure")
 	} else if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		t.Fatalf("listing the folder: %v; want access denied", err)
 	}
@@ -172,6 +173,53 @@ func TestLookPathInFolderThatCantBeListed(t *testing.T) {
 	}
 	if got, err := lookPath("witre2e-unlisted"); err != nil || got != want {
 		t.Errorf("lookPath = %q, %v; want %q", got, err, want)
+	}
+}
+
+// Only finding nothing rules a folder out: any other failure, or a pattern
+// too long for the query, counts as a possible match.
+func TestMayMatch(t *testing.T) {
+	var queried []string
+	var fail error
+	findFirstFile = func(name *uint16, _ *windows.Win32finddata) (windows.Handle, error) {
+		queried = append(queried, windows.UTF16PtrToString(name))
+		return windows.InvalidHandle, fail
+	}
+	t.Cleanup(func() { findFirstFile = windows.FindFirstFile })
+
+	short := `C:\tools\witre2e.*`
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"found", nil, true},
+		{"nothing matches", windows.ERROR_FILE_NOT_FOUND, false},
+		{"no such folder", windows.ERROR_PATH_NOT_FOUND, false},
+		{"can't be listed", windows.ERROR_ACCESS_DENIED, true},
+		{"name too long", windows.ERROR_FILENAME_EXCED_RANGE, true},
+	}
+	for _, c := range cases {
+		fail = c.err
+		if got := mayMatch(short); got != c.want {
+			t.Errorf("%s: mayMatch = %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	// A pattern n characters long.
+	pattern := func(n int) string {
+		return `C:\` + strings.Repeat("d", n-len(`C:\`)-len(`\witre2e.*`)) + `\witre2e.*`
+	}
+	fail = windows.ERROR_PATH_NOT_FOUND
+	for _, c := range []struct {
+		n       int
+		want    bool
+		queries int
+	}{{longPath - 1, false, 1}, {longPath, true, 0}, {longPath + 100, true, 0}} {
+		queried = nil
+		if got := mayMatch(pattern(c.n)); got != c.want || len(queried) != c.queries {
+			t.Errorf("a pattern of %d characters: mayMatch = %v after %d queries; want %v after %d", c.n, got, len(queried), c.want, c.queries)
+		}
 	}
 }
 

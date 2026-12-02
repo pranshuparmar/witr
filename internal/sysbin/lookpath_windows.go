@@ -87,15 +87,26 @@ func triesExtensions() bool {
 	return x == "" || strings.Trim(x, ";") != ""
 }
 
+// findFirstFile is windows.FindFirstFile; tests replace it.
+var findFirstFile = windows.FindFirstFile
+
+// longPath is the length from which os.Stat, and so exec.LookPath, reaches a
+// path through a \\?\ prefix. Without long path support, FindFirstFile can't
+// read a folder that deep and would report it empty.
+const longPath = 248
+
 // mayMatch reports whether a file matches pattern. A failure other than
-// finding nothing counts as a match.
+// finding nothing counts as a match, as does a pattern too long to query.
 func mayMatch(pattern string) bool {
+	if len(pattern) >= longPath {
+		return true
+	}
 	p, err := windows.UTF16PtrFromString(pattern)
 	if err != nil {
 		return true
 	}
 	var data windows.Win32finddata
-	h, err := windows.FindFirstFile(p, &data)
+	h, err := findFirstFile(p, &data)
 	if err != nil {
 		return !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) && !errors.Is(err, windows.ERROR_PATH_NOT_FOUND)
 	}
