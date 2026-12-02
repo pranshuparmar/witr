@@ -2,8 +2,6 @@
 
 package sysbin
 
-import "os"
-
 // Locations are where macOS installs its own tools. Tests may point an entry
 // at a stand-in.
 var Locations = map[string]string{
@@ -23,7 +21,7 @@ var Locations = map[string]string{
 // one).
 func Path(name string) string {
 	if p, ok := Locations[name]; ok {
-		if _, err := os.Stat(p); err == nil {
+		if _, err := stat(p); err == nil {
 			return p
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"syscall"
@@ -180,9 +181,11 @@ func TestFindUnprivileged(t *testing.T) {
 	if got := Path("tmux"); got != "tmux" {
 		t.Errorf(`Path("tmux") as a user = %q, want "tmux"`, got)
 	}
+	// Tool leaves the command to exec, which looks tmux up on the real PATH:
+	// not finding it on the machine running the test is fine.
 	cmd := Tool(context.Background(), "tmux", "ls")
-	if cmd.Err != nil || cmd.SysProcAttr != nil {
-		t.Errorf("Tool as a user changed the command: Err %v, SysProcAttr %v", cmd.Err, cmd.SysProcAttr)
+	if (cmd.Err != nil && !errors.Is(cmd.Err, exec.ErrNotFound)) || cmd.SysProcAttr != nil || cmd.Args[0] != "tmux" {
+		t.Errorf("Tool as a user changed the command: Args %q, Err %v, SysProcAttr %v", cmd.Args, cmd.Err, cmd.SysProcAttr)
 	}
 }
 
