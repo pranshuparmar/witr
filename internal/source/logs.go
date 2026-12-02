@@ -162,7 +162,9 @@ func shellWord(s string) string {
 }
 
 // launchdLogs names the files a job's output goes to. Without them, launchd
-// discards the output, and what the job logs is in the unified log.
+// discards the output, and what the job logs is in the unified log. The log
+// tool is named by its path: in zsh, macOS's default shell, "log" is a
+// builtin.
 func launchdLogs(stdout, stderr, process string) string {
 	switch {
 	case stdout != "" && stdout == stderr:
@@ -174,7 +176,7 @@ func launchdLogs(stdout, stderr, process string) string {
 	case stderr != "":
 		return stderr + " (stderr)"
 	case process != "":
-		return fmt.Sprintf("log show --last 1h --predicate 'process == %q'", process)
+		return fmt.Sprintf("/usr/bin/log show --last 1h --predicate 'process == %q'", process)
 	}
 	return ""
 }

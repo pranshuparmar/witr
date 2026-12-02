@@ -29,7 +29,7 @@ func TestLaunchdLogs(t *testing.T) {
 		{"/var/log/backup.log", "/var/log/backup.log", "backup", "/var/log/backup.log"},
 		{"/var/log/backup.log", "", "backup", "/var/log/backup.log (stdout)"},
 		{"", "/var/log/backup.err", "backup", "/var/log/backup.err (stderr)"},
-		{"", "", "backup", `log show --last 1h --predicate 'process == "backup"'`},
+		{"", "", "backup", `/usr/bin/log show --last 1h --predicate 'process == "backup"'`},
 		{"", "", "", ""},
 	}
 	for _, tt := range tests {
