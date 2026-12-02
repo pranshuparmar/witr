@@ -73,7 +73,7 @@ const allExamples = `
 func addAllFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringSliceP("pid", "p", nil, "only these pids (repeatable)")
-	f.StringSliceP("port", "o", nil, "only processes listening on these ports (repeatable)")
+	f.StringSliceP("port", "o", nil, "only processes on these ports, as witr --port finds them (repeatable)")
 	addPathsFlag(f, "file", "f", "only processes holding these files open (repeatable)")
 	f.StringSliceP("container", "c", nil, "only processes in these containers (repeatable)")
 	f.BoolP("exact", "x", false, "match names and containers exactly (no substring search)")

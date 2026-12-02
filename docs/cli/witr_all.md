@@ -59,7 +59,7 @@ witr all [process name...] [flags]
       --no-color            disable colorized output
       --parent strings      only processes started by these pids, directly or through others (repeatable)
   -p, --pid strings         only these pids (repeatable)
-  -o, --port strings        only processes listening on these ports (repeatable)
+  -o, --port strings        only processes on these ports, as witr --port finds them (repeatable)
   -s, --short               show only ancestry
       --since string        only processes started at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)
       --source strings      only processes started by these sources: container, ssh, shell, systemd, launchd, bsdrc, supervisor, cron, windows_service, init, unknown (repeatable)
