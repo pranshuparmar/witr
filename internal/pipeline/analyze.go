@@ -56,6 +56,17 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		resolvedTarget = proc.Command
 	}
 
+	// A port launchd holds is a socket-activated job's until a connection
+	// starts the job: the job explains it, as a socket unit's service does
+	// on Linux.
+	if cfg.Target.Type == model.TargetPort && cfg.PID == 1 {
+		if port, err := strconv.Atoi(cfg.Target.Value); err == nil {
+			if job, label := source.SocketJobSource(port); job != nil {
+				src, resolvedTarget = *job, label
+			}
+		}
+	}
+
 	// Resolve the target container's details and healthcheck; the warning only
 	// fires when the runtime confirms none is configured.
 	var container *model.ContainerMatch

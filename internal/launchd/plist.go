@@ -467,6 +467,12 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 			plistPath = files.plist
 		}
 	}
+	return jobInfo(label, domain, plistPath, files), nil
+}
+
+// jobInfo is a job's information from its plist, when there is one, with
+// the output files launchd knows for it.
+func jobInfo(label, domain, plistPath string, files jobFiles) *LaunchdInfo {
 	if plistPath == "" {
 		// Return basic info even if we can't find the plist
 		return &LaunchdInfo{
@@ -474,7 +480,7 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 			Domain:            domain,
 			StandardOutPath:   files.stdout,
 			StandardErrorPath: files.stderr,
-		}, nil
+		}
 	}
 
 	parsed := plists.Get(plistPath, func() parsedPlist {
@@ -487,7 +493,7 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 			Label:     label,
 			Domain:    domain,
 			PlistPath: plistPath,
-		}, nil
+		}
 	}
 
 	info := *parsed.info
@@ -498,7 +504,7 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 	if info.StandardErrorPath == "" {
 		info.StandardErrorPath = files.stderr
 	}
-	return &info, nil
+	return &info
 }
 
 // domainJobs maps the PIDs of a launchd domain's running jobs to their

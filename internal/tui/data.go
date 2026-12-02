@@ -135,13 +135,14 @@ func (m MainModel) fetchTree(p model.Process) tea.Cmd {
 
 // fetchPortOwnerDetail opens what explains a port's owner: the container
 // whose port it publishes (docker-proxy, Docker Desktop), as --port does, or
-// else the process itself.
+// else the process itself, analysed for the port as --port does (launchd's
+// socket-activated jobs).
 func (m MainModel) fetchPortOwnerDetail(pid, port int) tea.Cmd {
 	return func() tea.Msg {
 		if match, _ := proc.PublishedContainer(port, []int{pid}); match != nil {
 			return m.fetchContainerDetail(match)()
 		}
-		return m.fetchProcessDetail(pid)()
+		return analyzeDetail(pid, model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)})
 	}
 }
 
@@ -208,17 +209,22 @@ func (m MainModel) selectedPortNumber() int {
 }
 
 func (m MainModel) fetchProcessDetail(pid int) tea.Cmd {
-	return func() tea.Msg {
-		res, err := pipeline.AnalyzePID(pipeline.AnalyzeConfig{
-			PID:     pid,
-			Verbose: true,
-			Tree:    true,
-		})
-		if err != nil {
-			return err
-		}
-		return res
+	return func() tea.Msg { return analyzeDetail(pid, model.Target{}) }
+}
+
+// analyzeDetail is the detail view's analysis of pid, for target when the
+// process was opened as the answer to one.
+func analyzeDetail(pid int, target model.Target) tea.Msg {
+	res, err := pipeline.AnalyzePID(pipeline.AnalyzeConfig{
+		PID:     pid,
+		Verbose: true,
+		Tree:    true,
+		Target:  target,
+	})
+	if err != nil {
+		return err
 	}
+	return res
 }
 
 type processSorter struct {
