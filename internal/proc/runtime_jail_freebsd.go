@@ -16,8 +16,10 @@ func init() { registerRuntime(jailRuntime{}) }
 
 type jailRuntime struct{}
 
-func (jailRuntime) Name() string    { return "jail" }
-func (jailRuntime) Available() bool { return binAvailable("jls") }
+func (jailRuntime) Name() string { return "jail" }
+
+// Available is true when the base system's jls is in place, whatever PATH holds.
+func (jailRuntime) Available() bool { return sysbin.Fixed("jls") || binAvailable("jls") }
 
 func (jailRuntime) List() []*model.ContainerMatch {
 	if matches, ok := jailListJSON(); ok {
@@ -48,7 +50,7 @@ func jailListJSON() ([]*model.ContainerMatch, bool) {
 	var matches []*model.ContainerMatch
 	for _, j := range payload.JailInformation.Jail {
 		state := "running"
-		if j["dying"] != "" && j["dying"] != "0" {
+		if jailDying(j["dying"]) {
 			state = "dying"
 		}
 		matches = append(matches, &model.ContainerMatch{
@@ -85,7 +87,7 @@ func jailListText() []*model.ContainerMatch {
 			continue
 		}
 		state := "running"
-		if len(fields) >= 5 && fields[4] != "0" {
+		if len(fields) >= 5 && jailDying(fields[4]) {
 			state = "dying"
 		}
 		matches = append(matches, &model.ContainerMatch{
@@ -99,6 +101,12 @@ func jailListText() []*model.ContainerMatch {
 		})
 	}
 	return matches
+}
+
+// jailDying reads jls's boolean dying parameter: "false" or "true" (both
+// in its text and its JSON), or 0 and 1.
+func jailDying(v string) bool {
+	return v == "true" || v == "1"
 }
 
 func (jailRuntime) HostPID(id string) int {

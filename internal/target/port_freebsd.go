@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
@@ -38,48 +39,34 @@ func ResolvePort(port int) ([]int, error) {
 // is true, only listening sockets are returned (the historical behavior). When
 // false, all sockets bound to or connected from the local port are returned so
 // processes with established connections become discoverable.
+//
+// The PIDs are grouped by socket: a master and the workers it shares its
+// socket with are one owner (addressOwnerPIDs keeps the master), but two
+// processes with sockets of their own on one address (SO_REUSEPORT) are
+// two. Where sockstat can't show socket IDs (before -i), the address groups.
 func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) {
-	addressToPIDs := make(map[string][]int)
-
-	for _, proto := range []string{"tcp", "udp"} {
-		for _, flag := range []string{"-4", "-6"} {
-			args := []string{flag, "-P", proto, "-p", strconv.Itoa(port)}
-			if listenersOnly {
-				args = append([]string{"-l"}, args...)
-			}
-			out, err := sysbin.Command("sockstat", args...).Output()
-			if err != nil {
-				continue
-			}
-
-			// Parse sockstat output
-			// USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS
-			// root     nginx      1234  6  tcp4   *:80                  *:*
-			for line := range strings.Lines(string(out)) {
-				fields := strings.Fields(line)
-				if len(fields) < 6 {
-					continue
-				}
-				if fields[0] == "USER" {
-					continue
-				}
-
-				pid, err := strconv.Atoi(fields[2])
-				if err != nil || pid <= 0 {
-					continue
-				}
-
-				localAddr := fields[5]
-				// sockstat -p matches the foreign port too; only sockets
-				// whose local end is the port count, not clients of it.
-				if !strings.HasSuffix(localAddr, ":"+strconv.Itoa(port)) {
-					continue
-				}
-				addressToPIDs[localAddr] = append(addressToPIDs[localAddr], pid)
-			}
-		}
+	args := []string{"-P", "tcp,udp", "-p", strconv.Itoa(port)}
+	if listenersOnly {
+		args = append([]string{"-l"}, args...)
 	}
-
+	rows, err := procpkg.Sockstat(args...)
+	if err != nil {
+		return nil, err
+	}
+	addressToPIDs := make(map[string][]int)
+	suffix := ":" + strconv.Itoa(port)
+	for _, r := range rows {
+		// sockstat -p matches the foreign port too; only sockets whose
+		// local end is the port count, not clients of it.
+		if !strings.HasSuffix(r.Local, suffix) {
+			continue
+		}
+		key := r.Proto + " " + r.Local
+		if r.ID != "" {
+			key += " #" + r.ID
+		}
+		addressToPIDs[key] = append(addressToPIDs[key], r.PID)
+	}
 	return addressToPIDs, nil
 }
 

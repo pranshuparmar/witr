@@ -14,16 +14,3 @@ var Locations = map[string]string{
 	"pmset":     "/usr/bin/pmset",
 	"plutil":    "/usr/bin/plutil",
 }
-
-// Path returns where macOS keeps the tool name. For any other program, or
-// when the file isn't there, it's name itself for exec to find through PATH,
-// or for root the copy only root can change ("" when there's just another
-// one).
-func Path(name string) string {
-	if p, ok := Locations[name]; ok {
-		if _, err := stat(p); err == nil {
-			return p
-		}
-	}
-	return systemPath(name)
-}

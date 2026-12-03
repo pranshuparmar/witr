@@ -1,0 +1,81 @@
+//go:build freebsd
+
+package proc
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+func TestParseSockstatJSON(t *testing.T) {
+	out := []byte(`{"__version": "1", "sockstat": {"socket": [
+{"user":"root","command":"sshd-session","pid":13831,"fd":7,"proto":"tcp4", "local": {"address":"10.0.2.15","port":22}, "foreign": {"address":"10.0.2.2","port":54583},"id":"1923","conn-state":"ESTABLISHED"},
+{"user":"root","command":"sshd","pid":2883,"fd":6,"proto":"tcp6", "local": {"address":"*","port":22}, "foreign": {"address":"*","port":0},"id":"1","conn-state":"LISTEN"},
+{"user":"u","command":"witre2e two","pid":40,"fd":3,"proto":"tcp4", "local": {"address":"127.0.0.1","port":18096}, "foreign": {"address":"127.0.0.1","port":18097},"id":"77","conn-state":"CLOSE_WAIT"},
+{"user":"root","command":"syslogd","pid":2504,"fd":6,"proto":"udp6", "local": {"address":"::1","port":514}, "foreign": {"address":"*","port":0},"id":"5","conn-state":"??"}]}}`)
+	rows, err := parseSockstatJSON(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SockstatRow{
+		{PID: 13831, Command: "sshd-session", Proto: "tcp4", Local: "10.0.2.15:22", Foreign: "10.0.2.2:54583", ID: "1923", State: "ESTABLISHED"},
+		{PID: 2883, Command: "sshd", Proto: "tcp6", Local: "*:22", Foreign: "*:*", ID: "1", State: "LISTEN"},
+		{PID: 40, Command: "witre2e two", Proto: "tcp4", Local: "127.0.0.1:18096", Foreign: "127.0.0.1:18097", ID: "77", State: "CLOSE_WAIT"},
+		{PID: 2504, Command: "syslogd", Proto: "udp6", Local: "[::1]:514", Foreign: "*:*", ID: "5"},
+	}
+	if !reflect.DeepEqual(rows, want) {
+		t.Errorf("parseSockstatJSON =\n%+v\nwant\n%+v", rows, want)
+	}
+}
+
+func TestParseSockstatText(t *testing.T) {
+	// FreeBSD 13/14 text with -s -i; a command with a blank; a socket with
+	// no owner.
+	out := `USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS       ID CONN STATE
+www      nginx      812   6  tcp4   *:80                  *:*                    3 LISTEN
+u        witre2e tw 40    3  tcp4   127.0.0.1:18096       127.0.0.1:18097       77 CLOSE_WAIT
+root     syslogd    2504  6  udp4   *:514                 *:*                    5 ??
+?        ?          ?     ?  tcp4   10.0.0.5:80           10.0.0.9:51000        81 TIME_WAIT
+`
+	rows := parseSockstatText(out)
+	want := []SockstatRow{
+		{PID: 812, Command: "nginx", Proto: "tcp4", Local: "*:80", Foreign: "*:*", ID: "3", State: "LISTEN"},
+		{PID: 40, Command: "witre2e tw", Proto: "tcp4", Local: "127.0.0.1:18096", Foreign: "127.0.0.1:18097", ID: "77", State: "CLOSE_WAIT"},
+		{PID: 2504, Command: "syslogd", Proto: "udp4", Local: "*:514", Foreign: "*:*", ID: "5"},
+	}
+	if !reflect.DeepEqual(rows, want) {
+		t.Errorf("parseSockstatText =\n%+v\nwant\n%+v", rows, want)
+	}
+	// Without -s and -i (old sockstat): no ID, no state.
+	old := parseSockstatText("USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\nwww nginx 812 6 tcp4 *:80 *:*\n")
+	if len(old) != 1 || old[0].ID != "" || old[0].State != "" || old[0].PID != 812 {
+		t.Errorf("old text = %+v", old)
+	}
+}
+
+// B10 in the FreeBSD regression: a CLOSE_WAIT socket is CLOSE_WAIT, not
+// guessed to be ESTABLISHED.
+func TestSockstatStateKept(t *testing.T) {
+	sockets := map[string]model.Socket{}
+	addSockstatRow(SockstatRow{PID: 40, Proto: "tcp4", Local: "127.0.0.1:18096", Foreign: "127.0.0.1:18097", State: "CLOSE_WAIT"}, sockets)
+	addSockstatRow(SockstatRow{PID: 41, Proto: "tcp4", Local: "*:18080", Foreign: "*:*"}, sockets)
+	for _, s := range sockets {
+		if s.Port == 18096 && s.State != "CLOSE_WAIT" || s.Port == 18080 && s.State != "LISTEN" {
+			t.Errorf("socket %+v", s)
+		}
+	}
+}
+
+func TestListOpenPortsOrder(t *testing.T) {
+	a, err := ListOpenPorts()
+	if err != nil {
+		t.Skip("sockstat:", err)
+	}
+	for i := 1; i < len(a); i++ {
+		if a[i-1].PID > a[i].PID {
+			t.Fatalf("ListOpenPorts isn't ordered by PID: %d before %d", a[i-1].PID, a[i].PID)
+		}
+	}
+}

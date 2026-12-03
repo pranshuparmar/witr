@@ -73,12 +73,21 @@ func toolCommand(name string, args ...string) *exec.Cmd {
 // PSEnv is buildEnvForPS for the commands target resolution runs.
 func PSEnv() []string { return buildEnvForPS() }
 
+// commMapFromKernel, where set (FreeBSD), reads every process's name from the
+// kernel, so names with blanks, newlines or bytes that aren't UTF-8 survive.
+var commMapFromKernel func() (map[int]string, error)
+
 // readPIDCommMap returns a pid->comm map produced by a single `ps -ax -o pid= -o comm=`
 // invocation. On macOS comm holds the full executable path (spaces included);
 // on FreeBSD it holds the short command name. Either way the value is the
 // authoritative source for the display name and is parsed by splitting on the
 // first whitespace only, so values containing spaces survive intact.
 func readPIDCommMap() map[int]string {
+	if commMapFromKernel != nil {
+		if m, err := commMapFromKernel(); err == nil {
+			return m
+		}
+	}
 	cmd := sysbin.Command("ps", append([]string{"-ax"}, psColumns("pid=,comm=")...)...)
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()

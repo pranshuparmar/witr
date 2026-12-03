@@ -3,10 +3,10 @@
 package proc
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -14,12 +14,12 @@ import (
 func GetFileContext(pid int) *model.FileContext {
 	ctx := &model.FileContext{}
 
-	// fstat gives the open file count; locks come from the kernel (locks_freebsd.go)
-	fstatOutput, _ := sysbin.Command("fstat", "-p", strconv.Itoa(pid)).Output()
-
-	openFiles, fileLimit := getOpenFileCount(fstatOutput, pid)
-	ctx.OpenFiles = openFiles
-	ctx.FileLimit = fileLimit
+	// Open descriptors and their limit come from the kernel, as do locks
+	// (locks_freebsd.go).
+	if n, ok := kernelFDCount(pid); ok {
+		ctx.OpenFiles = n
+	}
+	ctx.FileLimit = getFileLimit(pid)
 
 	ctx.LockedFiles = getLockedFiles(pid)
 
@@ -39,55 +39,17 @@ func GetFileContext(pid int) *model.FileContext {
 	return nil
 }
 
-func getOpenFileCount(fstatOut []byte, pid int) (int, int) {
-	if len(fstatOut) == 0 {
-		return 0, 0
-	}
-
-	openFiles := 0
-	for line := range strings.Lines(string(fstatOut)) {
-		if strings.TrimSpace(line) != "" {
-			openFiles++
-		}
-	}
-	if openFiles > 0 {
-		openFiles-- // Subtract header line
-	}
-
-	// Get file limit using sysctl or limits
-	fileLimit := getFileLimit(pid)
-
-	return openFiles, fileLimit
-}
-
-// getFileLimit returns the file descriptor limit for a process
+// getFileLimit returns the process's soft limit on open files (0 for none),
+// or the system's per-process limit when it can't be read.
 func getFileLimit(pid int) int {
-	// Try procstat to get limits
-	out, err := sysbin.Command("procstat", "-l", strconv.Itoa(pid)).Output()
-	if err == nil {
-		// Parse procstat -l output for openfiles limit
-		for line := range strings.Lines(string(out)) {
-			if strings.Contains(line, "openfiles") {
-				fields := strings.Fields(line)
-				if len(fields) >= 3 {
-					limit, err := strconv.Atoi(fields[2])
-					if err == nil {
-						return limit
-					}
-				}
-			}
-		}
+	if limit, ok := kernelFDLimit(pid); ok {
+		return int(min(limit, uint64(math.MaxInt32)))
 	}
-
-	// Fallback: get system-wide limit
-	out, err = sharedOutput("sysctl", "-n", "kern.maxfilesperproc")
+	out, err := sharedOutput("sysctl", "-n", "kern.maxfilesperproc")
 	if err == nil {
-		limit, err := strconv.Atoi(strings.TrimSpace(string(out)))
-		if err == nil {
+		if limit, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
 			return limit
 		}
 	}
-
-	// Default FreeBSD limit
-	return 1024
+	return 0
 }

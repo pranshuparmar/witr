@@ -3,7 +3,6 @@
 package proc
 
 import (
-	"context"
 	"strconv"
 	"strings"
 
@@ -55,11 +54,13 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 		}
 	}
 
-	// 3. Get file descriptors using lsof (best effort)
-	// lsof lists one line per descriptor after its header.
-	fdOut, _ := sysbin.Tool(context.Background(), "lsof", "-p", strconv.Itoa(pid)).Output()
-	if count := strings.Count(string(fdOut), "\n"); count > 0 {
-		fdCount = count - 1
+	// 3. Open descriptors and their limit, from the kernel (no lsof, which
+	// isn't in the base system and counts cwd, root and text as files).
+	if n, ok := kernelFDCount(pid); ok {
+		fdCount = n
+	}
+	if limit, ok := kernelFDLimit(pid); ok {
+		fdLimit = limit
 	}
 
 	return memInfo, ioStats, fileDescs, fdCount, fdLimit, threadCount, nil

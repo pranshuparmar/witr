@@ -62,7 +62,18 @@ func ResolveContainer(query string, exact bool) ([]*model.ContainerMatch, error)
 			out = append(out, c)
 		}
 	}
-	return dedupeContainers(out), timeoutOf(errs...)
+	return byJID(dedupeContainers(out), q), timeoutOf(errs...)
+}
+
+// byJID narrows matches to the jail whose JID is query, when there is one: a
+// JID names one jail, where other jails' names may merely contain the digits.
+func byJID(matches []*model.ContainerMatch, query string) []*model.ContainerMatch {
+	for _, c := range matches {
+		if c.Runtime == "jail" && c.ID == query {
+			return []*model.ContainerMatch{c}
+		}
+	}
+	return matches
 }
 
 // runtimeRank orders the runtimes that can list one engine's containers under
@@ -101,6 +112,10 @@ func dedupeContainers(list []*model.ContainerMatch) []*model.ContainerMatch {
 
 func matchContainer(c *model.ContainerMatch, query string, exact bool) bool {
 	if matchContainerID(strings.ToLower(c.ID), query, exact) {
+		return true
+	}
+	// A jail's ID is its JID, a small number, matched whole.
+	if c.Runtime == "jail" && c.ID == query {
 		return true
 	}
 	fields := []string{

@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -64,6 +65,11 @@ func ReadProcess(pid int) (model.Process, error) {
 	if len(fields) > 13 {
 		rawCmdline = strings.Join(fields[13:], " ")
 	}
+	// The kernel's copy is whole; ps -ww stops at 2048 bytes. Kernel
+	// processes have none, and keep ps's "[name]".
+	if argv, err := kernelArgs(pid); err == nil {
+		rawCmdline = strings.Join(argv, " ")
+	}
 	cmdline := rawCmdline
 
 	cwd, binPath := getCwdAndBinaryPath(pid)
@@ -98,14 +104,18 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	// Display name resolution order:
-	//   1. filepath.Base(binPath) — binPath comes from `procstat -f` as a
-	//      single unsplit line, preserving any spaces in the path.
-	//   2. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
-	//   3. extractExecutableName(rawCmdline) — last resort. `ps -o args=`
+	//   1. filepath.Base(binPath) — binPath comes from kern.proc.pathname,
+	//      whole, with any spaces in the path.
+	//   2. the kernel's name for it (ki_comm), byte for byte.
+	//   3. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
+	//   4. extractExecutableName(rawCmdline) — last resort. `ps -o args=`
 	//      joins argv with single spaces and does not quote paths, so this
 	//      can truncate names when the executable path contains spaces
 	//      (issue #201).
 	displayName := binaryBasename(binPath)
+	if displayName == "" {
+		displayName = kernelName(pid)
+	}
 	if displayName == "" {
 		if commOut, commErr := toolCommand("ps", "-p", pidStr, "-o", "comm=").Output(); commErr == nil {
 			displayName = binaryBasename(string(commOut))
@@ -194,32 +204,17 @@ func totalMemoryBytes() uint64 {
 	return totalMemBytes
 }
 
-// getCwdAndBinaryPath returns the working directory and executable path for a process.
+// getCwdAndBinaryPath returns the working directory and executable path for
+// a process, from the kernel (kern.proc.cwd, kern.proc.pathname). procstat -f
+// reads the same tables, but its text can't be split safely (a blank in the
+// command or the path shifts the columns) and is Latin-1 outside a UTF-8
+// locale.
 func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
-	cwd = "unknown"
-
-	out, err := sysbin.Command("procstat", "-f", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return cwd, ""
+	cwd = kernelCwd(pid)
+	if cwd == "" {
+		cwd = "unknown"
 	}
-
-	// procstat -f output format: PID COMM FD TYPE FLAGS ... PATH
-	for line := range strings.Lines(string(out)) {
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
-			continue
-		}
-		switch fields[2] {
-		case "cwd":
-			cwd = fields[len(fields)-1]
-		case "text":
-			if binPath == "" {
-				binPath = fields[len(fields)-1]
-			}
-		}
-	}
-
-	return cwd, binPath
+	return cwd, kernelExe(pid)
 }
 
 func parseLstart(lstartStr string) time.Time {
@@ -245,8 +240,15 @@ func parseLstart(lstartStr string) time.Time {
 // (kern.proc.env), as NUL-separated strings: values keep their spaces, and
 // arguments never read as variables. Only root, or the process's owner, may
 // read it.
+//
+// The kernel answers ENOMEM, not an empty table, for a process whose
+// environment is empty (env -i): the permission check comes first, so ENOMEM
+// means the environment was readable and held nothing.
 func getEnvironment(pid int) ([]string, error) {
 	buf, err := unix.SysctlRaw("kern.proc.env", pid)
+	if errors.Is(err, unix.ENOMEM) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -274,37 +276,6 @@ func detectContainerFreeBSD(jid, exe, cmdline string) string {
 		return "jail (" + jid + ")"
 	}
 	return detectContainerFromCmdline(exe, cmdline)
-}
-
-func detectRcService(pid int) string {
-	// FreeBSD uses rc.d for service management
-	// Try to find the service by checking /var/run/*.pid files
-	pidStr := strconv.Itoa(pid)
-
-	entries, err := os.ReadDir("/var/run")
-	if err != nil {
-		return ""
-	}
-
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".pid") {
-			continue
-		}
-
-		pidFile := "/var/run/" + entry.Name()
-		content, err := os.ReadFile(pidFile)
-		if err != nil {
-			continue
-		}
-
-		if strings.TrimSpace(string(content)) == pidStr {
-			// Found matching PID file
-			serviceName := strings.TrimSuffix(entry.Name(), ".pid")
-			return serviceName
-		}
-	}
-
-	return ""
 }
 
 func resolveJailName(jid string) string {

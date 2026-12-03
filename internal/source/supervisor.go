@@ -51,7 +51,10 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 
 	for _, p := range ancestry {
 		base := filepath.Base(p.Command)
-		if base == "init" {
+		// PID 1 is the init system itself, not a supervisor above the target:
+		// on FreeBSD and SysV-init Linux it's named init, and every daemon
+		// descends from it. detectInit answers for it.
+		if base == "init" && p.PID != 1 {
 			if !hasShell {
 				return &model.Source{
 					Type: model.SourceSupervisor,

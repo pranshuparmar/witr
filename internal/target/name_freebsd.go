@@ -37,53 +37,22 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	lowerName := strings.ToLower(name)
 	skip, nameOnly := callerChain()
 
-	// Use ps to list all processes on FreeBSD
-	// FreeBSD syntax: ps -axww -o pid -o comm -o args
-	cmd := sysbin.Command("ps", "-axww", "-o", "pid", "-o", "comm", "-o", "args")
-	cmd.Env = procpkg.PSEnv()
-	out, err := cmd.Output()
+	rows, err := nameRows()
 	if err != nil {
-		return nil, fmt.Errorf("failed to list processes: %w", err)
+		return nil, err
 	}
-
-	lines := strings.Split(string(out), "\n")
-	// Skip header line (first line)
-	for i, line := range lines {
-		if i == 0 {
-			continue // Skip header
-		}
-
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
-			continue
-		}
-
+	for _, r := range rows {
+		pid := r.pid
 		// Prevent matching the PID itself as a name
 		if lowerName == strconv.Itoa(pid) {
 			continue
 		}
-
 		if skip[pid] {
 			continue
 		}
 
-		comm := fields[1]
-		args := ""
-		if len(fields) > 2 {
-			comm = untruncated(comm, fields[2], maxComLen)
-			args = strings.ToLower(strings.Join(fields[2:], " "))
-		}
-		comm = strings.ToLower(comm)
+		comm := strings.ToLower(r.comm)
+		args := strings.ToLower(r.args)
 
 		// Match against command name
 		var match bool
@@ -138,6 +107,61 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		return nil, fmt.Errorf("no running process or service named %q", name)
 	}
 	return pids, nil
+}
+
+// nameRow is one process's name (untruncated where its first argument shows
+// more) and command line, for ResolveName.
+type nameRow struct {
+	pid        int
+	comm, args string
+}
+
+// nameRows lists every process's name and command line from the kernel,
+// byte for byte, so a name with a blank, a tab, a newline or bytes that
+// aren't UTF-8 can be found. ps's text is the fallback.
+func nameRows() ([]nameRow, error) {
+	procs, err := procpkg.KernelProcesses()
+	if err != nil {
+		return psNameRows()
+	}
+	rows := make([]nameRow, 0, len(procs))
+	for _, p := range procs {
+		r := nameRow{pid: p.PID, comm: p.Comm}
+		if len(p.Args) > 0 {
+			r.comm = untruncated(p.Comm, p.Args[0], maxComLen)
+			r.args = strings.Join(p.Args, " ")
+		}
+		rows = append(rows, r)
+	}
+	return rows, nil
+}
+
+// psNameRows reads ps's columns. A name with a blank in it is cut there.
+func psNameRows() ([]nameRow, error) {
+	cmd := sysbin.Command("ps", "-axww", "-o", "pid", "-o", "comm", "-o", "args")
+	cmd.Env = procpkg.PSEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list processes: %w", err)
+	}
+	var rows []nameRow
+	for i, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if i == 0 || len(fields) < 2 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil {
+			continue
+		}
+		r := nameRow{pid: pid, comm: fields[1]}
+		if len(fields) > 2 {
+			r.comm = untruncated(fields[1], fields[2], maxComLen)
+			r.args = strings.Join(fields[2:], " ")
+		}
+		rows = append(rows, r)
+	}
+	return rows, nil
 }
 
 // resolveRcServicePID tries to resolve a FreeBSD rc.d service and returns its PID if running.

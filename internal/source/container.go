@@ -60,6 +60,13 @@ func detectContainer(ancestry []model.Process) *model.Source {
 	// Container line still names the snap.
 	if len(ancestry) > 0 {
 		target := ancestry[len(ancestry)-1]
+		// A jailed process: the kernel records its jail (FreeBSD).
+		if target.ContainerRuntime == "jail" {
+			return &model.Source{
+				Type: model.SourceContainer,
+				Name: "jail",
+			}
+		}
 		snap := target.Container == "snap" || strings.HasPrefix(target.Container, "snap: ")
 		for _, e := range target.Env {
 			snap = snap || strings.HasPrefix(e, "SNAP_NAME=")

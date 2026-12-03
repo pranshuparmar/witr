@@ -409,8 +409,11 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		if at := strings.IndexByte(svcCore, '@'); at >= 0 {
 			svcCore = svcCore[:at]
 		}
-		svcCore = strings.ToLower(svcCore)
-		cmdBase := strings.ToLower(last.Command)
+		// rc.d script names are shell variable names (${name}_enable), so a
+		// program named with "-" runs as a service named with "_"
+		// (local-unbound as local_unbound, php-fpm as php_fpm).
+		svcCore = strings.ReplaceAll(strings.ToLower(svcCore), "_", "-")
+		cmdBase := strings.ReplaceAll(strings.ToLower(last.Command), "_", "-")
 		if !strings.Contains(svcCore, cmdBase) && !strings.Contains(cmdBase, svcCore) {
 			w = append(w, "Service name and process name do not match")
 		}
