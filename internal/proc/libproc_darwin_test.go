@@ -202,3 +202,78 @@ func TestListProcessesNamesExecutable(t *testing.T) {
 	}
 	t.Errorf("pid %d not listed", cmd.Process.Pid)
 }
+
+func TestArgvCommandLine(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"/bin/sleep", "30"}, "/bin/sleep 30"},
+		{[]string{"title (rewritten)", "", ""}, "title (rewritten)"},
+		{[]string{"/Applications/My App.app/Contents/MacOS/My App", "-psn"}, "/Applications/My App.app/Contents/MacOS/My App -psn"},
+	} {
+		if got := argvCommandLine(c.args); got != c.want {
+			t.Errorf("argvCommandLine(%q) = %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
+// The command line is the kernel's argv as is: ps would print a newline as
+// "\012" and U+202E as "\040-.", so a name read two ways would differ (OUT-14).
+func TestCommandLineFromKernelArgv(t *testing.T) {
+	argv0 := "witr-test-a\u202eb\nc"
+	cmd := exec.Command("/bin/sleep", "30")
+	cmd.Args[0] = argv0
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	want := argv0 + " 30"
+
+	p, err := ReadProcess(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Cmdline != want || p.Exe != "/bin/sleep" || p.Command != "sleep" {
+		t.Errorf("ReadProcess: Cmdline %q, Exe %q, Command %q; want %q, /bin/sleep, sleep", p.Cmdline, p.Exe, p.Command, want)
+	}
+
+	procs, err := ListProcesses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lp := range procs {
+		if lp.PID == cmd.Process.Pid {
+			if lp.Cmdline != want {
+				t.Errorf("ListProcesses: Cmdline %q, want %q", lp.Cmdline, want)
+			}
+			return
+		}
+	}
+	t.Errorf("pid %d not listed", cmd.Process.Pid)
+}
+
+// Children in --tree come from the snapshot: named after the executable,
+// like the ancestry, not after a rewritten argv[0].
+func TestListProcessSnapshotNamesExecutable(t *testing.T) {
+	cmd := exec.Command("/bin/sleep", "30")
+	cmd.Args[0] = "witr-test-title\u202eexe"
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	procs, err := ListProcessSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range procs {
+		if p.PID == cmd.Process.Pid {
+			if p.Command != "sleep" {
+				t.Errorf("snapshot names it %q, want sleep", p.Command)
+			}
+			return
+		}
+	}
+	t.Errorf("pid %d not in the snapshot", cmd.Process.Pid)
+}

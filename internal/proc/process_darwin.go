@@ -47,18 +47,29 @@ func ReadProcess(pid int) (model.Process, error) {
 	rssKB, _ := strconv.ParseFloat(fields[10], 64)
 	cpuSeconds := cpuTimeSeconds(fields[11])
 
-	rawCmdline := ""
+	cmdline := ""
 	if len(fields) > 12 {
-		rawCmdline = strings.Join(fields[12:], " ")
+		cmdline = strings.Join(fields[12:], " ")
 	}
-	cmdline := rawCmdline
 
-	_, env, envErr := procArgs(pid)
+	args, env, envErr := procArgs(pid)
+	if c := argvCommandLine(args); c != "" {
+		cmdline = c
+	}
 	// Only root can read another user's process; for witr's own user, or as
 	// root, a process the kernel gives no environment for (a zombie, a
 	// protected system process) has none to show.
 	envUnreadable := (envErr != nil || len(env) == 0) && uid != os.Geteuid() && os.Geteuid() != 0
-	cwd, binPath := getCwdAndBinaryPath(pid)
+	cwd, lsofBin := getCwdAndBinaryPath(pid)
+	// proc_pidpath names the executable as it is; lsof escapes what it can't
+	// print ("\xe2\x80\xae" for U+202E), so its path is the fallback: for a
+	// deleted executable, which proc_pidpath no longer names.
+	binPath := executablePath(pid, make([]byte, procPIDPathInfoMaxSize))
+	exeDeleted := false
+	if binPath == "" {
+		binPath = unescapeLsof(lsofBin)
+		exeDeleted = executableDeleted(lsofBin)
+	}
 	envHidden := envHiddenFor(envErr, env, envUnreadable, binPath)
 	cwd = markDeletedDir(cwd)
 
@@ -90,10 +101,10 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	// Display name resolution order:
-	//   1. filepath.Base(binPath) — binPath comes from `lsof ftxt` as a single
-	//      unsplit line, so spaces in .app bundle paths are preserved.
+	//   1. filepath.Base(binPath) — the executable's path (proc_pidpath, else
+	//      lsof's txt line), so spaces in .app bundle paths are preserved.
 	//   2. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
-	//   3. extractExecutableName(rawCmdline) — last resort. `ps -o args=` joins
+	//   3. extractExecutableName(cmdline) — last resort. The command line joins
 	//      argv with single spaces and does not quote paths, so this can
 	//      truncate names when the executable path contains spaces (issue #201).
 	displayName := binaryBasename(binPath)
@@ -101,7 +112,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		displayName = binaryBasename(processComm(pid))
 	}
 	if displayName == "" {
-		displayName = extractExecutableName(rawCmdline)
+		displayName = extractExecutableName(cmdline)
 	}
 	if cmdline == "" {
 		cmdline = displayName
@@ -123,8 +134,6 @@ func ReadProcess(pid int) (model.Process, error) {
 	service := detectLaunchdService(pid)
 	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
 	procSockets := socketsForPID(pid)
-
-	exeDeleted := executableDeleted(binPath)
 
 	return model.Process{
 		PID:           pid,
@@ -149,9 +158,19 @@ func ReadProcess(pid int) (model.Process, error) {
 		Env:           env,
 		EnvUnreadable: envUnreadable,
 		EnvHidden:     envHidden,
-		Exe:           unescapeLsof(binPath),
+		Exe:           binPath,
 		ExeDeleted:    exeDeleted,
 	}, nil
+}
+
+// argvCommandLine joins a process's argv from the kernel (KERN_PROCARGS2)
+// into its command line, as Linux's /proc/<pid>/cmdline reads. ps prints the
+// same argv vis-encoded ("\012" for a newline, a lossy "\040-." for U+202E),
+// and its columns are re-split on spaces, so ps's form is only the fallback
+// for a process witr can't read (another user's, without root). A process
+// that rewrote its title may leave empty arguments at the end; they're cut.
+func argvCommandLine(args []string) string {
+	return strings.TrimRight(strings.Join(args, " "), " ")
 }
 
 var (

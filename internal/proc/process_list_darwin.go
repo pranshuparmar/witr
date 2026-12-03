@@ -75,6 +75,11 @@ func ListProcesses() ([]model.Process, error) {
 		if len(fields) > 11 {
 			cmdline = strings.Join(fields[11:], " ")
 		}
+		if args, _, err := procArgs(pid); err == nil {
+			if c := argvCommandLine(args); c != "" {
+				cmdline = c
+			}
+		}
 
 		// Name the process after the file it runs, as ReadProcess does: a
 		// process that rewrites its title (PM2's "PM2 v7: God Daemon
@@ -124,6 +129,7 @@ func ListProcessSnapshot() ([]model.Process, error) {
 		return nil, fmt.Errorf("ps process list: %w", err)
 	}
 
+	pathBuf := make([]byte, procPIDPathInfoMaxSize)
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	processes := make([]model.Process, 0, len(lines))
 	for _, line := range lines {
@@ -144,12 +150,16 @@ func ListProcessSnapshot() ([]model.Process, error) {
 			continue
 		}
 
-		// comm is the executable's full path on macOS; a process is named by
-		// its base name everywhere else (Process.Command, the ancestry), so
-		// children in --tree read the same way.
-		command := strings.Join(fields[2:], " ")
-		if base := binaryBasename(command); base != "" {
-			command = base
+		// A process is named after the file it runs everywhere else
+		// (Process.Command, the ancestry, the TUI list), so children in
+		// --tree read the same way. ps's comm, the fallback, follows argv[0]
+		// and is vis-encoded ("\040-." for U+202E).
+		command := binaryBasename(executablePath(pid, pathBuf))
+		if command == "" {
+			command = strings.Join(fields[2:], " ")
+			if base := binaryBasename(command); base != "" {
+				command = base
+			}
 		}
 		processes = append(processes, model.Process{
 			PID:     pid,
