@@ -81,6 +81,28 @@ func TestRenderAllSummaryTree(t *testing.T) {
 	}
 }
 
+// A process launchd adopted, whose source is named after its type, is
+// labelled "launchd" once, not "launchd: launchd".
+func TestRenderAllSummaryTreeSourceNamedAfterType(t *testing.T) {
+	ld := model.Process{PID: 1, Command: "launchd", User: "root"}
+	app := model.Process{PID: 900, PPID: 1, Command: "helper", ParentExited: true}
+	agent := model.Process{PID: 910, PPID: 1, Command: "Dock"}
+	snap := model.Snapshot{Hostname: "web-1", Results: []model.Result{
+		{Process: ld, Ancestry: []model.Process{ld}, Source: model.Source{Type: model.SourceLaunchd, Name: "com.apple.xpc.launchd"}},
+		{Process: app, Ancestry: []model.Process{ld, app}, Source: model.Source{Type: model.SourceLaunchd, Name: "launchd"}},
+		{Process: agent, Ancestry: []model.Process{ld, agent}, Source: model.Source{Type: model.SourceLaunchd, Name: "com.apple.Dock.agent"}},
+	}}
+	got := renderAll(snap, AllSummaryTree)
+	if strings.Contains(got, "launchd: launchd") {
+		t.Errorf("source named after its type shown twice:\n%s", got)
+	}
+	for _, want := range []string{"helper (pid 900)  launchd\n", "Dock (pid 910)  launchd: com.apple.Dock.agent\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
 func TestRenderAllSummaryTreeOrphanRoot(t *testing.T) {
 	// A process whose parent exited and that nothing adopted heads its own
 	// tree, under one marker naming the parent that is gone.

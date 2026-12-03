@@ -377,7 +377,9 @@ func nodeLabel(n *snapshot.Node) string {
 	if n.Source == nil {
 		return ""
 	}
-	if n.Source.Name == "" {
+	// A source named after its type, such as launchd adopting a process
+	// whose job has no label, is named once: "launchd", not "launchd: launchd".
+	if n.Source.Name == "" || n.Source.Name == string(n.Source.Type) {
 		return string(n.Source.Type)
 	}
 	return string(n.Source.Type) + ": " + shortIDs(n.Source.Name)
