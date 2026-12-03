@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // TestLockHelperProcess isn't a test: TestListLockedFilesFindsHeldLocks runs
@@ -120,27 +121,63 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 	}
 }
 
-func TestPrivacyProtected(t *testing.T) {
+// Opening a file macOS guards can show the user a privacy prompt (the root
+// check on 2026-12-03 showed one for ~/Library/Photos), so in a home folder
+// only apps' own working files are opened.
+func TestMayPrompt(t *testing.T) {
 	for path, want := range map[string]bool{
-		"/Users/ann/Documents/a.db":                               true,
-		"/Users/ann/Desktop":                                      true,
-		"/Users/ann/Library/Containers/com.x/Data/a.db":           true,
-		"/Users/ann/Library/Group Containers/g/a.db":              true,
-		"/Users/ann/Library/Mobile Documents/x":                   true,
-		"/System/Volumes/Data/Users/ann/Downloads/a":              true,
-		"/private/var/root/Documents/a":                           true,
-		"/Library/Application Support/com.apple.TCC/TCC.db":       true,
-		"/Users/ann/Library/Application Support/Code/a.lock":      false,
-		"/Users/ann/.config/x.lock":                               false,
-		"/Users/ann/DocumentsArchive/a":                           false,
-		"/Users/ann":                                              false,
-		"/private/var/folders/xy/abc/T/a.lock":                    false,
-		"/opt/homebrew/var/postgresql@17/postmaster.pid":          false,
-		"/Users/ann/Library/Application Support/AddressBook/a.db": true,
+		"/Users/ann/Documents/a.db":                     true,
+		"/Users/ann/Desktop":                            true,
+		"/Users/ann/Library/Containers/com.x/Data/a.db": true,
+		"/Users/ann/Library/Group Containers/g/a.db":    true,
+		"/Users/ann/Library/Photos/Libraries/Syndication.photoslibrary/database/Photos.sqlite": true,
+		"/Users/ann/Library/Weather/weather-data.db":                                           true,
+		"/Users/ann/Library/Keychains/x/keychain-2.db":                                         true,
+		"/Users/ann/Library/Application Support/AddressBook/a.db":                              true,
+		"/Users/ann/Library/Application Support/com.apple.controlcenter/a.db":                  true,
+		"/Users/ann/Library/Caches/CloudKit/a.db":                                              true,
+		"/Users/ann/Library/Caches/a.lock":                                                     true,
+		"/Users/ann/a.lock":                                                                    true,
+		"/Users/ann":                                                                           true,
+		"/System/Volumes/Data/Users/ann/Downloads/a":                                           true,
+		"/private/var/root/Documents/a":                                                        true,
+		"/Library/Application Support/com.apple.TCC/TCC.db":                                    true,
+		"/private/tmp/x/Old.photoslibrary/database/Photos.sqlite":                              true,
+		"/Users/ann/Library/Application Support/Code/a.lock":                                   false,
+		"/Users/ann/Library/Caches/com.microsoft.VSCode/a.db":                                  false,
+		"/Users/ann/Library/Logs/Claude/main.log":                                              false,
+		"/Users/ann/.config/x.lock":                                                            false,
+		"/Users/ann/.docker/run/a.lock":                                                        false,
+		"/private/var/root/.cache/a":                                                           false,
+		"/private/var/folders/xy/abc/T/a.lock":                                                 false,
+		"/opt/homebrew/var/postgresql@17/postmaster.pid":                                       false,
+		"/private/tmp/a.lock":                                                                  false,
 	} {
-		if got := privacyProtected(path); got != want {
-			t.Errorf("privacyProtected(%q) = %v, want %v", path, got, want)
+		if got := mayPrompt(path); got != want {
+			t.Errorf("mayPrompt(%q) = %v, want %v", path, got, want)
 		}
+	}
+}
+
+// One slow open means macOS is holding it for a prompt witr didn't foresee:
+// no more files are opened after it.
+func TestLockProbeGuardStopsAfterSlowOpen(t *testing.T) {
+	orig := probeFile
+	defer func() { probeFile = orig }()
+	calls := 0
+	probeFile = func(string, fileKey) ([]heldLock, bool) {
+		calls++
+		if calls == 1 {
+			time.Sleep(slowProbe + 50*time.Millisecond)
+		}
+		return nil, true
+	}
+	g := &lockProbeGuard{mounts: []probeMount{{dir: "/", ok: true}}}
+	if _, ok := g.probe("/private/tmp/a.lock", fileKey{}); !ok {
+		t.Fatal("first probe should run")
+	}
+	if _, ok := g.probe("/private/tmp/b.lock", fileKey{}); ok || calls != 1 {
+		t.Errorf("probe after a slow open: ran %v, calls %d; want skipped", ok, calls)
 	}
 }
 
@@ -154,14 +191,15 @@ func TestLockProbeGuardAllows(t *testing.T) {
 	// Longest mount point first, as readProbeMounts sorts them.
 	g.mounts[1], g.mounts[2] = g.mounts[2], g.mounts[1]
 	for path, want := range map[string]bool{
-		"/private/tmp/a.lock":              true,
-		"/System/Volumes/Data/opt/a.lock":  true,
-		"/Volumes/Backup/a.lock":           false,
-		"/Users/ann/nfs/a.lock":            false,
-		"/Users/ann/Documents/a.lock":      false,
-		"relative/a.lock":                  false,
-		"/private/tmp/../etc/a.lock":       false,
-		"/Users/ann/Library/Caches/a.lock": true,
+		"/private/tmp/a.lock":                          true,
+		"/System/Volumes/Data/opt/a.lock":              true,
+		"/Volumes/Backup/a.lock":                       false,
+		"/Users/ann/nfs/a.lock":                        false,
+		"/Users/ann/Documents/a.lock":                  false,
+		"relative/a.lock":                              false,
+		"/private/tmp/../etc/a.lock":                   false,
+		"/Users/ann/Library/Caches/org.example/a.lock": true,
+		"/Users/ann/Library/Caches/a.lock":             false,
 	} {
 		if got := g.allows(path); got != want {
 			t.Errorf("allows(%q) = %v, want %v", path, got, want)
@@ -173,6 +211,9 @@ func TestLockProbeGuardAllows(t *testing.T) {
 	}
 	if g.allows("/Volumes/Backup/a.lock") {
 		t.Error("Full Disk Access shouldn't open files on other volumes")
+	}
+	if g.allows("/Users/ann/Library/Photos/Libraries/Syndication.photoslibrary/database/Photos.sqlite") {
+		t.Error("Full Disk Access shouldn't open files in a photo library")
 	}
 }
 
@@ -200,10 +241,10 @@ func TestDarwinLockNote(t *testing.T) {
 	if got := darwinLockNote(false, 0); !strings.Contains(got, "sudo") {
 		t.Errorf("non-root note should mention sudo: %q", got)
 	}
-	if got := darwinLockNote(true, 3); !strings.HasPrefix(got, "3 files weren't checked") {
+	if got := darwinLockNote(true, 3); !strings.HasPrefix(got, "3 files not checked") {
 		t.Errorf("unchecked count note: %q", got)
 	}
-	if got := darwinLockNote(true, 1); !strings.HasPrefix(got, "1 file wasn't checked") {
+	if got := darwinLockNote(true, 1); !strings.HasPrefix(got, "1 file not checked") {
 		t.Errorf("one unchecked file note: %q", got)
 	}
 }

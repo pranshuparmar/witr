@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -82,8 +83,8 @@ func ListLockedFiles() []*model.LockedFile {
 		f := files[k]
 		var held []heldLock
 		probed := false
-		if f.regular && guard.allows(f.path) {
-			held, probed = probeLocks(f.path, k)
+		if f.regular {
+			held, probed = guard.probe(f.path, k)
 		}
 		flockMode := ""
 		if probed {
@@ -127,7 +128,7 @@ func ListLockedFiles() []*model.LockedFile {
 // open file's flags, an fcntl lock when F_GETLK names pid as its holder.
 // Files the guard doesn't let witr open are left out when only an fcntl
 // lock could be held there.
-func lockedPathsOf(pid int, guard lockProbeGuard) []string {
+func lockedPathsOf(pid int, guard *lockProbeGuard) []string {
 	fds, err := listFDs(pid)
 	if err != nil {
 		return nil
@@ -148,8 +149,8 @@ func lockedPathsOf(pid int, guard lockProbeGuard) []string {
 			continue
 		}
 		locked := v.openFlags&openFlagHasLock != 0
-		if !locked && v.vtype == vnodeTypeRegular && guard.allows(v.path) {
-			held, _ := probeLocks(v.path, k)
+		if !locked && v.vtype == vnodeTypeRegular {
+			held, _ := guard.probe(v.path, k)
 			for _, h := range held {
 				if h.pid == pid {
 					locked = true
@@ -182,6 +183,9 @@ type heldLock struct {
 	pid   int
 	write bool
 }
+
+// probeFile is probeLocks; a variable for tests.
+var probeFile = probeLocks
 
 // maxProbedRanges bounds the F_GETLK walk over one file's locks.
 const maxProbedRanges = 64
@@ -276,12 +280,13 @@ func darwinLockNote(root bool, unchecked int) string {
 	if !root {
 		parts = append(parts, "Your processes only; sudo shows every user's locks.")
 	}
+	// The TUI shows this on one line, cut to fit: keep it short.
 	switch unchecked {
 	case 0:
 	case 1:
-		parts = append(parts, "1 file wasn't checked for fcntl locks: it's in a privacy-protected folder or on another volume.")
+		parts = append(parts, "1 file not checked for fcntl locks (privacy-guarded folder or other volume).")
 	default:
-		parts = append(parts, fmt.Sprintf("%d files weren't checked for fcntl locks: they're in privacy-protected folders or on other volumes.", unchecked))
+		parts = append(parts, fmt.Sprintf("%d files not checked for fcntl locks (privacy-guarded folders, other volumes).", unchecked))
 	}
 	return strings.Join(parts, " ")
 }
@@ -290,6 +295,26 @@ func darwinLockNote(root bool, unchecked int) string {
 type lockProbeGuard struct {
 	fullDiskAccess bool
 	mounts         []probeMount // longest mount point first
+	stopped        bool         // an open was slow: stop opening files
+}
+
+// slowProbe is how long an open may take before witr stops opening files:
+// macOS holds an open while it asks the user for privacy access, so a slow
+// one means a prompt witr's checks didn't foresee.
+const slowProbe = 300 * time.Millisecond
+
+// probe asks about the locks on path, which must still be the file k names,
+// when the guard lets witr open it.
+func (g *lockProbeGuard) probe(path string, k fileKey) ([]heldLock, bool) {
+	if g.stopped || !g.allows(path) {
+		return nil, false
+	}
+	start := time.Now()
+	held, ok := probeFile(path, k)
+	if time.Since(start) > slowProbe {
+		g.stopped = true
+	}
+	return held, ok
 }
 
 type probeMount struct {
@@ -297,8 +322,8 @@ type probeMount struct {
 	ok  bool // local, and not under /Volumes
 }
 
-func newLockProbeGuard() lockProbeGuard {
-	return lockProbeGuard{fullDiskAccess: hasFullDiskAccess(), mounts: readProbeMounts()}
+func newLockProbeGuard() *lockProbeGuard {
+	return &lockProbeGuard{fullDiskAccess: hasFullDiskAccess(), mounts: readProbeMounts()}
 }
 
 // hasFullDiskAccess reports whether witr can read a TCC database, which only
@@ -345,8 +370,8 @@ func readProbeMounts() []probeMount {
 
 // allows reports whether witr may open path to ask about its locks: it's on
 // a local file system that isn't a removable or other volume, and, without
-// Full Disk Access, outside the folders macOS guards with privacy prompts.
-func (g lockProbeGuard) allows(path string) bool {
+// Full Disk Access, nowhere macOS might ask the user for privacy access.
+func (g *lockProbeGuard) allows(path string) bool {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return false
 	}
@@ -360,7 +385,8 @@ func (g lockProbeGuard) allows(path string) bool {
 	if !ok {
 		return false
 	}
-	return g.fullDiskAccess || !privacyProtected(path)
+	// Photos asks about its libraries even with Full Disk Access.
+	return !inMediaLibrary(path) && (g.fullDiskAccess || !mayPrompt(path))
 }
 
 // underDir reports whether path is dir or inside it.
@@ -371,70 +397,93 @@ func underDir(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, dir+"/")
 }
 
-// privacyProtectedHomeDirs are the folders in a home folder that macOS
-// guards (TCC): opening a file there can ask the user for access, or fails
-// without Full Disk Access.
-var privacyProtectedHomeDirs = []string{
-	"Desktop",
-	"Documents",
-	"Downloads",
-	"Movies",
-	"Music",
-	"Pictures",
-	"Library/Accounts",
-	"Library/Application Support/AddressBook",
-	"Library/Application Support/CallHistoryDB",
-	"Library/Application Support/FileProvider",
-	"Library/Application Support/Knowledge",
-	"Library/Application Support/MobileSync",
-	"Library/Application Support/com.apple.TCC",
-	"Library/Biome",
-	"Library/Calendars",
-	"Library/CloudStorage",
-	"Library/Containers",
-	"Library/Cookies",
-	"Library/Daemon Containers",
-	"Library/Group Containers",
-	"Library/HomeKit",
-	"Library/IdentityServices",
-	"Library/Mail",
-	"Library/Messages",
-	"Library/Metadata/CoreSpotlight",
-	"Library/Mobile Documents",
-	"Library/PersonalizationPortrait",
-	"Library/Reminders",
-	"Library/Safari",
-	"Library/Sharing",
-	"Library/Suggestions",
-}
-
-// privacyProtected reports whether path is in a folder macOS guards: one of
-// privacyProtectedHomeDirs in any home folder, or the system TCC folder.
-func privacyProtected(path string) bool {
+// mayPrompt reports whether opening path might make macOS ask the user for
+// privacy access (TCC), or fail for want of Full Disk Access. What macOS
+// guards in a home folder goes well past Desktop, Documents and Downloads:
+// photo libraries (~/Library/Photos too), mail, messages, calendars, other
+// apps' containers, and more with each release. So in a home folder witr
+// opens only what is plainly an app's own working files: dot-folders, and
+// third-party folders in Library's Application Support, Caches, Logs and
+// HTTPStorages. Elsewhere, only media libraries and the TCC database are
+// guarded; other volumes are left to the mount check.
+func mayPrompt(path string) bool {
 	path = strings.TrimPrefix(path, "/System/Volumes/Data")
 	if underDir(path, "/Library/Application Support/com.apple.TCC") {
 		return true
 	}
-	var rest string
-	switch {
-	case strings.HasPrefix(path, "/Users/"):
-		// /Users/<name>/<rest>
-		_, after, ok := strings.Cut(strings.TrimPrefix(path, "/Users/"), "/")
-		if !ok {
-			return false
-		}
-		rest = after
-	case strings.HasPrefix(path, "/private/var/root/"):
-		rest = strings.TrimPrefix(path, "/private/var/root/")
-	case strings.HasPrefix(path, "/var/root/"):
-		rest = strings.TrimPrefix(path, "/var/root/")
-	default:
+	if inMediaLibrary(path) {
+		return true
+	}
+	rest, inHome := homeRelative(path)
+	if !inHome {
 		return false
 	}
-	for _, d := range privacyProtectedHomeDirs {
-		if rest == d || strings.HasPrefix(rest, d+"/") {
-			return true
+	if strings.HasPrefix(rest, ".") {
+		return false // ~/.config, ~/.docker, ~/.npm, ...
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) < 4 || parts[0] != "Library" || !openableLibraryDirs[parts[1]] {
+		return true
+	}
+	app := parts[2]
+	return strings.HasPrefix(app, "com.apple.") || appleLibraryFolders[app]
+}
+
+// homeRelative returns path relative to the home folder it's in: a folder
+// in /Users, or root's.
+func homeRelative(path string) (string, bool) {
+	for _, root := range []string{"/private/var/root", "/var/root"} {
+		if path == root {
+			return "", true
+		}
+		if rest, ok := strings.CutPrefix(path, root+"/"); ok {
+			return rest, true
+		}
+	}
+	rest, ok := strings.CutPrefix(path, "/Users/")
+	if !ok {
+		return "", false
+	}
+	_, after, _ := strings.Cut(rest, "/")
+	return after, true
+}
+
+// inMediaLibrary reports whether path is in a photo, music or TV library.
+func inMediaLibrary(path string) bool {
+	for _, part := range strings.Split(strings.ToLower(path), "/") {
+		for _, suffix := range mediaLibrarySuffixes {
+			if strings.HasSuffix(part, suffix) {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// mediaLibrarySuffixes end the bundles macOS guards wherever they are.
+var mediaLibrarySuffixes = []string{".photoslibrary", ".photolibrary", ".musiclibrary", ".tvlibrary", ".aplibrary"}
+
+// openableLibraryDirs are the Library folders where apps keep working files.
+var openableLibraryDirs = map[string]bool{
+	"Application Support": true,
+	"Caches":              true,
+	"Logs":                true,
+	"HTTPStorages":        true,
+}
+
+// appleLibraryFolders are Apple's folders in openableLibraryDirs that aren't
+// named com.apple.*; some hold guarded data.
+var appleLibraryFolders = map[string]bool{
+	"AddressBook":             true,
+	"AppleMediaServices":      true,
+	"CallHistoryDB":           true,
+	"CallHistoryTransactions": true,
+	"CloudDocs":               true,
+	"CloudKit":                true,
+	"FileProvider":            true,
+	"Knowledge":               true,
+	"MobileSync":              true,
+	"Photos":                  true,
+	"SyncServices":            true,
+	"iCloud":                  true,
 }
