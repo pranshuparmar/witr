@@ -132,17 +132,21 @@ func findServiceByPID(pid int) (string, string) {
 	for line := range strings.Lines(string(out)) {
 		fields := strings.Fields(line)
 		if len(fields) >= 3 && fields[0] == pidStr {
-			label := fields[2]
-			// Determine domain based on label prefix
-			domain := "user"
-			if strings.HasPrefix(label, "com.apple.") {
-				domain = "system"
-			}
-			return label, domain
+			return fields[2], listDomain(os.Geteuid())
 		}
 	}
 
 	return "", ""
+}
+
+// listDomain is the domain `launchctl list` reads when run as euid: root's
+// is the system domain, anyone else's their own GUI session. The label says
+// nothing about it: Dock and Finder are com.apple.* agents.
+func listDomain(euid int) string {
+	if euid == 0 {
+		return "system"
+	}
+	return "gui/" + strconv.Itoa(euid)
 }
 
 // FindPlistPath searches for the plist file for a given service label
@@ -787,7 +791,8 @@ func formatDuration(seconds int) string {
 	return fmt.Sprintf("%dd", seconds/86400)
 }
 
-// DomainDescription returns a human-readable description of the domain
+// DomainDescription returns a human-readable description of the domain,
+// or, when the domain isn't known, of the folder the job's plist is in.
 func (info *LaunchdInfo) DomainDescription() string {
 	switch {
 	case info.Domain == "system":
@@ -796,9 +801,14 @@ func (info *LaunchdInfo) DomainDescription() string {
 		return "Launch Agent"
 	case info.Domain == "user", strings.HasPrefix(info.Domain, "user/"):
 		return "Launch Agent"
-	default:
-		return "launchd service"
 	}
+	switch filepath.Base(filepath.Dir(info.PlistPath)) {
+	case "LaunchDaemons":
+		return "Launch Daemon"
+	case "LaunchAgents":
+		return "Launch Agent"
+	}
+	return "launchd service"
 }
 
 // cache keeps launchctl's answers for a whole batch run, or for a few seconds

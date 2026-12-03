@@ -223,19 +223,39 @@ func TestDomainDescription(t *testing.T) {
 
 	tests := []struct {
 		domain string
+		plist  string
 		want   string
 	}{
-		{"system", "Launch Daemon"},
-		{"gui/501", "Launch Agent"},
-		{"user", "Launch Agent"},
-		{"", "launchd service"},
+		{"system", "", "Launch Daemon"},
+		{"gui/501", "", "Launch Agent"},
+		{"user", "", "Launch Agent"},
+		{"", "", "launchd service"},
+		// The domain wins: it's where launchd runs the job.
+		{"gui/501", "/System/Library/LaunchAgents/com.apple.Dock.plist", "Launch Agent"},
+		{"system", "/Library/LaunchDaemons/com.example.d.plist", "Launch Daemon"},
+		// Without one, the plist's folder says which it is.
+		{"", "/Library/LaunchDaemons/com.example.d.plist", "Launch Daemon"},
+		{"", "/Users/ann/Library/LaunchAgents/com.example.a.plist", "Launch Agent"},
+		{"", "/tmp/com.example.plist", "launchd service"},
 	}
 
 	for _, tc := range tests {
-		info := &LaunchdInfo{Domain: tc.domain}
+		info := &LaunchdInfo{Domain: tc.domain, PlistPath: tc.plist}
 		if got := info.DomainDescription(); got != tc.want {
-			t.Errorf("DomainDescription(%q) = %q, want %q", tc.domain, got, tc.want)
+			t.Errorf("DomainDescription(%q, %q) = %q, want %q", tc.domain, tc.plist, got, tc.want)
 		}
+	}
+}
+
+// launchctl list reads the caller's own domain, whatever the label: as a
+// user Dock's com.apple.Dock.agent is a GUI agent, and as root a third-party
+// daemon is in the system domain.
+func TestListDomain(t *testing.T) {
+	if got := listDomain(0); got != "system" {
+		t.Errorf("listDomain(0) = %q, want system", got)
+	}
+	if got := listDomain(501); got != "gui/501" {
+		t.Errorf("listDomain(501) = %q, want gui/501", got)
 	}
 }
 
