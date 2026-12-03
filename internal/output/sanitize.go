@@ -28,6 +28,10 @@ func SanitizeTerminal(s string) string {
 			idx += size
 			continue
 		}
+		if r == blackFlag {
+			idx += size + emojiTagRun(s[idx+size:])
+			continue
+		}
 		if unicode.IsControl(r) || hiddenFormat(r) {
 			break
 		}
@@ -56,6 +60,12 @@ func SanitizeTerminal(s string) string {
 			idx += size
 			continue
 		}
+		if r == blackFlag {
+			n := size + emojiTagRun(s[idx+size:])
+			b.WriteString(s[idx : idx+n])
+			idx += n
+			continue
+		}
 
 		if unicode.IsControl(r) || hiddenFormat(r) {
 			appendEscapedRune(&b, r)
@@ -72,11 +82,57 @@ func SanitizeTerminal(s string) string {
 // hiddenFormat reports whether r is a Unicode format character (Cf) that
 // hides or reorders text: bidi overrides and isolates (U+202E shows
 // "x\u202egpj.exe" as "xexe.jpg"), zero-width spaces, the BOM, the soft
-// hyphen. A name holding one could read as something it isn't, so it is
-// escaped like a control character. ZWNJ and ZWJ are left alone: emoji and
-// several scripts need them, and they reorder nothing.
+// hyphen, tag characters outside a flag. A name holding one could read as
+// something it isn't, so it is escaped like a control character. The format
+// characters that writing systems need, which hide and reorder nothing, are
+// left alone (visibleFormat).
 func hiddenFormat(r rune) bool {
-	return r > 0x7f && r != '\u200c' && r != '\u200d' && unicode.Is(unicode.Cf, r)
+	return r > 0x7f && unicode.Is(unicode.Cf, r) && !visibleFormat(r)
+}
+
+// visibleFormat reports whether r is a format character that ordinary text
+// needs: ZWNJ and ZWJ (emoji sequences, Indic scripts), the left-to-right,
+// right-to-left and Arabic letter marks of right-to-left names, and the
+// number signs and joining controls that Arabic, Syriac, Mongolian, Kaithi,
+// Egyptian hieroglyphs, Duployan shorthand and music notation draw with.
+func visibleFormat(r rune) bool {
+	switch {
+	case r == 0x200c, r == 0x200d, r == 0x200e, r == 0x200f, r == 0x061c:
+		return true
+	case r >= 0x0600 && r <= 0x0605, r == 0x06dd, r == 0x070f, r == 0x0890, r == 0x0891, r == 0x08e2:
+		return true
+	case r == 0x180e, r == 0x110bd, r == 0x110cd:
+		return true
+	case r >= 0x13430 && r <= 0x1343f, r >= 0x1bca0 && r <= 0x1bca3, r >= 0x1d173 && r <= 0x1d17a:
+		return true
+	}
+	return false
+}
+
+// blackFlag (U+1F3F4) starts an emoji tag sequence: the flags of England,
+// Scotland and Wales are it followed by tag characters naming the region
+// and the cancel tag.
+const blackFlag = 0x1f3f4
+
+// emojiTagRun returns the length in bytes of the tag characters that complete
+// a flag at the start of s (U+E0020–U+E007E, then the cancel tag U+E007F), or
+// 0 when s doesn't start with such a run. Tag characters anywhere else are
+// invisible text, and escaped.
+func emojiTagRun(s string) int {
+	n, tags := 0, 0
+	for n < len(s) {
+		r, size := utf8.DecodeRuneInString(s[n:])
+		switch {
+		case r == 0xe007f && tags > 0:
+			return n + size
+		case r >= 0xe0020 && r <= 0xe007e:
+			n += size
+			tags++
+		default:
+			return 0
+		}
+	}
+	return 0
 }
 
 // SanitizeTerminalLine is SanitizeTerminal for values rendered as a single line

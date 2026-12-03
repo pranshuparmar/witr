@@ -62,8 +62,9 @@ func TestSanitizeTerminalEscapesControlBytes(t *testing.T) {
 }
 
 // Characters that hide or reorder text are escaped, so a process named
-// "x\u202egpj.exe" can't show as "xexe.jpg"; ZWJ and ZWNJ, which emoji and
-// scripts need, and other non-ASCII text are left alone.
+// "x\u202egpj.exe" can't show as "xexe.jpg"; the format characters emoji,
+// flags and scripts need (ZWJ, ZWNJ, tag sequences, bidi marks, number signs)
+// and other non-ASCII text are left alone.
 func TestSanitizeTerminalEscapesHiddenFormatCharacters(t *testing.T) {
 	cases := map[string]string{
 		"witre2e-xrlo\u202egpj.exe":         `witre2e-xrlo\u202egpj.exe`,
@@ -75,6 +76,15 @@ func TestSanitizeTerminalEscapesHiddenFormatCharacters(t *testing.T) {
 		"family \U0001f468\u200d\U0001f469": "family \U0001f468\u200d\U0001f469",
 		"\u0915\u094d\u200c\u0937":          "\u0915\u094d\u200c\u0937",
 		"witre2e-\u00fcn\u00ef":             "witre2e-\u00fcn\u00ef",
+		// Format characters that writing systems need stay as they are.
+		"\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f": "\U0001f3f4\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+		"\u05e9\u05dc\u05d5\u05dd\u200f-1":                                       "\u05e9\u05dc\u05d5\u05dd\u200f-1",
+		"\u0600\u0661\u0662":                                                     "\u0600\u0661\u0662",
+		"\u1820\u180e\u1820":                                                     "\u1820\u180e\u1820",
+		// Tag characters outside a complete flag hide text.
+		"\U0001f3f4\U000e0067\U000e0062": "\U0001f3f4" + `\U000e0067\U000e0062`,
+		"\U0001f3f4\U000e007f":           "\U0001f3f4" + `\U000e007f`,
+		"x\U000e0067\U000e007f":          `x\U000e0067\U000e007f`,
 	}
 	for in, want := range cases {
 		if got := SanitizeTerminal(in); got != want {

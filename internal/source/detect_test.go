@@ -429,6 +429,19 @@ func TestDetectInterpreterRunningSupervisor(t *testing.T) {
 	if src := detectSupervisor(ancestry); src == nil || src.Name != "gunicorn" {
 		t.Errorf("gunicorn's worker: got %+v, want supervisor gunicorn", src)
 	}
+	// gunicorn -D retitles its processes; FreeBSD puts the program's name first.
+	for _, title := range []string{"python3.12: gunicorn: master [app:app]", "gunicorn: master [app:app]"} {
+		retitled := []model.Process{
+			{PID: 2147483600, PPID: 1, Command: "python3.12", Cmdline: title},
+			{PID: 2147483601, PPID: 2147483600, Command: "python3.12", Cmdline: strings.Replace(title, "master", "worker", 1)},
+		}
+		if src := detectShell(retitled); src != nil {
+			t.Errorf("%q: got shell %q", title, src.Name)
+		}
+		if src := detectSupervisor(retitled); src == nil || src.Name != "gunicorn" {
+			t.Errorf("%q: got %+v, want supervisor gunicorn", title, src)
+		}
+	}
 	// A script that isn't a server's is still the user's tool.
 	ancestry[0].Cmdline = "/usr/local/bin/python3.12 ./build.py"
 	if src := detectShell(ancestry); src == nil || src.Name != "python3.12" {

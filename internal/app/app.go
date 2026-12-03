@@ -190,7 +190,7 @@ func init() {
 			return withExitCode(ExitInvalidInput, fmt.Errorf("specify a shell: witr completion bash, zsh, fish or powershell"))
 		}
 	}
-	keepPowerShellComma(rootCmd)
+	keepListCompletion(rootCmd)
 	rootCmd.Version = version
 	rootCmd.SetVersionTemplate(fmt.Sprintf("witr {{.Version}} (commit %s, built %s)\n", commit, buildDate))
 	rootCmd.SetErr(output.NewSafeTerminalWriter(os.Stderr))

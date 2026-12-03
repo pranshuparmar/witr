@@ -43,7 +43,6 @@ func detectSSH(ancestry []model.Process) *model.Source {
 	// Extract SSH connection details from environment variables.
 	// Check all processes in the chain (target first, then ancestors) because
 	// su/sudo create clean login shells that don't inherit SSH_* vars.
-	target := ancestry[len(ancestry)-1]
 	var remoteIP, tty string
 
 	for i := len(ancestry) - 1; i >= 0 && remoteIP == ""; i-- {
@@ -82,12 +81,13 @@ func detectSSH(ancestry []model.Process) *model.Source {
 		tty = sshTitleTTY(ancestry[:len(ancestry)-1])
 	}
 
+	user := sshLoginUser(ancestry)
 	desc := "SSH session"
 	if remoteIP != "" {
 		if tty != "" {
-			desc = fmt.Sprintf("SSH session from %s (%s@%s)", remoteIP, target.User, strings.TrimPrefix(tty, "/dev/"))
-		} else if target.User != "" {
-			desc = fmt.Sprintf("SSH session from %s (%s)", remoteIP, target.User)
+			desc = fmt.Sprintf("SSH session from %s (%s@%s)", remoteIP, user, strings.TrimPrefix(tty, "/dev/"))
+		} else if user != "" {
+			desc = fmt.Sprintf("SSH session from %s (%s)", remoteIP, user)
 		} else {
 			desc = fmt.Sprintf("SSH session from %s", remoteIP)
 		}
@@ -98,6 +98,22 @@ func detectSSH(ancestry []model.Process) *model.Source {
 		Name:        "sshd",
 		Description: desc,
 	}
+}
+
+// sshLoginUser is the user who logged in: the owner of the first process the
+// session started below sshd (the login shell), not the target's, which su
+// or sudo may have changed. The target's user when that one is unknown.
+func sshLoginUser(ancestry []model.Process) string {
+	last := len(ancestry) - 1
+	for i := last - 1; i >= 0; i-- {
+		if isSSHDaemon(ancestry[i].Command) {
+			if u := ancestry[i+1].User; u != "" {
+				return u
+			}
+			break
+		}
+	}
+	return ancestry[last].User
 }
 
 // sshPeer returns the client's address from the connection an sshd process

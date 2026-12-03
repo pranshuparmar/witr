@@ -152,33 +152,77 @@ func splitListValue(s string) (done, typing string) {
 // completion request from the command line typed so far.
 const psRequest = `    $RequestComp="$Program __complete`
 
-// keepPowerShellComma makes `witr completion powershell` keep a list's
-// trailing comma: the script runs the command line through Invoke-Expression,
-// where `--pid 4,` is an unfinished array, so witr would get "4" and no sign of
-// the list. Escaped, witr gets "4," and a new word, which listAfterComma
-// continues.
-func keepPowerShellComma(root *cobra.Command) {
-	ps, _, err := root.Find([]string{"completion", "powershell"})
-	if err != nil || ps.Name() != "powershell" {
+// keepListCompletion makes the bash and PowerShell scripts of `witr
+// completion` continue a comma list (`--pid 4,<TAB>`).
+func keepListCompletion(root *cobra.Command) {
+	patchCompletionScript(root, "powershell", func(c *cobra.Command, w io.Writer, desc bool) error {
+		if desc {
+			return c.GenPowerShellCompletionWithDesc(w)
+		}
+		return c.GenPowerShellCompletion(w)
+	}, withTrailingComma)
+	patchCompletionScript(root, "bash", func(c *cobra.Command, w io.Writer, desc bool) error {
+		return c.GenBashCompletionV2(w, desc)
+	}, withPlainCommas)
+}
+
+// patchCompletionScript makes `witr completion <shell>` print cobra's script
+// for that shell as patch changes it.
+func patchCompletionScript(root *cobra.Command, shell string, gen func(*cobra.Command, io.Writer, bool) error, patch func(string) string) {
+	c, _, err := root.Find([]string{"completion", shell})
+	if err != nil || c.Name() != shell {
 		return
 	}
-	ps.RunE = func(cmd *cobra.Command, _ []string) error {
+	c.RunE = func(cmd *cobra.Command, _ []string) error {
+		noDesc, _ := cmd.Flags().GetBool("no-descriptions")
 		var script bytes.Buffer
-		gen := cmd.Root().GenPowerShellCompletionWithDesc
-		if noDesc, _ := cmd.Flags().GetBool("no-descriptions"); noDesc {
-			gen = cmd.Root().GenPowerShellCompletion
-		}
-		if err := gen(&script); err != nil {
+		if err := gen(cmd.Root(), &script, !noDesc); err != nil {
 			return err
 		}
-		_, err := io.WriteString(cmd.OutOrStdout(), withTrailingComma(script.String()))
+		_, err := io.WriteString(cmd.OutOrStdout(), patch(script.String()))
 		return err
 	}
 }
 
 // withTrailingComma escapes a trailing comma in the arguments before the
-// script's completion request is built.
+// PowerShell script's completion request is built. The script runs the command
+// line through Invoke-Expression, where `--pid 4,` is an unfinished array, so
+// witr would get "4" and no sign of the list. Escaped, witr gets "4," and a
+// new word, which listAfterComma continues.
 func withTrailingComma(script string) string {
 	escape := "    if (\"$Arguments\" -like '*,') { $Arguments = $Arguments.Substring(0, $Arguments.Length - 1) + '`,' }\n"
 	return strings.Replace(script, psRequest, escape+psRequest, 1)
+}
+
+// bashCommaLines are the lines of cobra's bash script that compare a value,
+// quoted with printf %q, with the word typed so far, and insert the values
+// left. Bash quotes a comma ("4\,12"), so a list being typed ("4,") matched
+// none of its values. The replacements compare and insert commas plain, which
+// is safe: a comma is special only inside braces, and %q quotes those.
+var bashCommaLines = []struct{ old, new string }{
+	{
+		`        [[ $comp == "$cur"* ]] || continue`,
+		`        [[ ${comp//\\,/,} == "${cur//\\,/,}"* ]] || continue`,
+	},
+	{
+		`        COMPREPLY[0]=$(printf "%q" "${COMPREPLY[0]%%$tab*}")`,
+		`        COMPREPLY[0]=$(printf "%q" "${COMPREPLY[0]%%$tab*}"); COMPREPLY[0]=${COMPREPLY[0]//\\,/,}`,
+	},
+	{
+		`            COMPREPLY[0]=$(printf "%q" "${COMPREPLY[0]}")`,
+		`            COMPREPLY[0]=$(printf "%q" "${COMPREPLY[0]}"); COMPREPLY[0]=${COMPREPLY[0]//\\,/,}`,
+	},
+	{
+		`        IFS=$'\n' read -ra COMPREPLY -d '' < <(printf "%q\n" "${COMPREPLY[@]}")`,
+		`        IFS=$'\n' read -ra COMPREPLY -d '' < <(printf "%q\n" "${COMPREPLY[@]}"); COMPREPLY=("${COMPREPLY[@]//\\,/,}")`,
+	},
+}
+
+// withPlainCommas makes cobra's bash script match and insert values of a
+// comma list.
+func withPlainCommas(script string) string {
+	for _, l := range bashCommaLines {
+		script = strings.Replace(script, l.old, l.new, 1)
+	}
+	return script
 }

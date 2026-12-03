@@ -93,7 +93,9 @@ func matchCmdlineTokens(cmdline string, hasShell bool) string {
 		if strings.HasPrefix(token, "-") || strings.Contains(token, "=") {
 			continue
 		}
-		base := strings.TrimSuffix(filepath.Base(token), ".exe")
+		// A server that retitles itself ("gunicorn: master [app]", after
+		// FreeBSD's "python3.12: ") ends its name with a colon.
+		base := strings.TrimSuffix(filepath.Base(strings.TrimSuffix(token, ":")), ".exe")
 		if label, ok := knownSupervisors[base]; ok {
 			if label == "init" && hasShell {
 				continue

@@ -126,3 +126,36 @@ func TestPowerShellKeepsComma(t *testing.T) {
 		}
 	}
 }
+
+// `witr completion bash` compares and inserts a list's values with plain
+// commas; every line it replaces must still be in cobra's script.
+func TestBashKeepsComma(t *testing.T) {
+	bash, _, err := rootCmd.Find([]string{"completion", "bash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bash.SetOut(nil)
+	defer func() { _ = bash.Flags().Set("no-descriptions", "false") }()
+	for _, noDesc := range []string{"false", "true"} {
+		var script bytes.Buffer
+		bash.SetOut(&script)
+		if err := bash.Flags().Set("no-descriptions", noDesc); err != nil {
+			t.Fatal(err)
+		}
+		if err := bash.RunE(bash, nil); err != nil {
+			t.Fatal(err)
+		}
+		var cobraScript bytes.Buffer
+		if err := rootCmd.GenBashCompletionV2(&cobraScript, noDesc == "false"); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range bashCommaLines {
+			if n := strings.Count(cobraScript.String(), l.old); n != 1 {
+				t.Errorf("no-descriptions=%s: cobra's bash script has %q %d times, want once", noDesc, l.old, n)
+			}
+			if n := strings.Count(script.String(), l.new); n != 1 {
+				t.Errorf("no-descriptions=%s: witr's bash script has %q %d times, want once", noDesc, l.new, n)
+			}
+		}
+	}
+}

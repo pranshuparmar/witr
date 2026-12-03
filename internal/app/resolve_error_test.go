@@ -243,16 +243,22 @@ func TestHandleResolveErrorSocketsHidden(t *testing.T) {
 	}
 
 	// The Intel build under Rosetta is restricted however it's signed, so
-	// the explanation names Rosetta, not re-signing.
+	// the explanation names Rosetta, not re-signing. Only the explanation is
+	// compared: the sudo line after it repeats the test's own arguments.
+	explanation := func() string {
+		_, _, errOut, _ := run(appFlags{}, false)
+		text, _, _ := strings.Cut(errOut, "Try running with sudo")
+		return text
+	}
 	origRosetta := runsUnderRosetta
 	defer func() { runsUnderRosetta = origRosetta }()
 	runsUnderRosetta = func() bool { return true }
-	if _, _, errOut, _ := run(appFlags{}, false); !strings.Contains(errOut, "Rosetta") || strings.Contains(errOut, "re-signed") {
-		t.Errorf("under Rosetta, stderr %q", errOut)
+	if text := explanation(); !strings.Contains(text, "Rosetta") || strings.Contains(text, "re-signed") {
+		t.Errorf("under Rosetta, stderr %q", text)
 	}
 	runsUnderRosetta = func() bool { return false }
-	if _, _, errOut, _ := run(appFlags{}, false); strings.Contains(errOut, "Rosetta") || !strings.Contains(errOut, "re-signed") {
-		t.Errorf("native, stderr %q", errOut)
+	if text := explanation(); strings.Contains(text, "Rosetta") || !strings.Contains(text, "re-signed") {
+		t.Errorf("native, stderr %q", text)
 	}
 }
 
