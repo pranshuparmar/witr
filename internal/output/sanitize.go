@@ -15,6 +15,7 @@ const hexDigits = "0123456789abcdef"
 //   - "nul:\x00"      -> "nul:\x00"
 //   - "bad:\xff"      -> "bad:\xff" (invalid UTF-8 byte)
 //   - "a\tb\nc"        -> "a\tb\nc" (tabs/newlines are untouched)
+//   - "x\u202egpj.exe" -> "x\u202egpj.exe" (a hidden format character, see hiddenFormat)
 func SanitizeTerminal(s string) string {
 	idx := 0
 	// fast path: scan until we find a control rune / invalid UTF-8 byte
@@ -27,7 +28,7 @@ func SanitizeTerminal(s string) string {
 			idx += size
 			continue
 		}
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || hiddenFormat(r) {
 			break
 		}
 		idx += size
@@ -56,7 +57,7 @@ func SanitizeTerminal(s string) string {
 			continue
 		}
 
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || hiddenFormat(r) {
 			appendEscapedRune(&b, r)
 			idx += size
 			continue
@@ -66,6 +67,16 @@ func SanitizeTerminal(s string) string {
 	}
 
 	return b.String()
+}
+
+// hiddenFormat reports whether r is a Unicode format character (Cf) that
+// hides or reorders text: bidi overrides and isolates (U+202E shows
+// "x\u202egpj.exe" as "xexe.jpg"), zero-width spaces, the BOM, the soft
+// hyphen. A name holding one could read as something it isn't, so it is
+// escaped like a control character. ZWNJ and ZWJ are left alone: emoji and
+// several scripts need them, and they reorder nothing.
+func hiddenFormat(r rune) bool {
+	return r > 0x7f && r != '\u200c' && r != '\u200d' && unicode.Is(unicode.Cf, r)
 }
 
 // SanitizeTerminalLine is SanitizeTerminal for values rendered as a single line

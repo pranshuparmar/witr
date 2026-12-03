@@ -61,6 +61,31 @@ func TestSanitizeTerminalEscapesControlBytes(t *testing.T) {
 	}
 }
 
+// Characters that hide or reorder text are escaped, so a process named
+// "x\u202egpj.exe" can't show as "xexe.jpg"; ZWJ and ZWNJ, which emoji and
+// scripts need, and other non-ASCII text are left alone.
+func TestSanitizeTerminalEscapesHiddenFormatCharacters(t *testing.T) {
+	cases := map[string]string{
+		"witre2e-xrlo\u202egpj.exe":         `witre2e-xrlo\u202egpj.exe`,
+		"a\u200bb":                          `a\u200bb`,
+		"\ufeffbom":                         `\ufeffbom`,
+		"soft\u00adhyphen":                  `soft\xadhyphen`,
+		"isolate\u2066x\u2069":              `isolate\u2066x\u2069`,
+		"tag\U000e0041":                     `tag\U000e0041`,
+		"family \U0001f468\u200d\U0001f469": "family \U0001f468\u200d\U0001f469",
+		"\u0915\u094d\u200c\u0937":          "\u0915\u094d\u200c\u0937",
+		"witre2e-\u00fcn\u00ef":             "witre2e-\u00fcn\u00ef",
+	}
+	for in, want := range cases {
+		if got := SanitizeTerminal(in); got != want {
+			t.Errorf("SanitizeTerminal(%q) = %q, want %q", in, got, want)
+		}
+		if got := SanitizeTerminalLine(in); got != want {
+			t.Errorf("SanitizeTerminalLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 // TestSanitizeTerminalLineEscapesLineBreakers verifies the single-line variant
 // neutralizes the two characters SanitizeTerminal preserves (newline and tab)
 // and the Unicode line and paragraph separators (U+2028, U+2029), so an
