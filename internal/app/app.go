@@ -427,9 +427,6 @@ func collectTargetsInOrder(rawArgs []string, positionalArgs []string, takesValue
 	return targets
 }
 
-// orderedTargets returns the targets in the order they were typed. The walk
-// over the raw arguments only exists to recover that order, so whenever it
-// disagrees with what cobra parsed, cobra's values win and no target is lost.
 // appendTargetValues adds the targets one flag value names: a comma list's
 // items, or for --file the one path, as given. An empty value is a target
 // too, for Validate to reject: a script passing an unset variable
@@ -449,6 +446,9 @@ func appendTargetValues(targets []model.Target, tt model.TargetType, raw string)
 	return targets
 }
 
+// orderedTargets returns the targets in the order they were typed. The walk
+// over the raw arguments only exists to recover that order, so whenever it
+// disagrees with what cobra parsed, cobra's values win and no target is lost.
 func orderedTargets(cmd *cobra.Command, rawArgs, args []string) []model.Target {
 	ordered := collectTargetsInOrder(expandShortFlags(rawArgs, shortFlagArity(cmd)), args, flagTakesValue(cmd))
 	if parsed := parsedTargets(cmd, args); !sameTargets(ordered, parsed) {
@@ -984,7 +984,12 @@ func withHint(msg string, code int) string {
 // classifyError maps common error strings to exit codes.
 func classifyError(err error) int {
 	msg := strings.ToLower(err.Error())
+	// A runtime that didn't answer is an internal error, whatever words the
+	// message quotes from the query (a container named "invalid-db").
+	var timeout *procpkg.RuntimeTimeoutError
 	switch {
+	case errors.As(err, &timeout):
+		return ExitInternalError
 	case errors.Is(err, target.ErrFileUncheckable):
 		return ExitPermission
 	case strings.Contains(msg, "permission denied") ||

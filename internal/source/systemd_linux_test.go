@@ -254,20 +254,31 @@ func TestBridgedUserManager(t *testing.T) {
 	}
 }
 
-// Root can't name another user's unit with --user, which means root's own
-// journal.
+// --user reads the reader's own journal, so another user's unit is named by
+// that user's ID, whoever reads it; the unit's name is one shell word.
 func TestUnitLogs(t *testing.T) {
-	want := "journalctl --user -u app.service"
-	if os.Geteuid() == 0 {
-		want = "journalctl _UID=1000 _SYSTEMD_USER_UNIT=app.service + _UID=1000 USER_UNIT=app.service"
-	}
-	if got := unitLogs("app.service", 1000); got != want {
-		t.Errorf("a user's unit: %q, want %q", got, want)
-	}
-	if got := unitLogs("cron.service", -1); got != "journalctl -u cron.service" {
-		t.Errorf("a system unit: %q", got)
-	}
-	if got := unitLogs("init.scope", -1); got != "" {
-		t.Errorf("init.scope: %q", got)
+	defer func(f func() int) { geteuid = f }(geteuid)
+	other := "journalctl _UID=1000 _SYSTEMD_USER_UNIT=app.service + _UID=1000 USER_UNIT=app.service"
+	for _, tt := range []struct {
+		euid    int
+		unit    string
+		manager int
+		want    string
+	}{
+		{1000, "app.service", 1000, "journalctl --user -u app.service"},
+		{0, "app.service", 1000, other},
+		{1001, "app.service", 1000, other},
+		{0, "app.service", 0, "journalctl --user -u app.service"},
+		{1000, "app.service", 0, "journalctl _UID=0 _SYSTEMD_USER_UNIT=app.service + _UID=0 USER_UNIT=app.service"},
+		{1000, "cron.service", -1, "journalctl -u cron.service"},
+		{1000, "init.scope", -1, ""},
+		{1000, `myapp@foo\x2dbar.service`, -1, `journalctl -u 'myapp@foo\x2dbar.service'`},
+		{1000, `myapp@foo\x2dbar.service`, 1000, `journalctl --user -u 'myapp@foo\x2dbar.service'`},
+		{0, `myapp@foo\x2dbar.service`, 1000, `journalctl _UID=1000 '_SYSTEMD_USER_UNIT=myapp@foo\x2dbar.service' + _UID=1000 'USER_UNIT=myapp@foo\x2dbar.service'`},
+	} {
+		geteuid = func() int { return tt.euid }
+		if got := unitLogs(tt.unit, tt.manager); got != tt.want {
+			t.Errorf("euid %d, unitLogs(%q, %d) = %q, want %q", tt.euid, tt.unit, tt.manager, got, tt.want)
+		}
 	}
 }

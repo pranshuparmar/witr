@@ -1,7 +1,6 @@
 package source
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,9 +26,9 @@ func journalLogs(unit string, userUnit bool) string {
 	case unit == "" || unit == "init.scope":
 		return ""
 	case userUnit:
-		return "journalctl --user -u " + unit
+		return "journalctl --user -u " + shellWord(unit)
 	}
-	return "journalctl -u " + unit
+	return "journalctl -u " + shellWord(unit)
 }
 
 // supervisorLogs is the command for a supervisor's logs, where one command
@@ -209,7 +208,8 @@ func shellWord(s string) string {
 // launchdLogs names the files a job's output goes to. Without them, launchd
 // discards the output, and what the job logs is in the unified log. The log
 // tool is named by its path: in zsh, macOS's default shell, "log" is a
-// builtin.
+// builtin. The process's name is a string in the predicate, which is one word
+// for the shell, so any name pastes as it is.
 func launchdLogs(stdout, stderr, process string) string {
 	switch {
 	case stdout != "" && stdout == stderr:
@@ -221,7 +221,13 @@ func launchdLogs(stdout, stderr, process string) string {
 	case stderr != "":
 		return stderr + " (stderr)"
 	case process != "":
-		return fmt.Sprintf("/usr/bin/log show --last 1h --predicate 'process == %q'", process)
+		return "/usr/bin/log show --last 1h --predicate " + shellWord("process == "+predicateString(process))
 	}
 	return ""
+}
+
+// predicateString quotes s as a string in an NSPredicate, which log's
+// --predicate reads: in double quotes, with backslash escapes.
+func predicateString(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }

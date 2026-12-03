@@ -214,13 +214,42 @@ func AsSudoUser(cmd *exec.Cmd) bool {
 	return ok
 }
 
-// RunAs makes cmd run as the user, with the HOME and XDG_RUNTIME_DIR that
-// rootless container tools resolve their sockets and state under, not root's.
+// RunAs makes cmd run as the user, in the user's groups, with the HOME and
+// XDG_RUNTIME_DIR that rootless container tools resolve their sockets and
+// state under, not root's.
 func RunAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: uid, Gid: gid},
+		Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: groupsOf(name, gid)},
 	}
 	cmd.Env = runAsEnv(os.Environ(), runtime.GOOS, uid, name, home)
+}
+
+// userGroups lists the IDs of the groups the user name belongs to. A variable
+// for tests.
+var userGroups = func(name string) ([]string, error) {
+	u, err := lookupUser(name)
+	if err != nil {
+		return nil, err
+	}
+	return u.GroupIds()
+}
+
+// groupsOf is the groups a program run as the user name gets, as sudo -u
+// gives them: its primary group gid and the others it belongs to, which may
+// be what lets it reach a socket (docker's group). Only gid when the others
+// can't be read.
+func groupsOf(name string, gid uint32) []uint32 {
+	groups := []uint32{gid}
+	ids, err := userGroups(name)
+	if err != nil {
+		return groups
+	}
+	for _, id := range ids {
+		if g, err := strconv.ParseUint(id, 10, 32); err == nil && uint32(g) != gid {
+			groups = append(groups, uint32(g))
+		}
+	}
+	return groups
 }
 
 // runAsEnv is the environment RunAs gives a program it runs as the user.

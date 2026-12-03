@@ -65,16 +65,21 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 	return src
 }
 
-// unitLogs is journalLogs for a unit of manager (-1 for the system's). For
-// root, --user means root's own journal, so another user's unit is named by
-// what --user -u matches for that user: the unit's own messages, and its
-// manager's about it.
+// unitLogs is journalLogs for a unit of manager (-1 for the system's, else the
+// uid of the user whose manager it is). --user means the reader's own journal,
+// so another user's unit is named by what --user -u matches for that user: the
+// unit's own messages, and its manager's about it. Root, and members of the
+// adm or systemd-journal groups, can read them.
 func unitLogs(unit string, manager int) string {
-	if unit != "" && manager > 0 && os.Geteuid() == 0 {
-		return fmt.Sprintf("journalctl _UID=%[1]d _SYSTEMD_USER_UNIT=%[2]s + _UID=%[1]d USER_UNIT=%[2]s", manager, unit)
+	if unit != "" && manager >= 0 && manager != geteuid() {
+		return fmt.Sprintf("journalctl _UID=%d %s + _UID=%d %s",
+			manager, shellWord("_SYSTEMD_USER_UNIT="+unit), manager, shellWord("USER_UNIT="+unit))
 	}
 	return journalLogs(unit, manager >= 0)
 }
+
+// geteuid is os.Geteuid; a variable for tests.
+var geteuid = os.Geteuid
 
 // enrichFromSystemd fills Description, UnitFile, NRestarts and (for timer-
 // triggered services) the schedule via systemd's D-Bus API, from the system's

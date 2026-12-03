@@ -30,6 +30,11 @@ func TestLaunchdLogs(t *testing.T) {
 		{"/var/log/backup.log", "", "backup", "/var/log/backup.log (stdout)"},
 		{"", "/var/log/backup.err", "backup", "/var/log/backup.err (stderr)"},
 		{"", "", "backup", `/usr/bin/log show --last 1h --predicate 'process == "backup"'`},
+		// The name is a predicate string in one shell word, whatever it holds.
+		{"", "", "it's", `/usr/bin/log show --last 1h --predicate 'process == "it'\''s"'`},
+		{"", "", `x'; touch ~/p; '`, `/usr/bin/log show --last 1h --predicate 'process == "x'\''; touch ~/p; '\''"'`},
+		{"", "", `a"b\c`, `/usr/bin/log show --last 1h --predicate 'process == "a\"b\\c"'`},
+		{"", "", "Caf\u00e9", "/usr/bin/log show --last 1h --predicate 'process == \"Caf\u00e9\"'"},
 		{"", "", "", ""},
 	}
 	for _, tt := range tests {

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
 // The mappings here drive script and CI integrations, so any
@@ -45,6 +47,18 @@ func TestClassifyError(t *testing.T) {
 				t.Errorf("classifyError(%q) = %d, want %d", tt.msg, got, tt.want)
 			}
 		})
+	}
+}
+
+// A runtime that didn't answer exits 5, even when the query quoted in the
+// message holds words the text checks look for.
+func TestClassifyErrorRuntimeTimeout(t *testing.T) {
+	t.Parallel()
+	for _, query := range []string{"invalid-db", "api-not-found", "not-running", "db"} {
+		err := containerTimeoutError(query, &procpkg.RuntimeTimeoutError{Runtimes: []string{"podman"}})
+		if got := classifyError(err); got != ExitInternalError {
+			t.Errorf("classifyError(%q) = %d, want %d", err, got, ExitInternalError)
+		}
 	}
 }
 

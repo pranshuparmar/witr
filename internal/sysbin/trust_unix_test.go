@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -319,5 +320,27 @@ func TestRunAsEnvRuntimeDir(t *testing.T) {
 	}
 	if !has(darwin, "HOME=/Users/pat") || !has(darwin, "PATH=/usr/bin") {
 		t.Errorf("darwin env = %q, want the user's HOME and the inherited PATH", darwin)
+	}
+}
+
+// A program run as a user gets the user's groups, as sudo -u gives them, not
+// none: a docker socket is often reached through its group.
+func TestRunAsKeepsGroups(t *testing.T) {
+	defer func(f func(string) ([]string, error)) { userGroups = f }(userGroups)
+	for _, tt := range []struct {
+		ids  []string
+		err  error
+		want []uint32
+	}{
+		{[]string{"1000", "27", "998"}, nil, []uint32{1000, 27, 998}},
+		{[]string{"27", "1000", "x"}, nil, []uint32{1000, 27}},
+		{nil, errors.New("no such user"), []uint32{1000}},
+	} {
+		userGroups = func(string) ([]string, error) { return tt.ids, tt.err }
+		cmd := exec.Command("true")
+		RunAs(cmd, 1000, 1000, "pat", "/home/pat")
+		if got := cmd.SysProcAttr.Credential.Groups; !slices.Equal(got, tt.want) {
+			t.Errorf("groups %v (%v): got %v, want %v", tt.ids, tt.err, got, tt.want)
+		}
 	}
 }
