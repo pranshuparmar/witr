@@ -21,37 +21,17 @@ func TestPsRows(t *testing.T) {
 	}
 }
 
-// Each process gets what a per-process lsof call gives it: the working
-// directory and the first executable mapping, or "unknown" with none.
-func TestParseLsofCwdTxt(t *testing.T) {
-	out := "p1\nfcwd\nn/\nftxt\nn/sbin/launchd\nftxt\nn/usr/lib/dyld\n" +
-		"p1099\nfcwd\nn/Users/me/My Projects\nftxt\nn/Applications/Claude.app/Contents/MacOS/Claude Helper (Renderer)\n" +
+// Each process gets what a per-process lsof call gives it: its first
+// executable mapping, or nothing.
+func TestParseLsofTxt(t *testing.T) {
+	out := "p1\nftxt\nn/sbin/launchd\nftxt\nn/usr/lib/dyld\n" +
+		"p1099\nftxt\nn/Applications/Claude.app/Contents/MacOS/Claude Helper (Renderer)\n" +
 		"p2000\n"
-	want := map[int]cwdBinary{
-		1:    {"/", "/sbin/launchd"},
-		1099: {"/Users/me/My Projects", "/Applications/Claude.app/Contents/MacOS/Claude Helper (Renderer)"},
-		2000: {"unknown", ""},
+	want := map[int]string{
+		1:    "/sbin/launchd",
+		1099: "/Applications/Claude.app/Contents/MacOS/Claude Helper (Renderer)",
 	}
-	if got := parseLsofCwdTxt(out); !reflect.DeepEqual(got, want) {
-		t.Errorf("parseLsofCwdTxt = %+v, want %+v", got, want)
-	}
-}
-
-func TestLsofRowsByPID(t *testing.T) {
-	out := "COMMAND     PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n" +
-		"launchd       1 root  cwd    DIR   1,17      640    2 /\n" +
-		"Google\\x20   900 me    txt    REG   1,17   123456  999 /Applications/Google Chrome.app\n" +
-		"launchd       1 root    3u   REG   1,17        0  100 /private/var/run/x.lock\n"
-	got := lsofRowsByPID(out)
-	if len(got) != 2 || len(got[1]) != 2 || len(got[900]) != 1 {
-		t.Errorf("rows = %v", got)
-	}
-}
-
-func TestLsofFieldsByPID(t *testing.T) {
-	out := "p1\nf3\nn/private/var/run/a.lock\np900\nf4\nn/tmp/b\n"
-	want := map[int]string{1: "p1\nf3\nn/private/var/run/a.lock\n", 900: "p900\nf4\nn/tmp/b\n"}
-	if got := lsofFieldsByPID(out); !reflect.DeepEqual(got, want) {
-		t.Errorf("lsofFieldsByPID = %v, want %v", got, want)
+	if got := parseLsofTxt(out); !reflect.DeepEqual(got, want) {
+		t.Errorf("parseLsofTxt = %+v, want %+v", got, want)
 	}
 }

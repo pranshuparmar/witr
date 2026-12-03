@@ -132,21 +132,31 @@ func findServiceByPID(pid int) (string, string) {
 	for line := range strings.Lines(string(out)) {
 		fields := strings.Fields(line)
 		if len(fields) >= 3 && fields[0] == pidStr {
-			return fields[2], listDomain(os.Geteuid())
+			return fields[2], listDomain(pid, os.Geteuid())
 		}
 	}
 
 	return "", ""
 }
 
-// listDomain is the domain `launchctl list` reads when run as euid: root's
-// is the system domain, anyone else's their own GUI session. The label says
-// nothing about it: Dock and Finder are com.apple.* agents.
-func listDomain(euid int) string {
+// listDomain is the domain of pid's job, found by `launchctl list` run as
+// euid. Root's list is the system domain's. Anyone else's has the jobs of
+// their background domain (user/<uid>), and also those of their GUI session
+// (gui/<uid>) when witr runs in one rather than over SSH or from cron, so the
+// job is looked up in both. The label says nothing about it: Dock and Finder
+// are com.apple.* agents. "user" means neither had it, and has jobFilesFor
+// try every domain.
+func listDomain(pid, euid int) string {
 	if euid == 0 {
 		return "system"
 	}
-	return "gui/" + strconv.Itoa(euid)
+	u := strconv.Itoa(euid)
+	for _, d := range []string{"gui/" + u, "user/" + u} {
+		if jobsIn(d)[pid] != "" {
+			return d
+		}
+	}
+	return "user"
 }
 
 // FindPlistPath searches for the plist file for a given service label

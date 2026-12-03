@@ -27,9 +27,78 @@ func TestScriptPidfile(t *testing.T) {
 	}
 }
 
+func TestScriptServiceProgram(t *testing.T) {
+	for _, c := range []struct{ script, program, interp string }{
+		{"name=nginx\ncommand=\"/usr/local/sbin/nginx\"\n", "/usr/local/sbin/nginx", ""},
+		{"name=sshd\ncommand=\"/usr/sbin/${name}\"\n", "/usr/sbin/sshd", ""},
+		{"name=x\ncommand=/usr/sbin/daemon\nprocname=\"/usr/local/bin/${name}\"\n", "/usr/local/bin/x", ""},
+		{"name=sv\ncommand=\"/usr/local/bin/${name}d\"\ncommand_interpreter=\"/usr/local/bin/python3.11\"\n", "/usr/local/bin/svd", "/usr/local/bin/python3.11"},
+		{"name=x\ncommand=${x_program}\n", "", ""}, // from rc.conf, no default
+		{"name=x\n", "", ""},
+	} {
+		_, program, interp := scriptService(c.script)
+		if program != c.program || interp != c.interp {
+			t.Errorf("scriptService(%q) = %q, %q; want %q, %q", c.script, program, interp, c.program, c.interp)
+		}
+	}
+}
+
+// A pidfile names its service only while its PID runs what the script
+// starts, as rc.subr's check_pidfile asks.
+func TestRunsService(t *testing.T) {
+	type proc struct {
+		comm string
+		argv []string
+	}
+	procs := map[int]proc{
+		1:  {"nginx", []string{"nginx: master process /usr/local/sbin/nginx"}},
+		2:  {"sshd", []string{"/usr/sbin/sshd"}},
+		3:  {"sh", []string{"/bin/sh", "/home/u/x.sh"}}, // a reused PID
+		4:  {"python3.11", []string{"/usr/local/bin/python3.11", "/usr/local/bin/svd", "-c", "/etc/svd.conf"}},
+		5:  {"python3.11", []string{"/usr/local/bin/python3.11", "/usr/local/bin/other"}},
+		6:  {"postgres", []string{"/usr/local/bin/postgres", "-D", "/var/db/postgres/data17"}},
+		7:  {"averyveryverylongna", nil}, // arguments unreadable: comm only, cut at 19
+		8:  {"zfsd", []string{"[zfsd]"}},
+		9:  {"x", []string{"(x)"}},
+		10: {"", nil}, // gone
+		11: {"nginx", []string{"/usr/local/sbin/nginx-debug"}},
+	}
+	old := processNames
+	t.Cleanup(func() { processNames = old })
+	processNames = func(pid int) (string, []string) { return procs[pid].comm, procs[pid].argv }
+
+	nginx := rcService{name: "nginx", program: "/usr/local/sbin/nginx"}
+	svd := rcService{name: "sv", program: "/usr/local/bin/svd", interp: "/usr/local/bin/python3.11"}
+	for _, c := range []struct {
+		pid  int
+		svc  rcService
+		want bool
+	}{
+		{1, nginx, true},
+		{3, nginx, false},
+		{10, nginx, false},
+		{11, nginx, false},
+		{2, rcService{name: "sshd", program: "/usr/sbin/sshd"}, true},
+		{2, rcService{name: "sshd"}, true}, // no program: the script's name
+		{3, rcService{name: "sshd"}, false},
+		{4, svd, true},
+		{5, svd, false},
+		{1, svd, false},
+		{6, rcService{name: "postgresql", program: "/usr/local/bin/postgres"}, true},
+		{7, rcService{name: "x", program: "/usr/local/bin/averyveryverylongname"}, true},
+		{7, rcService{name: "x", program: "/usr/local/bin/averyveryverylongnb"}, false},
+		{8, rcService{name: "zfsd", program: "/usr/sbin/zfsd"}, true},
+		{9, rcService{name: "x", program: "/usr/local/bin/x"}, true},
+	} {
+		if got := runsService(c.pid, c.svc); got != c.want {
+			t.Errorf("runsService(%d %q, %+v) = %v, want %v", c.pid, procs[c.pid].argv, c.svc, got, c.want)
+		}
+	}
+}
+
 // B14 in the FreeBSD regression: a service is found through the pidfile its
 // script declares, named after the script; a pidfile no script owns names
-// none.
+// none, nor does one whose PID runs something else.
 func TestReadRcServicePIDs(t *testing.T) {
 	dir := t.TempDir()
 	write := func(p, s string) {
@@ -42,9 +111,22 @@ func TestReadRcServicePIDs(t *testing.T) {
 	}
 	write(dir+"/run/sub/svc.pid", "4242\n")
 	write(dir+"/run/stale.pid", "4343\n")
-	s := rcScripts{byPidfile: map[string]string{dir + "/run/sub/svc.pid": "witre2e_svc"}, names: map[string]bool{"witre2e_svc": true}}
+	write(dir+"/run/reused.pid", "4444\n")
+	old := processNames
+	t.Cleanup(func() { processNames = old })
+	processNames = func(pid int) (string, []string) {
+		if pid == 4444 {
+			return "sh", []string{"/bin/sh"}
+		}
+		return "witre2e_svcd", []string{"/usr/local/sbin/witre2e_svcd"}
+	}
+	svc := rcService{name: "witre2e_svc", program: "/usr/local/sbin/witre2e_svcd"}
+	s := rcScripts{
+		byPidfile: map[string]rcService{dir + "/run/sub/svc.pid": svc, dir + "/run/reused.pid": svc},
+		byName:    map[string]rcService{"witre2e_svc": svc},
+	}
 	got := readRcServicePIDs(s)
-	if got[4242] != "witre2e_svc" || got[4343] != "" {
+	if got[4242] != "witre2e_svc" || got[4343] != "" || got[4444] != "" {
 		t.Errorf("readRcServicePIDs = %v", got)
 	}
 	if readPidfile(dir+"/run") != 0 || readPidfile(dir+"/none") != 0 {

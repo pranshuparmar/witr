@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestParsePlistXML(t *testing.T) {
@@ -247,15 +248,35 @@ func TestDomainDescription(t *testing.T) {
 	}
 }
 
-// launchctl list reads the caller's own domain, whatever the label: as a
-// user Dock's com.apple.Dock.agent is a GUI agent, and as root a third-party
-// daemon is in the system domain.
+// launchctl list reads the caller's own domains, whatever the label: as root
+// a third-party daemon is in the system domain, and as a user a job is in
+// their GUI session or their background domain.
 func TestListDomain(t *testing.T) {
-	if got := listDomain(0); got != "system" {
-		t.Errorf("listDomain(0) = %q, want system", got)
+	if got := listDomain(7, 0); got != "system" {
+		t.Errorf("listDomain(7, 0) = %q, want system", got)
 	}
-	if got := listDomain(501); got != "gui/501" {
-		t.Errorf("listDomain(501) = %q, want gui/501", got)
+
+	// A user's launchctl list holds the jobs of their GUI session and of
+	// their background domain; the job is in whichever prints it.
+	const uid = 2147483000
+	gui, user := "gui/2147483000", "user/2147483000"
+	domainJobs.mu.Lock()
+	domainJobs.entries[gui] = cacheEntry[map[int]string]{map[int]string{100: "com.example.agent"}, time.Now()}
+	domainJobs.entries[user] = cacheEntry[map[int]string]{map[int]string{200: "com.example.background"}, time.Now()}
+	domainJobs.mu.Unlock()
+	t.Cleanup(func() {
+		domainJobs.mu.Lock()
+		delete(domainJobs.entries, gui)
+		delete(domainJobs.entries, user)
+		domainJobs.mu.Unlock()
+	})
+	for _, c := range []struct {
+		pid  int
+		want string
+	}{{100, gui}, {200, user}, {300, "user"}} {
+		if got := listDomain(c.pid, uid); got != c.want {
+			t.Errorf("listDomain(%d, %d) = %q, want %q", c.pid, uid, got, c.want)
+		}
 	}
 }
 

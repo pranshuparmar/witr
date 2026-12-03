@@ -5,56 +5,62 @@ package proc
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
-func TestGetCwdAndBinaryPath(t *testing.T) {
-	tmpDir := t.TempDir()
-	binPath := filepath.Join(tmpDir, "fakebin")
-	cwdPath := filepath.Join(tmpDir, "fakecwd")
-	if err := os.WriteFile(binPath, []byte("ok"), 0o644); err != nil {
-		t.Fatalf("write file: %v", err)
-	}
-	if err := os.Mkdir(cwdPath, 0o755); err != nil {
-		t.Fatalf("mkdir cwd: %v", err)
-	}
-
-	// Create a fake lsof command that emits both cwd and txt entries.
-	fakeBinDir := filepath.Join(tmpDir, "bin")
-	if err := os.Mkdir(fakeBinDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-
-	lsofScript := filepath.Join(fakeBinDir, "lsof")
-	script := fmt.Sprintf("#!/bin/sh\nprintf 'p123\\nfcwd\\nn%s\\nftxt\\nn%s\\n'", cwdPath, binPath)
+// lsof is asked only for an executable proc_pidpath can't name; its first
+// txt mapping is the executable.
+func TestLsofExecutable(t *testing.T) {
+	binPath := filepath.Join(t.TempDir(), "fakebin")
+	lsofScript := filepath.Join(t.TempDir(), "lsof")
+	script := fmt.Sprintf("#!/bin/sh\nprintf 'p123\\nftxt\\nn%s\\nftxt\\nn/usr/lib/dyld\\n'", binPath)
 	if err := os.WriteFile(lsofScript, []byte(script), 0o755); err != nil {
 		t.Fatalf("write lsof script: %v", err)
 	}
-
 	useFakeTool(t, "lsof", lsofScript)
+	if got := lsofExecutable(123); got != binPath {
+		t.Fatalf("lsofExecutable(123) = %q, want %q", got, binPath)
+	}
+}
 
-	cwd, bin := getCwdAndBinaryPath(123)
-	if cwd != cwdPath {
-		t.Fatalf("getCwdAndBinaryPath() cwd = %q, want %q", cwd, cwdPath)
+// The working directory comes from the kernel as it is: lsof wrote what it
+// couldn't print (a tab, an RLM, a flag's tag characters) as \xNN text. One
+// removed afterwards keeps its path and reads as deleted.
+func TestReadProcessWorkingDirAsIs(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if bin != binPath {
-		t.Fatalf("getCwdAndBinaryPath() binPath = %q, want %q", bin, binPath)
+	dir := filepath.Join(base, "flag \U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F rlm\u200f tab\t end")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-
-	// Binary exists — not deleted
-	_, err := os.Stat(bin)
-	if os.IsNotExist(err) {
-		t.Fatalf("expected binary to exist")
+	cmd := exec.Command("/bin/sleep", "30")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
 	}
-
-	// Delete binary, verify stat detects it
-	if err := os.Remove(binPath); err != nil {
-		t.Fatalf("rm: %v", err)
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	p, err := ReadProcess(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = os.Stat(bin)
-	if !os.IsNotExist(err) {
-		t.Fatalf("expected binary to be detected as deleted")
+	if p.WorkingDir != dir {
+		t.Errorf("WorkingDir = %q, want %q", p.WorkingDir, dir)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = ReadProcess(cmd.Process.Pid); err != nil || p.WorkingDir != dir+" (deleted)" {
+		t.Errorf("after removing it: WorkingDir = %q (%v), want %q", p.WorkingDir, err, dir+" (deleted)")
+	}
+	if got := workingDir(os.Getpid()); got == "" {
+		t.Error("workingDir of witr's own process is empty")
 	}
 }
 
@@ -101,13 +107,16 @@ func TestExecutableDeleted(t *testing.T) {
 }
 
 // A working directory removed after the process started reads as deleted,
-// as on Linux. A path with a space or an accent is a real one, and a path
-// lsof escaped can't be checked, so neither is marked.
+// as on Linux. The kernel names it as it is, so a path with a space, an
+// accent or a tab is checked like any other.
 func TestMarkDeletedDir(t *testing.T) {
 	dir := t.TempDir()
 	accented := filepath.Join(dir, "café dir")
-	if err := os.Mkdir(accented, 0o755); err != nil {
-		t.Fatal(err)
+	tabbed := filepath.Join(dir, "with\ttab")
+	for _, d := range []string{accented, tabbed} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	cases := []struct{ cwd, want string }{
 		{"unknown", "unknown"},
@@ -115,7 +124,8 @@ func TestMarkDeletedDir(t *testing.T) {
 		{dir, dir},
 		{accented, accented},
 		{filepath.Join(dir, "gone"), filepath.Join(dir, "gone") + " (deleted)"},
-		{filepath.Join(dir, `gone\ttoo`), filepath.Join(dir, `gone\ttoo`)},
+		{tabbed, tabbed},
+		{filepath.Join(dir, "gone\ttoo"), filepath.Join(dir, "gone\ttoo") + " (deleted)"},
 	}
 	for _, tc := range cases {
 		if got := markDeletedDir(tc.cwd); got != tc.want {

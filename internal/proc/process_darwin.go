@@ -60,13 +60,18 @@ func ReadProcess(pid int) (model.Process, error) {
 	// root, a process the kernel gives no environment for (a zombie, a
 	// protected system process) has none to show.
 	envUnreadable := (envErr != nil || len(env) == 0) && uid != os.Geteuid() && os.Geteuid() != 0
-	cwd, lsofBin := getCwdAndBinaryPath(pid)
-	// proc_pidpath names the executable as it is; lsof escapes what it can't
-	// print ("\xe2\x80\xae" for U+202E), so its path is the fallback: for a
-	// deleted executable, which proc_pidpath no longer names.
+	// The kernel names the working directory and the executable as they are;
+	// lsof escapes what it can't print ("\xe2\x80\xae" for U+202E), so it's
+	// only the fallback for a deleted executable, which proc_pidpath no
+	// longer names.
+	cwd := workingDir(pid)
+	if cwd == "" {
+		cwd = "unknown"
+	}
 	binPath := executablePath(pid, make([]byte, procPIDPathInfoMaxSize))
 	exeDeleted := false
 	if binPath == "" {
+		lsofBin := lsofExecutable(pid)
 		binPath = unescapeLsof(lsofBin)
 		exeDeleted = executableDeleted(lsofBin)
 	}
@@ -216,11 +221,11 @@ func systemBinary(path string) bool {
 	return false
 }
 
-// markDeletedDir marks a working directory deleted after the process
-// started, as Linux's kernel does ("/path (deleted)"): lsof still prints
-// its old path. A path lsof escaped is left alone, as it can't be checked.
+// markDeletedDir marks a working directory deleted after the process went
+// there, as Linux's kernel does ("/path (deleted)"): the kernel still names
+// its last path.
 func markDeletedDir(cwd string) string {
-	if cwd == "" || cwd == "unknown" || unescapeLsof(cwd) != cwd || pathExists(cwd) {
+	if cwd == "" || cwd == "unknown" || pathExists(cwd) {
 		return cwd
 	}
 	return cwd + " (deleted)"
@@ -309,52 +314,19 @@ func processComm(pid int) string {
 	return string(out)
 }
 
-// getCwdAndBinaryPath returns the working directory and executable path for a process.
-func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
-	cwd = "unknown"
-	if t := prefetched(); t != nil && t.files != nil && t.asked[pid] {
-		if f, ok := t.files[pid]; ok {
-			return f.cwd, f.bin
-		}
-		return cwd, ""
+// lsofExecutable returns the executable lsof names for a process, its first
+// txt mapping, as lsof prints it, or "".
+func lsofExecutable(pid int) string {
+	if t := prefetched(); t != nil && t.bins != nil && t.asked[pid] {
+		return t.bins[pid]
 	}
-
-	// lsof may exit non-zero when one of the requested FDs (e.g., txt for a
-	// deleted/inaccessible binary) is unavailable, but still emit valid cwd
-	// data on stdout. Salvage stdout when present instead of bailing out.
-	out, err := toolCommand("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd,txt", "-F", "fn").Output()
+	// lsof may exit non-zero when it can't read a descriptor, but still print
+	// the rest: salvage stdout when there is some.
+	out, err := toolCommand("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "txt", "-F", "n").Output()
 	if err != nil && len(out) == 0 {
-		return cwd, ""
+		return ""
 	}
-
-	// lsof -F fn output has lines like:
-	//   p<pid>
-	//   fcwd
-	//   n/path/to/cwd
-	//   ftxt
-	//   n/path/to/binary
-	currentFD := ""
-	for line := range strings.Lines(string(out)) {
-		if len(line) < 2 {
-			continue
-		}
-		switch line[0] {
-		case 'f':
-			currentFD = strings.TrimSpace(line[1:])
-		case 'n':
-			path := strings.TrimSpace(line[1:])
-			switch currentFD {
-			case "cwd":
-				cwd = path
-			case "txt":
-				if binPath == "" {
-					binPath = path
-				}
-			}
-		}
-	}
-
-	return cwd, binPath
+	return parseLsofTxt(string(out))[pid]
 }
 
 // detectLaunchdService returns the label of the launchd job pid runs as, when

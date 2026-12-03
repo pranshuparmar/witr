@@ -543,3 +543,29 @@ func TestWarningsServiceNameOnlyForTopProcess(t *testing.T) {
 		t.Errorf("a service whose own process is something else should warn: %v", w)
 	}
 }
+
+// An rc.d script that runs its program through daemon -P (gunicorn's) has
+// daemon(8)'s PID in its pidfile, so daemon(8) carries the service's name
+// without being its program. Only daemon(8) is let off: a bsdrc service whose
+// own process is something else still warns.
+func TestWarningsServiceNameDaemon8(t *testing.T) {
+	const mismatch = "Service name and process name do not match"
+	initp := model.Process{PID: 1, Command: "init"}
+	for _, tc := range []struct {
+		name string
+		p    model.Process
+		st   model.SourceType
+		warn bool
+	}{
+		{"daemon(8) running gunicorn", model.Process{PID: 900, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon", Service: "gunicorn"}, model.SourceBsdRc, false},
+		{"daemon(8), executable unread", model.Process{PID: 900, PPID: 1, Command: "daemon", Service: "gunicorn"}, model.SourceBsdRc, false},
+		{"a bsdrc service running something else", model.Process{PID: 901, PPID: 1, Command: "xmrig", Exe: "/usr/local/bin/xmrig", Service: "nginx"}, model.SourceBsdRc, true},
+		{"another program named daemon", model.Process{PID: 902, PPID: 1, Command: "daemon", Exe: "/tmp/x/daemon", Service: "nginx"}, model.SourceBsdRc, true},
+		{"daemon under another service manager", model.Process{PID: 903, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon", Service: "nginx.service"}, model.SourceSystemd, true},
+	} {
+		w := Warnings([]model.Process{initp, tc.p}, 0, tc.st)
+		if got := slices.Contains(w, mismatch); got != tc.warn {
+			t.Errorf("%s: warned %v, want %v (%v)", tc.name, got, tc.warn, w)
+		}
+	}
+}

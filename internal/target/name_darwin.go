@@ -43,6 +43,11 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to list processes: %w", err)
 	}
+	listed := make([]int, 0, len(comms))
+	for pid := range comms {
+		listed = append(listed, pid)
+	}
+	exes := procpkg.ExecutableNames(listed)
 
 	for pid, rawComm := range comms {
 		// Prevent matching the PID itself as a name
@@ -55,14 +60,16 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		}
 
 		comm := strings.ToLower(rawComm)
+		exe := strings.ToLower(exes[pid])
 		args := strings.ToLower(argsByPID[pid])
-		// Match against the executable: its name exactly, or anywhere in its
-		// path for a substring search.
+		// Match against what ps calls the executable: its name exactly, or
+		// anywhere in its path for a substring search. Then against the name
+		// of the file it runs, which the process list shows.
 		var match bool
 		if exact {
-			match = comm == lowerName || comm[strings.LastIndex(comm, "/")+1:] == lowerName
+			match = comm == lowerName || comm[strings.LastIndex(comm, "/")+1:] == lowerName || exe == lowerName
 		} else {
-			match = strings.Contains(comm, lowerName)
+			match = strings.Contains(comm, lowerName) || strings.Contains(exe, lowerName)
 		}
 		if match {
 			byName = append(byName, pid)
@@ -121,7 +128,11 @@ func psColumn(column string) (map[int]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parsePSColumn(string(out)), nil
+	rows := parsePSColumn(string(out))
+	// ps lists itself. It has exited by now, so `witr -x ps` would name a
+	// process that no longer exists.
+	delete(rows, cmd.Process.Pid)
+	return rows, nil
 }
 
 // parsePSColumn reads "pid value" lines; the value is the rest of the line,

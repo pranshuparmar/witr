@@ -23,10 +23,14 @@ import (
 //
 // flock(2) sets that flag before it takes the lock and leaves it set when
 // the call fails or while it waits, so a process that only tried can look
-// like a holder. A file's flock locks are shown only when no more processes
-// could hold them than the kernel lists locks for; otherwise they're counted
-// in the note. Processes sharing one open file, a parent and its child, land
-// there too.
+// like a holder. A file's flock locks are shown only when witr read every
+// process's table (a holder may be among those it couldn't) and no more
+// descriptors are marked than the kernel lists locks for; otherwise they're
+// counted in the note. Descriptors sharing one open file (a parent and its
+// child, or dup) land there too.
+//
+// Through nullfs (a jail's mounts, say), a lock names the file system below,
+// while a descriptor names the nullfs mount: witr maps one to the other.
 //
 // Both tables name a file from the kernel's name cache. A file created and
 // not looked up since has no name there (procstat shows "-"), so witr
@@ -82,11 +86,12 @@ type openFile struct {
 
 // Variables for tests.
 var (
-	readLockTable = func() ([]byte, error) { return sysctlTable("kern.lockf") }
-	readFiledesc  = func(pid int) ([]byte, error) { return sysctlTable("kern.proc.filedesc", pid) }
-	listPIDNames  = readPIDCommMap
-	runningAsRoot = func() bool { return unix.Geteuid() == 0 }
-	readMounts    = localMounts
+	readLockTable  = func() ([]byte, error) { return sysctlTable("kern.lockf") }
+	readFiledesc   = func(pid int) ([]byte, error) { return sysctlTable("kern.proc.filedesc", pid) }
+	listPIDNames   = readPIDCommMap
+	runningAsRoot  = func() bool { return unix.Geteuid() == 0 }
+	readMounts     = localMounts
+	readNullMounts = nullMounts
 )
 
 // sysctlTable reads a table sysctl, again if it grew between sizing and
@@ -188,6 +193,31 @@ func localMounts() map[uint64]string {
 	return mounts
 }
 
+// nullMounts maps each local nullfs mount's device to the device of the
+// file system it shows.
+func nullMounts() map[uint64]uint64 {
+	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	if err != nil || n <= 0 {
+		return nil
+	}
+	fss := make([]unix.Statfs_t, n)
+	if n, err = unix.Getfsstat(fss, unix.MNT_NOWAIT); err != nil {
+		return nil
+	}
+	lower := make(map[uint64]uint64)
+	for _, fs := range fss[:n] {
+		if fs.Flags&unix.MNT_LOCAL == 0 || unix.ByteSliceToString(fs.Fstypename[:]) != "nullfs" {
+			continue
+		}
+		var up, low unix.Stat_t
+		if unix.Stat(unix.ByteSliceToString(fs.Mntonname[:]), &up) == nil &&
+			unix.Stat(unix.ByteSliceToString(fs.Mntfromname[:]), &low) == nil && up.Dev != low.Dev {
+			lower[up.Dev] = low.Dev
+		}
+	}
+	return lower
+}
+
 // unnamedFile describes a file the kernel couldn't name, as fstat does.
 // `find <mount point> -xdev -inum <inode>` finds its name.
 func unnamedFile(key fileKey, mounts map[uint64]string) string {
@@ -198,24 +228,48 @@ func unnamedFile(key fileKey, mounts map[uint64]string) string {
 }
 
 // fileTables reads descriptor tables once each (a table witr may not read
-// stays nil), and the mount points when a file has no name.
+// stays nil, and is counted), and the mount points when a file has no name.
 type fileTables struct {
-	files  map[int][]openFile
-	mounts map[uint64]string
-	read   bool
+	files      map[int][]openFile
+	unreadable int // tables witr wasn't let read
+	mounts     map[uint64]string
+	read       bool
+	lower      map[uint64]uint64 // nullfs mounts' devices: the device below
 }
 
-func newFileTables() *fileTables { return &fileTables{files: make(map[int][]openFile)} }
+func newFileTables() *fileTables {
+	return &fileTables{files: make(map[int][]openFile), lower: readNullMounts()}
+}
 
 func (t *fileTables) of(pid int) []openFile {
 	files, ok := t.files[pid]
 	if !ok {
-		if buf, err := readFiledesc(pid); err == nil {
+		buf, err := readFiledesc(pid)
+		switch {
+		case err == nil:
 			files = parseFiledesc(buf)
+			for i := range files {
+				files[i].key.fsid = t.below(files[i].key.fsid)
+			}
+		case !errors.Is(err, unix.ESRCH): // a process that's gone holds nothing
+			t.unreadable++
 		}
 		t.files[pid] = files
 	}
 	return files
+}
+
+// below is the device of the file system a nullfs mount shows (through
+// nullfs mounts of nullfs mounts too), which is the one kern.lockf names.
+func (t *fileTables) below(dev uint64) uint64 {
+	for range 8 {
+		d, ok := t.lower[dev]
+		if !ok {
+			break
+		}
+		dev = d
+	}
+	return dev
 }
 
 // pathOf names a file the kernel couldn't: from pid's table, else by its
@@ -252,12 +306,12 @@ func flockHolders(locks []kernelLock, tables *fileTables, pids []int) (holders m
 	if len(count) == 0 {
 		return nil, write, 0
 	}
+	// One entry per marked descriptor: a process with two opens of the file
+	// can hold two locks, or one and be waiting with the other.
 	candidates := make(map[fileKey][]int)
 	for _, pid := range pids {
-		seen := make(map[fileKey]bool)
 		for _, f := range tables.of(pid) {
-			if f.hasLock && count[f.key] > 0 && !seen[f.key] {
-				seen[f.key] = true
+			if f.hasLock && count[f.key] > 0 {
 				candidates[f.key] = append(candidates[f.key], pid)
 			}
 		}
@@ -265,11 +319,11 @@ func flockHolders(locks []kernelLock, tables *fileTables, pids []int) (holders m
 	holders = make(map[fileKey][]int)
 	for k, n := range count {
 		c := candidates[k]
-		if len(c) == 0 || len(c) > n {
+		if len(c) == 0 || len(c) > n || tables.unreadable > 0 {
 			unclear++
 			continue
 		}
-		holders[k] = c
+		holders[k] = slices.Compact(c) // pids come in order
 	}
 	return holders, write, unclear
 }

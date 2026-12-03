@@ -28,6 +28,11 @@ func inParentService(chain []model.Process) bool {
 	return n >= 2 && chain[n-2].Service == chain[n-1].Service
 }
 
+// isDaemon8 reports whether p is FreeBSD's daemon(8).
+func isDaemon8(p model.Process) bool {
+	return p.Command == "daemon" && (p.Exe == "" || p.Exe == "/usr/sbin/daemon")
+}
+
 // suspiciousWorkingDir reports whether dir is a working directory to warn
 // about for a process started by st. macOS's /tmp and /var/tmp are links to
 // /private/tmp and /private/var/tmp, which is what a process there reports.
@@ -397,8 +402,10 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 	// helpers, a cron job, a supervised program) just runs inside it.
 	// Windows service names are registry keys, not program names (Spooler
 	// runs spoolsv.exe, and every shared service runs in svchost.exe), so
-	// they're never compared.
-	if last.Service != "" && last.Command != "" && st != model.SourceCron && st != model.SourceSupervisor && st != model.SourceWindowsService && !inParentService(p) {
+	// they're never compared. Nor is an rc.d service's daemon(8), which runs
+	// the service's program as its child and, with -P, is what its pidfile
+	// names.
+	if last.Service != "" && last.Command != "" && st != model.SourceCron && st != model.SourceSupervisor && st != model.SourceWindowsService && !inParentService(p) && !(st == model.SourceBsdRc && isDaemon8(last)) {
 		svcCore := last.Service
 		for _, suffix := range []string{".service", ".socket", ".timer", ".scope", ".slice", ".plist"} {
 			svcCore = strings.TrimSuffix(svcCore, suffix)

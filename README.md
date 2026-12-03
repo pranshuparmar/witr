@@ -505,6 +505,8 @@ echo 'eval "$(witr completion bash)"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
+The Bash script needs the `bash-completion` package however it's loaded; without it, every TAB prints `_get_comp_words_by_ref: command not found`. macOS ships Bash 3.2 without it: use Zsh (the default shell), or Homebrew's `bash` with `bash-completion@2`.
+
 **Zsh**
 ```zsh
 echo 'eval "$(witr completion zsh)"' >> ~/.zshrc

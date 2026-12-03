@@ -3,7 +3,11 @@
 package proc
 
 import (
+	"net"
+	"os"
+	"os/exec"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -48,11 +52,41 @@ root     syslogd    2504  6  udp4   *:514                 *:*                   
 	if !reflect.DeepEqual(rows, want) {
 		t.Errorf("parseSockstatText =\n%+v\nwant\n%+v", rows, want)
 	}
+	// -w: a long IPv6 foreign address keeps its own column.
+	wide := parseSockstatText("USER     COMMAND    PID   FD  PROTO  LOCAL ADDRESS                                   FOREIGN ADDRESS                                 ID   CONN STATE\n" +
+		"u        ssh        900   3   tcp6   [2001:db8:85a3::8a2e:370:7334]:51000           [2001:db8:85a3::8a2e:370:7335]:22              1923 ESTABLISHED\n")
+	if len(wide) != 1 || wide[0].ID != "1923" || wide[0].State != "ESTABLISHED" || wide[0].Foreign != "[2001:db8:85a3::8a2e:370:7335]:22" {
+		t.Errorf("wide text = %+v", wide)
+	}
 	// Without -s and -i (old sockstat): no ID, no state.
 	old := parseSockstatText("USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\nwww nginx 812 6 tcp4 *:80 *:*\n")
 	if len(old) != 1 || old[0].ID != "" || old[0].State != "" || old[0].PID != 812 {
 		t.Errorf("old text = %+v", old)
 	}
+}
+
+// The text sockstat witr reads first, with -w, which keeps a long foreign
+// address out of the ID column: this sockstat takes it, and witr reads it.
+func TestSockstatWideText(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer ln.Close()
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	out, err := exec.Command("sockstat", "-w", "-s", "-i", "-46", "-P", "tcp", "-p", port).Output()
+	if err != nil {
+		t.Fatalf("sockstat -w -s -i: %v", err)
+	}
+	for _, r := range parseSockstatText(string(out)) {
+		if r.PID == os.Getpid() && r.Local == "127.0.0.1:"+port {
+			if r.State != "LISTEN" || r.ID == "" {
+				t.Errorf("own listener: %+v, want LISTEN with an ID", r)
+			}
+			return
+		}
+	}
+	t.Errorf("own listener on %s not in:\n%s", port, out)
 }
 
 // B10 in the FreeBSD regression: a CLOSE_WAIT socket is CLOSE_WAIT, not

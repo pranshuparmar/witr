@@ -38,8 +38,10 @@ func Sockstat(args ...string) ([]SockstatRow, error) {
 			return rows, nil
 		}
 	}
+	// -w keeps the columns apart: without it, FreeBSD 13 runs a foreign
+	// address of 22 characters or more into the ID, and the state is lost.
 	var err error
-	for _, extra := range [][]string{{"-s", "-i"}, {"-s"}, nil} {
+	for _, extra := range [][]string{{"-w", "-s", "-i"}, {"-s", "-i"}, {"-s"}, nil} {
 		var out []byte
 		out, err = sysbin.CommandContext(ctx, "sockstat", append(extra, base...)...).Output()
 		if err == nil {

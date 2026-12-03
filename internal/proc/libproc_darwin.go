@@ -28,9 +28,10 @@ const (
 	procInfoCallPIDRusage = 9
 
 	// PROC_INFO_CALL_PIDINFO flavors.
-	procPIDListFDs  = 1
-	procPIDTaskInfo = 4
-	procPIDPathInfo = 11
+	procPIDListFDs       = 1
+	procPIDTaskInfo      = 4
+	procPIDVnodePathInfo = 9
+	procPIDPathInfo      = 11
 
 	// procPIDPathInfoMaxSize is PROC_PIDPATHINFO_MAXSIZE (4*MAXPATHLEN).
 	procPIDPathInfoMaxSize = 4096
@@ -42,6 +43,7 @@ const (
 	rusageInfoV2 = 2
 
 	sizeofProcTaskInfo        = 96
+	sizeofProcVnodePathInfo   = 2352
 	sizeofProcFDInfo          = 8
 	sizeofVnodeFDInfoWithPath = 1200
 	sizeofSocketFDInfo        = 792
@@ -65,14 +67,13 @@ const (
 	// default per-process limit.
 	maxListedFDs = 1 << 18
 
-	// Bits of proc_fileinfo.fi_openflags, the open file's flags. These two are
-	// the kernel's own (sys/fcntl.h, kernel-private): FHASLOCK is set while the
-	// open file holds a flock() lock (or was opened with O_EXLOCK/O_SHLOCK),
-	// FWASLOCKED once fcntl() byte-range locking has been used through it.
-	openFlagRead      = 0x0001 // FREAD
-	openFlagWrite     = 0x0002 // FWRITE
-	openFlagHasLock   = 0x4000
-	openFlagWasLocked = 0x10000
+	// Bits of proc_fileinfo.fi_openflags, the open file's flags. FHASLOCK is
+	// the kernel's own (sys/fcntl.h, kernel-private): set once the open file
+	// takes a flock() lock (or is opened with O_EXLOCK/O_SHLOCK), and not
+	// cleared by LOCK_UN. fcntl() byte-range locks set no flag.
+	openFlagRead    = 0x0001 // FREAD
+	openFlagWrite   = 0x0002 // FWRITE
+	openFlagHasLock = 0x4000
 )
 
 // Field offsets.
@@ -89,6 +90,8 @@ const (
 	offVnodeIno       = 32  // pvip.vip_vi.vi_stat.vst_ino (uint64)
 	offVnodeType      = 160 // pvip.vip_vi.vi_type
 	offVnodePath      = 176 // pvip.vip_path, MAXPATHLEN bytes
+	offCwdPath        = 152 // pvi_cdir.vip_path in proc_vnodepathinfo
+	maxPathLen        = 1024
 
 	offSocketFamily = 184 // psi.soi_family
 	offSocketInet   = 264 // psi.soi_proto: in_sockinfo, also tcpsi_ini
@@ -195,6 +198,21 @@ func executablePath(pid int, buf []byte) string {
 	return cString(buf)
 }
 
+// ExecutableNames maps pids to the name of the file each runs, which the
+// process list (and the TUI's -x) names a process after: ps names it after
+// what it was started as, which a link, a login shell's "-zsh" or a retitled
+// server changes. A pid the kernel won't say for is left out.
+func ExecutableNames(pids []int) map[int]string {
+	buf := make([]byte, procPIDPathInfoMaxSize)
+	names := make(map[int]string, len(pids))
+	for _, pid := range pids {
+		if name := binaryBasename(executablePath(pid, buf)); name != "" {
+			names[pid] = name
+		}
+	}
+	return names
+}
+
 // fdEntry is one struct proc_fdinfo.
 type fdEntry struct {
 	fd     int
@@ -252,6 +270,18 @@ func readVnodeInfo(pid, fd int, buf []byte) (vnodeInfo, error) {
 		vtype:     int32(le.Uint32(buf[offVnodeType:])),
 		path:      cString(buf[offVnodePath:]),
 	}, nil
+}
+
+// workingDir returns a process's working directory as the kernel names it
+// (PROC_PIDVNODEPATHINFO's pvi_cdir), byte for byte, or "" when it can't be
+// read: another user's process when witr isn't root, or one that exited. A
+// folder removed after the process went there keeps its last path.
+func workingDir(pid int) string {
+	buf := make([]byte, sizeofProcVnodePathInfo)
+	if err := pidInfo(pid, procPIDVnodePathInfo, buf, len(buf)); err != nil {
+		return ""
+	}
+	return cString(buf[offCwdPath : offCwdPath+maxPathLen])
 }
 
 func cString(b []byte) string {

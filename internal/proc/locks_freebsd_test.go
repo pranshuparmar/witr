@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -87,9 +88,10 @@ func TestParseFiledesc(t *testing.T) {
 	}
 }
 
-// A system with five locks:
+// A system with five locks, seen by a user who can't read the tables of 400
+// and 600:
 //
-//	cron.pid  flock, exclusive, held by 100
+//	cron.pid  flock, exclusive, 100's: unclear, as 400 or 600 may hold it
 //	b.lock    flock, exclusive: 200 holds it and 201 tried, so it's unclear
 //	c.dat     fcntl, 300 holds a write and a read range; the kernel has no path
 //	d.dat     fcntl read lock of 400, whose table witr can't read; no path
@@ -98,12 +100,13 @@ func TestParseFiledesc(t *testing.T) {
 // plus an NFS client's lock, which isn't shown.
 func stubFreeBSDLocks(t *testing.T) (filedescReads *int) {
 	t.Helper()
-	origLock, origFD, origNames, origRoot, origMounts := readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts
+	origLock, origFD, origNames, origRoot, origMounts, origNull := readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts, readNullMounts
 	t.Cleanup(func() {
-		readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts = origLock, origFD, origNames, origRoot, origMounts
+		readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts, readNullMounts = origLock, origFD, origNames, origRoot, origMounts, origNull
 		setLockNote("")
 	})
 	readMounts = func() map[uint64]string { return map[uint64]string{1: "/"} }
+	readNullMounts = func() map[uint64]uint64 { return nil }
 	readLockTable = func() ([]byte, error) {
 		return slices.Concat(
 			lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 10, "/var/run/cron.pid"),
@@ -144,7 +147,6 @@ func TestListLockedFilesFreeBSD(t *testing.T) {
 	stubFreeBSDLocks(t)
 	want := []*model.LockedFile{
 		{PID: 300, Process: "postgres", Path: "/db/c.dat", Type: "POSIX", Mode: "WRITE"},
-		{PID: 100, Process: "cron", Path: "/var/run/cron.pid", Type: "FLOCK", Mode: "WRITE"},
 		{PID: 400, Process: "other", Path: "inode 40 on /", Type: "POSIX", Mode: "READ"},
 	}
 	got := ListLockedFiles()
@@ -154,8 +156,87 @@ func TestListLockedFilesFreeBSD(t *testing.T) {
 		}
 		t.Fatalf("ListLockedFiles: want %d rows as above", len(want))
 	}
-	if note, want := LockNote(), "2 flock locks not shown: witr couldn't tell who holds them (sudo may)."; note != want {
+	if note, want := LockNote(), "3 flock locks not shown: witr couldn't tell who holds them (sudo may)."; note != want {
 		t.Errorf("note %q, want %q", note, want)
+	}
+}
+
+// With every table read (root), a flock lock's holder is named when no more
+// descriptors are marked than there are locks. flock marks a descriptor
+// before it waits, and a process can open a file twice: 700 holds a shared
+// lock through one open and waits for an exclusive one through the other,
+// so f.lock's two marked descriptors of 700 and one of 701 are too many for
+// its two locks.
+func TestFlockHoldersWithEveryTable(t *testing.T) {
+	stubFreeBSDLocks(t)
+	readLockTable = func() ([]byte, error) {
+		return slices.Concat(
+			lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 10, "/var/run/cron.pid"),
+			lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 20, "/tmp/b.lock"),
+			lockfRecord(klockfTypeFlock, rwRead, -1, 1, 50, "/tmp/e.lock"),
+			lockfRecord(klockfTypeFlock, rwRead, -1, 1, 70, "/tmp/f.lock"),
+			lockfRecord(klockfTypeFlock, rwRead, -1, 1, 70, "/tmp/f.lock"),
+		), nil
+	}
+	tables := map[int][]byte{
+		100: filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 10, "/var/run/cron.pid"),
+		200: filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 20, "/tmp/b.lock"),
+		201: filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 20, "/tmp/b.lock"),
+		600: filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 50, "/tmp/e.lock"),
+		700: slices.Concat(
+			filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 70, "/tmp/f.lock"),
+			filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 70, "/tmp/f.lock"),
+		),
+		701: filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 70, "/tmp/f.lock"),
+	}
+	readFiledesc = func(pid int) ([]byte, error) {
+		if b, ok := tables[pid]; ok {
+			return b, nil
+		}
+		return nil, unix.ESRCH // exited: holds nothing
+	}
+	listPIDNames = func() map[int]string {
+		return map[int]string{100: "cron", 200: "a", 201: "b", 600: "e-holder", 700: "f2", 701: "f1", 800: "gone"}
+	}
+	runningAsRoot = func() bool { return true }
+	want := []*model.LockedFile{
+		{PID: 600, Process: "e-holder", Path: "/tmp/e.lock", Type: "FLOCK", Mode: "READ"},
+		{PID: 100, Process: "cron", Path: "/var/run/cron.pid", Type: "FLOCK", Mode: "WRITE"},
+	}
+	got := ListLockedFiles()
+	if !reflect.DeepEqual(got, want) {
+		for _, l := range got {
+			t.Logf("got %+v", *l)
+		}
+		t.Fatalf("ListLockedFiles: want %d rows as above", len(want))
+	}
+	if note, want := LockNote(), "2 flock locks not shown: witr couldn't tell who holds them."; note != want {
+		t.Errorf("note %q, want %q", note, want)
+	}
+}
+
+// A lock on a file opened through nullfs names the file system below, the
+// descriptor the nullfs mount (device 77 shows device 1 here).
+func TestFlockHolderThroughNullfs(t *testing.T) {
+	stubFreeBSDLocks(t)
+	readLockTable = func() ([]byte, error) {
+		return lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 80, ""), nil
+	}
+	readFiledesc = func(pid int) ([]byte, error) {
+		if pid == 900 {
+			return filedescRecord(kfTypeVnode, kfFlagHasLock, 77, 80, "/jails/j/var/run/x.lock"), nil
+		}
+		return nil, unix.ESRCH
+	}
+	listPIDNames = func() map[int]string { return map[int]string{900: "jailed"} }
+	readNullMounts = func() map[uint64]uint64 { return map[uint64]uint64{77: 1} }
+	runningAsRoot = func() bool { return true }
+	want := []*model.LockedFile{{PID: 900, Process: "jailed", Path: "/jails/j/var/run/x.lock", Type: "FLOCK", Mode: "WRITE"}}
+	if got := ListLockedFiles(); !reflect.DeepEqual(got, want) {
+		t.Errorf("ListLockedFiles = %+v, want %+v", got, want)
+	}
+	if got := getLockedFiles(900); !slices.Equal(got, []string{"/jails/j/var/run/x.lock"}) {
+		t.Errorf("getLockedFiles(900) = %q", got)
 	}
 }
 
@@ -173,7 +254,7 @@ func TestListLockedFilesWithoutLockTable(t *testing.T) {
 func TestGetLockedFilesFreeBSD(t *testing.T) {
 	reads := stubFreeBSDLocks(t)
 	for pid, want := range map[int][]string{
-		100: {"/var/run/cron.pid"},
+		100: nil, // cron.pid is unclear: 400 or 600 may hold it
 		200: nil, // b.lock is unclear
 		300: {"/db/c.dat"},
 		400: {"inode 40 on /"},
@@ -260,17 +341,20 @@ func TestLockedFilesOfSelf(t *testing.T) {
 		return slices.ContainsFunc(names, func(n string) bool { return is(n, f) })
 	}
 
+	// A flock lock's holder is named only by root, who can read every
+	// process's table: a user can't rule out other users' processes.
+	root := runningAsRoot()
 	got := getLockedFiles(os.Getpid())
-	for _, f := range []*os.File{fl, fc} {
-		if !lists(got, f) {
-			t.Errorf("getLockedFiles(self) = %q, want it to include %s", got, f.Name())
+	for f, want := range map[*os.File]bool{fl: root, fc: true, plain: false} {
+		if lists(got, f) != want {
+			t.Errorf("getLockedFiles(self) = %q: listing %s is %v, want %v", got, f.Name(), !want, want)
 		}
 	}
-	if lists(got, plain) {
-		t.Errorf("getLockedFiles(self) lists %s, which isn't locked", plain.Name())
-	}
 
-	want := map[*os.File]string{fl: "FLOCK WRITE", fc: "POSIX WRITE"}
+	want := map[*os.File]string{fc: "POSIX WRITE"}
+	if root {
+		want[fl] = "FLOCK WRITE"
+	}
 	for _, l := range ListLockedFiles() {
 		if l.PID != os.Getpid() {
 			continue
@@ -283,5 +367,8 @@ func TestLockedFilesOfSelf(t *testing.T) {
 	}
 	for f, w := range want {
 		t.Errorf("ListLockedFiles has no %s row for %s", w, f.Name())
+	}
+	if !root && !strings.Contains(LockNote(), "(sudo may)") {
+		t.Errorf("a user's note should count the flock lock it can't place: %q", LockNote())
 	}
 }
