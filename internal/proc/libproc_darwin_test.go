@@ -5,6 +5,8 @@ package proc
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -157,4 +159,46 @@ func TestReadVnodeInfoPath(t *testing.T) {
 	if v.openFlags&(openFlagRead|openFlagWrite) != openFlagRead|openFlagWrite {
 		t.Errorf("open flags %#x, want read and write", v.openFlags)
 	}
+}
+
+func TestExecutablePath(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, procPIDPathInfoMaxSize)
+	if got := executablePath(os.Getpid(), buf); filepath.Base(got) != filepath.Base(exe) {
+		t.Errorf("executablePath(self) = %q, want %s", got, exe)
+	}
+	if got := executablePath(1, buf); got != "/sbin/launchd" {
+		t.Errorf("executablePath(1) = %q, want /sbin/launchd (readable by anyone)", got)
+	}
+	if got := executablePath(-1, buf); got != "" {
+		t.Errorf("executablePath(-1) = %q, want empty", got)
+	}
+}
+
+// The process list names a process after the file it runs, not its argv[0],
+// which ps reports as comm and a process can rewrite (F8: PM2's daemon was
+// listed as ".pm2)").
+func TestListProcessesNamesExecutable(t *testing.T) {
+	cmd := exec.Command("/bin/sleep", "30")
+	cmd.Args[0] = "PM2 v7: God Daemon (/tmp/witr-test/.pm2)"
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	procs, err := ListProcesses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range procs {
+		if p.PID == cmd.Process.Pid {
+			if p.Command != "sleep" {
+				t.Errorf("listed as %q, want sleep", p.Command)
+			}
+			return
+		}
+	}
+	t.Errorf("pid %d not listed", cmd.Process.Pid)
 }

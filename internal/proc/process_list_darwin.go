@@ -30,6 +30,7 @@ func ListProcesses() ([]model.Process, error) {
 	}
 
 	commMap := readPIDCommMap()
+	pathBuf := make([]byte, procPIDPathInfoMaxSize)
 
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 
@@ -75,10 +76,16 @@ func ListProcesses() ([]model.Process, error) {
 			cmdline = strings.Join(fields[11:], " ")
 		}
 
-		// Prefer the comm value (full executable path on macOS, captured
-		// separately so embedded spaces survive) over an args-based extractor
-		// which would mis-split paths like "/Applications/Microsoft Teams.app/...".
-		displayName := binaryBasename(commMap[pid])
+		// Name the process after the file it runs, as ReadProcess does: a
+		// process that rewrites its title (PM2's "PM2 v7: God Daemon
+		// (/Users/…/.pm2)") changes what ps calls comm, but not that. Then
+		// ps's comm (the full path on macOS, read separately so spaces
+		// survive), then the args, which mis-split paths like
+		// "/Applications/Microsoft Teams.app/...".
+		displayName := binaryBasename(executablePath(pid, pathBuf))
+		if displayName == "" {
+			displayName = binaryBasename(commMap[pid])
+		}
 		if displayName == "" {
 			displayName = extractExecutableName(cmdline)
 		}

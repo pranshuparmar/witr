@@ -30,6 +30,10 @@ const (
 	// PROC_INFO_CALL_PIDINFO flavors.
 	procPIDListFDs  = 1
 	procPIDTaskInfo = 4
+	procPIDPathInfo = 11
+
+	// procPIDPathInfoMaxSize is PROC_PIDPATHINFO_MAXSIZE (4*MAXPATHLEN).
+	procPIDPathInfoMaxSize = 4096
 
 	// PROC_INFO_CALL_PIDFDINFO flavors.
 	procPIDFDVnodePathInfo = 2
@@ -177,6 +181,18 @@ func readDarwinTaskInfo(pid int) (model.MemoryInfo, int, error) {
 		RSSMB: float64(rss) / (1024 * 1024),
 	}
 	return mem, int(int32(le.Uint32(buf[offTaskThreadNum:]))), nil
+}
+
+// executablePath is the file pid runs (proc_pidpath), "" when it can't be
+// read. Unlike its argument list or ps's comm, a process can't rewrite it.
+// buf holds procPIDPathInfoMaxSize bytes and is reused across calls.
+func executablePath(pid int, buf []byte) string {
+	clear(buf)
+	// The kernel returns 0, not the length, and a NUL-terminated path.
+	if _, err := procInfo(procInfoCallPIDInfo, pid, procPIDPathInfo, 0, buf); err != nil {
+		return ""
+	}
+	return cString(buf)
 }
 
 // fdEntry is one struct proc_fdinfo.
