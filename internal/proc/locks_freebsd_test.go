@@ -1,0 +1,287 @@
+//go:build freebsd
+
+package proc
+
+import (
+	"encoding/binary"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+const sizeofKinfoLockf = 1088
+
+func lockfRecord(typ, rw, pid int, fsid, fileid uint64, path string) []byte {
+	b := make([]byte, sizeofKinfoLockf)
+	ne := binary.NativeEndian
+	ne.PutUint32(b[klStructSizeOff:], sizeofKinfoLockf)
+	ne.PutUint32(b[klRWOff:], uint32(rw))
+	ne.PutUint32(b[klTypeOff:], uint32(typ))
+	ne.PutUint32(b[klPIDOff:], uint32(int32(pid)))
+	ne.PutUint64(b[klFSIDOff:], fsid)
+	ne.PutUint64(b[klFileIDOff:], fileid)
+	copy(b[klPathOff:], path)
+	return b
+}
+
+// filedescRecord packs a record as the kernel does: cut after the path's
+// NUL, rounded up to 8 bytes.
+func filedescRecord(typ, flags int, fsid, fileid uint64, path string) []byte {
+	size := (kfPathOff + len(path) + 1 + 7) &^ 7
+	b := make([]byte, size)
+	ne := binary.NativeEndian
+	ne.PutUint32(b[kfStructSizeOff:], uint32(size))
+	ne.PutUint32(b[kfTypeOff:], uint32(typ))
+	ne.PutUint32(b[kfFlagsOff:], uint32(flags))
+	ne.PutUint64(b[kfFileFSIDOff:], fsid)
+	ne.PutUint64(b[kfFileIDOff:], fileid)
+	copy(b[kfPathOff:], path)
+	return b
+}
+
+const (
+	rwRead       = 0x01
+	rwWrite      = klockfRWWrite
+	typeRemote   = 0x03
+	kfTypeSocket = 2
+)
+
+func TestParseLockf(t *testing.T) {
+	buf := slices.Concat(
+		lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 10, "/var/run/cron.pid"),
+		lockfRecord(klockfTypePID, rwRead, 42, 1, 11, ""),
+		lockfRecord(typeRemote, rwWrite, 7, 1, 12, "/nfs/x"),
+		[]byte{1, 2, 3},
+	)
+	want := []kernelLock{
+		{key: fileKey{1, 10}, path: "/var/run/cron.pid", pid: -1, flock: true, write: true},
+		{key: fileKey{1, 11}, path: "", pid: 42},
+	}
+	if got := parseLockf(buf); !reflect.DeepEqual(got, want) {
+		t.Errorf("parseLockf = %+v, want %+v", got, want)
+	}
+	if got := parseLockf(lockfRecord(klockfTypePID, rwRead, 42, 1, 11, "/x")[:500]); got != nil {
+		t.Errorf("a cut record should end the list: %+v", got)
+	}
+}
+
+func TestParseFiledesc(t *testing.T) {
+	buf := slices.Concat(
+		filedescRecord(kfTypeVnode, kfFlagHasLock|0x3, 1, 10, "/var/run/cron.pid"),
+		filedescRecord(kfTypeSocket, 0, 0, 0, ""),
+		filedescRecord(kfTypeVnode, 0x1, 1, 20, "/etc/passwd"),
+	)
+	want := []openFile{
+		{key: fileKey{1, 10}, path: "/var/run/cron.pid", hasLock: true},
+		{key: fileKey{1, 20}, path: "/etc/passwd"},
+	}
+	if got := parseFiledesc(buf); !reflect.DeepEqual(got, want) {
+		t.Errorf("parseFiledesc = %+v, want %+v", got, want)
+	}
+}
+
+// A system with five locks:
+//
+//	cron.pid  flock, exclusive, held by 100
+//	b.lock    flock, exclusive: 200 holds it and 201 tried, so it's unclear
+//	c.dat     fcntl, 300 holds a write and a read range; the kernel has no path
+//	d.dat     fcntl read lock of 400, whose table witr can't read; no path
+//	e.lock    flock of a process witr can't read: unclear
+//
+// plus an NFS client's lock, which isn't shown.
+func stubFreeBSDLocks(t *testing.T) (filedescReads *int) {
+	t.Helper()
+	origLock, origFD, origNames, origRoot, origMounts := readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts
+	t.Cleanup(func() {
+		readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts = origLock, origFD, origNames, origRoot, origMounts
+		setLockNote("")
+	})
+	readMounts = func() map[uint64]string { return map[uint64]string{1: "/"} }
+	readLockTable = func() ([]byte, error) {
+		return slices.Concat(
+			lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 10, "/var/run/cron.pid"),
+			lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 20, "/tmp/b.lock"),
+			lockfRecord(klockfTypePID, rwWrite, 300, 1, 30, ""),
+			lockfRecord(klockfTypePID, rwRead, 300, 1, 30, ""),
+			lockfRecord(klockfTypePID, rwRead, 400, 1, 40, ""),
+			lockfRecord(klockfTypeFlock, rwRead, -1, 1, 50, "/tmp/e.lock"),
+			lockfRecord(typeRemote, rwWrite, 9, 1, 60, "/nfs/x"),
+		), nil
+	}
+	tables := map[int][]byte{
+		100: filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 10, "/var/run/cron.pid"),
+		200: filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 20, "/tmp/b.lock"),
+		201: filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 20, "/tmp/b.lock"),
+		300: slices.Concat(
+			filedescRecord(kfTypeVnode, 0, 1, 30, "/db/c.dat"),
+			filedescRecord(kfTypeVnode, 0, 1, 30, "/db/c.dat"),
+		),
+		500: filedescRecord(kfTypeVnode, 0, 1, 99, "/etc/hosts"),
+	}
+	reads := 0
+	readFiledesc = func(pid int) ([]byte, error) {
+		reads++
+		if b, ok := tables[pid]; ok {
+			return b, nil
+		}
+		return nil, unix.EPERM
+	}
+	listPIDNames = func() map[int]string {
+		return map[int]string{100: "cron", 200: "a", 201: "b", 300: "postgres", 400: "other", 500: "idle", 600: "e-holder"}
+	}
+	runningAsRoot = func() bool { return false }
+	return &reads
+}
+
+func TestListLockedFilesFreeBSD(t *testing.T) {
+	stubFreeBSDLocks(t)
+	want := []*model.LockedFile{
+		{PID: 300, Process: "postgres", Path: "/db/c.dat", Type: "POSIX", Mode: "WRITE"},
+		{PID: 100, Process: "cron", Path: "/var/run/cron.pid", Type: "FLOCK", Mode: "WRITE"},
+		{PID: 400, Process: "other", Path: "inode 40 on /", Type: "POSIX", Mode: "READ"},
+	}
+	got := ListLockedFiles()
+	if !reflect.DeepEqual(got, want) {
+		for _, l := range got {
+			t.Logf("got %+v", *l)
+		}
+		t.Fatalf("ListLockedFiles: want %d rows as above", len(want))
+	}
+	if note, want := LockNote(), "2 flock locks not shown: witr couldn't tell who holds them (sudo may)."; note != want {
+		t.Errorf("note %q, want %q", note, want)
+	}
+}
+
+func TestListLockedFilesWithoutLockTable(t *testing.T) {
+	stubFreeBSDLocks(t)
+	readLockTable = func() ([]byte, error) { return nil, unix.ENOENT }
+	if got := ListLockedFiles(); got != nil {
+		t.Errorf("no kern.lockf: %v, want nil", got)
+	}
+	if note := LockNote(); note == "" {
+		t.Error("no kern.lockf should leave a note")
+	}
+}
+
+func TestGetLockedFilesFreeBSD(t *testing.T) {
+	reads := stubFreeBSDLocks(t)
+	for pid, want := range map[int][]string{
+		100: {"/var/run/cron.pid"},
+		200: nil, // b.lock is unclear
+		300: {"/db/c.dat"},
+		400: {"inode 40 on /"},
+	} {
+		if got := getLockedFiles(pid); !slices.Equal(got, want) {
+			t.Errorf("getLockedFiles(%d) = %q, want %q", pid, got, want)
+		}
+	}
+	*reads = 0
+	if got := getLockedFiles(500); got != nil {
+		t.Errorf("getLockedFiles(500) = %q, want none", got)
+	}
+	if *reads != 1 {
+		t.Errorf("a process with no flock read %d tables, want only its own", *reads)
+	}
+}
+
+func TestUnnamedFile(t *testing.T) {
+	mounts := map[uint64]string{73: "/", 90: "/var"}
+	for key, want := range map[fileKey]string{
+		{73, 160535}: "inode 160535 on /",
+		{90, 12}:     "inode 12 on /var",
+		{5, 7}:       "inode 7 on device 5",
+	} {
+		if got := unnamedFile(key, mounts); got != want {
+			t.Errorf("unnamedFile(%v) = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestFreeBSDLockNote(t *testing.T) {
+	for _, c := range []struct {
+		root    bool
+		unclear int
+		want    string
+	}{
+		{false, 0, ""},
+		{true, 1, "1 flock lock not shown: witr couldn't tell who holds them."},
+		{false, 3, "3 flock locks not shown: witr couldn't tell who holds them (sudo may)."},
+	} {
+		if got := freebsdLockNote(c.root, c.unclear); got != c.want {
+			t.Errorf("freebsdLockNote(%v, %d) = %q, want %q", c.root, c.unclear, got, c.want)
+		}
+	}
+}
+
+// On a real FreeBSD: this process's own flock and fcntl locks come back from
+// the kernel's tables, and a file it only has open doesn't.
+func TestLockedFilesOfSelf(t *testing.T) {
+	if _, err := readLockTable(); errors.Is(err, unix.ENOENT) {
+		t.Skip("no kern.lockf (FreeBSD before 13.2)")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(name string) *os.File {
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	fl, fc, plain := open("flock.dat"), open("fcntl.dat"), open("plain.dat")
+	if err := unix.Flock(int(fl.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0}
+	if err := unix.FcntlFlock(fc.Fd(), unix.F_SETLK, &lk); err != nil {
+		t.Fatal(err)
+	}
+	// The kernel names a file from its name cache, which creating the file
+	// doesn't fill, so a file may come back as its inode.
+	mounts := localMounts()
+	is := func(name string, f *os.File) bool {
+		var st unix.Stat_t
+		if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+			t.Fatal(err)
+		}
+		return name == f.Name() || name == unnamedFile(fileKey{uint64(st.Dev), st.Ino}, mounts)
+	}
+	lists := func(names []string, f *os.File) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return is(n, f) })
+	}
+
+	got := getLockedFiles(os.Getpid())
+	for _, f := range []*os.File{fl, fc} {
+		if !lists(got, f) {
+			t.Errorf("getLockedFiles(self) = %q, want it to include %s", got, f.Name())
+		}
+	}
+	if lists(got, plain) {
+		t.Errorf("getLockedFiles(self) lists %s, which isn't locked", plain.Name())
+	}
+
+	want := map[*os.File]string{fl: "FLOCK WRITE", fc: "POSIX WRITE"}
+	for _, l := range ListLockedFiles() {
+		if l.PID != os.Getpid() {
+			continue
+		}
+		for f, w := range want {
+			if is(l.Path, f) && w == l.Type+" "+l.Mode {
+				delete(want, f)
+			}
+		}
+	}
+	for f, w := range want {
+		t.Errorf("ListLockedFiles has no %s row for %s", w, f.Name())
+	}
+}

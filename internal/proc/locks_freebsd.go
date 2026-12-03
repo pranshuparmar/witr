@@ -3,57 +3,405 @@
 package proc
 
 import (
-	"strconv"
-	"strings"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
 
-	"github.com/pranshuparmar/witr/internal/sysbin"
+	"golang.org/x/sys/unix"
+
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// ListLockedFiles returns file locks observable via `fstat`. FreeBSD doesn't
-// expose a clean system-wide lock table the way /proc/locks does, so this is
-// best-effort: lines whose path or fd flags indicate a lock are emitted.
-func ListLockedFiles() []*model.LockedFile {
-	out, err := sysbin.Command("fstat").Output()
-	if err != nil {
-		return nil
-	}
+// FreeBSD 13.2 and later keep every advisory lock in one kernel table,
+// kern.lockf, which any user can read. An fcntl or lockf lock there names
+// the process that owns it. A flock lock belongs to an open file instead and
+// shows pid -1; its holders are the processes whose descriptor table
+// (kern.proc.filedesc) has that file open with KF_FLAG_HASLOCK. Reading
+// another user's table takes root.
+//
+// flock(2) sets that flag before it takes the lock and leaves it set when
+// the call fails or while it waits, so a process that only tried can look
+// like a holder. A file's flock locks are shown only when no more processes
+// could hold them than the kernel lists locks for; otherwise they're counted
+// in the note. Processes sharing one open file, a parent and its child, land
+// there too.
+//
+// Both tables name a file from the kernel's name cache. A file created and
+// not looked up since has no name there (procstat shows "-"), so witr
+// describes it as fstat does: its inode and the file system it's on.
 
-	var locks []*model.LockedFile
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
+// struct kinfo_lockf (sys/user.h), the same on every architecture.
+const (
+	klStructSizeOff = 0
+	klRWOff         = 4
+	klTypeOff       = 8
+	klPIDOff        = 12
+	klFSIDOff       = 24
+	klFileIDOff     = 40
+	klPathOff       = 64
+
+	klockfRWWrite   = 0x02
+	klockfTypeFlock = 0x01
+	klockfTypePID   = 0x02 // KLOCKF_TYPE_REMOTE (3) is held for an NFS client
+)
+
+// struct kinfo_file (sys/user.h), packed: each record is kf_structsize long
+// and ends after its path's NUL.
+const (
+	kfStructSizeOff = 0
+	kfTypeOff       = 4
+	kfFlagsOff      = 16
+	kfFileFSIDOff   = 288
+	kfFileIDOff     = 304
+	kfPathOff       = 368
+
+	kfTypeVnode   = 1
+	kfFlagHasLock = 0x80
+)
+
+// fileKey names a file by its file system and file id, as both tables do.
+type fileKey struct{ fsid, fileid uint64 }
+
+// kernelLock is one lock in kern.lockf.
+type kernelLock struct {
+	key   fileKey
+	path  string // "" when the kernel couldn't name the file
+	pid   int    // -1 for a flock lock
+	flock bool
+	write bool
+}
+
+// openFile is a file in a process's descriptor table.
+type openFile struct {
+	key     fileKey
+	path    string
+	hasLock bool
+}
+
+// Variables for tests.
+var (
+	readLockTable = func() ([]byte, error) { return sysctlTable("kern.lockf") }
+	readFiledesc  = func(pid int) ([]byte, error) { return sysctlTable("kern.proc.filedesc", pid) }
+	listPIDNames  = readPIDCommMap
+	runningAsRoot = func() bool { return unix.Geteuid() == 0 }
+	readMounts    = localMounts
+)
+
+// sysctlTable reads a table sysctl, again if it grew between sizing and
+// reading.
+func sysctlTable(name string, args ...int) ([]byte, error) {
+	var err error
+	for range 3 {
+		var buf []byte
+		buf, err = unix.SysctlRaw(name, args...)
+		if !errors.Is(err, unix.ENOMEM) {
+			return buf, err
+		}
+	}
+	return nil, err
+}
+
+func readInt32(b []byte, off int) int {
+	return int(int32(binary.NativeEndian.Uint32(b[off:])))
+}
+
+func nulTerminated(b []byte) string {
+	if i := slices.Index(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return string(b)
+}
+
+// parseLockf reads kern.lockf's records, leaving out NFS clients' locks.
+func parseLockf(buf []byte) []kernelLock {
+	var locks []kernelLock
+	for len(buf) >= klPathOff {
+		size := readInt32(buf, klStructSizeOff)
+		if size < klPathOff || size > len(buf) {
+			break
+		}
+		rec := buf[:size]
+		buf = buf[size:]
+		typ := readInt32(rec, klTypeOff)
+		if typ != klockfTypeFlock && typ != klockfTypePID {
 			continue
 		}
-		// USER CMD PID FD MOUNT INUM MODE SZ|DV R/W [NAME]
-		if !lockIndicators(line) {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[2])
-		if err != nil || pid <= 0 {
-			continue
-		}
-		mode := "RW"
-		if len(fields) >= 9 {
-			mode = strings.ToUpper(fields[8])
-		}
-		path := ""
-		if len(fields) >= 10 {
-			path = strings.Join(fields[9:], " ")
-		}
-		locks = append(locks, &model.LockedFile{
-			PID:     pid,
-			Process: fields[1],
-			Path:    path,
-			Type:    "FLOCK",
-			Mode:    mode,
+		locks = append(locks, kernelLock{
+			key:   fileKey{binary.NativeEndian.Uint64(rec[klFSIDOff:]), binary.NativeEndian.Uint64(rec[klFileIDOff:])},
+			path:  nulTerminated(rec[klPathOff:]),
+			pid:   readInt32(rec, klPIDOff),
+			flock: typ == klockfTypeFlock,
+			write: readInt32(rec, klRWOff)&klockfRWWrite != 0,
 		})
 	}
 	return locks
 }
 
-func lockIndicators(line string) bool {
-	return strings.Contains(line, ".lock") ||
-		strings.Contains(line, "LOCK") ||
-		strings.Contains(line, "/lock")
+// parseFiledesc reads the files (vnodes) in kern.proc.filedesc's records.
+func parseFiledesc(buf []byte) []openFile {
+	var files []openFile
+	for len(buf) >= kfPathOff {
+		size := readInt32(buf, kfStructSizeOff)
+		if size < kfPathOff || size > len(buf) {
+			break
+		}
+		rec := buf[:size]
+		buf = buf[size:]
+		if readInt32(rec, kfTypeOff) != kfTypeVnode {
+			continue
+		}
+		files = append(files, openFile{
+			key:     fileKey{binary.NativeEndian.Uint64(rec[kfFileFSIDOff:]), binary.NativeEndian.Uint64(rec[kfFileIDOff:])},
+			path:    nulTerminated(rec[kfPathOff:]),
+			hasLock: readInt32(rec, kfFlagsOff)&kfFlagHasLock != 0,
+		})
+	}
+	return files
+}
+
+// localMounts maps each local file system's device to where it's mounted.
+// Network file systems are left out: stat on one can hang.
+func localMounts() map[uint64]string {
+	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	if err != nil || n <= 0 {
+		return nil
+	}
+	fss := make([]unix.Statfs_t, n)
+	if n, err = unix.Getfsstat(fss, unix.MNT_NOWAIT); err != nil {
+		return nil
+	}
+	mounts := make(map[uint64]string)
+	for _, fs := range fss[:n] {
+		if fs.Flags&unix.MNT_LOCAL == 0 {
+			continue
+		}
+		dir := unix.ByteSliceToString(fs.Mntonname[:])
+		var st unix.Stat_t
+		if unix.Stat(dir, &st) == nil {
+			if _, ok := mounts[st.Dev]; !ok {
+				mounts[st.Dev] = dir
+			}
+		}
+	}
+	return mounts
+}
+
+// unnamedFile describes a file the kernel couldn't name, as fstat does.
+// `find <mount point> -xdev -inum <inode>` finds its name.
+func unnamedFile(key fileKey, mounts map[uint64]string) string {
+	if dir, ok := mounts[key.fsid]; ok {
+		return fmt.Sprintf("inode %d on %s", key.fileid, dir)
+	}
+	return fmt.Sprintf("inode %d on device %d", key.fileid, key.fsid)
+}
+
+// fileTables reads descriptor tables once each (a table witr may not read
+// stays nil), and the mount points when a file has no name.
+type fileTables struct {
+	files  map[int][]openFile
+	mounts map[uint64]string
+	read   bool
+}
+
+func newFileTables() *fileTables { return &fileTables{files: make(map[int][]openFile)} }
+
+func (t *fileTables) of(pid int) []openFile {
+	files, ok := t.files[pid]
+	if !ok {
+		if buf, err := readFiledesc(pid); err == nil {
+			files = parseFiledesc(buf)
+		}
+		t.files[pid] = files
+	}
+	return files
+}
+
+// pathOf names a file the kernel couldn't: from pid's table, else by its
+// inode.
+func (t *fileTables) pathOf(l kernelLock, pid int) string {
+	if l.path != "" {
+		return l.path
+	}
+	if pid > 0 {
+		for _, f := range t.of(pid) {
+			if f.key == l.key && f.path != "" {
+				return f.path
+			}
+		}
+	}
+	if !t.read {
+		t.mounts, t.read = readMounts(), true
+	}
+	return unnamedFile(l.key, t.mounts)
+}
+
+// flockHolders names the processes holding each file's flock locks where
+// that's certain (see the top of this file), with the mode; unclear counts
+// the files where it isn't.
+func flockHolders(locks []kernelLock, tables *fileTables, pids []int) (holders map[fileKey][]int, write map[fileKey]bool, unclear int) {
+	count := make(map[fileKey]int)
+	write = make(map[fileKey]bool)
+	for _, l := range locks {
+		if l.flock {
+			count[l.key]++
+			write[l.key] = write[l.key] || l.write
+		}
+	}
+	if len(count) == 0 {
+		return nil, write, 0
+	}
+	candidates := make(map[fileKey][]int)
+	for _, pid := range pids {
+		seen := make(map[fileKey]bool)
+		for _, f := range tables.of(pid) {
+			if f.hasLock && count[f.key] > 0 && !seen[f.key] {
+				seen[f.key] = true
+				candidates[f.key] = append(candidates[f.key], pid)
+			}
+		}
+	}
+	holders = make(map[fileKey][]int)
+	for k, n := range count {
+		c := candidates[k]
+		if len(c) == 0 || len(c) > n {
+			unclear++
+			continue
+		}
+		holders[k] = c
+	}
+	return holders, write, unclear
+}
+
+func freebsdLockNote(root bool, unclear int) string {
+	locks := "flock locks"
+	if unclear == 1 {
+		locks = "flock lock"
+	}
+	switch {
+	case unclear == 0:
+		return ""
+	case root:
+		return fmt.Sprintf("%d %s not shown: witr couldn't tell who holds them.", unclear, locks)
+	default:
+		return fmt.Sprintf("%d %s not shown: witr couldn't tell who holds them (sudo may).", unclear, locks)
+	}
+}
+
+func modeName(write bool) string {
+	if write {
+		return "WRITE"
+	}
+	return "READ"
+}
+
+// ListLockedFiles returns every advisory lock on the system, from kern.lockf.
+func ListLockedFiles() []*model.LockedFile {
+	buf, err := readLockTable()
+	if err != nil {
+		note := ""
+		if errors.Is(err, unix.ENOENT) {
+			note = "No lock table on this FreeBSD: witr needs kern.lockf (13.2 or later)."
+		}
+		setLockNote(note)
+		return nil
+	}
+	kernel := parseLockf(buf)
+	names := listPIDNames()
+	pids := make([]int, 0, len(names))
+	for pid := range names {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	tables := newFileTables()
+	holders, flockWrite, unclear := flockHolders(kernel, tables, pids)
+
+	type owner struct {
+		pid int
+		key fileKey
+	}
+	posixWrite := make(map[owner]bool)
+	var posixOrder []owner
+	paths := make(map[fileKey]kernelLock)
+	for _, l := range kernel {
+		if _, ok := paths[l.key]; !ok || paths[l.key].path == "" {
+			paths[l.key] = l
+		}
+		if l.flock || l.pid <= 0 {
+			continue
+		}
+		o := owner{l.pid, l.key}
+		if _, ok := posixWrite[o]; !ok {
+			posixOrder = append(posixOrder, o)
+		}
+		posixWrite[o] = posixWrite[o] || l.write
+	}
+
+	var out []*model.LockedFile
+	for k, hs := range holders {
+		for _, pid := range hs {
+			out = append(out, &model.LockedFile{PID: pid, Process: names[pid], Path: tables.pathOf(paths[k], pid), Type: "FLOCK", Mode: modeName(flockWrite[k])})
+		}
+	}
+	for _, o := range posixOrder {
+		out = append(out, &model.LockedFile{PID: o.pid, Process: names[o.pid], Path: tables.pathOf(paths[o.key], o.pid), Type: "POSIX", Mode: modeName(posixWrite[o])})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		if a.PID != b.PID {
+			return a.PID < b.PID
+		}
+		return a.Type < b.Type
+	})
+	setLockNote(freebsdLockNote(runningAsRoot(), unclear))
+	return out
+}
+
+// getLockedFiles returns the files pid holds advisory locks on.
+func getLockedFiles(pid int) []string {
+	buf, err := readLockTable()
+	if err != nil {
+		return nil
+	}
+	kernel := parseLockf(buf)
+	tables := newFileTables()
+	var paths []string
+	add := func(l kernelLock) {
+		if p := tables.pathOf(l, pid); !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
+	flockKeys := make(map[fileKey]bool)
+	for _, l := range kernel {
+		switch {
+		case l.flock:
+			flockKeys[l.key] = true
+		case l.pid == pid:
+			add(l)
+		}
+	}
+	// Other processes' tables are read only when pid may hold a flock lock.
+	mayHold := false
+	for _, f := range tables.of(pid) {
+		mayHold = mayHold || (f.hasLock && flockKeys[f.key])
+	}
+	if !mayHold {
+		return paths
+	}
+	var pids []int
+	for p := range listPIDNames() {
+		pids = append(pids, p)
+	}
+	sort.Ints(pids)
+	holders, _, _ := flockHolders(kernel, tables, pids)
+	for _, l := range kernel {
+		if l.flock && slices.Contains(holders[l.key], pid) {
+			add(l)
+		}
+	}
+	return paths
 }

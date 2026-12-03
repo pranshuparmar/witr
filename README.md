@@ -597,7 +597,7 @@ Running `witr` without any arguments or with the `-i` flag launches the **Intera
 - **Processes Tab**: Live, sortable, filterable list of all running processes with a side panel showing the ancestry tree of the highlighted process.
 - **Ports Tab**: Open/listening ports with the owning processes attached in a side panel. Toggle between LISTEN-only and ALL with `a`. Enter on an owner opens it, or the container a port is published for; an owner hidden from your user shows the user it runs as (run with sudo to see the process).
 - **Containers Tab**: All running containers across Docker, Podman, nerdctl, K8s/crictl, Incus, LXC, LXD, and FreeBSD jails in one list - name, image, status, ports, command, plus a per-container detail view with mounts, networks, and compose project metadata.
-- **Locks Tab**: System-wide file locks (POSIX/FLOCK on Linux, from each open file's lock flags on macOS, and from `fstat` on FreeBSD). A note under the list says what a scan couldn't cover, such as other users' locks without sudo. Press `a` to switch into "all open files" mode, where locked entries are merged with every interesting open fd; type into `/` to search across the merged set.
+- **Locks Tab**: System-wide file locks (POSIX/FLOCK on Linux, from each open file's lock flags on macOS, and from the kernel's lock table on FreeBSD 13.2 and later). A note under the list says what a scan couldn't cover, such as other users' locks without sudo. Press `a` to switch into "all open files" mode, where locked entries are merged with every interesting open fd; type into `/` to search across the merged set.
 - **Process Details**: Deep-dive into a process to see its full ancestry tree, child processes, environment variables, working directory, sockets, file context, and more.
 - **Process Actions**: Kill, Terminate, Pause, Resume or Renice processes directly from the UI. On Windows, Terminate is the same as Kill, and Renice sets the process's priority class. Press `a` on a process in the list or in its detail view; the confirmation names the exact process before anything is done.
 - **Mouse Support**: Navigate, sort columns, and click rows using your mouse.
@@ -1233,7 +1233,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | Memory usage detection | ✅ | ✅ | ✅ | ✅ | |
 | Health status detection | ✅ | ✅ | ✅ | ✅ | |
 | Open Files / Handles | ✅ | ✅ | ⚠️ | ✅ | Windows: count only. |
-| File Locks | ✅ | ✅ | ❌ | ✅ | Linux: `/proc/locks`; macOS: each open file's lock flags, checked with `F_GETLK`; FreeBSD: derived from `fstat`. |
+| File Locks | ✅ | ✅ | ❌ | ✅ | Linux: `/proc/locks`; macOS: each open file's lock flags, checked with `F_GETLK`; FreeBSD: the kernel's lock table (`kern.lockf`, 13.2 and later). |
 | Deleted binary detection | ✅ | ✅ | ✅ | ✅ | Warns if executable is missing. |
 | Capability warnings | ✅ | ❌ | ❌ | ❌ | Warns about dangerous capabilities on non-root processes. |
 | Security context | ✅ | ❌ | ✅ | ❌ | Linux: AppArmor profile or SELinux context; Windows: integrity level (elevated, system, low). |

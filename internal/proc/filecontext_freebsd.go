@@ -3,7 +3,6 @@
 package proc
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -15,14 +14,14 @@ import (
 func GetFileContext(pid int) *model.FileContext {
 	ctx := &model.FileContext{}
 
-	// Run fstat once and reuse output for both open file count and lock detection
+	// fstat gives the open file count; locks come from the kernel (locks_freebsd.go)
 	fstatOutput, _ := sysbin.Command("fstat", "-p", strconv.Itoa(pid)).Output()
 
 	openFiles, fileLimit := getOpenFileCount(fstatOutput, pid)
 	ctx.OpenFiles = openFiles
 	ctx.FileLimit = fileLimit
 
-	ctx.LockedFiles = getLockedFiles(fstatOutput)
+	ctx.LockedFiles = getLockedFiles(pid)
 
 	// Only return if we have meaningful data to show
 	// Show if: high file usage (>50% of limit) or has locks
@@ -91,28 +90,4 @@ func getFileLimit(pid int) int {
 
 	// Default FreeBSD limit
 	return 1024
-}
-
-func getLockedFiles(fstatOut []byte) []string {
-	var locked []string
-	if len(fstatOut) == 0 {
-		return locked
-	}
-
-	for line := range strings.Lines(string(fstatOut)) {
-		// Look for lock indicators in the output
-		if strings.Contains(line, ".lock") ||
-			strings.Contains(line, ".pid") ||
-			strings.Contains(line, "/lock") {
-			fields := strings.Fields(line)
-			if len(fields) >= 8 {
-				fileName := fields[len(fields)-1]
-				if !slices.Contains(locked, fileName) {
-					locked = append(locked, fileName)
-				}
-			}
-		}
-	}
-
-	return locked
 }
