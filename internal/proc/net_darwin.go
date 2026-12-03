@@ -89,6 +89,16 @@ var socketTableHidden = sync.OnceValue(func() bool {
 	return socketTableHiddenFrom(socketCount(), len(SocketTable()))
 })
 
+// RunsUnderRosetta reports whether witr is an Intel build that Rosetta
+// translates on an Apple silicon Mac. macOS hides the socket tables from it
+// too, though it's signed like the Apple silicon build.
+func RunsUnderRosetta() bool { return runsUnderRosetta() }
+
+var runsUnderRosetta = sync.OnceValue(func() bool {
+	v, err := unix.SysctlUint32("sysctl.proc_translated")
+	return err == nil && v == 1
+})
+
 // socketTableHiddenFrom: the kernel counts sockets, yet none were listed.
 func socketTableHiddenFrom(counted uint32, listed int) bool {
 	return counted > 0 && listed == 0

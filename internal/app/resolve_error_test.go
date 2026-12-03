@@ -217,4 +217,30 @@ func TestHandleResolveErrorSocketsHidden(t *testing.T) {
 	if lookups != 3 {
 		t.Errorf("container lookups = %d, want one per failure", lookups)
 	}
+
+	// The Intel build under Rosetta is restricted however it's signed, so
+	// the explanation names Rosetta, not re-signing.
+	origRosetta := runsUnderRosetta
+	defer func() { runsUnderRosetta = origRosetta }()
+	runsUnderRosetta = func() bool { return true }
+	if _, _, errOut, _ := run(appFlags{}, false); !strings.Contains(errOut, "Rosetta") || strings.Contains(errOut, "re-signed") {
+		t.Errorf("under Rosetta, stderr %q", errOut)
+	}
+	runsUnderRosetta = func() bool { return false }
+	if _, _, errOut, _ := run(appFlags{}, false); strings.Contains(errOut, "Rosetta") || !strings.Contains(errOut, "re-signed") {
+		t.Errorf("native, stderr %q", errOut)
+	}
+}
+
+func TestSocketTableHiddenNoteNamesCause(t *testing.T) {
+	orig := runsUnderRosetta
+	defer func() { runsUnderRosetta = orig }()
+	runsUnderRosetta = func() bool { return true }
+	if n := socketTableHiddenNote(); !strings.Contains(n, "Rosetta") || strings.Contains(n, "re-signed") || !strings.Contains(n, "sudo") {
+		t.Errorf("Rosetta note: %q", n)
+	}
+	runsUnderRosetta = func() bool { return false }
+	if n := socketTableHiddenNote(); strings.Contains(n, "Rosetta") || !strings.Contains(n, "re-signed") {
+		t.Errorf("native note: %q", n)
+	}
 }

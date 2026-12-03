@@ -6,8 +6,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -252,5 +255,15 @@ func TestOnlyOwnSockets(t *testing.T) {
 	}
 	if onlyOwnSockets([]model.OpenPort{{PID: self, Port: 1}, {PID: 547, Port: 5353}}) {
 		t.Error("a table with another process's socket isn't restricted")
+	}
+}
+
+// An arm64 build is never translated; an amd64 one is on an Apple silicon
+// Mac (go test runs it under Rosetta there).
+func TestRunsUnderRosetta(t *testing.T) {
+	appleSilicon, err := unix.SysctlUint32("hw.optional.arm64")
+	want := runtime.GOARCH == "amd64" && err == nil && appleSilicon == 1
+	if got := RunsUnderRosetta(); got != want {
+		t.Errorf("RunsUnderRosetta() = %v, want %v (GOARCH %s)", got, want, runtime.GOARCH)
 	}
 }

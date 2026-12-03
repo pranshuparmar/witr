@@ -819,7 +819,7 @@ func handleResolveError(cmd *cobra.Command, outw io.Writer, outp output.Printer,
 		case multiMode:
 			outp.Printf("Error: %s\n", short)
 		default:
-			cmd.PrintErrln(fmt.Sprintf("%s\n\nmacOS hides other users' sockets from this copy of witr, as it does when witr was re-signed\n(ad-hoc or with a self-signed certificate) or was started by a program that is only ad-hoc\nsigned, such as a Homebrew tool or a Go program. Try running with sudo:\n  sudo %s", errStr, strings.Join(os.Args, " ")))
+			cmd.PrintErrln(fmt.Sprintf("%s\n\n%s Try running with sudo:\n  sudo %s", errStr, socketsHiddenExplanation(runsUnderRosetta()), strings.Join(os.Args, " ")))
 		}
 		return ExitPermission
 	}
@@ -1202,4 +1202,13 @@ func SetVersion(v string, c string, bd string) {
 	rootCmd.Version = version
 	rootCmd.SetVersionTemplate(fmt.Sprintf("witr {{.Version}} (commit %s, built %s)\n", commit, buildDate))
 	rootCmd.SilenceUsage = true
+}
+
+// socketsHiddenExplanation says, for a lookup the hidden socket tables
+// defeated, why macOS hides them from this copy of witr.
+func socketsHiddenExplanation(rosetta bool) string {
+	if rosetta {
+		return "macOS hides other users' sockets from this copy of witr, as it does from the Intel build\nrunning under Rosetta; the Apple silicon (arm64) build sees them."
+	}
+	return "macOS hides other users' sockets from this copy of witr, as it does when witr was re-signed\n(ad-hoc or with a self-signed certificate) or was started by a program that is only ad-hoc\nsigned, such as a Homebrew tool or a Go program."
 }

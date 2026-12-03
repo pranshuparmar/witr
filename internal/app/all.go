@@ -207,7 +207,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 			snap.Notes = append(snap.Notes, hiddenListenersNote(n, users))
 		}
 		if ownersHidden() && socketTableHidden() {
-			snap.Notes = append(snap.Notes, socketTableHiddenNote)
+			snap.Notes = append(snap.Notes, socketTableHiddenNote())
 		}
 	}
 
@@ -302,9 +302,25 @@ var hiddenListeners = func() (int, []string) {
 // ad-hoc-signed code). A variable for tests.
 var socketTableHidden = procpkg.SocketTableHidden
 
+// runsUnderRosetta reports whether witr is an Intel build translated by
+// Rosetta. A variable for tests.
+var runsUnderRosetta = procpkg.RunsUnderRosetta
+
 // socketTableHiddenNote says why --listening shows only this user's
 // listeners when the kernel hides the rest, and can't count them.
-const socketTableHiddenNote = "macOS hides other users' sockets from this copy of witr (re-signed, or started by a program that is only ad-hoc signed), so only your own processes' listeners are included; run witr with sudo to include everyone's"
+func socketTableHiddenNote() string {
+	return "macOS hides other users' sockets from this copy of witr (" + socketsHiddenCause(runsUnderRosetta()) + "), so only your own processes' listeners are included; run witr with sudo to include everyone's"
+}
+
+// socketsHiddenCause names why macOS hides the socket tables from witr. The
+// Intel build under Rosetta is restricted however it's signed; otherwise it's
+// the signature, of witr or of the program that started it.
+func socketsHiddenCause(rosetta bool) string {
+	if rosetta {
+		return "it's the Intel build, running under Rosetta; the Apple silicon build sees them"
+	}
+	return "re-signed, or started by a program that is only ad-hoc signed"
+}
 
 func hiddenListenersNote(n int, users []string) string {
 	owners := ""
