@@ -4,26 +4,9 @@
 // offers just enough coreutils flavour (ls, cat, ps, ...) to make the box feel
 // real to poke at. Everything routes through the world data.
 
-import { Engine, EXIT } from './engine.js';
+import { Engine, EXIT, targetValueError, withHint } from './engine.js';
 import { ESC } from './ansi.js';
 import { tokenize, parse } from './parser.js';
-
-// targetValueError mirrors target.Validate: a positive PID, a port from 1 to
-// 65535, a name that isn't empty; "" when the value is fine.
-function targetValueError(t) {
-  const v = String(t.value).trim();
-  const n = /^[+-]?\d+$/.test(v) ? parseInt(v, 10) : NaN;
-  if (t.type === 'pid') {
-    if (Number.isNaN(n)) return 'invalid pid';
-    if (n <= 0) return 'invalid pid: must be a positive integer';
-  }
-  if (t.type === 'port') {
-    if (Number.isNaN(n)) return 'invalid port';
-    if (n < 1 || n > 65535) return 'invalid port: must be between 1 and 65535';
-  }
-  if (t.type === 'name' && v === '') return 'invalid name: must not be empty';
-  return '';
-}
 
 // Fallback until app.js fetches the real value from internal/version/VERSION.
 const WITR_VERSION_FALLBACK = 'v0.4.0';
@@ -120,7 +103,7 @@ Available Commands:
 Flags:
   -c, --container strings   container(s) to look up (repeatable)
       --env                 show environment variables for the process
-  -x, --exact               use exact name matching (no substring search)
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
@@ -178,7 +161,7 @@ Examples:
 Flags:
   -c, --container strings   only processes in these containers (repeatable)
       --env                 show environment variables for each process
-  -x, --exact               match names and containers exactly (no substring search)
+  -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
   -h, --help                help for all
       --json                show result as JSON
@@ -303,8 +286,17 @@ export class Shell {
     const parsed = parse(args);
     const { targets, flags, errors } = parsed;
     if (parsed.command === 'help') return this.witrHelp(parsed.args);
-    if (parsed.command === 'completion') {
-      return { output: `Shell completion scripts aren't part of the playground. On your machine, run ${ESC.cyan}witr completion bash${ESC.reset} (or zsh, fish, powershell).\n`, exit: 0 };
+    // As the completion command's RunE and cobra's NoArgs: a shell it knows,
+    // or a usage error.
+    if (parsed.command === 'completion' && !flags.help) {
+      const shell = parsed.args[0];
+      if (shell === undefined) return { output: 'Error: specify a shell: witr completion bash, zsh, fish or powershell\n', exit: EXIT.INVALID_INPUT };
+      const known = ['bash', 'zsh', 'fish', 'powershell'].includes(shell);
+      if (!known || parsed.args.length > 1) {
+        const [bad, cmd] = known ? [parsed.args[1], `witr completion ${shell}`] : [shell, 'witr completion'];
+        return { output: `Error: unknown command "${bad}" for "${cmd}"\n`, exit: EXIT.INVALID_INPUT };
+      }
+      return { output: `Shell completion scripts aren't part of the playground. On your machine, run ${ESC.cyan}witr completion ${shell}${ESC.reset}.\n`, exit: 0 };
     }
     if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
     if (errors.length > 0) {
@@ -316,15 +308,21 @@ export class Shell {
     }
     if (flags.version) return { output: `witr ${this.version}\n`, exit: 0 };
     // -i refuses output modes and bad target values before the TUI starts,
-    // as runApp does.
+    // as runApp does; a bad value reads as it does without -i.
+    const modes = ['json', 'short', 'tree', 'warnings', 'env', 'verbose'];
     if (flags.interactive) {
-      const mode = ['json', 'short', 'tree', 'warnings', 'env', 'verbose'].find((m) => flags[m]);
+      const mode = modes.find((m) => flags[m]);
       if (mode) return { output: `Error: --${mode} can't be used with --interactive\n`, exit: EXIT.INVALID_INPUT };
       const bad = targets.map(targetValueError).find(Boolean);
-      if (bad) return { output: `Error: ${bad}\n`, exit: EXIT.INVALID_INPUT };
+      if (bad) return { output: withHint(bad, EXIT.INVALID_INPUT) + '\n', exit: EXIT.INVALID_INPUT };
+      return { output: '', exit: 0, action: 'tui' };
     }
-    // No targets, or explicit -i → launch the TUI.
-    if (targets.length === 0 || flags.interactive) {
+    // No targets opens the TUI, unless an output mode needs something to
+    // explain.
+    if (targets.length === 0) {
+      if (modes.some((m) => flags[m])) {
+        return { output: 'Error: must specify --pid, --port, --file, --container, or a process name\n', exit: EXIT.INVALID_INPUT };
+      }
       return { output: '', exit: 0, action: 'tui' };
     }
     const { text, exit } = this.engine.run({ targets, flags });
@@ -334,8 +332,8 @@ export class Shell {
   // witrHelp mirrors cobra's help command: witr help [command].
   witrHelp(args) {
     if (args.length === 0) return { output: WITR_HELP, exit: 0 };
-    if (args[0] === 'all') return { output: WITR_ALL_HELP, exit: 0 };
-    return { output: `Unknown help topic [\`${args.join(' ')}\`]\nRun 'witr --help' for usage.\n`, exit: 0 };
+    if (args[0] === 'all' && args.length === 1) return { output: WITR_ALL_HELP, exit: 0 };
+    return { output: `Error: unknown help topic "${args.join(' ')}"; run witr --help for usage\n`, exit: EXIT.INVALID_INPUT };
   }
 
   // ---- filesystem flavour ----------------------------------------------

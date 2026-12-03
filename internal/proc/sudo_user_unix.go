@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/user"
 	"strconv"
+	"strings"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
@@ -39,11 +40,37 @@ func rootWithoutSudo() bool {
 	return os.Geteuid() == 0 && os.Getenv("SUDO_UID") == ""
 }
 
-// commandAsUID builds a command that runs as the user with uid, in that user's
-// environment, for root to reach the user's rootless containers; nil when the
-// user can't be looked up, or when bin could have been changed by someone
-// other than root (it would then run as this user on their behalf).
-func commandAsUID(ctx context.Context, uid int, bin string, args ...string) *exec.Cmd {
+// rootStoreVisible reports whether witr, under sudo, should also list root's
+// own containers of bin, which the sudo user's rootless runtime doesn't see:
+// only when root has a store of them. A variable for tests.
+var rootStoreVisible = func(bin string) bool {
+	return os.Geteuid() == 0 && os.Getenv("SUDO_UID") != "" && rootfulStoreExists(bin)
+}
+
+// rootCommand runs bin as root itself, for root's own containers; nil when
+// someone other than root could have changed bin. XDG_RUNTIME_DIR, which sudo
+// may pass on from the user, is left out so the runtime uses root's paths. A
+// variable for tests.
+var rootCommand = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	path, trusted := sysbin.Find(bin)
+	if path == "" || !trusted {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "XDG_RUNTIME_DIR=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	return cmd
+}
+
+// CommandAsUID builds a command that runs as the user with uid, in that user's
+// environment, for root to reach what only that user can: rootless containers,
+// the user's own service manager. It is nil when the user can't be looked up,
+// or when bin could have been changed by someone other than root (it would
+// then run as this user on their behalf).
+func CommandAsUID(ctx context.Context, uid int, bin string, args ...string) *exec.Cmd {
 	path, trusted := sysbin.Find(bin)
 	if path == "" || !trusted {
 		return nil

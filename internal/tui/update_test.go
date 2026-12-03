@@ -574,9 +574,9 @@ func TestPortsTabOpensOwner(t *testing.T) {
 	defer func() { resolvePublishingContainer, ownersHidden = orig, origHidden }()
 	ownersHidden = func() bool { return true }
 	var asked []any
-	resolvePublishingContainer = func(port int, proto string) *model.ContainerMatch {
+	resolvePublishingContainer = func(port int, proto string) (*model.ContainerMatch, error) {
 		asked = append(asked, port, proto)
-		return nil
+		return nil, nil
 	}
 
 	setup := func(owner int) MainModel {

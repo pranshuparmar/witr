@@ -3,13 +3,12 @@
 package proc
 
 import (
-	"fmt"
 	"sync"
-	"syscall"
 	"time"
 	"unsafe"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"golang.org/x/sys/windows"
 )
 
 type processSnapshot struct {
@@ -19,52 +18,78 @@ type processSnapshot struct {
 	Threads int
 }
 
+// systemProcesses is one read of the system's process list: every process,
+// and the ones whose threads are all suspended.
+type systemProcesses struct {
+	procs     []processSnapshot
+	suspended map[int]bool
+}
+
 var (
-	snapshotCache     []processSnapshot
+	snapshotCache     *systemProcesses
 	snapshotCacheTime time.Time
 	snapshotCacheMu   sync.Mutex
 	snapshotCacheTTL  = 1 * time.Second
 )
 
-// enumerateProcesses returns every running process via ToolHelp32. Cached so
-// repeated calls within a render pass reuse a single snapshot.
+// enumerateProcesses returns every running process. Cached so repeated calls
+// within a render pass reuse a single snapshot.
 func enumerateProcesses() ([]processSnapshot, error) {
+	s, err := cachedSystemProcesses()
+	if err != nil {
+		return nil, err
+	}
+	return s.procs, nil
+}
+
+// cachedSystemProcesses reads the process list at most once a second (once
+// for a whole witr all run). The process snapshot and the suspended check
+// share it.
+func cachedSystemProcesses() (*systemProcesses, error) {
 	snapshotCacheMu.Lock()
 	defer snapshotCacheMu.Unlock()
-
 	if snapshotCache != nil && batch.Fresh(time.Since(snapshotCacheTime), snapshotCacheTTL) {
 		return snapshotCache, nil
 	}
-
-	snap, _, _ := procCreateToolhelp32Snapshot.Call(uintptr(TH32CS_SNAPPROCESS), 0)
-	if syscall.Handle(snap) == syscall.InvalidHandle {
-		return nil, fmt.Errorf("CreateToolhelp32Snapshot failed")
+	s, err := readSystemProcesses()
+	if err != nil {
+		return nil, err
 	}
-	defer syscall.CloseHandle(syscall.Handle(snap))
+	snapshotCache, snapshotCacheTime = s, time.Now()
+	return s, nil
+}
 
-	var pe32 PROCESSENTRY32
-	pe32.Size = uint32(unsafe.Sizeof(pe32))
-
-	ret, _, _ := procProcess32First.Call(snap, uintptr(unsafe.Pointer(&pe32)))
-	if ret == 0 {
-		return nil, fmt.Errorf("Process32First failed")
+// readSystemProcesses reads the process list from SystemProcessInformation,
+// which gives each process's threads along with it.
+func readSystemProcesses() (*systemProcesses, error) {
+	buf, err := systemProcessInformation()
+	if err != nil {
+		return nil, err
 	}
-
-	var out []processSnapshot
-	for {
-		out = append(out, processSnapshot{
-			PID:     int(pe32.ProcessID),
-			PPID:    int(pe32.ParentProcessID),
-			Exe:     syscall.UTF16ToString(pe32.ExeFile[:]),
-			Threads: int(pe32.CntThreads),
+	s := &systemProcesses{suspended: map[int]bool{}}
+	procSize := int(unsafe.Sizeof(windows.SYSTEM_PROCESS_INFORMATION{}))
+	for off := 0; off+procSize <= len(buf); {
+		p := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buf[off]))
+		pid := int(p.UniqueProcessID)
+		var name string
+		if p.ImageName.Buffer != nil {
+			name = p.ImageName.String()
+		} else if pid == 0 {
+			name = "[System Process]" // as ToolHelp names it; the system gives no name
+		}
+		s.procs = append(s.procs, processSnapshot{
+			PID:     pid,
+			PPID:    int(p.InheritedFromUniqueProcessID),
+			Exe:     name,
+			Threads: int(p.NumberOfThreads),
 		})
-		ret, _, _ = procProcess32Next.Call(snap, uintptr(unsafe.Pointer(&pe32)))
-		if ret == 0 {
+		if allThreadsSuspended(buf[off:], p.NumberOfThreads) {
+			s.suspended[pid] = true
+		}
+		if p.NextEntryOffset == 0 {
 			break
 		}
+		off += int(p.NextEntryOffset)
 	}
-
-	snapshotCache = out
-	snapshotCacheTime = time.Now()
-	return out, nil
+	return s, nil
 }

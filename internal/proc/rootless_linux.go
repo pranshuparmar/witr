@@ -15,8 +15,9 @@ var rootlessMonitors = map[string]string{"podman": "conmon", "nerdctl": "rootles
 
 // rootlessOwners lists, for root without sudo, the users other than root
 // running rootless containers of bin: the owners of its monitor processes.
-// Otherwise, and for runtimes without rootless containers, it's nil.
-func rootlessOwners(bin string) []int {
+// Otherwise, and for runtimes without rootless containers, it's nil. A
+// variable for tests.
+var rootlessOwners = func(bin string) []int {
 	monitor := rootlessMonitors[bin]
 	if monitor == "" || !rootWithoutSudo() {
 		return nil
@@ -45,4 +46,22 @@ func rootlessOwners(bin string) []int {
 	}
 	slices.Sort(owners)
 	return owners
+}
+
+// rootfulStores are where each rootless-typical runtime keeps root's own
+// containers: rootful Podman's storage, rootful nerdctl's data.
+var rootfulStores = map[string]string{
+	"podman":  "/var/lib/containers/storage",
+	"nerdctl": "/var/lib/nerdctl",
+}
+
+// rootfulStoreExists reports whether root has containers of bin's, so that
+// listing them can't create a store root never used.
+func rootfulStoreExists(bin string) bool {
+	dir := rootfulStores[bin]
+	if dir == "" {
+		return false
+	}
+	info, err := os.Stat(dir)
+	return err == nil && info.IsDir()
 }

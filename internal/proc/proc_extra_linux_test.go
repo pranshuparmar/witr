@@ -5,6 +5,9 @@ package proc
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -53,13 +56,48 @@ func TestGetLockedFilesFindsHeldLock(t *testing.T) {
 }
 
 func TestCommandAsOriginalUser(t *testing.T) {
-	// When not running under sudo (the common case), it behaves exactly like
-	// exec.CommandContext: the command and args pass through unchanged.
+	// Without root it behaves exactly like exec.CommandContext: the command
+	// and args pass through unchanged. As root the tool runs from the copy
+	// sysbin trusts, named by its path, and under sudo as the sudo user.
 	cmd := commandAsOriginalUser(context.Background(), "echo", "hello")
 	if cmd == nil {
 		t.Fatal("commandAsOriginalUser returned nil")
 	}
-	if len(cmd.Args) != 2 || cmd.Args[0] != "echo" || cmd.Args[1] != "hello" {
-		t.Errorf("cmd.Args = %v, want [echo hello]", cmd.Args)
+	first := "echo"
+	if os.Geteuid() == 0 {
+		first = cmd.Path
+	}
+	if len(cmd.Args) != 2 || cmd.Args[0] != first || filepath.Base(cmd.Args[0]) != "echo" || cmd.Args[1] != "hello" {
+		t.Errorf("cmd.Args = %v, want [%s hello]", cmd.Args, first)
+	}
+	if uid := os.Getenv("SUDO_UID"); os.Geteuid() == 0 && uid != "" {
+		if c := cmd.SysProcAttr; c == nil || c.Credential == nil || strconv.Itoa(int(c.Credential.Uid)) != uid {
+			t.Errorf("under sudo the tool should run as uid %s: %+v", uid, c)
+		}
+	}
+}
+
+// A named (LXC-based) container holds only the processes under its exact
+// payload cgroup: not the host's monitor for it, nor another container whose
+// name it begins.
+func TestCgroupHasContainer(t *testing.T) {
+	id := strings.Repeat("ab", 32)
+	tests := []struct {
+		cgroup, id string
+		want       bool
+	}{
+		{"0::/lxc.payload.web\n", "web", true},
+		{"0::/lxc.payload.web/init.scope\n", "web", true},
+		{"0::/lxc.payload.user-1000_web/.lxc\n", "web", true},
+		{"0::/lxc.monitor.web\n", "web", false},
+		{"0::/lxc.payload.web2\n", "web", false},
+		{"0::/user.slice/user-1000.slice/web.scope\n", "web", false},
+		{"0::/system.slice/docker-" + id + ".scope\n", id, true},
+		{"0::/system.slice/docker-" + strings.Repeat("cd", 32) + ".scope\n", id, false},
+	}
+	for _, tt := range tests {
+		if got := cgroupHasContainer(tt.cgroup, tt.id); got != tt.want {
+			t.Errorf("cgroupHasContainer(%q, %q) = %v, want %v", tt.cgroup, tt.id, got, tt.want)
+		}
 	}
 }

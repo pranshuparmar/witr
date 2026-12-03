@@ -3,10 +3,16 @@
 package source
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
+
+	sd "github.com/coreos/go-systemd/v22/dbus"
+	"github.com/godbus/dbus/v5"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -96,37 +102,97 @@ func TestFormatRelativeTime(t *testing.T) {
 	}
 }
 
-func TestGetUnitNameFromCgroupSelf(t *testing.T) {
-	// The result depends on the host's cgroup layout (a .scope, a .service, or
-	// nothing), so we only exercise the read+parse without asserting a value.
-	_, _ = getUnitNameFromCgroup(os.Getpid())
+// A process in the root cgroup (the LXD snap's daemon moves itself there) is
+// credited to the unit systemd tracks it or its nearest ancestor by; one
+// still in a unit's cgroup never needs to ask.
+func TestUnitOfEscapedProcess(t *testing.T) {
+	defer func(r func(int) (string, error), u func(int) string) { readCgroup, trackedUnit = r, u }(readCgroup, trackedUnit)
+	cgroups := map[int]string{
+		8178: "0::/\n", 8473: "0::/\n", 8634: "0::/\n", 8707: "0::/\n",
+		500: "0::/system.slice/foo.service\n", 600: "0::/\n",
+		700: "0::/user.slice/user-1000.slice/session-3.scope\n", 800: "0::/system.slice\n",
+	}
+	readCgroup = func(pid int) (string, error) {
+		if c, ok := cgroups[pid]; ok {
+			return c, nil
+		}
+		return "", os.ErrNotExist
+	}
+	var asked []int
+	trackedUnit = func(pid int) string {
+		asked = append(asked, pid)
+		if pid == 8178 {
+			return "snap.lxd.daemon.service"
+		}
+		return ""
+	}
+	chain := func(pids ...int) []model.Process {
+		ps := []model.Process{{PID: 1}}
+		for _, p := range pids {
+			ps = append(ps, model.Process{PID: p})
+		}
+		return ps
+	}
+	tests := []struct {
+		name  string
+		chain []model.Process
+		unit  string
+		asked int
+	}{
+		{"lxd's dnsmasq", chain(8178, 8473, 8634), "snap.lxd.daemon.service", 3},
+		{"service main process", chain(8178), "snap.lxd.daemon.service", 1},
+		{"adopted by init", chain(8707), "", 1},
+		{"parent still in its unit", chain(500, 600), "foo.service", 1},
+		{"session scope", chain(700), "session-3.scope", 0},
+		{"slice without a unit", chain(800), "", 0},
+		{"unreadable", chain(999), "", 0},
+	}
+	for _, tt := range tests {
+		asked = nil
+		unit, manager := unitOf(tt.chain)
+		if unit != tt.unit || manager != -1 || len(asked) != tt.asked {
+			t.Errorf("%s: unitOf = %q, %d after asking %v; want %q, -1 after %d", tt.name, unit, manager, asked, tt.unit, tt.asked)
+		}
+	}
+	if !inSnapService(chain(8178, 8473)) || inSnapService(chain(500)) {
+		t.Error("inSnapService: want lxd in its snap service, foo.service not")
+	}
+}
 
-	// PID 0 has no cgroup file, so the read fails and we get "".
-	if got, _ := getUnitNameFromCgroup(0); got != "" {
-		t.Errorf("getUnitNameFromCgroup(0) = %q, want empty", got)
+func TestInRootCgroup(t *testing.T) {
+	for data, want := range map[string]bool{
+		"0::/\n":                                   true,
+		"0::/init.scope\n":                         false,
+		"12:cpu:/\n1:name=systemd:/\n0::/\n":       true,
+		"1:name=systemd:/system.slice/a.service\n": false,
+		"": false,
+	} {
+		if got := inRootCgroup(data); got != want {
+			t.Errorf("inRootCgroup(%q) = %v, want %v", data, got, want)
+		}
 	}
 }
 
 func TestUnitFromCgroupAndJournalLogs(t *testing.T) {
 	tests := []struct {
 		cgroup, unit string
-		user         bool
+		manager      int
 		logs         string
 	}{
-		{"0::/system.slice/cron.service\n", "cron.service", false, "journalctl -u cron.service"},
-		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/myapp.service\n", "myapp.service", true, "journalctl --user -u myapp.service"},
-		{"0::/user.slice/user-1000.slice/user@1000.service\n", "user@1000.service", false, "journalctl -u user@1000.service"},
-		{"0::/user.slice/user-1000.slice/session-3.scope\n", "session-3.scope", false, "journalctl -u session-3.scope"},
-		{"0::/init.scope\n", "init.scope", false, ""},
-		{"12:pids:/\n0::/\n", "", false, ""},
+		{"0::/system.slice/cron.service\n", "cron.service", -1, "journalctl -u cron.service"},
+		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/myapp.service\n", "myapp.service", 1000, "journalctl --user -u myapp.service"},
+		{"0::/user.slice/user-1000.slice/user@1000.service\n", "user@1000.service", -1, "journalctl -u user@1000.service"},
+		{"0::/user.slice/user-1000.slice/session-3.scope\n", "session-3.scope", -1, "journalctl -u session-3.scope"},
+		{"0::/init.scope\n", "init.scope", -1, ""},
+		{"12:pids:/\n0::/\n", "", -1, ""},
 	}
 	for _, tt := range tests {
-		unit, user := unitFromCgroup(tt.cgroup)
-		if unit != tt.unit || user != tt.user {
-			t.Errorf("unitFromCgroup(%q) = %q, %v; want %q, %v", tt.cgroup, unit, user, tt.unit, tt.user)
+		unit, manager := unitFromCgroup(tt.cgroup)
+		if unit != tt.unit || manager != tt.manager {
+			t.Errorf("unitFromCgroup(%q) = %q, %d; want %q, %d", tt.cgroup, unit, manager, tt.unit, tt.manager)
 		}
-		if got := journalLogs(unit, user); got != tt.logs {
-			t.Errorf("journalLogs(%q, %v) = %q, want %q", unit, user, got, tt.logs)
+		if got := journalLogs(unit, manager >= 0); got != tt.logs {
+			t.Errorf("journalLogs(%q, %v) = %q, want %q", unit, manager >= 0, got, tt.logs)
 		}
 	}
 }
@@ -157,5 +223,51 @@ func TestRestartCount(t *testing.T) {
 	}
 	if got := restartCount(map[string]interface{}{}); got != "0" {
 		t.Errorf("restartCount without the property = %q, want 0", got)
+	}
+}
+
+// Root reads another user's units through a systemd-stdio-bridge run as that
+// user. The bridge is checked here as the current user, against its own bus;
+// running it as another user is CommandAsUID's part.
+func TestBridgedUserManager(t *testing.T) {
+	path := fmt.Sprintf("/run/user/%d/bus", os.Getuid())
+	bin, err := exec.LookPath("systemd-stdio-bridge")
+	if _, statErr := os.Stat(path); statErr != nil || err != nil {
+		t.Skip("needs a user bus and systemd-stdio-bridge")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	defer cancel()
+	conn, err := sd.NewConnection(func() (*dbus.Conn, error) {
+		c, err := dialBridge(ctx, exec.CommandContext(ctx, bin, "--bus-path=unix:path="+path))
+		if err != nil {
+			return nil, err
+		}
+		return c, greet(c, true)
+	})
+	if err != nil {
+		t.Fatalf("connect through the bridge: %v", err)
+	}
+	defer conn.Close()
+	props, err := conn.GetUnitPropertiesContext(ctx, "default.target")
+	if err != nil || stringProp(props, "Id") != "default.target" {
+		t.Errorf("read a unit through the bridge: %v %v", err, props["Id"])
+	}
+}
+
+// Root can't name another user's unit with --user, which means root's own
+// journal.
+func TestUnitLogs(t *testing.T) {
+	want := "journalctl --user -u app.service"
+	if os.Geteuid() == 0 {
+		want = "journalctl _UID=1000 _SYSTEMD_USER_UNIT=app.service + _UID=1000 USER_UNIT=app.service"
+	}
+	if got := unitLogs("app.service", 1000); got != want {
+		t.Errorf("a user's unit: %q, want %q", got, want)
+	}
+	if got := unitLogs("cron.service", -1); got != "journalctl -u cron.service" {
+		t.Errorf("a system unit: %q", got)
+	}
+	if got := unitLogs("init.scope", -1); got != "" {
+		t.Errorf("init.scope: %q", got)
 	}
 }

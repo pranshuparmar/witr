@@ -51,7 +51,7 @@ witr all [process name...] [flags]
 ```
   -c, --container strings   only processes in these containers (repeatable)
       --env                 show environment variables for each process
-  -x, --exact               match names and containers exactly (no substring search)
+  -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
   -h, --help                help for all
       --json                show result as JSON

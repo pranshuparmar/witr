@@ -362,11 +362,23 @@ func totalMemoryBytes() uint64 {
 // the process started; "" when it can't be read (another user's process,
 // without root, or a kernel thread).
 func readExe(pid int) (path string, deleted bool) {
-	link, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+	exe := fmt.Sprintf("/proc/%d/exe", pid)
+	link, err := os.Readlink(exe)
 	if err != nil {
 		return "", false
 	}
-	return strings.CutSuffix(link, " (deleted)")
+	trimmed, marked := strings.CutSuffix(link, " (deleted)")
+	if !marked {
+		return link, false
+	}
+	// A file can itself be named "… (deleted)": it's the one running when
+	// that path is the executable's own file.
+	if named, err := os.Stat(link); err == nil {
+		if running, err := os.Stat(exe); err == nil && os.SameFile(named, running) {
+			return link, false
+		}
+	}
+	return trimmed, true
 }
 
 // The kernel emits the state immediately after the command, so fields[0] always carries it.
@@ -453,8 +465,10 @@ func extractLXCBasedContainerName(cgroup string) string {
 		}
 	}
 
-	if slash := strings.Index(rest, "/"); slash != -1 {
-		rest = rest[:slash]
+	// The name ends at the next path element, or with the cgroup file's
+	// line for a process in the container's own root.
+	if end := strings.IndexAny(rest, "/\n"); end != -1 {
+		rest = rest[:end]
 	}
-	return rest
+	return strings.TrimSpace(rest)
 }

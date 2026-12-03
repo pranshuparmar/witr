@@ -76,7 +76,7 @@ func addAllFlags(cmd *cobra.Command) {
 	f.StringSliceP("port", "o", nil, "only processes on these ports, as witr --port finds them (repeatable)")
 	addPathsFlag(f, "file", "f", "only processes holding these files open (repeatable)")
 	f.StringSliceP("container", "c", nil, "only processes in these containers (repeatable)")
-	f.BoolP("exact", "x", false, "match names and containers exactly (no substring search)")
+	f.BoolP("exact", "x", false, "match whole names, command-line arguments and container names (no substring search)")
 	f.StringSliceP("user", "u", nil, "only processes owned by these users, by name or uid (repeatable)")
 	f.StringSlice("source", nil, "only processes started by these sources: "+strings.Join(sourceTypes(), ", ")+" (repeatable)")
 	f.String("since", "", "only processes started at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)")
@@ -214,7 +214,10 @@ func runAll(cmd *cobra.Command, args []string) error {
 	switch {
 	case jw != nil:
 		if err := jw.Close(snap); err != nil {
-			return withExitCode(ExitInternalError, fmt.Errorf("failed to write json output: %w", err))
+			if w, ok := outw.(*stdoutWriter); ok && w.err != nil {
+				return nil // Execute reports output that can't be written, as for text
+			}
+			return withExitCode(ExitInternalError, fmt.Errorf("failed to generate json output: %w", err))
 		}
 	case flags.json:
 		jsonStr, err := output.AllToJSON(snap, view)
@@ -653,14 +656,24 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 		// rootlessport) and a port no visible process holds are explained by it.
 		pids, rerr := target.Resolve(t, exact)
 		if rerr == nil && len(pids) > 0 {
-			if match, _ := procpkg.PublishedContainer(port, pids); match != nil {
+			match, names, perr := procpkg.PublishedContainer(port, pids)
+			if match != nil {
 				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
+				continue
+			}
+			if perr != nil {
+				fail(t, fmt.Sprintf("port %d is published by %s, but witr can't tell for which container: %v", port, strings.Join(names, ", "), perr), ExitInternalError)
 				continue
 			}
 		}
 		if rerr != nil && (errors.Is(rerr, target.ErrSocketOwnerUnknown) || classifyError(rerr) == ExitNotFound) {
-			if match := containerByPort(port, ""); match != nil {
+			match, cerr := containerByPort(port, "")
+			if match != nil {
 				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
+				continue
+			}
+			if cerr != nil {
+				fail(t, fmt.Sprintf("can't tell which container publishes port %d: %v", port, cerr), ExitInternalError)
 				continue
 			}
 		}
@@ -674,8 +687,11 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 		}
 	}
 	for _, name := range spec.containers {
-		found := procpkg.ResolveContainer(name, exact)
-		if len(found) == 0 {
+		found, rerr := procpkg.ResolveContainer(name, exact)
+		switch {
+		case len(found) == 0 && rerr != nil:
+			fail(model.Target{Type: model.TargetContainer, Value: name}, containerTimeoutError(name, rerr).Error(), ExitInternalError)
+		case len(found) == 0:
 			fail(model.Target{Type: model.TargetContainer, Value: name}, noContainerError(name, exact).Error(), ExitNotFound)
 		}
 		for _, m := range found {
@@ -703,11 +719,22 @@ var (
 )
 
 // allHint is the witr all command that explains every match of an ambiguous
-// target, or "" for targets it doesn't take.
+// target, or "" for targets it doesn't take. A name that starts with "-" goes
+// last, after "--", so it isn't read as a flag.
 func allHint(t model.Target, exact, env bool) string {
 	var cmd string
 	switch t.Type {
 	case model.TargetName:
+		if strings.HasPrefix(t.Value, "-") {
+			cmd = "witr all"
+			if exact {
+				cmd += " --exact"
+			}
+			if env {
+				cmd += " --env"
+			}
+			return cmd + " -- " + shellQuote(t.Value)
+		}
 		cmd = "witr all " + shellQuote(t.Value)
 	case model.TargetPort:
 		cmd = "witr all --port " + shellQuote(t.Value)

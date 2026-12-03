@@ -15,11 +15,15 @@ import (
 // isShell reports whether name (a lowercased command basename) is an interactive
 // shell or desktop launcher — a signal that a process was started by a user or
 // script rather than a service manager. Shared by detectShell and detectInit so
-// both agree on the definition.
+// both agree on the definition. Unix shells count with ".exe" too (Git Bash's
+// bash.exe, MSYS2, Cygwin); Windows' own only with it.
 func isShell(name string) bool {
 	switch name {
-	case "bash", "zsh", "sh", "fish", "csh", "tcsh", "ksh", "dash", "ash",
-		"cmd.exe", "powershell.exe", "pwsh.exe", "explorer.exe":
+	case "cmd.exe", "powershell.exe", "pwsh.exe", "explorer.exe":
+		return true
+	}
+	switch strings.TrimSuffix(name, ".exe") {
+	case "bash", "zsh", "sh", "fish", "csh", "tcsh", "ksh", "dash", "ash":
 		return true
 	}
 	return false
@@ -84,6 +88,10 @@ func detectShell(ancestry []model.Process) *model.Source {
 			}
 			enrichMultiplexer(src, ancestry)
 			return src
+		}
+
+		if runsSupervisor(ancestry[i]) {
+			continue
 		}
 
 		// Normalize for Windows by stripping common executable extensions for the map lookup
@@ -187,4 +195,17 @@ func findEnvVar(ancestry []model.Process, key string) string {
 		}
 	}
 	return ""
+}
+
+// runsSupervisor reports whether p is an interpreter running a supervisor's or
+// app server's script. FreeBSD and macOS name a #! script's process after its
+// interpreter (python3.12 for /usr/local/bin/gunicorn), which isn't a tool the
+// user ran.
+func runsSupervisor(p model.Process) bool {
+	for _, name := range managerNames(p) {
+		if _, ok := knownSupervisors[name]; ok {
+			return true
+		}
+	}
+	return false
 }

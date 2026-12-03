@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -413,13 +414,14 @@ func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, wa
 		Note              string
 	}
 
+	// RFC 3339, as every other time in witr's JSON.
 	created := ""
 	if !match.CreatedAt.IsZero() {
-		created = match.CreatedAt.Local().Format("Mon 2006-01-02 15:04:05 -07:00")
+		created = match.CreatedAt.Local().Format(time.RFC3339Nano)
 	}
 	started := ""
 	if !match.StartedAt.IsZero() {
-		started = match.StartedAt.Local().Format("Mon 2006-01-02 15:04:05 -07:00")
+		started = match.StartedAt.Local().Format(time.RFC3339Nano)
 	}
 
 	res := containerResult{

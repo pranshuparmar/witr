@@ -51,9 +51,10 @@ func TestCollectTargetsInOrder(t *testing.T) {
 			want:    []model.Target{tgt(model.TargetPort, "80"), tgt(model.TargetPort, "443")},
 		},
 		{
+			// A blank item is kept, for Validate to reject.
 			name:    "comma split, equals form, blanks trimmed",
 			rawArgs: []string{"--pid=1, ,2"},
-			want:    []model.Target{tgt(model.TargetPID, "1"), tgt(model.TargetPID, "2")},
+			want:    []model.Target{tgt(model.TargetPID, "1"), tgt(model.TargetPID, ""), tgt(model.TargetPID, "2")},
 		},
 		{
 			name:       "interleaved order preserved",
@@ -123,9 +124,9 @@ func TestCollectTargetsInOrder(t *testing.T) {
 			want:    nil,
 		},
 		{
-			name:    "empty value via equals yields no target",
+			name:    "empty value via equals is an empty target",
 			rawArgs: []string{"--port="},
-			want:    nil,
+			want:    []model.Target{tgt(model.TargetPort, "")},
 		},
 		{
 			// "--" ends option parsing: following tokens are positional names even

@@ -150,7 +150,7 @@ func (m MainModel) fetchTree(p model.Process) tea.Cmd {
 // socket-activated jobs).
 func (m MainModel) fetchPortOwnerDetail(pid, port int) tea.Cmd {
 	return func() tea.Msg {
-		if match, _ := proc.PublishedContainer(port, []int{pid}); match != nil {
+		if match, _, _ := proc.PublishedContainer(port, []int{pid}); match != nil {
 			return m.fetchContainerDetail(match)()
 		}
 		return analyzeDetail(pid, model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)})
@@ -165,8 +165,12 @@ var resolvePublishingContainer = proc.ResolveContainerByPort
 // as --port does.
 func (m MainModel) fetchPublishingContainer(port int, proto string) tea.Cmd {
 	return func() tea.Msg {
-		if match := resolvePublishingContainer(port, proto); match != nil {
+		match, err := resolvePublishingContainer(port, proto)
+		if match != nil {
 			return m.fetchContainerDetail(match)()
+		}
+		if err != nil {
+			return fmt.Errorf("port %d: can't tell which container publishes it: %w", port, err)
 		}
 		if ownersHidden() {
 			return fmt.Errorf("port %d: the process holding it isn't visible; run witr with sudo to see it", port)

@@ -1,7 +1,9 @@
 package proc
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -233,7 +235,13 @@ func TestResolveContainerByPort(t *testing.T) {
 		"podman":  {{Name: "p-web", Ports: "0.0.0.0:8080->80/tcp"}, {Name: "p-dns", Ports: "0.0.0.0:5353->53/udp"}},
 		"nerdctl": {{Name: "n-dns", Ports: "0.0.0.0:5353->53/udp"}, {Name: "n-range", Ports: "0.0.0.0:9000-9002->9000-9002/tcp"}},
 	}
-	listRuntimeContainers = func(bin string) []*model.ContainerMatch { return lists[bin] }
+	timedOut := map[string]bool{}
+	listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
+		if timedOut[bin] {
+			return nil, &RuntimeTimeoutError{Runtimes: []string{bin}}
+		}
+		return lists[bin], nil
+	}
 
 	tests := []struct {
 		port        int
@@ -248,12 +256,24 @@ func TestResolveContainerByPort(t *testing.T) {
 	}
 	for _, tt := range tests {
 		got := ""
-		if m := ResolveContainerByPort(tt.port, tt.proto); m != nil {
+		m, err := ResolveContainerByPort(tt.port, tt.proto)
+		if m != nil {
 			got = m.Name
 		}
-		if got != tt.want {
-			t.Errorf("ResolveContainerByPort(%d, %q) = %q, want %q", tt.port, tt.proto, got, tt.want)
+		if got != tt.want || err != nil {
+			t.Errorf("ResolveContainerByPort(%d, %q) = %q, %v; want %q", tt.port, tt.proto, got, err, tt.want)
 		}
+	}
+
+	// A runtime that doesn't answer is named when no other runtime publishes
+	// the port, and doesn't matter when one does.
+	timedOut["nerdctl"] = true
+	if m, err := ResolveContainerByPort(8080, ""); m == nil || m.Name != "p-web" || err != nil {
+		t.Errorf("port another runtime publishes: %v, %v", m, err)
+	}
+	var te *RuntimeTimeoutError
+	if m, err := ResolveContainerByPort(7000, ""); m != nil || !errors.As(err, &te) || strings.Join(te.Runtimes, ",") != "nerdctl" {
+		t.Errorf("no answer from nerdctl: %v, %v", m, err)
 	}
 }
 

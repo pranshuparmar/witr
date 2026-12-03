@@ -14,6 +14,7 @@ import (
 // A batch run asks each runtime for its containers once and inspects them
 // all in one call, however many containers its processes run in.
 func TestContainerLookupsSharedPerRuntime(t *testing.T) {
+	asUser(t)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
@@ -36,7 +37,7 @@ func TestContainerLookupsSharedPerRuntime(t *testing.T) {
 	// Finding containers by name or port, before the processes are explained,
 	// uses the same listing.
 	listed := podmanRuntime{}.List()
-	if len(listed) != 2 || len(listRuntimeContainers("podman")) != 2 {
+	if again, err := listRuntimeContainers("podman"); len(listed) != 2 || len(again) != 2 || err != nil {
 		t.Fatalf("listing = %+v", listed)
 	}
 	listed[0].Name = "changed"

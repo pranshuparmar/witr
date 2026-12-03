@@ -413,6 +413,25 @@ func TestWarningsServiceNameMismatch(t *testing.T) {
 	}
 }
 
+func TestWarningsWindowsServiceNameNotCompared(t *testing.T) {
+	t.Parallel()
+
+	// Windows service names are registry keys: Spooler runs spoolsv.exe and
+	// shared services run in svchost.exe.
+	for _, tt := range []struct{ command, service string }{
+		{"spoolsv.exe", "Spooler"},
+		{"svchost.exe", "CDPUserSvc_4f2a1"},
+	} {
+		p := baseProc()
+		p.Command = tt.command
+		p.Service = tt.service
+		chain := []model.Process{{PID: 4, Command: "services.exe"}, p}
+		if got := Warnings(chain, 0, model.SourceWindowsService); contains(got, "Service name and process name") {
+			t.Errorf("%s (%s): unexpected mismatch warning: %v", tt.command, tt.service, got)
+		}
+	}
+}
+
 func TestWarningsRestartCount(t *testing.T) {
 	t.Parallel()
 

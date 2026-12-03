@@ -4,6 +4,7 @@ package target
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -23,6 +24,14 @@ func ResolveName(name string, exact bool) ([]int, error) {
 
 	lowerName := strings.ToLower(name)
 	skip, nameOnly := callerChain()
+	// So is witr's own console host: the conhost.exe Windows starts for a
+	// console program that got a console of its own.
+	self := os.Getpid()
+	for _, p := range procs {
+		if p.PPID == self && strings.EqualFold(p.Command, "conhost.exe") {
+			skip[p.PID] = true
+		}
+	}
 
 	// Pass 1: name-only match against the executable basename. This is
 	// equivalent to what `Get-CimInstance Win32_Process | Select Name`
@@ -36,7 +45,8 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		exeLower := strings.ToLower(p.Command)
 		var match bool
 		if exact {
-			match = exeLower == lowerName
+			// "-x notepad" finds notepad.exe, as typing it at a prompt does.
+			match = exeLower == lowerName || exeLower == lowerName+".exe"
 		} else {
 			match = strings.Contains(exeLower, lowerName)
 		}
@@ -65,7 +75,8 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		cmdLower := strings.ToLower(info.CommandLine)
 		var match bool
 		if exact {
-			match = matchesExactToken(cmdLower, lowerName)
+			match = matchesExactToken(cmdLower, lowerName) ||
+				!strings.HasSuffix(lowerName, ".exe") && matchesExactToken(cmdLower, lowerName+".exe")
 		} else {
 			match = strings.Contains(cmdLower, lowerName)
 		}

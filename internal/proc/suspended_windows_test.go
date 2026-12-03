@@ -52,7 +52,7 @@ func TestSuspendedPIDs(t *testing.T) {
 	// waitFor polls, since threads reach the suspended state asynchronously.
 	waitFor := func(want bool) bool {
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-			if readSuspendedPIDs()[pid] == want {
+			if Suspended(pid) == want {
 				return true
 			}
 		}

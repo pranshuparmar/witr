@@ -12,9 +12,14 @@ type Socket struct {
 }
 
 // Listening reports whether the socket accepts connections or datagrams: a
-// TCP listener, or a bound UDP socket with no fixed peer.
+// TCP listener, or a bound UDP socket with no fixed peer. Windows doesn't say
+// whether a UDP socket has a peer, so there one on the dynamic port range,
+// where clients' sockets are bound, doesn't count (dynamicUDPPort).
 func (s Socket) Listening() bool {
-	return s.Port > 0 && (s.State == "LISTEN" || (s.State == "OPEN" && s.RemotePort == 0))
+	if s.Port <= 0 {
+		return false
+	}
+	return s.State == "LISTEN" || (s.State == "OPEN" && s.RemotePort == 0 && !dynamicUDPPort(s.Port))
 }
 
 // SocketInfo holds information about a socket's state

@@ -198,8 +198,10 @@ export class Engine {
       if (SEVERITY[r.exit] > SEVERITY[highest]) highest = r.exit;
     });
 
+    // As runApp: each entry indented inside the list.
     if (flags.json && multiMode) {
-      out = '[' + jsonResults.join(',\n') + ']\n';
+      const indented = jsonResults.map((r) => r.split('\n').map((l) => '  ' + l).join('\n'));
+      out = '[\n' + indented.join(',\n') + '\n]\n';
     } else if (flags.json && jsonResults.length === 1 && out === '') {
       out = jsonResults[0] + '\n';
     }
@@ -207,6 +209,10 @@ export class Engine {
   }
 
   processTarget(t, flags, multiMode, jsonResults) {
+    const bad = targetValueError(t);
+    if (bad) {
+      return { text: failure(t, bad, withHint(bad, EXIT.INVALID_INPUT), flags, multiMode, jsonResults), exit: EXIT.INVALID_INPUT };
+    }
     if (flags.env) return this.processEnvTarget(t, flags, multiMode, jsonResults);
     if (t.type === 'container') return this.processContainerTarget(t, flags, multiMode, jsonResults);
 
@@ -268,13 +274,7 @@ export class Engine {
   }
 
   processEnvTarget(t, flags, multiMode, jsonResults) {
-    const fail = (msg, exit) => {
-      if (flags.json) {
-        jsonResults.push(jsonErrorEntry(t, msg));
-        return { text: '', exit };
-      }
-      return { text: `Error: ${msg}\n`, exit };
-    };
+    const fail = (msg, exit) => ({ text: failure(t, msg, withHint(msg, exit), flags, multiMode, jsonResults), exit });
     let pid;
     if (t.type === 'container') {
       const matches = this.resolveContainer(t.value, flags.exact);
@@ -330,26 +330,20 @@ export class Engine {
     // The container's own warnings make it exit 1, as a process's do.
     const exit = containerWarnings(match).length ? EXIT.WARNINGS : EXIT.OK;
     if (flags.json) {
-      const js = containerToJSON(label, match);
+      const js = containerToJSON(label, match, this);
       if (multiMode) { jsonResults.push(js); return { text: '', exit }; }
       return { text: js + '\n', exit };
     }
-    if (flags.short) return { text: renderContainerShort(match, flags.color), exit };
-    if (flags.tree) return { text: renderContainerTree(match, flags.color), exit };
+    // As renderResult: --warnings over --tree over --short.
     if (flags.warnings) return { text: renderContainerWarnings(match, flags.color), exit };
+    if (flags.tree) return { text: renderContainerTree(match, flags.color), exit };
+    if (flags.short) return { text: renderContainerShort(match, flags.color), exit };
     return { text: renderContainerFallback(label, match, flags.color, flags.verbose, this), exit };
   }
 
   notFound(t, flags, multiMode, jsonResults) {
     const msg = notFoundMessage(t);
-    if (flags.json) {
-      jsonResults.push(jsonErrorEntry(t, msg));
-      return '';
-    }
-    if (multiMode) return `Error: ${msg}\n`;
-    return `${msg}\n\n` +
-      `No matching process or service found. Please check your query or try a different name/port/PID.\n` +
-      `For usage and options, run: witr --help\n`;
+    return failure(t, msg, withHint(msg, EXIT.NOT_FOUND), flags, multiMode, jsonResults);
   }
 
   printMultiMatch(pids, color, hint, everyHint) {
@@ -377,7 +371,9 @@ export class Engine {
     let o = '';
     const proc = r.ancestry[r.ancestry.length - 1];
 
-    const targetName = proc.command;
+    // A port's socket-activated service answers it before it starts
+    // (standard.go: ResolvedTarget).
+    const targetName = r.resolvedTarget || proc.command;
     o += color
       ? `${ESC.blue}Target${ESC.reset}      : ${targetName}\n\n`
       : `Target      : ${targetName}\n\n`;
@@ -521,12 +517,15 @@ export class Engine {
       if (proc.memory.vms > 0) o += `  Virtual  : ${formatBytes(proc.memory.vms)}\n`;
       o += `  Resident : ${formatBytes(proc.memory.rss)}\n`;
       if (proc.memory.shared > 0) o += `  Shared   : ${formatBytes(proc.memory.shared)}\n`;
+      if (proc.memory.text > 0) o += `  Code     : ${formatBytes(proc.memory.text)}\n`;
+      if (proc.memory.data > 0) o += `  Data     : ${formatBytes(proc.memory.data)}\n`;
+      if (proc.memory.dirty > 0) o += `  Dirty    : ${formatBytes(proc.memory.dirty)}\n`;
     }
 
     if (proc.io && (proc.io.readBytes > 0 || proc.io.writeBytes > 0)) {
       o += color ? `\n${ESC.green}I/O Statistics${ESC.reset}:\n` : `\nI/O Statistics:\n`;
-      if (proc.io.readBytes > 0) o += `  Read  : ${formatBytes(proc.io.readBytes)} (${proc.io.readOps || 0} ops)\n`;
-      if (proc.io.writeBytes > 0) o += `  Write : ${formatBytes(proc.io.writeBytes)} (${proc.io.writeOps || 0} ops)\n`;
+      if (proc.io.readBytes > 0) o += `  Read  : ${formatBytes(proc.io.readBytes)}${ioOps(proc.io.readOps)}\n`;
+      if (proc.io.writeBytes > 0) o += `  Write : ${formatBytes(proc.io.writeBytes)}${ioOps(proc.io.writeOps)}\n`;
     }
 
     // File context: open files + locks. "Open Files" comes from the file
@@ -1019,10 +1018,53 @@ function formatContainerLine(m) {
   return s;
 }
 
+// failure mirrors app.reportFailure: JSON gets the {Target, Error} entry with
+// brief; text gets full, the message with its next step, in the target's
+// section when there are several (one target's goes to stderr, which the
+// playground shows in the same place).
+function failure(t, brief, full, flags, multiMode, jsonResults) {
+  if (flags.json) {
+    jsonResults.push(jsonErrorEntry(t, brief));
+    return '';
+  }
+  return (multiMode ? 'Error: ' : '') + full + '\n';
+}
+
+// withHint mirrors app.withHint: the next step for a failure, by exit code.
+export function withHint(msg, exit) {
+  if (exit === EXIT.NOT_FOUND) {
+    return `${msg}\n\nNo matching process or service found. Please check your query or try a different name/port/PID.\nFor usage and options, run: witr --help`;
+  }
+  return `${msg}\n\nFor usage and options, run: witr --help`;
+}
+
+// targetValueError mirrors target.Validate: a value that isn't empty, a
+// positive PID, a port from 1 to 65535, read as strconv.Atoi reads them (an
+// optional sign, ASCII digits, within 64 bits); "" when the value is fine.
+export function targetValueError(t) {
+  const raw = String(t.value);
+  const v = t.type === 'file' ? raw : raw.trim();
+  if (v === '') return `invalid ${t.type}: must not be empty`;
+  if (t.type !== 'pid' && t.type !== 'port') return '';
+  let n = null;
+  if (/^[+-]?[0-9]+$/.test(v)) {
+    const big = BigInt(v);
+    if (big <= 9223372036854775807n && big >= -9223372036854775808n) n = big;
+  }
+  if (t.type === 'pid') {
+    if (n === null) return 'invalid pid';
+    if (n <= 0n) return 'invalid pid: must be a positive integer';
+  } else {
+    if (n === null) return 'invalid port';
+    if (n < 1n || n > 65535n) return 'invalid port: must be between 1 and 65535';
+  }
+  return '';
+}
+
 function notFoundMessage(t) {
   switch (t.type) {
     case 'pid': return `process ${t.value} does not exist`;
-    case 'port': return `no process bound to or connected on port ${t.value}`;
+    case 'port': return `no process listening on port ${t.value}`;
     case 'file': return `no process found holding file: ${t.value}`;
     case 'container': return `no container found matching "${t.value}"`;
     default: return `no running process or service named "${t.value}"`;
@@ -1157,10 +1199,12 @@ function toEnvJSON(r, t) {
   }, null, 2);
 }
 
-function containerToJSON(label, m) {
+function containerToJSON(label, m, engine) {
   const obj = {
     Target: label, Runtime: m.runtime, ContainerID: m.id, ContainerName: m.name,
     Image: m.image, Command: m.command, State: m.state, Status: m.status, Health: m.health,
+    CreatedAt: m.createdAgo != null ? rfc3339(engine.now() - m.createdAgo * 1000) : '',
+    StartedAt: m.startedAgo != null ? rfc3339(engine.now() - m.startedAgo * 1000) : '',
     Networks: m.networks, Mounts: m.mounts, Ports: m.ports,
     ComposeProject: m.composeProject, ComposeService: m.composeService,
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
@@ -1169,10 +1213,16 @@ function containerToJSON(label, m) {
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
   // Drop empty optional fields to mirror `json:",omitempty"`.
-  for (const k of ['Command', 'State', 'Status', 'Health', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir']) {
+  for (const k of ['Command', 'State', 'Status', 'Health', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir']) {
     if (!obj[k]) delete obj[k];
   }
   return JSON.stringify(obj, null, 2);
+}
+
+// rfc3339 formats a time as Go's time.RFC3339Nano does in UTC, the
+// playground's zone: no fraction when it is zero.
+function rfc3339(ms) {
+  return new Date(ms).toISOString().replace(/\.000Z$/, 'Z').replace(/(\.\d*?)0+Z$/, '$1Z');
 }
 
 function jsonErrorEntry(t, msg) {
@@ -1299,6 +1349,12 @@ function formatSocket(r) {
 }
 
 // ---- bytes (standard.go) ---------------------------------------------
+
+// ioOps mirrors output.ioOps: the operation count after an I/O byte total,
+// when the system counts operations (macOS reports bytes only).
+function ioOps(n) {
+  return n ? ` (${n} ops)` : '';
+}
 
 function formatBytes(n) {
   const unit = 1024;
@@ -1812,7 +1868,10 @@ function treeLine(n, lead, parentLabel, c) {
 
 function nodeLabel(n) {
   if (!n.source) return '';
-  return n.source.name === '' ? n.source.type : `${n.source.type}: ${shortIDs(n.source.name)}`;
+  // A source named after its type (launchd adopting a process whose job has
+  // no label) is named once: "launchd", not "launchd: launchd".
+  if (n.source.name === '' || n.source.name === n.source.type) return n.source.type;
+  return `${n.source.type}: ${shortIDs(n.source.name)}`;
 }
 
 // allToJSON mirrors output.AllToJSON: the snapshot's header, then
@@ -1861,9 +1920,13 @@ function allToJSON(snap, view, engine) {
 }
 
 // allHint mirrors app.allHint: the witr all command that explains every
-// match of an ambiguous target.
+// match of an ambiguous target. A name that starts with "-" goes last, after
+// "--", so it isn't read as a flag.
 function allHint(t, exact, env) {
   let cmd;
+  if (t.type === 'name' && t.value.startsWith('-')) {
+    return 'witr all' + (exact ? ' --exact' : '') + (env ? ' --env' : '') + ' -- ' + shellQuote(t.value);
+  }
   if (t.type === 'name') cmd = 'witr all ' + shellQuote(t.value);
   else if (t.type === 'port') cmd = 'witr all --port ' + shellQuote(String(t.value));
   else if (t.type === 'file') cmd = 'witr all --file ' + shellQuote(t.value);

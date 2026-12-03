@@ -59,7 +59,7 @@
         { "address": "127.0.0.1", "port": 51744, "protocol": "TCP", "state": "ESTABLISHED", "remoteAddress": "127.0.0.1", "remotePort": 5432 }
       ],
       "threadCount": 11, "fdCount": 34, "fdLimit": 1024,
-      "memory": { "vms": 1198765568, "rss": 187650048, "shared": 41943040 },
+      "memory": { "vms": 1198765568, "rss": 187650048, "shared": 41943040, "text": 83886080, "data": 146800640 },
       "io": { "readBytes": 15728640, "writeBytes": 4194304, "readOps": 2140, "writeOps": 512 },
       "env": [
         "NODE_ENV=production",

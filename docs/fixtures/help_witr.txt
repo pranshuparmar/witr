@@ -69,7 +69,7 @@ Available Commands:
 Flags:
   -c, --container strings   container(s) to look up (repeatable)
       --env                 show environment variables for the process
-  -x, --exact               use exact name matching (no substring search)
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)

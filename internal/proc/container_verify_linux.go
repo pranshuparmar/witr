@@ -20,5 +20,22 @@ func PIDBelongsToContainer(pid int, containerID string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.Contains(string(data), containerID)
+	return cgroupHasContainer(string(data), containerID)
+}
+
+// cgroupHasContainer reports whether a /proc/PID/cgroup file puts the process
+// in the container with id. LXC-based containers (LXD, Incus, LXC) go by their
+// name: their processes are under lxc.payload.<name>, while the host's monitor
+// for the container is under lxc.monitor.<name>, and one name can begin
+// another, so only the exact payload name counts.
+func cgroupHasContainer(cgroup, id string) bool {
+	if findLongHexID(id) == id {
+		return strings.Contains(cgroup, id)
+	}
+	for _, line := range strings.Split(cgroup, "\n") {
+		if strings.Contains(line, "lxc.payload.") && extractLXCBasedContainerName(line) == id {
+			return true
+		}
+	}
+	return false
 }

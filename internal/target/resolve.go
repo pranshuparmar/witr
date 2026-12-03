@@ -93,9 +93,15 @@ func Resolve(t model.Target, exact bool) ([]int, error) {
 }
 
 // Validate checks a target's value as Resolve does, without looking anything
-// up: a positive PID, a port from 1 to 65535, a name that isn't empty.
+// up: a value that isn't empty, a positive PID, a port from 1 to 65535.
 func Validate(t model.Target) error {
 	val := strings.TrimSpace(t.Value)
+	if t.Type == model.TargetFile {
+		val = t.Value // a path as given
+	}
+	if val == "" {
+		return fmt.Errorf("invalid %s: must not be empty", t.Type)
+	}
 	switch t.Type {
 	case model.TargetPID:
 		pid, err := strconv.Atoi(val)
@@ -112,10 +118,6 @@ func Validate(t model.Target) error {
 		}
 		if port < 1 || port > 65535 {
 			return fmt.Errorf("invalid port: must be between 1 and 65535")
-		}
-	case model.TargetName:
-		if val == "" {
-			return fmt.Errorf("invalid name: must not be empty")
 		}
 	}
 	return nil

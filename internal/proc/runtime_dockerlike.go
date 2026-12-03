@@ -3,8 +3,10 @@ package proc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,7 +17,11 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-const runtimeQueryTimeout = 3 * time.Second
+// runtimeQueryTimeout is how long a container runtime gets to answer. A busy
+// machine can take seconds over one listing (rootless Podman, Docker Desktop
+// under load); a runtime that doesn't answer in time is reported as such
+// (RuntimeTimeoutError), never read as having no containers.
+const runtimeQueryTimeout = 10 * time.Second
 
 var (
 	healthRe               = regexp.MustCompile(`\(([^)]+)\)\s*$`)
@@ -36,24 +42,57 @@ var rootlessBins = map[string]bool{
 	"nerdctl": true,
 }
 
-// dockerLikeList lists running containers via a docker-compatible CLI,
-// narrowed by any extra `ps` arguments (e.g. "--filter", "id=<id>").
-func dockerLikeList(bin, runtime string, filters ...string) []*model.ContainerMatch {
-	matches, _ := dockerLikeListWithin(runtimeQueryTimeout, bin, runtime, filters...)
-	return matches
+// RuntimeTimeoutError names the container runtimes that didn't answer in
+// time, so a lookup that found nothing can't say that nothing matches.
+type RuntimeTimeoutError struct {
+	Runtimes []string
 }
 
-// dockerLikeListWithin is dockerLikeList with its own time limit, reporting
-// whether the runtime answered.
-func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
+func (e *RuntimeTimeoutError) Error() string {
+	return strings.Join(e.Runtimes, " and ") + " didn't answer within " + runtimeQueryTimeout.String()
+}
 
-	// {{.Labels}} returns the full label map as comma-separated key=value
-	// pairs. The {{.Label "key"}} form is Docker-specific and fails the
-	// template parser on Podman, so we read all labels and pick out the
-	// compose ones ourselves.
-	format := strings.Join([]string{
+// timeoutOf combines the runtimes of the errors that are RuntimeTimeoutErrors
+// into one, or returns nil when none is.
+func timeoutOf(errs ...error) error {
+	var names []string
+	for _, err := range errs {
+		var te *RuntimeTimeoutError
+		if !errors.As(err, &te) {
+			continue
+		}
+		for _, n := range te.Runtimes {
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return &RuntimeTimeoutError{Runtimes: names}
+}
+
+var (
+	errTimedOut  = errors.New("timed out")
+	errNoCommand = errors.New("can't run it as that user")
+)
+
+// dockerLikeList lists containers via a docker-compatible CLI, narrowed by
+// any extra `ps` arguments (e.g. "--filter", "id=<id>"). The error is a
+// RuntimeTimeoutError when the runtime didn't answer in time; the containers
+// of the stores that did answer are still returned.
+func dockerLikeList(bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
+	return dockerLikeListWithin(runtimeQueryTimeout, bin, runtime, filters...)
+}
+
+// listFormat is bin's `ps --format` template. nerdctl has no State, Networks
+// or Mounts (its template fails on them), so those fields stay empty and the
+// state comes from the status. Labels are asked for as JSON: Docker's are a
+// "k=v,k=v" string, Podman's and nerdctl's a map, which a plain {{.Labels}}
+// prints as "map[k:v …]" on some Podman releases.
+func listFormat(bin string) string {
+	fields := []string{
 		"{{.ID}}",
 		"{{.Names}}",
 		"{{.Image}}",
@@ -64,40 +103,111 @@ func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...s
 		"{{.Networks}}",
 		"{{.Mounts}}",
 		"{{.Ports}}",
-		"{{.Labels}}",
-	}, listFieldSep)
-	args := append([]string{"ps", "--no-trunc", "--format", format}, filters...)
-	out, err := runtimeCommand(ctx, bin, args...).Output()
-	var matches []*model.ContainerMatch
-	if err == nil {
-		matches = parseDockerLikeList(string(out), runtime)
+		"{{json .Labels}}",
 	}
-	// Root without sudo also lists every user's rootless containers, as
-	// that user.
+	if bin == "nerdctl" {
+		fields[4], fields[7], fields[8] = "", "", ""
+	}
+	return strings.Join(fields, listFieldSep)
+}
+
+// containerStore is one place a runtime keeps containers: the command that
+// reaches it, and the user to run later commands about its containers as
+// (-1 for the usual command, runtimeCommand).
+type containerStore struct {
+	command func(ctx context.Context, args ...string) *exec.Cmd
+	owner   int
+}
+
+// containerStores is where bin keeps the containers witr can see: the usual
+// command's; under sudo, root's own store too, for a rootless-typical runtime
+// that otherwise runs only as the sudo user (rootful Podman); and for root
+// without sudo, every user's rootless containers.
+func containerStores(bin string) []containerStore {
+	stores := []containerStore{{
+		command: func(ctx context.Context, args ...string) *exec.Cmd { return runtimeCommand(ctx, bin, args...) },
+		owner:   -1,
+	}}
+	if rootlessBins[bin] && rootStoreVisible(bin) {
+		stores = append(stores, containerStore{
+			command: func(ctx context.Context, args ...string) *exec.Cmd { return rootCommand(ctx, bin, args...) },
+			owner:   0,
+		})
+	}
 	for _, uid := range rootlessOwners(bin) {
-		cmd := commandAsUID(ctx, uid, bin, args...)
-		if cmd == nil {
-			continue
-		}
-		userOut, userErr := cmd.Output()
-		if userErr != nil {
-			continue
-		}
-		found := parseDockerLikeList(string(userOut), runtime)
-		for _, c := range found {
-			rememberOwner(bin, c.ID, uid)
-		}
-		matches, err = append(matches, found...), nil
+		stores = append(stores, containerStore{
+			command: func(ctx context.Context, args ...string) *exec.Cmd { return CommandAsUID(ctx, uid, bin, args...) },
+			owner:   uid,
+		})
 	}
-	if err != nil {
-		return nil, err
+	return stores
+}
+
+// dockerLikeListWithin is dockerLikeList with its own time limit. Every store
+// is listed at once, each within the limit.
+func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
+	args := append([]string{"ps", "--no-trunc", "--format", listFormat(bin)}, filters...)
+	stores := containerStores(bin)
+	found := make([][]*model.ContainerMatch, len(stores))
+	errs := make([]error, len(stores))
+	var wg sync.WaitGroup
+	for i, s := range stores {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			found[i], errs[i] = listStore(limit, s, args, runtime)
+		}()
+	}
+	wg.Wait()
+
+	var matches []*model.ContainerMatch
+	answered, timedOut := false, false
+	for i, s := range stores {
+		if errs[i] != nil {
+			timedOut = timedOut || errors.Is(errs[i], errTimedOut)
+			continue
+		}
+		answered = true
+		if s.owner >= 0 {
+			for _, c := range found[i] {
+				rememberOwner(bin, c.ID, s.owner)
+			}
+		}
+		matches = append(matches, found[i]...)
+	}
+	switch {
+	case timedOut:
+		return matches, &RuntimeTimeoutError{Runtimes: []string{bin}}
+	case !answered:
+		return nil, errs[0]
 	}
 	return matches, nil
 }
 
-// containerOwners records, for root without sudo, which user's rootless
-// runtime listed a container (keyed by bin|id), so commands about it run as
-// that user.
+// listStore runs one store's listing within limit.
+func listStore(limit time.Duration, s containerStore, args []string, runtime string) ([]*model.ContainerMatch, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := s.command(ctx, args...)
+	if cmd == nil {
+		return nil, errNoCommand
+	}
+	// A wrapper's child that outlives it would keep the output open.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, errTimedOut
+		}
+		return nil, err
+	}
+	return parseDockerLikeList(string(out), runtime), nil
+}
+
+// containerOwners records which store listed a container (keyed by bin|id):
+// for root without sudo, the user whose rootless runtime it is; under sudo,
+// root (0) for root's own. Commands about the container then run as that
+// user.
 var (
 	ownersMu        sync.Mutex
 	containerOwners = map[string]int{}
@@ -116,12 +226,21 @@ func ownerOf(bin, id string) (int, bool) {
 	return uid, ok
 }
 
+// commandAsOwner runs bin as the owner of a container's store: root's own
+// store as root, any other as that user.
+func commandAsOwner(ctx context.Context, uid int, bin string, args ...string) *exec.Cmd {
+	if uid == 0 {
+		return rootCommand(ctx, bin, args...)
+	}
+	return CommandAsUID(ctx, uid, bin, args...)
+}
+
 // runtimeOutputForID runs bin with args about container id: as the user whose
 // rootless runtime listed it, else as runtimeCommand does; and for root
 // without sudo, as each user with rootless containers until one knows it.
 func runtimeOutputForID(ctx context.Context, bin, id string, args ...string) ([]byte, error) {
 	if uid, ok := ownerOf(bin, id); ok {
-		if cmd := commandAsUID(ctx, uid, bin, args...); cmd != nil {
+		if cmd := commandAsOwner(ctx, uid, bin, args...); cmd != nil {
 			return cmd.Output()
 		}
 	}
@@ -130,7 +249,7 @@ func runtimeOutputForID(ctx context.Context, bin, id string, args ...string) ([]
 		return out, nil
 	}
 	for _, uid := range rootlessOwners(bin) {
-		cmd := commandAsUID(ctx, uid, bin, args...)
+		cmd := CommandAsUID(ctx, uid, bin, args...)
 		if cmd == nil {
 			continue
 		}
@@ -159,14 +278,18 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 		if len(parts) < 11 {
 			continue
 		}
-		labels := parseLabelString(parts[10])
+		labels := parseLabels(parts[10])
+		state := parts[4]
+		if state == "" {
+			state = stateFromStatus(parts[5])
+		}
 		matches = append(matches, &model.ContainerMatch{
 			Runtime:           runtime,
 			ID:                parts[0],
 			Name:              parts[1],
 			Image:             parts[2],
 			Command:           unquoteCommand(parts[3]),
-			State:             parts[4],
+			State:             state,
 			Status:            parts[5],
 			Health:            healthFromStatus(parts[5]),
 			CreatedAt:         parseDockerTime(parts[6]),
@@ -189,6 +312,70 @@ func unquoteCommand(s string) string {
 		return u
 	}
 	return strings.Trim(s, "\"")
+}
+
+// stateFromStatus reads a container's state from its status, for nerdctl,
+// which lists no state: "Up 2 minutes" is running, "Exited (0) 1 hour ago"
+// exited, "Created" created.
+func stateFromStatus(status string) string {
+	s := strings.ToLower(strings.TrimSpace(status))
+	switch {
+	case s == "":
+		return ""
+	case strings.HasPrefix(s, "up"):
+		if strings.Contains(s, "(paused)") {
+			return "paused"
+		}
+		return "running"
+	}
+	word, _, _ := strings.Cut(s, " ")
+	return word
+}
+
+// parseLabels reads a container's labels as listFormat asks for them: a JSON
+// object (Podman, nerdctl), a JSON string of "k=v,k=v" pairs (Docker), or the
+// plain forms a runtime prints without JSON.
+func parseLabels(s string) map[string]string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "{") {
+		var m map[string]string
+		if json.Unmarshal([]byte(s), &m) == nil {
+			return m
+		}
+	}
+	if strings.HasPrefix(s, `"`) {
+		var str string
+		if json.Unmarshal([]byte(s), &str) == nil {
+			s = str
+		}
+	}
+	if inner, ok := strings.CutPrefix(s, "map["); ok && strings.HasSuffix(inner, "]") {
+		return parseGoMapLabels(strings.TrimSuffix(inner, "]"))
+	}
+	return parseLabelString(s)
+}
+
+// labelKeyRe matches the start of a pair in Go's map form: a label key and
+// its colon.
+var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*:`)
+
+// parseGoMapLabels reads the inside of Go's "map[k1:v1 k2:v2]". Pairs are
+// separated by spaces, which values may also hold (a Compose project path),
+// so a word that doesn't start with "key:" continues the previous value.
+func parseGoMapLabels(s string) map[string]string {
+	out := map[string]string{}
+	key := ""
+	for _, word := range strings.Split(s, " ") {
+		if loc := labelKeyRe.FindStringIndex(word); loc != nil {
+			key = word[:loc[1]-1]
+			out[key] = word[loc[1]:]
+			continue
+		}
+		if key != "" {
+			out[key] += " " + word
+		}
+	}
+	return out
 }
 
 // parseLabelString turns "key1=val1,key2=val2" into a map. Values with embedded
@@ -311,57 +498,69 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 // one call, instead of twice per container: a rootless runtime takes most of a
 // second per call.
 var (
-	runtimeListings batch.Memo[string, []*model.ContainerMatch]
+	runtimeListings batch.Memo[string, listing]
 	inspectedAll    batch.Memo[string, bool]
 )
 
+// listing is one runtime's containers and dockerLikeList's error.
+type listing struct {
+	matches []*model.ContainerMatch
+	err     error
+}
+
 // listedContainers is bin's running containers, listed once per batch run.
-// Every container of the run depends on this one listing, so a slow runtime
-// gets a longer limit and a second try.
-func listedContainers(bin string) []*model.ContainerMatch {
-	return runtimeListings.Get(bin, func() []*model.ContainerMatch {
+// Every container of the run depends on this one listing, so a runtime that
+// fails gets a second try.
+func listedContainers(bin string) ([]*model.ContainerMatch, error) {
+	l := runtimeListings.Get(bin, func() listing {
 		label, ok := dockerLikeRuntimeLabels[bin]
 		if !ok {
-			return nil
+			return listing{}
 		}
+		var l listing
 		for range 2 {
-			if matches, err := dockerLikeListWithin(2*runtimeQueryTimeout, bin, label); err == nil {
-				return matches
+			if l.matches, l.err = dockerLikeList(bin, label); l.err == nil {
+				break
 			}
 		}
-		return nil
+		return l
 	})
+	return l.matches, l.err
 }
 
 // runtimeContainers is bin's running containers. In a batch run every lookup
 // shares the run's one listing (copied, so no caller changes another's);
 // outside one each call lists afresh.
-func runtimeContainers(bin string) []*model.ContainerMatch {
+func runtimeContainers(bin string) ([]*model.ContainerMatch, error) {
 	if !batch.Active() {
 		return dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
 	}
-	listed := listedContainers(bin)
+	listed, err := listedContainers(bin)
 	out := make([]*model.ContainerMatch, len(listed))
 	for i, c := range listed {
 		m := *c
 		out[i] = &m
 	}
-	return out
+	return out, err
 }
 
 // prefetchInspect inspects every listed container of bin in one call and
 // keeps the documents for the rest of the run.
 func prefetchInspect(bin string) {
 	inspectedAll.Get(bin, func() bool {
-		// Each user's rootless containers (root without sudo) are inspected
-		// as that user; 0 stands for the usual command.
+		// Each store's containers are inspected as its owner (ownerOf);
+		// -1 stands for the usual command.
 		byOwner := map[int][]string{}
 		var owners []int
-		for _, c := range listedContainers(bin) {
+		listed, _ := listedContainers(bin)
+		for _, c := range listed {
 			if !isValidContainerID(c.ID) {
 				continue
 			}
-			uid, _ := ownerOf(bin, c.ID)
+			uid, known := ownerOf(bin, c.ID)
+			if !known {
+				uid = -1
+			}
 			if _, seen := byOwner[uid]; !seen {
 				owners = append(owners, uid)
 			}
@@ -372,8 +571,8 @@ func prefetchInspect(bin string) {
 		for _, uid := range owners {
 			args := append([]string{"inspect", "--format", "{{json .}}"}, byOwner[uid]...)
 			cmd := runtimeCommand(ctx, bin, args...)
-			if uid != 0 {
-				if cmd = commandAsUID(ctx, uid, bin, args...); cmd == nil {
+			if uid >= 0 {
+				if cmd = commandAsOwner(ctx, uid, bin, args...); cmd == nil {
 					continue
 				}
 			}
@@ -429,8 +628,8 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 // (podman, nerdctl) run as the original user. The rest run as sysbin.Tool
 // runs them: daemon-based runtimes (docker) stay root when only root can
 // change them, so users who rely on `sudo` for docker socket access still
-// work.
-func runtimeCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
+// work. A variable for tests.
+var runtimeCommand = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	if rootlessBins[bin] {
 		return commandAsOriginalUser(ctx, bin, args...)
 	}
@@ -438,6 +637,5 @@ func runtimeCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
 }
 
 // binAvailable reports whether witr can run the program name (sysbin.Available).
-func binAvailable(name string) bool {
-	return sysbin.Available(name)
-}
+// A variable for tests.
+var binAvailable = sysbin.Available

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -270,6 +271,33 @@ func TestContainerFallbackToJSON(t *testing.T) {
 	}
 	if result["Source"] != "docker" {
 		t.Errorf("Source = %v, want %q", result["Source"], "docker")
+	}
+	if _, ok := result["CreatedAt"]; ok {
+		t.Errorf("CreatedAt = %v for a container without one, want it left out", result["CreatedAt"])
+	}
+}
+
+// The container view's times are RFC 3339, as every other time in the JSON.
+func TestContainerFallbackToJSONTimes(t *testing.T) {
+	created := time.Date(2026, 11, 30, 9, 15, 0, 0, time.UTC)
+	started := created.Add(90*time.Second + 250*time.Millisecond)
+	match := &model.ContainerMatch{Runtime: "podman", ID: "abc123", Name: "web", CreatedAt: created, StartedAt: started}
+	jsonStr, err := ContainerFallbackToJSON("container web", match, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct{ CreatedAt, StartedAt string }
+	if err := json.Unmarshal([]byte(jsonStr), &result); err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"CreatedAt": result.CreatedAt, "StartedAt": result.StartedAt} {
+		want := created
+		if name == "StartedAt" {
+			want = started
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, got); err != nil || !parsed.Equal(want) {
+			t.Errorf("%s = %q, want %v in RFC 3339", name, got, want)
+		}
 	}
 }
 

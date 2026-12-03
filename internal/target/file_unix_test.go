@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -27,6 +28,9 @@ func TestNoHolderError(t *testing.T) {
 
 	if os.Geteuid() == 0 {
 		t.Skip("root sees every process's files")
+	}
+	if fi, err := os.Stat("/etc/passwd"); err != nil || fi.Sys().(*syscall.Stat_t).Uid != 0 {
+		t.Skip("/etc/passwd isn't root's here (a build sandbox)")
 	}
 	err := noHolderError("/etc/passwd")
 	if !errors.Is(err, ErrFileHolderHidden) || !strings.HasSuffix(err.Error(), "; it belongs to root") {

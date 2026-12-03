@@ -1,0 +1,3 @@
+invalid port: must be between 1 and 65535
+
+For usage and options, run: witr --help

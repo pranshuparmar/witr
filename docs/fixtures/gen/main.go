@@ -16,8 +16,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -60,7 +62,7 @@ type proc struct {
 	LockedFiles                    []string
 	ThreadCount, FDCount, FDLimit  int
 	RestartCount                   int
-	Memory                         *struct{ VMS, RSS, Shared uint64 }
+	Memory                         *struct{ VMS, RSS, Shared, Text, Data, Dirty uint64 }
 	IO                             *struct{ ReadBytes, WriteBytes, ReadOps, WriteOps uint64 }
 	Source                         *source
 	Warnings                       []string
@@ -99,6 +101,13 @@ type fixture struct {
 }
 
 func main() {
+	// A usage fixture runs witr itself: this program, started again with the
+	// case's arguments.
+	if os.Getenv(runWitrEnv) == "1" {
+		app.Main()
+		return
+	}
+
 	// The playground (docs/js/ansi.js) renders a 256-color terminal, and shows
 	// times in UTC.
 	output.SetColorProfile(colorprofile.ANSI256)
@@ -228,12 +237,87 @@ func main() {
 		}
 	}
 
+	for _, c := range usageCases() {
+		out, code := runWitr(c.args)
+		if err := os.WriteFile(filepath.Join(outDir, c.name+".txt"), out, 0o644); err != nil {
+			panic(err)
+		}
+		cases = append(cases, map[string]string{"name": c.name, "kind": "usage", "args": shellLine(c.args), "exit": strconv.Itoa(code)})
+	}
+
 	meta["cases"] = cases
 	b, _ := json.MarshalIndent(meta, "", "  ")
 	if err := os.WriteFile(filepath.Join(outDir, "_meta.json"), b, 0o644); err != nil {
 		panic(err)
 	}
 	fmt.Printf("wrote %d fixtures to %s\n", len(cases), outDir)
+}
+
+// runWitrEnv makes this program run witr itself (app.Main) instead.
+const runWitrEnv = "WITR_FIXTURE_RUN_WITR"
+
+// usageCase is a command line witr rejects before looking at the machine:
+// what it prints (stdout and stderr, as a terminal shows them) and its exit
+// code are the same everywhere, so the playground must match them exactly.
+type usageCase struct {
+	name string
+	args []string
+}
+
+func usageCases() []usageCase {
+	return []usageCase{
+		{"usage_mode_without_target", []string{"--json"}},
+		{"usage_modes_without_target", []string{"--short", "--tree"}},
+		{"usage_interactive_mode", []string{"-i", "--json"}},
+		{"usage_interactive_bad_pid", []string{"-i", "--pid", "abc"}},
+		{"usage_interactive_empty_pid", []string{"-i", "--pid", ""}},
+		{"usage_bad_pid", []string{"--pid", "abc"}},
+		{"usage_zero_pid", []string{"--pid", "0"}},
+		{"usage_fraction_pid", []string{"--pid", "1.5"}},
+		{"usage_huge_pid", []string{"--pid", "99999999999999999999"}},
+		{"usage_port_range", []string{"--port", "70000"}},
+		{"usage_port_word", []string{"--port", "http"}},
+		{"usage_empty_pid", []string{"--pid", ""}},
+		{"usage_blank_pid", []string{"--pid", " "}},
+		{"usage_empty_file", []string{"--file", ""}},
+		{"usage_empty_container", []string{"--container", ""}},
+		{"usage_empty_name", []string{""}},
+		{"usage_empty_pid_json", []string{"--pid", "", "--json"}},
+		{"usage_empty_env", []string{"--pid", "", "--env"}},
+		{"usage_several", []string{"--pid", "abc", "--port", "0", "--no-color"}},
+		{"usage_several_json", []string{"--pid", "abc", "--port", "0", "--json"}},
+		{"usage_help_topic", []string{"help", "nosuch"}},
+		{"usage_completion", []string{"completion"}},
+		{"usage_completion_shell", []string{"completion", "tcsh"}},
+	}
+}
+
+// runWitr runs witr with args, without a terminal, and returns what it
+// printed and its exit code.
+func runWitr(args []string) ([]byte, int) {
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), runWitrEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	switch {
+	case err == nil:
+		return out, 0
+	case errors.As(err, &exitErr):
+		return out, exitErr.ExitCode()
+	}
+	panic(err)
+}
+
+// shellLine writes args as a playground command line.
+func shellLine(args []string) string {
+	words := []string{"witr"}
+	for _, a := range args {
+		if a == "" || strings.ContainsAny(a, " '\"") {
+			a = "'" + a + "'"
+		}
+		words = append(words, a)
+	}
+	return strings.Join(words, " ")
 }
 
 // allCase is a `witr all` fixture: args is the command line the playground
@@ -560,7 +644,7 @@ func toModelProc(p proc, now time.Time) model.Process {
 		mp.Sockets = append(mp.Sockets, model.Socket{Address: s.Address, Port: s.Port, Protocol: s.Protocol, State: s.State, RemoteAddress: s.RemoteAddress, RemotePort: s.RemotePort})
 	}
 	if p.Memory != nil {
-		mp.Memory = model.MemoryInfo{VMS: p.Memory.VMS, RSS: p.Memory.RSS, Shared: p.Memory.Shared}
+		mp.Memory = model.MemoryInfo{VMS: p.Memory.VMS, RSS: p.Memory.RSS, Shared: p.Memory.Shared, Text: p.Memory.Text, Data: p.Memory.Data, Dirty: p.Memory.Dirty}
 	}
 	if p.IO != nil {
 		mp.IO = model.IOStats{ReadBytes: p.IO.ReadBytes, WriteBytes: p.IO.WriteBytes, ReadOps: p.IO.ReadOps, WriteOps: p.IO.WriteOps}

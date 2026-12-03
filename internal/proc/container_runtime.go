@@ -21,19 +21,36 @@ func registerRuntime(rt ContainerRuntime) {
 	registeredRuntimes = append(registeredRuntimes, rt)
 }
 
+// checkedLister is a runtime whose listing can tell "no containers" from "no
+// answer in time".
+type checkedLister interface {
+	listChecked() ([]*model.ContainerMatch, error)
+}
+
 // ResolveContainer queries every available container runtime and returns the
 // merged set of matches against the query. Match predicate is substring
 // (case-insensitive) across name, image, and command, unless exact is true in
-// which case any of those fields must equal the query.
-func ResolveContainer(query string, exact bool) []*model.ContainerMatch {
+// which case any of those fields must equal the query. The error is a
+// RuntimeTimeoutError naming the runtimes that didn't answer in time, whose
+// containers are missing from the matches.
+func ResolveContainer(query string, exact bool) ([]*model.ContainerMatch, error) {
 	q := strings.ToLower(query)
 	var out []*model.ContainerMatch
+	var errs []error
 	seen := make(map[string]bool)
 	for _, rt := range registeredRuntimes {
 		if !rt.Available() {
 			continue
 		}
-		for _, c := range rt.List() {
+		listed := rt.List
+		if cl, ok := rt.(checkedLister); ok {
+			listed = func() []*model.ContainerMatch {
+				ms, err := cl.listChecked()
+				errs = append(errs, err)
+				return ms
+			}
+		}
+		for _, c := range listed() {
 			if !matchContainer(c, q, exact) {
 				continue
 			}
@@ -45,7 +62,7 @@ func ResolveContainer(query string, exact bool) []*model.ContainerMatch {
 			out = append(out, c)
 		}
 	}
-	return dedupeContainers(out)
+	return dedupeContainers(out), timeoutOf(errs...)
 }
 
 // runtimeRank orders the runtimes that can list one engine's containers under

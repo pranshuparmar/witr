@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,8 @@ import (
 )
 
 var updateContract = flag.Bool("update", false, "rewrite testdata/json_contract.golden")
+
+var nestedChildren = regexp.MustCompile(`\.Children\[\](\.Children\[\])+\.`)
 
 // --json is a contract (README, "7.3 JSON Output"): field names and types stay
 // stable, and releases only add fields. This pins every field of every JSON
@@ -34,13 +37,24 @@ func TestJSONContract(t *testing.T) {
 	contractFill(reflect.ValueOf(&cm).Elem())
 	target := model.Target{Type: model.TargetName, Value: "x"}
 
-	// A snapshot whose one result has a parent above it, so the tree of
-	// --summary --tree has a node with children.
+	// A snapshot whose --summary --tree has every kind of node: a root that
+	// matched, with a match below an ancestor that didn't (Context), and a
+	// root that didn't match.
 	var snap model.Snapshot
 	contractFill(reflect.ValueOf(&snap).Elem())
-	parent := snap.Results[0].Process
-	parent.PID = 2
-	snap.Results[0].Ancestry = []model.Process{parent, snap.Results[0].Process}
+	base := snap.Results[0]
+	result := func(chain ...int) model.Result {
+		r := base
+		r.Ancestry = nil
+		for _, pid := range chain {
+			p := base.Process
+			p.PID = pid
+			r.Ancestry = append(r.Ancestry, p)
+		}
+		r.Process = r.Ancestry[len(r.Ancestry)-1]
+		return r
+	}
+	snap.Results = []model.Result{result(1), result(1, 3, 4), result(2, 5)}
 	all := func(view output.AllView) func() (string, error) {
 		return func() (string, error) { return output.AllToJSON(snap, view) }
 	}
@@ -85,6 +99,14 @@ func TestJSONContract(t *testing.T) {
 		}
 		paths := map[string]string{}
 		contractPaths(v, "", paths)
+		// A tree's Children nest to any depth, each level with the same
+		// fields: the first level stands for all of them.
+		for k, typ := range paths {
+			if short := nestedChildren.ReplaceAllString(k, ".Children[]."); short != k {
+				delete(paths, k)
+				paths[short] = typ
+			}
+		}
 		keys := make([]string, 0, len(paths))
 		for k := range paths {
 			keys = append(keys, k)

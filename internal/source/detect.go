@@ -3,6 +3,7 @@ package source
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -78,7 +79,13 @@ type envSuspiciousRule struct {
 	match       func(key, pattern string) bool
 	warning     string
 	includeKeys bool
+	// goos lists the systems whose dynamic loader reads the variable; it's
+	// inert, and not worth a warning, anywhere else.
+	goos []string
 }
+
+// envGOOS is the system whose loader rules apply. A variable for tests.
+var envGOOS = runtime.GOOS
 
 var (
 	envVarRules = []envSuspiciousRule{
@@ -86,6 +93,7 @@ var (
 			pattern: "LD_PRELOAD",
 			match:   func(key, pattern string) bool { return key == pattern },
 			warning: "Process sets LD_PRELOAD (potential library injection)",
+			goos:    []string{"linux", "freebsd"},
 		},
 
 		{
@@ -93,6 +101,7 @@ var (
 			match:       strings.HasPrefix,
 			warning:     "Process sets DYLD_* variables (potential library injection)",
 			includeKeys: true,
+			goos:        []string{"darwin"},
 		},
 	}
 )
@@ -257,7 +266,7 @@ func envSuspiciousWarnings(env []string) []string {
 
 		// check this key against each configured rule
 		for i, rule := range envVarRules {
-			if !rule.match(key, rule.pattern) {
+			if !slices.Contains(rule.goos, envGOOS) || !rule.match(key, rule.pattern) {
 				continue
 			}
 			matched[i] = true
@@ -386,7 +395,10 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 	// the service's own top process is named after it: one started by another
 	// process of the same service (a CI runner's job steps, a server's
 	// helpers, a cron job, a supervised program) just runs inside it.
-	if last.Service != "" && last.Command != "" && st != model.SourceCron && st != model.SourceSupervisor && !inParentService(p) {
+	// Windows service names are registry keys, not program names (Spooler
+	// runs spoolsv.exe, and every shared service runs in svchost.exe), so
+	// they're never compared.
+	if last.Service != "" && last.Command != "" && st != model.SourceCron && st != model.SourceSupervisor && st != model.SourceWindowsService && !inParentService(p) {
 		svcCore := last.Service
 		for _, suffix := range []string{".service", ".socket", ".timer", ".scope", ".slice", ".plist"} {
 			svcCore = strings.TrimSuffix(svcCore, suffix)

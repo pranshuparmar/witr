@@ -193,6 +193,13 @@ func TestExitCodes(t *testing.T) {
 		{"all: unreadable since", []string{"all", "--since", "yesterday"}, ExitInvalidInput},
 		{"all: invalid port", []string{"all", "--port", "70000"}, ExitInvalidInput},
 		{"all: a flag it doesn't take", []string{"all", "-i"}, ExitInvalidInput},
+		// Cobra's own commands: help text where a script expects a result is
+		// a usage error.
+		{"completion without a shell", []string{"completion"}, ExitInvalidInput},
+		{"completion for a shell it doesn't know", []string{"completion", "tcsh"}, ExitInvalidInput},
+		{"completion for bash", []string{"completion", "bash"}, ExitOK},
+		{"help on an unknown topic", []string{"help", "nosuch"}, ExitInvalidInput},
+		{"help on witr all", []string{"help", "all"}, ExitOK},
 	}
 
 	for _, tc := range tests {
@@ -246,6 +253,9 @@ func TestEnvUnreadableIsPermissionDenied(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a process whose environment this user can't read: PID 1, without root")
 	}
+	if uid, ok := pid1UID(); !ok || uid == os.Geteuid() {
+		t.Skip("PID 1 is this user's own (a build sandbox), or its owner can't be told")
+	}
 	out, err := exec.Command(buildWitr(t), "--pid", "1", "--env", "--json").Output()
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitPermission {
@@ -273,7 +283,9 @@ func TestFileLookupErrors(t *testing.T) {
 	}{
 		{missing, ExitNotFound, "file " + missing + " does not exist"},
 	}
-	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+	// Another user's file: root's /etc/passwd, unless a build sandbox gave it
+	// to the builder.
+	if uid, ok := fileUID("/etc/passwd"); ok && uid == 0 && os.Geteuid() != 0 {
 		cases = append(cases, struct {
 			path  string
 			code  int
@@ -311,7 +323,7 @@ func TestUnwritableStdout(t *testing.T) {
 		t.Skip("needs /dev/full")
 	}
 	bin := buildWitr(t)
-	for _, args := range []string{"--pid " + strconv.Itoa(os.Getpid()) + " --short", "all --summary"} {
+	for _, args := range []string{"--pid " + strconv.Itoa(os.Getpid()) + " --short", "all --summary", "all --short --json"} {
 		cmd := exec.Command("sh", "-c", bin+" "+args+" >/dev/full")
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
@@ -320,7 +332,7 @@ func TestUnwritableStdout(t *testing.T) {
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInternalError {
 			t.Errorf("witr %s >/dev/full: exit %v, want %d", args, err, ExitInternalError)
 		}
-		if !strings.Contains(stderr.String(), "can't write the output") {
+		if !strings.HasPrefix(stderr.String(), "witr: can't write the output") {
 			t.Errorf("witr %s >/dev/full: stderr %q", args, stderr.String())
 		}
 	}
@@ -348,5 +360,55 @@ func TestInteractiveRejectsBadInput(t *testing.T) {
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInvalidInput || !strings.Contains(string(out), tc.want) {
 			t.Errorf("witr %v: exit %v, output %q; want exit %d and %q", tc.args, err, out, ExitInvalidInput, tc.want)
 		}
+	}
+}
+
+// An empty target value (an unset variable: --pid "$PID") is a usage error,
+// never a lookup that quietly drops it and opens the TUI or explains the
+// other targets only.
+func TestEmptyTargetValues(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	for _, args := range [][]string{
+		{"--pid", ""}, {"--port", ""}, {"--file", ""}, {"--container", ""}, {""},
+		{"--pid", " "}, {"--pid=1,"}, {"-i", "--pid", ""}, {"--pid", "", "--pid", "1", "--short"},
+		{"--pid", "", "--json"}, {"--pid", "", "--env"},
+	} {
+		out, err := exec.Command(bin, args...).CombinedOutput()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInvalidInput || !strings.Contains(string(out), "must not be empty") {
+			t.Errorf("witr %q: exit %v, output %q; want exit %d and an empty value named", args, err, out, ExitInvalidInput)
+		}
+	}
+}
+
+// A target that fails prints its message and next step: one target's on
+// stderr, --env and -i included; with several, in the target's own section on
+// stdout, so the sections keep their order.
+func TestFailureOutput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	const ghost = "2147483646"
+	run := func(args ...string) (string, string) {
+		var out, errOut strings.Builder
+		cmd := exec.Command(bin, args...)
+		cmd.Stdout, cmd.Stderr = &out, &errOut
+		_ = cmd.Run()
+		return out.String(), errOut.String()
+	}
+	for _, args := range [][]string{{"--pid", ghost}, {"--pid", ghost, "--env"}, {"--pid", "x", "--env"}, {"-i", "--pid", "x"}} {
+		out, errOut := run(args...)
+		if out != "" || strings.HasPrefix(errOut, "Error:") || !strings.Contains(errOut, "For usage and options, run: witr --help") {
+			t.Errorf("witr %q: stdout %q, stderr %q; want the message and hint on stderr", args, out, errOut)
+		}
+	}
+	out, errOut := run("--pid", ghost, "--pid", "x", "--no-color")
+	first := "----- [pid: " + ghost + "] -----\nError: process " + ghost + " does not exist\n\nNo matching process or service found."
+	if errOut != "" || !strings.HasPrefix(out, first) || !strings.Contains(out, "----- [pid: x] -----\nError: invalid pid\n\nFor usage and options, run: witr --help\n") {
+		t.Errorf("several targets: stdout %q, stderr %q", out, errOut)
 	}
 }

@@ -18,38 +18,44 @@ import (
 // whichever are installed, or nil. It matches the published ports itself,
 // since Podman has no publish filter, and lists the runtimes at once, since a
 // rootless runtime takes most of a second to answer.
-func ResolveContainerByPort(port int, proto string) *model.ContainerMatch {
+//
+// When none does and a runtime didn't answer in time, the error is a
+// RuntimeTimeoutError: the port may be that runtime's.
+func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, error) {
 	// In runtimeRank's order: the first that publishes the port is the
 	// engine's own view of the container.
 	bins := []string{"podman", "docker", "nerdctl"}
 	found := make([]*model.ContainerMatch, len(bins))
+	errs := make([]error, len(bins))
 	var wg sync.WaitGroup
 	for i, bin := range bins {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for _, m := range listRuntimeContainers(bin) {
+			ms, err := listRuntimeContainers(bin)
+			for _, m := range ms {
 				if publishesPort(m.Ports, port, proto) {
 					found[i] = m
 					return
 				}
 			}
+			errs[i] = err
 		}()
 	}
 	wg.Wait()
 	for _, m := range found {
 		if m != nil {
-			return m
+			return m, nil
 		}
 	}
-	return nil
+	return nil, timeoutOf(errs...)
 }
 
 // listRuntimeContainers lists the running containers of a docker-compatible
 // runtime, or nothing when it isn't installed. A variable for tests.
-var listRuntimeContainers = func(bin string) []*model.ContainerMatch {
+var listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
 	if !binAvailable(bin) {
-		return nil
+		return nil, nil
 	}
 	return runtimeContainers(bin)
 }
@@ -98,7 +104,8 @@ var listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
 	if !binAvailable(bin) {
 		return nil
 	}
-	return dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
+	ms, _ := dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
+	return ms
 }
 
 // publishesPort reports whether a container's published ports, as `ps` lists
@@ -143,7 +150,8 @@ func ContainerByID(id, runtime string) *model.ContainerMatch {
 		return nil
 	}
 	if batch.Active() {
-		for _, c := range listedContainers(runtime) {
+		listed, _ := listedContainers(runtime)
+		for _, c := range listed {
 			if strings.HasPrefix(c.ID, id) {
 				m := *c
 				return &m
@@ -151,7 +159,7 @@ func ContainerByID(id, runtime string) *model.ContainerMatch {
 		}
 		return nil
 	}
-	if ms := dockerLikeList(runtime, label, "--filter", "id="+id); len(ms) == 1 {
+	if ms, _ := dockerLikeList(runtime, label, "--filter", "id="+id); len(ms) == 1 {
 		return ms[0]
 	}
 	return nil

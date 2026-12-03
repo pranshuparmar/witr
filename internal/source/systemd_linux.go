@@ -4,15 +4,20 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	sd "github.com/coreos/go-systemd/v22/dbus"
+	"github.com/godbus/dbus/v5"
 	"github.com/pranshuparmar/witr/internal/batch"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -45,31 +50,48 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 		return nil
 	}
 
-	// The unit name comes for free from the process cgroup; description, unit
-	// file, restart count and timer schedule are best-effort enrichment over
+	// The unit name comes from the process cgroup; description, unit file,
+	// restart count and timer schedule are best-effort enrichment over
 	// systemd's D-Bus API.
-	unitName, userUnit := getUnitNameFromCgroup(ancestry[len(ancestry)-1].PID)
+	unitName, manager := unitOf(ancestry)
 
 	src := &model.Source{
 		Type:    model.SourceSystemd,
 		Name:    unitName,
-		Logs:    journalLogs(unitName, userUnit),
+		Logs:    unitLogs(unitName, manager),
 		Details: map[string]string{},
 	}
-	enrichFromSystemd(src, unitName)
+	enrichFromSystemd(src, unitName, manager)
 	return src
 }
 
+// unitLogs is journalLogs for a unit of manager (-1 for the system's). For
+// root, --user means root's own journal, so another user's unit is named by
+// what --user -u matches for that user: the unit's own messages, and its
+// manager's about it.
+func unitLogs(unit string, manager int) string {
+	if unit != "" && manager > 0 && os.Geteuid() == 0 {
+		return fmt.Sprintf("journalctl _UID=%[1]d _SYSTEMD_USER_UNIT=%[2]s + _UID=%[1]d USER_UNIT=%[2]s", manager, unit)
+	}
+	return journalLogs(unit, manager >= 0)
+}
+
 // enrichFromSystemd fills Description, UnitFile, NRestarts and (for timer-
-// triggered services) the schedule via systemd's D-Bus API. Every step is
-// best-effort: a missing bus, a permission error, or an unloaded unit just
-// leaves the corresponding field empty rather than failing detection. A run
-// over many processes reads each unit once, over one connection.
-func enrichFromSystemd(src *model.Source, unitName string) {
+// triggered services) the schedule via systemd's D-Bus API, from the system's
+// service manager or, for a user unit (manager >= 0), from that user's. Every
+// step is best-effort: a missing bus, a permission error, or an unloaded unit
+// just leaves the corresponding field empty rather than failing detection. A
+// run over many processes reads each unit once, over one connection per
+// manager.
+func enrichFromSystemd(src *model.Source, unitName string, manager int) {
 	if unitName == "" {
 		return
 	}
-	unit := unitMemo.Get(unitName, func() model.Source { return readUnit(unitName) })
+	key := unitName
+	if manager >= 0 {
+		key = strconv.Itoa(manager) + "/" + unitName
+	}
+	unit := unitMemo.Get(key, func() model.Source { return readUnit(unitName, manager) })
 	if unit.Description != "" {
 		src.Description = unit.Description
 	}
@@ -84,13 +106,13 @@ func enrichFromSystemd(src *model.Source, unitName string) {
 var unitMemo batch.Memo[string, model.Source]
 
 // readUnit reads what enrichFromSystemd shows of a unit.
-func readUnit(unitName string) model.Source {
+func readUnit(unitName string, manager int) model.Source {
 	unit := model.Source{Details: map[string]string{}}
 
 	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
 	defer cancel()
 
-	conn, release := systemdConn(ctx)
+	conn, release := systemdConn(ctx, manager)
 	if conn == nil {
 		return unit // no usable bus — keep the cgroup-derived unit name only
 	}
@@ -112,29 +134,128 @@ func readUnit(unitName string) model.Source {
 	return unit
 }
 
-// systemdConn connects to systemd for one lookup. A batch run shares one
-// connection, closed when the run ends.
-func systemdConn(ctx context.Context) (conn *sd.Conn, release func()) {
+// systemdConn connects to a service manager for one lookup: the system's, or
+// with manager >= 0 the user manager of that uid (user@<uid>.service). A batch
+// run shares one connection per manager, closed when the run ends.
+func systemdConn(ctx context.Context, manager int) (conn *sd.Conn, release func()) {
 	if !batch.Active() {
-		conn, err := sd.NewSystemConnectionContext(ctx)
+		conn, err := dialManager(ctx, manager)
 		if err != nil {
 			return nil, nil
 		}
 		return conn, conn.Close
 	}
-	conn = connMemo.Get(struct{}{}, sharedSystemdConn)
+	conn = connMemo.Get(manager, func() *sd.Conn { return sharedSystemdConn(manager) })
 	return conn, func() {}
 }
 
-var connMemo batch.Memo[struct{}, *sd.Conn]
+var connMemo batch.Memo[int, *sd.Conn]
 
-// sharedSystemdConn opens the connection a batch run shares. Its context
-// lives as long as the run, since the connection closes when it is done; only
-// connecting is bounded by the usual timeout.
-func sharedSystemdConn() *sd.Conn {
+// dialManager connects to the system's service manager, or to a user's.
+func dialManager(ctx context.Context, manager int) (*sd.Conn, error) {
+	if manager < 0 {
+		return sd.NewSystemConnectionContext(ctx)
+	}
+	return userManagerConn(ctx, manager)
+}
+
+// userManagerConn connects to the service manager of the user with uid over
+// that user's bus, /run/user/<uid>/bus. The bus admits only its own user, so
+// root goes through a systemd-stdio-bridge run as that user (dialUserBus);
+// anyone else is refused, and the unit keeps its cgroup-derived name only.
+func userManagerConn(ctx context.Context, uid int) (*sd.Conn, error) {
+	path := fmt.Sprintf("/run/user/%d/bus", uid)
+	if _, err := os.Stat(path); err != nil {
+		return nil, err
+	}
+	return sd.NewConnection(func() (*dbus.Conn, error) {
+		conn, bridged, err := dialUserBus(ctx, uid, path)
+		if err != nil {
+			return nil, err
+		}
+		return conn, greet(conn, bridged)
+	})
+}
+
+// greet authenticates a new bus connection and says hello, closing it on
+// failure. A bridge's end of the pipe has no peer credentials to check, so it
+// may take an anonymous login instead.
+func greet(conn *dbus.Conn, bridged bool) error {
+	auth := []dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Getuid()))}
+	if bridged {
+		auth = append(auth, dbus.AuthAnonymous())
+	}
+	err := conn.Auth(auth)
+	if err == nil {
+		err = conn.Hello()
+	}
+	if err != nil {
+		_ = conn.Close()
+	}
+	return err
+}
+
+// dialUserBus opens the user's bus at path: directly, or for root reading
+// another user's manager through systemd-stdio-bridge run as that user, which
+// the bus admits. The bridge lives as long as ctx or the connection.
+func dialUserBus(ctx context.Context, uid int, path string) (conn *dbus.Conn, bridged bool, err error) {
+	euid := os.Geteuid()
+	if euid != 0 || uid == euid {
+		conn, err := dbus.Dial("unix:path="+path, dbus.WithContext(ctx))
+		return conn, false, err
+	}
+	cmd := procpkg.CommandAsUID(ctx, uid, "systemd-stdio-bridge", "--bus-path=unix:path="+path)
+	if cmd == nil {
+		return nil, true, errors.New("no systemd-stdio-bridge only root can change")
+	}
+	conn, err = dialBridge(ctx, cmd)
+	return conn, true, err
+}
+
+// dialBridge starts cmd, a systemd-stdio-bridge, and speaks D-Bus over its
+// stdin and stdout.
+func dialBridge(ctx context.Context, cmd *exec.Cmd) (*dbus.Conn, error) {
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	conn, err := dbus.NewConn(&bridge{Reader: out, WriteCloser: in, cmd: cmd}, dbus.WithContext(ctx))
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}
+	return conn, err
+}
+
+// bridge is a D-Bus connection over a systemd-stdio-bridge's stdin and stdout.
+type bridge struct {
+	io.Reader
+	io.WriteCloser
+	cmd *exec.Cmd
+}
+
+// Close ends the bridge and waits for it, so it doesn't outlive the connection.
+func (b *bridge) Close() error {
+	_ = b.WriteCloser.Close()
+	_ = b.cmd.Process.Kill()
+	_ = b.cmd.Wait()
+	return nil
+}
+
+// sharedSystemdConn opens the connection a batch run shares with a manager.
+// Its context lives as long as the run, since the connection closes when it
+// is done; only connecting is bounded by the usual timeout.
+func sharedSystemdConn(manager int) *sd.Conn {
 	ctx, cancel := context.WithCancel(context.Background())
 	timer := time.AfterFunc(dbusTimeout, cancel)
-	conn, err := sd.NewSystemConnectionContext(ctx)
+	conn, err := dialManager(ctx, manager)
 	if !timer.Stop() || err != nil {
 		cancel()
 		if conn != nil {
@@ -317,17 +438,80 @@ func formatRelativeTime(t time.Time) string {
 	}
 }
 
-// getUnitNameFromCgroup returns the systemd unit pid runs in, and whether a
-// user's service manager (user@<uid>.service) runs that unit.
-func getUnitNameFromCgroup(pid int) (string, bool) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
-	if err != nil {
-		return "", false
-	}
-	return unitFromCgroup(string(data))
+// inSnapService reports whether the last process of ancestry runs in a snap's
+// own systemd service (snap.<snap>.<app>.service), which systemd starts and
+// restarts though the process is a snap's. A variable for tests.
+var inSnapService = func(ancestry []model.Process) bool {
+	unit, _ := unitOf(ancestry)
+	return strings.HasPrefix(unit, "snap.") && strings.HasSuffix(unit, ".service")
 }
 
-func unitFromCgroup(data string) (string, bool) {
+// unitOf returns the unit that runs the last process of ancestry and the uid
+// of the user manager it belongs to, or -1 for a system unit. A process in the
+// root cgroup has left its unit's own (the LXD snap's daemon does, so that
+// stopping the service leaves its instances running); it's credited to the
+// unit systemd still tracks it or its nearest ancestor by, such as a
+// service's main process.
+func unitOf(ancestry []model.Process) (string, int) {
+	for i := len(ancestry) - 1; i >= 0 && ancestry[i].PID > 1; i-- {
+		pid := ancestry[i].PID
+		data, err := readCgroup(pid)
+		if err != nil {
+			break
+		}
+		if unit, manager := unitFromCgroup(data); unit != "" {
+			return unit, manager
+		}
+		if !inRootCgroup(data) {
+			break
+		}
+		if unit := trackedUnit(pid); unit != "" {
+			return unit, -1
+		}
+	}
+	return "", -1
+}
+
+// readCgroup reads /proc/<pid>/cgroup. A variable for tests.
+var readCgroup = func(pid int) (string, error) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	return string(data), err
+}
+
+// inRootCgroup reports whether /proc/<pid>/cgroup content places the process
+// in the root of the unified hierarchy, or of systemd's own on cgroup v1.
+func inRootCgroup(data string) bool {
+	for _, line := range strings.Split(data, "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) == 3 && (parts[1] == "" || strings.Contains(parts[1], "systemd")) {
+			return strings.TrimSpace(parts[2]) == "/"
+		}
+	}
+	return false
+}
+
+// trackedUnit asks the system's service manager which unit it tracks pid by,
+// or "". A variable for tests.
+var trackedUnit = func(pid int) string {
+	return trackedMemo.Get(pid, func() string {
+		ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+		defer cancel()
+		conn, release := systemdConn(ctx, -1)
+		if conn == nil {
+			return ""
+		}
+		defer release()
+		unit, err := conn.GetUnitNameByPID(ctx, uint32(pid))
+		if err != nil {
+			return ""
+		}
+		return unit
+	})
+}
+
+var trackedMemo batch.Memo[int, string]
+
+func unitFromCgroup(data string) (string, int) {
 	lines := strings.Split(data, "\n")
 	for _, line := range lines {
 		parts := strings.SplitN(line, ":", 3)
@@ -344,21 +528,23 @@ func unitFromCgroup(data string) (string, bool) {
 			for i := len(pathParts) - 1; i >= 0; i-- {
 				part := pathParts[i]
 				if strings.HasSuffix(part, ".service") || strings.HasSuffix(part, ".scope") {
-					return part, underUserManager(pathParts[:i])
+					return part, userManager(pathParts[:i])
 				}
 			}
 		}
 	}
-	return "", false
+	return "", -1
 }
 
-// underUserManager reports whether a cgroup path runs through a user's
-// service manager, user@<uid>.service.
-func underUserManager(parents []string) bool {
+// userManager returns the uid of the user's service manager,
+// user@<uid>.service, that a cgroup path runs through, or -1.
+func userManager(parents []string) int {
 	for _, p := range parents {
-		if strings.HasPrefix(p, "user@") && strings.HasSuffix(p, ".service") {
-			return true
+		if id, ok := strings.CutPrefix(p, "user@"); ok && strings.HasSuffix(id, ".service") {
+			if uid, err := strconv.Atoi(strings.TrimSuffix(id, ".service")); err == nil && uid >= 0 {
+				return uid
+			}
 		}
 	}
-	return false
+	return -1
 }

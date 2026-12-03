@@ -8,6 +8,10 @@ Generate the autocompletion script for witr for the specified shell.
 See each sub-command's help for details on how to use the generated script.
 
 
+```
+witr completion [flags]
+```
+
 ### Options
 
 ```

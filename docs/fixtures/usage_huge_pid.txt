@@ -1,0 +1,3 @@
+invalid pid
+
+For usage and options, run: witr --help

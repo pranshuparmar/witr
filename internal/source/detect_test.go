@@ -69,6 +69,8 @@ func TestDetectWindowsSystemKernel(t *testing.T) {
 }
 
 func TestWarningsDetectsLDPreload(t *testing.T) {
+	defer func(orig string) { envGOOS = orig }(envGOOS)
+	envGOOS = "linux"
 	p := []model.Process{
 		{PID: 999999, Command: "pm2", Cmdline: "pm2"},
 		{
@@ -88,6 +90,8 @@ func TestWarningsDetectsLDPreload(t *testing.T) {
 }
 
 func TestWarningsDetectsDYLDVars(t *testing.T) {
+	defer func(orig string) { envGOOS = orig }(envGOOS)
+	envGOOS = "darwin"
 	p := []model.Process{
 		{PID: 999999, Command: "pm2", Cmdline: "pm2"},
 		{
@@ -162,18 +166,46 @@ func FuzzEnvSuspiciousWarningsDeterministic(f *testing.F) {
 }
 
 func TestEnvSuspiciousWarnings(t *testing.T) {
+	defer func(orig string) { envGOOS = orig }(envGOOS)
 	tests := []struct {
 		name string
+		goos string
 		env  []string
 		want []string
 	}{
 		{
 			name: "LD_PRELOAD",
+			goos: "linux",
 			env:  []string{"LD_PRELOAD=/tmp/libhack.so"},
 			want: []string{"Process sets LD_PRELOAD (potential library injection)"},
 		},
 		{
+			name: "LD_PRELOAD on FreeBSD",
+			goos: "freebsd",
+			env:  []string{"LD_PRELOAD=/tmp/libhack.so"},
+			want: []string{"Process sets LD_PRELOAD (potential library injection)"},
+		},
+		{
+			name: "LD_PRELOAD is inert on macOS and Windows",
+			goos: "darwin",
+			env:  []string{"LD_PRELOAD=/tmp/libhack.so"},
+			want: nil,
+		},
+		{
+			name: "nothing on Windows",
+			goos: "windows",
+			env:  []string{"LD_PRELOAD=/tmp/libhack.so", "DYLD_INSERT_LIBRARIES=/tmp/inject.dylib"},
+			want: nil,
+		},
+		{
+			name: "DYLD is inert on Linux",
+			goos: "linux",
+			env:  []string{"DYLD_INSERT_LIBRARIES=/tmp/inject.dylib"},
+			want: nil,
+		},
+		{
 			name: "DYLD keys sorted and deduped",
+			goos: "darwin",
 			env: []string{
 				"DYLD_LIBRARY_PATH=/tmp",
 				"DYLD_INSERT_LIBRARIES=/tmp/inject.dylib",
@@ -185,16 +217,19 @@ func TestEnvSuspiciousWarnings(t *testing.T) {
 		},
 		{
 			name: "ignores empty values (current behavior)",
+			goos: "linux",
 			env:  []string{"LD_PRELOAD=", "DYLD_INSERT_LIBRARIES="},
 			want: nil,
 		},
 		{
 			name: "value with '=' still counts",
+			goos: "linux",
 			env:  []string{"LD_PRELOAD=a=b"},
 			want: []string{"Process sets LD_PRELOAD (potential library injection)"},
 		},
 		{
 			name: "no '=' ignored",
+			goos: "linux",
 			env:  []string{"LD_PRELOAD"},
 			want: nil,
 		},
@@ -202,6 +237,7 @@ func TestEnvSuspiciousWarnings(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			envGOOS = tt.goos
 			got := envSuspiciousWarnings(tt.env)
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("got %v, want %v", got, tt.want)
@@ -342,5 +378,60 @@ func TestContainerWarnings(t *testing.T) {
 		if got := ContainerWarnings(&tc.m); !slices.Equal(got, tc.want) {
 			t.Errorf("ContainerWarnings(%+v) = %v, want %v", tc.m, got, tc.want)
 		}
+	}
+}
+
+// A snap's own systemd service (the lxd daemon) is explained by systemd; a
+// snap app started any other way is the snap's.
+func TestSnapServiceKeepsSystemd(t *testing.T) {
+	defer func(orig func([]model.Process) bool) { inSnapService = orig }(inSnapService)
+	chain := []model.Process{{PID: 1, Command: "systemd"}, {PID: 7204, PPID: 1, Command: "lxd", Container: "snap: lxd"}}
+
+	inSnapService = func([]model.Process) bool { return false }
+	if src := detectContainer(chain); src == nil || src.Name != "snap" {
+		t.Errorf("snap app: source %+v, want the snap", src)
+	}
+	inSnapService = func(a []model.Process) bool { return a[len(a)-1].PID == 7204 }
+	if src := detectContainer(chain); src != nil {
+		t.Errorf("snap service: source %+v, want none from containers (systemd's)", src)
+	}
+	chain[1].Container, chain[1].Env = "", []string{"SNAP_NAME=lxd"}
+	if src := detectContainer(chain); src != nil {
+		t.Errorf("snap service by its environment: source %+v, want systemd's", src)
+	}
+}
+
+// Unix shells count with or without ".exe" (Git Bash's bash.exe), Windows'
+// own only with it, so a program named cmd or explorer elsewhere isn't one.
+func TestIsShellExe(t *testing.T) {
+	for name, want := range map[string]bool{
+		"bash": true, "bash.exe": true, "zsh.exe": true, "sh.exe": true,
+		"cmd.exe": true, "powershell.exe": true, "explorer.exe": true,
+		"cmd": false, "explorer": false, "python.exe": false, "bashful.exe": false,
+	} {
+		if got := isShell(name); got != want {
+			t.Errorf("isShell(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// A server run from a #! script whose process is named after its interpreter
+// (FreeBSD, macOS) is the app server, not a tool the user ran.
+func TestDetectInterpreterRunningSupervisor(t *testing.T) {
+	gunicorn := "/usr/local/bin/python3.12 /usr/local/bin/gunicorn app:app"
+	ancestry := []model.Process{
+		{PID: 2147483600, PPID: 1, Command: "python3.12", Cmdline: gunicorn},
+		{PID: 2147483601, PPID: 2147483600, Command: "python3.12", Cmdline: gunicorn},
+	}
+	if src := detectShell(ancestry); src != nil {
+		t.Errorf("gunicorn's worker: got shell %q", src.Name)
+	}
+	if src := detectSupervisor(ancestry); src == nil || src.Name != "gunicorn" {
+		t.Errorf("gunicorn's worker: got %+v, want supervisor gunicorn", src)
+	}
+	// A script that isn't a server's is still the user's tool.
+	ancestry[0].Cmdline = "/usr/local/bin/python3.12 ./build.py"
+	if src := detectShell(ancestry); src == nil || src.Name != "python3.12" {
+		t.Errorf("a script's child: got %+v, want shell python3.12", src)
 	}
 }

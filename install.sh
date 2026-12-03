@@ -70,16 +70,59 @@ URL="https://github.com/$REPO/releases/download/$LATEST/witr-$OS-$ARCH"
 TMP=$(mktemp)
 MANURL="https://github.com/$REPO/releases/download/$LATEST/witr.1"
 MAN_TMP=$(mktemp)
+SUMSURL="https://github.com/$REPO/releases/download/$LATEST/SHA256SUMS"
+SUMS_TMP=$(mktemp)
 
 # Cleanup on exit
 cleanup() {
-    rm -f "${TMP:-}" "${MAN_TMP:-}"
+    rm -f "${TMP:-}" "${MAN_TMP:-}" "${SUMS_TMP:-}"
 }
 trap cleanup EXIT
 
 # Download release
 curl -fL "$URL" -o "$TMP"
 curl -fL "$MANURL" -o "$MAN_TMP"
+curl -fsSL "$SUMSURL" -o "$SUMS_TMP"
+
+# file_sha256 prints a file's SHA-256 with the tool the system has: sha256sum
+# (Linux), shasum (macOS) or sha256 (FreeBSD).
+file_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d ' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | cut -d ' ' -f1
+    elif command -v sha256 >/dev/null 2>&1; then
+        sha256 -q "$1"
+    else
+        echo "Can't verify the download: no sha256sum, shasum or sha256 found" >&2
+        return 1
+    fi
+}
+
+# verify checks a download against the release's SHA256SUMS. A file the list
+# doesn't name fails, unless it's optional: releases before 0.4.0 list no man
+# page.
+verify() {
+    local file=$1 name=$2 optional=${3:-}
+    local expected actual
+    expected=$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1; exit }' "$SUMS_TMP")
+    if [[ -z "$expected" ]]; then
+        [[ -n "$optional" ]] && return 0
+        echo "Checksum verification failed: $name isn't listed in SHA256SUMS" >&2
+        exit 1
+    fi
+    actual=$(file_sha256 "$file")
+    if [[ "$actual" != "$expected" ]]; then
+        echo "Checksum mismatch for $name" >&2
+        echo "Expected: $expected" >&2
+        echo "Actual:   $actual" >&2
+        exit 1
+    fi
+}
+
+verify "$TMP" "witr-$OS-$ARCH"
+verify "$MAN_TMP" "witr.1" optional
+echo "Checksum verified."
 
 INSTALL_BIN_DIR=$(dirname "$INSTALL_PATH")
 INSTALL_MAN_DIR=$(dirname "$MAN_PATH")

@@ -98,7 +98,7 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 
 	if len(chain) == 0 {
 		if pid > 0 && !gone(pid) {
-			return nil, fmt.Errorf("process %d exists but can't be read (insufficient permissions): %w", pid, readErr)
+			return nil, &unreadableError{pid: pid, cause: readErr}
 		}
 		return nil, fmt.Errorf("process %d does not exist", pid)
 	}
@@ -154,3 +154,17 @@ func markParentExited(p *model.Process) {
 	}
 	p.ParentExited = true
 }
+
+// unreadableError is a process that exists but can't be read. Its cause stays
+// out of the message: a hidden /proc (hidepid) reads as "does not exist",
+// which would contradict it.
+type unreadableError struct {
+	pid   int
+	cause error
+}
+
+func (e *unreadableError) Error() string {
+	return fmt.Sprintf("process %d exists but can't be read (insufficient permissions)", e.pid)
+}
+
+func (e *unreadableError) Unwrap() error { return e.cause }

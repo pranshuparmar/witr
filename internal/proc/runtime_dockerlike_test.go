@@ -111,3 +111,57 @@ func TestParseDockerLikeList(t *testing.T) {
 		t.Errorf("second container = %+v", *m)
 	}
 }
+
+// Labels come as listFormat asks for them, JSON, in each runtime's shape, or
+// in the plain forms a runtime prints without it (Podman 4's Go map).
+func TestParseLabels(t *testing.T) {
+	const project, dir = "com.docker.compose.project", "com.docker.compose.project.working_dir"
+	tests := []struct {
+		name, in      string
+		wantProj, dir string
+	}{
+		{"podman/nerdctl JSON map", `{"com.docker.compose.project":"app","com.docker.compose.project.working_dir":"/srv/my app"}`, "app", "/srv/my app"},
+		{"docker JSON string", `"com.docker.compose.project=app,com.docker.compose.project.working_dir=/srv/app"`, "app", "/srv/app"},
+		{"plain k=v", "com.docker.compose.project=app", "app", ""},
+		{"Go map with a space in a value", "map[com.docker.compose.project:app com.docker.compose.project.working_dir:/srv/my app io.podman.compose.version:1.0.6]", "app", "/srv/my app"},
+		{"no labels", "null", "", ""},
+		{"empty map", "map[]", "", ""},
+	}
+	for _, tt := range tests {
+		got := parseLabels(tt.in)
+		if got[project] != tt.wantProj || got[dir] != tt.dir {
+			t.Errorf("%s: project %q, dir %q; want %q, %q", tt.name, got[project], got[dir], tt.wantProj, tt.dir)
+		}
+	}
+}
+
+// nerdctl lists no state, so it's read from the status; its template leaves
+// out the fields nerdctl doesn't have.
+func TestNerdctlListing(t *testing.T) {
+	format := listFormat("nerdctl")
+	for _, missing := range []string{".State", ".Networks", ".Mounts"} {
+		if strings.Contains(format, missing) {
+			t.Errorf("nerdctl's template asks for %s, which nerdctl's ps fails on", missing)
+		}
+	}
+	if !strings.Contains(listFormat("podman"), "{{.State}}") {
+		t.Error("podman's template should ask for the state")
+	}
+	for status, want := range map[string]string{
+		"Up 2 minutes":            "running",
+		"Up 5 seconds (Paused)":   "paused",
+		"Exited (0) 1 hour ago":   "exited",
+		"Created":                 "created",
+		"Restarting (1) 1 second": "restarting",
+		"":                        "",
+	} {
+		if got := stateFromStatus(status); got != want {
+			t.Errorf("stateFromStatus(%q) = %q, want %q", status, got, want)
+		}
+	}
+	line := strings.Join([]string{strings.Repeat("c", 64), "witre2e-nerd", "nginx:alpine", "nginx", "", "Up 3 minutes", "2026-12-02 11:43:11.5 +0000 UTC", "", "", "0.0.0.0:18104->80/tcp", `{"nerdctl/name":"witre2e-nerd"}`}, listFieldSep)
+	got := parseDockerLikeList(line, "containerd")
+	if len(got) != 1 || got[0].State != "running" || got[0].Ports != "0.0.0.0:18104->80/tcp" || got[0].CreatedAt.IsZero() {
+		t.Errorf("nerdctl row parsed as %+v", got)
+	}
+}

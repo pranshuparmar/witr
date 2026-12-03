@@ -153,6 +153,9 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			continue
 		}
 		if cfg.Env && (res.Process.EnvUnreadable || res.Process.EnvHidden) {
+			if gone(p.PID) {
+				continue
+			}
 			reason := "insufficient permissions"
 			if !res.Process.EnvUnreadable {
 				reason = model.EnvHiddenReason

@@ -55,22 +55,22 @@ func detectContainer(ancestry []model.Process) *model.Source {
 	}
 
 	// Snap/Flatpak sandbox detection via environment variables, or, where
-	// they can't be read, the snap the process reader recognised.
+	// they can't be read, the snap the process reader recognised. A snap's
+	// own systemd service (the lxd daemon) is systemd's to explain; the
+	// Container line still names the snap.
 	if len(ancestry) > 0 {
 		target := ancestry[len(ancestry)-1]
-		if target.Container == "snap" || strings.HasPrefix(target.Container, "snap: ") {
+		snap := target.Container == "snap" || strings.HasPrefix(target.Container, "snap: ")
+		for _, e := range target.Env {
+			snap = snap || strings.HasPrefix(e, "SNAP_NAME=")
+		}
+		if snap && !inSnapService(ancestry) {
 			return &model.Source{
 				Type: model.SourceContainer,
 				Name: "snap",
 			}
 		}
 		for _, e := range target.Env {
-			if strings.HasPrefix(e, "SNAP_NAME=") {
-				return &model.Source{
-					Type: model.SourceContainer,
-					Name: "snap",
-				}
-			}
 			if strings.HasPrefix(e, "FLATPAK_ID=") {
 				return &model.Source{
 					Type: model.SourceContainer,

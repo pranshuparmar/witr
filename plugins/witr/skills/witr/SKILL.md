@@ -25,7 +25,7 @@ Always give a target and `--json`, or use `witr all`. Without a target, `--json`
 | Situation | Command |
 |-----------|---------|
 | Port already in use (`EADDRINUSE`) | `witr --port 3000 --json` |
-| A process by name | `witr node --json` (matches substrings; add `--exact` for the exact name; command lines are searched only when no process has the name) |
+| A process by name | `witr node --json` (matches substrings; command lines are searched only when no process has the name; `--exact` applies to both: the whole name, or a whole command-line argument or path segment) |
 | A known PID | `witr --pid 1234 --json` |
 | A container | `witr --container web --json` (name, image, Compose service or ID prefix) |
 | What holds a file or lock | `witr --file /var/lib/dpkg/lock --json` |
@@ -48,7 +48,7 @@ Check the exit code first:
 | 2 | Not found | Nothing on this system runs or listens there; say so. For a port, `Error` may say something outside this system (another WSL distro, a VM) holds it |
 | 3 | Permission denied | It belongs to another user; suggest re-running with `sudo`, and ask first |
 | 4 | Ambiguous or bad input | `Matches` lists the candidates: re-run with `--pid` for the right one, use `witr all <name> --json` to explain them all, or fix the input. Servers with same-named workers (nginx, postgres) list every worker; the one you want is usually the parent |
-| 5 | Internal error | Report the `Error` |
+| 5 | Internal error, or a container runtime didn't answer in time (`podman didn't answer within 10s`) | Report the `Error`; a runtime timeout may pass on a retry |
 | 6 | Found, but what started it can't be traced (Linux, macOS, FreeBSD) | The process that started it has exited; say so |
 
 With several targets, the most severe result wins.
@@ -61,7 +61,7 @@ Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
 - **Failed lookup:** `{Target, Error}`, plus `Matches` when the target was ambiguous.
 - **`--short --json`:** a list of `{PID, Command}`. Where the process that started one has exited, that entry also has `PPID` and `ParentExited: true`. The process's own entry (the last) names the `Target` it answers, as do `--tree`, `--warnings` and `--env` (`{Target, ...}`), so each entry of several targets' list stands on its own.
 - **A container whose processes aren't visible** (Docker Desktop, a VM): `{ContainerName, Image, Ports, ..., Warnings, Note}`, with the container's own warnings (no healthcheck, many restarts).
-- **`witr all --json`:** one object, `{CapturedAt, Hostname, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order (with `--short` or `--warnings`, their shapes instead). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it). With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
+- **`witr all --json`:** one object, `{CapturedAt, Hostname, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order, each with `Target` naming its PID (with `--short`, `--tree`, `--warnings` or `--env`, their shapes instead, without `Target`). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it). With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
 
 Match on fields and exit codes, not on wording: the text of `Error`, `Note`, `Description` and warnings can change between releases.
 

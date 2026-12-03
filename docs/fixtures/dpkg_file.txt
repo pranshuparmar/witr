@@ -3,7 +3,7 @@ Target      : unattended-upgr
 Process     : unattended-upgr (pid 33871)
 User        : root
 Command     : /usr/bin/python3 /usr/bin/unattended-upgrade --download-only
-Started     : 4 min ago (Tue 2026-12-01 07:00:32 +00:00)
+Started     : 4 min ago (Thu 2026-12-03 08:29:27 +00:00)
 
 Why It Exists :
   systemd (pid 1) → unattended-upgr (pid 33871)

@@ -123,19 +123,32 @@ func programNameOf(pid, comm string) string {
 	return untruncated(comm, argv0, commLen)
 }
 
-// resolveSystemdServiceMainPID tries to resolve a systemd service and returns its MainPID if running.
+// resolveSystemdServiceMainPID tries to resolve a systemd service and returns
+// its MainPID if running: a system service, or else one of the caller's own
+// user services.
 func resolveSystemdServiceMainPID(name string) (int, error) {
 	// Accept both foo and foo.service
 	svcName := name
 	if !strings.HasSuffix(svcName, ".service") {
 		svcName += ".service"
 	}
-	out, err := sysbin.Command("systemctl", "show", "-p", "MainPID", "--value", "--", svcName).Output()
+	pid, err := serviceMainPID("--system", svcName)
+	if err != nil && os.Geteuid() != 0 {
+		if userPID, userErr := serviceMainPID("--user", svcName); userErr == nil {
+			return userPID, nil
+		}
+	}
+	return pid, err
+}
+
+// serviceMainPID asks one service manager (scope "--system" or "--user") for
+// a service's main PID.
+func serviceMainPID(scope, svcName string) (int, error) {
+	out, err := sysbin.Command("systemctl", scope, "show", "-p", "MainPID", "--value", "--", svcName).Output()
 	if err != nil {
 		return 0, err
 	}
-	pidStr := strings.TrimSpace(string(out))
-	pid, err := strconv.Atoi(pidStr)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil || pid == 0 {
 		return 0, fmt.Errorf("service %q not running", svcName)
 	}

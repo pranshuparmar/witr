@@ -4,11 +4,8 @@ package proc
 
 import (
 	"errors"
-	"sync"
-	"time"
 	"unsafe"
 
-	"github.com/pranshuparmar/witr/internal/batch"
 	"golang.org/x/sys/windows"
 )
 
@@ -37,56 +34,31 @@ const (
 // to 8 bytes for their LARGE_INTEGER times, padding Go doesn't add on 32-bit.
 const threadEntrySize = (unsafe.Sizeof(systemThreadInformation{}) + 7) &^ 7
 
-// suspendedCache keeps one snapshot for a second, so a report that reads every
-// process in an ancestry chain takes it once.
-var suspendedCache struct {
-	sync.Mutex
-	at   time.Time
-	pids map[int]bool
-}
-
 // suspendedPIDs lists the processes whose threads are all suspended, which is
-// when Task Manager shows a process as "Suspended". One snapshot covers every
-// process, so the CLI and the TUI list share it. The map must not be modified.
+// when Task Manager shows a process as "Suspended". It comes from the process
+// snapshot's read, so the CLI and the TUI list share it. The map must not be
+// modified.
 func suspendedPIDs() map[int]bool {
-	suspendedCache.Lock()
-	defer suspendedCache.Unlock()
-	if suspendedCache.pids == nil || !batch.Fresh(time.Since(suspendedCache.at), time.Second) {
-		suspendedCache.pids, suspendedCache.at = readSuspendedPIDs(), time.Now()
+	s, err := cachedSystemProcesses()
+	if err != nil {
+		return map[int]bool{}
 	}
-	return suspendedCache.pids
+	return s.suspended
 }
 
-// ForgetSuspended drops the cached snapshot, so the next read sees a change
-// witr itself just made.
+// ForgetSuspended drops the cached process list, so the next read sees a
+// change witr itself just made.
 func ForgetSuspended() {
-	suspendedCache.Lock()
-	suspendedCache.pids = nil
-	suspendedCache.Unlock()
+	snapshotCacheMu.Lock()
+	snapshotCache = nil
+	snapshotCacheMu.Unlock()
 }
 
 // Suspended reports whether every thread of pid is suspended right now,
 // bypassing the cache.
-func Suspended(pid int) bool { return readSuspendedPIDs()[pid] }
-
-func readSuspendedPIDs() map[int]bool {
-	buf, err := systemProcessInformation()
-	if err != nil {
-		return map[int]bool{}
-	}
-	procSize := int(unsafe.Sizeof(windows.SYSTEM_PROCESS_INFORMATION{}))
-	out := map[int]bool{}
-	for off := 0; off+procSize <= len(buf); {
-		p := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buf[off]))
-		if allThreadsSuspended(buf[off:], p.NumberOfThreads) {
-			out[int(p.UniqueProcessID)] = true
-		}
-		if p.NextEntryOffset == 0 {
-			break
-		}
-		off += int(p.NextEntryOffset)
-	}
-	return out
+func Suspended(pid int) bool {
+	s, err := readSystemProcesses()
+	return err == nil && s.suspended[pid]
 }
 
 // allThreadsSuspended reads the thread entries that follow a process entry.

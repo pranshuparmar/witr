@@ -17,5 +17,11 @@ func commandAsOriginalUser(ctx context.Context, bin string, args ...string) *exe
 // rootWithoutSudo is false on Windows, which has no rootless runtimes.
 func rootWithoutSudo() bool { return false }
 
-// commandAsUID is never needed on Windows.
-func commandAsUID(context.Context, int, string, ...string) *exec.Cmd { return nil }
+// CommandAsUID is never needed on Windows.
+func CommandAsUID(context.Context, int, string, ...string) *exec.Cmd { return nil }
+
+// rootStoreVisible is false on Windows, which has no sudo.
+var rootStoreVisible = func(string) bool { return false }
+
+// rootCommand is never needed on Windows.
+var rootCommand = func(context.Context, string, ...string) *exec.Cmd { return nil }

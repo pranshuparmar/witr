@@ -24,6 +24,11 @@ var (
 	// program that is only ad-hoc signed.
 	ErrSocketsHidden = errors.New("other users' sockets are hidden from witr")
 
+	// ErrFileUncheckable means the system won't say which process holds the
+	// file: access to it is denied, or Windows keeps it for its own use. A
+	// permission error (exit 3), not a failure of witr's.
+	ErrFileUncheckable = errors.New("can't check which process holds")
+
 	// ErrUnsupported means the operation is unavailable on this platform
 	// (e.g. resolving by file on Windows).
 	ErrUnsupported = errors.New("not supported on this platform")

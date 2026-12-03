@@ -702,6 +702,7 @@ Hostname string
 Notes[] string
 Total number
 Tree[].Children[].Command string
+Tree[].Children[].Context bool
 Tree[].Children[].PID number
 Tree[].Children[].PPID number
 Tree[].Children[].ParentExited bool
@@ -713,5 +714,8 @@ Tree[].Context bool
 Tree[].PID number
 Tree[].PPID number
 Tree[].ParentExited bool
+Tree[].Source.Name string
+Tree[].Source.Type string
+Tree[].Warnings[] string
 Version string
 

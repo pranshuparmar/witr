@@ -3,7 +3,7 @@ Target      : node
 Process     : node (pid 14233)
 User        : deploy
 Command     : node /srv/expense-manager/index.js
-Started     : 2 days ago (Sun 2026-11-29 07:04:32 +00:00)
+Started     : 2 days ago (Tue 2026-12-01 08:33:27 +00:00)
 
 Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
@@ -22,6 +22,8 @@ Memory:
   Virtual  : 1.1 GB
   Resident : 179.0 MB
   Shared   : 40.0 MB
+  Code     : 80.0 MB
+  Data     : 140.0 MB
 
 I/O Statistics:
   Read  : 15.0 MB (2140 ops)

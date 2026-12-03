@@ -15,8 +15,6 @@ const (
 	PROCESS_QUERY_INFORMATION         = 0x0400
 	PROCESS_VM_READ                   = 0x0010
 	PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-
-	TH32CS_SNAPPROCESS = 0x00000002
 )
 
 var (
@@ -26,9 +24,6 @@ var (
 	procReadProcessMem            = modkernel32.NewProc("ReadProcessMemory")
 	procGetProcessTimes           = modkernel32.NewProc("GetProcessTimes")
 	procQueryFullProcessImageName = modkernel32.NewProc("QueryFullProcessImageNameW")
-	procCreateToolhelp32Snapshot  = modkernel32.NewProc("CreateToolhelp32Snapshot")
-	procProcess32First            = modkernel32.NewProc("Process32FirstW")
-	procProcess32Next             = modkernel32.NewProc("Process32NextW")
 )
 
 type processBasicInformation struct {
@@ -56,19 +51,6 @@ type rtlUserProcessParameters struct {
 	ImagePathName          unicodeString
 	CommandLine            unicodeString
 	Environment            uintptr
-}
-
-type PROCESSENTRY32 struct {
-	Size            uint32
-	CntUsage        uint32
-	ProcessID       uint32
-	DefaultHeapID   uintptr
-	ModuleID        uint32
-	CntThreads      uint32
-	ParentProcessID uint32
-	PriClassBase    int32
-	Flags           uint32
-	ExeFile         [260]uint16
 }
 
 type Win32ProcessInfo struct {

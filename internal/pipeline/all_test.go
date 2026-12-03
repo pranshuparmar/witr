@@ -194,6 +194,18 @@ func TestAnalyzeAllEnvUnreadable(t *testing.T) {
 	if !slices.Contains(pids(snap), 200) {
 		t.Error("without --env the environment doesn't matter")
 	}
+
+	// One that exited while it was read is skipped, like any process that
+	// exits before its turn.
+	r = f.results[300]
+	r.Process.EnvUnreadable = true
+	f.results[300] = r
+	f.install(t)
+	gone = func(pid int) bool { return pid == 300 }
+	snap, _, _ = AnalyzeAll(AllConfig{Env: true})
+	if slices.Contains(pids(snap), 300) || len(snap.Errors) != 1 || snap.Errors[0].PID != 200 {
+		t.Errorf("--env should skip an environment that went with its process, got %v / %+v", pids(snap), snap.Errors)
+	}
 }
 
 func TestAnalyzeAllListFailure(t *testing.T) {

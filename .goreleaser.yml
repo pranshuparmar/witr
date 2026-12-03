@@ -48,6 +48,9 @@ archives:
 checksum:
   name_template: SHA256SUMS
   algorithm: sha256
+  # The man pages released beside the binaries, so install.sh can check them.
+  extra_files:
+    - glob: docs/cli/*.1
 
 nfpms:
   - id: witr

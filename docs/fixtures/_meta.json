@@ -167,8 +167,146 @@
       "args": "--port 8081 --port 6379 --short",
       "kind": "all",
       "name": "all_port_container"
+    },
+    {
+      "args": "witr --json",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_mode_without_target"
+    },
+    {
+      "args": "witr --short --tree",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_modes_without_target"
+    },
+    {
+      "args": "witr -i --json",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_interactive_mode"
+    },
+    {
+      "args": "witr -i --pid abc",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_interactive_bad_pid"
+    },
+    {
+      "args": "witr -i --pid ''",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_interactive_empty_pid"
+    },
+    {
+      "args": "witr --pid abc",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_bad_pid"
+    },
+    {
+      "args": "witr --pid 0",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_zero_pid"
+    },
+    {
+      "args": "witr --pid 1.5",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_fraction_pid"
+    },
+    {
+      "args": "witr --pid 99999999999999999999",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_huge_pid"
+    },
+    {
+      "args": "witr --port 70000",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_port_range"
+    },
+    {
+      "args": "witr --port http",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_port_word"
+    },
+    {
+      "args": "witr --pid ''",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_empty_pid"
+    },
+    {
+      "args": "witr --pid ' '",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_blank_pid"
+    },
+    {
+      "args": "witr --file ''",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_empty_file"
+    },
+    {
+      "args": "witr --container ''",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_empty_container"
+    },
+    {
+      "args": "witr ''",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_empty_name"
+    },
+    {
+      "args": "witr --pid '' --json",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_empty_pid_json"
+    },
+    {
+      "args": "witr --pid '' --env",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_empty_env"
+    },
+    {
+      "args": "witr --pid abc --port 0 --no-color",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_several"
+    },
+    {
+      "args": "witr --pid abc --port 0 --json",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_several_json"
+    },
+    {
+      "args": "witr help nosuch",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_help_topic"
+    },
+    {
+      "args": "witr completion",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_completion"
+    },
+    {
+      "args": "witr completion tcsh",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_completion_shell"
     }
   ],
-  "generatedAtMs": 1796108672171,
+  "generatedAtMs": 1796286807536,
   "world": "webbox"
 }

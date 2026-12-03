@@ -103,6 +103,16 @@ func TestResolveAncestryExplainsUnreadableTarget(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "insufficient permissions") {
 		t.Errorf("a hidden target should say it can't be read, got %v", err)
 	}
+	// Under hidepid the read itself says the process doesn't exist, as
+	// Linux's ReadProcess does; the message mustn't repeat that after saying
+	// it exists.
+	hidden := func(pid int) (model.Process, error) {
+		return model.Process{}, fmt.Errorf("process %d does not exist", pid)
+	}
+	_, err = resolveAncestry(1, hidden, func(int) bool { return false })
+	if err == nil || strings.Contains(err.Error(), "does not exist") || !strings.Contains(err.Error(), "process 1 exists but can't be read") {
+		t.Errorf("the hidden target's message contradicts itself: %v", err)
+	}
 }
 
 func TestResolveAncestryDoesNotClaimHiddenParentExited(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"strings"
 	"testing"
 
@@ -68,12 +69,12 @@ func TestHandleResolveErrorOwnerUnknown(t *testing.T) {
 	defer func() { containerByPort, ownersHidden = orig, origHidden }()
 	ownersHidden = func() bool { return true }
 	lookups := 0
-	containerByPort = func(port int, proto string) *model.ContainerMatch {
+	containerByPort = func(port int, proto string) (*model.ContainerMatch, error) {
 		if port != 18090 || proto != "" {
 			t.Errorf("container lookup for %d/%q, want 18090 over either protocol", port, proto)
 		}
 		lookups++
-		return nil
+		return nil, nil
 	}
 	port := model.Target{Type: model.TargetPort, Value: "18090"}
 	run := func(err error, flags appFlags, multi bool) (int, string, string, []string) {
@@ -121,12 +122,33 @@ func TestHandleResolveErrorOwnerUnknown(t *testing.T) {
 	}
 }
 
+// A container runtime that didn't answer may publish the port, so a port no
+// visible process holds is neither "try sudo" nor "nothing there": witr says
+// it can't tell (exit 5).
+func TestHandleResolveErrorRuntimeTimeout(t *testing.T) {
+	orig, origHidden := containerByPort, ownersHidden
+	defer func() { containerByPort, ownersHidden = orig, origHidden }()
+	ownersHidden = func() bool { return true }
+	containerByPort = func(int, string) (*model.ContainerMatch, error) {
+		return nil, &procpkg.RuntimeTimeoutError{Runtimes: []string{"podman"}}
+	}
+	port := model.Target{Type: model.TargetPort, Value: "18093"}
+	cmd := &cobra.Command{}
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	code := handleResolveError(cmd, &out, output.NewPrinter(&out), port, target.ErrSocketOwnerUnknown, appFlags{}, false, nil)
+	if code != ExitInternalError || !strings.Contains(errOut.String(), "can't tell which container publishes port 18093: podman didn't answer") || strings.Contains(errOut.String(), "sudo") {
+		t.Errorf("exit %d, stderr %q", code, errOut.String())
+	}
+}
+
 // When the port's socket shows whose it is, every output mode says so.
 func TestHandleResolveErrorNamesHiddenOwner(t *testing.T) {
 	orig, origHidden := containerByPort, ownersHidden
 	defer func() { containerByPort, ownersHidden = orig, origHidden }()
 	ownersHidden = func() bool { return true }
-	containerByPort = func(int, string) *model.ContainerMatch { return nil }
+	containerByPort = func(int, string) (*model.ContainerMatch, error) { return nil, nil }
 	err := fmt.Errorf("%w; it belongs to postgres", target.ErrSocketOwnerUnknown)
 	port := model.Target{Type: model.TargetPort, Value: "5432"}
 
@@ -151,7 +173,7 @@ func TestHandleResolveErrorNamesHiddenOwner(t *testing.T) {
 func TestHandleResolveErrorHeldOutside(t *testing.T) {
 	orig, origHidden, origWSL := containerByPort, ownersHidden, onWSL
 	defer func() { containerByPort, ownersHidden, onWSL = orig, origHidden, origWSL }()
-	containerByPort = func(int, string) *model.ContainerMatch { return nil }
+	containerByPort = func(int, string) (*model.ContainerMatch, error) { return nil, nil }
 	ownersHidden = func() bool { return false }
 	err := fmt.Errorf("%w; it belongs to root", target.ErrSocketOwnerUnknown)
 	port := model.Target{Type: model.TargetPort, Value: "6443"}
@@ -189,7 +211,7 @@ func TestHandleResolveErrorSocketsHidden(t *testing.T) {
 	orig := containerByPort
 	defer func() { containerByPort = orig }()
 	lookups := 0
-	containerByPort = func(int, string) *model.ContainerMatch { lookups++; return nil }
+	containerByPort = func(int, string) (*model.ContainerMatch, error) { lookups++; return nil, nil }
 	err := fmt.Errorf("no process of yours is listening on port 5353, and %w", target.ErrSocketsHidden)
 	port := model.Target{Type: model.TargetPort, Value: "5353"}
 	run := func(flags appFlags, multi bool) (int, string, string, []string) {
@@ -211,7 +233,9 @@ func TestHandleResolveErrorSocketsHidden(t *testing.T) {
 		entry.Error != "no process of yours is listening on port 5353, and other users' sockets are hidden from witr (try sudo)" {
 		t.Errorf("json: exit %d, stdout %q", code, out)
 	}
-	if code, out, _, _ := run(appFlags{}, true); code != ExitPermission || !strings.Contains(out, "(try sudo)") {
+	// With several targets the section carries what one target prints on
+	// stderr, hint included.
+	if code, out, _, _ := run(appFlags{}, true); code != ExitPermission || !strings.HasPrefix(out, "Error: no process of yours") || !strings.Contains(out, "\nmacOS hides other users' sockets") || !strings.Contains(out, "Try running with sudo") {
 		t.Errorf("multi-target: exit %d, output %q", code, out)
 	}
 	if lookups != 3 {

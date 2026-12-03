@@ -49,6 +49,7 @@ let failed = 0;
 let passed = 0;
 
 for (const c of meta.cases) {
+  if (c.kind === 'usage') continue;
   for (const [color, ext] of [[false, '.txt'], [true, '.ansi']]) {
     const path = join(fixturesDir, c.name + ext);
     if (!existsSync(path)) { console.error(`✗ ${c.name}${ext}: golden file missing`); failed++; continue; }
@@ -61,6 +62,20 @@ for (const c of meta.cases) {
       console.error(`\n✗ MISMATCH ${c.name}${ext} (${c.mode} ${c.kind} ${c.value})`);
       printDiff(golden, got);
     }
+  }
+}
+
+// Command lines witr rejects before looking at the machine print the same
+// text and exit with the same code in the playground.
+for (const c of meta.cases.filter((x) => x.kind === 'usage')) {
+  const golden = readFileSync(join(fixturesDir, c.name + '.txt'), 'utf8');
+  const r = new Shell(structuredClone(world)).exec(c.args);
+  if (r.output === golden && String(r.exit) === c.exit && !r.action) {
+    passed++;
+  } else {
+    failed++;
+    console.error(`\n✗ MISMATCH ${c.name}.txt (${c.args}): exit ${r.exit}${r.action ? ` (${r.action})` : ''}, want ${c.exit}`);
+    printDiff(golden, r.output);
   }
 }
 

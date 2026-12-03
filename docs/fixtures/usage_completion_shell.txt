@@ -1,0 +1,1 @@
+Error: unknown command "tcsh" for "witr completion"

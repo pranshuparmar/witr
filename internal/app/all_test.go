@@ -173,6 +173,9 @@ func TestAllHint(t *testing.T) {
 		{model.Target{Type: model.TargetPort, Value: "80"}, true, true, "witr all --port 80 --env"},
 		{model.Target{Type: model.TargetFile, Value: "/var/lib/it's"}, false, false, `witr all --file '/var/lib/it'\''s'`},
 		{model.Target{Type: model.TargetPID, Value: "1"}, false, false, ""},
+		// A name that looks like a flag goes after "--".
+		{model.Target{Type: model.TargetName, Value: "-bash"}, true, true, "witr all --exact --env -- -bash"},
+		{model.Target{Type: model.TargetName, Value: "--x y"}, false, false, "witr all -- '--x y'"},
 	}
 	for _, tc := range cases {
 		if got := allHint(tc.t, tc.exact, tc.env); got != tc.want {

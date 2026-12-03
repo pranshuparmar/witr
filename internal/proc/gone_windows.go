@@ -2,7 +2,13 @@
 
 package proc
 
-import "syscall"
+import (
+	"errors"
+	"math"
+	"syscall"
+
+	"golang.org/x/sys/windows"
+)
 
 // stillActive is the exit code Windows reports for a running process.
 const stillActive = 259
@@ -12,20 +18,26 @@ const stillActive = 259
 // the system snapshot.
 func processGone(int) bool { return true }
 
-// Gone reports whether pid no longer names a running process: it is missing
-// from the system snapshot, or it has exited and only a handle keeps it. When
-// the snapshot can't be taken, the process is assumed to exist.
+// Gone reports whether pid no longer names a running process: Windows has no
+// process by that ID, or it has exited and only a handle keeps it. It asks
+// Windows itself, not the process snapshot, which witr all keeps for its whole
+// run. A process that can't be opened for another reason (a protected one)
+// exists.
 func Gone(pid int) bool {
-	procs, err := enumerateProcesses()
+	if pid <= 0 || uint64(pid) > math.MaxUint32 {
+		return true
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return false
+		return errors.Is(err, windows.ERROR_INVALID_PARAMETER)
 	}
-	for _, p := range procs {
-		if p.PID == pid {
-			return processExited(pid)
-		}
+	defer func() { _ = windows.CloseHandle(h) }()
+	// Windows ignores a PID's two low bits: asking for 5 opens process 4.
+	if id, err := windows.GetProcessId(h); err == nil && int(id) != pid {
+		return true
 	}
-	return true
+	var code uint32
+	return windows.GetExitCodeProcess(h, &code) == nil && code != stillActive
 }
 
 // processExited reports whether pid has exited even though its process object

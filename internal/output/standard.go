@@ -97,7 +97,14 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		return
 	}
 
-	target := SanitizeTerminal(r.Ancestry[len(r.Ancestry)-1].Command)
+	// A port's socket-activated service (a systemd socket unit's service, a
+	// launchd job) answers it before it starts, while its socket's holder,
+	// PID 1, ends the chain.
+	target := r.Ancestry[len(r.Ancestry)-1].Command
+	if r.ResolvedTarget != "" {
+		target = r.ResolvedTarget
+	}
+	target = SanitizeTerminal(target)
 	if colorEnabled {
 		out.Printf("%sTarget%s      : %s\n\n", ColorBlue, ColorReset, target)
 	} else {
@@ -439,28 +446,28 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		if proc.Memory.VMS > 0 || proc.Memory.RSS > 0 {
 			if colorEnabled {
 				out.Printf("\n%sMemory%s:\n", ColorGreen, ColorReset)
-				if proc.Memory.VMS > 0 {
-					out.Printf("  Virtual  : %s\n", formatBytes(proc.Memory.VMS))
-				}
-				out.Printf("  Resident : %s\n", formatBytes(proc.Memory.RSS))
-				if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
-					out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
-				}
-				if proc.Memory.Shared > 0 {
-					out.Printf("  Shared   : %s\n", formatBytes(proc.Memory.Shared))
-				}
 			} else {
 				out.Printf("\nMemory:\n")
-				if proc.Memory.VMS > 0 {
-					out.Printf("  Virtual  : %s\n", formatBytes(proc.Memory.VMS))
-				}
-				out.Printf("  Resident : %s\n", formatBytes(proc.Memory.RSS))
-				if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
-					out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
-				}
-				if proc.Memory.Shared > 0 {
-					out.Printf("  Shared   : %s\n", formatBytes(proc.Memory.Shared))
-				}
+			}
+			if proc.Memory.VMS > 0 {
+				out.Printf("  Virtual  : %s\n", formatBytes(proc.Memory.VMS))
+			}
+			out.Printf("  Resident : %s\n", formatBytes(proc.Memory.RSS))
+			if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
+				out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
+			}
+			if proc.Memory.Shared > 0 {
+				out.Printf("  Shared   : %s\n", formatBytes(proc.Memory.Shared))
+			}
+			// Code, data and dirty pages, where the system reports them (Linux).
+			if proc.Memory.Text > 0 {
+				out.Printf("  Code     : %s\n", formatBytes(proc.Memory.Text))
+			}
+			if proc.Memory.Data > 0 {
+				out.Printf("  Data     : %s\n", formatBytes(proc.Memory.Data))
+			}
+			if proc.Memory.Dirty > 0 {
+				out.Printf("  Dirty    : %s\n", formatBytes(proc.Memory.Dirty))
 			}
 		}
 

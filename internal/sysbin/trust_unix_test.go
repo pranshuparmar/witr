@@ -272,7 +272,13 @@ func TestToolAsRoot(t *testing.T) {
 // TestTrustedLive checks the real filesystem: a program in a temporary folder
 // is never trusted, whoever runs the test.
 func TestTrustedLive(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "tool")
+	dir := t.TempDir()
+	// Whatever folder holds the temporary ones (root's own, as root), a
+	// folder anyone may write to is never trusted.
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "tool")
 	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
