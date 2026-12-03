@@ -37,6 +37,9 @@ var (
 
 	placeholderStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
 
+	// noteStyle is a one-line note above the footer, cut to fit.
+	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors).PaddingLeft(1).MaxHeight(1)
+
 	// The layout reserves one line for the footer: text that doesn't fit is
 	// cut rather than wrapped onto a second line.
 	footerStyle = lipgloss.NewStyle().
@@ -174,6 +177,7 @@ type MainModel struct {
 	lockInput          textInput
 	locks              []*model.LockedFile
 	filteredLocks      []*model.LockedFile
+	lockNote           string // what the lock scan couldn't cover (macOS)
 	statusMsg          string // transient status/error message shown in status line
 	width              int
 	height             int

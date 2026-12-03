@@ -219,9 +219,42 @@ func TestUpdateDataListMessages(t *testing.T) {
 		t.Errorf("container list message: containers = %d, want 1", len(m.containers))
 	}
 
-	m, _ = step(t, m, []*model.LockedFile{{PID: 1, Path: "/a"}})
+	m.activeTab = tabLocks
+	m, _ = step(t, m, lockListMsg{locks: []*model.LockedFile{{PID: 1, Path: "/a"}}, note: "Your processes only."})
+	if len(m.locks) != 1 || m.lockNote != "Your processes only." {
+		t.Errorf("lock list message: locks = %d, note %q; want 1 and the note", len(m.locks), m.lockNote)
+	}
+}
+
+// A lock scan that finishes after the user left the Locks tab, or switched
+// between locks and open files, is dropped rather than shown.
+func TestUpdateIgnoresStaleLockScan(t *testing.T) {
+	m := InitialModel("test")
+	m, _ = step(t, m, lockListMsg{locks: []*model.LockedFile{{PID: 1, Path: "/a"}}})
+	if m.locks != nil {
+		t.Errorf("scan kept on the Processes tab: %d locks", len(m.locks))
+	}
+	m.activeTab = tabLocks
+	m.showAllFiles = true
+	m, _ = step(t, m, lockListMsg{all: false, locks: []*model.LockedFile{{PID: 1, Path: "/a"}}})
+	if m.locks != nil {
+		t.Errorf("locks-only scan kept in open-files mode: %d locks", len(m.locks))
+	}
+}
+
+// Leaving the Locks tab frees its list (F18: thousands of open files stayed
+// in memory for the rest of the session).
+func TestLeavingLocksTabDropsList(t *testing.T) {
+	m := InitialModel("test")
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.activeTab = tabLocks
+	m, _ = step(t, m, lockListMsg{locks: []*model.LockedFile{{PID: 1, Path: "/a"}}, note: "n"})
 	if len(m.locks) != 1 {
-		t.Errorf("lock list message: locks = %d, want 1", len(m.locks))
+		t.Fatalf("locks = %d, want 1", len(m.locks))
+	}
+	m, _ = step(t, m, keyRunes("1"))
+	if m.locks != nil || m.filteredLocks != nil || m.lockNote != "" || len(m.lockTable.Rows()) != 0 {
+		t.Errorf("after leaving the tab: locks %v, filtered %v, note %q, rows %d", m.locks, m.filteredLocks, m.lockNote, len(m.lockTable.Rows()))
 	}
 }
 

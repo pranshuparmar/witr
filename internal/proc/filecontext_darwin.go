@@ -3,7 +3,6 @@
 package proc
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -38,39 +37,14 @@ func GetFileContext(pid int) *model.FileContext {
 	return nil
 }
 
-// getOpenFileCount returns the number of open files and the limit for a process
+// getOpenFileCount returns how many descriptors the process has open, the
+// count its descriptor limit applies to, and that limit.
 func getOpenFileCount(pid int) (int, int) {
-	// Use lsof to count open files
-	// lsof -p <pid> returns all open files. lsof may exit non-zero when one
-	// of the process's FDs is inaccessible while still emitting valid data
-	// on stdout; salvage stdout when present.
-	var openFiles int
-	if rows, ok := lsofListing(pid); ok {
-		if len(rows) == 0 {
-			return 0, 0
-		}
-		openFiles = len(rows)
-	} else {
-		out, err := toolCommand("lsof", "-p", strconv.Itoa(pid)).Output()
-		if err != nil && len(out) == 0 {
-			return 0, 0
-		}
-
-		// Count lines (subtract 1 for header)
-		for line := range strings.Lines(string(out)) {
-			if strings.TrimSpace(line) != "" {
-				openFiles++
-			}
-		}
-		if openFiles > 0 {
-			openFiles-- // Subtract header line
-		}
+	fds, err := listFDs(pid)
+	if err != nil || len(fds) == 0 {
+		return 0, 0
 	}
-
-	// Get file limit using launchctl or ulimit
-	fileLimit := getFileLimit(pid)
-
-	return openFiles, fileLimit
+	return len(fds), getFileLimit(pid)
 }
 
 // getFileLimit returns the file descriptor limit for a process
@@ -96,92 +70,8 @@ func getFileLimit(pid int) int {
 	return 256
 }
 
-// lsofListing returns pid's rows of the run's open-file listing, and whether
-// the run listed it.
-func lsofListing(pid int) ([]string, bool) {
-	t := prefetched()
-	if t == nil || !t.full || !t.asked[pid] {
-		return nil, false
-	}
-	return t.rows[pid], true
-}
-
-// getLockedFiles returns files with locks held by the process
+// getLockedFiles returns the files the process holds a lock on, read from
+// the kernel as ListLockedFiles does.
 func getLockedFiles(pid int) []string {
-	var locked []string
-
-	// Use lsof to find locked files
-	// -p <pid> for specific process
-	// Look for lock indicators in the output
-	// lsof may exit non-zero when one of the process's FDs is inaccessible
-	// while still emitting valid data on stdout; salvage stdout when present.
-	var out []byte
-	rows, listed := lsofListing(pid)
-	if listed {
-		out = []byte(prefetched().names[pid])
-		if len(out) == 0 {
-			return locked
-		}
-	} else {
-		var err error
-		if out, err = toolCommand("lsof", "-p", strconv.Itoa(pid), "-F", "fn").Output(); err != nil && len(out) == 0 {
-			return locked
-		}
-	}
-
-	// Parse lsof -F output
-	// f = file descriptor info
-	// n = file name
-	var currentFD string
-	for line := range strings.Lines(string(out)) {
-		if len(line) == 0 {
-			continue
-		}
-		switch line[0] {
-		case 'f':
-			currentFD = strings.TrimSpace(line[1:])
-		case 'n':
-			fileName := strings.TrimSpace(line[1:])
-			// Check if this FD indicates a lock
-			// Common lock indicators: .lock files, fcntl locks shown with 'l' type
-			if strings.HasSuffix(fileName, ".lock") ||
-				strings.HasSuffix(fileName, ".pid") ||
-				strings.Contains(fileName, "/lock") {
-				if !slices.Contains(locked, fileName) {
-					locked = append(locked, fileName)
-				}
-			}
-			_ = currentFD // Used for future lock type detection
-		}
-	}
-
-	// Also check for actual fcntl/flock locks using lsof -F with lock info
-	var out2 []byte
-	var err error
-	if listed {
-		out2 = []byte(strings.Join(rows, "\n"))
-	} else {
-		out2, err = toolCommand("lsof", "-p", strconv.Itoa(pid)).Output()
-	}
-	if err == nil || len(out2) > 0 {
-		for line := range strings.Lines(string(out2)) {
-			fields := strings.Fields(line)
-			// Look for lock type indicators (varies by lsof version)
-			// Typically shows "r" for read lock, "w" for write lock, "R" for read lock on entire file
-			if len(fields) >= 5 {
-				lockType := fields[4]
-				if lockType == "r" || lockType == "w" || lockType == "R" || lockType == "W" {
-					// This file has a lock
-					if len(fields) >= 9 {
-						fileName := fields[8]
-						if !slices.Contains(locked, fileName) {
-							locked = append(locked, fileName)
-						}
-					}
-				}
-			}
-		}
-	}
-
-	return locked
+	return lockedPathsOf(pid, newLockProbeGuard())
 }

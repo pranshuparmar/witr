@@ -178,3 +178,25 @@ func TestFooterStaysOneLine(t *testing.T) {
 		t.Errorf("footer height = %d, want its rule plus one line", got)
 	}
 }
+
+// The Locks tab shows what the scan couldn't cover on the line above the
+// footer, cut to one line.
+func TestViewLocksNote(t *testing.T) {
+	m := sized(t, 120, 40)
+	m.activeTab = tabLocks
+	m.lockNote = "Your processes only; sudo shows every user's locks. " + strings.Repeat("x", 300)
+	out := m.View()
+	if !strings.Contains(out, "Your processes only") {
+		t.Error("lock note missing from the Locks tab")
+	}
+	if strings.Contains(out, "use sudo for full paths") {
+		t.Error("the generic sudo hint should give way to the note")
+	}
+	if got := lipgloss.Height(out); got > 40 {
+		t.Errorf("view height %d with a long note, want at most 40", got)
+	}
+	m.activeTab = tabProcesses
+	if strings.Contains(m.View(), "Your processes only") {
+		t.Error("lock note shown outside the Locks tab")
+	}
+}

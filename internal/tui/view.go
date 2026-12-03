@@ -205,7 +205,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		helpText = fmt.Sprintf("Total: %d | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", len(m.containerTable.Rows()))
 	case tabLocks:
 		hint := ""
-		if os.Geteuid() != 0 {
+		if os.Geteuid() != 0 && m.lockNote == "" {
 			hint = " (use sudo for full paths)"
 		}
 		mode := "LOCKED"
@@ -228,6 +228,9 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 	}
 	aboveFooter := spacerStyle.Render("")
+	if m.activeTab == tabLocks && m.lockNote != "" {
+		aboveFooter = noteStyle.Width(m.width - 4).Render(output.SanitizeTerminalLine(m.lockNote))
+	}
 	if m.actionActive() && m.actionTarget != nil {
 		footerContent = m.actionFooter()
 		aboveFooter = actionTargetStyle.Width(m.width - 4).Render(actionTargetLine(*m.actionTarget, m.width-6))

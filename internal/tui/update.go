@@ -27,6 +27,18 @@ func waitTick() tea.Cmd {
 }
 
 func (m MainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	// The lock list can hold thousands of open files: drop it on leaving the
+	// tab rather than keep it for the rest of the session. It's read again
+	// on coming back.
+	if nm, ok := next.(MainModel); ok && nm.activeTab != tabLocks && nm.locks != nil {
+		nm.dropLocks()
+		next = nm
+	}
+	return next, cmd
+}
+
+func (m MainModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tickMsg:
 		return m.handleTick(msg)
@@ -44,7 +56,7 @@ func (m MainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handlePortList(msg)
 	case []*model.ContainerMatch:
 		return m.handleContainerList(msg)
-	case []*model.LockedFile:
+	case lockListMsg:
 		return m.handleLockList(msg)
 	case treeMsg:
 		return m.handleTree(msg)
@@ -564,10 +576,25 @@ func (m MainModel) handleContainerList(msg []*model.ContainerMatch) (tea.Model, 
 	return m, nil
 }
 
-func (m MainModel) handleLockList(msg []*model.LockedFile) (tea.Model, tea.Cmd) {
-	m.locks = msg
+func (m MainModel) handleLockList(msg lockListMsg) (tea.Model, tea.Cmd) {
+	if m.activeTab != tabLocks || msg.all != m.showAllFiles {
+		return m, nil // finished after leaving the tab or changing mode
+	}
+	m.locks = msg.locks
+	if m.locks == nil {
+		m.locks = []*model.LockedFile{}
+	}
+	m.lockNote = msg.note
 	m.updateLockTable()
 	return m, nil
+}
+
+// dropLocks forgets the lock list and its rows.
+func (m *MainModel) dropLocks() {
+	m.locks = nil
+	m.filteredLocks = nil
+	m.lockNote = ""
+	m.lockTable.SetRows(nil)
 }
 
 func (m MainModel) handleTree(msg treeMsg) (tea.Model, tea.Cmd) {
@@ -1199,9 +1226,7 @@ func (m MainModel) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.activeTab == tabLocks {
 			m.showAllFiles = !m.showAllFiles
-			m.locks = nil
-			m.filteredLocks = nil
-			m.lockTable.SetRows(nil)
+			m.dropLocks()
 			m.lockTable.SetCursor(0)
 			return m, m.refreshLocks()
 		}

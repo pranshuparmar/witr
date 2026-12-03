@@ -58,12 +58,23 @@ func (m MainModel) refreshContainers() tea.Cmd {
 	}
 }
 
+// lockListMsg is one scan for the Locks tab: all says whether it includes
+// every open file, so a scan that finishes after the mode changed is dropped.
+type lockListMsg struct {
+	all   bool
+	locks []*model.LockedFile
+	note  string
+}
+
 func (m MainModel) refreshLocks() tea.Cmd {
+	all := m.showAllFiles
 	return func() tea.Msg {
-		if m.showAllFiles {
-			return mergeLocksAndOpenFiles(proc.ListLockedFiles(), proc.ListAllOpenFiles())
+		locks := proc.ListLockedFiles()
+		note := proc.LockNote()
+		if all {
+			locks = mergeLocksAndOpenFiles(locks, proc.ListAllOpenFiles())
 		}
-		return proc.ListLockedFiles()
+		return lockListMsg{all: all, locks: locks, note: note}
 	}
 }
 

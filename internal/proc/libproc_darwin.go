@@ -61,9 +61,14 @@ const (
 	// default per-process limit.
 	maxListedFDs = 1 << 18
 
-	// Bits of proc_fileinfo.fi_openflags, the open file's flags.
-	openFlagRead  = 0x0001 // FREAD
-	openFlagWrite = 0x0002 // FWRITE
+	// Bits of proc_fileinfo.fi_openflags, the open file's flags. These two are
+	// the kernel's own (sys/fcntl.h, kernel-private): FHASLOCK is set while the
+	// open file holds a flock() lock (or was opened with O_EXLOCK/O_SHLOCK),
+	// FWASLOCKED once fcntl() byte-range locking has been used through it.
+	openFlagRead      = 0x0001 // FREAD
+	openFlagWrite     = 0x0002 // FWRITE
+	openFlagHasLock   = 0x4000
+	openFlagWasLocked = 0x10000
 )
 
 // Field offsets.
