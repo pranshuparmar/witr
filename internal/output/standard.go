@@ -469,18 +469,18 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			if colorEnabled {
 				out.Printf("\n%sI/O Statistics%s:\n", ColorGreen, ColorReset)
 				if proc.IO.ReadBytes > 0 {
-					out.Printf("  Read  : %s (%d ops)\n", formatBytes(proc.IO.ReadBytes), proc.IO.ReadOps)
+					out.Printf("  Read  : %s%s\n", formatBytes(proc.IO.ReadBytes), ioOps(proc.IO.ReadOps))
 				}
 				if proc.IO.WriteBytes > 0 {
-					out.Printf("  Write : %s (%d ops)\n", formatBytes(proc.IO.WriteBytes), proc.IO.WriteOps)
+					out.Printf("  Write : %s%s\n", formatBytes(proc.IO.WriteBytes), ioOps(proc.IO.WriteOps))
 				}
 			} else {
 				out.Printf("\nI/O Statistics:\n")
 				if proc.IO.ReadBytes > 0 {
-					out.Printf("  Read  : %s (%d ops)\n", formatBytes(proc.IO.ReadBytes), proc.IO.ReadOps)
+					out.Printf("  Read  : %s%s\n", formatBytes(proc.IO.ReadBytes), ioOps(proc.IO.ReadOps))
 				}
 				if proc.IO.WriteBytes > 0 {
-					out.Printf("  Write : %s (%d ops)\n", formatBytes(proc.IO.WriteBytes), proc.IO.WriteOps)
+					out.Printf("  Write : %s%s\n", formatBytes(proc.IO.WriteBytes), ioOps(proc.IO.WriteOps))
 				}
 			}
 		}
@@ -839,4 +839,13 @@ func printLogs(out Printer, logs string, colorEnabled bool) {
 	} else {
 		out.Printf("Logs        : %s\n", logs)
 	}
+}
+
+// ioOps is the operation count after an I/O byte total, when the system
+// counts operations: macOS reports bytes only.
+func ioOps(n uint64) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%d ops)", n)
 }

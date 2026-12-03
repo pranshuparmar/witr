@@ -106,3 +106,26 @@ func fdLabel() string {
 	label, _ := fdSummary(model.Process{})
 	return label
 }
+
+// macOS counts I/O bytes but not operations: no "(0 ops)" beside them.
+func TestRenderStandardVerboseIOWithoutOps(t *testing.T) {
+	r := richVerboseResult()
+	proc := r.Ancestry[len(r.Ancestry)-1]
+	proc.IO = model.IOStats{ReadBytes: 76 * 1024, WriteBytes: 0}
+	r.Ancestry[len(r.Ancestry)-1] = proc
+	r.Process = proc
+
+	for _, color := range []bool{false, true} {
+		var buf bytes.Buffer
+		RenderStandard(&buf, r, color, true)
+		out := buf.String()
+		if !strings.Contains(out, "76.0 KB") || strings.Contains(out, "ops)") {
+			t.Errorf("color=%v: want the bytes without an op count\n---\n%s", color, out)
+		}
+	}
+	var buf bytes.Buffer
+	RenderStandard(&buf, richVerboseResult(), false, true)
+	if !strings.Contains(buf.String(), "(100 ops)") {
+		t.Errorf("op counts should still show where the system has them\n---\n%s", buf.String())
+	}
+}

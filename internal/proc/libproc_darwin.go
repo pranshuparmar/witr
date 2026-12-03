@@ -1,0 +1,343 @@
+//go:build darwin
+
+package proc
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"syscall"
+	"unsafe"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// The kernel's proc_info system call, which libproc's proc_pidinfo,
+// proc_pidfdinfo and proc_pid_rusage wrap. witr is built with CGO_ENABLED=0,
+// so libproc isn't linked and the call is made directly. The record layouts
+// below are the kernel's (sys/proc_info.h, sys/resource.h); they are the same
+// on arm64 and amd64, which was checked with offsetof on both.
+const (
+	sysProcInfo = 336 // SYS_proc_info
+
+	// Call numbers (the first argument).
+	procInfoCallPIDInfo   = 2
+	procInfoCallPIDFDInfo = 3
+	procInfoCallPIDRusage = 9
+
+	// PROC_INFO_CALL_PIDINFO flavors.
+	procPIDListFDs  = 1
+	procPIDTaskInfo = 4
+
+	// PROC_INFO_CALL_PIDFDINFO flavors.
+	procPIDFDVnodePathInfo = 2
+	procPIDFDSocketInfo    = 3
+
+	rusageInfoV2 = 2
+
+	sizeofProcTaskInfo        = 96
+	sizeofProcFDInfo          = 8
+	sizeofVnodeFDInfoWithPath = 1200
+	sizeofSocketFDInfo        = 792
+	sizeofRusageInfoV2        = 160
+
+	// struct proc_fdinfo.proc_fdtype values (PROX_FDTYPE_*).
+	fdTypeVnode     = 1
+	fdTypeSocket    = 2
+	fdTypePSHM      = 3
+	fdTypePSEM      = 4
+	fdTypeKqueue    = 5
+	fdTypePipe      = 6
+	fdTypeFSEvents  = 7
+	fdTypeNetPolicy = 9
+	fdTypeChannel   = 10
+	fdTypeNexus     = 11
+
+	vnodeTypeRegular = 1 // VREG
+
+	// maxListedFDs bounds the descriptor list witr asks for, well above the
+	// default per-process limit.
+	maxListedFDs = 1 << 18
+
+	// Bits of proc_fileinfo.fi_openflags, the open file's flags.
+	openFlagRead  = 0x0001 // FREAD
+	openFlagWrite = 0x0002 // FWRITE
+)
+
+// Field offsets.
+const (
+	offTaskVirtualSize  = 0
+	offTaskResidentSize = 8
+	offTaskThreadNum    = 84
+
+	offRusageDiskRead  = 144
+	offRusageDiskWrite = 152
+
+	offVnodeOpenFlags = 0   // pfi.fi_openflags
+	offVnodeDev       = 24  // pvip.vip_vi.vi_stat.vst_dev (uint32)
+	offVnodeIno       = 32  // pvip.vip_vi.vi_stat.vst_ino (uint64)
+	offVnodeType      = 160 // pvip.vip_vi.vi_type
+	offVnodePath      = 176 // pvip.vip_path, MAXPATHLEN bytes
+
+	offSocketFamily = 184 // psi.soi_family
+	offSocketInet   = 264 // psi.soi_proto: in_sockinfo, also tcpsi_ini
+	offInetFPort    = 0
+	offInetLPort    = 4
+	offInetVFlag    = 24
+	offInetFAddr    = 32
+	offInetLAddr    = 48
+	inetVFlagIPv4   = 0x1
+	inetVFlagIPv6   = 0x2
+	offIn4in6Addr4  = 12
+)
+
+// procInfo makes the proc_info call, returning the byte count it reports.
+func procInfo(call, pid, flavor int, arg uint64, buf []byte) (int, error) {
+	var p unsafe.Pointer
+	if len(buf) > 0 {
+		p = unsafe.Pointer(&buf[0])
+	}
+	r, _, errno := syscall.Syscall6(sysProcInfo, uintptr(call), uintptr(pid), uintptr(flavor), uintptr(arg), uintptr(p), uintptr(len(buf)))
+	if errno != 0 {
+		return 0, errno
+	}
+	return int(r), nil
+}
+
+// pidInfo is proc_pidinfo: it fails with EIO when the kernel returns less
+// than want bytes, as libproc's callers treat a short record.
+func pidInfo(pid, flavor int, buf []byte, want int) error {
+	n, err := procInfo(procInfoCallPIDInfo, pid, flavor, 0, buf)
+	if err != nil {
+		return err
+	}
+	if n < want {
+		return syscall.EIO
+	}
+	return nil
+}
+
+// pidFDInfo is proc_pidfdinfo, for one descriptor of a process.
+func pidFDInfo(pid, fd, flavor int, buf []byte) error {
+	n, err := procInfo(procInfoCallPIDFDInfo, pid, flavor, uint64(uint32(fd)), buf)
+	if err != nil {
+		return err
+	}
+	if n < len(buf) {
+		return syscall.EIO
+	}
+	return nil
+}
+
+// unreadable reports whether err means the process is gone or not ours to
+// read, which the extended view leaves blank rather than reporting.
+func unreadable(err error) bool {
+	return errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
+}
+
+var le = binary.LittleEndian
+
+func readDarwinIO(pid int) (model.IOStats, error) {
+	var stats model.IOStats
+	buf := make([]byte, sizeofRusageInfoV2)
+	// proc_pid_rusage passes no buffer size: the flavor sets the record.
+	_, _, errno := syscall.Syscall6(sysProcInfo, procInfoCallPIDRusage, uintptr(pid), rusageInfoV2, 0, uintptr(unsafe.Pointer(&buf[0])), 0)
+	if errno != 0 {
+		if unreadable(errno) {
+			return stats, nil
+		}
+		return stats, fmt.Errorf("proc_pid_rusage: %w", errno)
+	}
+	stats.ReadBytes = le.Uint64(buf[offRusageDiskRead:])
+	stats.WriteBytes = le.Uint64(buf[offRusageDiskWrite:])
+	return stats, nil
+}
+
+func readDarwinTaskInfo(pid int) (model.MemoryInfo, int, error) {
+	buf := make([]byte, sizeofProcTaskInfo)
+	if err := pidInfo(pid, procPIDTaskInfo, buf, sizeofProcTaskInfo); err != nil {
+		if unreadable(err) {
+			return model.MemoryInfo{}, 0, nil
+		}
+		return model.MemoryInfo{}, 0, fmt.Errorf("proc_pidinfo taskinfo: %w", err)
+	}
+	vms := le.Uint64(buf[offTaskVirtualSize:])
+	rss := le.Uint64(buf[offTaskResidentSize:])
+	mem := model.MemoryInfo{
+		VMS:   vms,
+		RSS:   rss,
+		VMSMB: float64(vms) / (1024 * 1024),
+		RSSMB: float64(rss) / (1024 * 1024),
+	}
+	return mem, int(int32(le.Uint32(buf[offTaskThreadNum:]))), nil
+}
+
+// fdEntry is one struct proc_fdinfo.
+type fdEntry struct {
+	fd     int
+	fdType uint32
+}
+
+// listFDs returns a process's open descriptors (PROC_PIDLISTFDS). Without a
+// buffer the kernel returns the size it needs, plus room for 20 more; with
+// one it fills what fits and stops, so a full buffer is tried again bigger.
+func listFDs(pid int) ([]fdEntry, error) {
+	need, err := procInfo(procInfoCallPIDInfo, pid, procPIDListFDs, 0, nil)
+	if err != nil {
+		return nil, err
+	}
+	size := need/sizeofProcFDInfo + 32
+	for {
+		buf := make([]byte, size*sizeofProcFDInfo)
+		n, err := procInfo(procInfoCallPIDInfo, pid, procPIDListFDs, 0, buf)
+		if err != nil {
+			return nil, err
+		}
+		if n >= len(buf) && size < maxListedFDs {
+			size *= 2
+			continue
+		}
+		if n%sizeofProcFDInfo != 0 {
+			return nil, errors.New("listfds returned partial record")
+		}
+		out := make([]fdEntry, n/sizeofProcFDInfo)
+		for i := range out {
+			rec := buf[i*sizeofProcFDInfo:]
+			out[i] = fdEntry{fd: int(int32(le.Uint32(rec))), fdType: le.Uint32(rec[4:])}
+		}
+		return out, nil
+	}
+}
+
+// vnodeInfo is what witr uses of struct vnode_fdinfowithpath.
+type vnodeInfo struct {
+	openFlags uint32
+	dev       uint64
+	ino       uint64
+	vtype     int32
+	path      string
+}
+
+func readVnodeInfo(pid, fd int, buf []byte) (vnodeInfo, error) {
+	if err := pidFDInfo(pid, fd, procPIDFDVnodePathInfo, buf); err != nil {
+		return vnodeInfo{}, err
+	}
+	return vnodeInfo{
+		openFlags: le.Uint32(buf[offVnodeOpenFlags:]),
+		dev:       uint64(le.Uint32(buf[offVnodeDev:])),
+		ino:       le.Uint64(buf[offVnodeIno:]),
+		vtype:     int32(le.Uint32(buf[offVnodeType:])),
+		path:      cString(buf[offVnodePath:]),
+	}, nil
+}
+
+func cString(b []byte) string {
+	for i, c := range b {
+		if c == 0 {
+			return string(b[:i])
+		}
+	}
+	return string(b)
+}
+
+func readDarwinFDs(pid int) (int, []string, error) {
+	entries, err := listFDs(pid)
+	if err != nil {
+		if unreadable(err) {
+			return 0, nil, nil
+		}
+		return 0, nil, fmt.Errorf("proc_pidinfo listfds: %w", err)
+	}
+	return len(entries), formatFDEntries(pid, entries), nil
+}
+
+// formatFDEntries describes the first ten descriptors: "fd -> path" for files,
+// "fd -> local -> remote" for internet sockets, "fd (kind)" otherwise.
+func formatFDEntries(pid int, entries []fdEntry) []string {
+	var out []string
+	vbuf := make([]byte, sizeofVnodeFDInfoWithPath)
+	sbuf := make([]byte, sizeofSocketFDInfo)
+	for _, e := range entries {
+		if len(out) >= 10 {
+			break
+		}
+		switch e.fdType {
+		case fdTypeVnode:
+			if v, err := readVnodeInfo(pid, e.fd, vbuf); err == nil {
+				path := v.path
+				if path == "" {
+					path = "<anonymous>"
+				}
+				out = append(out, fmt.Sprintf("%d -> %s", e.fd, path))
+				continue
+			}
+		case fdTypeSocket:
+			if err := pidFDInfo(pid, e.fd, procPIDFDSocketInfo, sbuf); err == nil {
+				if desc := describeSocket(sbuf); desc != "" {
+					out = append(out, fmt.Sprintf("%d -> %s", e.fd, desc))
+					continue
+				}
+			}
+		}
+		out = append(out, fmt.Sprintf("%d (%s)", e.fd, fdTypeLabel(e.fdType)))
+	}
+	return out
+}
+
+func fdTypeLabel(fdType uint32) string {
+	switch fdType {
+	case fdTypeVnode:
+		return "vnode"
+	case fdTypeSocket:
+		return "socket"
+	case fdTypePSHM:
+		return "shared memory"
+	case fdTypePSEM:
+		return "semaphore"
+	case fdTypePipe:
+		return "pipe"
+	case fdTypeKqueue:
+		return "kqueue"
+	case fdTypeFSEvents:
+		return "fsevents"
+	case fdTypeNetPolicy:
+		return "netpolicy"
+	case fdTypeChannel:
+		return "channel"
+	case fdTypeNexus:
+		return "nexus"
+	default:
+		return fmt.Sprintf("fdtype-%d", fdType)
+	}
+}
+
+// describeSocket formats an internet socket from a struct socket_fdinfo as
+// "local -> remote"; "" for other families, which fall back to "(socket)".
+func describeSocket(info []byte) string {
+	if len(info) < sizeofSocketFDInfo {
+		return ""
+	}
+	family := int32(le.Uint32(info[offSocketFamily:]))
+	if family != syscall.AF_INET && family != syscall.AF_INET6 {
+		return ""
+	}
+	in := info[offSocketInet:]
+	vflag := in[offInetVFlag]
+	var laddr, faddr net.IP
+	switch {
+	case vflag&inetVFlagIPv4 != 0:
+		laddr = net.IP(append([]byte(nil), in[offInetLAddr+offIn4in6Addr4:offInetLAddr+offIn4in6Addr4+4]...))
+		faddr = net.IP(append([]byte(nil), in[offInetFAddr+offIn4in6Addr4:offInetFAddr+offIn4in6Addr4+4]...))
+	case vflag&inetVFlagIPv6 != 0:
+		laddr = net.IP(append([]byte(nil), in[offInetLAddr:offInetLAddr+16]...))
+		faddr = net.IP(append([]byte(nil), in[offInetFAddr:offInetFAddr+16]...))
+	default:
+		return ""
+	}
+	// The ports are stored in network byte order in an int.
+	lport := binary.BigEndian.Uint16(in[offInetLPort:])
+	fport := binary.BigEndian.Uint16(in[offInetFPort:])
+	return net.JoinHostPort(laddr.String(), strconv.Itoa(int(lport))) + " -> " + net.JoinHostPort(faddr.String(), strconv.Itoa(int(fport)))
+}
