@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -219,10 +220,25 @@ func RunAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Credential: &syscall.Credential{Uid: uid, Gid: gid},
 	}
-	cmd.Env = append(os.Environ(),
-		"HOME="+home,
-		"USER="+name,
-		"LOGNAME="+name,
-		"XDG_RUNTIME_DIR=/run/user/"+strconv.FormatUint(uint64(uid), 10),
-	)
+	cmd.Env = runAsEnv(os.Environ(), runtime.GOOS, uid, name, home)
+}
+
+// runAsEnv is the environment RunAs gives a program it runs as the user.
+// macOS has no /run/user: Podman there reaches its machine through the
+// connection saved in the user's home, and fails outright ("lstat /run")
+// when XDG_RUNTIME_DIR names a folder that doesn't exist, so on darwin the
+// variable is left out, along with any value root inherited.
+func runAsEnv(base []string, goos string, uid uint32, name, home string) []string {
+	env := make([]string, 0, len(base)+4)
+	for _, kv := range base {
+		if goos == "darwin" && strings.HasPrefix(kv, "XDG_RUNTIME_DIR=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, "HOME="+home, "USER="+name, "LOGNAME="+name)
+	if goos != "darwin" {
+		env = append(env, "XDG_RUNTIME_DIR=/run/user/"+strconv.FormatUint(uint64(uid), 10))
+	}
+	return env
 }

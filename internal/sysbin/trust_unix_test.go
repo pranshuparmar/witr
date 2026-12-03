@@ -280,3 +280,38 @@ func TestTrustedLive(t *testing.T) {
 		t.Errorf("Trusted(%q) = true for a file in a temporary folder", p)
 	}
 }
+
+func TestRunAsEnvRuntimeDir(t *testing.T) {
+	base := []string{"PATH=/usr/bin", "HOME=/var/root", "XDG_RUNTIME_DIR=/run/user/0"}
+	has := func(env []string, want string) bool {
+		for _, kv := range env {
+			if kv == want {
+				return true
+			}
+		}
+		return false
+	}
+	runtimeDirs := func(env []string) (n int) {
+		for _, kv := range env {
+			if len(kv) >= 16 && kv[:16] == "XDG_RUNTIME_DIR=" {
+				n++
+			}
+		}
+		return n
+	}
+
+	linux := runAsEnv(base, "linux", 1000, "pat", "/home/pat")
+	if !has(linux, "XDG_RUNTIME_DIR=/run/user/1000") || !has(linux, "HOME=/home/pat") || !has(linux, "USER=pat") || !has(linux, "LOGNAME=pat") {
+		t.Errorf("linux env = %q, want the user's HOME, USER, LOGNAME and /run/user/1000", linux)
+	}
+
+	// macOS has no /run/user, and Podman fails outright when the variable
+	// names a folder that doesn't exist: leave it out, inherited value too.
+	darwin := runAsEnv(base, "darwin", 501, "pat", "/Users/pat")
+	if n := runtimeDirs(darwin); n != 0 {
+		t.Errorf("darwin env has %d XDG_RUNTIME_DIR entries, want none: %q", n, darwin)
+	}
+	if !has(darwin, "HOME=/Users/pat") || !has(darwin, "PATH=/usr/bin") {
+		t.Errorf("darwin env = %q, want the user's HOME and the inherited PATH", darwin)
+	}
+}
