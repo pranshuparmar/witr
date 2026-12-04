@@ -4,8 +4,11 @@ package target
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
@@ -81,7 +84,33 @@ func resolvePortNetstat(port int) ([]int, error) {
 			return nil, ErrSocketOwnerUnknown
 		}
 	}
-	return nil, NotFound("no process listening on port %d", port)
+	return nil, portNotFound(port)
+}
+
+// portNotFound is the error for a port no socket witr can see is on. Where
+// the system hides other users' sockets from this user, the kernel leaves
+// them out of sockstat and netstat alike, so the port may only look free:
+// the message says so, and that sudo can check.
+func portNotFound(port int) error {
+	if setting := othersHidden(); setting != "" {
+		return NotFound("no process listening on port %d that you can see: %s=0 hides other users' sockets (sudo can check them)", port, setting)
+	}
+	return NotFound("no process listening on port %d", port)
+}
+
+// othersHidden names the setting that hides other users' processes and
+// sockets from this user, or "" when none does (and always as root). A
+// variable for tests.
+var othersHidden = func() string {
+	if os.Geteuid() == 0 {
+		return ""
+	}
+	for _, name := range []string{"security.bsd.see_other_uids", "security.bsd.see_other_gids"} {
+		if v, err := unix.SysctlUint32(name); err == nil && v == 0 {
+			return name
+		}
+	}
+	return ""
 }
 
 // ownedTCPStates are the TCP states of a socket some process still holds

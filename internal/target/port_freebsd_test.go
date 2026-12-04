@@ -2,7 +2,10 @@
 
 package target
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // A port that only closed connections linger on (TIME_WAIT and the like) has
 // no process: it isn't an owner witr can't see.
@@ -35,6 +38,26 @@ udp4       0      0 *.514                  *.*
 	} {
 		if got := netstatHasOwnedPort(tt.table, tt.port); got != tt.want {
 			t.Errorf("port %d: %v, want %v", tt.port, got, tt.want)
+		}
+	}
+}
+
+// Where the system hides other users' sockets, a port no visible socket is on
+// may be another user's: the message says which setting hides them and that
+// sudo can check. Otherwise, and as root, it's the plain message. Both are
+// not-found errors (exit 2).
+func TestPortNotFoundHiddenSockets(t *testing.T) {
+	orig := othersHidden
+	t.Cleanup(func() { othersHidden = orig })
+	for setting, want := range map[string]string{
+		"":                            "no process listening on port 18098",
+		"security.bsd.see_other_uids": "no process listening on port 18098 that you can see: security.bsd.see_other_uids=0 hides other users' sockets (sudo can check them)",
+		"security.bsd.see_other_gids": "no process listening on port 18098 that you can see: security.bsd.see_other_gids=0 hides other users' sockets (sudo can check them)",
+	} {
+		othersHidden = func() string { return setting }
+		err := portNotFound(18098)
+		if err == nil || err.Error() != want || !errors.Is(err, ErrNotFound) {
+			t.Errorf("setting %q: %v, want %q (not found)", setting, err, want)
 		}
 	}
 }
