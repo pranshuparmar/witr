@@ -101,6 +101,18 @@ func TestLockHelperProcess(t *testing.T) {
 	if err := syscall.Flock(int(rel.Fd()), syscall.LOCK_UN); err != nil {
 		t.Fatal(err)
 	}
+	// A flock lock let go of on a file the second helper then locks: both
+	// open files keep the mark.
+	shared := create("flock-shared.dat", os.O_RDWR)
+	if err := syscall.Flock(int(shared.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(shared.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	// Two readers of the same byte, as SQLite's are: F_GETLK reports only
+	// the first.
+	fcntlLock("readers.dat", syscall.F_RDLCK, 100, 1)
 	holdLocks()
 }
 
@@ -120,6 +132,12 @@ func secondLockHelper(t *testing.T, dir string) {
 		if err := syscall.Flock(int(open(name).Fd()), syscall.LOCK_SH); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := syscall.Flock(int(open("flock-shared.dat").Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.FcntlFlock(open("readers.dat").Fd(), syscall.F_SETLK, &syscall.Flock_t{Type: syscall.F_RDLCK, Start: 100, Len: 1}); err != nil {
+		t.Fatal(err)
 	}
 	holdLocks()
 }
@@ -195,19 +213,27 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 		"second order.dat":       "POSIX READ",
 		"first flock-after.dat":  "POSIX READ",
 		"second flock-after.dat": "FLOCK READ",
-		// Every byte is under the first helper's lock: the flock lock behind
-		// it may be held, in a mode witr can't tell.
+		// Every byte is under the first helper's lock, which F_GETLKPID
+		// looks past when asking about the second's.
 		"first flock-covered.dat":       "POSIX READ",
-		"second flock-covered.dat":      "FLOCK ",
+		"second flock-covered.dat":      "FLOCK READ",
 		"first fcntl-and-released.dat":  "POSIX READ",
 		"first unlocked.dat":            "",
 		"first flock-released.dat":      "",
 		"second fcntl-and-released.dat": "",
+		// Both open files are marked: witr can't tell which holds the lock.
+		"first flock-shared.dat":  "FLOCK ",
+		"second flock-shared.dat": "FLOCK ",
+		"first readers.dat":       "POSIX READ",
+		"second readers.dat":      "POSIX READ",
 	}
 	for key, w := range want {
 		if got[key] != w {
 			t.Errorf("%s: got %q, want %q", key, got[key], w)
 		}
+	}
+	if note := LockNote(); !strings.Contains(note, "flock locks may be released: other processes locked their files too.") {
+		t.Errorf("LockNote() = %q, want the flock locks other processes also took", note)
 	}
 
 	// The per-process Locks line reads the same source.
@@ -215,12 +241,12 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 	for _, p := range getLockedFiles(cmd.Process.Pid) {
 		held[filepath.Base(p)] = true
 	}
-	for _, name := range []string{"flock.dat", "fcntl-write.dat", "fcntl-read.dat", "fcntl-ro.dat", "fcntl-nowrite.dat", "order.dat", "fcntl-and-released.dat"} {
+	for _, name := range []string{"flock.dat", "fcntl-write.dat", "fcntl-read.dat", "fcntl-ro.dat", "fcntl-nowrite.dat", "order.dat", "fcntl-and-released.dat", "readers.dat"} {
 		if !held[name] {
 			t.Errorf("getLockedFiles misses %s: %v", name, held)
 		}
 	}
-	for _, name := range []string{"unlocked.dat", "flock-released.dat"} {
+	for _, name := range []string{"unlocked.dat", "flock-released.dat", "flock-shared.dat"} {
 		if held[name] {
 			t.Errorf("getLockedFiles lists %s", name)
 		}
@@ -229,10 +255,13 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 	for _, p := range getLockedFiles(second.Process.Pid) {
 		held[filepath.Base(p)] = true
 	}
-	for _, name := range []string{"order.dat", "flock-after.dat", "flock-covered.dat"} {
+	for _, name := range []string{"order.dat", "flock-after.dat", "flock-covered.dat", "readers.dat"} {
 		if !held[name] {
 			t.Errorf("getLockedFiles(second helper) misses %s: %v", name, held)
 		}
+	}
+	if held["flock-shared.dat"] {
+		t.Error("getLockedFiles(second helper) lists flock-shared.dat, which either helper may hold")
 	}
 	if n, _ := getOpenFileCount(cmd.Process.Pid); n < 7 {
 		t.Errorf("getOpenFileCount = %d, want at least the helper's 7 files", n)
@@ -283,7 +312,7 @@ func TestLockProbeGuardStopsAfterSlowOpen(t *testing.T) {
 	orig := probeFile
 	defer func() { probeFile = orig }()
 	calls := 0
-	probeFile = func(string, fileKey) (fileLocks, bool) {
+	probeFile = func(string, fileKey, []int) (fileLocks, bool) {
 		calls++
 		if calls == 1 {
 			time.Sleep(slowProbe + 50*time.Millisecond)
@@ -291,10 +320,10 @@ func TestLockProbeGuardStopsAfterSlowOpen(t *testing.T) {
 		return fileLocks{unlocked: true}, true
 	}
 	g := &lockProbeGuard{mounts: []probeMount{{dir: "/", ok: true}}}
-	if _, ok := g.probe("/private/tmp/a.lock", fileKey{}); !ok {
+	if _, ok := g.probe("/private/tmp/a.lock", fileKey{}, []int{1}); !ok {
 		t.Fatal("first probe should run")
 	}
-	if _, ok := g.probe("/private/tmp/b.lock", fileKey{}); ok || calls != 1 {
+	if _, ok := g.probe("/private/tmp/b.lock", fileKey{}, []int{1}); ok || calls != 1 {
 		t.Errorf("probe after a slow open: ran %v, calls %d; want skipped", ok, calls)
 	}
 }
@@ -359,19 +388,22 @@ func TestFlockOf(t *testing.T) {
 }
 
 func TestDarwinLockNote(t *testing.T) {
-	if got := darwinLockNote(true, 0, 0); got != "" {
+	if got := darwinLockNote(true, 0, 0, 0); got != "" {
 		t.Errorf("root with everything checked: %q, want empty", got)
 	}
-	if got := darwinLockNote(false, 0, 0); !strings.Contains(got, "sudo") {
+	if got := darwinLockNote(false, 0, 0, 0); !strings.Contains(got, "sudo") {
 		t.Errorf("non-root note should mention sudo: %q", got)
 	}
-	if got := darwinLockNote(true, 3, 0); !strings.HasPrefix(got, "3 files not checked") {
+	if got := darwinLockNote(true, 3, 0, 0); !strings.HasPrefix(got, "3 files not checked") {
 		t.Errorf("unchecked count note: %q", got)
 	}
-	if got := darwinLockNote(true, 1, 0); !strings.HasPrefix(got, "1 file not checked") {
+	if got := darwinLockNote(true, 1, 0, 0); !strings.HasPrefix(got, "1 file not checked") {
 		t.Errorf("one unchecked file note: %q", got)
 	}
-	if got := darwinLockNote(true, 2, 1); !strings.HasSuffix(got, "1 flock lock on an unchecked file may be released.") {
+	if got := darwinLockNote(true, 2, 1, 0); !strings.HasSuffix(got, "1 flock lock on an unchecked file may be released.") {
 		t.Errorf("unsure flock note: %q", got)
+	}
+	if got := darwinLockNote(true, 0, 0, 2); got != "2 flock locks may be released: other processes locked their files too." {
+		t.Errorf("shared flock note: %q", got)
 	}
 }

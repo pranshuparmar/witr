@@ -1244,7 +1244,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | Memory usage detection | ✅ | ✅ | ✅ | ✅ | |
 | Health status detection | ✅ | ✅ | ✅ | ✅ | |
 | Open Files / Handles | ✅ | ✅ | ⚠️ | ✅ | Windows: count only. |
-| File Locks | ✅ | ✅ | ❌ | ✅ | Linux: `/proc/locks`; macOS: each open file's lock flags, checked with `F_GETLK`; FreeBSD: the kernel's lock table (`kern.lockf`, 13.2 and later). |
+| File Locks | ✅ | ✅ | ❌ | ✅ | Linux: `/proc/locks`; macOS: each open file's lock flags, checked with `F_GETLKPID` for each process that has the file open; FreeBSD: the kernel's lock table (`kern.lockf`, 13.2 and later). |
 | Deleted binary detection | ✅ | ✅ | ✅ | ✅ | Warns if executable is missing. |
 | Capability warnings | ✅ | ❌ | ❌ | ❌ | Warns about dangerous capabilities on non-root processes. |
 | Security context | ✅ | ❌ | ✅ | ❌ | Linux: AppArmor profile or SELinux context; Windows: integrity level (elevated, system, low). |

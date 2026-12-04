@@ -18,13 +18,16 @@ import (
 // ListLockedFiles lists the files that processes hold locks on. macOS has no
 // /proc/locks, and its lsof prints no lock flags, so this reads each
 // process's descriptors from the kernel (proc_info), opens every regular file
-// they have open, and asks the kernel (F_GETLK) who holds locks on it:
+// they have open, and asks the kernel (F_GETLKPID), for each process that has
+// it open, which locks that process holds on it:
 //
 //   - fcntl() byte-range locks leave no mark on the open file or on the
 //     process, so only asking finds them.
 //   - FHASLOCK marks an open file that holds or has held a flock() lock:
-//     LOCK_UN doesn't clear it. F_GETLK reports a flock lock too, without a
-//     pid, so a flagged file it finds unlocked is left out.
+//     LOCK_UN doesn't clear it. The kernel reports a flock lock too, without
+//     a pid, so a marked file it finds unlocked is left out, and when more
+//     than one process's open file is marked witr can't tell which holds the
+//     lock: each is listed without a mode, as one that may be released.
 //
 // witr opens no file in a folder macOS guards with a privacy prompt (Desktop,
 // Documents, Downloads, iCloud, other apps' data), on another volume, or on a
@@ -48,45 +51,19 @@ func ListLockedFiles() []*model.LockedFile {
 			continue // the kernel itself
 		}
 		names[pid] = cString(procs[i].Proc.P_comm[:])
-		fds, err := listFDs(pid)
-		if err != nil {
-			continue
-		}
-		for _, e := range fds {
-			if e.fdType != fdTypeVnode {
-				continue
-			}
-			v, err := readVnodeInfo(pid, e.fd, vbuf)
-			if err != nil || v.path == "" {
-				continue
-			}
-			flagged := v.openFlags&openFlagHasLock != 0
-			if v.vtype != vnodeTypeRegular && !flagged {
-				continue
-			}
-			k := fileKey{v.dev, v.ino}
-			f := files[k]
-			if f == nil {
-				f = &lockedFile{path: v.path, regular: v.vtype == vnodeTypeRegular, flock: make(map[int]bool)}
-				files[k] = f
-				order = append(order, k)
-			}
-			if flagged {
-				f.flock[pid] = true
-			}
-		}
+		addOpenFiles(pid, files, &order, vbuf)
 	}
 
 	guard := newLockProbeGuard()
 	fullNames := lazyCommNames(names)
 	var locks []*model.LockedFile
-	unchecked, unsure := 0, 0
+	unchecked, unsure, shared := 0, 0, 0
 	for _, k := range order {
 		f := files[k]
 		var probe fileLocks
 		probed := false
 		if f.regular {
-			if probe, probed = guard.probe(f.path, k); !probed {
+			if probe, probed = guard.probe(f.path, k, f.openers); !probed {
 				unchecked++
 			}
 		}
@@ -94,10 +71,16 @@ func ListLockedFiles() []*model.LockedFile {
 			// Unprobed, the flag is all there is, and it may have outlived
 			// the lock.
 			mode, maybe := "", true
-			if probed {
-				mode, maybe = flockOf(probe)
-			} else {
+			switch {
+			case !probed:
 				unsure += len(f.flock)
+			case len(f.flock) > 1:
+				// Each open file that took the lock keeps the flag.
+				if _, maybe = flockOf(probe); maybe {
+					shared += len(f.flock)
+				}
+			default:
+				mode, maybe = flockOf(probe)
 			}
 			if maybe {
 				for _, pid := range sortedPIDs(f.flock) {
@@ -128,22 +111,60 @@ func ListLockedFiles() []*model.LockedFile {
 		}
 		return locks[i].Path < locks[j].Path
 	})
-	setLockNote(darwinLockNote(os.Geteuid() == 0, unchecked, unsure))
+	setLockNote(darwinLockNote(os.Geteuid() == 0, unchecked, unsure, shared))
 	return locks
 }
 
 // lockedPathsOf lists the files pid holds a lock on: an fcntl lock when
-// F_GETLK names pid as its holder, a flock lock when pid's open file is
-// marked and F_GETLK finds the lock. A marked file the guard doesn't let
-// witr open is listed, since the mark is all there is.
+// F_GETLKPID finds one of pid's, a flock lock when pid's open file is marked,
+// the kernel finds the lock, and no other process's open file of it is
+// marked (then witr can't tell which holds it). A marked file the guard
+// doesn't let witr open is listed, since the mark is all there is.
 func lockedPathsOf(pid int, guard *lockProbeGuard) []string {
-	fds, err := listFDs(pid)
-	if err != nil {
-		return nil
-	}
 	files := make(map[fileKey]*lockedFile)
 	var order []fileKey
-	vbuf := make([]byte, sizeofVnodeFDInfoWithPath)
+	if !addOpenFiles(pid, files, &order, make([]byte, sizeofVnodeFDInfoWithPath)) {
+		return nil
+	}
+	var marks map[fileKey]map[int]bool // read when needed
+	var paths []string
+	for _, k := range order {
+		f := files[k]
+		var probe fileLocks
+		probed := false
+		if f.regular {
+			probe, probed = guard.probe(f.path, k, f.openers)
+		}
+		locked := false
+		for _, h := range probe.held {
+			locked = locked || h.pid == pid
+		}
+		if !locked && len(f.flock) > 0 {
+			locked = true
+			if probed {
+				if _, locked = flockOf(probe); locked {
+					if marks == nil {
+						marks = flockMarks()
+					}
+					locked = len(marks[k]) <= 1
+				}
+			}
+		}
+		if locked {
+			paths = append(paths, f.path)
+		}
+	}
+	return paths
+}
+
+// addOpenFiles adds the files pid has open that witr can ask about to files,
+// in order: regular files, and others its open file is marked for a flock
+// lock on. It reports whether pid's descriptors could be read.
+func addOpenFiles(pid int, files map[fileKey]*lockedFile, order *[]fileKey, vbuf []byte) bool {
+	fds, err := listFDs(pid)
+	if err != nil {
+		return false
+	}
 	for _, e := range fds {
 		if e.fdType != fdTypeVnode {
 			continue
@@ -161,32 +182,40 @@ func lockedPathsOf(pid int, guard *lockProbeGuard) []string {
 		if f == nil {
 			f = &lockedFile{path: v.path, regular: v.vtype == vnodeTypeRegular, flock: make(map[int]bool)}
 			files[k] = f
-			order = append(order, k)
+			*order = append(*order, k)
+		}
+		if n := len(f.openers); n == 0 || f.openers[n-1] != pid {
+			f.openers = append(f.openers, pid)
 		}
 		if flagged {
 			f.flock[pid] = true
 		}
 	}
-	var paths []string
-	for _, k := range order {
-		f := files[k]
-		var probe fileLocks
-		probed := false
-		if f.regular {
-			probe, probed = guard.probe(f.path, k)
-		}
-		locked := len(f.flock) > 0
-		if locked && probed {
-			_, locked = flockOf(probe)
-		}
-		for _, h := range probe.held {
-			locked = locked || h.pid == pid
-		}
-		if locked {
-			paths = append(paths, f.path)
+	return true
+}
+
+// flockMarks lists, for each file, the processes whose open file of it is
+// marked for a flock lock.
+func flockMarks() map[fileKey]map[int]bool {
+	pids, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return nil
+	}
+	files := make(map[fileKey]*lockedFile)
+	var order []fileKey
+	vbuf := make([]byte, sizeofVnodeFDInfoWithPath)
+	for i := range pids {
+		if pid := int(pids[i].Proc.P_pid); pid > 0 {
+			addOpenFiles(pid, files, &order, vbuf)
 		}
 	}
-	return paths
+	marks := make(map[fileKey]map[int]bool, len(files))
+	for k, f := range files {
+		if len(f.flock) > 0 {
+			marks[k] = f.flock
+		}
+	}
+	return marks
 }
 
 // fileKey identifies a file by device and inode.
@@ -197,17 +226,18 @@ type fileKey struct{ dev, ino uint64 }
 type lockedFile struct {
 	path    string
 	regular bool
+	openers []int        // processes that have it open
 	flock   map[int]bool // processes whose open file holds or has held a flock lock
 }
 
-// heldLock is one lock F_GETLK reported: pid -1 for a flock lock, which
+// heldLock is one lock the kernel reported: pid -1 for a flock lock, which
 // belongs to an open file rather than a process.
 type heldLock struct {
 	pid   int
 	write bool
 }
 
-// fileLocks is what F_GETLK reported about the locks on a file.
+// fileLocks is what the kernel reported about the locks on a file.
 type fileLocks struct {
 	held     []heldLock
 	unlocked bool // some range witr asked about had no lock on it
@@ -216,18 +246,19 @@ type fileLocks struct {
 // probeFile is probeLocks; a variable for tests.
 var probeFile = probeLocks
 
-// maxProbedRanges bounds the F_GETLK calls for one file.
+// maxProbedRanges bounds the F_GETLKPID calls for one process's locks on a
+// file.
 const maxProbedRanges = 64
 
-// probeLocks asks the kernel which locks are held on the file at path, which
-// must still be the file k names. F_GETLK reports one lock in the range asked
-// about that would block a write lock from witr, which holds none: the first
-// in the kernel's list, which keeps other processes' locks in the order they
-// were taken, not by position. So after each lock it's told of, witr asks
-// again about the bytes before and after it, until every range comes back
-// unlocked or covered by a lock. A lock within the bytes of one already
-// reported (shared locks on the same bytes, say) isn't seen.
-func probeLocks(path string, k fileKey) (fileLocks, bool) {
+// probeLocks asks the kernel which locks the processes pids hold on the file
+// at path, which must still be the file k names. F_GETLKPID reports one lock
+// in the range asked about that would block a write lock from witr, which
+// holds none: the first in the kernel's list that belongs to the process
+// asked about, or a flock lock, which belongs to no process. So after each
+// lock it's told of, witr asks again about the bytes before and after it,
+// until every range comes back unlocked or covered by a lock. Behind a flock
+// lock, which covers the whole file, nothing more is seen.
+func probeLocks(path string, k fileKey, pids []int) (fileLocks, bool) {
 	same := func(st *unix.Stat_t) bool {
 		return st.Mode&unix.S_IFMT == unix.S_IFREG && uint64(uint32(st.Dev)) == k.dev && st.Ino == k.ino
 	}
@@ -250,42 +281,40 @@ func probeLocks(path string, k fileKey) (fileLocks, bool) {
 	}
 	type span struct{ start, end int64 } // end -1: to the end of the file
 	var locks fileLocks
-	asked := func() bool { return len(locks.held) > 0 || locks.unlocked }
-	todo := []span{{0, -1}}
-	for n := 0; len(todo) > 0; n++ {
-		if n == maxProbedRanges {
-			return locks, asked()
-		}
-		r := todo[len(todo)-1]
-		todo = todo[:len(todo)-1]
-		lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0, Start: r.start}
-		if r.end >= 0 {
-			lk.Len = r.end - r.start + 1
-		}
-		if err := unix.FcntlFlock(uintptr(fd), unix.F_GETLK, &lk); err != nil {
-			return locks, asked()
-		}
-		if lk.Type == unix.F_UNLCK {
-			locks.unlocked = true
-			continue
-		}
-		locks.held = append(locks.held, heldLock{pid: int(lk.Pid), write: lk.Type == unix.F_WRLCK})
-		if lk.Start > r.start {
-			todo = append(todo, span{r.start, lk.Start - 1})
-		}
-		if lk.Len > 0 && (r.end < 0 || lk.Start+lk.Len-1 < r.end) {
-			todo = append(todo, span{lk.Start + lk.Len, r.end})
+	for _, pid := range pids {
+		todo := []span{{0, -1}}
+		for n := 0; len(todo) > 0 && n < maxProbedRanges; n++ {
+			r := todo[len(todo)-1]
+			todo = todo[:len(todo)-1]
+			lk := unix.Flock_t{Type: unix.F_WRLCK, Whence: 0, Start: r.start, Pid: int32(pid)}
+			if r.end >= 0 {
+				lk.Len = r.end - r.start + 1
+			}
+			if err := unix.FcntlFlock(uintptr(fd), unix.F_GETLKPID, &lk); err != nil {
+				break
+			}
+			if lk.Type == unix.F_UNLCK {
+				locks.unlocked = true
+				continue
+			}
+			locks.held = append(locks.held, heldLock{pid: int(lk.Pid), write: lk.Type == unix.F_WRLCK})
+			if lk.Start > r.start {
+				todo = append(todo, span{r.start, lk.Start - 1})
+			}
+			if lk.Len > 0 && (r.end < 0 || lk.Start+lk.Len-1 < r.end) {
+				todo = append(todo, span{lk.Start + lk.Len, r.end})
+			}
 		}
 	}
-	return locks, true
+	return locks, len(locks.held) > 0 || locks.unlocked
 }
 
-// flockOf says from what F_GETLK reported whether a file may hold a flock
+// flockOf says from what the kernel reported whether a file may hold a flock
 // lock, and in which mode. A flock lock covers the whole file, so it would
 // block witr's write lock over any range: one range that came back unlocked
-// means there's none. When none did (other locks cover every byte witr asked
-// about, or it stopped early), one may be hidden behind them, in a mode witr
-// can't tell.
+// means there's none. When none did (the processes' own locks cover every
+// byte witr asked about, or it stopped early), one may be hidden behind them,
+// in a mode witr can't tell.
 func flockOf(l fileLocks) (mode string, maybe bool) {
 	for _, h := range l.held {
 		if h.pid != -1 {
@@ -330,7 +359,7 @@ func lazyCommNames(short map[int]string) func(int) string {
 	}
 }
 
-func darwinLockNote(root bool, unchecked, unsure int) string {
+func darwinLockNote(root bool, unchecked, unsure, shared int) string {
 	var parts []string
 	if !root {
 		parts = append(parts, "Your processes only; sudo shows every user's locks.")
@@ -350,6 +379,9 @@ func darwinLockNote(root bool, unchecked, unsure int) string {
 	default:
 		parts = append(parts, fmt.Sprintf("%d flock locks on unchecked files may be released.", unsure))
 	}
+	if shared > 0 {
+		parts = append(parts, fmt.Sprintf("%d flock locks may be released: other processes locked their files too.", shared))
+	}
 	return strings.Join(parts, " ")
 }
 
@@ -365,14 +397,14 @@ type lockProbeGuard struct {
 // one means a prompt witr's checks didn't foresee.
 const slowProbe = 300 * time.Millisecond
 
-// probe asks about the locks on path, which must still be the file k names,
-// when the guard lets witr open it.
-func (g *lockProbeGuard) probe(path string, k fileKey) (fileLocks, bool) {
+// probe asks about the locks pids hold on path, which must still be the file
+// k names, when the guard lets witr open it.
+func (g *lockProbeGuard) probe(path string, k fileKey, pids []int) (fileLocks, bool) {
 	if g.stopped || !g.allows(path) {
 		return fileLocks{}, false
 	}
 	start := time.Now()
-	locks, ok := probeFile(path, k)
+	locks, ok := probeFile(path, k, pids)
 	if time.Since(start) > slowProbe {
 		g.stopped = true
 	}
