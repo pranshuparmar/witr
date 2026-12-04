@@ -134,6 +134,8 @@ func TestClassifyLookupErrorIgnoresValue(t *testing.T) {
 		{"name, as given", name("invalid"), fmt.Errorf("odd answer for invalid: exit status 1"), ExitInternalError},
 		{"words outside the value still count", name("invalid"), fmt.Errorf("open /proc/1/stat for %q: permission denied", "invalid"), ExitPermission},
 		{"a value that joins the text around it", name("t"), fmt.Errorf("no%s found", "t"), ExitInternalError},
+		{"a value inside a word of the message", name("su"), fmt.Errorf("insufficient permissions to read %s", "su"), ExitPermission},
+		{"a value inside a word, and quoted", name("ss"), fmt.Errorf("can't read %q: access denied, insufficient permissions", "ss"), ExitPermission},
 	}
 	for _, tt := range tests {
 		if got := classifyLookupError(tt.err, tt.t); got != tt.want {

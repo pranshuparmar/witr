@@ -542,7 +542,7 @@ To completely remove script/manual installation of **witr**:
 
 ```bash
 sudo rm -f /usr/local/bin/witr
-sudo rm -f /usr/local/share/man/man1/witr.1 /usr/local/share/man/man1/witr-*.1
+sudo sh -c 'rm -f /usr/local/share/man/man1/witr.1 /usr/local/share/man/man1/witr-*.1'
 ```
 
 **Windows**

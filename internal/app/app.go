@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
@@ -984,11 +986,40 @@ func withoutValue(msg string, t model.Target) string {
 	slices.SortStableFunc(forms, func(a, b string) int { return len(b) - len(a) })
 	for _, f := range forms {
 		if f != "" {
-			msg = strings.ReplaceAll(msg, f, "\x00")
+			msg = blankApart(msg, f)
 		}
 	}
 	return msg
 }
+
+// blankApart blanks each occurrence of f in msg that stands apart from the
+// text on at least one side, as a quoted or spaced value does, or one the
+// text joins ("no"+"t"+" found"). One with letters on both sides is part of a
+// word of the message: "su" in "insufficient" isn't the value.
+func blankApart(msg, f string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(msg, f)
+		if i < 0 {
+			b.WriteString(msg)
+			return b.String()
+		}
+		end := i + len(f)
+		before, _ := utf8.DecodeLastRuneInString(msg[:i])
+		first, _ := utf8.DecodeRuneInString(f)
+		last, _ := utf8.DecodeLastRuneInString(f)
+		after, _ := utf8.DecodeRuneInString(msg[end:])
+		if i == 0 || !wordRune(before) || !wordRune(first) || end == len(msg) || !wordRune(last) || !wordRune(after) {
+			b.WriteString(msg[:i])
+			b.WriteByte(0)
+		} else {
+			b.WriteString(msg[:end])
+		}
+		msg = msg[end:]
+	}
+}
+
+func wordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // classify maps err to its exit code, reading msg, err's message or what is
 // left of it, only when err carries no sentinel or type that tells.
