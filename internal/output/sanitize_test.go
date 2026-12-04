@@ -85,6 +85,11 @@ func TestSanitizeTerminalEscapesHiddenFormatCharacters(t *testing.T) {
 		"\U0001f3f4\U000e0067\U000e0062": "\U0001f3f4" + `\U000e0067\U000e0062`,
 		"\U0001f3f4\U000e007f":           "\U0001f3f4" + `\U000e007f`,
 		"x\U000e0067\U000e007f":          `x\U000e0067\U000e007f`,
+		// A flag's tags spell a short lowercase code; anything else after
+		// the black flag is a hidden message, not a flag.
+		"\U0001f3f4\U000e0049\U000e0047\U000e004e\U000e007f":                                                   "\U0001f3f4" + `\U000e0049\U000e0047\U000e004e\U000e007f`,
+		"\U0001f3f4\U000e0061\U000e0020\U000e0062\U000e0063\U000e007f":                                         "\U0001f3f4" + `\U000e0061\U000e0020\U000e0062\U000e0063\U000e007f`,
+		"\U0001f3f4\U000e0061\U000e0062\U000e0063\U000e0064\U000e0065\U000e0066\U000e0067\U000e0068\U000e007f": "\U0001f3f4" + `\U000e0061\U000e0062\U000e0063\U000e0064\U000e0065\U000e0066\U000e0067\U000e0068\U000e007f`,
 	}
 	for in, want := range cases {
 		if got := SanitizeTerminal(in); got != want {

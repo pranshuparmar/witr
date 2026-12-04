@@ -63,6 +63,18 @@ func TestRenderAllSummary(t *testing.T) {
 	}
 }
 
+// A source name holding a tab or ESC prints escaped; its columns are
+// measured on that, so the counts stay aligned.
+func TestRenderAllSummaryEscapedLabelAligned(t *testing.T) {
+	snap := allSnapshot()
+	snap.Results[1].Source.Name = "a\tb\x1bc"
+	snap.Results[2].Source.Name = "a\tb\x1bc"
+	got := renderAll(snap, AllSummary)
+	if !strings.Contains(got, "  a\\tb\\x1bc   2  nginx\n") || !strings.Contains(got, "  init.scope  1  systemd") {
+		t.Errorf("summary with an escaped label isn't aligned:\n%s", got)
+	}
+}
+
 func TestRenderAllSummaryTree(t *testing.T) {
 	snap := allSnapshot()
 	snap.Errors = nil

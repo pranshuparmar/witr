@@ -115,17 +115,19 @@ func visibleFormat(r rune) bool {
 const blackFlag = 0x1f3f4
 
 // emojiTagRun returns the length in bytes of the tag characters that complete
-// a flag at the start of s (U+E0020–U+E007E, then the cancel tag U+E007F), or
-// 0 when s doesn't start with such a run. Tag characters anywhere else are
-// invisible text, and escaped.
+// a flag at the start of s, or 0 when s doesn't start with such a run. A
+// flag's tags spell a subdivision code (gbeng, gbsct, usca): 3 to 7 tag
+// digits and lowercase letters (U+E0030–U+E0039, U+E0061–U+E007A), then the
+// cancel tag U+E007F. Any other tag characters are invisible text, and
+// escaped, so a flag can't carry a hidden message.
 func emojiTagRun(s string) int {
 	n, tags := 0, 0
 	for n < len(s) {
 		r, size := utf8.DecodeRuneInString(s[n:])
 		switch {
-		case r == 0xe007f && tags > 0:
+		case r == 0xe007f && tags >= minFlagTags:
 			return n + size
-		case r >= 0xe0020 && r <= 0xe007e:
+		case tags < maxFlagTags && (r >= 0xe0030 && r <= 0xe0039 || r >= 0xe0061 && r <= 0xe007a):
 			n += size
 			tags++
 		default:
@@ -134,6 +136,9 @@ func emojiTagRun(s string) int {
 	}
 	return 0
 }
+
+// A subdivision code is a region (2 letters, or 3 digits) and 1 to 4 more.
+const minFlagTags, maxFlagTags = 3, 7
 
 // SanitizeTerminalLine is SanitizeTerminal for values rendered as a single line
 // or table cell (process names, command lines, env entries, paths).

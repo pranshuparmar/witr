@@ -2,13 +2,18 @@ package output
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // MarshalJSON renders v as indented JSON without escaping <, > and &, which
-// appear in port mappings and command lines.
+// appear in port mappings and command lines. What the text views escape
+// before it reaches a terminal (DEL, the C1 controls, the format characters
+// that hide or reorder text) is written as \u escapes too: encoding/json
+// escapes only the C0 controls, and JSON often goes to a terminal.
 func MarshalJSON(v any) (string, error) {
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
@@ -17,7 +22,37 @@ func MarshalJSON(v any) (string, error) {
 	if err := enc.Encode(v); err != nil {
 		return "", err
 	}
-	return strings.TrimSuffix(b.String(), "\n"), nil
+	return escapeJSONText(strings.TrimSuffix(b.String(), "\n")), nil
+}
+
+// escapeJSONText writes the runes a terminal could act on as \u escapes.
+// They can only be inside strings (JSON's own syntax is ASCII), where an
+// escape reads back as the same rune.
+func escapeJSONText(s string) string {
+	i := strings.IndexFunc(s, jsonEscaped)
+	if i < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	b.WriteString(s[:i])
+	for _, r := range s[i:] {
+		if !jsonEscaped(r) {
+			b.WriteRune(r)
+			continue
+		}
+		if r > 0xffff {
+			r1, r2 := utf16.EncodeRune(r)
+			fmt.Fprintf(&b, "\\u%04x\\u%04x", r1, r2)
+			continue
+		}
+		fmt.Fprintf(&b, "\\u%04x", r)
+	}
+	return b.String()
+}
+
+func jsonEscaped(r rune) bool {
+	return r == 0x7f || r >= 0x80 && r <= 0x9f || hiddenFormat(r)
 }
 
 func ToJSON(r model.Result) (string, error) {

@@ -208,9 +208,12 @@ func renderSummary(w io.Writer, snap model.Snapshot, color bool) {
 		commands[r.Process.PID] = ChainName(r.Process)
 	}
 
+	// Labels are measured as they print: escaped, so a tab or ESC in a
+	// name takes the width of its escape and the columns stay aligned.
+	label := func(name string) string { return SanitizeTerminalLine(summaryLabel(name)) }
 	labelWidth, countWidth := 1, 1
 	for _, g := range groups {
-		labelWidth = max(labelWidth, len([]rune(summaryLabel(g.Name))))
+		labelWidth = max(labelWidth, len([]rune(label(g.Name))))
 		countWidth = max(countWidth, len(strconv.Itoa(g.Count)))
 	}
 	labelWidth = min(labelWidth, summaryLabelWidth)
@@ -229,8 +232,7 @@ func renderSummary(w io.Writer, snap model.Snapshot, color bool) {
 			current = g.Type
 			p.Printf("%s%s%s %s· %s%s\n", cyan, string(g.Type), reset, dim, plural(typeCount[g.Type], "process", "processes"), reset)
 		}
-		label := truncateRunes(summaryLabel(g.Name), labelWidth)
-		line := fmt.Sprintf("  %-*s  %*d  ", labelWidth, label, countWidth, g.Count)
+		line := fmt.Sprintf("  %-*s  %*d  ", labelWidth, truncateRunes(label(g.Name), labelWidth), countWidth, g.Count)
 		p.Printf("%s%s", line, summaryCommands(g, commands))
 		if n := len(g.WarningPIDs); n > 0 {
 			p.Printf("  %s⚠ %d%s", red, n, reset)
