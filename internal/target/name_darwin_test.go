@@ -57,3 +57,20 @@ func TestResolveNameMatchesExecutable(t *testing.T) {
 		}
 	}
 }
+
+// ownPSListed returns the PID of the ps psColumn ran, if its rows list it:
+// a child of this test other than the one named ps, that has exited.
+func ownPSListed(t *testing.T, named int) int {
+	t.Helper()
+	rows, err := psColumn("ppid")
+	if err != nil {
+		t.Skip(err)
+	}
+	self := strconv.Itoa(os.Getpid())
+	for pid, ppid := range rows {
+		if ppid == self && pid != named && gone(pid) {
+			return pid
+		}
+	}
+	return 0
+}

@@ -150,7 +150,9 @@ func psNameRows() ([]nameRow, error) {
 			continue
 		}
 		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
+		// ps lists itself. It has exited by now, so `witr -x ps` would name a
+		// process that no longer exists.
+		if err != nil || pid == cmd.Process.Pid {
 			continue
 		}
 		r := nameRow{pid: pid, comm: fields[1]}
