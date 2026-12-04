@@ -7,10 +7,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
-// witr connects only to a socket that is one and is its user's own.
+// witr connects only to a socket that is one and is its user's own, by the
+// path the socket has once links are resolved.
 func TestTmuxClientChecksTheSocket(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("checks the unprivileged rules")
@@ -26,25 +28,114 @@ func TestTmuxClientChecksTheSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
+	real, err := filepath.EvalSymlinks(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
-	if tmuxClient(ctx, sock, "-S", sock, "ls") == nil {
-		t.Error("tmuxClient refused the user's own socket")
+	connectsTo := func(socket string) string {
+		cmd := tmuxClient(ctx, socket, "ls")
+		if cmd == nil {
+			return ""
+		}
+		if i := slices.Index(cmd.Args, "-S"); i >= 0 && i+1 < len(cmd.Args) {
+			return cmd.Args[i+1]
+		}
+		return "?"
+	}
+	if got := connectsTo(sock); got != real {
+		t.Errorf("tmuxClient(own socket) connects to %q, want %q", got, real)
 	}
 	file := filepath.Join(dir, "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if tmuxClient(ctx, file, "-S", file, "ls") != nil {
-		t.Error("tmuxClient connects to a path that isn't a socket")
+	if got := connectsTo(file); got != "" {
+		t.Errorf("tmuxClient connects to %q, a path that isn't a socket", got)
 	}
+	// A link is resolved once, and tmux gets the socket's own path, which a
+	// later change of the link can't redirect.
 	link := filepath.Join(dir, "link")
 	if err := os.Symlink(sock, link); err != nil {
 		t.Fatal(err)
 	}
-	if tmuxClient(ctx, link, "-S", link, "ls") != nil {
-		t.Error("tmuxClient follows a symlink to a socket")
+	if got := connectsTo(link); got != real {
+		t.Errorf("tmuxClient(link) connects to %q, want the socket's path %q", got, real)
 	}
-	if tmuxClient(ctx, filepath.Join(dir, "missing"), "ls") != nil {
-		t.Error("tmuxClient connects to a socket that isn't there")
+	if got := connectsTo(filepath.Join(dir, "missing")); got != "" {
+		t.Errorf("tmuxClient connects to %q, a socket that isn't there", got)
+	}
+	// A folder on the path that others may change: its entries can be
+	// swapped between the check and tmux's connect.
+	open := filepath.Join(dir, "open")
+	if err := os.Mkdir(open, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l2, err := net.Listen("unix", filepath.Join(open, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l2.Close()
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if got := connectsTo(filepath.Join(open, "s")); got != "" {
+		t.Errorf("tmuxClient connects to %q, in a folder anyone can change", got)
+	}
+}
+
+func TestHeldBy(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("the folders are root's")
+	}
+	me := os.Geteuid()
+	base, err := os.MkdirTemp("/tmp", "witre2e-held")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	base, err = filepath.EvalSymlinks(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string, mode os.FileMode) string {
+		p := filepath.Join(base, name)
+		if err := os.Mkdir(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	open, sticky, mine := mk("open", 0o777), mk("sticky", 0o777|os.ModeSticky), mk("mine", 0o700)
+	inSticky := filepath.Join(sticky, "mine")
+	if err := os.Mkdir(inSticky, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		path  string
+		owner int
+		want  bool
+	}{
+		{filepath.Join(mine, "s"), me, true},
+		{filepath.Join(inSticky, "s"), me, true},
+		{filepath.Join(open, "s"), me, false},
+		{filepath.Join(mine, "s"), me + 1, false}, // the folder isn't the owner's
+		{mine + "/../mine/s", me, false},
+		{"mine/s", me, false},
+	}
+	for _, tt := range tests {
+		if got := heldBy(tt.path, tt.owner); got != tt.want {
+			t.Errorf("heldBy(%q, %d) = %v, want %v", tt.path, tt.owner, got, tt.want)
+		}
+	}
+	// A link on the path is not a folder: it may be pointed elsewhere.
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(mine, link); err != nil {
+		t.Fatal(err)
+	}
+	if heldBy(filepath.Join(link, "s"), me) {
+		t.Error("heldBy accepts a path through a link")
 	}
 }

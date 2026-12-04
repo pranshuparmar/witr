@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -21,8 +23,16 @@ import (
 // another user's socket as that user, with none of root's environment. Root
 // runs only a tmux only root can change as another user, or the sudo user's
 // own tmux for that user's socket.
+//
+// tmux connects by path, after this check, so the path must keep naming the
+// socket: witr resolves it once and connects by the result, and only when no
+// one but root and the socket's owner can change a folder on that path.
 func tmuxClient(ctx context.Context, socket string, args ...string) *exec.Cmd {
-	fi, err := os.Lstat(socket)
+	resolved, err := filepath.EvalSymlinks(socket)
+	if err != nil || !filepath.IsAbs(resolved) {
+		return nil
+	}
+	fi, err := os.Lstat(resolved)
 	if err != nil || fi.Mode()&fs.ModeSocket == 0 {
 		return nil
 	}
@@ -31,10 +41,11 @@ func tmuxClient(ctx context.Context, socket string, args ...string) *exec.Cmd {
 		return nil
 	}
 	owner, euid := int(st.Uid), os.Geteuid()
-	switch {
-	case euid != 0 && owner != euid:
+	if euid != 0 && owner != euid || !heldBy(resolved, owner) {
 		return nil
-	case euid != 0, owner == 0:
+	}
+	args = append([]string{"-S", resolved}, args...)
+	if euid != 0 || owner == 0 {
 		return sysbin.Tool(ctx, "tmux", args...)
 	}
 	if cmd := procpkg.CommandAsUID(ctx, owner, "tmux", args...); cmd != nil {
@@ -46,4 +57,35 @@ func tmuxClient(ctx context.Context, socket string, args ...string) *exec.Cmd {
 		}
 	}
 	return nil
+}
+
+// heldBy reports whether only root and the user owner can change what path
+// (absolute, with no links in it) names: every folder on it is a folder, not
+// a link, owned by one of them, and writable by no one else, unless it is
+// sticky like /tmp, where no one else can rename or remove an entry that is
+// theirs.
+func heldBy(path string, owner int) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
+	theirs := func(fi fs.FileInfo) bool {
+		st, ok := fi.Sys().(*syscall.Stat_t)
+		return ok && (st.Uid == 0 || int(st.Uid) == owner)
+	}
+	dir := "/"
+	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		fi, err := os.Lstat(dir)
+		if err != nil || !fi.IsDir() || !theirs(fi) {
+			return false
+		}
+		next := filepath.Join(dir, part)
+		if fi.Mode().Perm()&0o022 != 0 {
+			entry, err := os.Lstat(next)
+			if fi.Mode()&fs.ModeSticky == 0 || err != nil || !theirs(entry) {
+				return false
+			}
+		}
+		dir = next
+	}
+	return true
 }

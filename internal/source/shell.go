@@ -178,7 +178,7 @@ var tmuxNames batch.Memo[string, string]
 var tmuxSessionName = func(socket, id string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	cmd := tmuxClient(ctx, socket, "-S", socket, "display-message", "-p", "-t", "$"+id, "#{session_name}")
+	cmd := tmuxClient(ctx, socket, "display-message", "-p", "-t", "$"+id, "#{session_name}")
 	if cmd == nil {
 		return ""
 	}
