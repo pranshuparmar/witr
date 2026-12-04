@@ -141,6 +141,24 @@ func TestResolveAncestryWindowsSessionProcesses(t *testing.T) {
 	}
 }
 
+func TestResolveAncestryWindowsKernelChildren(t *testing.T) {
+	// Windows records System's start a few seconds after Registry's.
+	now := time.Now()
+	processes := map[int]model.Process{
+		4:   {PID: 4, Command: "System", StartedAt: now.Add(-time.Hour + 5*time.Second)},
+		232: {PID: 232, PPID: 4, Command: "Registry", StartedAt: now.Add(-time.Hour)},
+	}
+
+	chain, err := resolveAncestry(232, processMapReader(processes), allGone)
+	if err != nil {
+		t.Fatalf("resolveAncestry: %v", err)
+	}
+	onWindows := runtime.GOOS == "windows"
+	if want := map[bool]int{true: 2, false: 1}[onWindows]; len(chain) != want || chain[len(chain)-1].ParentExited == onWindows {
+		t.Errorf("chain = %+v; on %s want %d processes, Registry's parent exited: %v", chain, runtime.GOOS, want, !onWindows)
+	}
+}
+
 func TestResolveAncestryStopsAtUnverifiableSessionParent(t *testing.T) {
 	// wininit.exe's launcher exited and its PID now belongs to a service host
 	// whose parent is services.exe, a child of wininit. Without elevation none

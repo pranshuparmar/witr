@@ -79,7 +79,7 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			// walked the chain. Stop here instead of stitching an unrelated
 			// process onto the ancestry. Some platforms can leave start times
 			// unavailable, so only enforce the invariant when both are known.
-			if startedAfter(p, *child) || unverifiedSessionParent(*child, p) {
+			if startedAfter(p, *child) && !windowsKernel(p) || unverifiedSessionParent(*child, p) {
 				markParentExited(child)
 				break
 			}
@@ -115,6 +115,13 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 // known.
 func startedAfter(a, b model.Process) bool {
 	return !a.StartedAt.IsZero() && !b.StartedAt.IsZero() && a.StartedAt.After(b.StartedAt)
+}
+
+// windowsKernel reports whether p is Windows' System process, which lasts as
+// long as the system, so its PID is never reused. Windows records its start a
+// few seconds after that of Registry and Secure System, its first children.
+func windowsKernel(p model.Process) bool {
+	return runtime.GOOS == "windows" && p.PID == 4 && strings.EqualFold(p.Command, "System")
 }
 
 // adopted reports whether child was re-parented to parent (init or a
