@@ -35,7 +35,9 @@ func procArgs(pid int) (args, env []string, err error) {
 // with NULs, leaving more empty strings than it had arguments. So the empty
 // strings after the arguments are skipped, and what follows is the
 // environment unless it's an apple string: with no environment, the
-// arguments run straight into those.
+// arguments run straight into those. One that wrote its title over argv[0]
+// alone (strncpy into it) leaves its other arguments after those empty
+// strings, ahead of the environment.
 func parseProcArgs2(buf []byte) (args, env []string, err error) {
 	if len(buf) < 4 {
 		return nil, nil, errors.New("procargs2: buffer too short")
@@ -70,7 +72,15 @@ func parseProcArgs2(buf []byte) (args, env []string, err error) {
 		args = append(args, s)
 	}
 	s, ok := next()
+	retitled := false
 	for ok && s == "" {
+		retitled = true
+		s, ok = next()
+	}
+	// A title written over argv[0] alone fills only its space: the empty
+	// strings counted as the arguments, and the real ones follow. They're not
+	// variables.
+	for retitled && ok && s != "" && !envEntry(s) {
 		s, ok = next()
 	}
 	for ok && s != "" && !appleString(s) {
@@ -78,6 +88,21 @@ func parseProcArgs2(buf []byte) (args, env []string, err error) {
 		s, ok = next()
 	}
 	return args, env, nil
+}
+
+// envEntry reports whether s reads as an environment variable: a name, "="
+// and its value.
+func envEntry(s string) bool {
+	name, _, ok := strings.Cut(s, "=")
+	if !ok || name == "" {
+		return false
+	}
+	for i, c := range name {
+		if c != '_' && !('a' <= c && c <= 'z') && !('A' <= c && c <= 'Z') && (i == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
 }
 
 // appleString reports whether s is one of the strings the kernel passes the

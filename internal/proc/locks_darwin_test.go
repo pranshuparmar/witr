@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,6 +23,9 @@ func TestLockHelperProcess(t *testing.T) {
 	dir := os.Getenv("WITR_LOCK_HELPER")
 	if dir == "" {
 		t.Skip("helper process only")
+	}
+	if os.Getenv("WITR_LOCK_HELPER_CHILD") != "" {
+		holdLocks() // holds the open file it was passed
 	}
 	if os.Getenv("WITR_LOCK_HELPER_SECOND") != "" {
 		secondLockHelper(t, dir)
@@ -113,6 +118,22 @@ func TestLockHelperProcess(t *testing.T) {
 	// Two readers of the same byte, as SQLite's are: F_GETLK reports only
 	// the first.
 	fcntlLock("readers.dat", syscall.F_RDLCK, 100, 1)
+	// A flock lock passed on to a child, which shares the open file: one
+	// lock, held by both. The child ends with this helper's stdin.
+	inherited := create("inherited.dat", os.O_RDWR)
+	if err := syscall.Flock(int(inherited.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestLockHelperProcess$")
+	child.Env = append(os.Environ(), "WITR_LOCK_HELPER_CHILD=1")
+	child.Stdin = os.Stdin
+	child.ExtraFiles = []*os.File{inherited}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "child.pid"), []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	holdLocks()
 }
 
@@ -187,13 +208,24 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 	}
 	cmd := startLockHelper(t, dir)
 	second := startLockHelper(t, dir, "WITR_LOCK_HELPER_SECOND=1")
+	data, err := os.ReadFile(filepath.Join(dir, "child.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := strconv.Atoi(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	got := map[string]string{} // "pid file" -> "TYPE MODE" (several rows: joined)
 	for _, l := range ListLockedFiles() {
-		if (l.PID == cmd.Process.Pid || l.PID == second.Process.Pid) && filepath.Dir(l.Path) == dir {
+		if (l.PID == cmd.Process.Pid || l.PID == second.Process.Pid || l.PID == child) && filepath.Dir(l.Path) == dir {
 			who := "first "
-			if l.PID == second.Process.Pid {
+			switch l.PID {
+			case second.Process.Pid:
 				who = "second "
+			case child:
+				who = "child "
 			}
 			key := who + filepath.Base(l.Path)
 			if got[key] != "" {
@@ -226,6 +258,9 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 		"second flock-shared.dat": "FLOCK ",
 		"first readers.dat":       "POSIX READ",
 		"second readers.dat":      "POSIX READ",
+		// One open file, shared with the child: one lock, both hold it.
+		"first inherited.dat": "FLOCK WRITE",
+		"child inherited.dat": "FLOCK WRITE",
 	}
 	for key, w := range want {
 		if got[key] != w {
@@ -241,7 +276,7 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 	for _, p := range getLockedFiles(cmd.Process.Pid) {
 		held[filepath.Base(p)] = true
 	}
-	for _, name := range []string{"flock.dat", "fcntl-write.dat", "fcntl-read.dat", "fcntl-ro.dat", "fcntl-nowrite.dat", "order.dat", "fcntl-and-released.dat", "readers.dat"} {
+	for _, name := range []string{"flock.dat", "fcntl-write.dat", "fcntl-read.dat", "fcntl-ro.dat", "fcntl-nowrite.dat", "order.dat", "fcntl-and-released.dat", "readers.dat", "inherited.dat"} {
 		if !held[name] {
 			t.Errorf("getLockedFiles misses %s: %v", name, held)
 		}
@@ -262,6 +297,9 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 	}
 	if held["flock-shared.dat"] {
 		t.Error("getLockedFiles(second helper) lists flock-shared.dat, which either helper may hold")
+	}
+	if got := getLockedFiles(child); !slices.ContainsFunc(got, func(p string) bool { return filepath.Base(p) == "inherited.dat" }) {
+		t.Errorf("getLockedFiles(child) = %q, want the file it was passed", got)
 	}
 	if n, _ := getOpenFileCount(cmd.Process.Pid); n < 7 {
 		t.Errorf("getOpenFileCount = %d, want at least the helper's 7 files", n)

@@ -74,6 +74,10 @@ const (
 	openFlagRead    = 0x0001 // FREAD
 	openFlagWrite   = 0x0002 // FWRITE
 	openFlagHasLock = 0x4000
+
+	// proc_fileinfo.fi_status's PROC_FP_SHARED: more than one descriptor
+	// refers to the open file, as after fork or dup.
+	fileStatusShared = 0x1
 )
 
 // Field offsets.
@@ -86,6 +90,7 @@ const (
 	offRusageDiskWrite = 152
 
 	offVnodeOpenFlags = 0   // pfi.fi_openflags
+	offVnodeStatus    = 4   // pfi.fi_status
 	offVnodeDev       = 24  // pvip.vip_vi.vi_stat.vst_dev (uint32)
 	offVnodeIno       = 32  // pvip.vip_vi.vi_stat.vst_ino (uint64)
 	offVnodeType      = 160 // pvip.vip_vi.vi_type
@@ -253,6 +258,7 @@ func listFDs(pid int) ([]fdEntry, error) {
 // vnodeInfo is what witr uses of struct vnode_fdinfowithpath.
 type vnodeInfo struct {
 	openFlags uint32
+	status    uint32 // fi_status
 	dev       uint64
 	ino       uint64
 	vtype     int32
@@ -265,6 +271,7 @@ func readVnodeInfo(pid, fd int, buf []byte) (vnodeInfo, error) {
 	}
 	return vnodeInfo{
 		openFlags: le.Uint32(buf[offVnodeOpenFlags:]),
+		status:    le.Uint32(buf[offVnodeStatus:]),
 		dev:       uint64(le.Uint32(buf[offVnodeDev:])),
 		ino:       le.Uint64(buf[offVnodeIno:]),
 		vtype:     int32(le.Uint32(buf[offVnodeType:])),

@@ -75,8 +75,11 @@ func ListLockedFiles() []*model.LockedFile {
 			case !probed:
 				unsure += len(f.flock)
 			case len(f.flock) > 1:
-				// Each open file that took the lock keeps the flag.
-				if _, maybe = flockOf(probe); maybe {
+				// Each open file that took the lock keeps the flag, unless
+				// the processes share one open file (a parent and the
+				// child it passed the file to): that holds one lock.
+				if mode, maybe = flockOf(probe); maybe && !f.oneOpenFile() {
+					mode = ""
 					shared += len(f.flock)
 				}
 			default:
@@ -118,7 +121,8 @@ func ListLockedFiles() []*model.LockedFile {
 // lockedPathsOf lists the files pid holds a lock on: an fcntl lock when
 // F_GETLKPID finds one of pid's, a flock lock when pid's open file is marked,
 // the kernel finds the lock, and no other process's open file of it is
-// marked (then witr can't tell which holds it). A marked file the guard
+// marked, unless they all share open files (else witr can't tell which holds
+// it). A marked file the guard
 // doesn't let witr open is listed, since the mark is all there is.
 func lockedPathsOf(pid int, guard *lockProbeGuard) []string {
 	files := make(map[fileKey]*lockedFile)
@@ -126,7 +130,7 @@ func lockedPathsOf(pid int, guard *lockProbeGuard) []string {
 	if !addOpenFiles(pid, files, &order, make([]byte, sizeofVnodeFDInfoWithPath)) {
 		return nil
 	}
-	var marks map[fileKey]map[int]bool // read when needed
+	var marks map[fileKey]*lockedFile // read when needed
 	var paths []string
 	for _, k := range order {
 		f := files[k]
@@ -146,7 +150,8 @@ func lockedPathsOf(pid int, guard *lockProbeGuard) []string {
 					if marks == nil {
 						marks = flockMarks()
 					}
-					locked = len(marks[k]) <= 1
+					m := marks[k]
+					locked = m == nil || len(m.flock) <= 1 || m.oneOpenFile()
 				}
 			}
 		}
@@ -180,7 +185,7 @@ func addOpenFiles(pid int, files map[fileKey]*lockedFile, order *[]fileKey, vbuf
 		k := fileKey{v.dev, v.ino}
 		f := files[k]
 		if f == nil {
-			f = &lockedFile{path: v.path, regular: v.vtype == vnodeTypeRegular, flock: make(map[int]bool)}
+			f = &lockedFile{path: v.path, regular: v.vtype == vnodeTypeRegular, flock: make(map[int]bool), unshared: make(map[int]bool)}
 			files[k] = f
 			*order = append(*order, k)
 		}
@@ -189,14 +194,17 @@ func addOpenFiles(pid int, files map[fileKey]*lockedFile, order *[]fileKey, vbuf
 		}
 		if flagged {
 			f.flock[pid] = true
+			if v.status&fileStatusShared == 0 {
+				f.unshared[pid] = true
+			}
 		}
 	}
 	return true
 }
 
 // flockMarks lists, for each file, the processes whose open file of it is
-// marked for a flock lock.
-func flockMarks() map[fileKey]map[int]bool {
+// marked for a flock lock (see lockedFile).
+func flockMarks() map[fileKey]*lockedFile {
 	pids, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil
@@ -209,10 +217,10 @@ func flockMarks() map[fileKey]map[int]bool {
 			addOpenFiles(pid, files, &order, vbuf)
 		}
 	}
-	marks := make(map[fileKey]map[int]bool, len(files))
+	marks := make(map[fileKey]*lockedFile, len(files))
 	for k, f := range files {
 		if len(f.flock) > 0 {
-			marks[k] = f.flock
+			marks[k] = f
 		}
 	}
 	return marks
@@ -224,11 +232,19 @@ type fileKey struct{ dev, ino uint64 }
 // lockedFile is a file processes have open: a regular file, which witr can
 // ask about its locks, or another kind marked for a flock lock.
 type lockedFile struct {
-	path    string
-	regular bool
-	openers []int        // processes that have it open
-	flock   map[int]bool // processes whose open file holds or has held a flock lock
+	path     string
+	regular  bool
+	openers  []int        // processes that have it open
+	flock    map[int]bool // processes whose open file holds or has held a flock lock
+	unshared map[int]bool // those of them with such an open file no other descriptor refers to
 }
+
+// oneOpenFile reports whether the processes marked for a flock lock on the
+// file may all hold it through open files they share, as a parent and the
+// child it passed the file to do: one lock, held by each. Two processes that
+// each opened the file have one open file each, and one may have let go.
+// (Two that each also dup'd theirs look shared too; that's rare.)
+func (f *lockedFile) oneOpenFile() bool { return len(f.unshared) == 0 }
 
 // heldLock is one lock the kernel reported: pid -1 for a flock lock, which
 // belongs to an open file rather than a process.

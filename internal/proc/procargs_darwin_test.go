@@ -108,6 +108,8 @@ func TestParseProcArgs2Retitled(t *testing.T) {
 			[]string{"witre2e-t"}, env, "witre2e-t"},
 		{"retitled, no environment", rawProcargs2(5, "witre2e-t"+strings.Repeat("\x00", 122), afterEnv[107:]),
 			[]string{"witre2e-t", "", "", "", ""}, nil, "witre2e-t"},
+		{"title over argv[0] alone", rawProcargs2(3, "mydaemon: worker"+strings.Repeat("\x00", 6), "--config\x00/etc/x.conf\x00--level=2\x00", envStrs, afterEnv),
+			[]string{"mydaemon: worker", "", ""}, env, "mydaemon: worker"},
 		{"no environment", rawProcargs2(3, "./witre2e-envp\x00a\x00\x00", afterEnv),
 			[]string{"./witre2e-envp", "a", ""}, nil, "./witre2e-envp a"},
 		{"apple strings right after the environment", rawProcargs2(1, "./witre2e-envp\x00", envStrs, "stack_guard=0x1\x00malloc_entropy=0x2,0x3\x00ptr_munge=0x4\x00"),
