@@ -551,6 +551,10 @@ export class Engine {
         o += `              ${locked[i]}\n`;
       }
     }
+    if (proc.lockNote) {
+      if (locked.length > 0) o += `              ${proc.lockNote}\n`;
+      else o += color ? `${ESC.green}Locks${ESC.reset}       : ${proc.lockNote}\n` : `Locks       : ${proc.lockNote}\n`;
+    }
 
     if (proc.fdCount > 0) {
       o += color

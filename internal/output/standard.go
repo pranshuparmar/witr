@@ -532,6 +532,16 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 					out.Printf("              %s\n", SanitizeTerminal(f))
 				}
 			}
+			if note := SanitizeTerminal(r.FileContext.LockNote); note != "" {
+				switch {
+				case len(r.FileContext.LockedFiles) > 0:
+					out.Printf("              %s\n", note)
+				case colorEnabled:
+					out.Printf("%sLocks%s       : %s\n", ColorGreen, ColorReset, note)
+				default:
+					out.Printf("Locks       : %s\n", note)
+				}
+			}
 		}
 
 		// File descriptors

@@ -357,19 +357,40 @@ func flockHolders(locks []kernelLock, tables *fileTables, pids []int) (holders m
 	return holders, write, unclear
 }
 
-func freebsdLockNote(root bool, unclear int) string {
-	locks := "flock locks"
-	if unclear == 1 {
-		locks = "flock lock"
-	}
+// lockHint says who could tell where witr couldn't: root, or for root in a
+// jail, root outside it, which sees every process.
+func lockHint(root, inJail bool) string {
 	switch {
-	case unclear == 0:
-		return ""
-	case root:
-		return fmt.Sprintf("%d %s not shown: witr couldn't tell who holds them.", unclear, locks)
-	default:
-		return fmt.Sprintf("%d %s not shown: witr couldn't tell who holds them (sudo may).", unclear, locks)
+	case !root:
+		return " (sudo may)"
+	case inJail:
+		return " (root outside the jail may)"
 	}
+	return ""
+}
+
+// freebsdLockNote is the lock list's note for the files whose flock locks
+// witr couldn't name a holder for.
+func freebsdLockNote(root, inJail bool, unclear int) string {
+	switch unclear {
+	case 0:
+		return ""
+	case 1:
+		return "1 flock lock not shown: witr couldn't tell who holds it" + lockHint(root, inJail) + "."
+	}
+	return fmt.Sprintf("%d flock locks not shown: witr couldn't tell who holds them%s.", unclear, lockHint(root, inJail))
+}
+
+// pidLockNote is one process's Locks note: flock locks on files it has open
+// that witr couldn't tell are its.
+func pidLockNote(root, inJail bool, unclear int) string {
+	switch unclear {
+	case 0:
+		return ""
+	case 1:
+		return "1 flock lock not shown: witr couldn't tell whether this process holds it" + lockHint(root, inJail) + "."
+	}
+	return fmt.Sprintf("%d flock locks not shown: witr couldn't tell whether this process holds them%s.", unclear, lockHint(root, inJail))
 }
 
 func modeName(write bool) string {
@@ -440,19 +461,26 @@ func ListLockedFiles() []*model.LockedFile {
 		}
 		return a.Type < b.Type
 	})
-	setLockNote(freebsdLockNote(runningAsRoot(), unclear))
+	setLockNote(freebsdLockNote(runningAsRoot(), jailed(), unclear))
 	return out
 }
 
 // getLockedFiles returns the files pid holds advisory locks on.
 func getLockedFiles(pid int) []string {
+	paths, _ := pidLocks(pid)
+	return paths
+}
+
+// pidLocks returns the files pid holds advisory locks on, and how many files
+// it has open with a flock lock witr couldn't tell is its (see the top of
+// this file).
+func pidLocks(pid int) (paths []string, unclear int) {
 	buf, err := readLockTable()
 	if err != nil {
-		return nil
+		return nil, 0
 	}
 	kernel := parseLockf(buf)
 	tables := newFileTables()
-	var paths []string
 	add := func(l kernelLock) {
 		if p := tables.pathOf(l, pid); !slices.Contains(paths, p) {
 			paths = append(paths, p)
@@ -468,12 +496,14 @@ func getLockedFiles(pid int) []string {
 		}
 	}
 	// Other processes' tables are read only when pid may hold a flock lock.
-	mayHold := false
+	marked := make(map[fileKey]bool)
 	for _, f := range tables.of(pid) {
-		mayHold = mayHold || (f.hasLock && flockKeys[f.key])
+		if f.hasLock && flockKeys[f.key] {
+			marked[f.key] = true
+		}
 	}
-	if !mayHold {
-		return paths
+	if len(marked) == 0 {
+		return paths, 0
 	}
 	var pids []int
 	for p := range listPIDNames() {
@@ -486,5 +516,12 @@ func getLockedFiles(pid int) []string {
 			add(l)
 		}
 	}
-	return paths
+	// A marked file with named holders has pid among them; one without is
+	// a file witr couldn't tell about.
+	for k := range marked {
+		if _, named := holders[k]; !named {
+			unclear++
+		}
+	}
+	return paths, unclear
 }

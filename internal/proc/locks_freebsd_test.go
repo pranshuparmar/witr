@@ -254,14 +254,20 @@ func TestListLockedFilesWithoutLockTable(t *testing.T) {
 
 func TestGetLockedFilesFreeBSD(t *testing.T) {
 	reads := stubFreeBSDLocks(t)
-	for pid, want := range map[int][]string{
-		100: nil, // cron.pid is unclear: 400 or 600 may hold it
-		200: nil, // b.lock is unclear
-		300: {"/db/c.dat"},
-		400: {"inode 40 on /"},
+	for pid, want := range map[int]struct {
+		paths   []string
+		unclear int
+	}{
+		100: {nil, 1}, // cron.pid is unclear: 400 or 600 may hold it
+		200: {nil, 1}, // b.lock is unclear
+		300: {[]string{"/db/c.dat"}, 0},
+		400: {[]string{"inode 40 on /"}, 0},
 	} {
-		if got := getLockedFiles(pid); !slices.Equal(got, want) {
-			t.Errorf("getLockedFiles(%d) = %q, want %q", pid, got, want)
+		if got, unclear := pidLocks(pid); !slices.Equal(got, want.paths) || unclear != want.unclear {
+			t.Errorf("pidLocks(%d) = %q, %d unclear, want %q, %d", pid, got, unclear, want.paths, want.unclear)
+		}
+		if got := getLockedFiles(pid); !slices.Equal(got, want.paths) {
+			t.Errorf("getLockedFiles(%d) = %q, want %q", pid, got, want.paths)
 		}
 	}
 	*reads = 0
@@ -288,16 +294,23 @@ func TestUnnamedFile(t *testing.T) {
 
 func TestFreeBSDLockNote(t *testing.T) {
 	for _, c := range []struct {
-		root    bool
-		unclear int
-		want    string
+		root, inJail bool
+		unclear      int
+		want, pid    string
 	}{
-		{false, 0, ""},
-		{true, 1, "1 flock lock not shown: witr couldn't tell who holds them."},
-		{false, 3, "3 flock locks not shown: witr couldn't tell who holds them (sudo may)."},
+		{false, false, 0, "", ""},
+		{true, false, 1, "1 flock lock not shown: witr couldn't tell who holds it.",
+			"1 flock lock not shown: witr couldn't tell whether this process holds it."},
+		{false, false, 3, "3 flock locks not shown: witr couldn't tell who holds them (sudo may).",
+			"3 flock locks not shown: witr couldn't tell whether this process holds them (sudo may)."},
+		{true, true, 2, "2 flock locks not shown: witr couldn't tell who holds them (root outside the jail may).",
+			"2 flock locks not shown: witr couldn't tell whether this process holds them (root outside the jail may)."},
 	} {
-		if got := freebsdLockNote(c.root, c.unclear); got != c.want {
-			t.Errorf("freebsdLockNote(%v, %d) = %q, want %q", c.root, c.unclear, got, c.want)
+		if got := freebsdLockNote(c.root, c.inJail, c.unclear); got != c.want {
+			t.Errorf("freebsdLockNote(%v, %v, %d) = %q, want %q", c.root, c.inJail, c.unclear, got, c.want)
+		}
+		if got := pidLockNote(c.root, c.inJail, c.unclear); got != c.pid {
+			t.Errorf("pidLockNote(%v, %v, %d) = %q, want %q", c.root, c.inJail, c.unclear, got, c.pid)
 		}
 	}
 }
@@ -393,11 +406,16 @@ func TestFlockHoldersHiddenFromUser(t *testing.T) {
 	if got := ListLockedFiles(); len(got) != 0 {
 		t.Errorf("ListLockedFiles = %+v, want none", got)
 	}
-	if note, want := LockNote(), "1 flock lock not shown: witr couldn't tell who holds them (sudo may)."; note != want {
+	if note, want := LockNote(), "1 flock lock not shown: witr couldn't tell who holds it (sudo may)."; note != want {
 		t.Errorf("note %q, want %q", note, want)
 	}
 	if got := getLockedFiles(1000); got != nil {
 		t.Errorf("getLockedFiles(1000) = %q, want none", got)
+	}
+	// The process's own view says so too, rather than show no lock at all.
+	ctx := GetFileContext(1000)
+	if want := "1 flock lock not shown: witr couldn't tell whether this process holds it (sudo may)."; ctx == nil || ctx.LockNote != want {
+		t.Errorf("GetFileContext(1000) = %+v, want LockNote %q", ctx, want)
 	}
 }
 
@@ -421,8 +439,11 @@ func TestFlockHoldersHiddenFromJailedRoot(t *testing.T) {
 	if got := ListLockedFiles(); len(got) != 0 {
 		t.Errorf("ListLockedFiles = %+v, want none", got)
 	}
-	if note, want := LockNote(), "1 flock lock not shown: witr couldn't tell who holds them."; note != want {
+	if note, want := LockNote(), "1 flock lock not shown: witr couldn't tell who holds it (root outside the jail may)."; note != want {
 		t.Errorf("note %q, want %q", note, want)
+	}
+	if got, unclear := pidLocks(1000); got != nil || unclear != 1 {
+		t.Errorf("pidLocks(1000) = %q, %d unclear, want none, 1", got, unclear)
 	}
 }
 
@@ -459,7 +480,7 @@ func TestFlockHoldersInitAboveSecurelevel(t *testing.T) {
 		note  string
 	}{
 		{1, []*model.LockedFile{{PID: 1000, Process: "holder", Path: "/tmp/s.lck", Type: "FLOCK", Mode: "WRITE"}}, ""},
-		{0, nil, "1 flock lock not shown: witr couldn't tell who holds them."},
+		{0, nil, "1 flock lock not shown: witr couldn't tell who holds it."},
 	} {
 		securelevel = func() int { return c.level }
 		busy = 0

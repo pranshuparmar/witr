@@ -123,6 +123,7 @@ Container.StartedAt string
 Container.State string
 Container.Status string
 FileContext.FileLimit number
+FileContext.LockNote string
 FileContext.LockedFiles[] string
 FileContext.OpenFiles number
 Process.CPUPercent number
@@ -447,6 +448,7 @@ Processes[].Container.StartedAt string
 Processes[].Container.State string
 Processes[].Container.Status string
 Processes[].FileContext.FileLimit number
+Processes[].FileContext.LockNote string
 Processes[].FileContext.LockedFiles[] string
 Processes[].FileContext.OpenFiles number
 Processes[].Process.CPUPercent number

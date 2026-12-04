@@ -60,6 +60,7 @@ type proc struct {
 	Sockets                        []socket
 	Env                            []string
 	LockedFiles                    []string
+	LockNote                       string
 	ThreadCount, FDCount, FDLimit  int
 	RestartCount                   int
 	Memory                         *struct{ VMS, RSS, Shared, Text, Data, Dirty uint64 }
@@ -706,8 +707,8 @@ func buildResult(w world, byPID map[int]proc, pid int, now time.Time, f fixture)
 			r.Source.Logs = model.ContainerLogsCommand(r.Container.Runtime, r.Container.Name, r.Container.ID)
 		}
 	}
-	if len(target.LockedFiles) > 0 {
-		r.FileContext = &model.FileContext{LockedFiles: target.LockedFiles}
+	if len(target.LockedFiles) > 0 || target.LockNote != "" {
+		r.FileContext = &model.FileContext{LockedFiles: target.LockedFiles, LockNote: target.LockNote}
 	}
 	if f.kind == "port" && f.mode == "verbose" {
 		if o, ok := w.Overrides[f.value]; ok {

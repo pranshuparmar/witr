@@ -3,7 +3,7 @@ package proc
 import "sync/atomic"
 
 // lockNote is what the last ListLockedFiles call couldn't cover, for the TUI
-// to show beside the list. Only darwin sets it.
+// to show beside the list. darwin and FreeBSD set it.
 var lockNote atomic.Value // string
 
 func setLockNote(s string) { lockNote.Store(s) }

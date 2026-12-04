@@ -129,3 +129,33 @@ func TestRenderStandardVerboseIOWithoutOps(t *testing.T) {
 		t.Errorf("op counts should still show where the system has them\n---\n%s", buf.String())
 	}
 }
+
+// A lock note goes under the Locks list, or on the Locks line when witr
+// shows no lock (a FreeBSD flock it couldn't tell is the process's), and is
+// sanitized like a path (an escape shows as text).
+func TestRenderStandardLockNote(t *testing.T) {
+	const note = "1 flock lock not shown: witr couldn't tell whether this process holds it (sudo may)."
+	for _, c := range []struct {
+		locked []string
+		want   string
+	}{
+		{nil, "Locks       : " + note + `\x1b[2J` + "\n"},
+		{[]string{"/var/run/a.lock"}, "Locks       : /var/run/a.lock\n              " + note + `\x1b[2J` + "\n"},
+	} {
+		r := richVerboseResult()
+		r.FileContext = &model.FileContext{LockedFiles: c.locked, LockNote: note + "\x1b[2J"}
+		var buf bytes.Buffer
+		RenderStandard(&buf, r, false, true)
+		out := buf.String()
+		if !strings.Contains(out, c.want) || strings.Contains(out, "\x1b") {
+			t.Errorf("locked %q: output lacks %q or keeps the escape\n---\n%s", c.locked, c.want, out)
+		}
+	}
+	r := richVerboseResult()
+	r.FileContext = &model.FileContext{LockedFiles: []string{"/var/run/a.lock"}}
+	var buf bytes.Buffer
+	RenderStandard(&buf, r, false, true)
+	if strings.Contains(buf.String(), "flock lock not shown") {
+		t.Errorf("a note appeared without one\n---\n%s", buf.String())
+	}
+}
