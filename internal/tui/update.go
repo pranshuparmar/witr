@@ -30,14 +30,18 @@ func waitTick() tea.Cmd {
 
 func (m MainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
+	nm, ok := next.(MainModel)
+	if !ok {
+		return next, cmd
+	}
 	// The lock list can hold thousands of open files: drop it on leaving the
 	// tab rather than keep it for the rest of the session. It's read again
 	// on coming back.
-	if nm, ok := next.(MainModel); ok && nm.activeTab != tabLocks && nm.locks != nil {
+	if nm.activeTab != tabLocks && nm.locks != nil {
 		nm.dropLocks()
-		next = nm
 	}
-	return next, cmd
+	nm.syncTableStyles()
+	return nm, cmd
 }
 
 func (m MainModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -1064,7 +1068,7 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 
 	// Focus Switching
-	case "tab", "right", "left", "l", "L", "h", "H":
+	case "tab", "shift+tab", "right", "left", "l", "L", "h", "H":
 		if m.searchFocused() {
 			break
 		}
@@ -1366,7 +1370,7 @@ func (m MainModel) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "right", "l", "L":
 		m.detailFocus = focusEnv
 		return m, nil
-	case "tab":
+	case "tab", "shift+tab":
 		if m.detailFocus == focusDetail {
 			m.detailFocus = focusEnv
 		} else {
@@ -1420,29 +1424,31 @@ func (m *MainModel) searchInput() *textInput {
 }
 
 // editSearch applies a key press or a paste to the active tab's search box and
-// filters the tab's list by the new text.
+// filters the tab's list by the new text, selecting its first row. Emptying a
+// table before filling it again selects the first row and scrolls to it
+// without drawing the old rows once more, as moving the cursor would.
 func (m MainModel) editSearch(msg tea.Msg) (MainModel, tea.Cmd) {
 	var inputCmd tea.Cmd
 	switch m.activeTab {
 	case tabLocks:
 		m.lockInput, inputCmd = m.lockInput.Update(msg)
+		m.lockTable.SetRows(nil)
 		m.updateLockTable()
-		m.lockTable.SetCursor(0)
 	case tabContainers:
 		m.containerInput, inputCmd = m.containerInput.Update(msg)
+		m.containerTable.SetRows(nil)
 		m.updateContainerTable()
-		m.containerTable.SetCursor(0)
 	case tabPorts:
 		m.portInput, inputCmd = m.portInput.Update(msg)
 		m.exactPort = false
+		m.portTable.SetRows(nil)
 		m.updatePortTable()
-		m.portTable.SetCursor(0)
 	default:
 		m.input, inputCmd = m.input.Update(msg)
 		m.exactName = false
+		m.table.SetRows(nil)
 		m.filterProcesses()
 
-		m.table.SetCursor(0)
 		var treeCmd tea.Cmd
 		if len(m.filtered) > 0 {
 			selected := m.table.SelectedRow()

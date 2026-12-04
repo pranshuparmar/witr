@@ -121,14 +121,6 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		Foreground(treeHeaderColor).
 		BorderForeground(treeBorderColor)
 
-	s := cachedTableStyles
-	if m.listFocus == focusMain {
-		s.Header = tableHeaderStyle.BorderForeground(activeBorderColor)
-	} else {
-		s.Header = tableHeaderStyle.BorderForeground(dimBorderColor)
-	}
-	m.table.SetStyles(s)
-
 	availableWidth := m.width - 6
 	processListPaneWidth := int(float64(availableWidth) * listPaneRatio)
 	if processListPaneWidth < 10 {
@@ -146,16 +138,10 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	)
 
 	if m.activeTab == tabContainers {
-		s1 := cachedTableStyles
-		s1.Header = s.Header
-		m.containerTable.SetStyles(s1)
 		mainContent = pane(m.containerTable.View(), m.width-4)
 	}
 
 	if m.activeTab == tabLocks {
-		s1 := cachedTableStyles
-		s1.Header = s.Header
-		m.lockTable.SetStyles(s1)
 		mainContent = pane(m.lockTable.View(), m.width-4)
 	}
 
@@ -167,19 +153,6 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 			sideBorderColor = activeBorderColor
 			sideHeaderColor = activeBorderColor
 		}
-
-		// Reuse cached styles — only header border differs per table
-		s1 := cachedTableStyles
-		s1.Header = s.Header // same focus state as main table
-		m.portTable.SetStyles(s1)
-
-		s2 := cachedTableStyles
-		if m.listFocus == focusSide {
-			s2.Header = tableHeaderStyle.BorderForeground(activeBorderColor)
-		} else {
-			s2.Header = tableHeaderStyle.BorderForeground(dimBorderColor)
-		}
-		m.portDetailTable.SetStyles(s2)
 
 		detailContainerStyle := detailDividerStyle.
 			BorderForeground(sideBorderColor).

@@ -186,6 +186,7 @@ type MainModel struct {
 	selectedDetail     *model.Result
 	detailFocus        focusState
 	listFocus          focusState
+	stylesFor          tableStyles
 	activeTab          tab
 	portTable          table.Model
 	portDetailTable    table.Model
@@ -295,10 +296,6 @@ func InitialModel(version string) MainModel {
 		table.WithHeight(20),
 	)
 
-	s := cachedTableStyles
-	s.Header = tableHeaderStyle.BorderForeground(colorBorderDim)
-	t.SetStyles(s)
-
 	portColumns := []table.Column{
 		{Title: centerHeader("Port", 6), Width: 6},
 		{Title: "Protocol", Width: 10},
@@ -310,14 +307,12 @@ func InitialModel(version string) MainModel {
 		table.WithFocused(true),
 		table.WithHeight(20),
 	)
-	pt.SetStyles(s)
 
 	pdt := table.New(
 		table.WithColumns(portDetailColumns()),
 		table.WithFocused(false),
 		table.WithHeight(20),
 	)
-	pdt.SetStyles(s)
 
 	containerColumns := []table.Column{
 		{Title: "ID", Width: 14},
@@ -333,7 +328,6 @@ func InitialModel(version string) MainModel {
 		table.WithFocused(true),
 		table.WithHeight(20),
 	)
-	ct.SetStyles(s)
 
 	lockColumns := []table.Column{
 		{Title: centerHeader("PID", 8), Width: 8},
@@ -347,7 +341,6 @@ func InitialModel(version string) MainModel {
 		table.WithFocused(true),
 		table.WithHeight(20),
 	)
-	lt.SetStyles(s)
 
 	li := newTextInput("Search PID, Process, Type, Mode, Path...", 156, 50)
 	ci := newTextInput("Search ID, Name, Runtime, Image, Status, Ports, Command...", 156, 50)
@@ -362,7 +355,7 @@ func InitialModel(version string) MainModel {
 	ri := newTextInput("−20…19", 4, 8)
 	ri.PromptStyle = lipgloss.NewStyle()
 
-	return MainModel{
+	m := MainModel{
 		state:             stateList,
 		table:             t,
 		portTable:         pt,
@@ -391,6 +384,39 @@ func InitialModel(version string) MainModel {
 		version:           version,
 		refreshEvery:      refreshInterval,
 	}
+	m.syncTableStyles()
+	return m
+}
+
+// tableStyles says what the tables' styles were made for: the focus picks the
+// header borders, and the theme the colours.
+type tableStyles struct {
+	focus focusState
+	theme int
+}
+
+// syncTableStyles gives the tables the styles of the current focus and theme.
+// Setting a table's styles draws its rows again, so it's done only when one of
+// them has changed, never once a frame.
+func (m *MainModel) syncTableStyles() {
+	want := tableStyles{focus: m.listFocus, theme: themeVersion}
+	if m.stylesFor == want {
+		return
+	}
+	m.stylesFor = want
+
+	active := tableHeaderStyle.BorderForeground(colorAccent)
+	dim := tableHeaderStyle.BorderForeground(colorBorderDim)
+	list, side := cachedTableStyles, cachedTableStyles
+	list.Header, side.Header = active, dim
+	if m.listFocus == focusSide {
+		list.Header, side.Header = dim, active
+	}
+	m.table.SetStyles(list)
+	m.portTable.SetStyles(list)
+	m.containerTable.SetStyles(list)
+	m.lockTable.SetStyles(list)
+	m.portDetailTable.SetStyles(side)
 }
 
 func Start(version string, targets []model.Target, exact bool) error {

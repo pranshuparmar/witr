@@ -144,7 +144,12 @@ func setTheme(dark bool) {
 	colorTreeTarget = c("#15803d", "#00d700", "2")
 	colorSectionLabel = c("#7c3aed", "#af87ff", "5")
 	buildStyles()
+	themeVersion++
 }
+
+// themeVersion counts setTheme's palettes, so the tables can tell when theirs
+// is out of date.
+var themeVersion int
 
 // basicColor is the standard color numbered s, or none for "".
 func basicColor(s string) color.Color {

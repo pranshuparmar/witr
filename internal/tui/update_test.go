@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"image/color"
 	"os"
 	"strings"
 	"testing"
@@ -94,6 +95,28 @@ func TestUpdateFocusSwitch(t *testing.T) {
 	m, _ := step(t, InitialModel("test"), tea.KeyPressMsg{Code: tea.KeyTab})
 	if m.listFocus != focusSide {
 		t.Errorf("tab should move focus to the side pane, got %v", m.listFocus)
+	}
+}
+
+func TestUpdateShiftTabReturnsFocus(t *testing.T) {
+	shiftTab := tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
+	if shiftTab.String() != "shift+tab" {
+		t.Fatalf("precondition: the key reads %q, want shift+tab", shiftTab.String())
+	}
+	for _, tb := range []tab{tabProcesses, tabPorts} {
+		m := InitialModel("test")
+		m.activeTab = tb
+		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+		if m.listFocus != focusSide {
+			t.Fatalf("tab %d: precondition: tab should focus the side pane, got %v", tb, m.listFocus)
+		}
+		m, _ = step(t, m, shiftTab)
+		if m.listFocus != focusMain {
+			t.Errorf("tab %d: shift+tab should return focus to the list, got %v", tb, m.listFocus)
+		}
+		if tb == tabPorts && (!m.portTable.Focused() || m.portDetailTable.Focused()) {
+			t.Errorf("shift+tab on Ports should focus the port table again: portTable %v, portDetailTable %v", m.portTable.Focused(), m.portDetailTable.Focused())
+		}
 	}
 }
 
@@ -364,6 +387,17 @@ func TestDetailKeyNavigation(t *testing.T) {
 		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
 		if m.detailFocus != focusEnv {
 			t.Errorf("tab should move focus to the env pane, got %v", m.detailFocus)
+		}
+	})
+
+	t.Run("shift+tab toggles detail/env focus too", func(t *testing.T) {
+		m, _ := step(t, base(), tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+		if m.detailFocus != focusEnv {
+			t.Fatalf("shift+tab should move focus to the env pane, got %v", m.detailFocus)
+		}
+		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+		if m.detailFocus != focusDetail {
+			t.Errorf("shift+tab should move focus back to the detail pane, got %v", m.detailFocus)
 		}
 	})
 }
@@ -1193,5 +1227,87 @@ func TestOlderTabListsAreDropped(t *testing.T) {
 		if m.scanRunning(tb) {
 			t.Errorf("tab %d: a scan still counts as running after the latest came back", tb)
 		}
+	}
+}
+
+// A search selects the first matching row and scrolls back up to it, however
+// far down the list the selection was.
+func TestSearchSelectsFirstRowFromFarDown(t *testing.T) {
+	m := listWith(t, manyProcesses(200)...)
+	centerCursor(&m.table, 150)
+	if !strings.Contains(m.table.View(), " p150 ") {
+		t.Fatal("precondition: row 150 should be in view")
+	}
+	m, _ = step(t, m, keyRunes("/"))
+	m, _ = step(t, m, keyRunes("p"))
+	if got := m.table.Cursor(); got != 0 {
+		t.Errorf("cursor = %d after a search, want 0", got)
+	}
+	if view := m.table.View(); !strings.Contains(view, " p0 ") || strings.Contains(view, " p150 ") {
+		t.Errorf("after a search the table should show its first rows:\n%s", ansi.Strip(view))
+	}
+
+	// A search that matches nothing leaves an empty table, and the next one
+	// selects its first row again.
+	m, _ = step(t, m, keyRunes("z"))
+	if n := len(m.table.Rows()); n != 0 || m.table.SelectedRow() != nil {
+		t.Fatalf("rows = %d, selected %v, want none", n, m.table.SelectedRow())
+	}
+	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if row := m.table.SelectedRow(); len(row) < 3 || row[2] != "p0" {
+		t.Errorf("selected %v after backspace, want p0", row)
+	}
+}
+
+// After a search on the Ports tab, the owners pane lists the owners of the
+// port now selected, the first match, not those of the port selected before.
+func TestPortSearchShowsTheFirstMatchsOwners(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	m.processes = []model.Process{{PID: 11, Command: "web"}, {PID: 22, Command: "db"}}
+	m.ports = []model.OpenPort{
+		{PID: 11, Port: 8080, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"},
+		{PID: 22, Port: 8081, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"},
+	}
+	m.activeTab = tabPorts
+	m.updatePortTable()
+	m.portTable.SetCursor(1)
+	m.updatePortDetails()
+	owner := func(m MainModel) string {
+		rows := m.portDetailTable.Rows()
+		if len(rows) == 0 {
+			return ""
+		}
+		return strings.TrimSpace(rows[0][0])
+	}
+	if got := owner(m); got != "22" {
+		t.Fatalf("precondition: owner of 8081 = %q, want 22", got)
+	}
+	m, _ = step(t, m, keyRunes("/"))
+	m, _ = step(t, m, keyRunes("8"))
+	if got := strings.TrimSpace(m.portTable.SelectedRow()[0]); got != "8080" {
+		t.Fatalf("selected port %s after a search, want 8080", got)
+	}
+	if got := owner(m); got != "11" {
+		t.Errorf("owner = %q after a search, want 11, the owner of 8080", got)
+	}
+}
+
+// The tables take new styles when the focus or the theme changes, so their
+// headers always show which pane has the keyboard.
+func TestTableStylesFollowFocusAndTheme(t *testing.T) {
+	t.Cleanup(func() { setTheme(true) })
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	want := func(f focusState) tableStyles { return tableStyles{focus: f, theme: themeVersion} }
+	if m.stylesFor != want(focusMain) {
+		t.Errorf("styles for %+v at start, want %+v", m.stylesFor, want(focusMain))
+	}
+	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if m.stylesFor != want(focusSide) {
+		t.Errorf("styles for %+v after tab, want %+v", m.stylesFor, want(focusSide))
+	}
+	before := themeVersion
+	m, _ = step(t, m, tea.BackgroundColorMsg{Color: color.White})
+	if themeVersion == before || m.stylesFor != want(focusSide) {
+		t.Errorf("styles for %+v after a theme change, want %+v", m.stylesFor, want(focusSide))
 	}
 }
