@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/pranshuparmar/witr/internal/safefile"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
@@ -147,7 +148,7 @@ func socketPlists() []socketPlist {
 				continue
 			}
 			path := filepath.Join(f.dir, e.Name())
-			if data, err := os.ReadFile(path); err == nil && bytes.Contains(data, []byte("SockServiceName")) {
+			if data, err := safefile.Read(path, 1<<20); err == nil && bytes.Contains(data, []byte("SockServiceName")) {
 				out = append(out, socketPlist{path, f.domains})
 			}
 		}

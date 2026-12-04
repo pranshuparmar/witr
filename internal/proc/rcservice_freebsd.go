@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/safefile"
 )
 
 // rcScriptDirs are where the base system and ports keep rc.d scripts.
@@ -307,11 +308,9 @@ func isProgram(arg0, comm, program string) bool {
 
 // readPidfile reads the PID on a pidfile's first line; 0 when it can't.
 func readPidfile(path string) int {
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
-		return 0
-	}
-	data, err := os.ReadFile(path)
+	// The folder may be the service user's (/var/run/redis), who could
+	// swap in a FIFO or a link between a check and a plain read.
+	data, err := safefile.Read(path, 4096)
 	if err != nil {
 		return 0
 	}

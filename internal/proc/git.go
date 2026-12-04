@@ -4,7 +4,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/safefile"
 )
+
+// maxGitFile bounds what witr reads of a .git file or HEAD. Both are in a
+// process's working folder, which its user controls: Read refuses a FIFO or
+// a device there, which would block or never end.
+const maxGitFile = 4096
 
 // detectGitInfo finds the git repository holding cwd: its name, and the branch
 // checked out, or the commit when HEAD is detached.
@@ -43,7 +50,7 @@ func detectGitInfo(cwd string) (repo, branch, commit string) {
 // worktrees and submodules) and returns the real git directory as an absolute
 // path, or "" if it can't be read.
 func gitDirFromFile(gitFile, baseDir string) string {
-	data, err := os.ReadFile(gitFile)
+	data, err := safefile.Read(gitFile, maxGitFile)
 	if err != nil {
 		return ""
 	}
@@ -67,7 +74,7 @@ func gitDirFromFile(gitFile, baseDir string) string {
 // gitHEAD reads <gitDir>/HEAD: the checked-out branch, or the commit when HEAD
 // is detached; both "" when it's unreadable.
 func gitHEAD(gitDir string) (branch, commit string) {
-	head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	head, err := safefile.Read(filepath.Join(gitDir, "HEAD"), maxGitFile)
 	if err != nil {
 		return "", ""
 	}

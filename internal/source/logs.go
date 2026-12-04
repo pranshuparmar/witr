@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/safefile"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -116,7 +117,9 @@ func pm2AppID(home string, pid int) string {
 		if _, err := strconv.Atoi(stem[i+1:]); err != nil {
 			continue
 		}
-		if b, err := os.ReadFile(filepath.Join(dir, e.Name())); err == nil && strings.TrimSpace(string(b)) == strconv.Itoa(pid) {
+		// The home comes from a process title, which anyone can set: read
+		// only a small regular file, which can't block or run on.
+		if b, err := safefile.Read(filepath.Join(dir, e.Name()), 64); err == nil && strings.TrimSpace(string(b)) == strconv.Itoa(pid) {
 			return stem[i+1:]
 		}
 	}
