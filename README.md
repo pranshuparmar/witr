@@ -611,6 +611,8 @@ Running `witr` without any arguments or with the `-i` flag launches the **Intera
 - **Adaptive Theme**: Colors adapt automatically to light and dark terminal backgrounds.
 - **Auto-Refresh**: The process, port, container, and lock lists refresh automatically on an adaptive cadence (starts at 3 seconds, backing off under load).
 
+On FreeBSD the TUI runs with at most 2 Go processors, as more can make keys take seconds to show there. Set `GOMAXPROCS` to choose another number.
+
 ---
 
 ## 5. Example Outputs

@@ -730,8 +730,9 @@ func TestPortsTabTruncatesCommandByWidth(t *testing.T) {
 // The row of a hidden owner names the user its socket belongs to, and says how
 // to see the process when witr isn't running as root.
 func TestPortsTabHiddenOwnerRow(t *testing.T) {
-	orig := ownersHidden
-	defer func() { ownersHidden = orig }()
+	orig, origPtrace := ownersHidden, rootLacksPtrace
+	defer func() { ownersHidden, rootLacksPtrace = orig, origPtrace }()
+	rootLacksPtrace = func() bool { return false }
 	for _, hidden := range []bool{true, false} {
 		ownersHidden = func() bool { return hidden }
 		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
@@ -746,6 +747,39 @@ func TestPortsTabHiddenOwnerRow(t *testing.T) {
 		}
 		if len(row) != 4 || strings.TrimSpace(row[0]) != "-" || row[1] != "postgres" || row[3] != want {
 			t.Errorf("hidden=%v: row %q, want user postgres and %q", hidden, row, want)
+		}
+	}
+}
+
+// Root without CAP_SYS_PTRACE, as in a container by default, can't see other
+// users' sockets or open files either, and sudo can't help it: the hints name
+// the capability instead.
+func TestHintsNameTheCapabilityForRootWithoutPtrace(t *testing.T) {
+	origHidden, origPtrace := ownersHidden, rootLacksPtrace
+	defer func() { ownersHidden, rootLacksPtrace = origHidden, origPtrace }()
+	ownersHidden = func() bool { return true }
+	for _, lacks := range []bool{false, true} {
+		rootLacksPtrace = func() bool { return lacks }
+		access := "sudo"
+		if lacks {
+			access = "CAP_SYS_PTRACE"
+		}
+		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 200, Height: 40})
+		m.activeTab = tabPorts
+		m.ports = []model.OpenPort{{Port: 5432, Protocol: "TCP", Address: "127.0.0.1", State: "LISTEN", User: "postgres"}}
+		m.updatePortTable()
+		m.updatePortDetails()
+		if row := m.portDetailTable.SelectedRow(); len(row) != 4 || row[3] != "run witr with "+access+" to see it" {
+			t.Errorf("lacks=%v: owner row %q, want it to name %s", lacks, row, access)
+		}
+		if view := ansi.Strip(m.render()); !strings.Contains(view, "(use "+access+" to see all owners)") {
+			t.Errorf("lacks=%v: the Ports footer doesn't name %s:\n%s", lacks, access, view)
+		}
+		if lacks {
+			m.activeTab = tabLocks
+			if view := ansi.Strip(m.render()); !strings.Contains(view, "(use CAP_SYS_PTRACE for full paths)") {
+				t.Errorf("the Locks footer doesn't name CAP_SYS_PTRACE for root without it:\n%s", view)
+			}
 		}
 	}
 }

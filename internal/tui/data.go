@@ -236,7 +236,7 @@ func (m MainModel) fetchPublishingContainer(port int, proto string) tea.Cmd {
 			return fmt.Errorf("port %d: can't tell which container publishes it: %w", port, err)
 		}
 		if ownersHidden() {
-			return fmt.Errorf("port %d: the process holding it isn't visible; run witr with sudo to see it", port)
+			return fmt.Errorf("port %d: the process holding it isn't visible; run witr with %s to see it", port, moreAccess())
 		}
 		return fmt.Errorf("port %d: no process on this system holds it", port)
 	}
@@ -817,7 +817,7 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 						user = output.SanitizeTerminalLine(p.User)
 					}
 					if ownersHidden() {
-						note = "run witr with sudo to see it"
+						note = "run witr with " + moreAccess() + " to see it"
 					}
 					rows = append(rows, table.Row{
 						fmt.Sprintf("%8s", "-"),

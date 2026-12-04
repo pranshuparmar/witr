@@ -192,15 +192,15 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 		hint := ""
 		if ownersHidden() {
-			hint = " (use sudo to see all owners)"
+			hint = fmt.Sprintf(" (use %s to see all owners)", moreAccess())
 		}
 		helpText = fmt.Sprintf("Total: %d [%s]%s | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll", len(m.portTable.Rows()), filterStatus, hint)
 	case tabContainers:
 		helpText = fmt.Sprintf("Total: %d | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", len(m.containerTable.Rows()))
 	case tabLocks:
 		hint := ""
-		if os.Geteuid() != 0 && m.lockNote == "" {
-			hint = " (use sudo for full paths)"
+		if (os.Geteuid() != 0 || rootLacksPtrace()) && m.lockNote == "" {
+			hint = fmt.Sprintf(" (use %s for full paths)", moreAccess())
 		}
 		mode := "LOCKED"
 		if m.showAllFiles {
@@ -532,13 +532,28 @@ func paneHeader(style lipgloss.Style, title string, width int) string {
 // ownersHidden reports whether other users' sockets hide their owners from
 // witr: Windows reports every socket's owner, and so does macOS's socket
 // table, unless the kernel hides it from witr; elsewhere only root sees them
-// all. A variable for tests.
+// all, and on Linux only with CAP_SYS_PTRACE. A variable for tests.
 var ownersHidden = func() bool {
 	switch {
-	case runtime.GOOS == "windows" || os.Geteuid() == 0:
+	case runtime.GOOS == "windows":
 		return false
+	case os.Geteuid() == 0:
+		return rootLacksPtrace()
 	case runtime.GOOS == "darwin":
 		return proc.SocketTableHidden()
 	}
 	return true
+}
+
+// rootLacksPtrace reports whether witr runs as root without CAP_SYS_PTRACE,
+// as root in a container does by default. A variable for tests.
+var rootLacksPtrace = proc.RootLacksPtrace
+
+// moreAccess names what lets witr see other users' processes: sudo, or for
+// root without CAP_SYS_PTRACE, which sudo can't help, that capability.
+func moreAccess() string {
+	if rootLacksPtrace() {
+		return "CAP_SYS_PTRACE"
+	}
+	return "sudo"
 }

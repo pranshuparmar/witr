@@ -420,6 +420,7 @@ func (m *MainModel) syncTableStyles() {
 }
 
 func Start(version string, targets []model.Target, exact bool) error {
+	limitProcs()
 	p := tea.NewProgram(InitialModel(version).withTargets(targets, exact), tea.WithColorProfile(renderProfile(colorProfile)))
 	_, err := p.Run()
 	return runError(err)
