@@ -82,6 +82,13 @@ func TestCommandAsOriginalUser(t *testing.T) {
 // name it begins.
 func TestCgroupHasContainer(t *testing.T) {
 	id := strings.Repeat("ab", 32)
+	lxdProjectsMu.Lock()
+	saved := lxdProjects
+	lxdProjects = map[string]map[string]bool{}
+	lxdProjectsMu.Unlock()
+	t.Cleanup(func() { lxdProjectsMu.Lock(); lxdProjects = saved; lxdProjectsMu.Unlock() })
+	rememberLXDProject("web", "dev")
+	rememberLXDProject("db", "default")
 	tests := []struct {
 		cgroup, id string
 		want       bool
@@ -91,10 +98,15 @@ func TestCgroupHasContainer(t *testing.T) {
 		{"0::/lxc.payload.user-1000_web/.lxc\n", "web", true},
 		{"0::/lxc.monitor.web\n", "web", false},
 		{"0::/lxc.payload.web2\n", "web", false},
-		// An instance in a project other than the default one.
+		// An instance listed in a project other than the default one.
 		{"0::/lxc.payload.dev_web/init.scope\n", "web", true},
 		{"0::/lxc.payload.user-1000_dev_web/.lxc\n", "web", true},
 		{"0::/lxc.payload.dev_web2\n", "web", false},
+		{"0::/lxc.payload.qa_web\n", "web", false},
+		// A plain LXC container whose name holds "_", or an instance in a
+		// project no listing named for this one.
+		{"0::/lxc.payload.old_db\n", "db", false},
+		{"0::/lxc.payload.old_db\n", "old_db", true},
 		{"0::/user.slice/user-1000.slice/web.scope\n", "web", false},
 		{"0::/system.slice/docker-" + id + ".scope\n", id, true},
 		{"0::/system.slice/docker-" + strings.Repeat("cd", 32) + ".scope\n", id, false},

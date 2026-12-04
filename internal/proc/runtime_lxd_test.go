@@ -30,6 +30,23 @@ func TestParseLXDLikeList(t *testing.T) {
 	}
 }
 
+// An instance listed in a project other than the default one is remembered
+// with it: its processes run under lxc.payload.<project>_<name>.
+func TestParseLXDLikeListRemembersProjects(t *testing.T) {
+	lxdProjectsMu.Lock()
+	saved := lxdProjects
+	lxdProjects = map[string]map[string]bool{}
+	lxdProjectsMu.Unlock()
+	t.Cleanup(func() { lxdProjectsMu.Lock(); lxdProjects = saved; lxdProjectsMu.Unlock() })
+	parseLXDLikeList([]byte(`[{"name": "web", "project": "dev", "status": "Running"},
+		{"name": "db", "project": "default", "status": "Running"}, {"name": "cache", "status": "Running"}]`), "lxd")
+	lxdProjectsMu.Lock()
+	defer lxdProjectsMu.Unlock()
+	if len(lxdProjects) != 1 || !lxdProjects["web"]["dev"] {
+		t.Errorf("projects remembered = %v, want web in dev only", lxdProjects)
+	}
+}
+
 // Instances list interfaces and devices as JSON objects, which Go iterates in
 // random order; the lines must still read the same on every run.
 func TestFormatLXDLikeNetworksAndMounts(t *testing.T) {

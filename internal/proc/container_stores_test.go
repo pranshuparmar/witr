@@ -128,6 +128,32 @@ func TestStalledRuntimeAskedOnce(t *testing.T) {
 	}
 }
 
+// In a run, each store's inspect gets its own time: stores that each answer
+// in time, though not all within one store's time, are not a stalled runtime.
+// One that doesn't answer is.
+func TestPrefetchOwnerOwnDeadline(t *testing.T) {
+	id := strings.Repeat("f1", 32)
+	fakeRuntime(t, "podman", "sleep 1.2\necho '{\"Id\":\""+id+"\",\"State\":{\"Pid\":4242}}'\n")
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	runtimeQueryTimeout = time.Second // each store: 2 s
+	for i := range 2 {
+		if !prefetchOwner("podman", -1, []string{id}) {
+			t.Fatalf("store %d answered in its time but counted as stalled", i)
+		}
+	}
+	inspectMu.Lock()
+	c, ok := inspectCache["podman|"+id]
+	delete(inspectCache, "podman|"+id)
+	inspectMu.Unlock()
+	if !ok || !c.ok || c.doc.State.Pid != 4242 {
+		t.Errorf("kept document = %+v, %v", c, ok)
+	}
+	fakeRuntime(t, "podman", "exec sleep 6\n")
+	if prefetchOwner("podman", -1, []string{id}) {
+		t.Error("a store that didn't answer didn't count as stalled")
+	}
+}
+
 // A runtime that is a wrapper whose program outlives it (holding the output
 // open) is still bounded by the timeout.
 func TestRuntimeOutputWrapperBounded(t *testing.T) {

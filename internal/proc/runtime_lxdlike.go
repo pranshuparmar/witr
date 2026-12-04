@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
@@ -104,6 +105,26 @@ func lxdLikeEnrich(bin string, match *model.ContainerMatch) {
 	}
 }
 
+// lxdProjects is, for each instance name LXD or Incus listed in a project
+// other than the default one, those projects: such an instance's processes
+// run under lxc.payload.<project>_<name>, not lxc.payload.<name>.
+var (
+	lxdProjectsMu sync.Mutex
+	lxdProjects   = map[string]map[string]bool{}
+)
+
+func rememberLXDProject(name, project string) {
+	if project == "" || project == "default" {
+		return
+	}
+	lxdProjectsMu.Lock()
+	defer lxdProjectsMu.Unlock()
+	if lxdProjects[name] == nil {
+		lxdProjects[name] = map[string]bool{}
+	}
+	lxdProjects[name][project] = true
+}
+
 func parseLXDLikeList(out []byte, runtime string) []*model.ContainerMatch {
 	var instances []lxdLikeInstance
 	if err := json.Unmarshal(out, &instances); err != nil {
@@ -117,6 +138,7 @@ func parseLXDLikeList(out []byte, runtime string) []*model.ContainerMatch {
 				image = strings.TrimSpace(os + " " + in.Config["image.release"])
 			}
 		}
+		rememberLXDProject(in.Name, in.Project)
 		state := strings.ToLower(in.Status)
 		created, _ := time.Parse(time.RFC3339Nano, in.CreatedAt)
 		matches = append(matches, &model.ContainerMatch{

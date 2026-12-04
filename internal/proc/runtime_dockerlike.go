@@ -605,33 +605,45 @@ func prefetchInspect(bin string) {
 			}
 			byOwner[uid] = append(byOwner[uid], c.ID)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*runtimeQueryTimeout)
-		defer cancel()
+		// Each store gets its own time: many users' stores that each answer
+		// in a few seconds aren't a runtime that hangs. One that doesn't
+		// answer in time is: the runtime counts as stalled for the run, and
+		// nothing more is asked of it.
 		for _, uid := range owners {
-			args := append([]string{"inspect", "--format", "{{json .}}"}, byOwner[uid]...)
-			cmd := runtimeCommand(ctx, bin, args...)
-			if uid >= 0 {
-				if cmd = commandAsOwner(ctx, uid, bin, args...); cmd == nil {
-					continue
-				}
-			}
-			// A container that stops meanwhile fails its part only; the
-			// rest still print, one document per line.
-			out, err := runtimeOutput(cmd)
-			if err != nil && ctx.Err() != nil {
+			if !prefetchOwner(bin, uid, byOwner[uid]) {
 				runtimeStalled(bin).Store(true)
+				break
 			}
-			now := time.Now()
-			inspectMu.Lock()
-			for _, line := range strings.Split(string(out), "\n") {
-				if doc, ok := parseContainerInspect([]byte(line)); ok && doc.ID != "" {
-					inspectCache[bin+"|"+doc.ID] = cachedInspect{doc: doc, ok: true, at: now}
-				}
-			}
-			inspectMu.Unlock()
 		}
 		return true
 	})
+}
+
+// prefetchOwner inspects the containers ids of bin, all in the store of the
+// user uid (-1: the usual command's), and keeps their documents. It reports
+// false when the runtime didn't answer in time.
+func prefetchOwner(bin string, uid int, ids []string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*runtimeQueryTimeout)
+	defer cancel()
+	args := append([]string{"inspect", "--format", "{{json .}}"}, ids...)
+	cmd := runtimeCommand(ctx, bin, args...)
+	if uid >= 0 {
+		if cmd = commandAsOwner(ctx, uid, bin, args...); cmd == nil {
+			return true
+		}
+	}
+	// A container that stops meanwhile fails its part only; the rest still
+	// print, one document per line.
+	out, err := runtimeOutput(cmd)
+	now := time.Now()
+	inspectMu.Lock()
+	for _, line := range strings.Split(string(out), "\n") {
+		if doc, ok := parseContainerInspect([]byte(line)); ok && doc.ID != "" {
+			inspectCache[bin+"|"+doc.ID] = cachedInspect{doc: doc, ok: true, at: now}
+		}
+	}
+	inspectMu.Unlock()
+	return err == nil || ctx.Err() == nil
 }
 
 func parseContainerInspect(doc []byte) (containerInspect, bool) {
