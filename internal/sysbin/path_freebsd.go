@@ -11,7 +11,6 @@ var Locations = map[string]string{
 	"jls":      "/usr/sbin/jls",
 	"service":  "/usr/sbin/service",
 	"sockstat": "/usr/bin/sockstat",
-	"fstat":    "/usr/bin/fstat",
 	"netstat":  "/usr/bin/netstat",
 }
 

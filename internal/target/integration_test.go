@@ -162,7 +162,7 @@ func TestIntegration_ResolvePortNonexistent(t *testing.T) {
 
 // TestIntegration_ResolveFileSelf creates a file, holds it open, and confirms
 // the platform's file resolver attributes it to the test process — exercising
-// /proc/fd (Linux), lsof (macOS), fstat (FreeBSD), and the Restart Manager
+// /proc/fd (Linux), lsof (macOS), the descriptor tables (FreeBSD), and the Restart Manager
 // (Windows). macOS/FreeBSD lean on external tools that may be absent or quirky
 // in minimal CI images, so a miss there is tolerated rather than failed.
 func TestIntegration_ResolveFileSelf(t *testing.T) {
