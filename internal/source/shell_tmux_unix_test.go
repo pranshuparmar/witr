@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // witr connects only to a socket that is one and is its user's own, by the
@@ -137,5 +139,50 @@ func TestHeldBy(t *testing.T) {
 	}
 	if heldBy(filepath.Join(link, "s"), me) {
 		t.Error("heldBy accepts a path through a link")
+	}
+}
+
+// A socket in a folder anyone can write to, without the sticky bit, could be
+// swapped between witr's check and tmux's connect, so witr doesn't ask that
+// server: the description shows the session id from TMUX and names the folder.
+func TestTmuxSocketInOpenFolder(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "witre2e-open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	if base, err = filepath.EvalSymlinks(base); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(base, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(base, "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	if dir := tmuxOpenFolder(sock); dir != base {
+		t.Errorf("tmuxOpenFolder(%q) = %q, want %q", sock, dir, base)
+	}
+	if dir, held := openFolder(sock, os.Geteuid()); held || dir != base {
+		t.Errorf("openFolder(%q) = %q, %v, want %q, false", sock, dir, held, base)
+	}
+	src := &model.Source{Type: model.SourceShell, Name: "bash"}
+	enrichMultiplexer(src, []model.Process{
+		{PID: 1, Command: "init"},
+		{PID: 10, Command: "tmux"},
+		{PID: 11, Command: "sh", Env: []string{"TMUX=" + sock + ",10,5"}},
+	})
+	if want := "tmux session $5, name not read: other users can change " + base; src.Description != want {
+		t.Errorf("Description = %q, want %q", src.Description, want)
+	}
+	// The usual socket, in a folder only its owner can change, isn't refused.
+	if err := os.Chmod(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if dir := tmuxOpenFolder(sock); dir != "" {
+		t.Errorf("tmuxOpenFolder in a private folder = %q, want none", dir)
 	}
 }

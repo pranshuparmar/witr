@@ -148,10 +148,17 @@ func enrichMultiplexer(src *model.Source, ancestry []model.Process) {
 			desc := "tmux session"
 			// TMUX holds the server's socket, its pid and the session id
 			// ("/tmp/tmux-1000/default,12345,3"), not the session's name.
+			// When the server isn't asked or can't answer, the id is what
+			// witr has: tmux takes it as -t '$3'.
 			parts := strings.Split(findEnvVar(ancestry, "TMUX"), ",")
-			if len(parts) == 3 && parts[0] != "" && parts[2] != "" {
+			if len(parts) == 3 && parts[0] != "" && sessionID(parts[2]) {
 				if name := tmuxNames.Get(parts[0]+","+parts[2], func() string { return tmuxSessionName(parts[0], parts[2]) }); name != "" {
 					desc = fmt.Sprintf("tmux session '%s'", name)
+				} else {
+					desc = "tmux session $" + parts[2]
+					if dir := tmuxOpenFolder(parts[0]); dir != "" {
+						desc += ", name not read: other users can change " + dir
+					}
 				}
 			}
 			src.Description = desc
@@ -166,6 +173,19 @@ func enrichMultiplexer(src *model.Source, ancestry []model.Process) {
 			return
 		}
 	}
+}
+
+// sessionID reports whether s is a tmux session id as TMUX holds it: digits.
+func sessionID(s string) bool {
+	if s == "" || len(s) > 10 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // tmuxNames shares session names across a batch run, keyed by socket and id.

@@ -65,27 +65,62 @@ func tmuxClient(ctx context.Context, socket string, args ...string) *exec.Cmd {
 // sticky like /tmp, where no one else can rename or remove an entry that is
 // theirs.
 func heldBy(path string, owner int) bool {
+	_, held := openFolder(path, owner)
+	return held
+}
+
+// openFolder is heldBy's walk: held reports whether only root and owner can
+// change what path names, and when not, dir is the folder on it that someone
+// else can change ("" when path isn't absolute and clean, or a folder on it
+// can't be read).
+func openFolder(path string, owner int) (dir string, held bool) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return false
+		return "", false
 	}
 	theirs := func(fi fs.FileInfo) bool {
 		st, ok := fi.Sys().(*syscall.Stat_t)
 		return ok && (st.Uid == 0 || int(st.Uid) == owner)
 	}
-	dir := "/"
+	dir = "/"
 	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
 		fi, err := os.Lstat(dir)
-		if err != nil || !fi.IsDir() || !theirs(fi) {
-			return false
+		if err != nil {
+			return "", false
+		}
+		if !fi.IsDir() || !theirs(fi) {
+			return dir, false
 		}
 		next := filepath.Join(dir, part)
 		if fi.Mode().Perm()&0o022 != 0 {
 			entry, err := os.Lstat(next)
-			if fi.Mode()&fs.ModeSticky == 0 || err != nil || !theirs(entry) {
-				return false
+			if err != nil {
+				return "", false
+			}
+			if fi.Mode()&fs.ModeSticky == 0 || !theirs(entry) {
+				return dir, false
 			}
 		}
 		dir = next
 	}
-	return true
+	return "", true
+}
+
+// tmuxOpenFolder is the folder on socket's resolved path that someone other
+// than root and the socket's owner can change, which is why tmuxClient won't
+// connect; "" when there's none, or socket isn't a socket witr can read.
+func tmuxOpenFolder(socket string) string {
+	resolved, err := filepath.EvalSymlinks(socket)
+	if err != nil || !filepath.IsAbs(resolved) {
+		return ""
+	}
+	fi, err := os.Lstat(resolved)
+	if err != nil || fi.Mode()&fs.ModeSocket == 0 {
+		return ""
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	dir, _ := openFolder(resolved, int(st.Uid))
+	return dir
 }
