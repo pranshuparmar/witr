@@ -7,7 +7,7 @@ func init() { registerRuntime(nerdctlRuntime{}) }
 type nerdctlRuntime struct{}
 
 func (nerdctlRuntime) Name() string    { return "containerd" }
-func (nerdctlRuntime) Available() bool { return binAvailable("nerdctl") }
+func (nerdctlRuntime) Available() bool { return runtimeAvailable("nerdctl") }
 func (nerdctlRuntime) List() []*model.ContainerMatch {
 	ms, _ := runtimeContainers("nerdctl")
 	return ms

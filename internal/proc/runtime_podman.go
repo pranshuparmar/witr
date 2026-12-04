@@ -7,7 +7,7 @@ func init() { registerRuntime(podmanRuntime{}) }
 type podmanRuntime struct{}
 
 func (podmanRuntime) Name() string    { return "podman" }
-func (podmanRuntime) Available() bool { return binAvailable("podman") }
+func (podmanRuntime) Available() bool { return runtimeAvailable("podman") }
 func (podmanRuntime) List() []*model.ContainerMatch {
 	ms, _ := runtimeContainers("podman")
 	return ms

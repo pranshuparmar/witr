@@ -123,19 +123,20 @@ type containerStore struct {
 // containerStores is where bin keeps the containers witr can see: the usual
 // command's; under sudo, root's own store too, for a rootless-typical runtime
 // that otherwise runs only as the sudo user (rootful Podman); and for root
-// without sudo, every user's rootless containers.
+// without sudo, every user's rootless containers. A runtime that works only
+// as root (rootOnlyBins) has just the one store, root's.
 func containerStores(bin string) []containerStore {
 	stores := []containerStore{{
 		command: func(ctx context.Context, args ...string) *exec.Cmd { return runtimeCommand(ctx, bin, args...) },
 		owner:   -1,
 	}}
-	if rootlessBins[bin] && rootStoreVisible(bin) {
+	if rootlessBins[bin] && !rootOnlyBins[bin] && rootStoreVisible(bin) {
 		stores = append(stores, containerStore{
 			command: func(ctx context.Context, args ...string) *exec.Cmd { return rootCommand(ctx, bin, args...) },
 			owner:   0,
 		})
 	}
-	for _, uid := range rootlessOwners(bin) {
+	for _, uid := range userStores(bin) {
 		stores = append(stores, containerStore{
 			command: func(ctx context.Context, args ...string) *exec.Cmd { return CommandAsUID(ctx, uid, bin, args...) },
 			owner:   uid,
@@ -261,7 +262,7 @@ func runtimeOutputForID(ctx context.Context, bin, id string, args ...string) ([]
 	if err == nil || ctx.Err() != nil {
 		return out, err
 	}
-	for _, uid := range rootlessOwners(bin) {
+	for _, uid := range userStores(bin) {
 		cmd := CommandAsUID(ctx, uid, bin, args...)
 		if cmd == nil {
 			continue
@@ -678,12 +679,16 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 	}
 }
 
-// runtimeCommand runs a container runtime. Under sudo, rootless-typical ones
-// (podman, nerdctl) run as the original user. The rest run as sysbin.Tool
-// runs them: daemon-based runtimes (docker) stay root when only root can
-// change them, so users who rely on `sudo` for docker socket access still
-// work. A variable for tests.
+// runtimeCommand runs a container runtime. One that works only as root here
+// (rootOnlyBins: Podman on FreeBSD) runs as root itself, and not at all for
+// anyone else. Under sudo, rootless-typical ones (podman, nerdctl) run as the
+// original user. The rest run as sysbin.Tool runs them: daemon-based runtimes
+// (docker) stay root when only root can change them, so users who rely on
+// `sudo` for docker socket access still work. A variable for tests.
 var runtimeCommand = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	if rootOnlyBins[bin] {
+		return rootOnlyCommand(ctx, bin, args...)
+	}
 	if rootlessBins[bin] {
 		return commandAsOriginalUser(ctx, bin, args...)
 	}

@@ -30,9 +30,13 @@ func fakeRuntime(t *testing.T, bin, script string) string {
 // asUser has runtimes run as they do for an ordinary user, so a test's
 // stand-ins answer when the tests run as root too: root runs a runtime only
 // from folders only root can change (a temporary folder isn't one), and also
-// lists root's and other users' stores.
+// lists root's and other users' stores. A runtime that works only as root
+// (Podman on FreeBSD) runs as any other does.
 func asUser(t *testing.T) {
 	t.Helper()
+	rootOnly := rootOnlyBins
+	rootOnlyBins = map[string]bool{}
+	t.Cleanup(func() { rootOnlyBins = rootOnly })
 	if os.Geteuid() != 0 {
 		return
 	}

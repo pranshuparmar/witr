@@ -52,9 +52,10 @@ func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, erro
 }
 
 // listRuntimeContainers lists the running containers of a docker-compatible
-// runtime, or nothing when it isn't installed. A variable for tests.
+// runtime, or nothing when witr can't ask it (runtimeAvailable). A variable
+// for tests.
 var listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
-	if !binAvailable(bin) {
+	if !runtimeAvailable(bin) {
 		return nil, nil
 	}
 	return runtimeContainers(bin)
@@ -98,10 +99,10 @@ func runningState(state string) bool {
 }
 
 // listAllRuntimeContainers lists every container of a docker-compatible
-// runtime, stopped ones included, or nothing when it isn't installed. A
-// variable for tests.
+// runtime, stopped ones included, or nothing when witr can't ask it
+// (runtimeAvailable). A variable for tests.
 var listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
-	if !binAvailable(bin) {
+	if !runtimeAvailable(bin) {
 		return nil
 	}
 	ms, _ := dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
