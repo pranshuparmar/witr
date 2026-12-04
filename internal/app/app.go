@@ -1287,7 +1287,7 @@ func SetVersion(v string, c string, bd string) {
 // defeated, why macOS hides them from this copy of witr.
 func socketsHiddenExplanation(rosetta bool) string {
 	if rosetta {
-		return "macOS hides other users' sockets from this copy of witr, as it does from the Intel build\nrunning under Rosetta; the Apple silicon (arm64) build sees them."
+		return "macOS hides other users' sockets from the Intel build of witr when it runs under Rosetta;\nthe Apple silicon (arm64) build sees them."
 	}
 	return "macOS hides other users' sockets from this copy of witr, as it does when witr was re-signed\n(ad-hoc or with a self-signed certificate) or was started by a program that is only ad-hoc\nsigned, such as a Homebrew tool or a Go program."
 }
