@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -264,8 +265,22 @@ func TestToolAsRoot(t *testing.T) {
 		if !errors.Is(cmd.Err, ErrUntrusted) {
 			t.Errorf("CommandContext(ps) with only Homebrew's copy: Err %v, want ErrUntrusted", cmd.Err)
 		}
-		if cmd := Command("missing"); errors.Is(cmd.Err, ErrUntrusted) {
-			t.Error("a program that isn't installed reads as untrusted, want exec's own not-found error")
+		if cmd := Command("missing"); errors.Is(cmd.Err, ErrUntrusted) || !errors.Is(cmd.Err, exec.ErrNotFound) {
+			t.Errorf("a program that isn't installed gives %v, want exec's own not-found error", cmd.Err)
+		}
+	})
+
+	// A program Find doesn't find isn't handed to exec by name: exec would
+	// search PATH again, checking nothing, and run as root a file that turned
+	// executable in between.
+	t.Run("not found isn't looked up again", func(t *testing.T) {
+		useSudo(t, true)
+		cmd := Tool(ctx, "missing", "ls")
+		if !errors.Is(cmd.Err, exec.ErrNotFound) {
+			t.Fatalf("Tool(missing) as root: Err %v, want exec.ErrNotFound", cmd.Err)
+		}
+		if _, err := cmd.Output(); !errors.Is(err, exec.ErrNotFound) {
+			t.Errorf("running it gave %v, want exec.ErrNotFound", err)
 		}
 	})
 }
@@ -320,6 +335,47 @@ func TestRunAsEnvRuntimeDir(t *testing.T) {
 	}
 	if !has(darwin, "HOME=/Users/pat") || !has(darwin, "PATH=/usr/bin") {
 		t.Errorf("darwin env = %q, want the user's HOME and the inherited PATH", darwin)
+	}
+}
+
+// Nothing of root's environment but where programs are and how to show text
+// reaches a process the user owns, who can read its environment.
+func TestRunAsEnvLeavesOutRootsVariables(t *testing.T) {
+	base := []string{"PATH=/usr/bin", "HOME=/root", "USER=root", "LANG=C.UTF-8", "LC_ALL=C", "TERM=xterm", "TZ=UTC",
+		"AWS_SECRET_ACCESS_KEY=s3cr3t", "GITHUB_TOKEN=t0k3n", "SSH_AUTH_SOCK=/tmp/agent", "LD_PRELOAD=/x.so", "PATHX=1"}
+	got := runAsEnv(base, "linux", 1000, "pat", "/home/pat")
+	want := []string{"PATH=/usr/bin", "LANG=C.UTF-8", "LC_ALL=C", "TERM=xterm", "TZ=UTC",
+		"HOME=/home/pat", "USER=pat", "LOGNAME=pat", "XDG_RUNTIME_DIR=/run/user/1000"}
+	if !slices.Equal(got, want) {
+		t.Errorf("runAsEnv = %q, want %q", got, want)
+	}
+}
+
+// A program run as a user is in a session of its own, away from root's
+// terminal, which the user could otherwise reach through it.
+func TestRunAsOwnSession(t *testing.T) {
+	cmd := exec.Command("true")
+	RunAs(cmd, 1000, 1000, "pat", "/home/pat")
+	if !cmd.SysProcAttr.Setsid {
+		t.Error("RunAs leaves the program in root's session")
+	}
+}
+
+// macOS takes at most 16 groups (kern.ngroups) and refuses more (EINVAL), so
+// a user in 17 would have every program witr runs as them fail to start.
+func TestGroupsOfCapsAtTheKernelsLimit(t *testing.T) {
+	defer func(f func(string) ([]string, error)) { userGroups = f }(userGroups)
+	var ids []string
+	for g := 1; g <= 20; g++ {
+		ids = append(ids, strconv.Itoa(g))
+	}
+	userGroups = func(string) ([]string, error) { return ids, nil }
+	darwin := groupsOf("pat", 20, "darwin")
+	if len(darwin) != 16 || darwin[0] != 20 {
+		t.Errorf("darwin groups = %v, want 16 starting with the primary group 20", darwin)
+	}
+	if linux := groupsOf("pat", 20, "linux"); len(linux) != 20 {
+		t.Errorf("linux groups = %v, want all 20", linux)
 	}
 }
 

@@ -124,17 +124,18 @@ func rootOnly(fi fs.FileInfo) bool {
 	return st.Uid == 0 && perm&0o002 == 0 && (perm&0o020 == 0 || st.Gid == 0)
 }
 
-// systemPath is where to run the operating system's tool name from: as root,
-// only a copy that only root can change ("" when there's just another one).
-func systemPath(name string) string {
+// systemLookup is where to run the operating system's tool name from: as
+// root, only a copy that only root can change (ErrUntrusted when there's just
+// another one, exec's not-found error when there's none).
+func systemLookup(name string) (string, error) {
 	p, trusted := Find(name)
 	switch {
 	case p == "":
-		return name // not found: exec reports it
-	case trusted:
-		return p
+		return "", notFound(name)
+	case !trusted:
+		return "", untrusted(name)
 	}
-	return ""
+	return p, nil
 }
 
 // Tool runs a program that isn't the operating system's own, such as a
@@ -149,7 +150,7 @@ func Tool(ctx context.Context, name string, args ...string) *exec.Cmd {
 	path, trusted := Find(name)
 	switch {
 	case path == "":
-		return exec.CommandContext(ctx, name, args...)
+		return failed(name, args, notFound(name))
 	case trusted:
 		return exec.CommandContext(ctx, path, args...)
 	}
@@ -204,6 +205,13 @@ func sudoUser() (account, bool) {
 	return account{uint32(uid), uint32(gid), name, u.HomeDir}, true
 }
 
+// UnderSudo reports whether witr runs as root through sudo, run by a user
+// other than root (sudo run by root itself leaves no one else to act for).
+func UnderSudo() bool {
+	_, ok := sudoUser()
+	return ok
+}
+
 // AsSudoUser makes cmd run as the user who ran sudo. It reports false, and
 // leaves cmd alone, when witr isn't running as root through sudo.
 func AsSudoUser(cmd *exec.Cmd) bool {
@@ -216,10 +224,13 @@ func AsSudoUser(cmd *exec.Cmd) bool {
 
 // RunAs makes cmd run as the user, in the user's groups, with the HOME and
 // XDG_RUNTIME_DIR that rootless container tools resolve their sockets and
-// state under, not root's.
+// state under, not root's. It runs in a session of its own, away from root's
+// terminal: the user owns the process, so could otherwise reach that
+// terminal through it.
 func RunAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: groupsOf(name, gid)},
+		Setsid:     true,
+		Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: groupsOf(name, gid, runtime.GOOS)},
 	}
 	cmd.Env = runAsEnv(os.Environ(), runtime.GOOS, uid, name, home)
 }
@@ -234,11 +245,16 @@ var userGroups = func(name string) ([]string, error) {
 	return u.GroupIds()
 }
 
-// groupsOf is the groups a program run as the user name gets, as sudo -u
-// gives them: its primary group gid and the others it belongs to, which may
-// be what lets it reach a socket (docker's group). Only gid when the others
-// can't be read.
-func groupsOf(name string, gid uint32) []uint32 {
+// maxGroups is how many groups a process may have, where the kernel allows
+// fewer than a user can belong to: macOS's NGROUPS (kern.ngroups) is 16, and
+// it refuses a longer list (EINVAL), so the command wouldn't start at all.
+var maxGroups = map[string]int{"darwin": 16}
+
+// groupsOf is the groups a program run as the user name gets on goos, as
+// sudo -u gives them: its primary group gid and the others it belongs to,
+// which may be what lets it reach a socket (docker's group), as many as the
+// kernel takes. Only gid when the others can't be read.
+func groupsOf(name string, gid uint32, goos string) []uint32 {
 	groups := []uint32{gid}
 	ids, err := userGroups(name)
 	if err != nil {
@@ -249,21 +265,27 @@ func groupsOf(name string, gid uint32) []uint32 {
 			groups = append(groups, uint32(g))
 		}
 	}
+	if n := maxGroups[goos]; n > 0 && len(groups) > n {
+		groups = groups[:n]
+	}
 	return groups
 }
 
-// runAsEnv is the environment RunAs gives a program it runs as the user.
+// runAsEnv is the environment RunAs gives a program it runs as the user: the
+// user's HOME, USER and LOGNAME, and of root's own only what says where
+// programs are and how to show text. Nothing else of root's (tokens, keys)
+// passes to a process the user owns, and so can read the environment of.
 // macOS has no /run/user: Podman there reaches its machine through the
 // connection saved in the user's home, and fails outright ("lstat /run")
 // when XDG_RUNTIME_DIR names a folder that doesn't exist, so on darwin the
-// variable is left out, along with any value root inherited.
+// variable is left out.
 func runAsEnv(base []string, goos string, uid uint32, name, home string) []string {
-	env := make([]string, 0, len(base)+4)
+	env := make([]string, 0, 8)
 	for _, kv := range base {
-		if goos == "darwin" && strings.HasPrefix(kv, "XDG_RUNTIME_DIR=") {
-			continue
+		switch k, _, _ := strings.Cut(kv, "="); {
+		case k == "PATH", k == "LANG", k == "TERM", k == "TZ", strings.HasPrefix(k, "LC_"):
+			env = append(env, kv)
 		}
-		env = append(env, kv)
 	}
 	env = append(env, "HOME="+home, "USER="+name, "LOGNAME="+name)
 	if goos != "darwin" {

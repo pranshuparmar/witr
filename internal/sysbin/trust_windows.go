@@ -13,7 +13,10 @@ import (
 // only (Rancher Desktop, Podman Desktop), so an administrator saw less.
 func Find(name string) (path string, trusted bool) { return name, true }
 
-func systemPath(name string) string { return name }
+func systemLookup(name string) (string, error) { return name, nil }
+
+// UnderSudo is false: Windows has no sudo whose user witr acts for.
+func UnderSudo() bool { return false }
 
 // Tool is exec.CommandContext for name found through PATH. The command line
 // still starts with name, as exec.CommandContext's would.

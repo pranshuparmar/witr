@@ -19,23 +19,36 @@ var ErrUntrusted = errors.New("not run as root: a user other than root can chang
 
 // Command is exec.Command for the system tool name.
 func Command(name string, args ...string) *exec.Cmd {
-	p := Path(name)
-	if p == "" {
-		return refused(name, args)
+	p, err := resolve(name)
+	if err != nil {
+		return failed(name, args, err)
 	}
 	return exec.Command(p, args...)
 }
 
 // CommandContext is exec.CommandContext for the system tool name.
 func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
-	p := Path(name)
-	if p == "" {
-		return refused(name, args)
+	p, err := resolve(name)
+	if err != nil {
+		return failed(name, args, err)
 	}
 	return exec.CommandContext(ctx, p, args...)
 }
 
+// failed is a command that fails to start with err.
+func failed(name string, args []string, err error) *exec.Cmd {
+	return &exec.Cmd{Path: name, Args: append([]string{name}, args...), Err: err}
+}
+
 // refused is a command that fails to start with ErrUntrusted.
 func refused(name string, args []string) *exec.Cmd {
-	return &exec.Cmd{Path: name, Args: append([]string{name}, args...), Err: fmt.Errorf("%s: %w", name, ErrUntrusted)}
+	return failed(name, args, untrusted(name))
 }
+
+func untrusted(name string) error { return fmt.Errorf("%s: %w", name, ErrUntrusted) }
+
+// notFound is the error exec gives for a program PATH doesn't have. As root,
+// witr reports it itself rather than handing exec the bare name, whose own
+// search of PATH would check nothing: a file that turned executable since
+// Find looked would run as root.
+func notFound(name string) error { return &exec.Error{Name: name, Err: exec.ErrNotFound} }

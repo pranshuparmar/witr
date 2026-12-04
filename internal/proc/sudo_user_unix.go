@@ -37,14 +37,14 @@ func commandAsOriginalUser(ctx context.Context, bin string, args ...string) *exe
 // root shell, su -, root's cron), where nothing names the user whose rootless
 // containers to look at.
 func rootWithoutSudo() bool {
-	return os.Geteuid() == 0 && os.Getenv("SUDO_UID") == ""
+	return os.Geteuid() == 0 && !sysbin.UnderSudo()
 }
 
 // rootStoreVisible reports whether witr, under sudo, should also list root's
 // own containers of bin, which the sudo user's rootless runtime doesn't see:
 // only when root has a store of them. A variable for tests.
 var rootStoreVisible = func(bin string) bool {
-	return os.Geteuid() == 0 && os.Getenv("SUDO_UID") != "" && rootfulStoreExists(bin)
+	return os.Geteuid() == 0 && sysbin.UnderSudo() && rootfulStoreExists(bin)
 }
 
 // rootCommand runs bin as root itself, for root's own containers; nil when

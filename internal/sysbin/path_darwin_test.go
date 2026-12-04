@@ -2,7 +2,11 @@
 
 package sysbin
 
-import "testing"
+import (
+	"errors"
+	"os/exec"
+	"testing"
+)
 
 func TestPath(t *testing.T) {
 	if got := Path("ps"); got != "/bin/ps" {
@@ -22,8 +26,13 @@ func TestPath(t *testing.T) {
 	if got := Path("docker"); got != "docker" {
 		t.Errorf("for a user, a tool macOS doesn't ship is found through PATH, got %q", got)
 	}
+	// For root, a tool found nowhere isn't handed to exec, whose own search
+	// of PATH checks nothing: the command fails with exec's not-found error.
 	geteuid = func() int { return 0 }
-	if got := Path("witr-no-such-tool"); got != "witr-no-such-tool" {
-		t.Errorf("for root, a tool found nowhere is left for exec to report, got %q", got)
+	if got := Path("witr-no-such-tool"); got != "" {
+		t.Errorf("for root, a tool found nowhere gives %q, want \"\"", got)
+	}
+	if err := Command("witr-no-such-tool").Err; !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("for root, running a tool found nowhere gives %v, want exec.ErrNotFound", err)
 	}
 }
