@@ -47,6 +47,9 @@ func (f Filter) Match(r model.Result) bool {
 // never matches a --user filter.
 const UnknownUser = "unknown"
 
+// UserIs reports whether a process owned by user matches the --user value u.
+func UserIs(u, user string) bool { return matchUser([]string{u}, user) }
+
 func matchUser(users []string, user string) bool {
 	if user == "" || user == UnknownUser {
 		return false

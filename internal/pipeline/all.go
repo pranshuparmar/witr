@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/user"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 
@@ -54,6 +56,7 @@ var (
 	gone               = procpkg.Gone
 	elevated           = procpkg.Elevated
 	prefetch           = procpkg.Prefetch
+	lookupUser         = func(name string) bool { _, err := user.Lookup(name); return err == nil }
 )
 
 // AnalyzeAll explains every running process at one moment, except witr itself,
@@ -174,10 +177,34 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			cfg.OnResult(res)
 		}
 	}
+	snap.Notes = append(snap.Notes, unmatchableNotes(cfg.Filter, list)...)
 	if unknownOwners > 0 {
 		snap.Notes = append(snap.Notes, unknownOwnersNote(unknownOwners))
 	}
 	return snap, targeted, nil
+}
+
+// unmatchableNotes names the filter values that can match nothing, which
+// would otherwise leave only "0 of N match": a --user that no process runs
+// as and that names no user on this system (a typo, say), and a --parent
+// that isn't running. A uid is taken as given.
+func unmatchableNotes(f snapshot.Filter, list []model.Process) []string {
+	var notes []string
+	for _, u := range f.Users {
+		if _, err := strconv.Atoi(u); err == nil {
+			continue
+		}
+		if slices.ContainsFunc(list, func(p model.Process) bool { return snapshot.UserIs(u, p.User) }) || lookupUser(u) {
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("--user %q: no such user on this system", u))
+	}
+	for _, pid := range f.Parents {
+		if gone(pid) {
+			notes = append(notes, fmt.Sprintf("--parent %d: no such process is running", pid))
+		}
+	}
+	return notes
 }
 
 // unknownOwnersNote says that --user can't match n processes. Running witr

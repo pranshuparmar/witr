@@ -692,7 +692,16 @@ export class Engine {
       if (!matchFilter(spec.filter, r, this)) continue;
       snap.results.push(r);
     }
+    // As unmatchableNotes. The playground has no user database, so a name
+    // no process here runs as counts as no user on this system.
     snap.notes = [];
+    for (const u of spec.filter.users) {
+      if (/^[+-]?\d+$/.test(u) || procs.some((p) => matchUser([u], p.user || ''))) continue;
+      snap.notes.push(`--user ${JSON.stringify(u)}: no such user on this system`);
+    }
+    for (const pid of spec.filter.parents) {
+      if (!this.procByPid.has(pid)) snap.notes.push(`--parent ${pid}: no such process is running`);
+    }
     if (unknownOwners > 0) {
       // As unknownOwnersNote, for a user without root (the playground's).
       snap.notes.push(unknownOwners === 1

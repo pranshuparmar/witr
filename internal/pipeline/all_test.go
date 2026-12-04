@@ -25,10 +25,12 @@ type fakeSystem struct {
 
 func (f fakeSystem) install(t *testing.T) {
 	t.Helper()
-	oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch := listAll, analyze, containerProcesses, gone, prefetch
+	oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup := listAll, analyze, containerProcesses, gone, prefetch, lookupUser
 	t.Cleanup(func() {
-		listAll, analyze, containerProcesses, gone, prefetch = oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch
+		listAll, analyze, containerProcesses, gone, prefetch, lookupUser = oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup
 	})
+	// The system's users: those the processes run as, and one with none.
+	lookupUser = func(name string) bool { return slices.Contains([]string{"root", "www-data", "dev", "daemon"}, name) }
 	prefetch = func(pids []int, verbose bool) { *f.prefetched = append(*f.prefetched, pids) }
 
 	listAll = func() ([]model.Process, error) { return f.list, nil }
@@ -286,7 +288,8 @@ func TestAnalyzeAllNotesUnreadableOwners(t *testing.T) {
 	if want := []int{1}; !reflect.DeepEqual(pids(snap), want) {
 		t.Errorf("results = %v, want %v (the placeholder never matches)", pids(snap), want)
 	}
-	if want := "the owners of 2 processes couldn't be read, so --user can't match them; " + elevateHint() + " to include them"; len(snap.Notes) != 1 || snap.Notes[0] != want {
+	// "unknown" names no user either, which a note of its own says.
+	if want := []string{`--user "unknown": no such user on this system`, "the owners of 2 processes couldn't be read, so --user can't match them; " + elevateHint() + " to include them"}; !reflect.DeepEqual(snap.Notes, want) {
 		t.Errorf("notes = %q, want %q", snap.Notes, want)
 	}
 	if got, want := unknownOwnersNote(1), "the owner of 1 process couldn't be read, so --user can't match it; "+elevateHint()+" to include it"; got != want {
@@ -317,5 +320,36 @@ func TestAnalyzeAllPrefetchesWhatItExplains(t *testing.T) {
 	want := [][]int{{1, 100, 101, 200, 300}, {100, 300}, {101}}
 	if !reflect.DeepEqual(*f.prefetched, want) {
 		t.Errorf("prefetched %v, want %v", *f.prefetched, want)
+	}
+}
+
+// A --user that no process belongs to and that names no user on this system
+// (a typo, say), and a --parent that isn't running, can match nothing: a
+// note says so, rather than leaving only "0 of N match". A user or parent
+// that exists but matches nothing gets no note, nor does a uid.
+func TestAnalyzeAllNotesFiltersThatCantMatch(t *testing.T) {
+	f := newFake()
+	f.exited[4242] = true
+	f.install(t)
+	snap, _, _ := AnalyzeAll(AllConfig{Filter: snapshot.Filter{
+		Users:   []string{"nosuchuser", "daemon", "1234", "WWW-DATA", "Dev"},
+		Parents: []int{4242, 200},
+	}})
+	want := []string{
+		`--user "nosuchuser": no such user on this system`,
+		"--parent 4242: no such process is running",
+	}
+	if !reflect.DeepEqual(snap.Notes, want) {
+		t.Errorf("notes = %q, want %q", snap.Notes, want)
+	}
+
+	// A user the lookup doesn't know still counts when a process runs as
+	// it: Windows names virtual accounts (Window Manager\DWM-1) that way.
+	f = newFake()
+	f.list = append(f.list, model.Process{PID: 500, PPID: 1, Command: "dwm.exe", User: `Window Manager\DWM-1`})
+	f.results[500] = model.Result{Process: f.list[len(f.list)-1]}
+	f.install(t)
+	if snap, _, _ := AnalyzeAll(AllConfig{Filter: snapshot.Filter{Users: []string{"DWM-1"}}}); len(snap.Notes) != 0 {
+		t.Errorf("a process's own owner: notes %q", snap.Notes)
 	}
 }
