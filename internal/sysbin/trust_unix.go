@@ -232,12 +232,14 @@ func AsSudoUser(cmd *exec.Cmd) bool {
 // XDG_RUNTIME_DIR that rootless container tools resolve their sockets and
 // state under, not root's. It runs in a session of its own, away from root's
 // terminal: the user owns the process, so could otherwise reach that
-// terminal through it.
+// terminal through it. Out of witr's process group, a Ctrl-C doesn't reach
+// it, so where the kernel can, it ends with witr (dieWithParent).
 func RunAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setsid:     true,
 		Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: groupsOf(name, gid, runtime.GOOS)},
 	}
+	dieWithParent(cmd.SysProcAttr)
 	cmd.Env = runAsEnv(os.Environ(), runtime.GOOS, uid, name, home)
 }
 
