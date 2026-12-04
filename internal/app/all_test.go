@@ -208,26 +208,56 @@ func TestHiddenListenersNote(t *testing.T) {
 	}
 }
 
-// A --pid the run would leave out (a kernel thread) gets an error entry
-// rather than disappearing without a word.
+// A --pid the run doesn't list gets an error entry saying why, rather than
+// disappearing without a word: one of the kernel's own processes, which the
+// run leaves out; a Linux thread, named with its process, which witr all
+// explains as a whole (witr --pid explains a thread as a process of its
+// own); a process this user can't see (Linux hidepid, FreeBSD
+// see_other_uids=0), which is a permission problem (exit 3), as for witr
+// --pid; and one that exited since it was checked.
 func TestResolveAllTargetsLeftOutPID(t *testing.T) {
-	oldGone, oldListed := gonePID, listedPIDs
-	t.Cleanup(func() { gonePID, listedPIDs = oldGone, oldListed })
-	gonePID = func(pid int) bool { return pid == 99 }
+	oldGone, oldListed, oldKernel, oldThread := gonePID, listedPIDs, kernelPID, threadGroup
+	t.Cleanup(func() { gonePID, listedPIDs, kernelPID, threadGroup = oldGone, oldListed, oldKernel, oldThread })
+	checks7 := 0 // pid 7 exits after its first check, before it is explained
+	gonePID = func(pid int) bool {
+		if pid == 7 {
+			checks7++
+			return checks7 > 1
+		}
+		return pid == 99
+	}
 	listedPIDs = func() map[int]bool { return map[int]bool{1: true, 300: true} }
+	kernelPID = func(pid int) bool { return pid == 2 }
+	threadGroup = func(pid int) int {
+		if pid == 301 {
+			return 300
+		}
+		return 0
+	}
 
-	only, _, errs, code, err := resolveAllTargets(allSpec{pids: []int{1, 2, 99}}, false)
+	only, _, errs, code, err := resolveAllTargets(allSpec{pids: []int{1, 2, 99, 301, 5, 7}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(only, map[int]bool{1: true}) {
 		t.Errorf("only = %v, want just pid 1", only)
 	}
-	want := []model.SnapshotError{
-		{Target: &model.Target{Type: model.TargetPID, Value: "2"}, Error: "process 2 belongs to the kernel, which witr all leaves out"},
-		{Target: &model.Target{Type: model.TargetPID, Value: "99"}, Error: "process 99 does not exist"},
+	pidErr := func(pid, msg string) model.SnapshotError {
+		return model.SnapshotError{Target: &model.Target{Type: model.TargetPID, Value: pid}, Error: msg}
 	}
-	if !reflect.DeepEqual(errs, want) || code != ExitNotFound {
-		t.Errorf("errors = %+v (code %d), want %+v", errs, code, want)
+	want := []model.SnapshotError{
+		pidErr("2", "process 2 belongs to the kernel, which witr all leaves out"),
+		pidErr("99", "process 99 does not exist"),
+		pidErr("301", "301 is a thread of process 300, which witr all explains as a whole: witr all --pid 300"),
+		pidErr("5", "process 5 exists but can't be read (insufficient permissions)"),
+		pidErr("7", "process 7 does not exist"),
+	}
+	if !reflect.DeepEqual(errs, want) || code != ExitPermission {
+		t.Errorf("errors = %+v (code %d), want %+v (code %d)", errs, code, want, ExitPermission)
+	}
+
+	// Without the hidden one, nothing matched is "not found".
+	if _, _, _, code, _ := resolveAllTargets(allSpec{pids: []int{2, 301}}, false); code != ExitNotFound {
+		t.Errorf("kernel process and thread: code %d, want %d", code, ExitNotFound)
 	}
 }

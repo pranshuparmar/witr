@@ -103,7 +103,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	pids = append(pids, procUnique...)
 
 	if len(pids) == 0 {
-		return nil, fmt.Errorf("no running process or service named %q", name)
+		return nil, NotFound("no running process or service named %q", name)
 	}
 	return pids, nil
 }

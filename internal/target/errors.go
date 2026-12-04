@@ -1,6 +1,9 @@
 package target
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Sentinel errors that resolvers return (directly or wrapped with %w) so callers
 // branch on errors.Is rather than matching error-message text — control flow that
@@ -32,4 +35,21 @@ var (
 	// ErrUnsupported means the operation is unavailable on this platform
 	// (e.g. resolving by file on Windows).
 	ErrUnsupported = errors.New("not supported on this platform")
+
+	// ErrNotFound means the lookup found no process: none by that name, none
+	// on the port, no such file or none holding it. NotFound errors wrap it.
+	ErrNotFound = errors.New("no matching process found")
 )
+
+// NotFound returns an error for a lookup that found no process, with its own
+// message, which errors.Is matches to ErrNotFound. The message may quote the
+// user's value (a file named "permission denied"), so callers tell what
+// failed by the sentinel, not by its words.
+func NotFound(format string, args ...any) error {
+	return &notFoundError{msg: fmt.Sprintf(format, args...)}
+}
+
+type notFoundError struct{ msg string }
+
+func (e *notFoundError) Error() string { return e.msg }
+func (e *notFoundError) Unwrap() error { return ErrNotFound }

@@ -153,7 +153,10 @@ func splitListValue(s string) (done, typing string) {
 const psRequest = `    $RequestComp="$Program __complete`
 
 // keepListCompletion makes the bash and PowerShell scripts of `witr
-// completion` continue a comma list (`--pid 4,<TAB>`).
+// completion` continue a comma list (`--pid 4,<TAB>`). The zsh and fish
+// scripts go out as cobra writes them, but through the command's output like
+// the others: cobra's own commands write to the stdout it found before
+// Execute wrapped it, so a write that failed would go unseen (exit 4, not 5).
 func keepListCompletion(root *cobra.Command) {
 	patchCompletionScript(root, "powershell", func(c *cobra.Command, w io.Writer, desc bool) error {
 		if desc {
@@ -164,10 +167,21 @@ func keepListCompletion(root *cobra.Command) {
 	patchCompletionScript(root, "bash", func(c *cobra.Command, w io.Writer, desc bool) error {
 		return c.GenBashCompletionV2(w, desc)
 	}, withPlainCommas)
+	patchCompletionScript(root, "zsh", func(c *cobra.Command, w io.Writer, desc bool) error {
+		if desc {
+			return c.GenZshCompletion(w)
+		}
+		return c.GenZshCompletionNoDesc(w)
+	}, unchanged)
+	patchCompletionScript(root, "fish", func(c *cobra.Command, w io.Writer, desc bool) error {
+		return c.GenFishCompletion(w, desc)
+	}, unchanged)
 }
 
+func unchanged(script string) string { return script }
+
 // patchCompletionScript makes `witr completion <shell>` print cobra's script
-// for that shell as patch changes it.
+// for that shell as patch changes it, to the command's output.
 func patchCompletionScript(root *cobra.Command, shell string, gen func(*cobra.Command, io.Writer, bool) error, patch func(string) string) {
 	c, _, err := root.Find([]string{"completion", shell})
 	if err != nil || c.Name() != shell {

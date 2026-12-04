@@ -36,9 +36,9 @@ func findSocketInodes(port int, listenersOnly bool) (map[string]int, error) {
 
 	if len(inodes) == 0 {
 		if listenersOnly {
-			return nil, fmt.Errorf("no process listening on port %d", port)
+			return nil, NotFound("no process listening on port %d", port)
 		}
-		return nil, fmt.Errorf("no process bound to or connected on port %d", port)
+		return nil, NotFound("no process bound to or connected on port %d", port)
 	}
 	return inodes, nil
 }

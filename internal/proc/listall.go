@@ -44,5 +44,24 @@ func ListAll() ([]model.Process, error) {
 	return out, nil
 }
 
+// KernelPID reports whether pid is one of the kernel's own processes, which
+// ListAll leaves out: PID 0, a Linux kernel thread, a FreeBSD kernel process.
+// A process this user can't list is not known to be the kernel's.
+func KernelPID(pid int) bool {
+	if pid == 0 {
+		return true
+	}
+	list, err := SharedProcessSnapshot()
+	if err != nil {
+		return false
+	}
+	for _, p := range list {
+		if p.PID == pid {
+			return kernelProcess(p)
+		}
+	}
+	return false
+}
+
 // BootTime is when the system started, or the zero time if unknown.
 func BootTime() time.Time { return bootTime() }

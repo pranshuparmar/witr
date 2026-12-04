@@ -86,7 +86,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	}
 
 	if len(pids) == 0 {
-		return nil, fmt.Errorf("no process found matching: %s", name)
+		return nil, NotFound("no process found matching: %s", name)
 	}
 	return pids, nil
 }

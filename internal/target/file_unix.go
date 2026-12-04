@@ -20,7 +20,7 @@ func noHolderError(path string) error {
 	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("file %s does not exist", path)
+		return NotFound("file %s does not exist", path)
 	case os.Geteuid() == 0:
 	case errors.Is(err, fs.ErrPermission):
 		return fmt.Errorf("%w: %s", ErrFileHolderHidden, path)
@@ -29,7 +29,7 @@ func noHolderError(path string) error {
 			return fmt.Errorf("%w: %s; it belongs to %s", ErrFileHolderHidden, path, userName(int(st.Uid)))
 		}
 	}
-	return fmt.Errorf("no process found holding file: %s", path)
+	return NotFound("no process found holding file: %s", path)
 }
 
 // userName is the name of the user with uid, or the uid itself.

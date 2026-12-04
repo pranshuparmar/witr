@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/pranshuparmar/witr/internal/output"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
@@ -272,5 +273,129 @@ func TestSocketTableHiddenNoteNamesCause(t *testing.T) {
 	runsUnderRosetta = func() bool { return false }
 	if n := socketTableHiddenNote(); strings.Contains(n, "Rosetta") || !strings.Contains(n, "re-signed") {
 		t.Errorf("native note: %q", n)
+	}
+}
+
+// runTarget runs processTarget for one target, returning its exit code,
+// stdout and stderr.
+func runTarget(tgt model.Target, flags appFlags) (int, string, string) {
+	cmd := &cobra.Command{}
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	var jsonResults []string
+	code := processTarget(cmd, &out, output.NewPrinter(&out), tgt, flags, false, &jsonResults)
+	return code, out.String(), errOut.String()
+}
+
+// --env looks a target up as the main command does, so a lookup the
+// sentinel errors explain gets the same exit code and next step with --env
+// as without: another user's file or socket is a permission problem with a
+// sudo hint, never an internal error or "not found".
+func TestEnvResolveErrorsMatchMainCommand(t *testing.T) {
+	origResolve, origByPort, origHidden, origWSL := resolveTarget, containerByPort, ownersHidden, onWSL
+	defer func() {
+		resolveTarget, containerByPort, ownersHidden, onWSL = origResolve, origByPort, origHidden, origWSL
+	}()
+	containerByPort = func(int, string) (*model.ContainerMatch, error) { return nil, nil }
+	onWSL = func() bool { return false }
+	file := model.Target{Type: model.TargetFile, Value: "/etc/shells"}
+	port := model.Target{Type: model.TargetPort, Value: "5353"}
+
+	for _, tc := range []struct {
+		name   string
+		tgt    model.Target
+		err    error
+		hidden bool
+		code   int
+		hint   string
+	}{
+		{"another user's file", file, fmt.Errorf("%w: /etc/shells; it belongs to root", target.ErrFileHolderHidden), true, ExitPermission, "Try running with sudo"},
+		{"sockets hidden", port, fmt.Errorf("no process of yours is listening on port 5353, and %w", target.ErrSocketsHidden), true, ExitPermission, "Try running with sudo"},
+		{"socket owner hidden", port, target.ErrSocketOwnerUnknown, true, ExitPermission, "Try running with sudo"},
+		{"socket held outside", port, target.ErrSocketOwnerUnknown, false, ExitNotFound, "No process on this system holds the socket"},
+		{"nothing on the port", port, target.NotFound("no process listening on port 5353"), true, ExitNotFound, "No matching process"},
+	} {
+		resolveTarget = func(model.Target, bool) ([]int, error) { return nil, tc.err }
+		ownersHidden = func() bool { return tc.hidden }
+		for _, env := range []bool{false, true} {
+			code, out, errOut := runTarget(tc.tgt, appFlags{env: env})
+			if code != tc.code || out != "" || !strings.Contains(errOut, tc.hint) {
+				t.Errorf("%s, env %v: exit %d, stdout %q, stderr %q; want exit %d and %q", tc.name, env, code, out, errOut, tc.code, tc.hint)
+			}
+			code, out, _ = runTarget(tc.tgt, appFlags{env: env, json: true})
+			var entry struct{ Error string }
+			if code != tc.code || json.Unmarshal([]byte(out), &entry) != nil || entry.Error == "" {
+				// Not stdout itself: it could hold an environment.
+				t.Errorf("%s, env %v, json: exit %d, error %q", tc.name, env, code, entry.Error)
+			}
+		}
+	}
+}
+
+// witr --port --env on a port published for a container shows the
+// environment of the container's main process, as witr --port explains that
+// process, not the forwarder's (docker-proxy, gvproxy, rootlessport); when
+// the main process isn't visible here, it fails as witr --container --env
+// does.
+func TestEnvPublishedPort(t *testing.T) {
+	origResolve, origPublished, origMain, origByPort := resolveTarget, publishedContainer, containerMainPID, containerByPort
+	defer func() {
+		resolveTarget, publishedContainer, containerMainPID, containerByPort = origResolve, origPublished, origMain, origByPort
+	}()
+	forwarder, main := os.Getppid(), os.Getpid()
+	match := &model.ContainerMatch{Runtime: "witr-test", ID: "5d9581a8eafb", Name: "web", Image: "nginx", State: "running", Health: "healthy"}
+	port := model.Target{Type: model.TargetPort, Value: "18095"}
+	containerByPort = func(int, string) (*model.ContainerMatch, error) { return match, nil }
+	// envPID is the PID whose environment --env --json showed, or the error.
+	envPID := func() (int, int, string) {
+		code, out, errOut := runTarget(port, appFlags{env: true, json: true})
+		var entry struct {
+			PID   int
+			Error string
+		}
+		if err := json.Unmarshal([]byte(out), &entry); err != nil {
+			return code, 0, "stdout isn't JSON, stderr " + errOut
+		}
+		return code, entry.PID, entry.Error
+	}
+
+	for _, how := range []string{"forwarder", "no visible holder"} {
+		if how == "forwarder" {
+			resolveTarget = func(model.Target, bool) ([]int, error) { return []int{forwarder}, nil }
+			publishedContainer = func(p int, pids []int) (*model.ContainerMatch, []string, error) {
+				if p != 18095 || len(pids) != 1 || pids[0] != forwarder {
+					t.Errorf("published container looked up for port %d, pids %v", p, pids)
+				}
+				return match, []string{"gvproxy"}, nil
+			}
+		} else {
+			resolveTarget = func(model.Target, bool) ([]int, error) { return nil, target.ErrSocketOwnerUnknown }
+			publishedContainer = func(int, []int) (*model.ContainerMatch, []string, error) { return nil, nil, nil }
+		}
+
+		containerMainPID = func(m *model.ContainerMatch) int {
+			if m != match {
+				t.Errorf("main process looked up for %+v", m)
+			}
+			return main
+		}
+		if code, pid, msg := envPID(); code != ExitOK || pid != main {
+			t.Errorf("%s: exit %d, environment of pid %d (%s); want the container's main process, %d", how, code, pid, msg, main)
+		}
+
+		containerMainPID = func(*model.ContainerMatch) int { return 0 }
+		if code, pid, msg := envPID(); code != ExitNotFound || pid != 0 || msg != "container web has no process visible from here" {
+			t.Errorf("%s, main process not visible: exit %d, pid %d, error %q", how, code, pid, msg)
+		}
+		code, out, errOut := runTarget(port, appFlags{env: true})
+		if code != ExitNotFound || out != "" || !strings.HasPrefix(errOut, "container web has no process visible from here\n") {
+			// Not stdout itself: it could hold an environment.
+			t.Errorf("%s, main process not visible, text: exit %d, %d bytes on stdout, stderr %q", how, code, len(out), errOut)
+		}
+		// Without --env the runtime's view of the container answers.
+		if code, out, _ := runTarget(port, appFlags{short: true}); code != ExitOK || !strings.Contains(out, "web") {
+			t.Errorf("%s, main process not visible, no --env: exit %d, stdout %q", how, code, out)
+		}
 	}
 }

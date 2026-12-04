@@ -1,11 +1,18 @@
 package app
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/pranshuparmar/witr/internal/output"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/target"
+	"github.com/pranshuparmar/witr/pkg/model"
+	"github.com/spf13/cobra"
 )
 
 // The mappings here drive script and CI integrations, so any
@@ -97,5 +104,51 @@ func TestExitSeverityOrder(t *testing.T) {
 		if exitSeverity[order[i]] <= exitSeverity[order[i-1]] {
 			t.Errorf("exit %d should rank above exit %d", order[i], order[i-1])
 		}
+	}
+}
+
+// A failed lookup's exit code never comes from the user's own value quoted in
+// its message: a file named "permission denied" that doesn't exist is not
+// found, not a permission problem. A sentinel tells first; the words of the
+// rest of the message come after.
+func TestClassifyLookupErrorIgnoresValue(t *testing.T) {
+	t.Parallel()
+	file := func(v string) model.Target { return model.Target{Type: model.TargetFile, Value: v} }
+	name := func(v string) model.Target { return model.Target{Type: model.TargetName, Value: v} }
+	rel := filepath.Join("dir", "permission denied")
+	abs, err := filepath.Abs(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		t    model.Target
+		err  error
+		want int
+	}{
+		{"missing file", file("/x/permission denied"), target.NotFound("file %s does not exist", "/x/permission denied"), ExitNotFound},
+		{"missing file, unsupported's words", file("/x/not supported on"), target.NotFound("file %s does not exist", "/x/not supported on"), ExitNotFound},
+		{"no such name", name("operation not permitted"), target.NotFound("no running process or service named %q", "operation not permitted"), ExitNotFound},
+		{"relative file, quoted as its absolute path", file(rel), fmt.Errorf("lsof failed for %s: exit status 2", abs), ExitInternalError},
+		{"name, Go-quoted", name("not found"), fmt.Errorf("can't list processes for %q: exit status 1", "not found"), ExitInternalError},
+		{"name, as given", name("invalid"), fmt.Errorf("odd answer for invalid: exit status 1"), ExitInternalError},
+		{"words outside the value still count", name("invalid"), fmt.Errorf("open /proc/1/stat for %q: permission denied", "invalid"), ExitPermission},
+		{"a value that joins the text around it", name("t"), fmt.Errorf("no%s found", "t"), ExitInternalError},
+	}
+	for _, tt := range tests {
+		if got := classifyLookupError(tt.err, tt.t); got != tt.want {
+			t.Errorf("%s: classifyLookupError(%q, %q) = %d, want %d", tt.name, tt.err, tt.t.Value, got, tt.want)
+		}
+	}
+
+	// Through the main command's handling, a missing file whose name holds
+	// unsupported's words is not found, with the not-found hint.
+	cmd := &cobra.Command{}
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	missing := file("/x/not supported on")
+	if code := handleResolveError(cmd, &out, output.NewPrinter(&out), missing, target.NotFound("file %s does not exist", missing.Value), appFlags{}, false, nil); code != ExitNotFound || !strings.Contains(errOut.String(), "No matching process") {
+		t.Errorf("handleResolveError: exit %d, stderr %q", code, errOut.String())
 	}
 }

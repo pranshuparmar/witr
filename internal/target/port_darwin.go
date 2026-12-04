@@ -159,5 +159,5 @@ func socketPortPIDs(socks []model.OpenPort, port int) ([]int, error) {
 		return nil, ErrSocketOwnerUnknown
 	}
 
-	return nil, fmt.Errorf("no process listening on port %d", port)
+	return nil, NotFound("no process listening on port %d", port)
 }

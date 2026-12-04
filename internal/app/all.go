@@ -246,19 +246,75 @@ func runAll(cmd *cobra.Command, args []string) error {
 // lookup with {Target, Error}.
 func allFailed(cmd *cobra.Command, flags appFlags, view output.AllView, code int, err error) error {
 	if flags.json {
-		e := model.SnapshotError{Error: err.Error()}
-		var bad *filterError
-		if errors.As(err, &bad) {
-			e.Target = bad.target
-		}
-		failed := model.Snapshot{CapturedAt: time.Now(), Version: version, Errors: []model.SnapshotError{e}}
-		failed.Hostname, _ = os.Hostname()
-		if jsonStr, jerr := output.AllToJSON(failed, view); jerr == nil {
-			fmt.Fprintln(cmd.OutOrStdout(), jsonStr)
-		}
+		printFailedSnapshot(cmd, view, err)
 		cmd.SilenceErrors = true
 	}
 	return withExitCode(code, err)
+}
+
+// printFailedSnapshot prints the snapshot document of a run that couldn't
+// start, with err in Errors.
+func printFailedSnapshot(cmd *cobra.Command, view output.AllView, err error) {
+	e := model.SnapshotError{Error: err.Error()}
+	var bad *filterError
+	if errors.As(err, &bad) {
+		e.Target = bad.target
+	}
+	failed := model.Snapshot{CapturedAt: time.Now(), Version: version, Errors: []model.SnapshotError{e}}
+	failed.Hostname, _ = os.Hostname()
+	if jsonStr, jerr := output.AllToJSON(failed, view); jerr == nil {
+		fmt.Fprintln(cmd.OutOrStdout(), jsonStr)
+	}
+}
+
+// allFlagError answers a command line witr all can't parse (an unknown flag,
+// a flag missing its value), which cobra rejects before runAll runs. With
+// --json among the arguments stdout still gets the snapshot document, with
+// the error in Errors; the message stays on stderr, as for any usage error.
+func allFlagError(cmd *cobra.Command, err error) error {
+	if errors.Is(err, pflag.ErrHelp) {
+		return err
+	}
+	if typed := typedBools(cmd, os.Args[1:]); typed["json"] {
+		flags := appFlags{json: true, short: typed["short"], tree: typed["tree"], warn: typed["warnings"], env: typed["env"]}
+		printFailedSnapshot(cmd, allView(flags, typed["summary"]), err)
+	}
+	return withExitCode(ExitInvalidInput, err)
+}
+
+// typedBools reads the boolean flags of cmd that args set, for a command line
+// pflag stopped parsing at a bad flag: the ones given bare or with a boolean
+// value, up to "--". The values of the other flags are skipped, so a value
+// isn't read as a flag.
+func typedBools(cmd *cobra.Command, args []string) map[string]bool {
+	set := map[string]bool{}
+	args = expandShortFlags(args, shortFlagArity(cmd))
+	takesValue := flagTakesValue(cmd)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		var f *pflag.Flag
+		name, value, attached := strings.Cut(arg, "=")
+		if long, ok := strings.CutPrefix(name, "--"); ok {
+			f = cmd.Flags().Lookup(long)
+		} else if short, ok := strings.CutPrefix(name, "-"); ok && len(short) == 1 {
+			f = cmd.Flags().ShorthandLookup(short)
+		}
+		switch {
+		case f == nil:
+		case f.Value.Type() == "bool":
+			on := true
+			if attached {
+				on, _ = strconv.ParseBool(value)
+			}
+			set[f.Name] = on
+		case !attached && takesValue(arg):
+			i++ // the flag's value
+		}
+	}
+	return set
 }
 
 // filterError is a filter value witr all can't use; target is set when the
@@ -605,14 +661,9 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 		switch {
 		case errors.Is(err, target.ErrUnsupported):
 			return badFilter(t.Type, t.Value, err.Error())
-		case errors.Is(err, target.ErrSocketOwnerUnknown) && ownersHidden():
-			fail(t, err.Error()+" (try sudo)", ExitPermission)
-		case errors.Is(err, target.ErrSocketOwnerUnknown):
-			fail(t, err.Error()+" (no process on this system holds it)", ExitNotFound)
-		case errors.Is(err, target.ErrFileHolderHidden), errors.Is(err, target.ErrSocketsHidden):
-			fail(t, err.Error()+" (try sudo)", ExitPermission)
 		case err != nil:
-			fail(t, err.Error(), classifyError(err))
+			brief, _, code := resolveFailure(t, err)
+			fail(t, brief, code)
 		case len(pids) == 0:
 			fail(t, "no matching process found", ExitNotFound)
 		}
@@ -638,13 +689,14 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 			fail(t, fmt.Sprintf("process %d does not exist", pid), ExitNotFound)
 			continue
 		}
-		// A process the run leaves out (a kernel thread) would otherwise
-		// vanish without a word.
+		// A process the run leaves out (a kernel thread), or can't list, would
+		// otherwise vanish without a word.
 		if listed == nil {
 			listed = listedPIDs()
 		}
 		if len(listed) > 0 && !listed[pid] {
-			fail(t, fmt.Sprintf("process %d belongs to the kernel, which witr all leaves out", pid), ExitNotFound)
+			msg, c := unlistedPID(pid)
+			fail(t, msg, c)
 			continue
 		}
 		only[pid] = true
@@ -666,7 +718,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 				continue
 			}
 		}
-		if rerr != nil && (errors.Is(rerr, target.ErrSocketOwnerUnknown) || classifyError(rerr) == ExitNotFound) {
+		if rerr != nil && portUnheld(rerr, t) {
 			match, cerr := containerByPort(port, "")
 			if match != nil {
 				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
@@ -701,11 +753,32 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 	return only, containers, errs, code, nil
 }
 
-// gonePID and listedPIDs read the system for resolveAllTargets; variables so
-// tests needn't.
+// unlistedPID explains a --pid that exists but isn't among the processes the
+// run lists: one of the kernel's own, which it leaves out; a Linux thread,
+// which it explains as part of its process (witr --pid explains a thread as
+// a process of its own); or a process this user can't see, such as another
+// user's under Linux's hidepid or FreeBSD's see_other_uids=0, which is a
+// permission problem, as for witr --pid.
+func unlistedPID(pid int) (string, int) {
+	if kernelPID(pid) {
+		return fmt.Sprintf("process %d belongs to the kernel, which witr all leaves out", pid), ExitNotFound
+	}
+	if tgid := threadGroup(pid); tgid > 0 {
+		return fmt.Sprintf("%d is a thread of process %d, which witr all explains as a whole: witr all --pid %d", pid, tgid, tgid), ExitNotFound
+	}
+	if gonePID(pid) { // exited since
+		return fmt.Sprintf("process %d does not exist", pid), ExitNotFound
+	}
+	return fmt.Sprintf("process %d exists but can't be read (insufficient permissions)", pid), ExitPermission
+}
+
+// gonePID, listedPIDs, kernelPID and threadGroup read the system for
+// resolveAllTargets; variables so tests needn't.
 var (
-	gonePID    = procpkg.Gone
-	listedPIDs = func() map[int]bool {
+	kernelPID   = procpkg.KernelPID
+	threadGroup = procpkg.ThreadGroup
+	gonePID     = procpkg.Gone
+	listedPIDs  = func() map[int]bool {
 		list, err := procpkg.ListAll()
 		if err != nil {
 			return map[int]bool{}

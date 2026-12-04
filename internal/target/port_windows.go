@@ -3,8 +3,6 @@
 package target
 
 import (
-	"fmt"
-
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
@@ -67,5 +65,5 @@ func portOwnerPIDs(socks []procpkg.WinSocket, port int) ([]int, error) {
 	if sawListenNoOwner {
 		return nil, ErrSocketOwnerUnknown
 	}
-	return nil, fmt.Errorf("no process found listening on port %d", port)
+	return nil, NotFound("no process found listening on port %d", port)
 }

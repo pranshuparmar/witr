@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -178,6 +179,10 @@ func TestExitCodes(t *testing.T) {
 		{"not found with --env", []string{"--pid", ghostPID, "--env"}, ExitNotFound},
 		{"no such container", []string{"--container", "witr-no-such-container"}, ExitNotFound},
 		{"no such container with --env", []string{"--container", "witr-no-such-container", "--env"}, ExitNotFound},
+		// A value that holds the words of another failure is still not found.
+		{"no such name, holding a permission error's words", []string{"witr-no-such permission denied"}, ExitNotFound},
+		{"no such container, holding a permission error's words", []string{"--container", "witr-no-such permission denied"}, ExitNotFound},
+		{"all: no such name, holding a permission error's words", []string{"all", "witr-no-such permission denied", "--short"}, ExitNotFound},
 		{"combined short flags", []string{"-sp", ghostPID}, ExitNotFound},
 		{"attached short flag value", []string{"-p" + ghostPID}, ExitNotFound},
 		// Multi-target exit code is the highest severity among targets, not the
@@ -276,12 +281,15 @@ func TestFileLookupErrors(t *testing.T) {
 	}
 	bin := buildWitr(t)
 	missing := filepath.Join(t.TempDir(), "no-such-file")
+	// A path that holds the words of other failures is still not found.
+	wordy := filepath.Join(t.TempDir(), "permission denied", "not supported on")
 	cases := []struct {
 		path  string
 		code  int
 		error string
 	}{
 		{missing, ExitNotFound, "file " + missing + " does not exist"},
+		{wordy, ExitNotFound, "file " + wordy + " does not exist"},
 	}
 	// Another user's file: root's /etc/passwd, unless a build sandbox gave it
 	// to the builder.
@@ -293,13 +301,17 @@ func TestFileLookupErrors(t *testing.T) {
 		}{"/etc/passwd", ExitPermission, "no visible process holds file: /etc/passwd; it belongs to root (try sudo)"})
 	}
 	for _, tc := range cases {
-		for _, sub := range [][]string{{"--file", tc.path, "--json"}, {"all", "--file", tc.path, "--json"}} {
+		// --env looks the file up as the main command does.
+		for _, sub := range [][]string{{"--file", tc.path, "--json"}, {"--file", tc.path, "--env", "--json"}, {"all", "--file", tc.path, "--json"}} {
 			out, err := exec.Command(bin, sub...).Output()
 			var exitErr *exec.ExitError
 			if !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.code {
 				t.Errorf("witr %v: exit %v, want %d", sub, err, tc.code)
 			}
 			if !strings.Contains(string(out), strconvQuote(tc.error)) {
+				if slices.Contains(sub, "--env") {
+					out = nil // it could hold an environment
+				}
 				t.Errorf("witr %v: output %s lacks %q", sub, out, tc.error)
 			}
 		}
@@ -334,6 +346,91 @@ func TestUnwritableStdout(t *testing.T) {
 		}
 		if !strings.HasPrefix(stderr.String(), "witr: can't write the output") {
 			t.Errorf("witr %s >/dev/full: stderr %q", args, stderr.String())
+		}
+	}
+}
+
+// Every shell's completion script goes out through witr's output, so one that
+// can't be written exits 5, as any output does, not 4. Stdout here is a file
+// opened only for reading.
+func TestUnwritableCompletionScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only stdout is checked on Unix")
+	}
+	bin := buildWitr(t)
+	readOnly := filepath.Join(t.TempDir(), "read-only")
+	if err := os.WriteFile(readOnly, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		stdout, err := os.Open(readOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bin, "completion", shell)
+		var stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = stdout, &stderr
+		err = cmd.Run()
+		stdout.Close()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInternalError || !strings.Contains(stderr.String(), "witr: can't write the output") {
+			t.Errorf("witr completion %s to a read-only stdout: exit %v, stderr %q; want exit %d", shell, err, stderr.String(), ExitInternalError)
+		}
+	}
+}
+
+// A command line witr all can't parse (an unknown flag, a flag missing its
+// value) is a usage error before the run starts; with --json among the
+// arguments stdout is still the snapshot document, with the error in Errors,
+// in the view the flags ask for. The message stays on stderr.
+func TestAllJSONFlagErrors(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	for _, tc := range []struct {
+		args    []string
+		error   string
+		summary bool
+	}{
+		{[]string{"--json", "--bogus"}, "unknown flag: --bogus", false},
+		{[]string{"--bogus", "--json"}, "unknown flag: --bogus", false},
+		{[]string{"--json", "--since"}, "flag needs an argument: --since", false},
+		{[]string{"--summary", "--bogus", "--json"}, "unknown flag: --bogus", true},
+		{[]string{"-x", "--json", "-q"}, "unknown shorthand flag: 'q' in -q", false},
+	} {
+		cmd := exec.Command(bin, append([]string{"all"}, tc.args...)...)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInvalidInput {
+			t.Errorf("%v: want exit %d, got %v", tc.args, ExitInvalidInput, err)
+		}
+		var doc map[string]json.RawMessage
+		var errs []model.SnapshotError
+		if err := json.Unmarshal(out, &doc); err != nil || json.Unmarshal(doc["Errors"], &errs) != nil ||
+			!reflect.DeepEqual(errs, []model.SnapshotError{{Error: tc.error}}) {
+			t.Errorf("%v: stdout = %q (%v), want the snapshot document with %q", tc.args, out, err, tc.error)
+		}
+		if _, ok := doc["Sources"]; ok != tc.summary {
+			t.Errorf("%v: stdout = %q, want the summary view: %v", tc.args, out, tc.summary)
+		}
+		if !strings.Contains(stderr.String(), tc.error) {
+			t.Errorf("%v: stderr = %q, want %q", tc.args, stderr.String(), tc.error)
+		}
+	}
+	// Without --json (off, or the value of another flag) nothing changes:
+	// stdout stays empty.
+	for _, args := range [][]string{{"--bogus"}, {"--json=false", "--bogus"}, {"--user", "--json", "--bogus"}} {
+		cmd := exec.Command(bin, append([]string{"all"}, args...)...)
+		out, err := cmd.Output()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInvalidInput || len(out) != 0 {
+			t.Errorf("%v: exit %v, stdout %q; want exit %d and nothing on stdout", args, err, out, ExitInvalidInput)
 		}
 	}
 }

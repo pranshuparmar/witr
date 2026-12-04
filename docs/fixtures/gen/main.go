@@ -153,7 +153,7 @@ func main() {
 		var fallback *model.ContainerMatch // a container with no visible process
 		pid := resolve(w, byPID, f.kind, f.value)
 		if f.kind == "container" {
-			// Mirrors analyzeContainer: the main process gets the full
+			// Mirrors explainContainer: the main process gets the full
 			// analysis when it is visible, else the runtime's view renders.
 			c := findContainer(w, f.value)
 			if c == nil {

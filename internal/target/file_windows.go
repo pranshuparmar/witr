@@ -62,7 +62,7 @@ func ResolveFile(path string) ([]int, error) {
 	fi, err := os.Stat(abs)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("file %s does not exist", abs)
+		return nil, NotFound("file %s does not exist", abs)
 	case err == nil && fi.IsDir():
 		return nil, fmt.Errorf("invalid file: %s is a folder, and Windows tells only which process holds a file", abs)
 	}
@@ -115,7 +115,7 @@ func ResolveFile(path string) ([]int, error) {
 		}
 	}
 	if len(pids) == 0 {
-		return nil, fmt.Errorf("no process is holding %s", abs)
+		return nil, NotFound("no process is holding %s", abs)
 	}
 	return pids, nil
 }

@@ -1051,7 +1051,7 @@ The TUI is launched if no arguments or relevant flags (`--pid`, `--port`, `--fil
 - `--port` follows `witr --port`: a port published for a container (through `docker-proxy`, Docker Desktop, `rootlessport`, Podman machine's `gvproxy` and the like, or with no visible process holding it) stands for the container's processes.
 - `--warnings` always narrows to processes with warnings, whatever the view.
 - Output modes combine as on the main command: `--env` comes first; with `--json`, `--short` beats `--tree`, which beats `--warnings`; in text, `--warnings` beats `--tree`, which beats `--short`. `--summary` comes right after `--env`, and with `--tree` shows one tree.
-- Kernel threads (Linux), kernel processes (FreeBSD), witr itself and what it started (its console host on Windows) are left out.
+- Kernel threads (Linux), kernel processes (FreeBSD), witr itself and what it started (its console host on Windows) are left out. A `--pid` the run doesn't list is reported with the reason (under `Not read`, or in `Errors` with `--json`): the kernel's own, a Linux thread (named with its process, which `witr all` explains as a whole), or a process witr can't see without root (exit `3`).
 - Without root, other users' processes are explained as far as they can be read, as with the main command; ones that can't be read at all are listed at the end (`Not read`), as are environments that can't be read under `--env`. A `Note` says when a filter may miss processes for lack of access: listening sockets whose process witr can't see (`--listening`), or owners it couldn't read (`--user`, which never matches an owner shown as `unknown`).
 
 ---
@@ -1076,7 +1076,7 @@ With several targets, the most severe result wins. Cause unknown ranks above war
 
 These codes come from witr itself. A Go program that can't start at all, such as under `ulimit -v` below about 1.2 GB of address space, fails in the Go runtime ("fatal error: failed to reserve page summary memory", exit code 2) before witr runs.
 
-`witr all` exits `0` whenever it ran, whatever it found: almost every machine has a process with warnings, so a scheduled snapshot would otherwise always look failed. It exits `2` when names, `--pid`, `--port`, `--file` or `--container` match no process at all (`3` when a port's owner, or a file's holder, may be hidden from a user without root), `4` on bad input, and `5` (or `3`) when the process list itself can't be read. With `--json`, stdout is the snapshot document in every case, with the reason in `Errors` when the run couldn't start.
+`witr all` exits `0` whenever it ran, whatever it found: almost every machine has a process with warnings, so a scheduled snapshot would otherwise always look failed. It exits `2` when names, `--pid`, `--port`, `--file` or `--container` match no process at all (`3` when a port's owner, a file's holder or a `--pid` may be hidden from a user without root), `4` on bad input, and `5` (or `3`) when the process list itself can't be read. With `--json`, stdout is the snapshot document in every case, with the reason in `Errors` when the run couldn't start, an unknown flag included.
 
 #### Example Usage:
 
@@ -1186,7 +1186,7 @@ Non‑blocking observations:
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}` |
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous |
 | Several targets | A list of the above, one entry per target, in the order given |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` holds the per-process shape of the mode used: the full report, whose `Target` is the process's PID, or the `--short`, `--tree`, `--warnings` or `--env` one without its `Target` (the `PID` says which process each is), one entry per process in PID order. `Total` counts the processes running before any filter; `Filters` records the filters given; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and filters that found nothing (`{Target, Error}`), or why the run couldn't start (a bad value, as `{Target, Error}` when it was a target, or a process list that can't be read); `Notes`, when present, says what the results may be missing for lack of access |
+| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` holds the per-process shape of the mode used: the full report, whose `Target` is the process's PID, or the `--short`, `--tree`, `--warnings` or `--env` one without its `Target` (the `PID` says which process each is), one entry per process in PID order. `Total` counts the processes running before any filter; `Filters` records the filters given; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and filters that found nothing (`{Target, Error}`), or why the run couldn't start (a bad value, as `{Target, Error}` when it was a target, a flag it doesn't take, or a process list that can't be read); `Notes`, when present, says what the results may be missing for lack of access |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |
 | `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Children}`, with `PPID` and `ParentExited` where the parent exited, and `Context` on ancestors shown only to connect the processes that matched |
 
@@ -1225,7 +1225,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | Connections (remote end) | ✅ | ✅ | ✅ | ✅ | Connections show their remote end; connections a listener accepted are counted on its row. |
 | Bind addresses | ✅ | ✅ | ✅ | ✅ | |
 | Port → PID resolution | ✅ | ✅ | ✅ | ✅ | |
-| Port → Container fallback | ✅ | ✅ | ✅ | ✅ | A port held by PID 1 (socket activation), a port forwarder (`docker-proxy`, Docker Desktop, `rootlessport`, `pasta`, Podman machine's `gvproxy`, RootlessKit, rootful Podman's `conmon`) or no process at all is traced to the service or container behind it, in the CLI and the TUI's Ports tab. |
+| Port → Container fallback | ✅ | ✅ | ✅ | ✅ | A port held by PID 1 (socket activation), a port forwarder (`docker-proxy`, Docker Desktop, `rootlessport`, `pasta`, Podman machine's `gvproxy`, RootlessKit, rootful Podman's `conmon`) or no process at all is traced to the service or container behind it, in the CLI and the TUI's Ports tab. With `--env`, a container's port shows its main process's environment, not the forwarder's. |
 | **Service Detection** |
 | Service Manager | ✅ | ✅ | ✅ | ✅ | Linux: systemd, macOS: launchd, Windows: Services, FreeBSD: rc.d |
 | Service Description | ✅ | ✅ | ✅ | ✅ | Linux: `Description`, macOS: `Comment`, Windows: `Display Name`, FreeBSD: `rc` header |
