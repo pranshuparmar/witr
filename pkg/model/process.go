@@ -2,9 +2,6 @@ package model
 
 import "time"
 
-// EnvHiddenReason says why a Process with EnvHidden shows no environment.
-const EnvHiddenReason = "macOS keeps the environment of its own programs private"
-
 type Process struct {
 	PID           int
 	PPID          int
@@ -59,10 +56,10 @@ type Process struct {
 	// such as another user's process without root.
 	EnvUnreadable bool `json:"-"`
 
-	// EnvHidden is set when the system keeps the environment from other
-	// processes even of the same user: macOS does for its own programs
-	// (/bin/zsh).
-	EnvHidden bool `json:"-"`
+	// EnvHidden says why the system keeps the environment from witr even
+	// with the rights to read it: macOS does for its own programs (/bin/zsh),
+	// Windows for protected and isolated processes. Empty when it doesn't.
+	EnvHidden string `json:"-"`
 
 	// True if the executable was deleted after the process started
 	ExeDeleted bool

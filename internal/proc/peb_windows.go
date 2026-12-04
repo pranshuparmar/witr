@@ -5,9 +5,12 @@ package proc
 import (
 	"fmt"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Win32 API constants and structures
@@ -35,6 +38,18 @@ type processBasicInformation struct {
 	InheritedFromUniqueProcessId uintptr
 }
 
+// processExtendedBasicInformation is PROCESS_EXTENDED_BASIC_INFORMATION;
+// Size must hold its size before the query.
+type processExtendedBasicInformation struct {
+	Size      uintptr
+	BasicInfo processBasicInformation
+	Flags     uint32
+}
+
+// secureProcessFlag marks a process running in isolated user mode (a VBS
+// trustlet, such as LsaIso).
+const secureProcessFlag = 1 << 7
+
 type unicodeString struct {
 	Length        uint16
 	MaximumLength uint16
@@ -59,9 +74,14 @@ type Win32ProcessInfo struct {
 	Exe         string
 	Cwd         string
 	Env         []string
-	EnvRead     bool // false when the environment couldn't be read
+	EnvRead     bool   // false when the environment couldn't be read
+	EnvHidden   string // why Windows keeps the environment even from administrators
 	StartedAt   time.Time
 }
+
+// envProtectedReason says why a protected or isolated process's environment
+// can't be read.
+const envProtectedReason = "Windows protects this process's memory, even from administrators"
 
 func GetProcessDetailedInfo(pid int) (Win32ProcessInfo, error) {
 	var info Win32ProcessInfo
@@ -112,12 +132,57 @@ func GetProcessDetailedInfo(pid int) (Win32ProcessInfo, error) {
 		info.CommandLine = filepath.Base(exePath)
 	}
 
-	// Cwd and Env are unavailable without VM_READ
+	// Cwd and Env are unavailable without VM_READ. A minimal process (System,
+	// Registry, Memory Compression) has no environment at all, and a protected
+	// or isolated one's memory is kept even from administrators.
 	info.Cwd = ""
 	info.Env = []string{}
+	switch {
+	case withoutPEB(windows.Handle(handleLimited)):
+		info.EnvRead = true
+	case memoryProtected(windows.Handle(handleLimited)):
+		info.EnvHidden = envProtectedReason
+	}
 
 	return info, nil
 }
+
+// withoutPEB reports whether the process has no PEB, and so no environment,
+// as minimal processes don't. Under WoW64 a 64-bit process's PEB address reads
+// as 0 too, so a 32-bit witr there can't tell.
+func withoutPEB(h windows.Handle) bool {
+	if underWoW64() {
+		return false
+	}
+	ext, ok := extendedBasicInfo(h)
+	return ok && ext.BasicInfo.PebBaseAddress == 0
+}
+
+// memoryProtected reports whether Windows keeps the process's memory from
+// other processes, administrators included: a protected process (PP or PPL),
+// or a secure one running in isolated user mode.
+func memoryProtected(h windows.Handle) bool {
+	var level uint8 // PS_PROTECTION: type in the low 3 bits, signer above
+	if windows.NtQueryInformationProcess(h, windows.ProcessProtectionInformation,
+		unsafe.Pointer(&level), uint32(unsafe.Sizeof(level)), nil) == nil && level&7 != 0 {
+		return true
+	}
+	ext, ok := extendedBasicInfo(h)
+	return ok && ext.Flags&secureProcessFlag != 0
+}
+
+func extendedBasicInfo(h windows.Handle) (processExtendedBasicInformation, bool) {
+	ext := processExtendedBasicInformation{Size: unsafe.Sizeof(processExtendedBasicInformation{})}
+	err := windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation,
+		unsafe.Pointer(&ext), uint32(ext.Size), nil)
+	return ext, err == nil
+}
+
+// underWoW64 reports whether witr is a 32-bit program on 64-bit Windows.
+var underWoW64 = sync.OnceValue(func() bool {
+	var wow64 bool
+	return windows.IsWow64Process(windows.CurrentProcess(), &wow64) == nil && wow64
+})
 
 func getFullProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) error {
 	info.StartedAt = getProcessStartTime(handle)

@@ -75,7 +75,10 @@ func ReadProcess(pid int) (model.Process, error) {
 		binPath = unescapeLsof(lsofBin)
 		exeDeleted = executableDeleted(lsofBin)
 	}
-	envHidden := envHiddenFor(envErr, env, envUnreadable, binPath)
+	var envHidden string
+	if envHiddenFor(envErr, env, envUnreadable, binPath) {
+		envHidden = envHiddenReason
+	}
 	cwd = markDeletedDir(cwd)
 
 	health := "healthy"
@@ -196,6 +199,9 @@ func totalMemoryBytes() uint64 {
 	})
 	return totalMemBytes
 }
+
+// envHiddenReason says why macOS shows no environment for its own programs.
+const envHiddenReason = "macOS keeps the environment of its own programs private"
 
 // envHiddenFor reports whether macOS kept a process's environment from witr:
 // the kernel returns no environment at all for its own programs, those on

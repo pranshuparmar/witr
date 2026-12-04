@@ -208,6 +208,21 @@ func TestAnalyzeAllEnvUnreadable(t *testing.T) {
 	}
 }
 
+// An environment the system keeps from witr says why.
+func TestAnalyzeAllEnvHidden(t *testing.T) {
+	f := newFake()
+	r := f.results[200]
+	r.Process.EnvHidden = "Windows protects this process's memory, even from administrators"
+	f.results[200] = r
+	f.install(t)
+
+	snap, _, _ := AnalyzeAll(AllConfig{Env: true})
+	want := "can't read its environment (Windows protects this process's memory, even from administrators)"
+	if slices.Contains(pids(snap), 200) || len(snap.Errors) != 1 || snap.Errors[0].Error != want {
+		t.Errorf("--env should list a hidden environment as an error with its reason, got %v / %+v", pids(snap), snap.Errors)
+	}
+}
+
 func TestAnalyzeAllListFailure(t *testing.T) {
 	newFake().install(t)
 	listAll = func() ([]model.Process, error) { return nil, errors.New("permission denied") }

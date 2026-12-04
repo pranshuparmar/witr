@@ -1219,7 +1219,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | Full command line | ✅ | ✅ | ✅ | ✅ | |
 | Process start time | ✅ | ✅ | ✅ | ✅ | |
 | Working directory | ✅ | ✅ | ✅ | ✅ | |
-| Environment variables | ✅ | ⚠️ | ⚠️ | ✅ | macOS: its own programs' (`/bin/zsh`) are kept private; Windows: protected processes inaccessible. |
+| Environment variables | ✅ | ⚠️ | ⚠️ | ✅ | macOS: its own programs' (`/bin/zsh`) are kept private; Windows: protected and isolated (VBS) processes' are kept even from administrators, and `--env` says so. Windows' kernel processes (System, Registry, Memory Compression) have none. |
 | **Network** |
 | Listening ports | ✅ | ✅ | ✅ | ✅ | |
 | Connections (remote end) | ✅ | ✅ | ✅ | ✅ | Connections show their remote end; connections a listener accepted are counted on its row. |

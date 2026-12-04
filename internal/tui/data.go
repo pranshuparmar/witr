@@ -659,8 +659,8 @@ func (m *MainModel) updateEnvViewport() {
 		switch {
 		case res.Process.EnvUnreadable:
 			msg = "Can't read the environment (insufficient permissions)."
-		case res.Process.EnvHidden:
-			msg = "Can't read the environment: " + model.EnvHiddenReason + "."
+		case res.Process.EnvHidden != "":
+			msg = "Can't read the environment: " + res.Process.EnvHidden + "."
 		}
 		dimStyle := lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
 		fmt.Fprintf(&b, "%s\n", dimStyle.Render(msg))

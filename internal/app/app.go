@@ -712,8 +712,8 @@ func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.
 	if procInfo.EnvUnreadable {
 		return reportCode(cmd, outp, t, fmt.Sprintf("can't read the environment of process %d (insufficient permissions)", pid), ExitPermission, flags, multiMode, jsonResults)
 	}
-	if procInfo.EnvHidden {
-		return reportCode(cmd, outp, t, fmt.Sprintf("can't read the environment of process %d: %s", pid, model.EnvHiddenReason), ExitPermission, flags, multiMode, jsonResults)
+	if procInfo.EnvHidden != "" {
+		return reportCode(cmd, outp, t, fmt.Sprintf("can't read the environment of process %d: %s", pid, procInfo.EnvHidden), ExitPermission, flags, multiMode, jsonResults)
 	}
 
 	resEnv := model.Result{
