@@ -75,25 +75,37 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 // shows a socket's control block, not its address), so a socket found there
 // has an owner witr can't tell.
 func resolvePortNetstat(port int) ([]int, error) {
-	portStr := fmt.Sprintf(".%d", port)
-	portColonStr := fmt.Sprintf(":%d", port)
-
 	for _, proto := range []string{"tcp", "udp"} {
 		out, err := sysbin.Command("netstat", "-an", "-p", proto).Output()
-		if err != nil {
-			continue
-		}
-
-		for line := range strings.Lines(string(out)) {
-			fields := strings.Fields(line)
-			if len(fields) < 4 {
-				continue
-			}
-			if strings.HasSuffix(fields[3], portStr) || strings.HasSuffix(fields[3], portColonStr) {
-				return nil, ErrSocketOwnerUnknown
-			}
+		if err == nil && netstatHasOwnedPort(string(out), port) {
+			return nil, ErrSocketOwnerUnknown
 		}
 	}
-
 	return nil, NotFound("no process listening on port %d", port)
+}
+
+// ownedTCPStates are the TCP states of a socket some process still holds
+// open. After the process closes it, a connection lingers (TIME_WAIT,
+// FIN_WAIT_2, LAST_ACK) with no owner at all: a port with only those has no
+// process on it.
+var ownedTCPStates = map[string]bool{"LISTEN": true, "ESTABLISHED": true, "SYN_SENT": true, "SYN_RCVD": true, "CLOSE_WAIT": true}
+
+// netstatHasOwnedPort reports whether netstat -an's table has a socket on
+// local port port that a process holds: any UDP socket, a TCP one by its
+// state.
+func netstatHasOwnedPort(table string, port int) bool {
+	dot, colon := fmt.Sprintf(".%d", port), fmt.Sprintf(":%d", port)
+	for line := range strings.Lines(table) {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || !strings.HasPrefix(fields[0], "tcp") && !strings.HasPrefix(fields[0], "udp") {
+			continue
+		}
+		if !strings.HasSuffix(fields[3], dot) && !strings.HasSuffix(fields[3], colon) {
+			continue
+		}
+		if strings.HasPrefix(fields[0], "udp") || len(fields) > 5 && ownedTCPStates[fields[5]] {
+			return true
+		}
+	}
+	return false
 }

@@ -100,11 +100,12 @@ func TestParseFiledesc(t *testing.T) {
 // plus an NFS client's lock, which isn't shown.
 func stubFreeBSDLocks(t *testing.T) (filedescReads *int) {
 	t.Helper()
-	origLock, origFD, origNames, origRoot, origMounts, origNull := readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts, readNullMounts
+	origLock, origFD, origNames, origRoot, origMounts, origNull, origJailed := readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts, readNullMounts, jailed
 	t.Cleanup(func() {
-		readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts, readNullMounts = origLock, origFD, origNames, origRoot, origMounts, origNull
+		readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts, readNullMounts, jailed = origLock, origFD, origNames, origRoot, origMounts, origNull, origJailed
 		setLockNote("")
 	})
+	jailed = func() bool { return false }
 	readMounts = func() map[uint64]string { return map[uint64]string{1: "/"} }
 	readNullMounts = func() map[uint64]uint64 { return nil }
 	readLockTable = func() ([]byte, error) {
@@ -397,6 +398,31 @@ func TestFlockHoldersHiddenFromUser(t *testing.T) {
 	}
 	if got := getLockedFiles(1000); got != nil {
 		t.Errorf("getLockedFiles(1000) = %q, want none", got)
+	}
+}
+
+// Root in a jail sees no process outside it, so a host process holding a
+// flock lock on a file the jail shares would be missing without a table to
+// fail on, and a jailed process that only tried would be named.
+func TestFlockHoldersHiddenFromJailedRoot(t *testing.T) {
+	stubFreeBSDLocks(t)
+	readLockTable = func() ([]byte, error) {
+		return lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 90, "/tmp/s.lck"), nil
+	}
+	readFiledesc = func(pid int) ([]byte, error) {
+		if pid == 1000 {
+			return filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 90, "/tmp/s.lck"), nil
+		}
+		return nil, unix.ESRCH
+	}
+	listPIDNames = func() map[int]string { return map[int]string{1000: "waiter"} }
+	runningAsRoot = func() bool { return true }
+	jailed = func() bool { return true }
+	if got := ListLockedFiles(); len(got) != 0 {
+		t.Errorf("ListLockedFiles = %+v, want none", got)
+	}
+	if note, want := LockNote(), "1 flock lock not shown: witr couldn't tell who holds them."; note != want {
+		t.Errorf("note %q, want %q", note, want)
 	}
 }
 

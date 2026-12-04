@@ -31,7 +31,9 @@ import (
 // child, or dup) land there too. Only root can tell: a user may not see other
 // users' processes at all (security.bsd.see_other_uids=0, see_other_gids=0),
 // so a holder can be missing from the list without a table to fail on, and
-// a process that only tried would be named. Above securelevel 0 not even
+// a process that only tried would be named. Root in a jail can't tell
+// either: it sees no process outside the jail, and a lock on a file the jail
+// shares with the host may be a host process's. Above securelevel 0 not even
 // root may read init's table; init takes no flock locks, so it's passed over.
 //
 // Through nullfs (a jail's mounts, say), a lock names the file system below,
@@ -91,10 +93,14 @@ type openFile struct {
 
 // Variables for tests.
 var (
-	readLockTable  = func() ([]byte, error) { return sysctlTable("kern.lockf") }
-	readFiledesc   = func(pid int) ([]byte, error) { return sysctlTable("kern.proc.filedesc", pid) }
-	listPIDNames   = readPIDCommMap
-	runningAsRoot  = func() bool { return unix.Geteuid() == 0 }
+	readLockTable = func() ([]byte, error) { return sysctlTable("kern.lockf") }
+	readFiledesc  = func(pid int) ([]byte, error) { return sysctlTable("kern.proc.filedesc", pid) }
+	listPIDNames  = readPIDCommMap
+	runningAsRoot = func() bool { return unix.Geteuid() == 0 }
+	jailed        = func() bool {
+		v, err := unix.SysctlUint32("security.jail.jailed")
+		return err == nil && v != 0
+	}
 	readMounts     = localMounts
 	readNullMounts = nullMounts
 	securelevel    = func() int {
@@ -326,7 +332,7 @@ func flockHolders(locks []kernelLock, tables *fileTables, pids []int) (holders m
 	if len(count) == 0 {
 		return nil, write, 0
 	}
-	if !runningAsRoot() { // see the top of this file
+	if !runningAsRoot() || jailed() { // see the top of this file
 		return nil, write, len(count)
 	}
 	// One entry per marked descriptor: a process with two opens of the file
