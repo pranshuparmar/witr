@@ -19,6 +19,9 @@ const terminateNote = ""
 func killProcess(pid int) error { return sendSignal(pid, syscall.SIGKILL) }
 func termProcess(pid int) error { return sendSignal(pid, syscall.SIGTERM) }
 
+// consoleHost is Windows' console host process; a Unix terminal has none.
+func consoleHost() int { return 0 }
+
 // pauseProcess stops pid. The process stops asynchronously, after the signal
 // is sent; as on Windows, it waits briefly for that, so what witr shows next
 // reflects the pause.

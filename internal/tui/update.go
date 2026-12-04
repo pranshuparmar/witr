@@ -2,10 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -44,28 +46,30 @@ func (m MainModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleTick(msg)
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+	case tea.PasteMsg:
+		return m.handlePaste(msg)
+	case tea.BackgroundColorMsg:
+		return m.handleBackground(msg)
 	case tea.WindowSizeMsg:
 		return m.handleResize(msg)
 	case []model.Process:
 		return m.handleProcessList(msg)
 	case debounceMsg:
 		return m.handleDebounce(msg)
-	case []model.OpenPort:
+	case portListMsg:
 		return m.handlePortList(msg)
-	case []*model.ContainerMatch:
+	case containerListMsg:
 		return m.handleContainerList(msg)
 	case lockListMsg:
 		return m.handleLockList(msg)
 	case treeMsg:
 		return m.handleTree(msg)
-	case model.Result:
-		return m.handleResult(msg)
-	case *model.ContainerMatch:
-		return m.handleContainerDetail(msg)
-	case error:
-		return m.handleError(msg)
+	case detailReply:
+		return m.handleDetailReply(msg)
+	case error: // the process list's scan
+		return m.handleListError(msg)
 	}
 	return m, nil
 }
@@ -76,13 +80,10 @@ func (m MainModel) handleTick(msg tickMsg) (tea.Model, tea.Cmd) {
 		m.lastRefresh = time.Now()
 		m.refreshStartedAt = m.lastRefresh
 		cmd = m.refreshProcesses()
-		switch m.activeTab {
-		case tabPorts:
-			cmd = tea.Batch(cmd, m.refreshPorts())
-		case tabContainers:
-			cmd = tea.Batch(cmd, m.refreshContainers())
-		case tabLocks:
-			cmd = tea.Batch(cmd, m.refreshLocks())
+		// The process list is quick; the tab's own scan may not be, so it
+		// isn't started again while one is running.
+		if t := m.activeTab; t != tabProcesses && !m.scanRunning(t) {
+			cmd = tea.Batch(cmd, m.startScan(t))
 		}
 	}
 	return m, tea.Batch(cmd, waitTick())
@@ -138,23 +139,18 @@ func adjustRefreshInterval(interval, took time.Duration, slow, fast int) (time.D
 	return interval, slow, fast
 }
 
-func (m MainModel) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// An open action menu or prompt must be answered from the keyboard; a
 	// stray click could otherwise move the selection or switch views under it.
 	if m.actionActive() {
 		return m, nil
 	}
 	m.statusMsg = "" // clear any transient error on interaction
-	if msg.Action != tea.MouseActionPress && msg.Action != tea.MouseActionMotion && msg.Action != tea.MouseActionRelease {
-		return m, nil
-	}
 
-	// Required for Windows: isClick is true only for real pointer presses (not scroll wheel).
-	isWheel := msg.Button == tea.MouseButtonWheelUp ||
-		msg.Button == tea.MouseButtonWheelDown ||
-		msg.Button == tea.MouseButtonWheelLeft ||
-		msg.Button == tea.MouseButtonWheelRight
-	isClick := msg.Action == tea.MouseActionPress && !isWheel
+	// A click is a button press; wheel turns come as their own messages.
+	msg := event.Mouse()
+	_, isWheel := event.(tea.MouseWheelMsg)
+	_, isClick := event.(tea.MouseClickMsg)
 
 	isDoubleClick := false
 	if isClick {
@@ -187,7 +183,7 @@ func (m MainModel) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	// Handle Detail View Clicks
 	if m.state == stateDetail {
-		return m.handleDetailMouse(msg, isClick)
+		return m.handleDetailMouse(msg, isClick, isWheel)
 	}
 
 	// Handle Search Clicks: blur search if clicking outside the input row
@@ -208,19 +204,22 @@ func (m MainModel) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if m.activeTab != tabPorts {
 				m.activeTab = tabPorts
 				m.listFocus = focusMain
-				return m, m.refreshPorts()
+				cmd := m.startScan(tabPorts)
+				return m, cmd
 			}
 		} else if msg.X >= 32 && msg.X < 47 { // "3. Containers"
 			if m.activeTab != tabContainers {
 				m.activeTab = tabContainers
 				m.listFocus = focusMain
-				return m, m.refreshContainers()
+				cmd := m.startScan(tabContainers)
+				return m, cmd
 			}
 		} else if locksTabEnabled && msg.X >= 47 && msg.X < 57 { // "4. Locks"
 			if m.activeTab != tabLocks {
 				m.activeTab = tabLocks
 				m.listFocus = focusMain
-				return m, m.refreshLocks()
+				cmd := m.startScan(tabLocks)
+				return m, cmd
 			}
 		}
 	}
@@ -261,7 +260,7 @@ func (m MainModel) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m MainModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m MainModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.statusMsg = "" // clear any transient error on interaction
 	if msg.String() == "ctrl+c" {
 		m.quitting = true
@@ -284,19 +283,22 @@ func (m MainModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.listFocus = focusMain
 			m.portTable.Focus()
 			m.portDetailTable.Blur()
-			return m, m.refreshPorts()
+			cmd := m.startScan(tabPorts)
+			return m, cmd
 		}
 	case "3":
 		if !m.searchFocused() {
 			m.activeTab = tabContainers
 			m.listFocus = focusMain
-			return m, m.refreshContainers()
+			cmd := m.startScan(tabContainers)
+			return m, cmd
 		}
 	case "4":
 		if locksTabEnabled && !m.searchFocused() {
 			m.activeTab = tabLocks
 			m.listFocus = focusMain
-			return m, m.refreshLocks()
+			cmd := m.startScan(tabLocks)
+			return m, cmd
 		}
 	}
 
@@ -311,6 +313,12 @@ func (m MainModel) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	m.width = msg.Width
 	m.height = msg.Height
+
+	// The search boxes span the window: the box's border and padding, the
+	// status line's indent, the prompt and the cursor take 8 columns.
+	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput} {
+		in.SetWidth(max(10, msg.Width-8))
+	}
 
 	availableWidth := msg.Width - 6
 	if availableWidth < 0 {
@@ -333,32 +341,37 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 		processListWidth = 10
 	}
 
-	fixedColumnsWidth := 84 // PID(8)+Name(20)+User(12)+CPU(9)+Mem(16)+Started(19)
-	cmdWidth := processListWidth - fixedColumnsWidth - 12
-	m.showCmdCol = cmdWidth >= 15
-	if cmdWidth < 10 {
-		cmdWidth = 10
-	}
-
+	// A Command column joins the others when there's room for 15 columns
+	// of it. Without that room, the columns give way so the table fits.
+	m.showCmdCol = false
 	columns := m.getColumns()
-	if m.showCmdCol {
+	if cmdWidth := processListWidth - tableWidth(columns) - cellPadding; cmdWidth >= 15 {
+		m.showCmdCol = true
+		columns = m.getColumns()
 		columns[6].Width = cmdWidth
+	} else {
+		fitColumns(columns, processListWidth, -1,
+			[]colMin{{2, 10}, {1, 8}, {5, 15}}, // Name, User, Started
+			[]int{5, 1, 3})                     // Started, User, Avg CPU
 	}
+	// Emptying the rows resets the cursor, so put it back on the selected
+	// process afterwards, as a refresh does.
+	selectedPID, hasSelected := m.selectedPID()
 	m.table.SetWidth(processListWidth)
 	m.table.SetHeight(processListHeight)
 	m.table.SetRows(nil)
 	m.table.SetColumns(columns)
 	m.filterProcesses()
+	if hasSelected {
+		m.selectPID(selectedPID)
+	}
 
 	treeWidth := availableWidth - processListPaneWidth - 4
 	if treeWidth < 10 {
 		treeWidth = 10
 	}
-	m.treeViewport.Width = treeWidth
-	m.treeViewport.Height = processListHeight - 2
-	if m.treeViewport.Height < 0 {
-		m.treeViewport.Height = 0
-	}
+	m.treeViewport.SetWidth(treeWidth)
+	m.treeViewport.SetHeight(max(0, processListHeight-2))
 	portListHeight := processListHeight
 
 	portPaneWidth := int(float64(availableWidth) * portPaneRatio)
@@ -372,16 +385,12 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 		portTableWidth = 0
 	}
 
+	// Address takes the room the other columns leave.
 	portColumns := m.getPortColumns()
-	fixedPortWidth := 36
-	buffer := 6
-	addrWidth := portTableWidth - fixedPortWidth - buffer
-	if addrWidth < 10 {
-		addrWidth = 10
-	}
-	if len(portColumns) > 2 {
-		portColumns[2].Width = addrWidth
-	}
+	portColumns[2].Width = 10
+	fitColumns(portColumns, portTableWidth, 2,
+		[]colMin{{3, 11}, {1, 8}, {2, 8}}, // State, Protocol, Address
+		[]int{3})                          // State
 	m.portTable.SetColumns(portColumns)
 	m.portTable.SetWidth(portTableWidth)
 	m.portTable.SetHeight(portListHeight)
@@ -391,69 +400,35 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 		portDetailWidth = 10
 	}
 
-	pdCols := m.portDetailTable.Columns()
-	fixedPdWidth := 35
-	buffer = 6
-	cmdPdWidth := portDetailWidth - fixedPdWidth - buffer
-	if cmdPdWidth < 10 {
-		cmdPdWidth = 10
-	}
-	if len(pdCols) > 3 {
-		pdCols[3].Width = cmdPdWidth
-	}
-	// Center-align PID header in port detail table
-	if len(pdCols) > 0 {
-		pdCols[0].Title = centerHeader("PID", pdCols[0].Width)
-	}
+	// Command takes the room the other columns leave.
+	pdCols := portDetailColumns()
+	pdCols[3].Width = 10
+	fitColumns(pdCols, portDetailWidth, 3,
+		[]colMin{{2, 8}, {1, 6}}, // Name, User
+		[]int{1})                 // User
 	m.portDetailTable.SetColumns(pdCols)
 	m.portDetailTable.SetWidth(portDetailWidth)
 	m.portDetailTable.SetHeight(portListHeight - 2)
 
 	m.containerTable.SetWidth(availableWidth)
 	m.containerTable.SetHeight(processListHeight)
-	// Size the trailing Command column so total column widths match the
-	// table width — bubbles table draws the header underline across
-	// SetWidth, so column overflow leaves a partial border.
-	containerCols := m.containerTable.Columns()
-	fixedCC := 0
-	const cmdColIdx = 6
-	for i, c := range containerCols {
-		if i == cmdColIdx {
-			continue
-		}
-		fixedCC += c.Width
-	}
-	const cellPadding = 2 // tableHeaderStyle Padding(0, 1) → 1 char per side
-	paddingBudget := cellPadding * len(containerCols)
-	if cmdColIdx < len(containerCols) {
-		cmdWidth := availableWidth - fixedCC - paddingBudget
-		if cmdWidth < 10 {
-			cmdWidth = 10
-		}
-		containerCols[cmdColIdx].Width = cmdWidth
-		m.containerTable.SetColumns(containerCols)
-	}
+	// Command takes the room the other columns leave. The columns must add
+	// up to the table width: bubbles draws the header underline across the
+	// columns, so a column past the edge wraps it.
+	containerCols := m.getContainerColumns()
+	containerCols[6].Width = 10
+	fitColumns(containerCols, availableWidth, 6,
+		[]colMin{{3, 16}, {1, 14}, {4, 12}, {5, 14}, {0, 12}, {2, 7}}, // Image, Name, Status, Ports, ID, Runtime
+		[]int{5, 6, 2}) // Ports, Command, Runtime
+	m.containerTable.SetColumns(containerCols)
 
 	m.lockTable.SetWidth(availableWidth)
 	m.lockTable.SetHeight(processListHeight)
-	// Last column (Path) absorbs remaining width, same pattern as Command.
-	lockCols := m.lockTable.Columns()
-	fixedLC := 0
-	pathColIdx := len(lockCols) - 1
-	for i, c := range lockCols {
-		if i == pathColIdx {
-			continue
-		}
-		fixedLC += c.Width
-	}
-	if pathColIdx >= 0 {
-		pathWidth := availableWidth - fixedLC - cellPadding*len(lockCols)
-		if pathWidth < 10 {
-			pathWidth = 10
-		}
-		lockCols[pathColIdx].Width = pathWidth
-		m.lockTable.SetColumns(lockCols)
-	}
+	// Path takes the room the other columns leave.
+	lockCols := m.getLockColumns()
+	lockCols[4].Width = 10
+	fitColumns(lockCols, availableWidth, 4, []colMin{{1, 10}}, nil) // Process
+	m.lockTable.SetColumns(lockCols)
 
 	vpHeight := msg.Height - 9
 	if vpHeight < 0 {
@@ -462,14 +437,11 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	detailViewWidth := int(float64(availableWidth) * detailPaneRatio)
 	envViewWidth := availableWidth - detailViewWidth - 4
 
-	m.viewport.Width = detailViewWidth - 4
-	m.viewport.Height = vpHeight
+	m.viewport.SetWidth(detailViewWidth - 4)
+	m.viewport.SetHeight(vpHeight)
 
-	m.envViewport.Width = envViewWidth
-	if m.envViewport.Width < 0 {
-		m.envViewport.Width = 0
-	}
-	m.envViewport.Height = vpHeight
+	m.envViewport.SetWidth(max(0, envViewWidth))
+	m.envViewport.SetHeight(vpHeight)
 
 	m.updatePortDetails()
 	return m, nil
@@ -500,6 +472,16 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 	m.processes = msg
 	m.sortProcesses()
 	m.filterProcesses()
+
+	// `witr -i <name>` opens on a process of that name, as `witr <name>`
+	// picks one: the search also matches command lines, so a process that
+	// only mentions the name there can be the first row.
+	if name := m.initialName; name != "" {
+		m.initialName = ""
+		if i := nameMatch(m.filtered, name); i >= 0 && !initial {
+			currentPID, hasCurrent, initial = m.filtered[i].PID, true, true
+		}
+	}
 
 	newIdx := 0
 	found := false
@@ -563,22 +545,31 @@ func (m MainModel) handleDebounce(msg debounceMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m MainModel) handlePortList(msg []model.OpenPort) (tea.Model, tea.Cmd) {
-	m.ports = msg
+func (m MainModel) handlePortList(msg portListMsg) (tea.Model, tea.Cmd) {
+	if !m.scanDone(tabPorts, msg.scan) {
+		return m, nil // a newer list is shown
+	}
+	if msg.err != nil {
+		return m.handleListError(msg.err)
+	}
+	m.ports = msg.ports
 	m.updatePortTable()
 	m.updatePortDetails()
 	return m, nil
 }
 
-func (m MainModel) handleContainerList(msg []*model.ContainerMatch) (tea.Model, tea.Cmd) {
-	m.containers = msg
+func (m MainModel) handleContainerList(msg containerListMsg) (tea.Model, tea.Cmd) {
+	if !m.scanDone(tabContainers, msg.scan) {
+		return m, nil // a newer list is shown
+	}
+	m.containers = msg.containers
 	m.updateContainerTable()
 	return m, nil
 }
 
 func (m MainModel) handleLockList(msg lockListMsg) (tea.Model, tea.Cmd) {
-	if m.activeTab != tabLocks || msg.all != m.showAllFiles {
-		return m, nil // finished after leaving the tab or changing mode
+	if !m.scanDone(tabLocks, msg.scan) || m.activeTab != tabLocks || msg.all != m.showAllFiles {
+		return m, nil // a newer list is shown, or it finished after leaving the tab or changing mode
 	}
 	m.locks = msg.locks
 	if m.locks == nil {
@@ -609,6 +600,25 @@ func (m MainModel) handleTree(msg treeMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// handleDetailReply shows the reply to the detail view's latest request.
+// Earlier replies, and any that come after the user left the view, are
+// dropped: they'd replace the process the user opened, and a later action
+// would hit the process they show.
+func (m MainModel) handleDetailReply(msg detailReply) (tea.Model, tea.Cmd) {
+	if m.state != stateDetail || msg.req != m.detailReq {
+		return m, nil
+	}
+	switch r := msg.msg.(type) {
+	case model.Result:
+		return m.handleResult(r)
+	case *model.ContainerMatch:
+		return m.handleContainerDetail(r)
+	case error:
+		return m.handleError(r)
+	}
+	return m, nil
+}
+
 func (m MainModel) handleResult(msg model.Result) (tea.Model, tea.Cmd) {
 	m.selectedDetail = &msg
 	m.selectedContainer = nil
@@ -624,6 +634,16 @@ func (m MainModel) handleContainerDetail(msg *model.ContainerMatch) (tea.Model, 
 	return m, nil
 }
 
+// handleListError shows a failed scan of a tab's list. The view stays as it
+// is (a detail view the user opened among them), and the next tick scans
+// again: asking at once would repeat a scan that keeps failing without pause.
+func (m MainModel) handleListError(err error) (tea.Model, tea.Cmd) {
+	m.statusMsg = fmt.Sprintf("Error: %v", err)
+	return m, nil
+}
+
+// handleError shows a failed read for the detail view, and goes back to the
+// list it was opened from.
 func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
 	// Revert to list view on any error
 	m.state = stateList
@@ -633,16 +653,16 @@ func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
 	return m, m.refreshProcesses()
 }
 
-func (m MainModel) handleDetailMouse(msg tea.MouseMsg, isClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick, isWheel bool) (tea.Model, tea.Cmd) {
 	// Container detail has a single full-width viewport — no env pane,
-	// so everything (clicks + wheel) goes straight to m.viewport.
+	// so the wheel goes straight to m.viewport.
 	if m.selectedContainer != nil {
 		var cmd tea.Cmd
 		detailMsg := msg
 		detailMsg.Y -= 3
 		detailMsg.X -= 1
-		if detailMsg.X >= 0 {
-			m.viewport, cmd = m.viewport.Update(detailMsg)
+		if isWheel && detailMsg.X >= 0 {
+			m.viewport, cmd = m.viewport.Update(tea.MouseWheelMsg(detailMsg))
 		}
 		return m, cmd
 	}
@@ -666,10 +686,13 @@ func (m MainModel) handleDetailMouse(msg tea.MouseMsg, isClick bool) (tea.Model,
 	detailMsg := msg
 	detailMsg.Y -= 3
 
+	if !isWheel {
+		return m, nil
+	}
 	if m.detailFocus == focusDetail {
 		detailMsg.X -= 1
 		if detailMsg.X >= 0 {
-			m.viewport, cmd = m.viewport.Update(detailMsg)
+			m.viewport, cmd = m.viewport.Update(tea.MouseWheelMsg(detailMsg))
 		}
 	} else {
 		availableWidth := m.width - 6
@@ -679,13 +702,13 @@ func (m MainModel) handleDetailMouse(msg tea.MouseMsg, isClick bool) (tea.Model,
 		detailWidth := int(float64(availableWidth) * detailPaneRatio)
 		detailMsg.X -= (detailWidth + 2)
 		if detailMsg.X >= 0 {
-			m.envViewport, cmd = m.envViewport.Update(detailMsg)
+			m.envViewport, cmd = m.envViewport.Update(tea.MouseWheelMsg(detailMsg))
 		}
 	}
 	return m, cmd
 }
 
-func (m MainModel) handleProcessAreaMouse(msg tea.MouseMsg, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
 	availableWidth := m.width - 6
 	processListPaneWidth := int(float64(availableWidth) * listPaneRatio)
 	if processListPaneWidth < 10 {
@@ -706,12 +729,12 @@ func (m MainModel) handleProcessAreaMouse(msg tea.MouseMsg, contentX int, isClic
 		if isWheel {
 			// Convert wheel to key so the table scrolls by one row
 			// without jumping the cursor to the mouse Y position.
-			var keyMsg tea.KeyMsg
+			var keyMsg tea.KeyPressMsg
 			switch msg.Button {
-			case tea.MouseButtonWheelUp:
-				keyMsg = tea.KeyMsg{Type: tea.KeyUp}
-			case tea.MouseButtonWheelDown:
-				keyMsg = tea.KeyMsg{Type: tea.KeyDown}
+			case tea.MouseWheelUp:
+				keyMsg = tea.KeyPressMsg{Code: tea.KeyUp}
+			case tea.MouseWheelDown:
+				keyMsg = tea.KeyPressMsg{Code: tea.KeyDown}
 			}
 			prevCursor := m.table.Cursor()
 			m.table, cmd = m.table.Update(keyMsg)
@@ -730,96 +753,59 @@ func (m MainModel) handleProcessAreaMouse(msg tea.MouseMsg, contentX int, isClic
 			return m, cmd
 		}
 
-		tableMsg := msg
-		tableMsg.X -= 2
-		tableMsg.Y -= 7
-
-		// Manual Row Selection
-		if isClick && tableMsg.Y >= 0 {
-			view := m.table.View()
-			lines := strings.Split(view, "\n")
-			if tableMsg.Y < len(lines) {
-				line := stripAnsi(lines[tableMsg.Y])
-				fields := strings.Fields(line)
-				var pid int
-				found := false
-				for _, f := range fields {
-					if p, err := fmt.Sscanf(f, "%d", &pid); err == nil && p > 0 && pid > 0 {
-						found = true
-						break
-					}
-				}
-
-				if found {
-					targetIdx := -1
-					rows := m.table.Rows()
-					for i, row := range rows {
-						if len(row) > 0 {
-							var rowPID int
-							if _, err := fmt.Sscanf(row[0], "%d", &rowPID); err == nil && rowPID == pid {
-								targetIdx = i
-								break
-							}
-						}
-					}
-					if targetIdx >= 0 {
-						currentIdx := m.table.Cursor()
-						diff := targetIdx - currentIdx
-						stepKey := tea.KeyMsg{Type: tea.KeyDown}
-						if diff < 0 {
-							stepKey = tea.KeyMsg{Type: tea.KeyUp}
-							diff = -diff
-						}
-						for j := 0; j < diff; j++ {
-							m.table, _ = m.table.Update(stepKey)
-						}
-					}
-				}
-			}
+		// Select the row drawn where the click landed: the table starts at
+		// screen row 7 with its header and underline. A click elsewhere in
+		// the pane selects nothing.
+		i := -1
+		if isClick {
+			i = rowAtLine(m.table, msg.Y-7)
+		}
+		if i < 0 {
+			return m, nil
+		}
+		diff := i - m.table.Cursor()
+		stepKey := tea.KeyPressMsg{Code: tea.KeyDown}
+		if diff < 0 {
+			stepKey = tea.KeyPressMsg{Code: tea.KeyUp}
+			diff = -diff
+		}
+		for j := 0; j < diff; j++ {
+			m.table, _ = m.table.Update(stepKey)
+		}
+		pid, ok := m.selectedPID()
+		if !ok {
+			return m, nil
 		}
 
-		// Row selection check using translated Y
-		if isClick && tableMsg.Y > 0 && tableMsg.Y <= m.table.Height() {
-			selected := m.table.SelectedRow()
-			if len(selected) > 0 {
-				pid := 0
-				fmt.Sscanf(selected[0], "%d", &pid)
-
-				// Double Click Action: Open Detail
-				if isDoubleClick {
-					m.state = stateDetail
-					m.viewport.GotoTop()
-					m.envViewport.GotoTop()
-					return m, m.fetchProcessDetail(pid)
-				}
-
-				m.selectionID++
-				id := m.selectionID
-				debounceCmd := tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-					return debounceMsg{id: id, pid: pid}
-				})
-				return m, tea.Batch(cmd, debounceCmd)
-			}
+		// Double Click Action: Open Detail. PID 0 (FreeBSD's kernel) has
+		// no detail, as Enter has none for it.
+		if isDoubleClick && pid > 0 {
+			detailCmd := m.openDetail(m.fetchProcessDetail(pid))
+			return m, detailCmd
 		}
-		return m, cmd
+
+		m.selectionID++
+		id := m.selectionID
+		return m, tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
+			return debounceMsg{id: id, pid: pid}
+		})
 
 	} else {
 		if isClick {
 			m.listFocus = focusSide
 			// Translate click to tree cursor position
 			// Offset: border(1) + header(1) + spacer(1) + status(1) + input(1) + table-header-border(1) + table-header(1) + tree-header(1) + tree-header-border(1) + "Ancestry Tree:" label(1) = 10
-			row := msg.Y - 10 + m.treeViewport.YOffset
-			if row >= 0 && row < len(m.treeRows) && m.treeRows[row] >= 0 {
-				m.treeCursor = m.treeRows[row]
-				m.rerenderTree()
+			row := msg.Y - 10 + m.treeViewport.YOffset()
+			if !m.treeStale() && row >= 0 && row < len(m.treeRows) {
+				// A row maps to a process only while the tree has it: an
+				// empty tree (FreeBSD's kernel) has no processes.
+				if i := m.treeRows[row]; i >= 0 && i < len(m.treePIDs) {
+					m.treeCursor = i
+					m.rerenderTree()
 
-				if isDoubleClick {
-					pid := m.treePIDs[m.treeCursor]
-					if pid > 0 {
-						m.state = stateDetail
-						m.viewport.GotoTop()
-						m.envViewport.GotoTop()
-						return m, m.fetchProcessDetail(pid)
+					if pid := m.treePIDs[i]; isDoubleClick && pid > 0 {
+						detailCmd := m.openDetail(m.fetchProcessDetail(pid))
+						return m, detailCmd
 					}
 				}
 			}
@@ -831,14 +817,14 @@ func (m MainModel) handleProcessAreaMouse(msg tea.MouseMsg, contentX int, isClic
 			treeMsg.X -= (6 + processListPaneWidth)
 			treeMsg.Y -= 8
 			if treeMsg.X >= 0 && treeMsg.Y >= 0 {
-				m.treeViewport, cmd = m.treeViewport.Update(treeMsg)
+				m.treeViewport, cmd = m.treeViewport.Update(tea.MouseWheelMsg(treeMsg))
 			}
 		}
 		return m, cmd
 	}
 }
 
-func (m MainModel) handlePortAreaMouse(msg tea.MouseMsg, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handlePortAreaMouse(msg tea.Mouse, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
 	availableWidth := m.width - 6
 	portPaneWidth := int(float64(availableWidth) * portPaneRatio)
 
@@ -859,12 +845,12 @@ func (m MainModel) handlePortAreaMouse(msg tea.MouseMsg, contentX int, isClick, 
 
 		if isWheel {
 			// Convert wheel to key so the port table scrolls by one row.
-			var keyMsg tea.KeyMsg
+			var keyMsg tea.KeyPressMsg
 			switch msg.Button {
-			case tea.MouseButtonWheelUp:
-				keyMsg = tea.KeyMsg{Type: tea.KeyUp}
-			case tea.MouseButtonWheelDown:
-				keyMsg = tea.KeyMsg{Type: tea.KeyDown}
+			case tea.MouseWheelUp:
+				keyMsg = tea.KeyPressMsg{Code: tea.KeyUp}
+			case tea.MouseWheelDown:
+				keyMsg = tea.KeyPressMsg{Code: tea.KeyDown}
 			}
 			m.portTable, cmd = m.portTable.Update(keyMsg)
 			if m.portTable.Cursor() != prevSelected {
@@ -877,42 +863,15 @@ func (m MainModel) handlePortAreaMouse(msg tea.MouseMsg, contentX int, isClick, 
 		portMsg := msg
 		portMsg.X -= 2
 		portMsg.Y -= 7
-		if portMsg.X >= 0 && portMsg.Y >= 0 {
-			m.portTable, cmd = m.portTable.Update(portMsg)
+
+		// Select the clicked row. One listener's IPv4 and IPv6 rows share
+		// the port and protocol, so the row is found by where it's drawn.
+		hit := -1
+		if isClick {
+			hit = rowAtLine(m.portTable, portMsg.Y)
 		}
-
-		// Manual Row Selection for Port Table
-		if isClick && portMsg.Y >= 0 {
-			view := m.portTable.View()
-			lines := strings.Split(view, "\n")
-			if portMsg.Y < len(lines) {
-				line := stripAnsi(lines[portMsg.Y])
-				fields := strings.Fields(line)
-				var port int
-				var protocol string
-
-				if len(fields) >= 2 {
-					if p, err := fmt.Sscanf(fields[0], "%d", &port); err == nil && p > 0 && port > 0 {
-						protocol = fields[1]
-					}
-				}
-
-				if port > 0 {
-					rows := m.portTable.Rows()
-					for i, row := range rows {
-						if len(row) >= 2 {
-							if p, err := fmt.Sscanf(row[0], "%d", new(int)); err == nil && p > 0 {
-								var rowPort int
-								fmt.Sscanf(row[0], "%d", &rowPort)
-								if rowPort == port && strings.EqualFold(row[1], protocol) {
-									m.portTable.SetCursor(i)
-									break
-								}
-							}
-						}
-					}
-				}
-			}
+		if hit >= 0 {
+			m.portTable.SetCursor(hit)
 		}
 
 		if m.portTable.Cursor() != prevSelected {
@@ -920,13 +879,11 @@ func (m MainModel) handlePortAreaMouse(msg tea.MouseMsg, contentX int, isClick, 
 		}
 
 		// Double Click (Ports): Focus Attached Processes
-		if isDoubleClick && isClick && portMsg.Y > 0 {
-			if portMsg.Y <= m.portTable.Height() {
-				m.listFocus = focusSide
-				m.portTable.Blur()
-				m.portDetailTable.Focus()
-				return m, cmd
-			}
+		if isDoubleClick && hit >= 0 {
+			m.listFocus = focusSide
+			m.portTable.Blur()
+			m.portDetailTable.Focus()
+			return m, cmd
 		}
 
 		return m, cmd
@@ -942,42 +899,14 @@ func (m MainModel) handlePortAreaMouse(msg tea.MouseMsg, contentX int, isClick, 
 		detailMsg := msg
 		detailMsg.X -= (4 + portPaneWidth)
 		detailMsg.Y -= 9
-		if detailMsg.X >= 0 && detailMsg.Y >= 0 {
-			m.portDetailTable, cmd = m.portDetailTable.Update(detailMsg)
+
+		hit := rowAtLine(m.portDetailTable, detailMsg.Y)
+		if (isClick || isWheel) && hit >= 0 {
+			m.portDetailTable.SetCursor(hit)
 		}
 
-		if msg.Action == tea.MouseActionPress && detailMsg.Y >= 0 {
-			view := m.portDetailTable.View()
-			lines := strings.Split(view, "\n")
-			if detailMsg.Y < len(lines) {
-				line := stripAnsi(lines[detailMsg.Y])
-				fields := strings.Fields(line)
-				var pid int
-				found := false
-				for _, f := range fields {
-					if p, err := fmt.Sscanf(f, "%d", &pid); err == nil && p > 0 && pid > 0 {
-						found = true
-						break
-					}
-				}
-				if found {
-					rows := m.portDetailTable.Rows()
-					for i, row := range rows {
-						if len(row) > 0 {
-							var rowPID int
-							n, _ := fmt.Sscanf(row[0], "%d", &rowPID)
-							if n == 1 && rowPID == pid {
-								m.portDetailTable.SetCursor(i)
-								break
-							}
-						}
-					}
-				}
-			}
-		}
-
-		// Double Click (Attached Processes): Open Detail
-		if isDoubleClick && isClick && detailMsg.Y > 0 {
+		// Double Click (Attached Processes): Open Detail, only on a row.
+		if isDoubleClick && isClick && hit >= 0 {
 			if opened, openCmd, ok := m.openPortOwner(); ok {
 				return opened, openCmd
 			}
@@ -986,7 +915,7 @@ func (m MainModel) handlePortAreaMouse(msg tea.MouseMsg, contentX int, isClick, 
 	}
 }
 
-func (m MainModel) handleContainerAreaMouse(msg tea.MouseMsg, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handleContainerAreaMouse(msg tea.Mouse, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
 	if isClick {
 		m.listFocus = focusMain
 		if msg.Y == 7 {
@@ -997,52 +926,38 @@ func (m MainModel) handleContainerAreaMouse(msg tea.MouseMsg, contentX int, isCl
 
 	if isWheel {
 		switch msg.Button {
-		case tea.MouseButtonWheelUp:
+		case tea.MouseWheelUp:
 			m.containerTable.MoveUp(1)
-		case tea.MouseButtonWheelDown:
+		case tea.MouseWheelDown:
 			m.containerTable.MoveDown(1)
 		}
 		return m, nil
 	}
 
 	if isClick && msg.Y > 7 {
-		// Step 1: move cursor to the clicked row (best-effort row match).
-		tableY := msg.Y - 7
-		lines := strings.Split(m.containerTable.View(), "\n")
-		if tableY < len(lines) {
-			clickedSig := normalizeRow(stripAnsi(lines[tableY]))
-			for i, row := range m.containerTable.Rows() {
-				if normalizeRow(strings.Join(row, " ")) == clickedSig {
-					diff := i - m.containerTable.Cursor()
-					if diff > 0 {
-						m.containerTable.MoveDown(diff)
-					} else if diff < 0 {
-						m.containerTable.MoveUp(-diff)
-					}
-					break
-				}
+		// Move the cursor to the clicked row; a double-click on it opens
+		// it. One off every row (the blank below them) opens nothing.
+		i := rowAtLine(m.containerTable, msg.Y-7)
+		if i >= 0 {
+			diff := i - m.containerTable.Cursor()
+			if diff > 0 {
+				m.containerTable.MoveDown(diff)
+			} else if diff < 0 {
+				m.containerTable.MoveUp(-diff)
 			}
 		}
-
-		// Step 2 (independent): double-click opens detail for whatever
-		// row the cursor is currently on. Even if row matching above
-		// failed, this still works as long as the cursor is valid.
-		if isDoubleClick {
+		if isDoubleClick && i >= 0 {
 			idx := m.containerTable.Cursor()
 			if idx >= 0 && idx < len(m.filteredContainers) {
-				match := m.filteredContainers[idx]
-				m.state = stateDetail
-				m.selectedDetail = nil
-				m.selectedContainer = nil
-				m.viewport.GotoTop()
-				return m, m.fetchContainerDetail(match)
+				cmd := m.openDetail(m.fetchContainerDetail(m.filteredContainers[idx]))
+				return m, cmd
 			}
 		}
 	}
 	return m, nil
 }
 
-func (m MainModel) handleLockAreaMouse(msg tea.MouseMsg, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handleLockAreaMouse(msg tea.Mouse, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
 	if isClick {
 		m.listFocus = focusMain
 		if msg.Y == 7 {
@@ -1053,45 +968,33 @@ func (m MainModel) handleLockAreaMouse(msg tea.MouseMsg, contentX int, isClick, 
 
 	if isWheel {
 		switch msg.Button {
-		case tea.MouseButtonWheelUp:
+		case tea.MouseWheelUp:
 			m.lockTable.MoveUp(1)
-		case tea.MouseButtonWheelDown:
+		case tea.MouseWheelDown:
 			m.lockTable.MoveDown(1)
 		}
 		return m, nil
 	}
 
 	if isClick && msg.Y > 7 {
-		// Step 1: move cursor to the clicked row.
-		tableY := msg.Y - 7
-		lines := strings.Split(m.lockTable.View(), "\n")
-		if tableY < len(lines) {
-			clickedSig := normalizeRow(stripAnsi(lines[tableY]))
-			for i, row := range m.lockTable.Rows() {
-				if normalizeRow(strings.Join(row, " ")) == clickedSig {
-					diff := i - m.lockTable.Cursor()
-					if diff > 0 {
-						m.lockTable.MoveDown(diff)
-					} else if diff < 0 {
-						m.lockTable.MoveUp(-diff)
-					}
-					break
-				}
+		// Move the cursor to the clicked row; a double-click on it opens
+		// its process. One off every row opens nothing.
+		i := rowAtLine(m.lockTable, msg.Y-7)
+		if i >= 0 {
+			diff := i - m.lockTable.Cursor()
+			if diff > 0 {
+				m.lockTable.MoveDown(diff)
+			} else if diff < 0 {
+				m.lockTable.MoveUp(-diff)
 			}
 		}
-
-		// Step 2 (independent): double-click opens process detail.
-		if isDoubleClick {
+		if isDoubleClick && i >= 0 {
 			idx := m.lockTable.Cursor()
 			if idx >= 0 && idx < len(m.filteredLocks) {
 				dblPID := m.filteredLocks[idx].PID
 				if dblPID > 0 {
-					m.state = stateDetail
-					m.selectedDetail = nil
-					m.selectedContainer = nil
-					m.viewport.GotoTop()
-					m.envViewport.GotoTop()
-					return m, m.fetchProcessDetail(dblPID)
+					cmd := m.openDetail(m.fetchProcessDetail(dblPID))
+					return m, cmd
 				}
 			}
 		}
@@ -1099,7 +1002,7 @@ func (m MainModel) handleLockAreaMouse(msg tea.MouseMsg, contentX int, isClick, 
 	return m, nil
 }
 
-func (m MainModel) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if nm, cmd, handled := m.handleListFilterInput(msg); handled {
 		return nm, cmd
 	} else {
@@ -1116,24 +1019,16 @@ func (m MainModel) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if cursor >= 0 && cursor < len(m.filteredLocks) {
 				pid := m.filteredLocks[cursor].PID
 				if pid > 0 {
-					m.state = stateDetail
-					m.selectedDetail = nil
-					m.selectedContainer = nil
-					m.viewport.GotoTop()
-					m.envViewport.GotoTop()
-					return m, m.fetchProcessDetail(pid)
+					cmd := m.openDetail(m.fetchProcessDetail(pid))
+					return m, cmd
 				}
 			}
 		}
 		if m.activeTab == tabContainers {
 			cursor := m.containerTable.Cursor()
 			if cursor >= 0 && cursor < len(m.filteredContainers) {
-				match := m.filteredContainers[cursor]
-				m.state = stateDetail
-				m.selectedDetail = nil
-				m.selectedContainer = nil
-				m.viewport.GotoTop()
-				return m, m.fetchContainerDetail(match)
+				cmd := m.openDetail(m.fetchContainerDetail(m.filteredContainers[cursor]))
+				return m, cmd
 			}
 		}
 		if m.activeTab == tabProcesses && m.listFocus == focusMain {
@@ -1142,20 +1037,17 @@ func (m MainModel) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				pid := 0
 				fmt.Sscanf(selected[0], "%d", &pid)
 				if pid > 0 {
-					m.state = stateDetail
-					m.viewport.GotoTop()
-					m.envViewport.GotoTop()
-					return m, m.fetchProcessDetail(pid)
+					cmd := m.openDetail(m.fetchProcessDetail(pid))
+					return m, cmd
 				}
 			}
 		} else if m.activeTab == tabProcesses && m.listFocus == focusSide {
-			if m.treeCursor >= 0 && m.treeCursor < len(m.treePIDs) {
+			// A tree still loading belongs to the previous selection.
+			if !m.treeStale() && m.treeCursor >= 0 && m.treeCursor < len(m.treePIDs) {
 				pid := m.treePIDs[m.treeCursor]
 				if pid > 0 {
-					m.state = stateDetail
-					m.viewport.GotoTop()
-					m.envViewport.GotoTop()
-					return m, m.fetchProcessDetail(pid)
+					cmd := m.openDetail(m.fetchProcessDetail(pid))
+					return m, cmd
 				}
 			}
 		} else if m.activeTab == tabPorts {
@@ -1228,7 +1120,8 @@ func (m MainModel) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.showAllFiles = !m.showAllFiles
 			m.dropLocks()
 			m.lockTable.SetCursor(0)
-			return m, m.refreshLocks()
+			cmd := m.startScan(tabLocks)
+			return m, cmd
 		}
 
 	// Sorting Keys (union across all tabs; per-tab dispatch below picks the relevant ones)
@@ -1263,11 +1156,54 @@ func (m *MainModel) blurSearch() {
 	m.lockInput.Blur()
 }
 
-// openActionMenu opens the action menu for a snapshot of p.
+// openActionMenu opens the action menu for a snapshot of p. witr's own
+// process isn't listed, but it can be opened from a tree or the Locks tab;
+// witr doesn't act on it.
 func (m *MainModel) openActionMenu(p model.Process) {
+	if isSelf(p) {
+		m.statusMsg = selfRefusal
+		return
+	}
 	m.actionTarget = &p
 	m.actionMenuOpen = true
 }
+
+// selfRefusal is the status line when an action targets witr itself.
+const selfRefusal = "witr can't act on itself or what it runs under"
+
+// isSelf reports whether p is witr's own process, one it runs under (its
+// shell, sudo, tmux, the terminal), or the console host it draws through on
+// Windows. Killing or pausing any of them would leave the terminal in raw mode
+// or stop witr's input with it, and on Windows a suspended witr can't resume
+// itself.
+func isSelf(p model.Process) bool {
+	self := os.Getpid()
+	host := witrConsoleHost()
+	return p.PID == self || witrAncestors()[p.PID] || host > 0 && p.PID == host ||
+		p.PPID == self && strings.EqualFold(p.Command, "conhost.exe")
+}
+
+// witrConsoleHost is the process hosting witr's console, read once: conhost.exe,
+// or behind a Windows Terminal tab its OpenConsole.exe, which is the
+// terminal's child, neither witr's nor one of its ancestors. 0 elsewhere.
+var witrConsoleHost = sync.OnceValue(consoleHost)
+
+// witrAncestors are the processes witr runs under, read once: its parent,
+// that one's, and so on, up to but not including PID 1. init, launchd and
+// systemd keep their menu and confirmation: the system guards them, and
+// stopping them doesn't stop witr's terminal.
+var witrAncestors = sync.OnceValue(func() map[int]bool {
+	up := map[int]bool{}
+	for pid := os.Getppid(); pid > 1 && !up[pid] && len(up) < 64; {
+		up[pid] = true
+		p, err := proc.ReadProcess(pid)
+		if err != nil {
+			break
+		}
+		pid = p.PPID
+	}
+	return up
+})
 
 // closeAction dismisses the action menu, prompt and renice input.
 func (m *MainModel) closeAction() {
@@ -1286,9 +1222,14 @@ func targetChanged(t model.Process) bool {
 	return err != nil || !cur.StartedAt.Equal(t.StartedAt)
 }
 
-func (m MainModel) handleActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m MainModel) handleActionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.actionTarget == nil {
 		m.closeAction()
+		return m, nil
+	}
+	if isSelf(*m.actionTarget) {
+		m.closeAction()
+		m.statusMsg = selfRefusal
 		return m, nil
 	}
 	t := *m.actionTarget
@@ -1302,7 +1243,7 @@ func (m MainModel) handleActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			val, verr := validateNiceValue(m.reniceInput.Value())
 			switch {
 			case verr != nil:
-				m.statusMsg = "Invalid nice value — enter a number between −20 and 19"
+				m.statusMsg = "Invalid nice value: " + verr.Error()
 			case targetChanged(t):
 				m.statusMsg = fmt.Sprintf("PID %d changed since selected — refresh and retry", t.PID)
 			default:
@@ -1311,7 +1252,8 @@ func (m MainModel) handleActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				} else {
 					m.statusMsg = reniceDone(actionTargetLabel(t), val)
 					m.closeAction()
-					return m, m.refreshDetailAfterAction(t.PID)
+					cmd := m.refreshDetailAfterAction(t.PID)
+					return m, cmd
 				}
 			}
 			m.closeAction()
@@ -1353,16 +1295,17 @@ func (m MainModel) handleActionKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 const actionSettle = 150 * time.Millisecond
 
 // refreshDetailAfterAction reloads the open detail view of pid, so it shows
-// the state an action left the process in.
-func (m MainModel) refreshDetailAfterAction(pid int) tea.Cmd {
+// the state an action left the process in. The reload is a new detail
+// request: a reload an earlier action started is dropped if it comes later.
+func (m *MainModel) refreshDetailAfterAction(pid int) tea.Cmd {
 	if m.state != stateDetail || m.selectedDetail == nil || m.selectedDetail.Process.PID != pid {
 		return nil
 	}
 	fetch := m.fetchProcessDetail(pid)
-	return func() tea.Msg {
+	return m.requestDetail(func() tea.Msg {
 		time.Sleep(actionSettle)
 		return fetch()
-	}
+	})
 }
 
 // executeAction runs the confirmed action on t.
@@ -1396,10 +1339,11 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 		m.selectedDetail = nil
 		return m, m.refreshProcesses()
 	}
-	return m, m.refreshDetailAfterAction(t.PID)
+	cmd := m.refreshDetailAfterAction(t.PID)
+	return m, cmd
 }
 
-func (m MainModel) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m MainModel) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q", "Q", "backspace":
 		m.state = stateList
@@ -1407,7 +1351,8 @@ func (m MainModel) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.selectedContainer = nil
 		m.detailFocus = focusDetail
 		if m.activeTab == tabContainers {
-			return m, m.refreshContainers()
+			cmd := m.startScan(tabContainers)
+			return m, cmd
 		}
 		return m, m.refreshProcesses()
 	case "a", "A":
@@ -1439,114 +1384,115 @@ func (m MainModel) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
-func (m MainModel) handleListFilterInput(msg tea.KeyMsg) (MainModel, tea.Cmd, bool) {
-	if m.activeTab == tabLocks {
-		if m.lockInput.Focused() {
-			if msg.String() == "enter" || msg.String() == "esc" {
-				m.lockInput.Blur()
-				return m, nil, true
-			}
-			if msg.Type == tea.KeyUp || msg.Type == tea.KeyDown {
-				m.lockInput.Blur()
-			} else {
-				var inputCmd tea.Cmd
-				m.lockInput, inputCmd = m.lockInput.Update(msg)
-				m.updateLockTable()
-				m.lockTable.SetCursor(0)
-				return m, inputCmd, true
-			}
-		}
-
-		if msg.String() == "/" {
-			m.lockInput.Focus()
+func (m MainModel) handleListFilterInput(msg tea.KeyPressMsg) (MainModel, tea.Cmd, bool) {
+	in := m.searchInput()
+	if in.Focused() {
+		if msg.String() == "enter" || msg.String() == "esc" {
+			in.Blur()
 			return m, nil, true
 		}
-	} else if m.activeTab == tabContainers {
-		if m.containerInput.Focused() {
-			if msg.String() == "enter" || msg.String() == "esc" {
-				m.containerInput.Blur()
-				return m, nil, true
-			}
-			if msg.Type == tea.KeyUp || msg.Type == tea.KeyDown {
-				m.containerInput.Blur()
-			} else {
-				var inputCmd tea.Cmd
-				m.containerInput, inputCmd = m.containerInput.Update(msg)
-				m.updateContainerTable()
-				m.containerTable.SetCursor(0)
-				return m, inputCmd, true
-			}
+		if msg.Code == tea.KeyUp || msg.Code == tea.KeyDown {
+			in.Blur()
+		} else {
+			nm, cmd := m.editSearch(msg)
+			return nm, cmd, true
 		}
+	}
 
-		if msg.String() == "/" {
-			m.containerInput.Focus()
-			return m, nil, true
-		}
-	} else if m.activeTab == tabPorts {
-		if m.portInput.Focused() {
-			if msg.String() == "enter" || msg.String() == "esc" {
-				m.portInput.Blur()
-				return m, nil, true
-			}
-			if msg.Type == tea.KeyUp || msg.Type == tea.KeyDown {
-				m.portInput.Blur()
-			} else {
-				var inputCmd tea.Cmd
-				m.portInput, inputCmd = m.portInput.Update(msg)
-				m.exactPort = false
-				m.updatePortTable()
-				m.portTable.SetCursor(0)
-				return m, inputCmd, true
-			}
-		}
-
-		if msg.String() == "/" {
-			m.portInput.Focus()
-			return m, nil, true
-		}
-	} else {
-		if m.input.Focused() {
-			if msg.String() == "enter" || msg.String() == "esc" {
-				m.input.Blur()
-				return m, nil, true
-			}
-			if msg.Type == tea.KeyUp || msg.Type == tea.KeyDown {
-				m.input.Blur()
-			} else {
-				var inputCmd tea.Cmd
-				m.input, inputCmd = m.input.Update(msg)
-				m.exactName = false
-				m.filterProcesses()
-
-				m.table.SetCursor(0)
-				var treeCmd tea.Cmd
-				if len(m.filtered) > 0 {
-					selected := m.table.SelectedRow()
-					if len(selected) > 0 {
-						pid := 0
-						fmt.Sscanf(selected[0], "%d", &pid)
-						m.selectionID++
-						id := m.selectionID
-						treeCmd = tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-							return debounceMsg{id: id, pid: pid}
-						})
-					}
-				} else {
-					m.treeViewport.SetContent("")
-				}
-				return m, tea.Batch(inputCmd, treeCmd), true
-			}
-		}
-
-		if msg.String() == "/" {
-			m.input.Focus()
-			return m, nil, true
-		}
+	if msg.String() == "/" {
+		in.Focus()
+		return m, nil, true
 	}
 	return m, nil, false
 }
 
-func (m MainModel) handleSortKey(msg tea.KeyMsg) (MainModel, tea.Cmd, bool) {
+// searchInput is the active tab's search box.
+func (m *MainModel) searchInput() *textInput {
+	switch m.activeTab {
+	case tabLocks:
+		return &m.lockInput
+	case tabContainers:
+		return &m.containerInput
+	case tabPorts:
+		return &m.portInput
+	}
+	return &m.input
+}
+
+// editSearch applies a key press or a paste to the active tab's search box and
+// filters the tab's list by the new text.
+func (m MainModel) editSearch(msg tea.Msg) (MainModel, tea.Cmd) {
+	var inputCmd tea.Cmd
+	switch m.activeTab {
+	case tabLocks:
+		m.lockInput, inputCmd = m.lockInput.Update(msg)
+		m.updateLockTable()
+		m.lockTable.SetCursor(0)
+	case tabContainers:
+		m.containerInput, inputCmd = m.containerInput.Update(msg)
+		m.updateContainerTable()
+		m.containerTable.SetCursor(0)
+	case tabPorts:
+		m.portInput, inputCmd = m.portInput.Update(msg)
+		m.exactPort = false
+		m.updatePortTable()
+		m.portTable.SetCursor(0)
+	default:
+		m.input, inputCmd = m.input.Update(msg)
+		m.exactName = false
+		m.filterProcesses()
+
+		m.table.SetCursor(0)
+		var treeCmd tea.Cmd
+		if len(m.filtered) > 0 {
+			selected := m.table.SelectedRow()
+			if len(selected) > 0 {
+				pid := 0
+				fmt.Sscanf(selected[0], "%d", &pid)
+				m.selectionID++
+				id := m.selectionID
+				treeCmd = tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
+					return debounceMsg{id: id, pid: pid}
+				})
+			}
+		} else {
+			m.treeViewport.SetContent("")
+		}
+		return m, tea.Batch(inputCmd, treeCmd)
+	}
+	return m, inputCmd
+}
+
+// handlePaste types pasted text into the search box or renice prompt that has
+// the keyboard.
+func (m MainModel) handlePaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
+	m.statusMsg = ""
+	switch {
+	case m.actionActive():
+		if m.pendingAction == actionRenice {
+			m.reniceInput, _ = m.reniceInput.Update(msg)
+		}
+	case m.state == stateList && m.searchInput().Focused():
+		return m.editSearch(msg)
+	}
+	return m, nil
+}
+
+// handleBackground switches the palette to the terminal's background, light
+// or dark, and redraws what was drawn with the other one.
+func (m MainModel) handleBackground(msg tea.BackgroundColorMsg) (tea.Model, tea.Cmd) {
+	setTheme(msg.IsDark())
+	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput} {
+		in.PromptStyle = promptStyle
+		in.PlaceholderStyle = placeholderStyle
+	}
+	m.reniceInput.PlaceholderStyle = placeholderStyle
+	m.rerenderTree()
+	m.updateEnvViewport()
+	return m, nil
+}
+
+func (m MainModel) handleSortKey(msg tea.KeyPressMsg) (MainModel, tea.Cmd, bool) {
 	switch m.activeTab {
 	case tabProcesses:
 		newCol := ""
@@ -1572,16 +1518,7 @@ func (m MainModel) handleSortKey(msg tea.KeyMsg) (MainModel, tea.Cmd, bool) {
 				m.sortCol = newCol
 				m.sortDesc = true
 			}
-			m.sortProcesses()
-			m.filterProcesses()
-			cols := m.table.Columns()
-			newCols := m.getColumns()
-			for i := range cols {
-				if i < len(newCols) {
-					newCols[i].Width = cols[i].Width
-				}
-			}
-			m.table.SetColumns(newCols)
+			m.resortProcesses()
 			return m, nil, true
 		}
 	case tabPorts:
@@ -1661,7 +1598,7 @@ func (m MainModel) handleSortKey(msg tea.KeyMsg) (MainModel, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-func (m MainModel) handleListNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m MainModel) handleListNavKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if m.listFocus == focusMain {
 		if m.activeTab == tabProcesses {
@@ -1704,7 +1641,7 @@ func (m MainModel) handleListNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	} else {
 		if m.activeTab == tabProcesses {
-			switch msg.Type {
+			switch msg.Code {
 			case tea.KeyUp:
 				if m.treeCursor > 0 {
 					m.treeCursor--
@@ -1716,13 +1653,11 @@ func (m MainModel) handleListNavKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.rerenderTree()
 				}
 			case tea.KeyEnter:
-				if m.treeCursor >= 0 && m.treeCursor < len(m.treePIDs) {
+				if !m.treeStale() && m.treeCursor >= 0 && m.treeCursor < len(m.treePIDs) {
 					pid := m.treePIDs[m.treeCursor]
 					if pid > 0 {
-						m.state = stateDetail
-						m.viewport.GotoTop()
-						m.envViewport.GotoTop()
-						return m, m.fetchProcessDetail(pid)
+						cmd = m.openDetail(m.fetchProcessDetail(pid))
+						return m, cmd
 					}
 				}
 			default:

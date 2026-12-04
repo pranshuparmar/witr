@@ -6,20 +6,31 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-func (m MainModel) View() string {
+func (m MainModel) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
+
+// render draws the screen for the current state.
+func (m MainModel) render() string {
 	if m.quitting {
 		return ""
 	}
 
+	// lipgloss sizes a block border included.
 	outerStyle := baseStyle.
-		Width(m.width-2).
-		Height(m.height-2).
+		Width(m.width).
+		Height(m.height).
 		Padding(0, 1)
 
 	switch m.state {
@@ -82,21 +93,31 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		Height(m.table.Height())
 
 	treeHeader := "Details"
-	selected := m.table.SelectedRow()
-	if len(selected) > 0 {
-		treeHeader = fmt.Sprintf("PID %s", strings.TrimSpace(selected[0]))
+	if pid, ok := m.selectedPID(); ok {
+		treeHeader = fmt.Sprintf("PID %d", pid)
 	}
 
-	if !m.treeViewport.AtTop() && !m.treeViewport.AtBottom() {
+	// Until the selected process's tree arrives, the pane says so rather
+	// than showing the previous process's tree under the new PID.
+	treeBody := m.treeViewport.View()
+	switch {
+	case m.treeStale():
+		treeBody = lipgloss.NewStyle().
+			Width(m.treeViewport.Width()).
+			Height(m.treeViewport.Height()).
+			Foreground(colorMuted).
+			Faint(basicColors).
+			Render("Loading...")
+	case !m.treeViewport.AtTop() && !m.treeViewport.AtBottom():
 		treeHeader += " ↕"
-	} else if !m.treeViewport.AtTop() {
+	case !m.treeViewport.AtTop():
 		treeHeader += " ↑"
-	} else if !m.treeViewport.AtBottom() {
+	case !m.treeViewport.AtBottom():
 		treeHeader += " ↓"
 	}
 
 	treeHeaderStyle := tableHeaderStyle.
-		Width(m.treeViewport.Width).
+		Width(m.treeViewport.Width()).
 		Foreground(treeHeaderColor).
 		BorderForeground(treeBorderColor)
 
@@ -115,11 +136,11 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	}
 
 	mainContent := lipgloss.JoinHorizontal(lipgloss.Top,
-		lipgloss.NewStyle().Width(processListPaneWidth).Render(m.table.View()),
+		pane(m.table.View(), processListPaneWidth),
 		treeContainerStyle.Render(
 			lipgloss.JoinVertical(lipgloss.Left,
-				treeHeaderStyle.Render(treeHeader),
-				paddedStyle.Render(m.treeViewport.View()),
+				paneHeader(treeHeaderStyle, treeHeader, m.treeViewport.Width()),
+				paddedStyle.Render(treeBody),
 			),
 		),
 	)
@@ -128,14 +149,14 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		s1 := cachedTableStyles
 		s1.Header = s.Header
 		m.containerTable.SetStyles(s1)
-		mainContent = lipgloss.NewStyle().Width(m.width - 4).Render(m.containerTable.View())
+		mainContent = pane(m.containerTable.View(), m.width-4)
 	}
 
 	if m.activeTab == tabLocks {
 		s1 := cachedTableStyles
 		s1.Header = s.Header
 		m.lockTable.SetStyles(s1)
-		mainContent = lipgloss.NewStyle().Width(m.width - 4).Render(m.lockTable.View())
+		mainContent = pane(m.lockTable.View(), m.width-4)
 	}
 
 	if m.activeTab == tabPorts {
@@ -175,10 +196,10 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 			BorderForeground(sideBorderColor)
 
 		mainContent = lipgloss.JoinHorizontal(lipgloss.Top,
-			lipgloss.NewStyle().Width(portPaneWidth).Render(m.portTable.View()),
+			pane(m.portTable.View(), portPaneWidth),
 			detailContainerStyle.Render(
 				lipgloss.JoinVertical(lipgloss.Left,
-					detailHeaderStyle.Render(detailHeader),
+					paneHeader(detailHeaderStyle, detailHeader, headerWidth),
 					m.portDetailTable.View(),
 				),
 			),
@@ -262,17 +283,63 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	}
 	header := lipgloss.JoinHorizontal(lipgloss.Top, headerSegs...)
 
-	return outerStyle.Render(
-		lipgloss.JoinVertical(lipgloss.Left,
+	return m.frame(outerStyle,
+		[]string{
 			header,
 			spacerStyle.Render(""),
 			statusBarStyle.Render(status),
 			statusBarStyle.Render(inputView),
-			mainContent,
+		},
+		mainContent,
+		[]string{
 			aboveFooter,
-			footerStyle.Width(m.width-4).Render(footerContent),
-		),
+			footerStyle.Width(m.width - 4).Render(footerContent),
+		},
 	)
+}
+
+// frame draws a screen in the window's border: the top lines, the body and
+// the bottom lines. Nothing may wrap or run past the window's last line, or
+// the terminal scrolls and the title and tabs leave the screen, so every line
+// is cut at the window's inner width and the body is cut to the rows the top
+// and bottom leave.
+func (m MainModel) frame(outerStyle lipgloss.Style, top []string, body string, bottom []string) string {
+	if m.width <= 0 || m.height <= 0 {
+		return outerStyle.Render(lipgloss.JoinVertical(lipgloss.Left, append(append(top, body), bottom...)...))
+	}
+	width, height := m.width-4, m.height-2 // inside the border and padding
+	head := fitLines(lipgloss.JoinVertical(lipgloss.Left, top...), width, -1)
+	foot := fitLines(lipgloss.JoinVertical(lipgloss.Left, bottom...), width, -1)
+	parts := []string{head}
+	if room := height - lipgloss.Height(head) - lipgloss.Height(foot); room > 0 {
+		parts = append(parts, fitLines(body, width, room))
+	}
+	parts = append(parts, foot)
+	return outerStyle.Render(fitLines(lipgloss.JoinVertical(lipgloss.Left, parts...), width, height))
+}
+
+// pane lays out a table's view width columns wide. A table's header isn't cut
+// to the table's width, so in a window too narrow for the table's narrowest
+// columns it's wider than the pane; its lines are cut, not wrapped, so each
+// line of the table stays on one row of the screen, where a click's row is
+// looked up.
+func pane(view string, width int) string {
+	return lipgloss.NewStyle().Width(width).Render(fitLines(view, width, -1))
+}
+
+// fitLines cuts s to at most height lines (none cut when height < 0), each at
+// most width columns wide.
+func fitLines(s string, width, height int) string {
+	lines := strings.Split(s, "\n")
+	if height >= 0 && len(lines) > height {
+		lines = lines[:height]
+	}
+	for i, l := range lines {
+		if ansi.StringWidth(l) > width {
+			lines[i] = ansi.Truncate(l, max(0, width), "")
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // actionTargetLabel names a process in action prompts, e.g. "nginx (PID 42)".
@@ -327,14 +394,10 @@ func (m MainModel) viewDetailLoading(outerStyle lipgloss.Style) string {
 		}
 	}
 
-	return outerStyle.Render(
-		lipgloss.JoinVertical(lipgloss.Left,
-			lipgloss.JoinHorizontal(lipgloss.Center, titleStyle.Render("witr")),
-			spacerStyle.Render(""),
-			lipgloss.NewStyle().Width(m.width-4).Height(m.height-7).Render("Loading details..."),
-			spacerStyle.Render(""),
-			footerStyle.Width(m.width-4).Render(footerContent),
-		),
+	return m.frame(outerStyle,
+		[]string{titleStyle.Render("witr"), spacerStyle.Render("")},
+		lipgloss.NewStyle().Width(m.width-4).Height(max(0, m.height-7)).Render("Loading details..."),
+		[]string{spacerStyle.Render(""), footerStyle.Width(m.width - 4).Render(footerContent)},
 	)
 }
 
@@ -376,20 +439,16 @@ func (m MainModel) viewContainerDetail(outerStyle lipgloss.Style) string {
 	}
 	contentPane := lipgloss.NewStyle().
 		Width(paneWidth).
-		Height(m.viewport.Height + 2).
+		Height(m.viewport.Height() + 2).
 		Render(lipgloss.JoinVertical(lipgloss.Left,
-			detailHeader.Width(m.viewport.Width).Render(title),
+			paneHeader(detailHeader, title, m.viewport.Width()),
 			paddedStyle.Render(m.viewport.View()),
 		))
 
-	return outerStyle.Render(
-		lipgloss.JoinVertical(lipgloss.Left,
-			lipgloss.JoinHorizontal(lipgloss.Center, headerComponents...),
-			spacerStyle.Render(""),
-			contentPane,
-			spacerStyle.Render(""),
-			footerStyle.Width(m.width-4).Render(footerContent),
-		),
+	return m.frame(outerStyle,
+		[]string{lipgloss.JoinHorizontal(lipgloss.Center, headerComponents...), spacerStyle.Render("")},
+		contentPane,
+		[]string{spacerStyle.Render(""), footerStyle.Width(m.width - 4).Render(footerContent)},
 	)
 }
 
@@ -402,8 +461,8 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 	envWidth := availableWidth - detailWidth
 
 	envContainerStyle := envPanelStyle.
-		Width(envWidth).
-		Height(m.viewport.Height + 2)
+		Width(envWidth + envPanelStyle.GetHorizontalBorderSize()).
+		Height(m.viewport.Height() + 2)
 
 	detailHeader := tableHeaderStyle
 	envHeader := tableHeaderStyle
@@ -443,13 +502,13 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 	splitContent := lipgloss.JoinHorizontal(lipgloss.Top,
 		lipgloss.NewStyle().Width(detailWidth).Render(
 			lipgloss.JoinVertical(lipgloss.Left,
-				detailHeader.Width(m.viewport.Width).Render(detailTitle),
+				paneHeader(detailHeader, detailTitle, m.viewport.Width()),
 				paddedStyle.Render(m.viewport.View()),
 			),
 		),
 		envContainerStyle.Render(
 			lipgloss.JoinVertical(lipgloss.Left,
-				envHeader.Width(m.envViewport.Width).Render(envTitle),
+				paneHeader(envHeader, envTitle, m.envViewport.Width()),
 				paddedStyle.Render(m.envViewport.View()),
 			),
 		),
@@ -483,15 +542,18 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 		}
 	}
 
-	return outerStyle.Render(
-		lipgloss.JoinVertical(lipgloss.Left,
-			lipgloss.JoinHorizontal(lipgloss.Center, headerComponents...),
-			spacerStyle.Render(""),
-			splitContent,
-			spacerStyle.Render(""),
-			footerStyle.Width(m.width-4).Render(footerContent),
-		),
+	return m.frame(outerStyle,
+		[]string{lipgloss.JoinHorizontal(lipgloss.Center, headerComponents...), spacerStyle.Render("")},
+		splitContent,
+		[]string{spacerStyle.Render(""), footerStyle.Width(m.width - 4).Render(footerContent)},
 	)
+}
+
+// paneHeader renders a pane's title in style, width columns wide, the title
+// cut to fit on one line: a title that wrapped would push the pane down.
+func paneHeader(style lipgloss.Style, title string, width int) string {
+	room := max(0, width-style.GetHorizontalFrameSize())
+	return style.Width(width).Render(ansi.Truncate(title, room, "…"))
 }
 
 // ownersHidden reports whether other users' sockets hide their owners from

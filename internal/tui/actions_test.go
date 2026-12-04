@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -123,16 +123,6 @@ func waitForState(pid int, want byte, timeout time.Duration) bool {
 	return false
 }
 
-// listWith returns a laid-out list view showing ps, with the cursor on the first.
-func listWith(t *testing.T, ps ...model.Process) MainModel {
-	t.Helper()
-	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
-	m.processes = ps
-	m.filterProcesses()
-	m.table.SetCursor(0)
-	return m
-}
-
 func readChild(t *testing.T, c *exec.Cmd) model.Process {
 	t.Helper()
 	p, err := proc.ReadProcess(c.Process.Pid)
@@ -209,11 +199,12 @@ func TestDetailViewReloadsAfterAction(t *testing.T) {
 		if cmd == nil {
 			t.Fatalf("%v from the detail view should reload it", keys)
 		}
-		res, ok := cmd().(model.Result)
+		reply, _ := cmd().(detailReply)
+		res, ok := reply.msg.(model.Result)
 		if !ok || res.Process.PID != p.PID {
-			t.Fatalf("%v: reload returned %T, want the process's report", keys, res)
+			t.Fatalf("%v: reload returned %T, want the process's report", keys, reply.msg)
 		}
-		m, _ = step(t, m, res)
+		m, _ = step(t, m, reply)
 		return m.selectedDetail.Process
 	}
 

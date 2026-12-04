@@ -1,7 +1,10 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,22 +129,46 @@ func TestProcessMatches(t *testing.T) {
 	}
 }
 
-func TestLessPorts(t *testing.T) {
+func TestComparePorts(t *testing.T) {
 	a := model.OpenPort{Port: 80, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"}
 	b := model.OpenPort{Port: 443, Protocol: "udp", Address: "127.0.0.1", State: "ESTABLISHED"}
 	tests := []struct {
 		col  string
-		want bool // lessPorts(a, b, col)
+		want int // comparePorts(a, b, col)
 	}{
-		{"port", true},    // 80 < 443
-		{"proto", true},   // "tcp" < "udp"
-		{"addr", true},    // "0.0.0.0" < "127.0.0.1"
-		{"state", false},  // "listen" < "established" is false
-		{"unknown", true}, // falls back to port: 80 < 443
+		{"port", -1},    // 80 < 443
+		{"proto", -1},   // "tcp" < "udp"
+		{"addr", -1},    // "0.0.0.0" < "127.0.0.1"
+		{"state", 1},    // "listen" > "established"
+		{"unknown", -1}, // falls back to port: 80 < 443
 	}
 	for _, tt := range tests {
-		if got := lessPorts(a, b, tt.col); got != tt.want {
-			t.Errorf("lessPorts(a, b, %q) = %v, want %v", tt.col, got, tt.want)
+		if got := comparePorts(a, b, tt.col); got != tt.want {
+			t.Errorf("comparePorts(a, b, %q) = %d, want %d", tt.col, got, tt.want)
+		}
+	}
+}
+
+// W16: one listener's IPv4 and IPv6 sockets share a port. However the lister
+// returns them, they sort the same way, both directions, so the rows don't
+// swap places between refreshes.
+func TestSortPortsBreaksTies(t *testing.T) {
+	v4 := model.OpenPort{PID: 7, Port: 8080, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN"}
+	v6 := model.OpenPort{PID: 7, Port: 8080, Protocol: "TCP", Address: "::", State: "LISTEN"}
+	other := model.OpenPort{PID: 9, Port: 22, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN"}
+	for _, desc := range []bool{false, true} {
+		var orders []string
+		for _, in := range [][]model.OpenPort{{v4, v6, other}, {v6, v4, other}, {other, v6, v4}} {
+			m := MainModel{ports: slices.Clone(in), sortPortCol: "port", sortPortDesc: desc}
+			m.sortPorts()
+			var addrs []string
+			for _, p := range m.ports {
+				addrs = append(addrs, fmt.Sprintf("%d %s", p.Port, p.Address))
+			}
+			orders = append(orders, strings.Join(addrs, ", "))
+		}
+		if orders[0] != orders[1] || orders[0] != orders[2] {
+			t.Errorf("desc=%v: the order depends on the input order: %q", desc, orders)
 		}
 	}
 }

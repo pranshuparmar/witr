@@ -1,39 +1,66 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/table"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/table"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 var (
+	baseStyle          lipgloss.Style
+	titleStyle         lipgloss.Style
+	tableHeaderStyle   lipgloss.Style
+	promptStyle        lipgloss.Style
+	placeholderStyle   lipgloss.Style
+	noteStyle          lipgloss.Style
+	footerStyle        lipgloss.Style
+	activeTabStyle     lipgloss.Style
+	inactiveTabStyle   lipgloss.Style
+	errorStyle         lipgloss.Style
+	actionMenuStyle    lipgloss.Style
+	confirmStyle       lipgloss.Style
+	actionTargetStyle  lipgloss.Style
+	pidStyle           lipgloss.Style
+	spacerStyle        lipgloss.Style
+	paddedStyle        lipgloss.Style
+	statusBarStyle     lipgloss.Style
+	paneDividerStyle   lipgloss.Style
+	detailDividerStyle lipgloss.Style
+	envPanelStyle      lipgloss.Style
+	// Cached table styles with customized selection colors
+	cachedTableStyles table.Styles
+)
+
+// buildStyles makes the styles from the current palette.
+func buildStyles() {
 	baseStyle = lipgloss.NewStyle().
-			BorderStyle(lipgloss.NormalBorder()).
-			BorderForeground(colorBorderDim)
+		BorderStyle(lipgloss.NormalBorder()).
+		BorderForeground(colorBorderDim)
 
 	titleStyle = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(colorBrandFg).
-			Background(colorBrandBg).
-			Padding(0, 1)
+		Bold(true).
+		Foreground(colorBrandFg).
+		Background(colorBrandBg).
+		Padding(0, 1)
 
 	tableHeaderStyle = lipgloss.NewStyle().
-				Foreground(colorAccent).
-				Bold(true).
-				Border(lipgloss.NormalBorder(), false, false, true, false).
-				BorderForeground(colorBorderDim).
-				Padding(0, 1)
+		Foreground(colorAccent).
+		Bold(true).
+		Border(lipgloss.NormalBorder(), false, false, true, false).
+		BorderForeground(colorBorderDim).
+		Padding(0, 1)
 
 	promptStyle = lipgloss.NewStyle().
-			Foreground(colorAccent).
-			Bold(true)
+		Foreground(colorAccent).
+		Bold(true)
 
 	placeholderStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
 
@@ -43,77 +70,73 @@ var (
 	// The layout reserves one line for the footer: text that doesn't fit is
 	// cut rather than wrapped onto a second line.
 	footerStyle = lipgloss.NewStyle().
-			Foreground(colorMuted).
-			Faint(basicColors).
-			Border(lipgloss.NormalBorder(), true, false, false, false).
-			BorderForeground(colorBorderDim).
-			Padding(0, 1).
-			Width(100).
-			MaxHeight(2)
+		Foreground(colorMuted).
+		Faint(basicColors).
+		Border(lipgloss.NormalBorder(), true, false, false, false).
+		BorderForeground(colorBorderDim).
+		Padding(0, 1).
+		Width(100).
+		MaxHeight(2)
 
 	activeTabStyle = lipgloss.NewStyle().
-			Foreground(colorOnAccent).
-			Background(colorGreenBg).
-			Padding(0, 1).
-			Bold(true)
+		Foreground(colorOnAccent).
+		Background(colorGreenBg).
+		Padding(0, 1).
+		Bold(true)
 
 	inactiveTabStyle = lipgloss.NewStyle().
-				Foreground(colorOnAccent).
-				Background(colorIdleTabBg).
-				Padding(0, 1)
+		Foreground(colorOnAccent).
+		Background(colorIdleTabBg).
+		Padding(0, 1)
 
 	errorStyle = lipgloss.NewStyle().
-			Foreground(colorError).
-			Bold(true)
+		Foreground(colorError).
+		Bold(true)
 
 	actionMenuStyle = lipgloss.NewStyle().
-			Foreground(colorAmber).
-			Bold(true)
+		Foreground(colorAmber).
+		Bold(true)
 
 	confirmStyle = lipgloss.NewStyle().
-			Foreground(colorConfirm).
-			Bold(true)
+		Foreground(colorConfirm).
+		Bold(true)
 
 	// Matches the selected table row: it names the process an action targets.
 	actionTargetStyle = lipgloss.NewStyle().
-				Foreground(colorSelectFg).
-				Background(colorSelectBg).
-				Reverse(basicColors).
-				Padding(0, 1)
+		Foreground(colorSelectFg).
+		Background(colorSelectBg).
+		Reverse(basicColors).
+		Padding(0, 1)
 
 	pidStyle = lipgloss.NewStyle().
-			Background(colorGreenBg).
-			Foreground(colorOnAccent).
-			Padding(0, 1).
-			Bold(true)
+		Background(colorGreenBg).
+		Foreground(colorOnAccent).
+		Padding(0, 1).
+		Bold(true)
 
-	spacerStyle    = lipgloss.NewStyle().Height(1)
-	paddedStyle    = lipgloss.NewStyle().PaddingLeft(1)
+	spacerStyle = lipgloss.NewStyle().Height(1)
+	paddedStyle = lipgloss.NewStyle().PaddingLeft(1)
 	statusBarStyle = lipgloss.NewStyle().MarginBottom(1).PaddingLeft(1)
 
 	paneDividerStyle = lipgloss.NewStyle().
-				Border(lipgloss.NormalBorder(), false, false, false, true).
-				PaddingLeft(2)
+		Border(lipgloss.NormalBorder(), false, false, false, true).
+		PaddingLeft(2)
 
 	detailDividerStyle = lipgloss.NewStyle().
-				Border(lipgloss.NormalBorder(), false, false, false, true).
-				PaddingLeft(1)
+		Border(lipgloss.NormalBorder(), false, false, false, true).
+		PaddingLeft(1)
 
 	envPanelStyle = lipgloss.NewStyle().
-			Border(lipgloss.NormalBorder(), false, false, false, true).
-			PaddingLeft(1)
+		Border(lipgloss.NormalBorder(), false, false, false, true).
+		PaddingLeft(1)
 
-	// Cached table styles with customized selection colors
-	cachedTableStyles = func() table.Styles {
-		s := table.DefaultStyles()
-		s.Selected = s.Selected.
-			Foreground(colorSelectFg).
-			Background(colorSelectBg).
-			Reverse(basicColors).
-			Bold(false)
-		return s
-	}()
-)
+	cachedTableStyles = table.DefaultStyles()
+	cachedTableStyles.Selected = cachedTableStyles.Selected.
+		Foreground(colorSelectFg).
+		Background(colorSelectBg).
+		Reverse(basicColors).
+		Bold(false)
+}
 
 type tab int
 
@@ -166,6 +189,7 @@ type MainModel struct {
 	activeTab          tab
 	portTable          table.Model
 	portDetailTable    table.Model
+	portDetailKey      string // the port row whose owners portDetailTable lists
 	portInput          textInput
 	ports              []model.OpenPort
 	containerTable     table.Model
@@ -177,7 +201,7 @@ type MainModel struct {
 	lockInput          textInput
 	locks              []*model.LockedFile
 	filteredLocks      []*model.LockedFile
-	lockNote           string // what the lock scan couldn't cover (macOS)
+	lockNote           string // what the lock scan couldn't cover (macOS, FreeBSD)
 	statusMsg          string // transient status/error message shown in status line
 	width              int
 	height             int
@@ -213,6 +237,14 @@ type MainModel struct {
 	slowStreak       int
 	fastStreak       int
 
+	// scans tracks the list scans of the Ports, Containers and Locks tabs,
+	// indexed by tab.
+	scans [tabLocks + 1]scanState
+
+	// detailReq numbers the detail view's reads; only the reply to the
+	// latest is shown.
+	detailReq int
+
 	// Ancestry navigation in the side panel. treeRows maps each tree line
 	// below the label to its treePIDs index, or -1 for a line that isn't a
 	// process.
@@ -222,6 +254,9 @@ type MainModel struct {
 	treeResult    *model.Result
 	treeAncestry  []model.Process
 	treeTargetPID int
+	// treeLoaded says the tree pane holds treeTargetPID's tree; until the
+	// selected process's tree arrives, the pane shows that it's loading.
+	treeLoaded bool
 
 	// Process action state. actionTarget is captured when the menu opens, so
 	// the action hits that process even if the list re-sorts underneath.
@@ -232,6 +267,10 @@ type MainModel struct {
 
 	// PID to select once the first process list arrives
 	initialPID int
+	// initialName is the name `witr -i <name>` searches for: the first list
+	// opens on a process of that name rather than on the first row, which
+	// may only mention it in its command line.
+	initialName string
 
 	// exactName and exactPort make filters seeded from CLI targets match
 	// exactly (names with -x, ports always) until the user edits them.
@@ -273,14 +312,8 @@ func InitialModel(version string) MainModel {
 	)
 	pt.SetStyles(s)
 
-	pdCols := []table.Column{
-		{Title: centerHeader("PID", 8), Width: 8},
-		{Title: "User", Width: 12},
-		{Title: "Name", Width: 15},
-		{Title: "Command", Width: 20},
-	}
 	pdt := table.New(
-		table.WithColumns(pdCols),
+		table.WithColumns(portDetailColumns()),
 		table.WithFocused(false),
 		table.WithHeight(20),
 	)
@@ -321,14 +354,9 @@ func InitialModel(version string) MainModel {
 	ti := newTextInput("Search PID, Name, User, Command...", 156, 50)
 	pi := newTextInput("Search Port, Protocol, Address, State...", 156, 50)
 
-	vp := viewport.New(0, 0)
-	vp.YPosition = 0
-
-	tvp := viewport.New(0, 0)
-	tvp.YPosition = 0
-
-	evp := viewport.New(0, 0)
-	evp.YPosition = 0
+	vp := viewport.New()
+	tvp := viewport.New()
+	evp := viewport.New()
 
 	// The renice prompt follows the confirmation text, so its "> " is plain.
 	ri := newTextInput("−20…19", 4, 8)
@@ -366,13 +394,18 @@ func InitialModel(version string) MainModel {
 }
 
 func Start(version string, targets []model.Target, exact bool) error {
-	lipgloss.SetColorProfile(lipglossProfile(colorProfile))
+	p := tea.NewProgram(InitialModel(version).withTargets(targets, exact), tea.WithColorProfile(renderProfile(colorProfile)))
+	_, err := p.Run()
+	return runError(err)
+}
 
-	p := tea.NewProgram(InitialModel(version).withTargets(targets, exact), tea.WithAltScreen())
-	if _, err := p.Run(); err != nil {
-		return fmt.Errorf("error running tui: %w", err)
+// runError is the error Start reports for how the program ended. A SIGINT from
+// outside the terminal (kill -INT) ends the TUI as q does.
+func runError(err error) error {
+	if err == nil || errors.Is(err, tea.ErrInterrupted) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("error running tui: %w", err)
 }
 
 // withTargets seeds the initial tab, filter and selection from the CLI
@@ -396,6 +429,7 @@ func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
 			} else if m.input.Value() == "" {
 				m.input.SetValue(name)
 				m.exactName = exact
+				m.initialName = name
 				used = true
 			}
 		case model.TargetPort:
@@ -428,19 +462,9 @@ func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
 	return m
 }
 
+// Init starts the first refresh with a tick, as every later one starts: the
+// model can't record a scan Init starts, so the next tick couldn't tell that
+// one is running.
 func (m MainModel) Init() tea.Cmd {
-	cmds := []tea.Cmd{
-		m.refreshProcesses(),
-		waitTick(),
-		tea.EnableMouseCellMotion,
-	}
-	switch m.activeTab {
-	case tabPorts:
-		cmds = append(cmds, m.refreshPorts())
-	case tabContainers:
-		cmds = append(cmds, m.refreshContainers())
-	case tabLocks:
-		cmds = append(cmds, m.refreshLocks())
-	}
-	return tea.Batch(cmds...)
+	return tea.Batch(func() tea.Msg { return tickMsg(time.Now()) }, tea.RequestBackgroundColor)
 }

@@ -5,6 +5,7 @@ package tui
 import (
 	"fmt"
 	"time"
+	"unsafe"
 
 	"github.com/pranshuparmar/witr/internal/proc"
 	"golang.org/x/sys/windows"
@@ -32,6 +33,18 @@ var (
 
 func killProcess(pid int) error { return terminate(pid) }
 func termProcess(pid int) error { return terminate(pid) }
+
+// consoleHost returns the PID of the process that hosts witr's console, as
+// Windows records it for the process; 0 when witr has no console or Windows
+// doesn't say. The value's low two bits are flags, not part of the PID.
+func consoleHost() int {
+	var host uintptr
+	if windows.NtQueryInformationProcess(windows.CurrentProcess(), windows.ProcessConsoleHostProcess,
+		unsafe.Pointer(&host), uint32(unsafe.Sizeof(host)), nil) != nil {
+		return 0
+	}
+	return int(host &^ 3)
+}
 
 func terminate(pid int) error {
 	return withLiveProcess(pid, windows.PROCESS_TERMINATE, func(h windows.Handle) error {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"golang.org/x/sys/windows"
@@ -27,6 +27,22 @@ func startPing(t *testing.T) *exec.Cmd {
 		_ = c.Wait()
 	})
 	return c
+}
+
+// consoleHost names the process hosting the test's console: conhost.exe, or
+// OpenConsole.exe in a Windows Terminal tab.
+func TestConsoleHost(t *testing.T) {
+	host := consoleHost()
+	if host == 0 {
+		t.Skip("the test has no console")
+	}
+	p, err := proc.ReadProcess(host)
+	if err != nil {
+		t.Fatalf("console host %d: %v", host, err)
+	}
+	if name := strings.ToLower(p.Command); name != "conhost.exe" && name != "openconsole.exe" {
+		t.Errorf("console host %d is %q, want conhost.exe or OpenConsole.exe", host, p.Command)
+	}
 }
 
 // openHandle keeps pid's process object, and so its PID, from being reused
@@ -181,11 +197,11 @@ func TestWindowsDetailViewReloadsAfterPauseAndResume(t *testing.T) {
 		if cmd == nil {
 			t.Fatalf("%s from the detail view should reload it", key)
 		}
-		res, ok := cmd().(model.Result)
-		if !ok {
-			t.Fatalf("%s: reload returned %T, want the process's report", key, cmd())
+		reply, _ := cmd().(detailReply)
+		if _, ok := reply.msg.(model.Result); !ok {
+			t.Fatalf("%s: reload returned %T, want the process's report", key, reply.msg)
 		}
-		m, _ = step(t, m, res)
+		m, _ = step(t, m, reply)
 		return m.selectedDetail.Process.Health
 	}
 	if got := act("p"); got != "stopped" {

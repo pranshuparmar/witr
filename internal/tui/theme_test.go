@@ -4,22 +4,21 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/colorprofile"
-	"github.com/muesli/termenv"
 )
 
 // Below 256 colors, and under NO_COLOR (ASCII) with its colorless palette, the
 // TUI must render as ANSI so the reverse-video selection still shows (#232).
-func TestLipglossProfileFollowsDetectedProfile(t *testing.T) {
-	want := map[colorprofile.Profile]termenv.Profile{
-		colorprofile.NoTTY:     termenv.ANSI,
-		colorprofile.ASCII:     termenv.ANSI,
-		colorprofile.ANSI:      termenv.ANSI,
-		colorprofile.ANSI256:   termenv.ANSI256,
-		colorprofile.TrueColor: termenv.TrueColor,
+func TestRenderProfileFollowsDetectedProfile(t *testing.T) {
+	want := map[colorprofile.Profile]colorprofile.Profile{
+		colorprofile.NoTTY:     colorprofile.ANSI,
+		colorprofile.ASCII:     colorprofile.ANSI,
+		colorprofile.ANSI:      colorprofile.ANSI,
+		colorprofile.ANSI256:   colorprofile.ANSI256,
+		colorprofile.TrueColor: colorprofile.TrueColor,
 	}
 	for in, out := range want {
-		if got := lipglossProfile(in); got != out {
-			t.Errorf("lipglossProfile(%v) = %v, want %v", in, got, out)
+		if got := renderProfile(in); got != out {
+			t.Errorf("renderProfile(%v) = %v, want %v", in, got, out)
 		}
 	}
 }
