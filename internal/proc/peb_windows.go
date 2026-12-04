@@ -225,7 +225,12 @@ func getFullProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) 
 
 	info.Cwd = readUnicodeString(handle, params.CurrentDirectoryPath)
 	info.CommandLine = readUnicodeString(handle, params.CommandLine)
-	info.Exe = readUnicodeString(handle, params.ImagePathName)
+	// The path as the file system spells it, as a read with limited rights
+	// gets it, so a process's name doesn't change with witr's rights.
+	info.Exe = getProcessImageName(handle)
+	if info.Exe == "" {
+		info.Exe = readUnicodeString(handle, params.ImagePathName)
+	}
 	info.Env, info.EnvRead = readEnvironmentBlock(handle, params.Environment)
 
 	return nil

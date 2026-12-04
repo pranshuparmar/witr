@@ -5,6 +5,7 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -60,4 +61,26 @@ func TestKernelProcessesTraceToSystem(t *testing.T) {
 		t.Skip("no process of System's is visible")
 	}
 	t.Logf("%d of System's processes checked", checked)
+}
+
+// A process is named as the system's process list names it, whichever rights
+// witr has: by the file's own spelling (WmiPrvSE.exe), not the one the
+// program was started with (wmiprvse.exe).
+func TestReadProcessNameMatchesProcessList(t *testing.T) {
+	procs, err := ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, p := range procs {
+		got, err := ReadProcess(p.PID)
+		if err != nil || !filepath.IsAbs(got.Exe) {
+			continue
+		}
+		checked++
+		if got.Command != p.Command && strings.EqualFold(got.Command, p.Command) {
+			t.Errorf("pid %d is named %q, the process list says %q", p.PID, got.Command, p.Command)
+		}
+	}
+	t.Logf("%d processes checked", checked)
 }
