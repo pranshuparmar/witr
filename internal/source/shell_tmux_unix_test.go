@@ -19,7 +19,7 @@ func TestTmuxClientChecksTheSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "default")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
