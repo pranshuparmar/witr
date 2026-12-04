@@ -194,6 +194,24 @@ func TestDetectJobManagerNone(t *testing.T) {
 			{PID: 2, Command: "systemd", Cmdline: "/lib/systemd/systemd --user"},
 			{PID: jobPID, Command: "pipewire", Cmdline: "/usr/bin/pipewire"},
 		}},
+		// On runit and s6 systems the gettys and display managers are
+		// services: a login's processes are the user's, not runit's.
+		{"a console login under runit", []model.Process{
+			{PID: 1, Command: "runit"},
+			{PID: 2, Command: "runsvdir", Cmdline: "runsvdir -P /run/runit/service"},
+			{PID: 3, Command: "runsv", Cmdline: "runsv agetty-tty1"},
+			{PID: 4, Command: "login", Cmdline: "login -- alice"},
+			{PID: 5, Command: "bash", Cmdline: "-bash"},
+			{PID: jobPID, Command: "python3", Cmdline: "python3 app.py"},
+		}},
+		{"a desktop session under runit", []model.Process{
+			{PID: 1, Command: "runit"},
+			{PID: 3, Command: "runsv", Cmdline: "runsv lightdm"},
+			{PID: 4, Command: "lightdm", Cmdline: "lightdm"},
+			{PID: 5, Command: "xfce4-terminal", Cmdline: "xfce4-terminal"},
+			{PID: 6, Command: "bash", Cmdline: "bash"},
+			{PID: jobPID, Command: "make", Cmdline: "make"},
+		}},
 		{"an argument that names a manager", []model.Process{
 			{PID: 1, Command: "systemd"},
 			{PID: 2, Command: "bash", Cmdline: "bash"},
@@ -224,6 +242,10 @@ func TestRunBy(t *testing.T) {
 		{model.Source{Type: model.SourceSupervisor, Name: "supervisord", Details: map[string]string{"pid": "900"}}, "supervisord (pid 900) keeps running", ""},
 		{model.Source{Type: model.SourceShell, Name: "bash", Description: "tmux session 'work'"}, "was started from bash (tmux session 'work')", ""},
 		{model.Source{Type: model.SourceInit, Name: "init"}, "", ""},
+		// The generic detectors find the manager itself, with no pid, where
+		// no service manager runs it: that adds nothing.
+		{model.Source{Type: model.SourceCron, Name: "cron"}, "", ""},
+		{model.Source{Type: model.SourceSupervisor, Name: "runit"}, "", ""},
 	}
 	for _, tc := range tests {
 		how, service := runBy(tc.src)
@@ -252,6 +274,19 @@ func TestDetectCronJob(t *testing.T) {
 	}
 	if w := Warnings(chain, 0, model.SourceSystemd); !slices.Contains(w, mismatch) {
 		t.Errorf("a systemd service named unlike its process should still warn: %v", w)
+	}
+}
+
+// A cron job on FreeBSD points to /var/log/cron, where syslog sends cron's
+// messages, not rc.d's /var/log/messages.
+func TestCronLogsOnRcD(t *testing.T) {
+	runner := model.Source{Type: model.SourceBsdRc, Name: "cron", Logs: bsdRcLogs}
+	got := cronLogs(runner)
+	if got != "/var/log/cron" {
+		t.Errorf("cron job logs under rc.d = %q, want /var/log/cron", got)
+	}
+	if got := cronLogs(model.Source{Type: model.SourceSystemd, Name: "cron.service", Logs: "journalctl -u cron.service"}); got != "journalctl -u cron.service" {
+		t.Errorf("cron job logs under systemd = %q", got)
 	}
 }
 

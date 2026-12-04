@@ -20,6 +20,11 @@ const windowsServiceLogs = "Event Viewer → Windows Logs → System (Service Co
 // services log; a service with a log file of its own may say so in its rc.conf.
 const bsdRcLogs = "/var/log/messages"
 
+// bsdCronLogs is where FreeBSD's default syslog.conf sends cron's messages
+// (cron.*), including the line cron logs for each job it runs, which
+// /var/log/messages never gets.
+const bsdCronLogs = "/var/log/cron"
+
 // journalLogs is the journalctl command for a unit's logs. A unit run by a
 // user's own service manager is in that user's journal.
 func journalLogs(unit string, userUnit bool) string {
@@ -193,12 +198,16 @@ func commandWord(s string) string {
 
 // powerShellWord quotes s for PowerShell when it needs it (always, when
 // always is set), in single quotes, where only a single quote is special.
+// PowerShell takes the typographic single quotes (U+2018 to U+201B) as
+// single quotes too, so each of them is doubled as well.
 func powerShellWord(s string, always bool) string {
 	if !always && s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:+,=-") == "" {
 		return s
 	}
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	return "'" + powerShellQuotes.Replace(s) + "'"
 }
+
+var powerShellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
 
 // shellWord quotes s for a POSIX shell when it needs it.
 func shellWord(s string) string {
@@ -214,6 +223,14 @@ func shellWord(s string) string {
 // builtin. The process's name is a string in the predicate, which is one word
 // for the shell, so any name pastes as it is.
 func launchdLogs(stdout, stderr, process string) string {
+	// Output sent to /dev/null is discarded, and the console isn't a file
+	// to read: neither says where to look.
+	if stdout == "/dev/null" || stdout == "/dev/console" {
+		stdout = ""
+	}
+	if stderr == "/dev/null" || stderr == "/dev/console" {
+		stderr = ""
+	}
 	switch {
 	case stdout != "" && stdout == stderr:
 		return stdout

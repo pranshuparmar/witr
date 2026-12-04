@@ -482,6 +482,8 @@ func TestWarningsContainerRestarts(t *testing.T) {
 // an AppImage's mount and a container's own paths don't.
 func TestWarningsTempExecutable(t *testing.T) {
 	const want = "Process is running an executable from a temporary directory: "
+	defer func(f func(string) bool) { isMountPoint = f }(isMountPoint)
+	isMountPoint = func(dir string) bool { return dir == "/tmp/.mount_CursorAbc" }
 	for _, tc := range []struct {
 		p    model.Process
 		warn bool
@@ -490,6 +492,11 @@ func TestWarningsTempExecutable(t *testing.T) {
 		{model.Process{PID: 9, Exe: "/private/var/tmp/x", WorkingDir: "/Users/u"}, true},
 		{model.Process{PID: 9, Exe: "/dev/shm/.x", WorkingDir: "/home/u"}, true},
 		{model.Process{PID: 9, Exe: "/tmp/.mount_CursorAbc/cursor", WorkingDir: "/home/u"}, false},
+		// A plain folder named like an AppImage's mount is just a folder.
+		{model.Process{PID: 9, Exe: "/tmp/.mount_x/miner", WorkingDir: "/home/u"}, true},
+		// macOS's per-user temporary folder, not its caches beside it.
+		{model.Process{PID: 9, Exe: "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/go-build1/exe/main", WorkingDir: "/Users/u"}, true},
+		{model.Process{PID: 9, Exe: "/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/C/com.apple.x/tool", WorkingDir: "/Users/u"}, false},
 		{model.Process{PID: 9, Exe: "/usr/bin/tmp/x", WorkingDir: "/home/u"}, false},
 		{model.Process{PID: 9, Exe: "/tmp/app", WorkingDir: "/srv", ContainerID: "abc"}, false},
 		{model.Process{PID: 9, WorkingDir: "/home/u"}, false},

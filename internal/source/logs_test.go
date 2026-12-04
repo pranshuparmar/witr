@@ -36,6 +36,11 @@ func TestLaunchdLogs(t *testing.T) {
 		{"", "", `a"b\c`, `/usr/bin/log show --last 1h --predicate 'process == "a\"b\\c"'`},
 		{"", "", "Caf\u00e9", "/usr/bin/log show --last 1h --predicate 'process == \"Caf\u00e9\"'"},
 		{"", "", "", ""},
+		// Output to /dev/null is discarded and the console isn't a file:
+		// the unified log is where to look.
+		{"/dev/null", "/dev/null", "sshd", `/usr/bin/log show --last 1h --predicate 'process == "sshd"'`},
+		{"/dev/console", "/dev/console", "kernelmanagerd", `/usr/bin/log show --last 1h --predicate 'process == "kernelmanagerd"'`},
+		{"/var/log/x.log", "/dev/null", "x", "/var/log/x.log (stdout)"},
 	}
 	for _, tt := range tests {
 		if got := launchdLogs(tt.stdout, tt.stderr, tt.process); got != tt.want {
@@ -105,6 +110,21 @@ func TestPm2LogsHome(t *testing.T) {
 		daemon := model.Process{Cmdline: "PM2 v5.4.3: God Daemon (" + home + ")"}
 		if got := pm2Logs(daemon, nil); got != want {
 			t.Errorf("home %q: %q, want %q", home, got, want)
+		}
+	}
+}
+
+// PowerShell takes the typographic single quotes as quotes too: each is
+// doubled, so a name can't end the string early.
+func TestPowerShellWordTypographicQuotes(t *testing.T) {
+	for in, want := range map[string]string{
+		"x\u2019; calc.exe; \u2019x": "'x\u2019\u2019; calc.exe; \u2019\u2019x'",
+		"a\u2018b\u201ac\u201bd":     "'a\u2018\u2018b\u201a\u201ac\u201b\u201bd'",
+		"it's":                       "'it''s'",
+		"web":                        "web",
+	} {
+		if got := powerShellWord(in, false); got != want {
+			t.Errorf("powerShellWord(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

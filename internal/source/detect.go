@@ -48,16 +48,27 @@ func suspiciousWorkingDir(dir string, st model.SourceType) bool {
 // that's installed doesn't run from them.
 var tempDirs = []string{"/tmp/", "/var/tmp/", "/dev/shm/"}
 
-// inTempDir reports whether exe lives in a temporary folder (macOS's are
-// under /private). An AppImage's program runs from the image's mount under
-// /tmp/.mount_*, which is how those apps ship, so it doesn't count.
+// inTempDir reports whether exe lives in a temporary folder: macOS's shared
+// ones are under /private, and each user's is /var/folders/xx/yyyy/T. An
+// AppImage's program runs from the image's mount under /tmp/.mount_*, which
+// is how those apps ship, so it doesn't count; a plain folder with that name
+// does.
 func inTempDir(exe string) bool {
 	exe = strings.TrimPrefix(exe, "/private")
-	if strings.HasPrefix(exe, "/tmp/.mount_") {
-		return false
+	if rest, ok := strings.CutPrefix(exe, "/tmp/.mount_"); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		if isMountPoint("/tmp/.mount_" + name) {
+			return false
+		}
 	}
 	for _, dir := range tempDirs {
 		if strings.HasPrefix(exe, dir) {
+			return true
+		}
+	}
+	// /var/folders/<2>/<random>/T/...
+	if rest, ok := strings.CutPrefix(exe, "/var/folders/"); ok {
+		if parts := strings.SplitN(rest, "/", 4); len(parts) == 4 && parts[2] == "T" {
 			return true
 		}
 	}

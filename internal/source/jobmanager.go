@@ -43,13 +43,14 @@ var managerScripts = map[string]string{"/pm2/lib/daemon.js": "pm2"}
 // detectJobManager finds the cron daemon or process manager that started the
 // target: the nearest one above it, past whatever ran in between (the shell a
 // cron job runs in, a script's interpreter, an app's own parent process). It
-// stops where a login session starts (sshd, tmux, screen), as a manager above
-// that only started the session. What runs the manager itself (its systemd
+// stops where a login session starts (sshd, tmux, screen, a console login, a
+// display manager), as a manager above that only started the session: on
+// runit and s6 systems, gettys and display managers are services too. What runs the manager itself (its systemd
 // unit, launchd job, ...) is kept as context.
 func detectJobManager(ancestry []model.Process) *model.Source {
 	for i := len(ancestry) - 2; i >= 0; i-- {
 		p := ancestry[i]
-		if isSSHDaemon(p.Command) || multiplexer(filepath.Base(p.Command)) != "" {
+		if isSSHDaemon(p.Command) || multiplexer(filepath.Base(p.Command)) != "" || startsSession(p) {
 			return nil
 		}
 		if name := cronName(p); name != "" {
@@ -74,6 +75,21 @@ func detectJobManager(ancestry []model.Process) *model.Source {
 		}
 	}
 	return nil
+}
+
+// sessionStarters are the programs a login session starts from, besides sshd
+// and the multiplexers: console logins (login, the gettys), display managers
+// and their session workers, and other remote shells' servers.
+var sessionStarters = map[string]bool{
+	"login": true, "getty": true, "agetty": true, "mingetty": true, "fgetty": true, "mgetty": true,
+	"gdm": true, "gdm3": true, "gdm-session-worker": true, "sddm": true, "sddm-helper": true,
+	"lightdm": true, "greetd": true, "xdm": true, "lxdm": true, "slim": true, "ly": true,
+	"dropbear": true, "mosh-server": true,
+}
+
+// startsSession reports whether p is where a login session starts.
+func startsSession(p model.Process) bool {
+	return sessionStarters[strings.ToLower(filepath.Base(p.Command))]
 }
 
 // cronName is the name of the cron daemon p runs, or "".
@@ -135,11 +151,20 @@ func jobManagerSource(st model.SourceType, name, verb string, chain []model.Proc
 			src.Details["service"] = service
 		}
 	}
-	// cron records each job it runs in its own log.
+	// cron records each job it runs in its own log: the cron service's,
+	// or on FreeBSD, where syslog keeps cron apart, its own file.
 	if st == model.SourceCron {
-		src.Logs = runner.Logs
+		src.Logs = cronLogs(runner)
 	}
 	return src
+}
+
+// cronLogs is where cron, run as runner says, logs the jobs it runs.
+func cronLogs(runner model.Source) string {
+	if runner.Type == model.SourceBsdRc {
+		return bsdCronLogs
+	}
+	return runner.Logs
 }
 
 // runBy says what runs a cron daemon or process manager, from its own source,
@@ -162,10 +187,16 @@ func runBy(src model.Source) (how, service string) {
 		if src.Name != "" {
 			return "runs as the Windows service " + src.Name, src.Name
 		}
+	// A cron daemon or manager with no pid is the manager itself, found by
+	// the generic detectors where no service manager runs it.
 	case model.SourceCron:
-		return fmt.Sprintf("%s (pid %s) started", src.Name, src.Details["pid"]), ""
+		if pid := src.Details["pid"]; pid != "" {
+			return fmt.Sprintf("%s (pid %s) started", src.Name, pid), ""
+		}
 	case model.SourceSupervisor:
-		return fmt.Sprintf("%s (pid %s) keeps running", src.Name, src.Details["pid"]), ""
+		if pid := src.Details["pid"]; pid != "" {
+			return fmt.Sprintf("%s (pid %s) keeps running", src.Name, pid), ""
+		}
 	case model.SourceShell:
 		if src.Description != "" {
 			return fmt.Sprintf("was started from %s (%s)", src.Name, src.Description), ""
