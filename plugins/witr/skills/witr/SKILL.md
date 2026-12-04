@@ -46,14 +46,14 @@ Check the exit code first:
 | 0 | Found, no warnings | Report it |
 | 1 | Found, with warnings. Not a failure | Report it and mention the warnings that matter |
 | 2 | Not found | Nothing on this system runs or listens there; say so. For a port, `Error` may say something outside this system (another WSL distro, a VM) holds it |
-| 3 | Permission denied | It belongs to another user; suggest re-running with `sudo`, and ask first |
+| 3 | Permission denied | It belongs to another user; suggest re-running with `sudo`, and ask first. When `Error` says witr needs `CAP_SYS_PTRACE`, it already runs as root in a container: suggest starting the container with `--cap-add SYS_PTRACE` instead |
 | 4 | Ambiguous or bad input | `Matches` lists the candidates: re-run with `--pid` for the right one, use `witr all <name> --json` to explain them all, or fix the input. Servers with same-named workers (nginx, postgres) list every worker; the one you want is usually the parent |
 | 5 | Internal error, or a container runtime didn't answer in time (`podman didn't answer within 10s`) | Report the `Error`; a runtime timeout may pass on a retry |
 | 6 | Found, but what started it can't be traced (Linux, macOS, FreeBSD) | The process that started it has exited; say so |
 
 With several targets, the most severe result wins.
 
-`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden (suggest `sudo`, and ask first), and 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset). With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
+`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden (suggest `sudo`, or `--cap-add SYS_PTRACE` when its `Errors` or `Notes` name that capability, and ask first), and 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset). With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
 
 Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
 

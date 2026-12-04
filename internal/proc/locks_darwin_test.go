@@ -301,7 +301,7 @@ func TestListLockedFilesFindsHeldLocks(t *testing.T) {
 	if got := getLockedFiles(child); !slices.ContainsFunc(got, func(p string) bool { return filepath.Base(p) == "inherited.dat" }) {
 		t.Errorf("getLockedFiles(child) = %q, want the file it was passed", got)
 	}
-	if n, _ := getOpenFileCount(cmd.Process.Pid); n < 7 {
+	if n := getOpenFileCount(cmd.Process.Pid); n < 7 {
 		t.Errorf("getOpenFileCount = %d, want at least the helper's 7 files", n)
 	}
 }

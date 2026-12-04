@@ -106,6 +106,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 			proc.FileDescs = fileDescs
 			proc.FDCount = fdCount
 			proc.FDLimit = fdLimit
+			proc.FDLimitUnknown = !procpkg.FDLimitKnown
 			proc.Children = childPIDs
 			proc.ThreadCount = threadCount
 			ancestry[len(ancestry)-1] = proc

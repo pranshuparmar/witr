@@ -69,6 +69,7 @@ const (
 	kfPathOff       = 368
 
 	kfTypeVnode   = 1
+	kfTypeFifo    = 4 // a named pipe: its record names its file as a vnode's does
 	kfFlagHasLock = 0x80
 )
 
@@ -162,7 +163,8 @@ func parseLockf(buf []byte) []kernelLock {
 	return locks
 }
 
-// parseFiledesc reads the files (vnodes) in kern.proc.filedesc's records.
+// parseFiledesc reads the files (vnodes and named pipes) in
+// kern.proc.filedesc's records.
 func parseFiledesc(buf []byte) []openFile {
 	var files []openFile
 	for len(buf) >= kfPathOff {
@@ -172,7 +174,7 @@ func parseFiledesc(buf []byte) []openFile {
 		}
 		rec := buf[:size]
 		buf = buf[size:]
-		if readInt32(rec, kfTypeOff) != kfTypeVnode {
+		if typ := readInt32(rec, kfTypeOff); typ != kfTypeVnode && typ != kfTypeFifo {
 			continue
 		}
 		files = append(files, openFile{

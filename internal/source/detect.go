@@ -145,6 +145,9 @@ func forOrphan(src model.Source, ancestry []model.Process) model.Source {
 		// Without a richer service manager, daemons are routinely adopted by
 		// init, so keep init as the source but say it only adopted the process.
 		src.Description = adoptedByInitDescription
+		if cut < len(ancestry)-1 {
+			src.Description = fmt.Sprintf("%s was adopted by init after the process that started it exited", procName(ancestry[cut]))
+		}
 		return src
 	case !explainsOrphan(src, ancestry[cut:]):
 		return model.Source{Type: model.SourceUnknown, Description: orphanDescription(ancestry, cut)}
@@ -153,16 +156,39 @@ func forOrphan(src model.Source, ancestry []model.Process) model.Source {
 }
 
 // orphanDescription explains an unknown source whose chain was cut where the
-// process that started the target exited. With nothing above the cut (Windows
-// doesn't reparent orphans), nothing adopted it either.
+// process that started the target exited, or one of its ancestors: then it
+// names that ancestor. With nothing above the cut (Windows doesn't reparent
+// orphans), nothing adopted it either.
 func orphanDescription(ancestry []model.Process, cut int) string {
+	own := cut == len(ancestry)-1
+	name := procName(ancestry[cut])
 	switch {
-	case cut > 0:
+	case cut > 0 && own:
 		return orphanedDescription
-	case ancestry[0].PPID > 0:
+	case cut > 0:
+		return fmt.Sprintf("The process that started %s has exited; what remains above %s only adopted it", name, ancestry[cut].Command)
+	case ancestry[0].PPID > 0 && own:
 		return fmt.Sprintf("The process that started it (pid %d) has exited", ancestry[0].PPID)
+	case ancestry[0].PPID > 0:
+		return fmt.Sprintf("The process (pid %d) that started %s has exited", ancestry[0].PPID, name)
+	case own:
+		return "The process that started it has exited"
 	}
-	return "The process that started it has exited"
+	return fmt.Sprintf("The process that started %s has exited", name)
+}
+
+// orphanWarning says the chain is cut where the process that started the
+// target exited, or names the ancestor whose starter exited.
+func orphanWarning(ancestry []model.Process, cut int) string {
+	if cut == len(ancestry)-1 {
+		return "Original parent process has exited, so what started this process can't be traced"
+	}
+	return fmt.Sprintf("The process that started %s has exited, so what started this process can't be traced", procName(ancestry[cut]))
+}
+
+// procName names p as the ancestry does: "relay (pid 100)".
+func procName(p model.Process) string {
+	return fmt.Sprintf("%s (pid %d)", p.Command, p.PID)
 }
 
 // parentExitedAt returns the index of the last process in the chain whose
@@ -377,8 +403,8 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		st = Detect(p).Type
 	}
 	if Untraced(st) {
-		if parentExitedAt(p) >= 0 {
-			w = append(w, "Original parent process has exited, so what started this process can't be traced")
+		if cut := parentExitedAt(p); cut >= 0 {
+			w = append(w, orphanWarning(p, cut))
 		} else {
 			w = append(w, "No known supervisor or service manager detected")
 		}

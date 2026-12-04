@@ -93,12 +93,13 @@ func detectShell(ancestry []model.Process) *model.Source {
 			continue
 		}
 
-		// Normalize for Windows by stripping common executable extensions for the map lookup
-		lookupName := base
-		lowerBase := strings.ToLower(base)
+		// Tools are matched whatever their case (macOS's framework Python runs
+		// as "Python") and, for Windows, without a common executable
+		// extension.
+		lookupName := strings.ToLower(base)
 		for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
-			if strings.HasSuffix(lowerBase, ext) {
-				lookupName = strings.TrimSuffix(lowerBase, ext)
+			if strings.HasSuffix(lookupName, ext) {
+				lookupName = strings.TrimSuffix(lookupName, ext)
 				break
 			}
 		}
@@ -113,7 +114,7 @@ func detectShell(ancestry []model.Process) *model.Source {
 		}
 
 		// Prefix matches for interpreters with versions or paths
-		if strings.HasPrefix(base, "python") || strings.HasPrefix(base, "node") {
+		if strings.HasPrefix(lookupName, "python") || strings.HasPrefix(lookupName, "node") {
 			src := &model.Source{
 				Type: model.SourceShell,
 				Name: base,

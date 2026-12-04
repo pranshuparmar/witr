@@ -1,6 +1,7 @@
 package source
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,27 @@ func TestDetectShellWindowsCaseInsensitive(t *testing.T) {
 		}
 		if slices.Contains(Warnings(ancestry, 0), "No known supervisor or service manager detected") {
 			t.Errorf("%q ancestor should not raise the no-supervisor warning", shell)
+		}
+	}
+}
+
+// R3: macOS's framework Python (Apple's /usr/bin/python3, python.org's and
+// Homebrew's) runs as "Python", the same tool Linux and FreeBSD name python3:
+// what it starts is credited to it there too, even when what started Python
+// itself has exited.
+func TestDetectShellToolNameCaseInsensitive(t *testing.T) {
+	for _, tool := range []string{"Python", "python3.12", "Node", "Ruby"} {
+		ancestry := []model.Process{
+			{PID: 1, Command: "launchd"},
+			{PID: 100, PPID: 1, Command: tool, ParentExited: true},
+			{PID: 200, PPID: 100, Command: "sleep"},
+		}
+		src := Detect(ancestry)
+		if src.Type != model.SourceShell || src.Name != tool {
+			t.Errorf("Detect under %q = %+v; want %q as a shell source", tool, src, tool)
+		}
+		if w := Warnings(ancestry, 0); slices.ContainsFunc(w, func(s string) bool { return strings.Contains(s, "can't be traced") }) {
+			t.Errorf("under %q: warnings %q say the cause can't be traced", tool, w)
 		}
 	}
 }
@@ -446,5 +468,66 @@ func TestDetectInterpreterRunningSupervisor(t *testing.T) {
 	ancestry[0].Cmdline = "/usr/local/bin/python3.12 ./build.py"
 	if src := detectShell(ancestry); src == nil || src.Name != "python3.12" {
 		t.Errorf("a script's child: got %+v, want shell python3.12", src)
+	}
+}
+
+// R4: when what started one of the target's ancestors exited, not what
+// started the target, the description and the warning name that ancestor.
+// The target's own case keeps its wording.
+func TestOrphanWordingNamesTheAncestor(t *testing.T) {
+	above := []model.Process{
+		{PID: 1, Command: "launchd"},
+		{PID: 100, PPID: 1, Command: "relay", ParentExited: true},
+		{PID: 200, PPID: 100, Command: "sleep"},
+	}
+	own := []model.Process{
+		{PID: 1, Command: "launchd"},
+		{PID: 200, PPID: 1, Command: "sleep", ParentExited: true},
+	}
+	initSrc := model.Source{Type: model.SourceInit, Name: "init"}
+	for _, tt := range []struct {
+		name            string
+		chain           []model.Process
+		unknown, inited string
+		warning         string
+	}{
+		{"ancestor's parent exited", above,
+			"The process that started relay (pid 100) has exited; what remains above relay only adopted it",
+			"relay (pid 100) was adopted by init after the process that started it exited",
+			"The process that started relay (pid 100) has exited, so what started this process can't be traced"},
+		{"target's own parent exited", own,
+			orphanedDescription, adoptedByInitDescription,
+			"Original parent process has exited, so what started this process can't be traced"},
+	} {
+		if got := forOrphan(model.Source{}, tt.chain).Description; got != tt.unknown {
+			t.Errorf("%s: unknown source description = %q, want %q", tt.name, got, tt.unknown)
+		}
+		if got := forOrphan(initSrc, tt.chain).Description; got != tt.inited {
+			t.Errorf("%s: init source description = %q, want %q", tt.name, got, tt.inited)
+		}
+		if runtime.GOOS != "windows" { // unknown sources aren't warned about there
+			if w := Warnings(tt.chain, 0, model.SourceUnknown); !slices.Contains(w, tt.warning) {
+				t.Errorf("%s: warnings = %q, want %q", tt.name, w, tt.warning)
+			}
+		}
+	}
+}
+
+// Windows doesn't reparent orphans, so a chain can start at an ancestor whose
+// parent exited: that ancestor is named too.
+func TestDetectOrphanAncestorAtTopOfChain(t *testing.T) {
+	src := Detect([]model.Process{
+		{PID: 28220, PPID: 7404, Command: "app", ParentExited: true},
+		{PID: 28230, PPID: 28220, Command: "worker"},
+	})
+	if want := "The process (pid 7404) that started app (pid 28220) has exited"; src.Description != want {
+		t.Errorf("description = %q, want %q", src.Description, want)
+	}
+	src = Detect([]model.Process{
+		{PID: 28220, Command: "app", ParentExited: true},
+		{PID: 28230, PPID: 28220, Command: "worker"},
+	})
+	if want := "The process that started app (pid 28220) has exited"; src.Description != want {
+		t.Errorf("description without a parent pid = %q, want %q", src.Description, want)
 	}
 }

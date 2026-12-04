@@ -27,11 +27,16 @@ const (
 )
 
 // struct kinfo_file's descriptor number, and the numbers it gives the entries
-// that aren't descriptors (KF_FD_TYPE_*).
+// that aren't descriptors (KF_FD_TYPE_*); a vnode's link count, and the
+// status flag that says its attributes, the link count among them, were read
+// (KF_ATTR_VALID).
 const (
-	kfFDOff      = 8
-	kfFDTypeCWD  = -1
-	kfFDTypeText = -5
+	kfFDOff        = 8
+	kfFDTypeCWD    = -1
+	kfFDTypeText   = -5
+	kfFileNlinkOff = 280
+	kfStatusOff    = 336
+	kfAttrValid    = 0x0001
 )
 
 // rlimitNoFile is RLIMIT_NOFILE (sys/resource.h); rlimInfinity is RLIM_INFINITY.
@@ -130,14 +135,31 @@ func kernelExe(pid int) (string, error) {
 }
 
 // kernelCwd returns pid's working directory from kern.proc.cwd, which only
-// its owner and root may read. "" when it can't be read, or the kernel's
-// name cache has no name for it.
+// its owner and root may read: "(deleted)" for one removed after the process
+// went there, which keeps no name, and "" when it can't be read or the
+// kernel's name cache has no name for it.
 func kernelCwd(pid int) string {
 	buf, err := unix.SysctlRaw("kern.proc.cwd", pid)
-	if err != nil || len(buf) <= kfPathOff || readInt32(buf, kfFDOff) != kfFDTypeCWD {
+	if err != nil {
 		return ""
 	}
-	return nulTerminated(buf[kfPathOff:])
+	return cwdFromRecord(buf)
+}
+
+// cwdFromRecord reads kern.proc.cwd's record. A directory with no name and
+// no links left was removed: Linux and macOS show it as "/path (deleted)",
+// but FreeBSD's kernel no longer knows the path.
+func cwdFromRecord(buf []byte) string {
+	if len(buf) <= kfPathOff || readInt32(buf, kfFDOff) != kfFDTypeCWD {
+		return ""
+	}
+	if path := nulTerminated(buf[kfPathOff:]); path != "" {
+		return path
+	}
+	if binary.NativeEndian.Uint16(buf[kfStatusOff:])&kfAttrValid != 0 && binary.NativeEndian.Uint64(buf[kfFileNlinkOff:]) == 0 {
+		return "(deleted)"
+	}
+	return ""
 }
 
 // kernelFDCount counts pid's open descriptors in kern.proc.filedesc, without

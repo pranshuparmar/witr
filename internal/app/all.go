@@ -390,6 +390,9 @@ func hiddenListenersNote(n int, users []string) string {
 	if n == 1 {
 		what = "1 listening socket belongs to a process"
 	}
+	if rootLacksPtrace() {
+		return what + " witr can't see" + owners + "; run witr with CAP_SYS_PTRACE to include them"
+	}
 	return what + " witr can't see" + owners + "; run witr with sudo to include them"
 }
 

@@ -48,10 +48,9 @@ func filedescRecord(typ, flags int, fsid, fileid uint64, path string) []byte {
 }
 
 const (
-	rwRead       = 0x01
-	rwWrite      = klockfRWWrite
-	typeRemote   = 0x03
-	kfTypeSocket = 2
+	rwRead     = 0x01
+	rwWrite    = klockfRWWrite
+	typeRemote = 0x03
 )
 
 func TestParseLockf(t *testing.T) {
@@ -78,10 +77,13 @@ func TestParseFiledesc(t *testing.T) {
 		filedescRecord(kfTypeVnode, kfFlagHasLock|0x3, 1, 10, "/var/run/cron.pid"),
 		filedescRecord(kfTypeSocket, 0, 0, 0, ""),
 		filedescRecord(kfTypeVnode, 0x1, 1, 20, "/etc/passwd"),
+		// A named pipe is a file too: its record names its file the same way.
+		filedescRecord(kfTypeFifo, 0x3, 1, 30, "/var/run/x.fifo"),
 	)
 	want := []openFile{
 		{key: fileKey{1, 10}, path: "/var/run/cron.pid", hasLock: true},
 		{key: fileKey{1, 20}, path: "/etc/passwd"},
+		{key: fileKey{1, 30}, path: "/var/run/x.fifo"},
 	}
 	if got := parseFiledesc(buf); !reflect.DeepEqual(got, want) {
 		t.Errorf("parseFiledesc = %+v, want %+v", got, want)

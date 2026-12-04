@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // B6 in the staging review: fstat's columns shift when a process name has a
@@ -48,5 +50,35 @@ func TestFileHoldersLive(t *testing.T) {
 	}
 	if _, err := FileHolders(filepath.Join(dir, "missing")); err == nil {
 		t.Error("FileHolders of a missing file: no error")
+	}
+}
+
+// A named pipe's holders are found too, as fstat found them before witr read
+// the descriptor tables itself.
+func TestFileHoldersFIFO(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "witr.fifo")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Read-write, so opening it doesn't wait for a writer.
+	f, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cmd := exec.Command("/bin/sleep", "30")
+	cmd.Stdin = f
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	got, err := FileHolders(fifo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int{os.Getpid(), cmd.Process.Pid}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("FileHolders(fifo) = %v, want %v (this test and its child)", got, want)
 	}
 }

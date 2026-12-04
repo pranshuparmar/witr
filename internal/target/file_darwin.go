@@ -2,11 +2,14 @@ package target
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
@@ -15,6 +18,26 @@ func ResolveFile(path string) ([]int, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		absPath = path
+	}
+
+	// lsof can't find a named pipe by its name, nor a Unix socket unless
+	// it's given exactly the name the socket was bound to: those are found
+	// in the processes' descriptors.
+	if fi, err := os.Stat(absPath); err == nil {
+		var holders func(string) ([]int, error)
+		switch mode := fi.Mode(); {
+		case mode&fs.ModeNamedPipe != 0:
+			holders = procpkg.NamedPipeHolders
+		case mode&fs.ModeSocket != 0:
+			holders = procpkg.UnixSocketHolders
+		}
+		if holders != nil {
+			pids, err := holders(absPath)
+			if err != nil || len(pids) == 0 {
+				return nil, noHolderError(absPath)
+			}
+			return pids, nil
+		}
 	}
 
 	cmd := sysbin.Command("lsof", "-F", "p", absPath)

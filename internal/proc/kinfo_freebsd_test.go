@@ -44,6 +44,61 @@ func kinfoFile(fd int, path string) []byte {
 	return rec
 }
 
+// kernCwdRecord is kern.proc.cwd's record: path "" where the name cache has
+// no name for the directory, attrs whether the kernel could read its
+// attributes, nlink its link count.
+func kernCwdRecord(path string, attrs bool, nlink uint64) []byte {
+	rec := kinfoFile(kfFDTypeCWD, path)
+	if attrs {
+		binary.NativeEndian.PutUint16(rec[kfStatusOff:], kfAttrValid)
+	}
+	binary.NativeEndian.PutUint64(rec[kfFileNlinkOff:], nlink)
+	return rec
+}
+
+func TestCwdFromRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rec  []byte
+		want string
+	}{
+		{"named", kernCwdRecord("/home/witre2e", true, 2), "/home/witre2e"},
+		{"removed after the process went there", kernCwdRecord("", true, 0), "(deleted)"},
+		{"not in the name cache", kernCwdRecord("", true, 2), ""},
+		{"attributes unreadable", kernCwdRecord("", false, 0), ""},
+		{"not the working directory", kinfoFile(3, "/home/witre2e"), ""},
+		{"truncated", kernCwdRecord("", true, 0)[:kfPathOff], ""},
+	} {
+		if got := cwdFromRecord(tc.rec); got != tc.want {
+			t.Errorf("%s: cwdFromRecord = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestKernelCwdDeleted runs a child in a directory and removes it: the
+// kernel then has no name for it, and witr says it was deleted.
+func TestKernelCwdDeleted(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "gone")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sleep", "60")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if got := kernelCwd(cmd.Process.Pid); got != dir {
+		t.Errorf("before removal: kernelCwd = %q, want %q", got, dir)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := kernelCwd(cmd.Process.Pid); got != "(deleted)" {
+		t.Errorf("after removal: kernelCwd = %q, want %q", got, "(deleted)")
+	}
+}
+
 func TestCountDescriptors(t *testing.T) {
 	var buf []byte
 	for _, fd := range []int{kfFDTypeText, kfFDTypeCWD, -2, -3, 0, 1, 2, 7} {

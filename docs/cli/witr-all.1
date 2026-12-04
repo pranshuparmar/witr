@@ -99,7 +99,7 @@ Ran: every matching process explained (warnings don't change it)
 Not found: the names, --pid, --port, --file or --container match no process
 .TP
 \fB3\fP
-Permission denied: a port's owner is hidden, or the process list can't be read (retry with sudo)
+Permission denied: a port's owner or a file's holder is hidden, or the process list can't be read (retry with sudo, or as root in a container add CAP_SYS_PTRACE)
 .TP
 \fB4\fP
 Invalid input: bad arguments

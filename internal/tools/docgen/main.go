@@ -84,7 +84,7 @@ var exitCodes = [][2]string{
 	{"0", "Clean: process found, no warnings"},
 	{"1", "Warnings: process found but has one or more warnings"},
 	{"2", "Not found: no matching process or service"},
-	{"3", "Permission denied: insufficient privileges (retry with sudo)"},
+	{"3", "Permission denied: insufficient privileges (retry with sudo, or as root in a container add CAP_SYS_PTRACE)"},
 	{"4", "Invalid input: bad arguments or ambiguous match"},
 	{"5", "Internal error: an unexpected failure occurred"},
 	{"6", "Cause unknown: process found, but what started it can't be traced (not used on Windows)"},
@@ -97,7 +97,7 @@ const severityNote = "With several targets, the most severe result wins. Cause u
 var allExitCodes = [][2]string{
 	{"0", "Ran: every matching process explained (warnings don't change it)"},
 	{"2", "Not found: the names, --pid, --port, --file or --container match no process"},
-	{"3", "Permission denied: a port's owner is hidden, or the process list can't be read (retry with sudo)"},
+	{"3", "Permission denied: a port's owner or a file's holder is hidden, or the process list can't be read (retry with sudo, or as root in a container add CAP_SYS_PTRACE)"},
 	{"4", "Invalid input: bad arguments"},
 	{"5", "Internal error: the process list couldn't be read"},
 }

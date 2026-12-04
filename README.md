@@ -580,11 +580,11 @@ Use `witr` instead of chaining lsof/ps/netstat/docker commands:
   `witr all --json` (filters: --user, --source, --listening, --since, --parent)
 
 Exit codes: 0 found, 1 found with warnings (not a failure), 2 not found,
-3 permission denied (retry with sudo), 4 ambiguous name or bad input
-(re-run with --pid, or witr all <name>), 5 internal error or a container
-runtime that didn't answer (retry), 6 found but what started it can't be
-traced. witr all exits 0 whenever it ran. Run
-`witr --help` for all options.
+3 permission denied (retry with sudo, or as root in a container add
+CAP_SYS_PTRACE), 4 ambiguous name or bad input (re-run with --pid, or
+witr all <name>), 5 internal error or a container runtime that didn't
+answer (retry), 6 found but what started it can't be traced. witr all
+exits 0 whenever it ran. Run `witr --help` for all options.
 ```
 
 ### Official agent skill
@@ -735,6 +735,8 @@ Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
 ```
+
+A named pipe's holders are the processes that have it open. On macOS, Linux and FreeBSD, a Unix socket's are the processes with a socket bound to it: the server and the connections it accepted, not its clients. A socket bound by a relative name is looked up from its process's working directory, so a process that changed directory after binding is missed; on Linux, witr sees the sockets of its own network namespace.
 
 ---
 
@@ -1067,7 +1069,7 @@ witr returns meaningful exit codes for use in scripts, CI pipelines, and monitor
 | 0 | Clean: process found, no warnings |
 | 1 | Warnings: process found but has one or more warnings |
 | 2 | Not found: no matching process or service (also a port no process on this system holds, when witr runs as root or on Windows) |
-| 3 | Permission denied: insufficient privileges (retry with sudo) |
+| 3 | Permission denied: insufficient privileges (retry with sudo, or as root in a container add `CAP_SYS_PTRACE`: see [8.2](#82-permissions-note)) |
 | 4 | Invalid input: bad arguments or ambiguous match |
 | 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
 | 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why). Not used on Windows, where this is routine |
@@ -1076,7 +1078,7 @@ With several targets, the most severe result wins. Cause unknown ranks above war
 
 These codes come from witr itself. A Go program that can't start at all, such as under `ulimit -v` below about 1.2 GB of address space, fails in the Go runtime ("fatal error: failed to reserve page summary memory", exit code 2) before witr runs.
 
-`witr all` exits `0` whenever it ran, whatever it found: almost every machine has a process with warnings, so a scheduled snapshot would otherwise always look failed. It exits `2` when names, `--pid`, `--port`, `--file` or `--container` match no process at all (`3` when a port's owner, a file's holder or a `--pid` may be hidden from a user without root), `4` on bad input, and `5` (or `3`) when the process list itself can't be read. With `--json`, stdout is the snapshot document in every case, with the reason in `Errors` when the run couldn't start, an unknown flag included.
+`witr all` exits `0` whenever it ran, whatever it found: almost every machine has a process with warnings, so a scheduled snapshot would otherwise always look failed. It exits `2` when names, `--pid`, `--port`, `--file` or `--container` match no process at all (`3` when a port's owner, a file's holder or a `--pid` may be hidden from a user without root, or from root without `CAP_SYS_PTRACE`), `4` on bad input, and `5` (or `3`) when the process list itself can't be read. With `--json`, stdout is the snapshot document in every case, with the reason in `Errors` when the run couldn't start, an unknown flag included.
 
 #### Example Usage:
 
@@ -1156,7 +1158,7 @@ Non‑blocking observations:
 - Dangerous Linux capabilities on a non-root process (CAP_SYS_ADMIN, CAP_SYS_PTRACE, etc.)
 - Service or container has restarted more than 5 times
 - No known supervisor or service manager detected
-- Original parent process has exited, so what started the process can't be traced (shown instead of the one above)
+- Original parent process has exited, so what started the process can't be traced (shown instead of the one above). When it's an ancestor's starter that exited, the warning names that ancestor.
 - Process has been running for over 90 days
 - Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started)
 - Process is running an executable from a temporary directory (`/tmp`, `/var/tmp` or `/dev/shm`; not an AppImage's own mount)
@@ -1218,7 +1220,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | Exact Match | ✅ | ✅ | ✅ | ✅ | |
 | Full command line | ✅ | ✅ | ✅ | ✅ | |
 | Process start time | ✅ | ✅ | ✅ | ✅ | |
-| Working directory | ✅ | ✅ | ✅ | ✅ | |
+| Working directory | ✅ | ✅ | ✅ | ✅ | One removed after the process went there is marked `(deleted)`: after its path on Linux and macOS, and alone on FreeBSD, whose kernel no longer names it. |
 | Environment variables | ✅ | ⚠️ | ⚠️ | ✅ | macOS: its own programs' (`/bin/zsh`) are kept private; Windows: protected and isolated (VBS) processes' are kept even from administrators, and `--env` says so. Windows' kernel processes (System, Registry, Memory Compression) have none. |
 | **Network** |
 | Listening ports | ✅ | ✅ | ✅ | ✅ | |
@@ -1243,7 +1245,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 | CPU usage detection | ✅ | ✅ | ✅ | ✅ | |
 | Memory usage detection | ✅ | ✅ | ✅ | ✅ | |
 | Health status detection | ✅ | ✅ | ✅ | ✅ | |
-| Open Files / Handles | ✅ | ✅ | ⚠️ | ✅ | Windows: count only. |
+| Open Files / Handles | ✅ | ⚠️ | ⚠️ | ✅ | macOS: count only (macOS doesn't let witr read another process's limit); Windows: count only. |
 | File Locks | ✅ | ✅ | ❌ | ✅ | Linux: `/proc/locks`; macOS: each open file's lock flags, checked with `F_GETLKPID` for each process that has the file open; FreeBSD: the kernel's lock table (`kern.lockf`, 13.2 and later); a flock lock whose holder only root outside a jail can tell is counted in a note instead of credited to a process. |
 | Deleted binary detection | ✅ | ✅ | ✅ | ✅ | Warns if executable is missing. |
 | Capability warnings | ✅ | ❌ | ❌ | ❌ | Warns about dangerous capabilities on non-root processes. |
@@ -1275,6 +1277,8 @@ sudo witr [your arguments]
 ```
 
 Without root, a port held by another user's process still shows which user it belongs to (`it belongs to postgres`), but not the process. On FreeBSD with `security.bsd.see_other_uids=0` (or `see_other_gids=0`) the kernel hides other users' sockets altogether, so witr says no process it can see is on the port, and that sudo can check (exit 2). Likewise, a file that isn't yours and that no process you can see holds may be held by another user's process: witr says so, with the file's owner, and exits `3`. A path that doesn't exist is reported as such (exit `2`). With root, a port that no process on the system holds is reported as such (exit code 2): on WSL that's usually a process in another distro, since all distros share one network. Rootless Podman and nerdctl containers belong to the user who runs them: under `sudo`, witr asks that user's runtime, and root's own as well when root has rootful containers; as root without `sudo` (a root shell, `su -`, root's cron), it asks the runtime of every user who has rootless containers running. On FreeBSD, where Podman has no rootless mode, witr runs Podman only as root, and under `sudo` as root itself rather than the sudo user: without root it doesn't run Podman at all, which would fail and leave its storage folders in your home.
+
+In a container, root usually runs without `CAP_SYS_PTRACE` (Docker's and Podman's default capabilities leave it out), and Linux then hides other users' open files, working directories and environments from root as from any other user. witr says so: a port or file that another user's process may hold is reported as hidden (exit `3`), with that capability as the next step instead of sudo, and `witr all --listening` counts the listeners it can't see. Start the container with `--cap-add SYS_PTRACE` to let witr see every process.
 
 #### macOS
 

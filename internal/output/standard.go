@@ -494,7 +494,14 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 
 		// File context (open files, locks)
 		if r.FileContext != nil {
-			if r.FileContext.OpenFiles > 0 && r.FileContext.FileLimit == 0 {
+			if r.FileContext.OpenFiles > 0 && r.FileContext.FileLimitUnknown {
+				// The process's own limit can't be read here (macOS).
+				if colorEnabled {
+					out.Printf("\n%sOpen Files%s  : %d\n", ColorGreen, ColorReset, r.FileContext.OpenFiles)
+				} else {
+					out.Printf("\nOpen Files  : %d\n", r.FileContext.OpenFiles)
+				}
+			} else if r.FileContext.OpenFiles > 0 && r.FileContext.FileLimit == 0 {
 				if colorEnabled {
 					out.Printf("\n%sOpen Files%s  : %d of unlimited\n", ColorGreen, ColorReset, r.FileContext.OpenFiles)
 				} else {
@@ -657,12 +664,15 @@ func formatBytes(n uint64) string {
 }
 
 // fdSummary labels and counts a process's open descriptors: file descriptors
-// against their limit, or on Windows handles, which have no per-process limit
-// worth showing.
+// against their limit (alone where the limit can't be read), or on Windows
+// handles, which have no per-process limit worth showing.
 func fdSummary(p model.Process) (label, count string) {
 	switch {
 	case runtime.GOOS == "windows":
 		return "Handles", strconv.Itoa(p.FDCount)
+	case p.FDLimitUnknown:
+		// The process's own limit can't be read here (macOS).
+		return "File Descriptors", strconv.Itoa(p.FDCount)
 	case p.FDLimit == 0:
 		return "File Descriptors", fmt.Sprintf("%d/unlimited", p.FDCount)
 	}

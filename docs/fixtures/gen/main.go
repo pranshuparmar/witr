@@ -62,6 +62,7 @@ type proc struct {
 	LockedFiles                    []string
 	LockNote                       string
 	ThreadCount, FDCount, FDLimit  int
+	FDLimitUnknown                 bool
 	RestartCount                   int
 	Memory                         *struct{ VMS, RSS, Shared, Text, Data, Dirty uint64 }
 	IO                             *struct{ ReadBytes, WriteBytes, ReadOps, WriteOps uint64 }
@@ -637,6 +638,7 @@ func toModelProc(p proc, now time.Time) model.Process {
 		User: p.User, WorkingDir: p.WorkingDir, GitRepo: p.GitRepo, GitBranch: p.GitBranch,
 		Forked: p.Forked, Health: p.Health, Env: p.Env,
 		ThreadCount: p.ThreadCount, FDCount: p.FDCount, FDLimit: uint64(p.FDLimit),
+		FDLimitUnknown: p.FDLimitUnknown,
 	}
 	if p.StartedAgo != 0 {
 		mp.StartedAt = now.Add(-time.Duration(p.StartedAgo) * time.Second)

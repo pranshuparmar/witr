@@ -27,7 +27,8 @@ func TestNoHolderError(t *testing.T) {
 	}
 
 	if os.Geteuid() == 0 {
-		t.Skip("root sees every process's files")
+		noHolderErrorAsRoot(t)
+		return
 	}
 	if fi, err := os.Stat("/etc/passwd"); err != nil || fi.Sys().(*syscall.Stat_t).Uid != 0 {
 		t.Skip("/etc/passwd isn't root's here (a build sandbox)")
@@ -35,5 +36,35 @@ func TestNoHolderError(t *testing.T) {
 	err := noHolderError("/etc/passwd")
 	if !errors.Is(err, ErrFileHolderHidden) || !strings.HasSuffix(err.Error(), "; it belongs to root") {
 		t.Errorf("root's file: %v, want ErrFileHolderHidden naming root", err)
+	}
+}
+
+// noHolderErrorAsRoot checks another user's file as root: root sees every
+// process's files, unless it lacks CAP_SYS_PTRACE (as in a container by
+// default), when they are hidden from it as from any user.
+func noHolderErrorAsRoot(t *testing.T) {
+	theirs := filepath.Join(t.TempDir(), "theirs")
+	if err := os.WriteFile(theirs, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(theirs, 65534, 65534); err != nil {
+		t.Skipf("can't give a file to uid 65534 here: %v", err)
+	}
+	orig := rootLacksPtrace
+	defer func() { rootLacksPtrace = orig }()
+	rootLacksPtrace = func() bool { return false }
+	if err := noHolderError(theirs); errors.Is(err, ErrFileHolderHidden) || !strings.Contains(err.Error(), "no process found holding file") {
+		t.Errorf("root with CAP_SYS_PTRACE, another user's file: %v, want not found", err)
+	}
+	rootLacksPtrace = func() bool { return true }
+	if err := noHolderError(theirs); !errors.Is(err, ErrFileHolderHidden) || !strings.Contains(err.Error(), "; it belongs to ") {
+		t.Errorf("root without CAP_SYS_PTRACE, another user's file: %v, want ErrFileHolderHidden naming its owner", err)
+	}
+	own := filepath.Join(t.TempDir(), "own")
+	if err := os.WriteFile(own, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := noHolderError(own); errors.Is(err, ErrFileHolderHidden) {
+		t.Errorf("root without CAP_SYS_PTRACE, its own file: %v, want not found", err)
 	}
 }

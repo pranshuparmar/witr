@@ -206,6 +206,14 @@ func TestHiddenListenersNote(t *testing.T) {
 	if got := hiddenListenersNote(1, nil); got != "1 listening socket belongs to a process witr can't see; run witr with sudo to include them" {
 		t.Errorf("one socket, no owners known: %q", got)
 	}
+	// Root without CAP_SYS_PTRACE (a container's, by default): sudo can't
+	// help, the capability does.
+	orig := rootLacksPtrace
+	defer func() { rootLacksPtrace = orig }()
+	rootLacksPtrace = func() bool { return true }
+	if got := hiddenListenersNote(1, []string{"postgres"}); got != "1 listening socket belongs to a process witr can't see (owned by postgres); run witr with CAP_SYS_PTRACE to include them" {
+		t.Errorf("root without CAP_SYS_PTRACE: %q", got)
+	}
 }
 
 // A --pid the run doesn't list gets an error entry saying why, rather than

@@ -532,7 +532,10 @@ export class Engine {
     // context (openFiles/fileLimit), distinct from the fd list below — matching
     // witr's model.FileContext vs model.Process.FDCount.
     const locked = proc.lockedFiles || [];
-    if (proc.openFiles > 0 && !proc.fileLimit) {
+    if (proc.openFiles > 0 && proc.fileLimitUnknown) {
+      // The process's own limit can't be read (macOS): the count alone.
+      o += color ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles}\n` : `\nOpen Files  : ${proc.openFiles}\n`;
+    } else if (proc.openFiles > 0 && !proc.fileLimit) {
       o += color ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles} of unlimited\n` : `\nOpen Files  : ${proc.openFiles} of unlimited\n`;
     } else if (proc.openFiles > 0 && proc.fileLimit > 0) {
       const pct = (proc.openFiles / proc.fileLimit) * 100;
@@ -557,9 +560,11 @@ export class Engine {
     }
 
     if (proc.fdCount > 0) {
+      // fdSummary: the count alone where the limit can't be read (macOS).
+      const fds = proc.fdLimitUnknown ? String(proc.fdCount) : proc.fdLimit ? proc.fdCount + '/' + proc.fdLimit : proc.fdCount + '/unlimited';
       o += color
-        ? `\n${ESC.green}File Descriptors${ESC.reset}: ${proc.fdLimit ? proc.fdCount + '/' + proc.fdLimit : proc.fdCount + '/unlimited'}\n`
-        : `\nFile Descriptors: ${proc.fdLimit ? proc.fdCount + '/' + proc.fdLimit : proc.fdCount + '/unlimited'}\n`;
+        ? `\n${ESC.green}File Descriptors${ESC.reset}: ${fds}\n`
+        : `\nFile Descriptors: ${fds}\n`;
     }
 
     // Socket state — only for port queries.

@@ -81,7 +81,7 @@ witr all [process name...] [flags]
 |------|---------|
 | 0 | Ran: every matching process explained (warnings don't change it) |
 | 2 | Not found: the names, --pid, --port, --file or --container match no process |
-| 3 | Permission denied: a port's owner is hidden, or the process list can't be read (retry with sudo) |
+| 3 | Permission denied: a port's owner or a file's holder is hidden, or the process list can't be read (retry with sudo, or as root in a container add CAP_SYS_PTRACE) |
 | 4 | Invalid input: bad arguments |
 | 5 | Internal error: the process list couldn't be read |
 

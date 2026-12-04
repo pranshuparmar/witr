@@ -159,3 +159,31 @@ func TestRenderStandardLockNote(t *testing.T) {
 		t.Errorf("a note appeared without one\n---\n%s", buf.String())
 	}
 }
+
+// R2: where witr can't read the process's own open-file limit (macOS), the
+// report gives the count alone, not a limit it doesn't know.
+func TestRenderStandardVerboseUnknownLimit(t *testing.T) {
+	r := richVerboseResult()
+	proc := r.Ancestry[len(r.Ancestry)-1]
+	proc.FDCount, proc.FDLimit, proc.FDLimitUnknown = 3008, 0, true
+	r.Ancestry[len(r.Ancestry)-1] = proc
+	r.Process = proc
+	r.FileContext = &model.FileContext{OpenFiles: 3008, FileLimitUnknown: true, LockedFiles: []string{"/tmp/x.lock"}}
+
+	for _, color := range []bool{false, true} {
+		var buf bytes.Buffer
+		RenderStandard(&buf, r, color, true)
+		out := stripANSI(buf.String())
+		if !strings.Contains(out, "Open Files  : 3008\n") {
+			t.Errorf("color=%v: want the open-file count alone\n---\n%s", color, out)
+		}
+		if label := fdLabel(); label == "File Descriptors" && !strings.Contains(out, label+": 3008\n") {
+			t.Errorf("color=%v: want the descriptor count alone\n---\n%s", color, out)
+		}
+		for _, bad := range []string{"unlimited", "3008 of", "3008/"} {
+			if strings.Contains(out, bad) {
+				t.Errorf("color=%v: output claims a limit (%q)\n---\n%s", color, bad, out)
+			}
+		}
+	}
+}

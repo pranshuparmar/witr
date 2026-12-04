@@ -772,6 +772,9 @@ func portUnheld(err error, t model.Target) bool {
 func resolveFailure(t model.Target, err error) (brief, full string, code int) {
 	msg := err.Error()
 	trySudo := func(why string) (string, string, int) {
+		if rootLacksPtrace() {
+			return msg + " (needs CAP_SYS_PTRACE)", msg + "\n\n" + ptraceHint, ExitPermission
+		}
 		return msg + " (try sudo)", fmt.Sprintf("%s\n\n%s Try running with sudo:\n  sudo %s", msg, why, strings.Join(os.Args, " ")), ExitPermission
 	}
 	switch {
@@ -1177,16 +1180,29 @@ func explainContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 // ownersHidden reports whether other users' sockets hide their owners from
 // witr: Windows reports every socket's owner, and so does macOS's socket
 // table, unless the kernel hides it from witr; elsewhere only root sees them
-// all. A variable for tests.
+// all, and on Linux only with CAP_SYS_PTRACE. A variable for tests.
 var ownersHidden = func() bool {
 	switch {
-	case runtime.GOOS == "windows" || os.Geteuid() == 0:
+	case runtime.GOOS == "windows":
 		return false
+	case os.Geteuid() == 0:
+		return rootLacksPtrace()
 	case runtime.GOOS == "darwin":
 		return procpkg.SocketTableHidden()
 	}
 	return true
 }
+
+// rootLacksPtrace reports whether witr runs as root without CAP_SYS_PTRACE,
+// as in a container by default. A variable for tests.
+var rootLacksPtrace = procpkg.RootLacksPtrace
+
+// ptraceHint is the next step for a file or port another user's process may
+// hold, when witr runs as root without CAP_SYS_PTRACE: sudo can't help.
+const ptraceHint = "Another user's process may hold it: witr runs as root without CAP_SYS_PTRACE,\n" +
+	"as root in a container does by default, so other users' open files and sockets\n" +
+	"are hidden from it. Run witr with that capability (for a container,\n" +
+	"--cap-add SYS_PTRACE) to include them."
 
 // onWSL reports whether witr runs in a WSL distro. A variable for tests.
 var onWSL = func() bool {

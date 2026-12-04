@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -329,6 +330,48 @@ func TestEnvResolveErrorsMatchMainCommand(t *testing.T) {
 				// Not stdout itself: it could hold an environment.
 				t.Errorf("%s, env %v, json: exit %d, error %q", tc.name, env, code, entry.Error)
 			}
+		}
+	}
+}
+
+// As root without CAP_SYS_PTRACE (a container's root, by default), other
+// users' open files and sockets are hidden as from any user: a file or port
+// another user's process may hold is a permission problem, exit 3, and the
+// next step is that capability, not sudo.
+func TestResolveFailureRootWithoutPtrace(t *testing.T) {
+	origLacks, origHidden, origWSL := rootLacksPtrace, ownersHidden, onWSL
+	defer func() { rootLacksPtrace, ownersHidden, onWSL = origLacks, origHidden, origWSL }()
+	rootLacksPtrace = func() bool { return true }
+	ownersHidden = func() bool { return true }
+	onWSL = func() bool { return false }
+	file := model.Target{Type: model.TargetFile, Value: "/srv/app.log"}
+	port := model.Target{Type: model.TargetPort, Value: "5432"}
+	for _, tc := range []struct {
+		name string
+		tgt  model.Target
+		err  error
+	}{
+		{"another user's file", file, fmt.Errorf("%w: /srv/app.log; it belongs to postgres", target.ErrFileHolderHidden)},
+		{"another user's socket", port, target.ErrSocketOwnerUnknown},
+	} {
+		brief, full, code := resolveFailure(tc.tgt, tc.err)
+		if code != ExitPermission || !strings.HasSuffix(brief, " (needs CAP_SYS_PTRACE)") || !strings.Contains(full, "--cap-add SYS_PTRACE") || strings.Contains(full, "sudo") {
+			t.Errorf("%s: exit %d, brief %q, full %q; want exit 3 and the capability, not sudo", tc.name, code, brief, full)
+		}
+	}
+}
+
+// ownersHidden: root sees every socket's owner only with CAP_SYS_PTRACE.
+func TestOwnersHiddenRoot(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		t.Skip("root on Linux only")
+	}
+	orig := rootLacksPtrace
+	defer func() { rootLacksPtrace = orig }()
+	for _, lacks := range []bool{false, true} {
+		rootLacksPtrace = func() bool { return lacks }
+		if got := ownersHidden(); got != lacks {
+			t.Errorf("root, CAP_SYS_PTRACE lacking %v: ownersHidden = %v", lacks, got)
 		}
 	}
 }

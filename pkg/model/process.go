@@ -78,13 +78,16 @@ type Process struct {
 	IntegrityLevel string `json:",omitempty"`
 
 	// Extended information for verbose output
-	Memory      MemoryInfo `json:",omitempty"`
-	IO          IOStats    `json:",omitempty"`
-	FileDescs   []string   `json:",omitempty"`
-	FDCount     int        `json:",omitempty"`
-	FDLimit     uint64     `json:",omitempty"`
-	Children    []int      `json:",omitempty"`
-	ThreadCount int        `json:",omitempty"`
+	Memory    MemoryInfo `json:",omitempty"`
+	IO        IOStats    `json:",omitempty"`
+	FileDescs []string   `json:",omitempty"`
+	FDCount   int        `json:",omitempty"`
+	FDLimit   uint64     `json:",omitempty"`
+	// FDLimitUnknown is set where witr can't read the process's own limit
+	// (macOS): FDLimit is then 0 without meaning unlimited.
+	FDLimitUnknown bool  `json:"-"`
+	Children       []int `json:",omitempty"`
+	ThreadCount    int   `json:",omitempty"`
 }
 
 // MemoryInfo contains detailed memory information
