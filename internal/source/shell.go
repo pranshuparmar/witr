@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -173,11 +172,17 @@ func enrichMultiplexer(src *model.Source, ancestry []model.Process) {
 var tmuxNames batch.Memo[string, string]
 
 // tmuxSessionName asks the tmux server on socket for the name of session id,
-// or returns "" when it can't.
+// or returns "" when it can't. The socket comes from TMUX in the process's
+// environment, which its user sets as they like: tmuxClient decides whether
+// and as whom to connect.
 var tmuxSessionName = func(socket, id string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	out, err := sysbin.Tool(ctx, "tmux", "-S", socket, "display-message", "-p", "-t", "$"+id, "#{session_name}").Output()
+	cmd := tmuxClient(ctx, socket, "-S", socket, "display-message", "-p", "-t", "$"+id, "#{session_name}")
+	if cmd == nil {
+		return ""
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

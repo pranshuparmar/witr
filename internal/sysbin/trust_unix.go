@@ -205,6 +205,12 @@ func sudoUser() (account, bool) {
 	return account{uint32(uid), uint32(gid), name, u.HomeDir}, true
 }
 
+// SudoUID is the user who ran sudo, when witr runs as root through it.
+func SudoUID() (uid int, ok bool) {
+	a, ok := sudoUser()
+	return int(a.uid), ok
+}
+
 // UnderSudo reports whether witr runs as root through sudo, run by a user
 // other than root (sudo run by root itself leaves no one else to act for).
 func UnderSudo() bool {
