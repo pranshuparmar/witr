@@ -72,7 +72,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 	cmdline := rawCmdline
 
-	cwd, binPath := getCwdAndBinaryPath(pid)
+	cwd, binPath, exeErr := getCwdAndBinaryPath(pid)
 	env, envErr := getEnvironment(pid)
 
 	health := "healthy"
@@ -86,6 +86,12 @@ func ReadProcess(pid int) (model.Process, error) {
 		case 'T':
 			health = "stopped"
 		}
+	}
+
+	// A zombie has no address space left, so no environment to hide: the
+	// kernel answers ESRCH, which isn't a permission problem.
+	if health == "zombie" {
+		env, envErr = nil, nil
 	}
 
 	// Flag high CPU (>2h total), as on Linux.
@@ -145,7 +151,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
 	procSockets := socketsForPID(pid)
 
-	exeDeleted := false
+	exeDeleted := errors.Is(exeErr, unix.ENOENT)
 	if binPath != "" {
 		_, statErr := os.Stat(binPath)
 		exeDeleted = os.IsNotExist(statErr)
@@ -209,12 +215,13 @@ func totalMemoryBytes() uint64 {
 // reads the same tables, but its text can't be split safely (a blank in the
 // command or the path shifts the columns) and is Latin-1 outside a UTF-8
 // locale.
-func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
+func getCwdAndBinaryPath(pid int) (cwd, binPath string, exeErr error) {
 	cwd = kernelCwd(pid)
 	if cwd == "" {
 		cwd = "unknown"
 	}
-	return cwd, kernelExe(pid)
+	binPath, exeErr = kernelExe(pid)
+	return cwd, binPath, exeErr
 }
 
 func parseLstart(lstartStr string) time.Time {

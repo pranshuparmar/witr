@@ -118,13 +118,15 @@ func kernelArgs(pid int) ([]string, error) {
 }
 
 // kernelExe returns pid's executable from kern.proc.pathname, which any user
-// who can see the process may read. "" when the kernel can't name it.
-func kernelExe(pid int) string {
+// who can see the process may read: "" for a kernel process, which has none.
+// ENOENT means the file has no name left: it was deleted, or replaced (a
+// package upgrade), after the process started it.
+func kernelExe(pid int) (string, error) {
 	buf, err := unix.SysctlRaw("kern.proc.pathname", pid)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	return nulTerminated(buf)
+	return nulTerminated(buf), nil
 }
 
 // kernelCwd returns pid's working directory from kern.proc.cwd, which only

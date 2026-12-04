@@ -257,6 +257,32 @@ func readRcServicePIDs(s rcScripts) map[int]string {
 	return byPID
 }
 
+// RcServicePID returns the PID of the rc.d service name, from the pidfile its
+// script declares or else /var/run/<name>.pid, when that PID runs what the
+// script starts (see runsService); 0 otherwise, as for a name no script
+// has: a stale pidfile's PID may belong to anything by now.
+func RcServicePID(name string) int {
+	s := loadRcScripts()
+	svc, ok := s.byName[name]
+	if !ok {
+		return 0
+	}
+	pidfiles := make([]string, 0, 1)
+	for p, ps := range s.byPidfile {
+		if ps.name == name {
+			pidfiles = append(pidfiles, p)
+		}
+	}
+	slices.Sort(pidfiles)
+	pidfiles = append(pidfiles, "/var/run/"+name+".pid")
+	for _, p := range pidfiles {
+		if pid := readPidfile(p); pid > 0 && runsService(pid, svc) {
+			return pid
+		}
+	}
+	return 0
+}
+
 // processNames is a process's kernel name and arguments; a variable for
 // tests.
 var processNames = func(pid int) (comm string, argv []string) {

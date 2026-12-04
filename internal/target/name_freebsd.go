@@ -4,7 +4,6 @@ package target
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -171,18 +170,9 @@ func resolveRcServicePID(name string) (int, error) {
 		return 0, fmt.Errorf("invalid service name %q", name)
 	}
 
-	// Check /var/run/<name>.pid
-	pidFile := "/var/run/" + name + ".pid"
-	content, err := os.ReadFile(pidFile)
-	if err == nil {
-		pid, err := strconv.Atoi(strings.TrimSpace(string(content)))
-		if err == nil && pid > 0 {
-			// Verify process exists using ps command
-			out, err := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", "pid=").Output()
-			if err == nil && strings.TrimSpace(string(out)) != "" {
-				return pid, nil
-			}
-		}
+	// The script's pidfile, when its PID runs what the script starts.
+	if pid := procpkg.RcServicePID(name); pid > 0 {
+		return pid, nil
 	}
 
 	// Try service <name> status

@@ -372,3 +372,76 @@ func TestLockedFilesOfSelf(t *testing.T) {
 		t.Errorf("a user's note should count the flock lock it can't place: %q", LockNote())
 	}
 }
+
+// A user who can't see other users' processes (see_other_uids=0) reads every
+// table it's shown, but root's process holding the lock isn't among them;
+// the user's own process that only tried is marked too. It isn't named.
+func TestFlockHoldersHiddenFromUser(t *testing.T) {
+	stubFreeBSDLocks(t)
+	readLockTable = func() ([]byte, error) {
+		return lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 90, "/tmp/s.lck"), nil
+	}
+	readFiledesc = func(pid int) ([]byte, error) {
+		if pid == 1000 {
+			return filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 90, "/tmp/s.lck"), nil
+		}
+		return nil, unix.ESRCH
+	}
+	listPIDNames = func() map[int]string { return map[int]string{1000: "tried"} }
+	runningAsRoot = func() bool { return false }
+	if got := ListLockedFiles(); len(got) != 0 {
+		t.Errorf("ListLockedFiles = %+v, want none", got)
+	}
+	if note, want := LockNote(), "1 flock lock not shown: witr couldn't tell who holds them (sudo may)."; note != want {
+		t.Errorf("note %q, want %q", note, want)
+	}
+	if got := getLockedFiles(1000); got != nil {
+		t.Errorf("getLockedFiles(1000) = %q, want none", got)
+	}
+}
+
+// Above securelevel 0, root may not read init's table (EPERM); init holds no
+// flock locks, so the others are still named. At securelevel 0 an EPERM is
+// a table witr couldn't read. An exiting process (EBUSY) is asked again.
+func TestFlockHoldersInitAboveSecurelevel(t *testing.T) {
+	stubFreeBSDLocks(t)
+	origLevel := securelevel
+	t.Cleanup(func() { securelevel = origLevel })
+	readLockTable = func() ([]byte, error) {
+		return lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 90, "/tmp/s.lck"), nil
+	}
+	busy := 0
+	readFiledesc = func(pid int) ([]byte, error) {
+		switch pid {
+		case 1:
+			return nil, unix.EPERM
+		case 50:
+			if busy++; busy < 2 {
+				return nil, unix.EBUSY
+			}
+			return nil, unix.ESRCH
+		case 1000:
+			return filedescRecord(kfTypeVnode, kfFlagHasLock, 1, 90, "/tmp/s.lck"), nil
+		}
+		return nil, unix.ESRCH
+	}
+	listPIDNames = func() map[int]string { return map[int]string{1: "init", 50: "exiting", 1000: "holder"} }
+	runningAsRoot = func() bool { return true }
+	for _, c := range []struct {
+		level int
+		want  []*model.LockedFile
+		note  string
+	}{
+		{1, []*model.LockedFile{{PID: 1000, Process: "holder", Path: "/tmp/s.lck", Type: "FLOCK", Mode: "WRITE"}}, ""},
+		{0, nil, "1 flock lock not shown: witr couldn't tell who holds them."},
+	} {
+		securelevel = func() int { return c.level }
+		busy = 0
+		if got := ListLockedFiles(); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("securelevel %d: ListLockedFiles = %+v, want %+v", c.level, got, c.want)
+		}
+		if note := LockNote(); note != c.note {
+			t.Errorf("securelevel %d: note %q, want %q", c.level, note, c.note)
+		}
+	}
+}

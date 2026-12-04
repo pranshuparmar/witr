@@ -133,3 +133,34 @@ func TestReadRcServicePIDs(t *testing.T) {
 		t.Error("readPidfile read a folder or a missing file")
 	}
 }
+
+// B7 in the staging review: `witr <name>` trusted /var/run/<name>.pid for any
+// name, so a stale one named whatever has its PID now. Only a script's
+// pidfile whose PID runs what the script starts names the service.
+func TestRcServicePID(t *testing.T) {
+	dir := t.TempDir()
+	pidfile := filepath.Join(dir, "witsvc.pid")
+	oldLoad, oldNames := loadRcScripts, processNames
+	t.Cleanup(func() { loadRcScripts, processNames = oldLoad, oldNames })
+	svc := rcService{name: "witrsvc-test", program: "/usr/local/bin/witsvc"}
+	loadRcScripts = func() rcScripts {
+		return rcScripts{byPidfile: map[string]rcService{pidfile: svc}, byName: map[string]rcService{svc.name: svc}}
+	}
+	argv := map[int][]string{4242: {"/usr/local/bin/witsvc", "-d"}, 4343: {"sleep", "300"}}
+	processNames = func(pid int) (string, []string) { return "", argv[pid] }
+	for _, c := range []struct {
+		name, content string
+		want          int
+	}{
+		{svc.name, "4242\n", 4242},
+		{svc.name, "4343\n", 0}, // stale: the PID runs something else
+		{"witrsvc-none", "4242\n", 0},
+	} {
+		if err := os.WriteFile(pidfile, []byte(c.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := RcServicePID(c.name); got != c.want {
+			t.Errorf("RcServicePID(%q) with %q = %d, want %d", c.name, c.content, got, c.want)
+		}
+	}
+}

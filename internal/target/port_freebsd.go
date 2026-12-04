@@ -70,12 +70,14 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 	return addressToPIDs, nil
 }
 
+// resolvePortNetstat looks for the port in netstat's tables when sockstat
+// showed no process for it. netstat names no processes (nor does fstat, which
+// shows a socket's control block, not its address), so a socket found there
+// has an owner witr can't tell.
 func resolvePortNetstat(port int) ([]int, error) {
 	portStr := fmt.Sprintf(".%d", port)
 	portColonStr := fmt.Sprintf(":%d", port)
 
-	// Check both TCP and UDP via netstat. Any match — listener or connected —
-	// is enough to forward to fstat for PID resolution.
 	for _, proto := range []string{"tcp", "udp"} {
 		out, err := sysbin.Command("netstat", "-an", "-p", proto).Output()
 		if err != nil {
@@ -88,58 +90,10 @@ func resolvePortNetstat(port int) ([]int, error) {
 				continue
 			}
 			if strings.HasSuffix(fields[3], portStr) || strings.HasSuffix(fields[3], portColonStr) {
-				return resolvePortFstat(port)
+				return nil, ErrSocketOwnerUnknown
 			}
 		}
 	}
 
 	return nil, fmt.Errorf("no process listening on port %d", port)
-}
-
-func resolvePortFstat(port int) ([]int, error) {
-	// Use fstat to find processes with open sockets
-	// This is less efficient but works as a fallback
-	out, err := sysbin.Command("fstat").Output()
-	if err != nil {
-		return nil, fmt.Errorf("no process listening on port %d", port)
-	}
-
-	portSuffix := fmt.Sprintf(":%d", port)
-	pidSet := make(map[int]bool)
-
-	for line := range strings.Lines(string(out)) {
-		if !strings.Contains(line, "tcp") && !strings.Contains(line, "udp") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		lastField := fields[len(fields)-1]
-		if !strings.HasSuffix(lastField, portSuffix) {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[2])
-		if err == nil && pid > 0 {
-			pidSet[pid] = true
-		}
-	}
-
-	if len(pidSet) == 0 {
-		return nil, fmt.Errorf("no process listening on port %d", port)
-	}
-
-	// Return the lowest PID
-	var result []int
-	minPID := 0
-	for pid := range pidSet {
-		if minPID == 0 || pid < minPID {
-			minPID = pid
-		}
-	}
-	if minPID > 0 {
-		result = append(result, minPID)
-	}
-
-	return result, nil
 }

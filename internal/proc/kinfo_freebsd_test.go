@@ -57,8 +57,8 @@ func TestCountDescriptors(t *testing.T) {
 func TestKernelReadersLive(t *testing.T) {
 	pid := os.Getpid()
 	exe, _ := os.Executable()
-	if got := kernelExe(pid); got != exe {
-		t.Errorf("kernelExe = %q, want %q", got, exe)
+	if got, err := kernelExe(pid); got != exe || err != nil {
+		t.Errorf("kernelExe = %q, %v; want %q", got, err, exe)
 	}
 	wd, _ := os.Getwd()
 	if got := kernelCwd(pid); got != wd {

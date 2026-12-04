@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -27,7 +28,11 @@ import (
 // process's table (a holder may be among those it couldn't) and no more
 // descriptors are marked than the kernel lists locks for; otherwise they're
 // counted in the note. Descriptors sharing one open file (a parent and its
-// child, or dup) land there too.
+// child, or dup) land there too. Only root can tell: a user may not see other
+// users' processes at all (security.bsd.see_other_uids=0, see_other_gids=0),
+// so a holder can be missing from the list without a table to fail on, and
+// a process that only tried would be named. Above securelevel 0 not even
+// root may read init's table; init takes no flock locks, so it's passed over.
 //
 // Through nullfs (a jail's mounts, say), a lock names the file system below,
 // while a descriptor names the nullfs mount: witr maps one to the other.
@@ -92,6 +97,13 @@ var (
 	runningAsRoot  = func() bool { return unix.Geteuid() == 0 }
 	readMounts     = localMounts
 	readNullMounts = nullMounts
+	securelevel    = func() int {
+		v, err := unix.SysctlUint32("kern.securelevel")
+		if err != nil {
+			return 0
+		}
+		return int(int32(v))
+	}
 )
 
 // sysctlTable reads a table sysctl, again if it grew between sizing and
@@ -245,13 +257,21 @@ func (t *fileTables) of(pid int) []openFile {
 	files, ok := t.files[pid]
 	if !ok {
 		buf, err := readFiledesc(pid)
+		// EBUSY: the process is exiting, and is soon gone.
+		for i := 0; i < 3 && errors.Is(err, unix.EBUSY); i++ {
+			time.Sleep(10 * time.Millisecond)
+			buf, err = readFiledesc(pid)
+		}
 		switch {
 		case err == nil:
 			files = parseFiledesc(buf)
 			for i := range files {
 				files[i].key.fsid = t.below(files[i].key.fsid)
 			}
-		case !errors.Is(err, unix.ESRCH): // a process that's gone holds nothing
+		case errors.Is(err, unix.ESRCH): // a process that's gone holds nothing
+		case pid == 1 && errors.Is(err, unix.EPERM) && runningAsRoot() && securelevel() > 0:
+			// init, which takes no flock locks (see the top of this file)
+		default:
 			t.unreadable++
 		}
 		t.files[pid] = files
@@ -305,6 +325,9 @@ func flockHolders(locks []kernelLock, tables *fileTables, pids []int) (holders m
 	}
 	if len(count) == 0 {
 		return nil, write, 0
+	}
+	if !runningAsRoot() { // see the top of this file
+		return nil, write, len(count)
 	}
 	// One entry per marked descriptor: a process with two opens of the file
 	// can hold two locks, or one and be waiting with the other.
