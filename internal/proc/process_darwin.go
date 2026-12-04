@@ -290,10 +290,14 @@ func processRow(pid int) (string, error) {
 	cmd := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", psProcessFormat)
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
+	line := strings.TrimSpace(string(out))
+	if (err != nil || line == "") && processGone(pid) {
+		// as the ancestry walk says it, not as "not found: exit status 1"
+		return "", fmt.Errorf("process %d does not exist", pid)
+	}
 	if err != nil {
 		return "", fmt.Errorf("process %d not found: %w", pid, err)
 	}
-	line := strings.TrimSpace(string(out))
 	if line == "" {
 		return "", fmt.Errorf("process %d not found", pid)
 	}

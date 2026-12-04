@@ -33,11 +33,14 @@ func ReadProcess(pid int) (model.Process, error) {
 		"-o", "lstart=", "-o", "args=")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
+	line := strings.TrimSpace(string(out))
+	if (err != nil || line == "") && processGone(pid) {
+		// as the ancestry walk says it, not as "not found: exit status 1"
+		return model.Process{}, fmt.Errorf("process %d does not exist", pid)
+	}
 	if err != nil {
 		return model.Process{}, fmt.Errorf("process %d not found: %w", pid, err)
 	}
-
-	line := strings.TrimSpace(string(out))
 	if line == "" {
 		return model.Process{}, fmt.Errorf("process %d not found", pid)
 	}

@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,5 +100,15 @@ func TestReadProcessZombieEnvironment(t *testing.T) {
 			t.Fatalf("pid %d never became a zombie (health %q)", pid, p.Health)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A PID no process has says so as the other views do, without ps's exit
+// status ("process N not found: exit status 1" before).
+func TestReadProcessGone(t *testing.T) {
+	const pid = 2147483646
+	_, err := ReadProcess(pid)
+	if err == nil || err.Error() != fmt.Sprintf("process %d does not exist", pid) {
+		t.Errorf("ReadProcess(%d) error = %v", pid, err)
 	}
 }
