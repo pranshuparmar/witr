@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
@@ -21,7 +22,7 @@ import (
 // machine can take seconds over one listing (rootless Podman, Docker Desktop
 // under load); a runtime that doesn't answer in time is reported as such
 // (RuntimeTimeoutError), never read as having no containers.
-const runtimeQueryTimeout = 10 * time.Second
+var runtimeQueryTimeout = 10 * time.Second // a variable for tests
 
 var (
 	healthRe               = regexp.MustCompile(`\(([^)]+)\)\s*$`)
@@ -235,25 +236,37 @@ func commandAsOwner(ctx context.Context, uid int, bin string, args ...string) *e
 	return CommandAsUID(ctx, uid, bin, args...)
 }
 
+// runtimeOutput runs a container runtime's command for its output. A runtime
+// may be a wrapper whose program runs as its child (Rancher Desktop's
+// nerdctl, a Lima or WSL shim): when the context's deadline kills the
+// wrapper, the child keeps the output open, and without a WaitDelay the read
+// would wait for the child however long it hangs.
+func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = time.Second
+	}
+	return cmd.Output()
+}
+
 // runtimeOutputForID runs bin with args about container id: as the user whose
 // rootless runtime listed it, else as runtimeCommand does; and for root
 // without sudo, as each user with rootless containers until one knows it.
 func runtimeOutputForID(ctx context.Context, bin, id string, args ...string) ([]byte, error) {
 	if uid, ok := ownerOf(bin, id); ok {
 		if cmd := commandAsOwner(ctx, uid, bin, args...); cmd != nil {
-			return cmd.Output()
+			return runtimeOutput(cmd)
 		}
 	}
-	out, err := runtimeCommand(ctx, bin, args...).Output()
-	if err == nil {
-		return out, nil
+	out, err := runtimeOutput(runtimeCommand(ctx, bin, args...))
+	if err == nil || ctx.Err() != nil {
+		return out, err
 	}
 	for _, uid := range rootlessOwners(bin) {
 		cmd := CommandAsUID(ctx, uid, bin, args...)
 		if cmd == nil {
 			continue
 		}
-		if userOut, userErr := cmd.Output(); userErr == nil {
+		if userOut, userErr := runtimeOutput(cmd); userErr == nil {
 			rememberOwner(bin, id, uid)
 			return userOut, nil
 		}
@@ -482,12 +495,21 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 	if hit && batch.Fresh(time.Since(c.at), inspectCacheTTL) {
 		return c.doc, c.ok
 	}
+	stalled := runtimeStalled(bin)
+	if stalled.Load() {
+		return containerInspect{}, false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	c = cachedInspect{at: time.Now()}
+	c = cachedInspect{}
 	if out, err := runtimeOutputForID(ctx, bin, id, "inspect", "--format", "{{json .}}", id); err == nil {
 		c.doc, c.ok = parseContainerInspect(out)
+	} else if ctx.Err() != nil {
+		stalled.Store(true)
 	}
+	// Kept from when the answer came: a slow runtime's answer still serves
+	// the calls that follow it.
+	c.at = time.Now()
 	inspectMu.Lock()
 	inspectCache[key] = c
 	inspectMu.Unlock()
@@ -510,7 +532,8 @@ type listing struct {
 
 // listedContainers is bin's running containers, listed once per batch run.
 // Every container of the run depends on this one listing, so a runtime that
-// fails gets a second try.
+// fails gets a second try, unless it didn't answer in time: then it counts as
+// stalled for the run (runtimeStalled), and nothing more is asked of it.
 func listedContainers(bin string) ([]*model.ContainerMatch, error) {
 	l := runtimeListings.Get(bin, func() listing {
 		label, ok := dockerLikeRuntimeLabels[bin]
@@ -522,10 +545,26 @@ func listedContainers(bin string) ([]*model.ContainerMatch, error) {
 			if l.matches, l.err = dockerLikeList(bin, label); l.err == nil {
 				break
 			}
+			if _, timedOut := errors.AsType[*RuntimeTimeoutError](l.err); timedOut {
+				runtimeStalled(bin).Store(true)
+				break
+			}
 		}
 		return l
 	})
 	return l.matches, l.err
+}
+
+// stalledRuntimes marks, for a batch run, each runtime that didn't answer in
+// time. Each inspect of a stalled runtime would wait out its own timeout
+// again, so a run of many containers would take minutes; once one has, the
+// rest aren't asked.
+var stalledRuntimes batch.Memo[string, *atomic.Bool]
+
+// runtimeStalled is bin's mark for the current run; outside a run, a fresh
+// one every time, so a single lookup always asks.
+func runtimeStalled(bin string) *atomic.Bool {
+	return stalledRuntimes.Get(bin, func() *atomic.Bool { return new(atomic.Bool) })
 }
 
 // runtimeContainers is bin's running containers. In a batch run every lookup
@@ -578,7 +617,10 @@ func prefetchInspect(bin string) {
 			}
 			// A container that stops meanwhile fails its part only; the
 			// rest still print, one document per line.
-			out, _ := cmd.Output()
+			out, err := runtimeOutput(cmd)
+			if err != nil && ctx.Err() != nil {
+				runtimeStalled(bin).Store(true)
+			}
 			now := time.Now()
 			inspectMu.Lock()
 			for _, line := range strings.Split(string(out), "\n") {

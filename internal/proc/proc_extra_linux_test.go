@@ -91,6 +91,10 @@ func TestCgroupHasContainer(t *testing.T) {
 		{"0::/lxc.payload.user-1000_web/.lxc\n", "web", true},
 		{"0::/lxc.monitor.web\n", "web", false},
 		{"0::/lxc.payload.web2\n", "web", false},
+		// An instance in a project other than the default one.
+		{"0::/lxc.payload.dev_web/init.scope\n", "web", true},
+		{"0::/lxc.payload.user-1000_dev_web/.lxc\n", "web", true},
+		{"0::/lxc.payload.dev_web2\n", "web", false},
 		{"0::/user.slice/user-1000.slice/web.scope\n", "web", false},
 		{"0::/system.slice/docker-" + id + ".scope\n", id, true},
 		{"0::/system.slice/docker-" + strings.Repeat("cd", 32) + ".scope\n", id, false},

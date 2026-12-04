@@ -126,7 +126,7 @@ func appleContainerList() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
 
-	out, err := sysbin.Tool(ctx, "container", "ls", "--format", "json", "--all").Output()
+	out, err := runtimeOutput(sysbin.Tool(ctx, "container", "ls", "--format", "json", "--all"))
 	if err != nil {
 		return nil
 	}

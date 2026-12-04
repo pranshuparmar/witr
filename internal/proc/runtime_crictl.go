@@ -20,7 +20,7 @@ func (crictlRuntime) Available() bool { return binAvailable("crictl") }
 func (crictlRuntime) List() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := sysbin.Tool(ctx, "crictl", "ps", "-o", "json").Output()
+	out, err := runtimeOutput(sysbin.Tool(ctx, "crictl", "ps", "-o", "json"))
 	if err != nil {
 		return nil
 	}
@@ -118,7 +118,7 @@ func crictlInspect(id string) (crictlInspectPayload, bool) {
 	var p crictlInspectPayload
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := sysbin.Tool(ctx, "crictl", "inspect", id).Output()
+	out, err := runtimeOutput(sysbin.Tool(ctx, "crictl", "inspect", id))
 	if err != nil {
 		return p, false
 	}

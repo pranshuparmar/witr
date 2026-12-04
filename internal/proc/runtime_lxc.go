@@ -24,7 +24,7 @@ func (lxcRuntime) Available() bool { return binAvailable("lxc-ls") }
 func (lxcRuntime) List() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := sysbin.Tool(ctx, "lxc-ls", "--fancy", "--format", "json").Output()
+	out, err := runtimeOutput(sysbin.Tool(ctx, "lxc-ls", "--fancy", "--format", "json"))
 	if err != nil {
 		return nil
 	}
@@ -34,7 +34,7 @@ func (lxcRuntime) List() []*model.ContainerMatch {
 func (lxcRuntime) HostPID(id string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := sysbin.Tool(ctx, "lxc-info", "-n", id, "-p", "-H").Output()
+	out, err := runtimeOutput(sysbin.Tool(ctx, "lxc-info", "-n", id, "-p", "-H"))
 	if err != nil {
 		return 0
 	}

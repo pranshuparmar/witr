@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // fakeRuntime writes a stand-in for bin that runs script, first on PATH.
@@ -94,6 +96,50 @@ func TestRootStoreListedUnderSudo(t *testing.T) {
 	rootStoreVisible = func(string) bool { return false }
 	if got, _ := dockerLikeList("podman", "podman"); len(got) != 1 {
 		t.Errorf("without a root store: %d containers, want 1", len(got))
+	}
+}
+
+// In a run over many containers, a runtime that doesn't answer in time is
+// asked once: no second listing, and no inspect per container, each of
+// which would wait out its own timeout.
+func TestStalledRuntimeAskedOnce(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeRuntime(t, "podman", "echo \"$1\" >> '"+calls+"'\nexec sleep 5\n")
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	runtimeQueryTimeout = time.Second
+	end := batch.Begin()
+	defer end()
+	start := time.Now()
+	if _, err := listedContainers("podman"); err == nil {
+		t.Fatal("a stalled runtime listed containers")
+	}
+	for range 3 {
+		if _, ok := inspectContainer("podman", strings.Repeat("ab", 32)); ok {
+			t.Fatal("a stalled runtime inspected a container")
+		}
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("took %v", took)
+	}
+	// The one listing may be cut off before it logs itself, on a busy host.
+	data, _ := os.ReadFile(calls)
+	if got := strings.Fields(string(data)); len(got) > 1 || len(got) == 1 && got[0] != "ps" {
+		t.Errorf("the runtime was asked %q, want one ps at most", got)
+	}
+}
+
+// A runtime that is a wrapper whose program outlives it (holding the output
+// open) is still bounded by the timeout.
+func TestRuntimeOutputWrapperBounded(t *testing.T) {
+	fakeRuntime(t, "podman", "sleep 4 &\nexec sleep 4\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := runtimeOutputForID(ctx, "podman", "x", "inspect", "x"); err == nil {
+		t.Fatal("a hung runtime answered")
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("a wrapper's child kept the read waiting %v", took)
 	}
 }
 
