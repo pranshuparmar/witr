@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -25,8 +26,16 @@ func procArgs(pid int) (args, env []string, err error) {
 
 // parseProcArgs2 reads a KERN_PROCARGS2 buffer: the argument count, the path
 // the process was executed from, padding, the arguments, then the
-// environment up to an empty string (what follows, the "apple" strings, is
-// for the dynamic loader).
+// environment up to an empty string. After it come NULs and the "apple"
+// strings for the dynamic loader, the kernel blanking those that hold
+// secrets. For Apple's own programs the kernel stops after the arguments.
+//
+// A process that sets its title the way libuv does (node's process.title,
+// npm, PM2) writes it over its arguments and fills the rest of their space
+// with NULs, leaving more empty strings than it had arguments. So the empty
+// strings after the arguments are skipped, and what follows is the
+// environment unless it's an apple string: with no environment, the
+// arguments run straight into those.
 func parseProcArgs2(buf []byte) (args, env []string, err error) {
 	if len(buf) < 4 {
 		return nil, nil, errors.New("procargs2: buffer too short")
@@ -60,11 +69,43 @@ func parseProcArgs2(buf []byte) (args, env []string, err error) {
 		}
 		args = append(args, s)
 	}
-	for {
-		s, ok := next()
-		if !ok || s == "" {
-			return args, env, nil
-		}
-		env = append(env, s)
+	s, ok := next()
+	for ok && s == "" {
+		s, ok = next()
 	}
+	for ok && s != "" && !appleString(s) {
+		env = append(env, s)
+		s, ok = next()
+	}
+	return args, env, nil
+}
+
+// appleString reports whether s is one of the strings the kernel passes the
+// dynamic loader after the environment.
+func appleString(s string) bool {
+	key, _, ok := strings.Cut(s, "=")
+	return ok && appleStringKeys[key]
+}
+
+// appleStringKeys are the keys of the apple strings (xnu's
+// exec_add_apple_strings). MallocNanoZone, which can be one too, is left
+// out: programs set it as an environment variable.
+var appleStringKeys = map[string]bool{
+	"arm64e_abi":          true,
+	"dyld_file":           true,
+	"dyld_flags":          true,
+	"executable_boothash": true,
+	"executable_cdhash":   true,
+	"executable_file":     true,
+	"executable_path":     true,
+	"has_sec_transition":  true,
+	"main_stack":          true,
+	"malloc_entropy":      true,
+	"pfz":                 true,
+	"ptr_munge":           true,
+	"security_config":     true,
+	"stack_guard":         true,
+	"subsystem_root_path": true,
+	"th_port":             true,
+	"vm_force_4k_pages":   true,
 }
