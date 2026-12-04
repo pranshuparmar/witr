@@ -88,10 +88,12 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 The script will:
 - Detect your operating system (`linux`, `darwin` or `freebsd`)
 - Detect your CPU architecture (`amd64`, `arm64` or `loong64` on Linux)
-- Download the latest released binary and man page
+- Download the latest released binary and man pages
 - Verify them against the release's `SHA256SUMS`, and stop if they don't match
 - Install it to `/usr/local/bin/witr`
-- Install the man page to `/usr/local/share/man/man1/witr.1`
+- Install the man pages (`witr.1` and one per subcommand, such as `witr-all.1`) to `/usr/local/share/man/man1/`
+
+On FreeBSD the script needs `bash` and `curl`, which the base system doesn't have: `pkg install bash curl` first, or install witr with `pkg install witr` (below).
 
 To install somewhere else, such as `~/.local` (no sudo needed), set `INSTALL_PREFIX` on `bash`:
 
@@ -392,15 +394,16 @@ ARCH=$(uname -m)
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
 
-# 2. Download the binary
-curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o witr
+# 2. Download the binary, under the name SHA256SUMS lists it by
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
 
-# 3. Verify checksum (Optional)
+# 3. Verify checksum (Optional; stop here if it doesn't say OK)
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
-grep "witr-${OS}-${ARCH}" SHA256SUMS | (sha256sum -c - 2>/dev/null || shasum -a 256 -c - 2>/dev/null)
+grep " witr-${OS}-${ARCH}\$" SHA256SUMS | (command -v sha256sum >/dev/null && sha256sum -c - || shasum -a 256 -c -)
 rm SHA256SUMS
 
 # 4. Rename and install
+mv "witr-${OS}-${ARCH}" witr
 chmod +x witr
 sudo mkdir -p /usr/local/bin
 sudo mv witr /usr/local/bin/witr
@@ -539,7 +542,7 @@ To completely remove script/manual installation of **witr**:
 
 ```bash
 sudo rm -f /usr/local/bin/witr
-sudo rm -f /usr/local/share/man/man1/witr.1
+sudo rm -f /usr/local/share/man/man1/witr.1 /usr/local/share/man/man1/witr-*.1
 ```
 
 **Windows**
@@ -1130,7 +1133,7 @@ Examples:
 
 A cron job, or a program a process manager keeps running, is credited to cron or that manager rather than to the shell it runs in or the service manager behind it; the description says what runs the manager itself (for example `which systemd runs as cron.service`).
 
-When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read): `journalctl -u <unit>` for systemd (`--user` for your own user units; another user's unit by that user's ID and the unit's name, which root and the `adm` or `systemd-journal` groups can read), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, cron's own log for a cron job, `pm2 logs <app>` for PM2 (with `PM2_HOME` when the app's pm2 isn't your own, written for PowerShell on Windows), and `supervisorctl tail <program>` for supervisord.
+When the source says where its logs are, a **Logs** line names it, from what witr already found (nothing extra is read, but for PM2's pid files when an app's environment doesn't name it): `journalctl -u <unit>` for systemd (`--user` for your own user units; another user's unit by that user's ID and the unit's name, which root and the `adm` or `systemd-journal` groups can read), the container runtime's `logs` command, a launchd job's output files (or the unified log when it has none), Event Viewer for Windows services, `/var/log/messages` for FreeBSD rc.d services, cron's own log for a cron job (`/var/log/cron` on FreeBSD), `pm2 logs <app>` for PM2 (with `PM2_HOME` when the app's pm2 isn't your own, written for PowerShell on Windows), and `supervisorctl tail <program>` for supervisord.
 
 Only **one primary source** is selected. If the original parent has exited and nothing about the process itself (its container, service unit, login session or app scope, or launchd job) explains it, the source is reported as `unknown` rather than guessed. On systems without such a service manager it stays `init`, with a note that init only adopted it.
 

@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # witr: why is this running?
 
-`witr` traces a process, port, container or open file back to what started it and keeps it running (a systemd unit, launchd job, container, cron job, shell, PM2 or supervisor, a Windows service, ...), and flags anything suspicious. It only reads. It never stops, kills or changes anything.
+`witr` traces a process, port, container or open file back to what started it and keeps it running (a systemd unit, launchd job, container, cron job, shell, PM2 or supervisor, a Windows service, ...), and flags anything suspicious. The command line only reads: it never stops, kills or changes anything. Its interactive mode (`witr -i`) can kill, pause, resume or renice a process after asking for confirmation, so don't run that for the user.
 
 Reach for it instead of chaining `lsof`, `ps`, `ss`, `netstat` and `docker ps`.
 
