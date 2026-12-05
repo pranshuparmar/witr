@@ -177,6 +177,10 @@ func TestAllHint(t *testing.T) {
 		// A name that looks like a flag goes after "--".
 		{model.Target{Type: model.TargetName, Value: "-bash"}, true, true, "witr all --exact --env -- -bash"},
 		{model.Target{Type: model.TargetName, Value: "--x y"}, false, false, "witr all -- '--x y'"},
+		// zsh reads a word that starts with "=" as a command's path.
+		{model.Target{Type: model.TargetName, Value: "=foo"}, false, false, "witr all '=foo'"},
+		{model.Target{Type: model.TargetFile, Value: "=data/a=b"}, false, false, "witr all --file '=data/a=b'"},
+		{model.Target{Type: model.TargetName, Value: "a=b"}, false, false, "witr all a=b"},
 	}
 	for _, tc := range cases {
 		if got := allHint(tc.t, tc.exact, tc.env); got != tc.want {

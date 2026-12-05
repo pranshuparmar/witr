@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -104,6 +105,9 @@ func GetProcessDetailedInfo(pid int) (Win32ProcessInfo, error) {
 	// This allows getting Exe Path and Start Time for elevated processes from standard user.
 	handleLimited, err := syscall.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
+		if !snapshotFallback(err) {
+			return info, err
+		}
 		// Fallback: If we can't open the process (Access Denied), try getting basic info from the snapshot.
 		// Its start time is there too, so a reused parent PID is still caught.
 		snap, snapErr := getInfoFromSnapshot(pid)
@@ -331,6 +335,16 @@ func readUnicodeString(handle syscall.Handle, us unicodeString) string {
 		return ""
 	}
 	return syscall.UTF16ToString(buf)
+}
+
+// snapshotFallback reports whether a process that OpenProcess refused with
+// err may still be read from the process snapshot: only one witr may not open
+// (ERROR_ACCESS_DENIED: a protected process, or an elevated one for a user).
+// Any other error, ERROR_INVALID_PARAMETER above all, means no process has
+// the PID any more, though the snapshot witr all keeps for its run still
+// lists it.
+func snapshotFallback(err error) bool {
+	return errors.Is(err, syscall.ERROR_ACCESS_DENIED)
 }
 
 func getProcessStartTime(handle syscall.Handle) time.Time {

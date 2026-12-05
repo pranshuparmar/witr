@@ -412,7 +412,7 @@ func buildSnapshot(w world, byPID map[int]proc, now time.Time, c allCase) model.
 				if m := publishingContainer(w, port); m != nil {
 					published = append(published, publishedBy{*m, port})
 				} else {
-					snap.Errors = append(snap.Errors, fail(model.TargetPort, strconv.Itoa(port), fmt.Sprintf("no process bound to or connected on port %d", port)))
+					snap.Errors = append(snap.Errors, fail(model.TargetPort, strconv.Itoa(port), fmt.Sprintf("no process listening on port %d", port)))
 				}
 			}
 		}
@@ -463,23 +463,35 @@ func buildSnapshot(w world, byPID map[int]proc, now time.Time, c allCase) model.
 	return snap
 }
 
-// matchNames mirrors the playground's name resolution: a substring of the
-// command or command line, or with exact the command or a command-line token.
+// matchNames mirrors the playground's name resolution (resolveName) and
+// witr's: processes whose name holds the name (with exact, is it), and only
+// when there are none, those whose command line holds it (with exact, as a
+// token or a token's base name).
 func matchNames(w world, name string, exact bool) []int {
 	lower := strings.ToLower(name)
-	var hits []int
+	var byName, byCmdline []int
 	for _, p := range w.Processes {
 		comm, cmd := strings.ToLower(p.Command), strings.ToLower(p.Cmdline)
-		match := strings.Contains(comm, lower) || strings.Contains(cmd, lower)
+		named, inCmdline := strings.Contains(comm, lower), strings.Contains(cmd, lower)
 		if exact {
-			match = comm == lower || slices.ContainsFunc(strings.Fields(cmd), func(tok string) bool {
+			named = comm == lower
+			inCmdline = slices.ContainsFunc(strings.Fields(cmd), func(tok string) bool {
 				return tok == lower || tok[strings.LastIndex(tok, "/")+1:] == lower
 			})
 		}
-		if match {
-			hits = append(hits, p.PID)
+		switch {
+		case named:
+			byName = append(byName, p.PID)
+		case inCmdline:
+			byCmdline = append(byCmdline, p.PID)
 		}
 	}
+	// Names first; command lines only when no process has the name.
+	hits := byName
+	if len(hits) == 0 {
+		hits = byCmdline
+	}
+	slices.Sort(hits)
 	return hits
 }
 

@@ -830,9 +830,11 @@ func allHint(t model.Target, exact, env bool) string {
 
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._/:@%+=,-]+$`)
 
-// shellQuote quotes s for a POSIX shell when it needs it.
+// shellQuote quotes s for a POSIX shell when it needs it. In zsh, macOS's
+// default shell, a word that starts with "=" is a command's path (=ls is
+// /bin/ls), so such a word is quoted too.
 func shellQuote(s string) string {
-	if shellSafe.MatchString(s) {
+	if shellSafe.MatchString(s) && !strings.HasPrefix(s, "=") {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"

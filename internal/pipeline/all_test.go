@@ -4,10 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pranshuparmar/witr/internal/snapshot"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -21,16 +25,26 @@ type fakeSystem struct {
 	results    map[int]model.Result
 	inside     map[string][]int // container ID → its PIDs
 	prefetched *[][]int         // the PIDs each prefetch asked for
+	started    map[int]time.Time
 }
 
 func (f fakeSystem) install(t *testing.T) {
 	t.Helper()
-	oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup := listAll, analyze, containerProcesses, gone, prefetch, lookupUser
+	oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans := listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID
 	t.Cleanup(func() {
-		listAll, analyze, containerProcesses, gone, prefetch, lookupUser = oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup
+		listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID = oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans
 	})
+	startedAt = func(pid int) time.Time { return f.started[pid] }
+	// As on Windows, where a reused parent PID can make a process look like
+	// witr's; TestAnalyzeAllLeavesOutWitrsDescendantsByPPID covers the rest.
+	orphansKeepParentPID = true
 	// The system's users: those the processes run as, and one with none.
-	lookupUser = func(name string) bool { return slices.Contains([]string{"root", "www-data", "dev", "daemon"}, name) }
+	lookupUser = func(name string) error {
+		if slices.Contains([]string{"root", "www-data", "dev", "daemon"}, name) {
+			return nil
+		}
+		return user.UnknownUserError(name)
+	}
 	prefetch = func(pids []int, verbose bool) { *f.prefetched = append(*f.prefetched, pids) }
 
 	listAll = func() ([]model.Process, error) { return f.list, nil }
@@ -58,7 +72,7 @@ func (f fakeSystem) install(t *testing.T) {
 }
 
 func newFake() fakeSystem {
-	f := fakeSystem{results: map[int]model.Result{}, unreadable: map[int]bool{}, exited: map[int]bool{}, inside: map[string][]int{}, prefetched: &[][]int{}}
+	f := fakeSystem{results: map[int]model.Result{}, unreadable: map[int]bool{}, exited: map[int]bool{}, inside: map[string][]int{}, prefetched: &[][]int{}, started: map[int]time.Time{}}
 	add := func(pid, ppid int, cmd, user string, src model.SourceType, chain ...int) {
 		p := model.Process{PID: pid, PPID: ppid, Command: cmd, User: user}
 		f.list = append(f.list, p)
@@ -75,6 +89,9 @@ func newFake() fakeSystem {
 	add(300, 200, "bash", "dev", model.SourceShell, 1, 200)
 	add(os.Getpid(), 300, "witr", "dev", model.SourceShell, 1, 200, 300)
 	add(999999, os.Getpid(), "conhost", "dev", model.SourceShell, 1, 200, 300, os.Getpid())
+	now := time.Now()
+	f.started[os.Getpid()] = now
+	f.started[999999] = now.Add(time.Millisecond)
 	return f
 }
 
@@ -119,6 +136,133 @@ func TestAnalyzeAllExplainsEveryProcessButItself(t *testing.T) {
 	}
 	if snap.Results[0].Target != (model.Target{Type: model.TargetPID, Value: "1"}) {
 		t.Errorf("each result should be targeted by its PID, like --pid: %+v", snap.Results[0].Target)
+	}
+}
+
+// Windows doesn't re-parent orphans: explorer.exe keeps the PID of its
+// long-gone parent, which witr may now have. Explorer started before witr, so
+// it and everything under it stay in the run; what witr started (its console
+// host) and what that started are left out.
+// Where an orphan is re-parented, a listed descendant of witr is witr's own,
+// and no start time is read to tell.
+func TestAnalyzeAllLeavesOutWitrsDescendantsByPPID(t *testing.T) {
+	f := newFake()
+	for _, p := range []model.Process{{PID: 5000, PPID: os.Getpid(), Command: "ps"}, {PID: 5001, PPID: 5000, Command: "sh"}} {
+		f.list = append(f.list, p)
+		f.results[p.PID] = model.Result{Process: p}
+	}
+	f.install(t)
+	orphansKeepParentPID = false
+	read := 0
+	startedAt = func(int) time.Time { read++; return time.Time{} }
+
+	snap, _, err := AnalyzeAll(AllConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{1, 100, 101, 200, 300}; !reflect.DeepEqual(pids(snap), want) {
+		t.Errorf("results = %v, want %v (witr's descendants out)", pids(snap), want)
+	}
+	if read != 0 {
+		t.Errorf("%d start times read; none are needed", read)
+	}
+}
+
+func TestAnalyzeAllKeepsAnOlderProcessOnWitrsPID(t *testing.T) {
+	f := newFake()
+	add := func(pid, ppid int, cmd string) {
+		p := model.Process{PID: pid, PPID: ppid, Command: cmd, User: "dev"}
+		f.list = append(f.list, p)
+		f.results[pid] = model.Result{Process: p}
+	}
+	add(5000, os.Getpid(), "explorer.exe")
+	add(5001, 5000, "chrome.exe")
+	add(999998, 999999, "conhost-child")
+	now := time.Now()
+	f.started[os.Getpid()] = now
+	f.started[5000] = now.Add(-48 * time.Hour)
+	f.started[5001] = now.Add(time.Second) // started during the run, still explorer's
+	f.started[999999] = now.Add(time.Millisecond)
+	f.started[999998] = now.Add(2 * time.Millisecond)
+	f.install(t)
+
+	snap, _, err := AnalyzeAll(AllConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{1, 100, 101, 200, 300, 5000, 5001}; !reflect.DeepEqual(pids(snap), want) {
+		t.Errorf("results = %v, want %v (explorer and its tree in, witr's own out)", pids(snap), want)
+	}
+
+	// witr can read what it started, so a start time that can't be read
+	// isn't witr's: it stays in the run, unless the process has exited, as a
+	// child of witr's that ended since the listing may have.
+	delete(f.started, 5000)
+	snap, _, _ = AnalyzeAll(AllConfig{})
+	if want := []int{1, 100, 101, 200, 300, 5000, 5001}; !reflect.DeepEqual(pids(snap), want) {
+		t.Errorf("unknown start: results = %v, want %v", pids(snap), want)
+	}
+	delete(f.started, 999999)
+	f.exited[999999] = true
+	snap, _, _ = AnalyzeAll(AllConfig{})
+	if want := []int{1, 100, 101, 200, 300, 5000, 5001}; !reflect.DeepEqual(pids(snap), want) {
+		t.Errorf("exited child of witr: results = %v, want %v (what it started still witr's)", pids(snap), want)
+	}
+}
+
+// Windows session processes (csrss.exe, wininit.exe, winlogon.exe) name an
+// smss.exe instance that exited at boot as their parent, and without
+// elevation their start times can't be read. When witr's PID reuses that
+// instance's, they and everything under them (services.exe and every service)
+// stay in the run.
+func TestAnalyzeAllKeepsSessionProcessesOnAReusedLauncherPID(t *testing.T) {
+	f := newFake()
+	add := func(pid, ppid int, cmd string) {
+		p := model.Process{PID: pid, PPID: ppid, Command: cmd, User: `NT AUTHORITY\SYSTEM`}
+		f.list = append(f.list, p)
+		f.results[pid] = model.Result{Process: p}
+	}
+	add(600, os.Getpid(), "csrss.exe")
+	add(604, os.Getpid(), "wininit.exe")
+	add(700, 604, "services.exe")
+	add(800, 700, "svchost.exe")
+	f.install(t)
+
+	snap, _, err := AnalyzeAll(AllConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{1, 100, 101, 200, 300, 600, 604, 700, 800}; !reflect.DeepEqual(pids(snap), want) {
+		t.Errorf("results = %v, want %v (the session processes and their trees in)", pids(snap), want)
+	}
+}
+
+// A process whose exited parent's PID now belongs to one of witr's own (its
+// conhost.exe reusing userinit.exe's) started before it, so it isn't witr's:
+// explorer.exe and everything under it stay in the run, even what explorer
+// started after witr did.
+func TestAnalyzeAllKeepsAProcessOnTheReusedPIDOfWitrsChild(t *testing.T) {
+	f := newFake()
+	add := func(pid, ppid int, cmd string) {
+		p := model.Process{PID: pid, PPID: ppid, Command: cmd, User: "dev"}
+		f.list = append(f.list, p)
+		f.results[pid] = model.Result{Process: p}
+	}
+	add(5000, 999999, "explorer.exe")
+	add(5001, 5000, "chrome.exe")
+	add(5002, 5001, "chrome.exe")
+	now := f.started[os.Getpid()]
+	f.started[5000] = now.Add(-48 * time.Hour)
+	f.started[5001] = now.Add(-47 * time.Hour)
+	f.started[5002] = now.Add(time.Second)
+	f.install(t)
+
+	snap, _, err := AnalyzeAll(AllConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{1, 100, 101, 200, 300, 5000, 5001, 5002}; !reflect.DeepEqual(pids(snap), want) {
+		t.Errorf("results = %v, want %v (explorer and its tree in, witr's conhost out)", pids(snap), want)
 	}
 }
 
@@ -351,5 +495,43 @@ func TestAnalyzeAllNotesFiltersThatCantMatch(t *testing.T) {
 	f.install(t)
 	if snap, _, _ := AnalyzeAll(AllConfig{Filter: snapshot.Filter{Users: []string{"DWM-1"}}}); len(snap.Notes) != 0 {
 		t.Errorf("a process's own owner: notes %q", snap.Notes)
+	}
+
+	// The process list carries no owners on most systems (Windows' none),
+	// so an owner only the analysis read counts too.
+	f = newFake()
+	f.list = append(f.list, model.Process{PID: 501, PPID: 1, Command: "fontdrvhost.exe"})
+	f.results[501] = model.Result{Process: model.Process{PID: 501, PPID: 1, Command: "fontdrvhost.exe", User: `Font Driver Host\UMFD-0`}}
+	f.install(t)
+	snap, _, _ = AnalyzeAll(AllConfig{Filter: snapshot.Filter{Users: []string{"UMFD-0"}}})
+	if len(snap.Notes) != 0 || len(snap.Results) != 1 {
+		t.Errorf("an owner the analysis read: notes %q, %d results", snap.Notes, len(snap.Results))
+	}
+}
+
+// Only a lookup that says no account has the name makes the note. Windows
+// can't look up some accounts processes run as at all (DWM-1, UMFD-0), which
+// doesn't make them missing, and it says a name is unknown with
+// ERROR_NONE_MAPPED rather than user.UnknownUserError.
+func TestAnalyzeAllNotesNoSuchUserOnlyWhenTheLookupSaysSo(t *testing.T) {
+	newFake().install(t)
+	lookupUser = func(name string) error {
+		switch name {
+		case "DWM-1":
+			return syscall.Errno(1722) // RPC_S_SERVER_UNAVAILABLE
+		case "UMFD-0":
+			return errors.New("user: should be user account type, not 5")
+		case "typo":
+			return syscall.Errno(1332) // ERROR_NONE_MAPPED
+		}
+		return user.UnknownUserError(name)
+	}
+	snap, _, _ := AnalyzeAll(AllConfig{Filter: snapshot.Filter{Users: []string{"DWM-1", "UMFD-0", "nosuchuser", "typo"}}})
+	want := []string{`--user "nosuchuser": no such user on this system`}
+	if runtime.GOOS == "windows" {
+		want = append(want, `--user "typo": no such user on this system`)
+	}
+	if !reflect.DeepEqual(snap.Notes, want) {
+		t.Errorf("notes = %q, want %q", snap.Notes, want)
 	}
 }

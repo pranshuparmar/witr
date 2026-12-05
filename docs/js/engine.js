@@ -1957,7 +1957,9 @@ function allHint(t, exact, env) {
   return cmd;
 }
 
+// shellQuote mirrors app.shellQuote. In zsh, a word that starts with "=" is a
+// command's path, so it is quoted.
 function shellQuote(s) {
-  if (/^[A-Za-z0-9._/:@%+=,-]+$/.test(s)) return s;
+  if (/^[A-Za-z0-9._/:@%+=,-]+$/.test(s) && !s.startsWith('=')) return s;
   return "'" + s.replace(/'/g, "'\\''") + "'";
 }

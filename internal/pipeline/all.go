@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
@@ -51,12 +53,17 @@ type ContainerTarget struct {
 // system.
 var (
 	listAll            = procpkg.ListAll
+	startedAt          = processStart
 	analyze            = AnalyzePID
 	containerProcesses = procpkg.ContainerProcesses
 	gone               = procpkg.Gone
 	elevated           = procpkg.Elevated
 	prefetch           = procpkg.Prefetch
-	lookupUser         = func(name string) bool { _, err := user.Lookup(name); return err == nil }
+	lookupUser         = func(name string) error { _, err := user.Lookup(name); return err }
+	// orphansKeepParentPID is whether an orphan keeps its exited parent's
+	// PID, as on Windows. Elsewhere it is re-parented, so a listed
+	// descendant of witr is always witr's own.
+	orphansKeepParentPID = runtime.GOOS == "windows"
 )
 
 // AnalyzeAll explains every running process at one moment, except witr itself,
@@ -82,12 +89,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 	}
 	// witr and what it started (its console host on Windows) exist only
 	// because of this run.
-	ours := map[int]bool{os.Getpid(): true}
-	for _, p := range list {
-		if descends(parents, p.PID, []int{os.Getpid()}) {
-			ours[p.PID] = true
-		}
-	}
+	ours := ownProcesses(list, parents)
 	var pids []int
 	for _, p := range list {
 		if !ours[p.PID] {
@@ -136,6 +138,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 	prefetch(todoPIDs, cfg.Verbose)
 
 	unknownOwners := 0
+	var owners []string // the users the analysed processes run as
 	for _, p := range todo {
 		res, err := analyze(AnalyzeConfig{
 			PID:     p.PID,
@@ -152,6 +155,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		if len(cfg.Filter.Users) > 0 && (res.Process.User == "" || res.Process.User == snapshot.UnknownUser) {
 			unknownOwners++
 		}
+		owners = append(owners, res.Process.User)
 		if !cfg.Filter.Match(res) {
 			continue
 		}
@@ -177,7 +181,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			cfg.OnResult(res)
 		}
 	}
-	snap.Notes = append(snap.Notes, unmatchableNotes(cfg.Filter, list)...)
+	snap.Notes = append(snap.Notes, unmatchableNotes(cfg.Filter, list, owners)...)
 	if unknownOwners > 0 {
 		snap.Notes = append(snap.Notes, unknownOwnersNote(unknownOwners))
 	}
@@ -187,14 +191,19 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 // unmatchableNotes names the filter values that can match nothing, which
 // would otherwise leave only "0 of N match": a --user that no process runs
 // as and that names no user on this system (a typo, say), and a --parent
-// that isn't running. A uid is taken as given.
-func unmatchableNotes(f snapshot.Filter, list []model.Process) []string {
+// that isn't running. A uid is taken as given. The process list carries no
+// owners on most systems, so the analysed processes' owners count too: the
+// lookup doesn't know every account a process runs as (Windows' Font Driver
+// Host\UMFD-0, NT SERVICE\TrustedInstaller), and only its answer that no
+// account has the name counts.
+func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) []string {
 	var notes []string
 	for _, u := range f.Users {
 		if _, err := strconv.Atoi(u); err == nil {
 			continue
 		}
-		if slices.ContainsFunc(list, func(p model.Process) bool { return snapshot.UserIs(u, p.User) }) || lookupUser(u) {
+		runsAs := func(owner string) bool { return snapshot.UserIs(u, owner) }
+		if slices.ContainsFunc(list, func(p model.Process) bool { return runsAs(p.User) }) || slices.ContainsFunc(owners, runsAs) || !noSuchUser(lookupUser(u)) {
 			continue
 		}
 		notes = append(notes, fmt.Sprintf("--user %q: no such user on this system", u))
@@ -205,6 +214,16 @@ func unmatchableNotes(f snapshot.Filter, list []model.Process) []string {
 		}
 	}
 	return notes
+}
+
+// noSuchUser reports whether a user lookup failed because no account has the
+// name. Other failures say nothing about the user: Windows can't look up some
+// accounts processes run as at all (Window Manager\DWM-1: "The RPC server is
+// unavailable"). Windows answers a name no account has with
+// ERROR_NONE_MAPPED rather than user.UnknownUserError.
+func noSuchUser(err error) bool {
+	var unknown user.UnknownUserError
+	return errors.As(err, &unknown) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1332))
 }
 
 // unknownOwnersNote says that --user can't match n processes. Running witr
@@ -257,6 +276,54 @@ func shortContainerID(id string) string {
 		return id[:12]
 	}
 	return id
+}
+
+// ownProcesses finds witr and what it started, by the listed parent PIDs.
+// Elsewhere that's all it takes. Windows doesn't re-parent an orphan, so a process keeps its exited parent's
+// PID, which witr or a process witr started may now reuse (explorer.exe names
+// userinit.exe's, csrss.exe and wininit.exe an smss.exe instance's), and it
+// and everything under it must stay in the run. So a process is witr's only
+// when it and each process between it and witr started no earlier than witr.
+// A start time that can't be read counts only for a process that has exited:
+// witr can read what it started, but not a protected process without
+// elevation.
+func ownProcesses(list []model.Process, parents map[int]int) map[int]bool {
+	self := os.Getpid()
+	var selfStart time.Time
+	ours := map[int]bool{self: true}
+	var mine func(pid int) bool
+	mine = func(pid int) bool {
+		if v, ok := ours[pid]; ok {
+			return v
+		}
+		ours[pid] = false // until known, so a loop of parent PIDs ends
+		if ppid, ok := parents[pid]; !ok || ppid <= 0 || !mine(ppid) {
+			return false
+		}
+		if !orphansKeepParentPID {
+			ours[pid] = true
+			return true
+		}
+		if selfStart.IsZero() {
+			selfStart = startedAt(self)
+		}
+		started := startedAt(pid)
+		ours[pid] = selfStart.IsZero() || !started.Before(selfStart) || started.IsZero() && gone(pid)
+		return ours[pid]
+	}
+	for _, p := range list {
+		mine(p.PID)
+	}
+	return ours
+}
+
+// processStart reads when pid started; zero when it can't be read.
+func processStart(pid int) time.Time {
+	p, err := procpkg.ReadProcess(pid)
+	if err != nil {
+		return time.Time{}
+	}
+	return p.StartedAt
 }
 
 // descends reports whether pid's parent chain, as listed, passes through one
