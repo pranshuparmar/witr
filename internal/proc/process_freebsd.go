@@ -3,15 +3,17 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
+	"golang.org/x/sys/unix"
 )
 
 func ReadProcess(pid int) (model.Process, error) {
@@ -22,26 +24,29 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 	pidStr := strconv.Itoa(pid)
 
-	// Format: pid(0) ppid(1) uid(2) jid(3) state(4) pcpu(5) rss(6) lstart(7-11) args(12+)
+	// Format: pid(0) ppid(1) uid(2) jid(3) state(4) pcpu(5) rss(6) time(7) lstart(8-12) args(13+)
 	// comm is excluded because it can contain spaces, which breaks strings.Fields parsing.
 	// The display name is derived from args instead.
-	cmd := exec.Command("ps", "-p", pidStr,
+	cmd := sysbin.Command("ps", "-p", pidStr,
 		"-o", "pid=", "-o", "ppid=", "-o", "uid=", "-o", "jid=",
-		"-o", "state=", "-o", "pcpu=", "-o", "rss=",
+		"-o", "state=", "-o", "pcpu=", "-o", "rss=", "-o", "time=",
 		"-o", "lstart=", "-o", "args=")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
+	line := strings.TrimSpace(string(out))
+	if (err != nil || line == "") && processGone(pid) {
+		// as the ancestry walk says it, not as "not found: exit status 1"
+		return model.Process{}, fmt.Errorf("process %d does not exist", pid)
+	}
 	if err != nil {
 		return model.Process{}, fmt.Errorf("process %d not found: %w", pid, err)
 	}
-
-	line := strings.TrimSpace(string(out))
 	if line == "" {
 		return model.Process{}, fmt.Errorf("process %d not found", pid)
 	}
 
 	fields := strings.Fields(line)
-	if len(fields) < 12 {
+	if len(fields) < 13 {
 		return model.Process{}, fmt.Errorf("unexpected ps output format for pid %d: got %d fields in %q", pid, len(fields), line)
 	}
 
@@ -51,21 +56,27 @@ func ReadProcess(pid int) (model.Process, error) {
 	state := fields[4]
 	cpuPct, _ := strconv.ParseFloat(fields[5], 64)
 	rssKB, _ := strconv.ParseFloat(fields[6], 64)
+	cpuSeconds := cpuTimeSeconds(fields[7])
 
-	lstartStr := strings.Join(fields[7:12], " ")
+	lstartStr := strings.Join(fields[8:13], " ")
 	startedAt := parseLstart(lstartStr)
 	if startedAt.IsZero() {
 		startedAt = time.Now().UTC()
 	}
 
 	rawCmdline := ""
-	if len(fields) > 12 {
-		rawCmdline = strings.Join(fields[12:], " ")
+	if len(fields) > 13 {
+		rawCmdline = strings.Join(fields[13:], " ")
+	}
+	// The kernel's copy is whole; ps -ww stops at 2048 bytes. Kernel
+	// processes have none, and keep ps's "[name]".
+	if argv, err := kernelArgs(pid); err == nil {
+		rawCmdline = strings.Join(argv, " ")
 	}
 	cmdline := rawCmdline
 
-	cwd, binPath := getCwdAndBinaryPath(pid)
-	env := getEnvironment(pid)
+	cwd, binPath, exeErr := getCwdAndBinaryPath(pid)
+	env, envErr := getEnvironment(pid)
 
 	health := "healthy"
 	var forked string
@@ -80,7 +91,14 @@ func ReadProcess(pid int) (model.Process, error) {
 		}
 	}
 
-	if health == "healthy" && cpuPct > 90 {
+	// A zombie has no address space left, so no environment to hide: the
+	// kernel answers ESRCH, which isn't a permission problem.
+	if health == "zombie" {
+		env, envErr = nil, nil
+	}
+
+	// Flag high CPU (>2h total), as on Linux.
+	if health == "healthy" && cpuSeconds > 60*60*2 {
 		health = "high-cpu"
 	}
 	rssMB := rssKB / 1024
@@ -95,16 +113,20 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	// Display name resolution order:
-	//   1. filepath.Base(binPath) — binPath comes from `procstat -f` as a
-	//      single unsplit line, preserving any spaces in the path.
-	//   2. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
-	//   3. extractExecutableName(rawCmdline) — last resort. `ps -o args=`
+	//   1. filepath.Base(binPath) — binPath comes from kern.proc.pathname,
+	//      whole, with any spaces in the path.
+	//   2. the kernel's name for it (ki_comm), byte for byte.
+	//   3. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
+	//   4. extractExecutableName(rawCmdline) — last resort. `ps -o args=`
 	//      joins argv with single spaces and does not quote paths, so this
 	//      can truncate names when the executable path contains spaces
 	//      (issue #201).
 	displayName := binaryBasename(binPath)
 	if displayName == "" {
-		if commOut, commErr := exec.Command("ps", "-p", pidStr, "-o", "comm=").Output(); commErr == nil {
+		displayName = kernelName(pid)
+	}
+	if displayName == "" {
+		if commOut, commErr := toolCommand("ps", "-p", pidStr, "-o", "comm=").Output(); commErr == nil {
 			displayName = binaryBasename(string(commOut))
 		}
 	}
@@ -122,17 +144,17 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	user := readUserByUID(uid)
-	container := detectContainerFreeBSD(jid, cmdline)
+	container := detectContainerFreeBSD(jid, binPath, cmdline)
 
 	if displayName == "docker-proxy" && container == "" {
 		container = resolveDockerProxyContainer(cmdline)
 	}
 
 	service := detectRcService(pid)
-	gitRepo, gitBranch := detectGitInfo(cwd)
+	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
 	procSockets := socketsForPID(pid)
 
-	exeDeleted := false
+	exeDeleted := errors.Is(exeErr, unix.ENOENT)
 	if binPath != "" {
 		_, statErr := os.Stat(binPath)
 		exeDeleted = os.IsNotExist(statErr)
@@ -156,6 +178,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		WorkingDir:       cwd,
 		GitRepo:          gitRepo,
 		GitBranch:        gitBranch,
+		GitCommit:        gitCommit,
 		Container:        container,
 		ContainerID:      jailID,
 		ContainerRuntime: jailRuntime,
@@ -165,6 +188,8 @@ func ReadProcess(pid int) (model.Process, error) {
 		Forked:           forked,
 		Session:          sessionID(pid),
 		Env:              env,
+		EnvUnreadable:    envErr != nil,
+		Exe:              binPath,
 		ExeDeleted:       exeDeleted,
 	}, nil
 }
@@ -179,7 +204,7 @@ var (
 // resolved once rather than spawning sysctl on every ancestry hop.
 func totalMemoryBytes() uint64 {
 	totalMemOnce.Do(func() {
-		out, err := exec.Command("sysctl", "-n", "hw.physmem").Output()
+		out, err := sysbin.Command("sysctl", "-n", "hw.physmem").Output()
 		if err != nil {
 			return
 		}
@@ -188,32 +213,18 @@ func totalMemoryBytes() uint64 {
 	return totalMemBytes
 }
 
-// getCwdAndBinaryPath returns the working directory and executable path for a process.
-func getCwdAndBinaryPath(pid int) (cwd string, binPath string) {
-	cwd = "unknown"
-
-	out, err := exec.Command("procstat", "-f", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return cwd, ""
+// getCwdAndBinaryPath returns the working directory and executable path for
+// a process, from the kernel (kern.proc.cwd, kern.proc.pathname). procstat -f
+// reads the same tables, but its text can't be split safely (a blank in the
+// command or the path shifts the columns) and is Latin-1 outside a UTF-8
+// locale.
+func getCwdAndBinaryPath(pid int) (cwd, binPath string, exeErr error) {
+	cwd = kernelCwd(pid)
+	if cwd == "" {
+		cwd = "unknown"
 	}
-
-	// procstat -f output format: PID COMM FD TYPE FLAGS ... PATH
-	for line := range strings.Lines(string(out)) {
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
-			continue
-		}
-		switch fields[2] {
-		case "cwd":
-			cwd = fields[len(fields)-1]
-		case "text":
-			if binPath == "" {
-				binPath = fields[len(fields)-1]
-			}
-		}
-	}
-
-	return cwd, binPath
+	binPath, exeErr = kernelExe(pid)
+	return cwd, binPath, exeErr
 }
 
 func parseLstart(lstartStr string) time.Time {
@@ -235,79 +246,50 @@ func parseLstart(lstartStr string) time.Time {
 	return time.Time{}
 }
 
-func getEnvironment(pid int) []string {
-	var env []string
-
-	// Use procstat -e to get environment variables
-	// procstat does not require procfs to be mounted
-	out, err := exec.Command("procstat", "-e", strconv.Itoa(pid)).Output()
+// getEnvironment reads a process's environment from the kernel
+// (kern.proc.env), as NUL-separated strings: values keep their spaces, and
+// arguments never read as variables. Only root, or the process's owner, may
+// read it.
+//
+// The kernel answers ENOMEM, not an empty table, for a process whose
+// environment is empty (env -i): the permission check comes first, so ENOMEM
+// means the environment was readable and held nothing.
+func getEnvironment(pid int) ([]string, error) {
+	buf, err := unix.SysctlRaw("kern.proc.env", pid)
+	if errors.Is(err, unix.ENOMEM) {
+		return nil, nil
+	}
 	if err != nil {
-		return env
+		return nil, err
 	}
+	return parseProcEnv(buf), nil
+}
 
-	// Parse procstat -e output
-	// Format: PID COMM ENVVAR=VALUE ...
-	for line := range strings.Lines(string(out)) {
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		// Skip header and PID/COMM columns
-		for _, field := range fields[2:] {
-			if strings.Contains(field, "=") {
-				env = append(env, field)
-			}
+// parseProcEnv splits kern.proc.env's NUL-separated "KEY=value" strings.
+func parseProcEnv(buf []byte) []string {
+	var env []string
+	for _, s := range strings.Split(string(buf), "\x00") {
+		if strings.Contains(s, "=") {
+			env = append(env, s)
 		}
 	}
-
 	return env
 }
 
 // detectContainerFreeBSD checks for jail membership first, then falls back
 // to cmdline-based container detection shared with other platforms.
-func detectContainerFreeBSD(jid, cmdline string) string {
+func detectContainerFreeBSD(jid, exe, cmdline string) string {
 	if jid != "" && jid != "0" {
 		if name := resolveJailName(jid); name != "" {
 			return "jail: " + name
 		}
 		return "jail (" + jid + ")"
 	}
-	return detectContainerFromCmdline(cmdline)
-}
-
-func detectRcService(pid int) string {
-	// FreeBSD uses rc.d for service management
-	// Try to find the service by checking /var/run/*.pid files
-	pidStr := strconv.Itoa(pid)
-
-	entries, err := os.ReadDir("/var/run")
-	if err != nil {
-		return ""
-	}
-
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".pid") {
-			continue
-		}
-
-		pidFile := "/var/run/" + entry.Name()
-		content, err := os.ReadFile(pidFile)
-		if err != nil {
-			continue
-		}
-
-		if strings.TrimSpace(string(content)) == pidStr {
-			// Found matching PID file
-			serviceName := strings.TrimSuffix(entry.Name(), ".pid")
-			return serviceName
-		}
-	}
-
-	return ""
+	return detectContainerFromCmdline(exe, cmdline)
 }
 
 func resolveJailName(jid string) string {
-	out, err := exec.Command("jls", "-j", jid, "name").Output()
+	out, err := sysbin.Command("jls", "-j", jid, "name").Output()
 	if err != nil {
 		return ""
 	}

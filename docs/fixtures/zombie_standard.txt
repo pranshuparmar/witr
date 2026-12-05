@@ -1,0 +1,15 @@
+Target      : python3
+
+Process     : python3 (pid 6120) [zombie]
+User        : pranshu
+Command     : <defunct>
+Started     : 8 min ago (Sat 2026-12-05 13:51:32 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → build.sh (pid 6100) → python3 (pid 6120)
+
+Source      : build.sh (shell)
+Description : Child of a shell script (pid 6100) that never called wait()
+
+Warnings    :
+  • Process is a zombie (defunct)

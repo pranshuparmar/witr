@@ -2,6 +2,7 @@ package source
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,12 +44,16 @@ func contains(haystack []string, needle string) bool {
 func TestWarningsHealthStates(t *testing.T) {
 	t.Parallel()
 
+	stopped := "stopped"
+	if runtime.GOOS == "windows" {
+		stopped = "suspended"
+	}
 	tests := []struct {
 		health string
 		want   string
 	}{
 		{"zombie", "zombie"},
-		{"stopped", "stopped"},
+		{"stopped", stopped},
 		{"high-cpu", "high CPU"},
 		{"high-mem", "high memory"},
 	}
@@ -187,7 +192,7 @@ func TestWarningsZeroStartTimeNotLongRunning(t *testing.T) {
 func TestWarningsSuspiciousWorkingDirs(t *testing.T) {
 	t.Parallel()
 
-	for _, dir := range []string{"/", "/tmp", "/var/tmp"} {
+	for _, dir := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"} {
 		dir := dir
 		t.Run(dir, func(t *testing.T) {
 			t.Parallel()
@@ -197,6 +202,33 @@ func TestWarningsSuspiciousWorkingDirs(t *testing.T) {
 				t.Errorf("expected suspicious-dir warning for %q, got: %v", dir, wrap(p))
 			}
 		})
+	}
+}
+
+// "/" is where service managers start jobs and daemons settle, so it is only
+// unusual for something started by hand.
+func TestWarningsRootWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	parent := baseProc()
+	parent.PID = 1
+	p := baseProc()
+	p.WorkingDir = "/"
+	for st, want := range map[model.SourceType]bool{
+		model.SourceSystemd: false, model.SourceLaunchd: false, model.SourceBsdRc: false,
+		model.SourceInit: false, model.SourceWindowsService: false,
+		model.SourceShell: true, model.SourceSSH: true, model.SourceCron: true,
+	} {
+		got := contains(Warnings([]model.Process{parent, p}, 0, st), "suspicious working directory")
+		if got != want {
+			t.Errorf("source %s, working dir /: warned %v, want %v", st, got, want)
+		}
+	}
+	for _, dir := range []string{"/private", "/srv/tmp", ""} {
+		p.WorkingDir = dir
+		if contains(wrap(p), "suspicious working directory") {
+			t.Errorf("working dir %q should not warn", dir)
+		}
 	}
 }
 
@@ -381,6 +413,25 @@ func TestWarningsServiceNameMismatch(t *testing.T) {
 	}
 }
 
+func TestWarningsWindowsServiceNameNotCompared(t *testing.T) {
+	t.Parallel()
+
+	// Windows service names are registry keys: Spooler runs spoolsv.exe and
+	// shared services run in svchost.exe.
+	for _, tt := range []struct{ command, service string }{
+		{"spoolsv.exe", "Spooler"},
+		{"svchost.exe", "CDPUserSvc_4f2a1"},
+	} {
+		p := baseProc()
+		p.Command = tt.command
+		p.Service = tt.service
+		chain := []model.Process{{PID: 4, Command: "services.exe"}, p}
+		if got := Warnings(chain, 0, model.SourceWindowsService); contains(got, "Service name and process name") {
+			t.Errorf("%s (%s): unexpected mismatch warning: %v", tt.command, tt.service, got)
+		}
+	}
+}
+
 func TestWarningsRestartCount(t *testing.T) {
 	t.Parallel()
 
@@ -424,5 +475,104 @@ func TestWarningsContainerRestarts(t *testing.T) {
 	}
 	if got := Warnings([]model.Process{baseProc()}, 9, model.SourceSystemd); !contains(got, "Service has restarted 9 times") {
 		t.Errorf("expected the service restart warning, got: %v", got)
+	}
+}
+
+// An executable in a temporary folder warns, wherever the process runs from;
+// an AppImage's mount and a container's own paths don't.
+func TestWarningsTempExecutable(t *testing.T) {
+	const want = "Process is running an executable from a temporary directory: "
+	defer func(f func(string) bool) { isMountPoint = f }(isMountPoint)
+	isMountPoint = func(dir string) bool { return dir == "/tmp/.mount_CursorAbc" }
+	for _, tc := range []struct {
+		p    model.Process
+		warn bool
+	}{
+		{model.Process{PID: 9, Exe: "/tmp/payload", WorkingDir: "/home/u"}, true},
+		{model.Process{PID: 9, Exe: "/private/var/tmp/x", WorkingDir: "/Users/u"}, true},
+		{model.Process{PID: 9, Exe: "/dev/shm/.x", WorkingDir: "/home/u"}, true},
+		{model.Process{PID: 9, Exe: "/tmp/.mount_CursorAbc/cursor", WorkingDir: "/home/u"}, false},
+		// A plain folder named like an AppImage's mount is just a folder.
+		{model.Process{PID: 9, Exe: "/tmp/.mount_x/miner", WorkingDir: "/home/u"}, true},
+		// macOS's per-user temporary folder, not its caches beside it.
+		{model.Process{PID: 9, Exe: "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/go-build1/exe/main", WorkingDir: "/Users/u"}, true},
+		{model.Process{PID: 9, Exe: "/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/C/com.apple.x/tool", WorkingDir: "/Users/u"}, false},
+		{model.Process{PID: 9, Exe: "/usr/bin/tmp/x", WorkingDir: "/home/u"}, false},
+		{model.Process{PID: 9, Exe: "/tmp/app", WorkingDir: "/srv", ContainerID: "abc"}, false},
+		{model.Process{PID: 9, WorkingDir: "/home/u"}, false},
+	} {
+		got := false
+		for _, w := range Warnings([]model.Process{{PID: 1, Command: "init"}, tc.p}, 0, model.SourceShell) {
+			if strings.HasPrefix(w, want) {
+				got = w == want+tc.p.Exe
+			}
+		}
+		if got != tc.warn {
+			t.Errorf("exe %q (container %q): warned %v, want %v", tc.p.Exe, tc.p.ContainerID, got, tc.warn)
+		}
+	}
+}
+
+// Only the process a service is named for gets the name check: everything a
+// CI runner's service starts (job steps, through a shell or not) runs inside
+// it under other names, while a service whose own process is something else
+// still warns.
+func TestWarningsServiceNameOnlyForTopProcess(t *testing.T) {
+	const mismatch = "Service name and process name do not match"
+	const runner = "hosted-compute-agent.service"
+	chain := []model.Process{
+		{PID: 1, Command: "systemd", Service: "init.scope"},
+		{PID: 1959, PPID: 1, Command: "hosted-compute-agent", Service: runner},
+		{PID: 2028, PPID: 1959, Command: "Runner.Listener", Service: runner},
+		{PID: 2048, PPID: 2028, Command: "Runner.Worker", Service: runner},
+		{PID: 2250, PPID: 2048, Command: "bash", Service: runner},
+		{PID: 2251, PPID: 2250, Command: "python3", Service: runner},
+	}
+	for _, tc := range []struct {
+		name string
+		n    int
+		st   model.SourceType
+	}{
+		{"a job step through a shell", 6, model.SourceShell},
+		{"the runner's own worker", 4, model.SourceSystemd},
+		{"the service's top process, named after it", 2, model.SourceSystemd},
+	} {
+		if w := Warnings(chain[:tc.n], 0, tc.st); slices.Contains(w, mismatch) {
+			t.Errorf("%s: unexpected %q", tc.name, mismatch)
+		}
+	}
+
+	masquerade := []model.Process{
+		{PID: 1, Command: "systemd", Service: "init.scope"},
+		{PID: 700, PPID: 1, Command: "xmrig", Service: "nginx.service"},
+	}
+	if w := Warnings(masquerade, 0, model.SourceSystemd); !slices.Contains(w, mismatch) {
+		t.Errorf("a service whose own process is something else should warn: %v", w)
+	}
+}
+
+// An rc.d script that runs its program through daemon -P (gunicorn's) has
+// daemon(8)'s PID in its pidfile, so daemon(8) carries the service's name
+// without being its program. Only daemon(8) is let off: a bsdrc service whose
+// own process is something else still warns.
+func TestWarningsServiceNameDaemon8(t *testing.T) {
+	const mismatch = "Service name and process name do not match"
+	initp := model.Process{PID: 1, Command: "init"}
+	for _, tc := range []struct {
+		name string
+		p    model.Process
+		st   model.SourceType
+		warn bool
+	}{
+		{"daemon(8) running gunicorn", model.Process{PID: 900, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon", Service: "gunicorn"}, model.SourceBsdRc, false},
+		{"daemon(8), executable unread", model.Process{PID: 900, PPID: 1, Command: "daemon", Service: "gunicorn"}, model.SourceBsdRc, false},
+		{"a bsdrc service running something else", model.Process{PID: 901, PPID: 1, Command: "xmrig", Exe: "/usr/local/bin/xmrig", Service: "nginx"}, model.SourceBsdRc, true},
+		{"another program named daemon", model.Process{PID: 902, PPID: 1, Command: "daemon", Exe: "/tmp/x/daemon", Service: "nginx"}, model.SourceBsdRc, true},
+		{"daemon under another service manager", model.Process{PID: 903, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon", Service: "nginx.service"}, model.SourceSystemd, true},
+	} {
+		w := Warnings([]model.Process{initp, tc.p}, 0, tc.st)
+		if got := slices.Contains(w, mismatch); got != tc.warn {
+			t.Errorf("%s: warned %v, want %v (%v)", tc.name, got, tc.warn, w)
+		}
 	}
 }

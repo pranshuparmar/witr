@@ -1,0 +1,6 @@
+systemd[0m ([90mpid 1[0m)
+  [95m└─ [0msystemd[0m ([90mpid 2200[0m)
+    [95m└─ [0mgnome-terminal-[0m ([90mpid 2280[0m)
+      [95m└─ [0mbash[0m ([90mpid 2281[0m)
+        [95m└─ [0m[92mbuild.sh[0m ([90mpid 6100[0m)
+          [95m└─ [0mpython3 ([90mpid 6120[0m)

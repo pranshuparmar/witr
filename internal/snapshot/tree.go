@@ -1,0 +1,110 @@
+package snapshot
+
+import (
+	"cmp"
+	"slices"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// Node is one process in the tree a snapshot forms (--summary --tree).
+type Node struct {
+	PID     int
+	Command string
+	// PPID and ParentExited are set where the process that started this one
+	// has exited, as in --short and --tree JSON.
+	PPID         int         `json:",omitempty"`
+	ParentExited bool        `json:",omitempty"`
+	Source       *NodeSource `json:",omitempty"`
+	Warnings     []string    `json:",omitempty"`
+	// Context marks an ancestor shown only to connect the matching processes
+	// below it; it didn't match the filters itself.
+	Context  bool    `json:",omitempty"`
+	Children []*Node `json:",omitempty"`
+}
+
+// NodeSource is what started a process in the tree, named as in the summary.
+type NodeSource struct {
+	Type model.SourceType
+	Name string
+}
+
+// Tree merges each result's ancestry into one tree, each process once:
+// without filters, the whole machine; with them, the matching processes and
+// the ancestors that connect them. A process hangs under the parent its own
+// analysis found, so a parent PID that was reused never misplaces it.
+// Roots and children are ordered by PID.
+func Tree(results []model.Result) []*Node {
+	nodes := map[int]*Node{}
+	parent := map[int]int{} // 0 for a root
+	fromOwn := map[int]bool{}
+
+	place := func(chain []model.Process, i int, own bool) {
+		p := chain[i]
+		n := nodes[p.PID]
+		if n == nil {
+			n = &Node{PID: p.PID, Command: p.Command, Context: true}
+			nodes[p.PID] = n
+		}
+		if _, placed := parent[p.PID]; fromOwn[p.PID] || (placed && !own) {
+			return
+		}
+		parent[p.PID] = 0
+		if i > 0 {
+			parent[p.PID] = chain[i-1].PID
+		}
+		n.ParentExited, n.PPID = p.ParentExited, 0
+		if p.ParentExited {
+			n.PPID = p.PPID
+		}
+		fromOwn[p.PID] = own
+	}
+
+	for _, r := range sortedByPID(results) {
+		chain := r.Ancestry
+		if len(chain) == 0 {
+			chain = []model.Process{r.Process}
+		}
+		for i := range chain {
+			place(chain, i, i == len(chain)-1 && chain[i].PID == r.Process.PID)
+		}
+		n := nodes[r.Process.PID]
+		n.Context = false
+		n.Command = r.Process.Command
+		n.Source = &NodeSource{Type: r.Source.Type, Name: groupName(r)}
+		n.Warnings = r.Warnings
+	}
+
+	var roots []*Node
+	for pid, n := range nodes {
+		up := parent[pid]
+		if p := nodes[up]; up != 0 && p != nil && !reaches(parent, up, pid) {
+			p.Children = append(p.Children, n)
+		} else {
+			roots = append(roots, n)
+		}
+	}
+	sortNodes(roots)
+	return roots
+}
+
+// reaches reports whether walking up from pid arrives at target, which would
+// make a cycle of placing target under pid.
+func reaches(parent map[int]int, pid, target int) bool {
+	seen := map[int]bool{}
+	for pid != 0 && !seen[pid] {
+		if pid == target {
+			return true
+		}
+		seen[pid] = true
+		pid = parent[pid]
+	}
+	return false
+}
+
+func sortNodes(nodes []*Node) {
+	slices.SortFunc(nodes, func(a, b *Node) int { return cmp.Compare(a.PID, b.PID) })
+	for _, n := range nodes {
+		sortNodes(n.Children)
+	}
+}

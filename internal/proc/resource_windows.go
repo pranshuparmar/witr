@@ -101,8 +101,10 @@ func windowsProcMetrics(pid int) (rss uint64, cpu float64, cpuTime time.Duration
 // windowsHealth derives a health status from a process's resident memory and
 // total CPU time. Windows has no zombie/stopped equivalent, so it reports the
 // resource conditions, matching the Unix >2h CPU and >1GiB RSS thresholds.
-func windowsHealth(rss uint64, cpuTime time.Duration) string {
+func windowsHealth(rss uint64, cpuTime time.Duration, suspended bool) string {
 	switch {
+	case suspended:
+		return "stopped"
 	case cpuTime > 2*time.Hour:
 		return "high-cpu"
 	case rss > 1<<30: // 1 GiB

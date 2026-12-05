@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>witr playground — why is this running?</title>
-  <meta name="description" content="An interactive, in-browser playground for witr. Investigate a simulated Linux box, learn every feature as a small mystery, and watch the causal chain light up." />
+  <meta name="description" content="An interactive, in-browser playground for witr. Trace a live incident on a simulated Linux box, try every feature, witr all included, as a side quest, and watch the causal chain light up." />
   <meta property="og:title" content="witr playground" />
   <meta property="og:description" content="Investigate a simulated Linux box with witr — a zero-install tutorial and sandbox for 'why is this running?'" />
   <meta property="og:type" content="website" />
@@ -30,7 +30,7 @@
       <div class="top-menu" id="top-menu">
         <button id="btn-tui" class="btn btn-ghost" title="Open the live TUI (or type witr)">⊞ TUI</button>
         <button id="btn-scenario" class="btn btn-ghost" title="Switch the machine">Scenario</button>
-        <button id="btn-reset" class="btn btn-ghost" title="Clear the screen">Reset</button>
+        <button id="btn-reset" class="btn btn-ghost" title="Restore the machine (restarts the tutorial)">Reset</button>
         <button id="btn-install" class="btn btn-ghost" title="Install witr on your machine">⬇ Install</button>
         <a class="btn btn-star" href="https://github.com/pranshuparmar/witr" target="_blank" rel="noopener" title="Star witr on GitHub">★ Star</a>
       </div>
@@ -126,7 +126,7 @@
         <div class="install-os">
           <div class="io-name">😈 FreeBSD</div>
           <button class="io-cmd" data-copy="pkg install witr"><span class="io-label">pkg</span><code>pkg install witr</code><span class="io-copyicon">⧉</span></button>
-          <button class="io-cmd" data-copy="curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash"><span class="io-label">Install script</span><code>curl -fsSL …/install.sh | bash</code><span class="io-copyicon">⧉</span></button>
+          <button class="io-cmd" data-copy="curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash"><span class="io-label">Script (needs bash, curl)</span><code>curl -fsSL …/install.sh | bash</code><span class="io-copyicon">⧉</span></button>
         </div>
       </div>
       <div class="install-foot">
@@ -139,9 +139,18 @@
   <div id="tui" class="tui" aria-hidden="true"></div>
 
   <script type="module" src="js/app.js"></script>
-  <script data-goatcounter="https://witr.goatcounter.com/count"
-        data-goatcounter-settings='{"allow_frame": true}'
-        async src="//gc.zgo.at/count.js"></script>
+  <script>
+    // Visit stats count only the official playground, not copies of it hosted
+    // elsewhere. Embeds of it still count (allow_frame).
+    if (location.hostname === 'pranshuparmar.github.io') {
+      const gc = document.createElement('script');
+      gc.async = true;
+      gc.src = 'https://gc.zgo.at/count.js';
+      gc.dataset.goatcounter = 'https://witr.goatcounter.com/count';
+      gc.dataset.goatcounterSettings = '{"allow_frame": true}';
+      document.body.appendChild(gc);
+    }
+  </script>
   <script>
     // Close-scenario button (non-module handler for simplicity).
     document.querySelector('[data-close-scenario]')?.addEventListener('click', () => {

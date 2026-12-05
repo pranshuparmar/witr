@@ -1,0 +1,9 @@
+[94mSnapshot[0m    : webbox · Sat 2026-12-05 13:59:32 +00:00
+
+[96mcontainer[0m [90m· 1 process[0m
+  expense-manager-api-1 (docker)  1  gunicorn  [91m⚠ 1[0m
+
+[94mProcesses[0m   : 1 of 26 match
+[91mWarnings[0m    : 1 process with warnings (witr all --warnings)
+[91mNot read[0m    : 1
+  container expense-manager-cache-1: container expense-manager-cache-1 has no process visible from here; witr --container expense-manager-cache-1 shows the container

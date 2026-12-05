@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -123,16 +123,6 @@ func waitForState(pid int, want byte, timeout time.Duration) bool {
 	return false
 }
 
-// listWith returns a laid-out list view showing ps, with the cursor on the first.
-func listWith(t *testing.T, ps ...model.Process) MainModel {
-	t.Helper()
-	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
-	m.processes = ps
-	m.filterProcesses()
-	m.table.SetCursor(0)
-	return m
-}
-
 func readChild(t *testing.T, c *exec.Cmd) model.Process {
 	t.Helper()
 	p, err := proc.ReadProcess(c.Process.Pid)
@@ -187,4 +177,51 @@ func TestListActionRefusesReusedPID(t *testing.T) {
 	if !strings.Contains(m.statusMsg, "changed since selected") {
 		t.Errorf("status = %q, want a PID-changed refusal", m.statusMsg)
 	}
+}
+
+// A pause, resume or renice from a process's detail view reloads the view, so
+// it shows the state the action left the process in.
+func TestDetailViewReloadsAfterAction(t *testing.T) {
+	c := startSleeper(t)
+	defer func() { _ = c.Process.Kill() }()
+	p := readChild(t, c)
+	m := listWith(t, p)
+	m.state = stateDetail
+	m.selectedDetail = &model.Result{Process: p}
+
+	act := func(keys ...string) model.Process {
+		t.Helper()
+		m.openActionMenu(p)
+		var cmd tea.Cmd
+		for _, k := range keys {
+			m, cmd = step(t, m, keyRunes(k))
+		}
+		if cmd == nil {
+			t.Fatalf("%v from the detail view should reload it", keys)
+		}
+		reply, _ := cmd().(detailReply)
+		res, ok := reply.msg.(model.Result)
+		if !ok || res.Process.PID != p.PID {
+			t.Fatalf("%v: reload returned %T, want the process's report", keys, reply.msg)
+		}
+		m, _ = step(t, m, reply)
+		return m.selectedDetail.Process
+	}
+
+	if got := act("p", "y").Health; got != "stopped" {
+		t.Errorf("after pause the detail view shows health %q, want stopped", got)
+	}
+	if got := act("r", "y").Health; got == "stopped" {
+		t.Error("after resume the detail view still shows the process as stopped")
+	}
+	act("n", "1", "0", "enter")
+
+	// From the list there's no detail view to reload.
+	l := listWith(t, p)
+	l.openActionMenu(p)
+	l, _ = step(t, l, keyRunes("p"))
+	if _, cmd := step(t, l, keyRunes("y")); cmd != nil {
+		t.Error("a pause from the list shouldn't reload a detail view")
+	}
+	_ = resumeProcess(p.PID)
 }

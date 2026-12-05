@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -23,7 +24,7 @@ func listOpenPortsCached() []model.OpenPort {
 	openPortsCacheMu.Lock()
 	defer openPortsCacheMu.Unlock()
 
-	if openPortsCache != nil && time.Since(openPortsCacheTime) < openPortsCacheTTL {
+	if openPortsCache != nil && batch.Fresh(time.Since(openPortsCacheTime), openPortsCacheTTL) {
 		return openPortsCache
 	}
 	ports, err := ListOpenPorts()

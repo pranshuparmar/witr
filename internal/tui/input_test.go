@@ -4,28 +4,31 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // typeKeys feeds keys to a focused input: a string is typed rune by rune, a
-// tea.KeyType is pressed, and a tea.KeyMsg is sent as is.
+// rune is pressed as a key code (tea.KeyHome), and a message (a key with
+// modifiers, a paste) is sent as is.
 func typeKeys(m textInput, keys ...any) textInput {
 	for _, k := range keys {
 		switch k := k.(type) {
 		case string:
 			for _, r := range k {
-				m, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+				m, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 			}
-		case tea.KeyType:
-			m, _ = m.Update(tea.KeyMsg{Type: k})
-		case tea.KeyMsg:
+		case rune:
+			m, _ = m.Update(tea.KeyPressMsg{Code: k})
+		case tea.Msg:
 			m, _ = m.Update(k)
 		}
 	}
 	return m
 }
+
+func ctrl(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl} }
+func alt(r rune) tea.KeyPressMsg  { return tea.KeyPressMsg{Code: r, Mod: tea.ModAlt} }
 
 func focusedInput(limit, width int) textInput {
 	m := newTextInput("Search...", limit, width)
@@ -34,7 +37,6 @@ func focusedInput(limit, width int) textInput {
 }
 
 func TestTextInputEditing(t *testing.T) {
-	alt := func(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: true} }
 	tests := []struct {
 		name    string
 		keys    []any
@@ -42,22 +44,22 @@ func TestTextInputEditing(t *testing.T) {
 		wantPos int
 	}{
 		{"typing", []any{"nginx"}, "nginx", 5},
-		{"backspace", []any{"nginx", tea.KeyBackspace, tea.KeyCtrlH}, "ngi", 3},
+		{"backspace", []any{"nginx", tea.KeyBackspace, ctrl('h')}, "ngi", 3},
 		{"backspace at start", []any{"ab", tea.KeyHome, tea.KeyBackspace}, "ab", 0},
 		{"insert mid-word", []any{"ngnx", tea.KeyLeft, tea.KeyLeft, "i"}, "nginx", 3},
-		{"delete forward", []any{"nginx", tea.KeyHome, tea.KeyDelete, tea.KeyCtrlD}, "inx", 0},
-		{"home and end", []any{"web", tea.KeyCtrlA, "[", tea.KeyCtrlE, "]"}, "[web]", 5},
-		{"delete word back", []any{"foo bar  ", tea.KeyCtrlW}, "foo ", 4},
-		{"delete word back (alt)", []any{"foo bar", tea.KeyMsg{Type: tea.KeyBackspace, Alt: true}}, "foo ", 4},
+		{"delete forward", []any{"nginx", tea.KeyHome, tea.KeyDelete, ctrl('d')}, "inx", 0},
+		{"home and end", []any{"web", ctrl('a'), "[", ctrl('e'), "]"}, "[web]", 5},
+		{"delete word back", []any{"foo bar  ", ctrl('w')}, "foo ", 4},
+		{"delete word back (alt)", []any{"foo bar", alt(tea.KeyBackspace)}, "foo ", 4},
 		{"delete word forward", []any{"foo bar baz", tea.KeyHome, alt('d')}, " bar baz", 0},
 		{"delete word forward on the last character", []any{"foo", tea.KeyLeft, alt('d')}, "fo", 2},
 		{"delete word forward at the end", []any{"foo", alt('d')}, "foo", 3},
 		{"word back and forward", []any{"one two three", alt('b'), alt('b'), "X", alt('f'), "Y"}, "one XtwoY three", 9},
-		{"ctrl+left/right", []any{"one two", tea.KeyCtrlLeft, "_", tea.KeyCtrlRight, "!"}, "one _two!", 9},
-		{"kill to end", []any{"nginx -g", tea.KeyLeft, tea.KeyLeft, tea.KeyLeft, tea.KeyCtrlK}, "nginx", 5},
-		{"kill to start", []any{"nginx -g", tea.KeyLeft, tea.KeyLeft, tea.KeyCtrlU}, "-g", 0},
-		{"keys without text type nothing", []any{"a", tea.KeyTab, tea.KeyCtrlV, tea.KeyF5, tea.KeyUp}, "a", 1},
-		{"paste is one line", []any{tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a\tb\r\nc\x01d"), Paste: true}}, "a b  cd", 7},
+		{"ctrl+left/right", []any{"one two", ctrl(tea.KeyLeft), "_", ctrl(tea.KeyRight), "!"}, "one _two!", 9},
+		{"kill to end", []any{"nginx -g", tea.KeyLeft, tea.KeyLeft, tea.KeyLeft, ctrl('k')}, "nginx", 5},
+		{"kill to start", []any{"nginx -g", tea.KeyLeft, tea.KeyLeft, ctrl('u')}, "-g", 0},
+		{"keys without text type nothing", []any{"a", tea.KeyTab, ctrl('v'), tea.KeyF5, tea.KeyUp}, "a", 1},
+		{"paste is one line", []any{tea.PasteMsg{Content: "a\tb\r\nc\x01d"}}, "a b  cd", 7},
 		{"wide characters", []any{"世界", tea.KeyLeft, "x"}, "世x界", 2},
 	}
 	for _, tt := range tests {
@@ -81,7 +83,7 @@ func TestTextInputLimitsAndFocus(t *testing.T) {
 	}
 
 	blurred := newTextInput("Search...", 0, 50)
-	if got, _ := blurred.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")}); got.Value() != "" {
+	if got, _ := blurred.Update(tea.KeyPressMsg{Code: 'x', Text: "x"}); got.Value() != "" {
 		t.Error("an unfocused input took a key")
 	}
 	blurred.SetValue("seeded")
@@ -100,16 +102,13 @@ func TestTextInputScrolls(t *testing.T) {
 	if m.offset != 0 || !strings.HasPrefix(string(m.value[m.offset:m.offsetRight]), "abcde") {
 		t.Errorf("at the start, visible %q", string(m.value[m.offset:m.offsetRight]))
 	}
-	m = typeKeys(m, tea.KeyEnd, tea.KeyCtrlU)
+	m = typeKeys(m, tea.KeyEnd, ctrl('u'))
 	if m.offset != 0 || m.offsetRight != 0 {
 		t.Errorf("after clearing, window [%d:%d]", m.offset, m.offsetRight)
 	}
 }
 
 func TestTextInputView(t *testing.T) {
-	prev := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(prev)
 	reverse := lipgloss.NewStyle().Reverse(true).Render
 
 	m := textInput{Prompt: "> ", Placeholder: "Search", Width: 10}

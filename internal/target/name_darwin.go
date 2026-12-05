@@ -4,14 +4,13 @@ package target
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // isValidServiceLabel validates that a launchd service label contains only
@@ -26,83 +25,71 @@ func isValidServiceLabel(label string) bool {
 	return validServiceLabelRegex.MatchString(label)
 }
 
+// ResolveName finds processes by name, and by command line only when no
+// process has that name, as on every OS.
 func ResolveName(name string, exact bool) ([]int, error) {
-	var procPIDs []int
+	var byName, byCmdline []int
 
 	lowerName := strings.ToLower(name)
-	selfPid := os.Getpid()
+	skip, nameOnly := callerChain()
 
-	// Resolve own ancestry to exclude parents (sudo, shell, etc.) from matching
-	ignoredPids := make(map[int]bool)
-	ignoredPids[selfPid] = true
-	if ancestry, err := procpkg.ResolveAncestry(selfPid); err == nil {
-		for _, p := range ancestry {
-			ignoredPids[p.PID] = true
-		}
-	}
-
-	// Use ps to list all processes on macOS
-	// ps -axo pid=,comm=,args=
-	out, err := exec.Command("ps", "-axo", "pid=,comm=,args=").Output()
+	// The executable (comm, a full path that may hold spaces) and the command
+	// line come from separate listings, so neither is split at a space.
+	comms, err := psColumn("comm")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list processes: %w", err)
 	}
+	argsByPID, err := psColumn("args")
+	if err != nil {
+		return nil, fmt.Errorf("failed to list processes: %w", err)
+	}
+	listed := make([]int, 0, len(comms))
+	for pid := range comms {
+		listed = append(listed, pid)
+	}
+	exes := procpkg.ExecutableNames(listed)
 
-	for line := range strings.Lines(string(out)) {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
-			continue
-		}
-
+	for pid, rawComm := range comms {
 		// Prevent matching the PID itself as a name
 		if lowerName == strconv.Itoa(pid) {
 			continue
 		}
 
-		// Exclude self and ancestry (parent, witr, sudo, etc.)
-		if ignoredPids[pid] {
+		if skip[pid] {
 			continue
 		}
 
-		comm := strings.ToLower(fields[1])
-		args := ""
-		if len(fields) > 2 {
-			args = strings.ToLower(strings.Join(fields[2:], " "))
-		}
-
-		// Match against command name
+		comm := strings.ToLower(rawComm)
+		exe := strings.ToLower(exes[pid])
+		args := strings.ToLower(argsByPID[pid])
+		// Match against what ps calls the executable: its name exactly, or
+		// anywhere in its path for a substring search. Then against the name
+		// of the file it runs, which the process list shows.
 		var match bool
 		if exact {
-			match = comm == lowerName
+			match = comm == lowerName || comm[strings.LastIndex(comm, "/")+1:] == lowerName || exe == lowerName
 		} else {
-			match = strings.Contains(comm, lowerName)
+			match = strings.Contains(comm, lowerName) || strings.Contains(exe, lowerName)
 		}
 		if match {
-			procPIDs = append(procPIDs, pid)
+			byName = append(byName, pid)
 			continue
 		}
-
-		// Match against full command line
+		if nameOnly[pid] {
+			continue
+		}
 		if exact {
 			match = matchesExactToken(args, lowerName)
-			if match {
-				procPIDs = append(procPIDs, pid)
-			}
 		} else {
-			if strings.Contains(args, lowerName) {
-				procPIDs = append(procPIDs, pid)
-			}
+			match = strings.Contains(args, lowerName)
 		}
+		if match {
+			byCmdline = append(byCmdline, pid)
+		}
+	}
+	procPIDs := byName
+	if len(procPIDs) == 0 {
+		procPIDs = byCmdline
 	}
 
 	// Service detection (launchd)
@@ -127,9 +114,38 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	pids = append(pids, procUnique...)
 
 	if len(pids) == 0 {
-		return nil, fmt.Errorf("no running process or service named %q", name)
+		return nil, NotFound("no running process or service named %q", name)
 	}
 	return pids, nil
+}
+
+// psColumn lists one ps column for every process, by PID, in the locale witr
+// reads ps in.
+func psColumn(column string) (map[int]string, error) {
+	cmd := sysbin.Command("ps", "-axo", "pid=,"+column+"=")
+	cmd.Env = procpkg.PSEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	rows := parsePSColumn(string(out))
+	// ps lists itself. It has exited by now, so `witr -x ps` would name a
+	// process that no longer exists.
+	delete(rows, cmd.Process.Pid)
+	return rows, nil
+}
+
+// parsePSColumn reads "pid value" lines; the value is the rest of the line,
+// spaces included.
+func parsePSColumn(out string) map[int]string {
+	rows := map[int]string{}
+	for line := range strings.Lines(out) {
+		pidText, value, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if pid, err := strconv.Atoi(pidText); err == nil {
+			rows[pid] = strings.TrimSpace(value)
+		}
+	}
+	return rows
 }
 
 // resolveLaunchdServicePID tries to resolve a launchd service and returns its PID if running.
@@ -150,7 +166,7 @@ func resolveLaunchdServicePID(name string) (int, error) {
 	for _, label := range labels {
 		// All labels are derived from validated name, so they're safe
 		// launchctl print system/<label> or gui/<uid>/<label>
-		out, err := exec.Command("launchctl", "print", "system/"+label).Output()
+		out, err := sysbin.Command("launchctl", "print", "system/"+label).Output()
 		if err == nil {
 			// Parse output to find PID
 			// Look for "pid = <number>"

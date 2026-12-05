@@ -117,7 +117,7 @@ func lockProcessName(pid int, cache map[int]string) string {
 		cache[pid] = ""
 		return ""
 	}
-	name := strings.TrimSpace(string(data))
+	name := commOf(pid, strings.TrimSpace(string(data)))
 	cache[pid] = name
 	return name
 }

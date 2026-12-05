@@ -1,0 +1,20 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "node"
+  },
+  "Ancestry": [
+    {
+      "PID": 1,
+      "Command": "systemd"
+    },
+    {
+      "PID": 5034,
+      "Command": "PM2 v5.3.1: God"
+    },
+    {
+      "PID": 14233,
+      "Command": "node"
+    }
+  ]
+}

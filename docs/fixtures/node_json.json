@@ -1,0 +1,247 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "node"
+  },
+  "ResolvedTarget": "node",
+  "Process": {
+    "PID": 14233,
+    "PPID": 5034,
+    "Command": "node",
+    "Cmdline": "node /srv/expense-manager/index.js",
+    "Exe": "",
+    "StartedAt": "2026-12-03T13:59:32.436Z",
+    "User": "deploy",
+    "CPUPercent": 2.3,
+    "MemoryRSS": 187650048,
+    "MemoryPercent": 4.369068145751953,
+    "WorkingDir": "/srv/expense-manager",
+    "GitRepo": "expense-manager",
+    "GitBranch": "main",
+    "Container": "",
+    "Service": "",
+    "Sockets": [
+      {
+        "Inode": "",
+        "Port": 5000,
+        "Address": "127.0.0.1",
+        "State": "LISTEN",
+        "Protocol": "TCP"
+      },
+      {
+        "Inode": "",
+        "Port": 5000,
+        "Address": "127.0.0.1",
+        "State": "ESTABLISHED",
+        "Protocol": "TCP",
+        "RemoteAddress": "127.0.0.1",
+        "RemotePort": 49822
+      },
+      {
+        "Inode": "",
+        "Port": 5000,
+        "Address": "127.0.0.1",
+        "State": "ESTABLISHED",
+        "Protocol": "TCP",
+        "RemoteAddress": "127.0.0.1",
+        "RemotePort": 49836
+      },
+      {
+        "Inode": "",
+        "Port": 51744,
+        "Address": "127.0.0.1",
+        "State": "ESTABLISHED",
+        "Protocol": "TCP",
+        "RemoteAddress": "127.0.0.1",
+        "RemotePort": 5432
+      }
+    ],
+    "Health": "healthy",
+    "Forked": "not-forked",
+    "ExeDeleted": false,
+    "Memory": {
+      "VMS": 0,
+      "RSS": 0,
+      "VMSMB": 0,
+      "RSSMB": 0,
+      "Shared": 0,
+      "Text": 0,
+      "Lib": 0,
+      "Data": 0,
+      "Dirty": 0
+    },
+    "IO": {
+      "ReadBytes": 0,
+      "WriteBytes": 0,
+      "ReadOps": 0,
+      "WriteOps": 0
+    }
+  },
+  "RestartCount": 0,
+  "Ancestry": [
+    {
+      "PID": 1,
+      "PPID": 0,
+      "Command": "systemd",
+      "Cmdline": "/sbin/init",
+      "Exe": "",
+      "StartedAt": "2026-11-14T13:59:32.436Z",
+      "User": "root",
+      "CPUPercent": 0.1,
+      "MemoryRSS": 13631488,
+      "MemoryPercent": 0.3173828125,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "",
+      "Sockets": null,
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false,
+      "Memory": {
+        "VMS": 0,
+        "RSS": 0,
+        "VMSMB": 0,
+        "RSSMB": 0,
+        "Shared": 0,
+        "Text": 0,
+        "Lib": 0,
+        "Data": 0,
+        "Dirty": 0
+      },
+      "IO": {
+        "ReadBytes": 0,
+        "WriteBytes": 0,
+        "ReadOps": 0,
+        "WriteOps": 0
+      }
+    },
+    {
+      "PID": 5034,
+      "PPID": 1,
+      "Command": "PM2 v5.3.1: God",
+      "Cmdline": "PM2 v5.3.1: God Daemon (/home/deploy/.pm2)",
+      "Exe": "",
+      "StartedAt": "2026-11-30T13:59:32.436Z",
+      "User": "deploy",
+      "CPUPercent": 0.4,
+      "MemoryRSS": 65011712,
+      "MemoryPercent": 1.513671875,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "",
+      "Sockets": null,
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false,
+      "Memory": {
+        "VMS": 0,
+        "RSS": 0,
+        "VMSMB": 0,
+        "RSSMB": 0,
+        "Shared": 0,
+        "Text": 0,
+        "Lib": 0,
+        "Data": 0,
+        "Dirty": 0
+      },
+      "IO": {
+        "ReadBytes": 0,
+        "WriteBytes": 0,
+        "ReadOps": 0,
+        "WriteOps": 0
+      }
+    },
+    {
+      "PID": 14233,
+      "PPID": 5034,
+      "Command": "node",
+      "Cmdline": "node /srv/expense-manager/index.js",
+      "Exe": "",
+      "StartedAt": "2026-12-03T13:59:32.436Z",
+      "User": "deploy",
+      "CPUPercent": 2.3,
+      "MemoryRSS": 187650048,
+      "MemoryPercent": 4.369068145751953,
+      "WorkingDir": "/srv/expense-manager",
+      "GitRepo": "expense-manager",
+      "GitBranch": "main",
+      "Container": "",
+      "Service": "",
+      "Sockets": [
+        {
+          "Inode": "",
+          "Port": 5000,
+          "Address": "127.0.0.1",
+          "State": "LISTEN",
+          "Protocol": "TCP"
+        },
+        {
+          "Inode": "",
+          "Port": 5000,
+          "Address": "127.0.0.1",
+          "State": "ESTABLISHED",
+          "Protocol": "TCP",
+          "RemoteAddress": "127.0.0.1",
+          "RemotePort": 49822
+        },
+        {
+          "Inode": "",
+          "Port": 5000,
+          "Address": "127.0.0.1",
+          "State": "ESTABLISHED",
+          "Protocol": "TCP",
+          "RemoteAddress": "127.0.0.1",
+          "RemotePort": 49836
+        },
+        {
+          "Inode": "",
+          "Port": 51744,
+          "Address": "127.0.0.1",
+          "State": "ESTABLISHED",
+          "Protocol": "TCP",
+          "RemoteAddress": "127.0.0.1",
+          "RemotePort": 5432
+        }
+      ],
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false,
+      "Memory": {
+        "VMS": 0,
+        "RSS": 0,
+        "VMSMB": 0,
+        "RSSMB": 0,
+        "Shared": 0,
+        "Text": 0,
+        "Lib": 0,
+        "Data": 0,
+        "Dirty": 0
+      },
+      "IO": {
+        "ReadBytes": 0,
+        "WriteBytes": 0,
+        "ReadOps": 0,
+        "WriteOps": 0
+      }
+    }
+  ],
+  "Source": {
+    "Type": "supervisor",
+    "Name": "pm2",
+    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "UnitFile": "",
+    "Logs": "pm2 logs",
+    "Details": {
+      "pid": "5034",
+      "service": "pm2-deploy.service"
+    }
+  },
+  "Warnings": null,
+  "SocketInfo": null,
+  "ResourceContext": null,
+  "FileContext": null
+}

@@ -3,8 +3,13 @@
 package proc
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -78,5 +83,57 @@ www      nginx      812   9  tcp4   10.0.0.5:41000        10.0.0.20:5432
 	}
 	if accepted != 2 || outbound != 1 {
 		t.Errorf("accepted=%d outbound=%d, want 2 and 1", accepted, outbound)
+	}
+}
+
+// fakeSockstat stands in for sockstat: its text, with -P's protocols only,
+// and every protocol it lists by default without -P.
+const fakeSockstat = `#!/bin/sh
+protos=tcp,udp,sctp,udplite
+for a; do
+	case $a in --libxo=*) exit 1 ;; esac
+done
+while [ $# -gt 0 ]; do
+	if [ "$1" = -P ]; then protos=$2; fi
+	shift
+done
+echo 'USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS       ID CONN STATE'
+for p in $(echo "$protos" | tr , ' '); do
+	case $p in
+	tcp) echo 'www      nginx      812   6  tcp4   *:80                  *:*                    3 LISTEN' ;;
+	udp) echo 'root     syslogd    504   6  udp4   *:514                 *:*                    5 ??' ;;
+	sctp) echo 'root     sctpd      900   5  sctp4  *:9899                *:*                    7 LISTEN' ;;
+	udplite) echo 'root     litesrv    901   5  udplite4 *:9900              *:*                    8 ??' ;;
+	esac
+done
+`
+
+// The open ports are TCP and UDP sockets, as on every platform: an SCTP
+// socket isn't listed as UNKNOWN, nor a UDP-Lite one as UDP.
+func TestListOpenPortsTCPAndUDPOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sockstat")
+	if err := os.WriteFile(path, []byte(fakeSockstat), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old, had := sysbin.Locations["sockstat"]
+	sysbin.Locations["sockstat"] = path
+	t.Cleanup(func() {
+		if had {
+			sysbin.Locations["sockstat"] = old
+		} else {
+			delete(sysbin.Locations, "sockstat")
+		}
+	})
+
+	ports, err := ListOpenPorts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range ports {
+		got = append(got, p.Protocol+" "+strconv.Itoa(p.Port))
+	}
+	if want := []string{"UDP 514", "TCP 80"}; !slices.Equal(got, want) {
+		t.Errorf("ListOpenPorts = %q, want %q", got, want)
 	}
 }

@@ -1,0 +1,7 @@
+{
+  "Target": {
+    "Type": "pid",
+    "Value": "1"
+  },
+  "Error": "can't read the environment of process 1 (insufficient permissions)"
+}

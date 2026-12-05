@@ -1,0 +1,371 @@
+//go:build freebsd
+
+package proc
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/safefile"
+)
+
+// rcScriptDirs are where the base system and ports keep rc.d scripts.
+var rcScriptDirs = []string{"/etc/rc.d", "/usr/local/etc/rc.d"}
+
+// rcService is what an rc.d script says about its service.
+type rcService struct {
+	name    string // the script's, which is the service's
+	program string // what its process runs: procname, else command ("" when the script doesn't say)
+	interp  string // command_interpreter, when the program is a script
+}
+
+// rcScripts is what the rc.d scripts say about their services: each
+// readable pidfile they declare, and every script by name.
+type rcScripts struct {
+	byPidfile map[string]rcService
+	byName    map[string]rcService
+}
+
+// loadRcScripts reads the rc.d scripts once per run.
+var loadRcScripts = sync.OnceValue(func() rcScripts {
+	s := rcScripts{byPidfile: map[string]rcService{}, byName: map[string]rcService{}}
+	for _, dir := range rcScriptDirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() {
+				continue
+			}
+			svc, pidfile := rcService{name: e.Name()}, ""
+			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err == nil && len(data) <= 1<<20 {
+				pidfile, svc.program, svc.interp = scriptService(string(data))
+			}
+			if _, seen := s.byName[svc.name]; !seen {
+				s.byName[svc.name] = svc
+			}
+			if _, taken := s.byPidfile[pidfile]; pidfile != "" && !taken {
+				s.byPidfile[pidfile] = svc
+			}
+		}
+	}
+	return s
+})
+
+var (
+	rcAssign  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=("([^"]*)"|'([^']*)'|(\S*))\s*(#.*)?$`)
+	rcDefault = regexp.MustCompile(`^:\s+"?\$\{([A-Za-z_][A-Za-z0-9_]*):?=([^}]*)\}"?\s*$`)
+)
+
+// scriptPidfile returns the pidfile an rc.d script declares; see
+// scriptService.
+func scriptPidfile(script string) string {
+	pidfile, _, _ := scriptService(script)
+	return pidfile
+}
+
+// scriptService reads what an rc.d script declares at its top level, with
+// its own variables and defaults filled in: its pidfile (an absolute path),
+// the program its process runs (procname, else command) and the interpreter
+// that runs that program, if it's a script. Each is "" when the script
+// declares none or it depends on more than the script says (an interface
+// name, a value from rc.conf with no default).
+func scriptService(script string) (pidfile, program, interp string) {
+	vars := map[string]string{}
+	raw := map[string]string{}
+	for line := range strings.Lines(script) {
+		line = strings.TrimRight(line, "\r\n")
+		if m := rcDefault.FindStringSubmatch(line); m != nil {
+			if _, set := vars[m[1]]; !set {
+				vars[m[1]] = strings.Trim(m[2], `"'`)
+			}
+			continue
+		}
+		m := rcAssign.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		val := m[3] + m[4] + m[5]
+		if m[1] == "pidfile" {
+			if _, set := raw[m[1]]; !set {
+				raw[m[1]] = val
+			}
+			continue
+		}
+		if _, set := vars[m[1]]; !set {
+			vars[m[1]] = val
+		}
+	}
+	expand := func(v string) string {
+		if v == "" {
+			return ""
+		}
+		out, ok := expandRc(v, vars, 0)
+		if !ok {
+			return ""
+		}
+		return out
+	}
+	if p := expand(raw["pidfile"]); filepath.IsAbs(p) {
+		pidfile = filepath.Clean(p)
+	}
+	program = expand(vars["procname"])
+	if program == "" {
+		program = expand(vars["command"])
+	}
+	return pidfile, program, expand(vars["command_interpreter"])
+}
+
+// expandRc fills in ${v}, $v, ${v:-default} and ${v:=default} (defaults may
+// hold references themselves) from vars. ok is false for anything it can't
+// fill in.
+func expandRc(s string, vars map[string]string, depth int) (string, bool) {
+	if depth > 4 {
+		return "", false
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '$' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		var name, def string
+		hasDef := false
+		if i+1 < len(s) && s[i+1] == '{' {
+			end, open := -1, 0
+			for j := i + 1; j < len(s) && end < 0; j++ {
+				switch s[j] {
+				case '{':
+					open++
+				case '}':
+					if open--; open == 0 {
+						end = j
+					}
+				}
+			}
+			if end < 0 {
+				return "", false
+			}
+			inner := s[i+2 : end]
+			n := identLen(inner)
+			name = inner[:n]
+			switch op := inner[n:]; {
+			case op == "":
+			case strings.HasPrefix(op, ":-"), strings.HasPrefix(op, ":="):
+				def, hasDef = op[2:], true
+			case strings.HasPrefix(op, "-"), strings.HasPrefix(op, "="):
+				def, hasDef = op[1:], true
+			default:
+				return "", false
+			}
+			i = end + 1
+		} else {
+			n := identLen(s[i+1:])
+			name = s[i+1 : i+1+n]
+			i += 1 + n
+		}
+		if name == "" {
+			return "", false
+		}
+		v, set := vars[name]
+		if !set || v == "" {
+			if !hasDef {
+				return "", false
+			}
+			v = strings.Trim(def, `"'`)
+		}
+		v, ok := expandRc(v, vars, depth+1)
+		if !ok {
+			return "", false
+		}
+		b.WriteString(v)
+	}
+	out := b.String()
+	return out, !strings.ContainsAny(out, "`")
+}
+
+// identLen is how long the shell variable name at the start of s is.
+func identLen(s string) int {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '_' && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (i == 0 || c < '0' || c > '9') {
+			return i
+		}
+	}
+	return len(s)
+}
+
+// rcServiceCache maps PIDs to the rc.d services whose pidfiles name them,
+// rebuilt when older than rcServiceTTL (within a batch run it's kept).
+var (
+	rcServiceMu   sync.Mutex
+	rcServiceByID map[int]string
+	rcServiceAt   time.Time
+)
+
+const rcServiceTTL = 2 * time.Second
+
+// detectRcService returns the rc.d service whose pidfile names pid: a pidfile
+// its script declares (wherever it is: ntpd's is in /var/db/ntp), or else
+// /var/run/<script>.pid, when pid runs what the script starts. A pidfile no
+// script owns (a daemon's own, a user's) names no service, nor does one whose
+// PID now runs something else.
+func detectRcService(pid int) string {
+	rcServiceMu.Lock()
+	defer rcServiceMu.Unlock()
+	if rcServiceByID == nil || !batch.Fresh(time.Since(rcServiceAt), rcServiceTTL) {
+		rcServiceByID = readRcServicePIDs(loadRcScripts())
+		rcServiceAt = time.Now()
+	}
+	return rcServiceByID[pid]
+}
+
+func readRcServicePIDs(s rcScripts) map[int]string {
+	byPID := map[int]string{}
+	pidfiles := make([]string, 0, len(s.byPidfile))
+	for p := range s.byPidfile {
+		pidfiles = append(pidfiles, p)
+	}
+	slices.Sort(pidfiles)
+	for _, p := range pidfiles {
+		svc := s.byPidfile[p]
+		if pid := readPidfile(p); pid > 0 && byPID[pid] == "" && runsService(pid, svc) {
+			byPID[pid] = svc.name
+		}
+	}
+	entries, _ := os.ReadDir("/var/run")
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".pid")
+		svc, known := s.byName[name]
+		if !ok || !known {
+			continue
+		}
+		if pid := readPidfile("/var/run/" + e.Name()); pid > 0 && byPID[pid] == "" && runsService(pid, svc) {
+			byPID[pid] = name
+		}
+	}
+	return byPID
+}
+
+// RcServicePID returns the PID of the rc.d service name, from the pidfile its
+// script declares or else /var/run/<name>.pid, when that PID runs what the
+// script starts (see runsService); 0 otherwise, as for a name no script
+// has: a stale pidfile's PID may belong to anything by now.
+func RcServicePID(name string) int {
+	s := loadRcScripts()
+	svc, ok := s.byName[name]
+	if !ok {
+		return 0
+	}
+	pidfiles := make([]string, 0, 1)
+	for p, ps := range s.byPidfile {
+		if ps.name == name {
+			pidfiles = append(pidfiles, p)
+		}
+	}
+	slices.Sort(pidfiles)
+	pidfiles = append(pidfiles, "/var/run/"+name+".pid")
+	for _, p := range pidfiles {
+		if pid := readPidfile(p); pid > 0 && runsService(pid, svc) {
+			return pid
+		}
+	}
+	return 0
+}
+
+// processNames is a process's kernel name and arguments; a variable for
+// tests.
+var processNames = func(pid int) (comm string, argv []string) {
+	argv, _ = kernelArgs(pid)
+	return kernelName(pid), argv
+}
+
+// runsService reports whether pid runs what svc's script starts, as rc.subr's
+// check_pidfile asks before it trusts a pidfile: the PID in a stale one may
+// belong to anything by now, and a service's user can write any PID into its
+// own. For a script, the interpreter must be running it. A script that names
+// no program is taken to start one named after itself.
+func runsService(pid int, svc rcService) bool {
+	if !inServiceJail(pid, svc) {
+		return false
+	}
+	comm, argv := processNames(pid)
+	arg0 := ""
+	if len(argv) > 0 {
+		if f := strings.Fields(argv[0]); len(f) > 0 {
+			arg0 = f[0]
+		}
+	}
+	program := svc.program
+	if program == "" {
+		program = svc.name
+	}
+	if svc.interp == "" {
+		return isProgram(arg0, comm, program)
+	}
+	if !isProgram(arg0, comm, svc.interp) || len(argv) < 2 {
+		return false
+	}
+	return slices.ContainsFunc(argv[1:], func(a string) bool { return a == program })
+}
+
+// processJail is the JID of the jail a process runs in, 0 for witr's own
+// (kernelJID), and whether it could be read; jailName names a JID's jail.
+// Variables for tests.
+var (
+	processJail = kernelJID
+	jailName    = func(jid int) string { return resolveJailName(strconv.Itoa(jid)) }
+)
+
+// inServiceJail reports whether pid runs where svc's script looks for it.
+// check_pidfile counts only a process that ps shows with JID 0, in rc.subr's
+// own jail, or, for a service run in a jail of its own (<name>_svcj), one in
+// that jail, svcj-<name>. So a jailed process whose PID is in the host's
+// pidfile isn't the host's service. A JID that can't be read rules nothing
+// out.
+func inServiceJail(pid int, svc rcService) bool {
+	jid, ok := processJail(pid)
+	return !ok || jid == 0 || jailName(jid) == "svcj-"+svc.name
+}
+
+// isProgram reports whether a process whose first argument is arg0 and whose
+// kernel name is comm runs program: arg0 is its path or name, as given or
+// retitled ("name:", "(name)", "[name]"), or, when the arguments can't be
+// read, comm is its name, which the kernel cuts at 19 characters.
+func isProgram(arg0, comm, program string) bool {
+	base := filepath.Base(program)
+	if arg0 != "" {
+		a := strings.TrimSuffix(arg0, ":")
+		if n := len(a); n > 2 && (a[0] == '(' && a[n-1] == ')' || a[0] == '[' && a[n-1] == ']') {
+			a = a[1 : n-1]
+		}
+		return a == program || filepath.Base(a) == base
+	}
+	return comm != "" && (comm == base || len(comm) == 19 && strings.HasPrefix(base, comm))
+}
+
+// readPidfile reads the PID on a pidfile's first line; 0 when it can't.
+func readPidfile(path string) int {
+	// The folder may be the service user's (/var/run/redis), who could
+	// swap in a FIFO or a link between a check and a plain read.
+	data, err := safefile.Read(path, 4096)
+	if err != nil {
+		return 0
+	}
+	line, _, _ := strings.Cut(string(data), "\n")
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
+}

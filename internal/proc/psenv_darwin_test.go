@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // fakePSScript stands in for /bin/ps and renders lstart, %cpu and %mem the way
@@ -14,7 +16,7 @@ import (
 // English date and a dot decimal separator, ko_KR.UTF-8 a 7-token date, and
 // de_DE.UTF-8 a comma decimal separator.
 const fakePSScript = `#!/bin/sh
-case "$LC_ALL" in
+case "${LC_ALL:-${LC_TIME:-$LANG}}" in
 C)
 	lstart='Wed Jul 29 15:37:10 2026'
 	cpu='1.5'
@@ -51,8 +53,23 @@ func installFakePS(t *testing.T, locale string) {
 	if err := os.WriteFile(filepath.Join(dir, "ps"), []byte(fakePSScript), 0o755); err != nil {
 		t.Fatalf("write ps script: %v", err)
 	}
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	useFakeTool(t, "ps", filepath.Join(dir, "ps"))
 	t.Setenv("LC_ALL", locale)
+}
+
+// useFakeTool runs path in place of the system tool name for the test: witr
+// runs macOS's tools by their fixed paths, not through PATH.
+func useFakeTool(t *testing.T, name, path string) {
+	t.Helper()
+	old, had := sysbin.Locations[name]
+	sysbin.Locations[name] = path
+	t.Cleanup(func() {
+		if had {
+			sysbin.Locations[name] = old
+		} else {
+			delete(sysbin.Locations, name)
+		}
+	})
 }
 
 func TestListProcessesIgnoresCallerLocale(t *testing.T) {

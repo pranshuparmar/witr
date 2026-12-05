@@ -1,6 +1,9 @@
 package proc
 
 import (
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -132,24 +135,6 @@ func TestFindLongHexID(t *testing.T) {
 	}
 }
 
-func TestShortID(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		in, want string
-	}{
-		{"a1b2c3d4e5f6a1b2c3d4e5f6", "a1b2c3d4e5f6"},
-		{"a1b2c3d4e5f6", "a1b2c3d4e5f6"},
-		{"a1b2", "a1b2"},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := shortID(tt.in); got != tt.want {
-			t.Errorf("shortID(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
 func TestIsValidContainerID(t *testing.T) {
 	tests := []struct {
 		in   string
@@ -221,8 +206,9 @@ func TestPublishesPort(t *testing.T) {
 	}
 }
 
-// Every installed runtime is listed; Docker's answer wins over Podman's, and
-// Podman's over nerdctl's.
+// Every installed runtime is listed; Podman's answer wins over Docker's (two
+// runtimes publishing one port are one engine: docker pointed at Podman's
+// socket), and Docker's over nerdctl's.
 func TestResolveContainerByPort(t *testing.T) {
 	orig := listRuntimeContainers
 	defer func() { listRuntimeContainers = orig }()
@@ -231,14 +217,20 @@ func TestResolveContainerByPort(t *testing.T) {
 		"podman":  {{Name: "p-web", Ports: "0.0.0.0:8080->80/tcp"}, {Name: "p-dns", Ports: "0.0.0.0:5353->53/udp"}},
 		"nerdctl": {{Name: "n-dns", Ports: "0.0.0.0:5353->53/udp"}, {Name: "n-range", Ports: "0.0.0.0:9000-9002->9000-9002/tcp"}},
 	}
-	listRuntimeContainers = func(bin string) []*model.ContainerMatch { return lists[bin] }
+	timedOut := map[string]bool{}
+	listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
+		if timedOut[bin] {
+			return nil, &RuntimeTimeoutError{Runtimes: []string{bin}}
+		}
+		return lists[bin], nil
+	}
 
 	tests := []struct {
 		port        int
 		proto, want string
 	}{
-		{8080, "tcp", "d-web"},
-		{8080, "", "d-web"},
+		{8080, "tcp", "p-web"},
+		{8080, "", "p-web"},
 		{5353, "udp", "p-dns"},
 		{5353, "tcp", ""},
 		{9001, "", "n-range"},
@@ -246,11 +238,93 @@ func TestResolveContainerByPort(t *testing.T) {
 	}
 	for _, tt := range tests {
 		got := ""
-		if m := ResolveContainerByPort(tt.port, tt.proto); m != nil {
+		m, err := ResolveContainerByPort(tt.port, tt.proto)
+		if m != nil {
 			got = m.Name
 		}
-		if got != tt.want {
-			t.Errorf("ResolveContainerByPort(%d, %q) = %q, want %q", tt.port, tt.proto, got, tt.want)
+		if got != tt.want || err != nil {
+			t.Errorf("ResolveContainerByPort(%d, %q) = %q, %v; want %q", tt.port, tt.proto, got, err, tt.want)
 		}
+	}
+
+	// A runtime that doesn't answer is named when no other runtime publishes
+	// the port, and doesn't matter when one does.
+	timedOut["nerdctl"] = true
+	if m, err := ResolveContainerByPort(8080, ""); m == nil || m.Name != "p-web" || err != nil {
+		t.Errorf("port another runtime publishes: %v, %v", m, err)
+	}
+	var te *RuntimeTimeoutError
+	if m, err := ResolveContainerByPort(7000, ""); m != nil || !errors.As(err, &te) || strings.Join(te.Runtimes, ",") != "nerdctl" {
+		t.Errorf("no answer from nerdctl: %v, %v", m, err)
+	}
+}
+
+// One container listed by two runtimes (docker's command talking to Podman)
+// is one entry, from the engine's own runtime, where it was first seen.
+func TestDedupeContainers(t *testing.T) {
+	in := []*model.ContainerMatch{
+		{Runtime: "docker", ID: "6E12CDF88ECE01", Name: "web"},
+		{Runtime: "docker", ID: "aaaa", Name: "only-docker"},
+		{Runtime: "podman", ID: "6e12cdf88ece01", Name: "web"},
+		{Runtime: "lxc", Name: "no-id"},
+		{Runtime: "lxd", Name: "no-id-either"},
+		{Runtime: "containerd", ID: "aaaa", Name: "only-docker"}, // nerdctl's
+	}
+	var got []string
+	for _, c := range dedupeContainers(in) {
+		got = append(got, c.Runtime+":"+c.Name)
+	}
+	want := []string{"podman:web", "docker:only-docker", "lxc:no-id", "lxd:no-id-either"}
+	if !slices.Equal(got, want) {
+		t.Errorf("dedupeContainers = %v, want %v", got, want)
+	}
+}
+
+// LXC, LXD, Incus and Apple's container give a container's name as its ID, so
+// different containers of theirs may share one: each stays, and a lookup by
+// that name finds them all.
+func TestDedupeContainersKeepsSameNamedContainers(t *testing.T) {
+	in := []*model.ContainerMatch{
+		{Runtime: "incus", ID: "web", Name: "web"},
+		{Runtime: "lxc", ID: "web", Name: "web"},
+		{Runtime: "lxd", ID: "web", Name: "web"},
+		{Runtime: "container", ID: "web", Name: "web"},
+	}
+	if got := dedupeContainers(in); len(got) != len(in) {
+		t.Errorf("dedupeContainers kept %d of %d containers", len(got), len(in))
+	}
+}
+
+// A lookup that finds nothing running can name the stopped containers that
+// match, once each, from the engine's own runtime.
+func TestStoppedContainers(t *testing.T) {
+	orig, origRuntimes := listAllRuntimeContainers, registeredRuntimes
+	defer func() { listAllRuntimeContainers, registeredRuntimes = orig, origRuntimes }()
+	registeredRuntimes = nil
+	lists := map[string][]*model.ContainerMatch{
+		"podman": {
+			{Runtime: "podman", ID: "aa11", Name: "migrate", State: "exited", Status: "Exited (0) 2 hours ago"},
+			{Runtime: "podman", ID: "bb22", Name: "web", State: "running"},
+		},
+		"docker": {
+			{Runtime: "docker", ID: "aa11", Name: "migrate", State: "exited", Status: "Exited (0) 2 hours ago"},
+			{Runtime: "docker", ID: "cc33", Name: "migrate-old", State: "created", Status: "Created"},
+			{Runtime: "docker", ID: "dd44", Name: "paused", State: "paused"},
+		},
+	}
+	listAllRuntimeContainers = func(bin string) []*model.ContainerMatch { return lists[bin] }
+
+	var got []string
+	for _, c := range StoppedContainers("migrate", false) {
+		got = append(got, c.Runtime+":"+c.Name)
+	}
+	if want := []string{"podman:migrate", "docker:migrate-old"}; !slices.Equal(got, want) {
+		t.Errorf("StoppedContainers(migrate) = %v, want %v", got, want)
+	}
+	if got := StoppedContainers("migrate", true); len(got) != 1 || got[0].Name != "migrate" {
+		t.Errorf("exact: %v", got)
+	}
+	if got := StoppedContainers("paused", false); len(got) != 0 {
+		t.Errorf("a paused container is up, not stopped: %v", got)
 	}
 }

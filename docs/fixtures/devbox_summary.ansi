@@ -1,0 +1,18 @@
+[94mSnapshot[0m    : devbox · Sat 2026-12-05 13:59:32 +00:00
+
+[96msystemd[0m [90m· 13 processes[0m
+  app-code@autostart.service     5  code
+  gnome-terminal-server.service  3  gnome-terminal-, bash, build.sh
+  user@1000.service              2  systemd, pipewire
+  containerd.service             1  containerd
+  docker.service                 1  dockerd
+  sshd.service                   1  sshd
+[96mshell[0m [90m· 6 processes[0m
+  bash                           4  node, esbuild, ffmpeg, git  [91m⚠ 1[0m
+  build.sh                       1  python3  [91m⚠ 1[0m
+  code                           1  node
+[96minit[0m [90m· 1 process[0m
+  systemd                        1  systemd
+
+[94mProcesses[0m   : 20
+[91mWarnings[0m    : 2 processes with warnings (witr all --warnings)

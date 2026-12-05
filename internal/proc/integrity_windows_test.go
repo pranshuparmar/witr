@@ -6,6 +6,8 @@ import (
 	"os"
 	"slices"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestIntegrityName(t *testing.T) {
@@ -21,5 +23,18 @@ func TestReadTokenInfoSelf(t *testing.T) {
 	user, integrity := readTokenInfo(os.Getpid())
 	if user == "unknown" || !slices.Contains([]string{"Low", "Medium", "High", "System"}, integrity) {
 		t.Errorf("readTokenInfo(self) = %q, %q", user, integrity)
+	}
+}
+
+// The System process's token can't be opened even by an administrator, yet
+// its account is known: LocalSystem, under its localized name.
+func TestReadTokenInfoSystemProcess(t *testing.T) {
+	sid, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, integrity := readTokenInfo(systemPID)
+	if want := accountName(sid); want == "" || user != want || integrity != "System" {
+		t.Errorf("readTokenInfo(4) = %q, %q, want %q, System", user, integrity, want)
 	}
 }

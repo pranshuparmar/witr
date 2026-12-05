@@ -7,7 +7,8 @@ import (
 )
 
 // The tmux session is named by asking its server; TMUX itself only holds the
-// socket path, server pid and session id.
+// socket path, server pid and session id, which is shown when the server
+// can't answer.
 func TestEnrichMultiplexer(t *testing.T) {
 	orig := tmuxSessionName
 	defer func() { tmuxSessionName = orig }()
@@ -34,7 +35,8 @@ func TestEnrichMultiplexer(t *testing.T) {
 		want     string
 	}{
 		{"named session", chain("tmux: server", "TMUX=/tmp/tmux-1000/default,4242,3"), "tmux session 'work'"},
-		{"server can't answer", chain("tmux: server", "TMUX=/tmp/tmux-1000/default,4242,7"), "tmux session"},
+		{"server can't answer", chain("tmux: server", "TMUX=/tmp/tmux-1000/default,4242,7"), "tmux session $7"},
+		{"id isn't one", chain("tmux: server", "TMUX=/tmp/tmux-1000/default,4242,7;x"), "tmux session"},
 		{"no TMUX in reach", chain("tmux: server"), "tmux session"},
 		{"malformed TMUX", chain("tmux", "TMUX=garbage"), "tmux session"},
 		{"screen", chain("SCREEN", "STY=4321.pts-0.host"), "screen session '4321.pts-0.host'"},

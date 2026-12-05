@@ -1,0 +1,33 @@
+[94mTarget[0m      : node
+
+[94mProcess[0m     : [92mnode[0m ([90mpid 2400[0m)
+[94mUser[0m        : pranshu
+[94mCommand[0m     : node /home/pranshu/projects/shop/node_modules/.bin/vite
+[95mStarted[0m     : 1 hour ago (Sat 2026-12-05 12:29:32 +00:00)
+
+[95mWhy It Exists[0m :
+  systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m gnome-terminal-[0m ([90mpid 2280[0m) [95m→[0m bash[0m ([90mpid 2281[0m) [95m→[0m [92mnode[0m ([90mpid 2400[0m)
+
+[96mSource[0m      : bash (shell)
+[96mDescription[0m : Started from an interactive shell (pid 2281) via npm run dev
+
+[96mWorking Dir[0m : /home/pranshu/projects/shop
+[96mGit Repo[0m    : shop (feat/checkout)
+[92mSockets[0m     : 127.0.0.1:5173 (TCP | LISTENING)
+              [::]:5173 (TCP | LISTENING)
+
+[92mCPU (avg)[0m   : 3.1%
+
+[92mMemory[0m:
+  Virtual  : 941.9 MB
+  Resident : 256.0 MB
+  Shared   : 32.0 MB
+
+[92mFile Descriptors[0m: 61/1024
+[92mSocket[0m      : LISTEN
+              The process is actively waiting for incoming connections.
+
+[92mThreads[0m: 7
+
+[92mChildren[0m of node ([90mpid 2400[0m):
+  [95m└─ [0mesbuild ([90mpid 2455[0m)

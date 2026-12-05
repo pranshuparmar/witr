@@ -3,10 +3,10 @@ package proc
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -18,11 +18,18 @@ func (crictlRuntime) Name() string    { return "k8s" }
 func (crictlRuntime) Available() bool { return binAvailable("crictl") }
 
 func (crictlRuntime) List() []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "crictl", "ps", "-o", "json").Output()
+	ms, _ := crictlList()
+	return ms
+}
+
+func (crictlRuntime) listChecked() ([]*model.ContainerMatch, error) { return crictlList() }
+
+// crictlList lists the containers crictl knows; the error is a
+// RuntimeTimeoutError when it didn't answer in time.
+func crictlList() ([]*model.ContainerMatch, error) {
+	out, err := toolListing("crictl", "crictl", "ps", "-o", "json")
 	if err != nil {
-		return nil
+		return nil, timeoutOf(err)
 	}
 
 	var payload struct {
@@ -37,7 +44,7 @@ func (crictlRuntime) List() []*model.ContainerMatch {
 		} `json:"containers"`
 	}
 	if err := json.Unmarshal(out, &payload); err != nil {
-		return nil
+		return nil, nil
 	}
 
 	var matches []*model.ContainerMatch
@@ -53,7 +60,7 @@ func (crictlRuntime) List() []*model.ContainerMatch {
 			StartedAt: started,
 		})
 	}
-	return matches
+	return matches, nil
 }
 
 func (crictlRuntime) HostPID(id string) int {
@@ -116,10 +123,17 @@ type crictlInspectPayload struct {
 
 func crictlInspect(id string) (crictlInspectPayload, bool) {
 	var p crictlInspectPayload
+	stalled := runtimeStalled("crictl")
+	if stalled.Load() {
+		return p, false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "crictl", "inspect", id).Output()
+	out, err := runtimeOutput(sysbin.Tool(ctx, "crictl", "inspect", id))
 	if err != nil {
+		if ctx.Err() != nil {
+			stalled.Store(true)
+		}
 		return p, false
 	}
 	if err := json.Unmarshal(out, &p); err == nil {

@@ -4,6 +4,7 @@ package target
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -132,6 +133,12 @@ func TestMatchesExactToken(t *testing.T) {
 			needle:  "nginx",
 			want:    false,
 		},
+		{
+			name:    "empty name never matches an absolute path",
+			cmdline: "/usr/bin/foo",
+			needle:  "",
+			want:    false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -142,6 +149,35 @@ func TestMatchesExactToken(t *testing.T) {
 				t.Errorf("matchesExactToken(%q, %q) = %v, want %v", tt.cmdline, tt.needle, got, tt.want)
 			}
 		})
+	}
+}
+
+// A file's path is taken as given, but one that is only spaces is empty, as
+// for every other target.
+func TestValidateBlankFile(t *testing.T) {
+	for _, value := range []string{"", " ", "\t "} {
+		if err := Validate(model.Target{Type: model.TargetFile, Value: value}); err == nil || err.Error() != "invalid file: must not be empty" {
+			t.Errorf("Validate(file %q) = %v, want the empty-file error", value, err)
+		}
+	}
+	for _, value := range []string{" held", "held ", "/tmp/a b"} {
+		if err := Validate(model.Target{Type: model.TargetFile, Value: value}); err != nil {
+			t.Errorf("Validate(file %q) = %v, want nil", value, err)
+		}
+	}
+}
+
+func TestResolveRejectsEmptyName(t *testing.T) {
+	for _, value := range []string{"", " ", "\t"} {
+		for _, exact := range []bool{false, true} {
+			pids, err := Resolve(model.Target{Type: model.TargetName, Value: value}, exact)
+			if err == nil || !strings.Contains(err.Error(), "must not be empty") {
+				t.Errorf("Resolve(name %q, exact=%v) = %v, %v; want the empty-name error", value, exact, pids, err)
+			}
+			if len(pids) != 0 {
+				t.Errorf("Resolve(name %q, exact=%v) returned PIDs %v", value, exact, pids)
+			}
+		}
 	}
 }
 

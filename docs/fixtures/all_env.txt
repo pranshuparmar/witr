@@ -1,0 +1,70 @@
+Snapshot    : webbox · Sat 2026-12-05 13:59:32 +00:00
+
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Environment : No environment variables found.
+
+----- [pid: 8123] -----
+Process     : python3 (pid 8123)
+Command     : python3 -m http.server 8000
+Environment : No environment variables found.
+
+----- [pid: 14233] -----
+Process     : node (pid 14233)
+Command     : node /srv/expense-manager/index.js
+Environment :
+  NODE_ENV=production
+  PORT=5000
+  PM2_HOME=/home/deploy/.pm2
+  PM2_USAGE=CLI
+  DATABASE_URL=postgres://app@127.0.0.1:5432/expenses
+  REDIS_URL=redis://127.0.0.1:6379
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  PWD=/srv/expense-manager
+
+----- [pid: 14290] -----
+Process     : ngrok (pid 14290)
+Command     : ngrok http 5000
+Environment : No environment variables found.
+
+----- [pid: 27310] -----
+Process     : rsync (pid 27310)
+Command     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
+Environment : No environment variables found.
+
+----- [pid: 27311] -----
+Process     : ssh (pid 27311)
+Command     : ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
+Environment : No environment variables found.
+
+----- [pid: 40140] -----
+Process     : sshd (pid 40140)
+Command     : sshd: deploy@pts/0
+Environment : No environment variables found.
+
+----- [pid: 40141] -----
+Process     : bash (pid 40141)
+Command     : -bash
+Environment : No environment variables found.
+
+Processes   : 8
+Not read    : 18
+  systemd (pid 1): can't read its environment (insufficient permissions)
+  systemd-journald (pid 402): can't read its environment (insufficient permissions)
+  systemd-logind (pid 455): can't read its environment (insufficient permissions)
+  cron (pid 690): can't read its environment (insufficient permissions)
+  sshd (pid 711): can't read its environment (insufficient permissions)
+  nginx (pid 1201): can't read its environment (insufficient permissions)
+  nginx (pid 1202): can't read its environment (insufficient permissions)
+  nginx (pid 1203): can't read its environment (insufficient permissions)
+  containerd (pid 1450): can't read its environment (insufficient permissions)
+  dockerd (pid 1480): can't read its environment (insufficient permissions)
+  postgres (pid 2010): can't read its environment (insufficient permissions)
+  postgres (pid 2011): can't read its environment (insufficient permissions)
+  postgres (pid 2012): can't read its environment (insufficient permissions)
+  postgres (pid 2013): can't read its environment (insufficient permissions)
+  containerd-shim (pid 3120): can't read its environment (insufficient permissions)
+  gunicorn (pid 3141): can't read its environment (insufficient permissions)
+  unattended-upgr (pid 33871): can't read its environment (insufficient permissions)
+  sshd (pid 40122): can't read its environment (insufficient permissions)

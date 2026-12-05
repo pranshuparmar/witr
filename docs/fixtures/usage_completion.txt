@@ -1,0 +1,1 @@
+Error: specify a shell: witr completion bash, zsh, fish or powershell

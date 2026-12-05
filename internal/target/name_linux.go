@@ -5,39 +5,22 @@ package target
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
+// ResolveName finds processes by name, and by command line only when no
+// process has that name, as on every OS.
 func ResolveName(name string, exact bool) ([]int, error) {
-	var procPIDs []int
+	var byName, byCmdline []int
 
 	entries, _ := os.ReadDir("/proc")
 	lowerName := strings.ToLower(name)
-	selfPid := os.Getpid()
-
-	// Build ignored PID set lazily — only resolve ancestry if we actually
-	// need to filter matches (avoids walking the chain on every invocation)
-	var ignoredPids map[int]bool
-	isIgnored := func(pid int) bool {
-		if pid == selfPid {
-			return true
-		}
-		if ignoredPids == nil {
-			ignoredPids = make(map[int]bool)
-			ignoredPids[selfPid] = true
-			if ancestry, err := procpkg.ResolveAncestry(selfPid); err == nil {
-				for _, p := range ancestry {
-					ignoredPids[p.PID] = true
-				}
-			}
-		}
-		return ignoredPids[pid]
-	}
+	skip, nameOnly := callerChain()
 
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -49,13 +32,13 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			continue
 		}
 
-		if isIgnored(pid) {
+		if skip[pid] {
 			continue
 		}
 
 		comm, err := os.ReadFile("/proc/" + e.Name() + "/comm")
 		if err == nil {
-			commLower := strings.ToLower(strings.TrimSpace(string(comm)))
+			commLower := strings.ToLower(programNameOf(e.Name(), strings.TrimSpace(string(comm))))
 			var match bool
 			if exact {
 				match = commLower == lowerName
@@ -63,9 +46,12 @@ func ResolveName(name string, exact bool) ([]int, error) {
 				match = strings.Contains(commLower, lowerName)
 			}
 			if match {
-				procPIDs = append(procPIDs, pid)
+				byName = append(byName, pid)
 				continue
 			}
+		}
+		if nameOnly[pid] || len(byName) > 0 {
+			continue
 		}
 
 		cmdline, err := os.ReadFile("/proc/" + e.Name() + "/cmdline")
@@ -79,9 +65,13 @@ func ResolveName(name string, exact bool) ([]int, error) {
 				match = strings.Contains(cmdLower, lowerName)
 			}
 			if match {
-				procPIDs = append(procPIDs, pid)
+				byCmdline = append(byCmdline, pid)
 			}
 		}
+	}
+	procPIDs := byName
+	if len(procPIDs) == 0 {
+		procPIDs = byCmdline
 	}
 
 	// Only consult systemd when the /proc scan found nothing. A running
@@ -112,24 +102,55 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	pids = append(pids, procUnique...)
 
 	if len(pids) == 0 {
-		return nil, fmt.Errorf("no running process or service named %q", name)
+		return nil, NotFound("no running process or service named %q", name)
 	}
 	return pids, nil
 }
 
-// resolveSystemdServiceMainPID tries to resolve a systemd service and returns its MainPID if running.
+// commLen is the longest name the kernel keeps for a process (TASK_COMM_LEN - 1).
+const commLen = 15
+
+// programNameOf is a process's name: its comm, or the program name from its
+// argv[0] when the kernel cut comm short (comm begins it) or comm is only the
+// main thread's name.
+func programNameOf(pid, comm string) string {
+	if len(comm) < commLen && !procpkg.MainThreadNamed(comm) {
+		return comm
+	}
+	cmdline, err := os.ReadFile("/proc/" + pid + "/cmdline")
+	if err != nil {
+		return comm
+	}
+	argv0, _, _ := strings.Cut(string(cmdline), "\x00")
+	return untruncated(procpkg.ProgramComm(comm, argv0), argv0, commLen)
+}
+
+// resolveSystemdServiceMainPID tries to resolve a systemd service and returns
+// its MainPID if running: a system service, or else one of the caller's own
+// user services.
 func resolveSystemdServiceMainPID(name string) (int, error) {
 	// Accept both foo and foo.service
 	svcName := name
 	if !strings.HasSuffix(svcName, ".service") {
 		svcName += ".service"
 	}
-	out, err := exec.Command("systemctl", "show", "-p", "MainPID", "--value", "--", svcName).Output()
+	pid, err := serviceMainPID("--system", svcName)
+	if err != nil && os.Geteuid() != 0 {
+		if userPID, userErr := serviceMainPID("--user", svcName); userErr == nil {
+			return userPID, nil
+		}
+	}
+	return pid, err
+}
+
+// serviceMainPID asks one service manager (scope "--system" or "--user") for
+// a service's main PID.
+func serviceMainPID(scope, svcName string) (int, error) {
+	out, err := sysbin.Command("systemctl", scope, "show", "-p", "MainPID", "--value", "--", svcName).Output()
 	if err != nil {
 		return 0, err
 	}
-	pidStr := strings.TrimSpace(string(out))
-	pid, err := strconv.Atoi(pidStr)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil || pid == 0 {
 		return 0, fmt.Errorf("service %q not running", svcName)
 	}

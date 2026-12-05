@@ -3,22 +3,26 @@ package source
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // isShell reports whether name (a lowercased command basename) is an interactive
 // shell or desktop launcher — a signal that a process was started by a user or
 // script rather than a service manager. Shared by detectShell and detectInit so
-// both agree on the definition.
+// both agree on the definition. Unix shells count with ".exe" too (Git Bash's
+// bash.exe, MSYS2, Cygwin); Windows' own only with it.
 func isShell(name string) bool {
 	switch name {
-	case "bash", "zsh", "sh", "fish", "csh", "tcsh", "ksh", "dash", "ash",
-		"cmd.exe", "powershell.exe", "pwsh.exe", "explorer.exe":
+	case "cmd.exe", "powershell.exe", "pwsh.exe", "explorer.exe":
+		return true
+	}
+	switch strings.TrimSuffix(name, ".exe") {
+	case "bash", "zsh", "sh", "fish", "csh", "tcsh", "ksh", "dash", "ash":
 		return true
 	}
 	return false
@@ -85,12 +89,17 @@ func detectShell(ancestry []model.Process) *model.Source {
 			return src
 		}
 
-		// Normalize for Windows by stripping common executable extensions for the map lookup
-		lookupName := base
-		lowerBase := strings.ToLower(base)
+		if runsSupervisor(ancestry[i]) {
+			continue
+		}
+
+		// Tools are matched whatever their case (macOS's framework Python runs
+		// as "Python") and, for Windows, without a common executable
+		// extension.
+		lookupName := strings.ToLower(base)
 		for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
-			if strings.HasSuffix(lowerBase, ext) {
-				lookupName = strings.TrimSuffix(lowerBase, ext)
+			if strings.HasSuffix(lookupName, ext) {
+				lookupName = strings.TrimSuffix(lookupName, ext)
 				break
 			}
 		}
@@ -105,7 +114,7 @@ func detectShell(ancestry []model.Process) *model.Source {
 		}
 
 		// Prefix matches for interpreters with versions or paths
-		if strings.HasPrefix(base, "python") || strings.HasPrefix(base, "node") {
+		if strings.HasPrefix(lookupName, "python") || strings.HasPrefix(lookupName, "node") {
 			src := &model.Source{
 				Type: model.SourceShell,
 				Name: base,
@@ -140,10 +149,17 @@ func enrichMultiplexer(src *model.Source, ancestry []model.Process) {
 			desc := "tmux session"
 			// TMUX holds the server's socket, its pid and the session id
 			// ("/tmp/tmux-1000/default,12345,3"), not the session's name.
+			// When the server isn't asked or can't answer, the id is what
+			// witr has: tmux takes it as -t '$3'.
 			parts := strings.Split(findEnvVar(ancestry, "TMUX"), ",")
-			if len(parts) == 3 && parts[0] != "" && parts[2] != "" {
-				if name := tmuxSessionName(parts[0], parts[2]); name != "" {
+			if len(parts) == 3 && parts[0] != "" && sessionID(parts[2]) {
+				if name := tmuxNames.Get(parts[0]+","+parts[2], func() string { return tmuxSessionName(parts[0], parts[2]) }); name != "" {
 					desc = fmt.Sprintf("tmux session '%s'", name)
+				} else {
+					desc = "tmux session $" + parts[2]
+					if dir := tmuxOpenFolder(parts[0]); dir != "" {
+						desc += ", name not read: other users can change " + dir
+					}
 				}
 			}
 			src.Description = desc
@@ -160,12 +176,34 @@ func enrichMultiplexer(src *model.Source, ancestry []model.Process) {
 	}
 }
 
+// sessionID reports whether s is a tmux session id as TMUX holds it: digits.
+func sessionID(s string) bool {
+	if s == "" || len(s) > 10 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// tmuxNames shares session names across a batch run, keyed by socket and id.
+var tmuxNames batch.Memo[string, string]
+
 // tmuxSessionName asks the tmux server on socket for the name of session id,
-// or returns "" when it can't.
+// or returns "" when it can't. The socket comes from TMUX in the process's
+// environment, which its user sets as they like: tmuxClient decides whether
+// and as whom to connect.
 var tmuxSessionName = func(socket, id string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "tmux", "-S", socket, "display-message", "-p", "-t", "$"+id, "#{session_name}").Output()
+	cmd := tmuxClient(ctx, socket, "display-message", "-p", "-t", "$"+id, "#{session_name}")
+	if cmd == nil {
+		return ""
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -183,4 +221,17 @@ func findEnvVar(ancestry []model.Process, key string) string {
 		}
 	}
 	return ""
+}
+
+// runsSupervisor reports whether p is an interpreter running a supervisor's or
+// app server's script. FreeBSD and macOS name a #! script's process after its
+// interpreter (python3.12 for /usr/local/bin/gunicorn), which isn't a tool the
+// user ran.
+func runsSupervisor(p model.Process) bool {
+	for _, name := range managerNames(p) {
+		if _, ok := knownSupervisors[name]; ok {
+			return true
+		}
+	}
+	return false
 }

@@ -3,60 +3,29 @@
 package proc
 
 import (
-	"fmt"
-	"os/exec"
+	"net"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// GetSocketStates returns all socket states for a given port
+// GetSocketStates returns the state of every TCP socket on port, from the
+// kernel's socket table: macOS 27 gives netstat started by witr an empty one.
 func GetSocketStates(port int) ([]model.SocketInfo, error) {
 	var sockets []model.SocketInfo
-
-	// Use netstat to get all socket states (not just LISTEN)
-	// netstat -an -p tcp shows all TCP connections with states
-	out, err := exec.Command("netstat", "-an", "-p", "tcp").Output()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get socket states: %w", err)
-	}
-
-	portSuffix := fmt.Sprintf(".%d", port)
-	portColonSuffix := fmt.Sprintf(":%d", port)
-
-	for line := range strings.Lines(string(out)) {
-		fields := strings.Fields(line)
-		if len(fields) < 6 {
+	for _, s := range protocolSockets("tcp") {
+		if s.Port != port {
 			continue
 		}
-
-		// Check if this line mentions our port
-		localAddr := fields[3]
-		if !strings.HasSuffix(localAddr, portSuffix) && !strings.HasSuffix(localAddr, portColonSuffix) {
-			continue
+		info := model.SocketInfo{Port: port, State: s.State, LocalAddr: s.Address}
+		if s.RemotePort != 0 {
+			info.RemoteAddr = net.JoinHostPort(s.RemoteAddress, strconv.Itoa(s.RemotePort))
 		}
-
-		// Parse the state (field 5)
-		state := fields[5]
-		remoteAddr := fields[4]
-
-		// Parse local address
-		address, _ := parseNetstatAddr(localAddr)
-
-		info := model.SocketInfo{
-			Port:       port,
-			State:      state,
-			LocalAddr:  address,
-			RemoteAddr: remoteAddr,
-		}
-
-		// Add explanation and workaround based on state
 		addStateExplanation(&info)
-
 		sockets = append(sockets, info)
 	}
-
 	return sockets, nil
 }
 
@@ -116,7 +85,7 @@ func addStateExplanation(info *model.SocketInfo) {
 	case "SYN_SENT":
 		info.Explanation = "Connection request sent, waiting for response"
 
-	case "SYN_RECEIVED":
+	case "SYN_RCVD", "SYN_RECEIVED": // macOS names it SYN_RCVD
 		info.Explanation = "Connection request received, sending acknowledgment"
 
 	case "CLOSING":
@@ -158,7 +127,7 @@ func CountSocketsByState(port int) map[string]int {
 // This determines TIME_WAIT duration (2 * MSL)
 func GetMSLDuration() int {
 	// Try to read from sysctl
-	out, err := exec.Command("sysctl", "-n", "net.inet.tcp.msl").Output()
+	out, err := sysbin.Command("sysctl", "-n", "net.inet.tcp.msl").Output()
 	if err != nil {
 		return 30000 // Default 30 seconds in milliseconds
 	}

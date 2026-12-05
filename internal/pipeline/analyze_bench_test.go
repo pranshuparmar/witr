@@ -76,3 +76,29 @@ func BenchmarkReadProcess(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkAnalyzeEachProcess explains every process one at a time, the way
+// separate `witr --pid N` runs would; BenchmarkAnalyzeAll is the same work as
+// `witr all`, with lookups shared across the run. The gap between them is
+// what the sharing saves on this host.
+func BenchmarkAnalyzeEachProcess(b *testing.B) {
+	list, err := procpkg.ListAll()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		for _, p := range list {
+			_, _ = AnalyzePID(AnalyzeConfig{PID: p.PID})
+		}
+	}
+}
+
+func BenchmarkAnalyzeAll(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, _, err := AnalyzeAll(AllConfig{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

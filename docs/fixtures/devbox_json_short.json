@@ -1,0 +1,43 @@
+{
+  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "Hostname": "devbox",
+  "Version": "v0.4.0",
+  "BootedAt": "2026-12-02T13:59:32.436Z",
+  "Total": 20,
+  "Filters": {
+    "Containers": [
+      "shop"
+    ]
+  },
+  "Processes": [],
+  "Errors": [
+    {
+      "Target": {
+        "Type": "container",
+        "Value": "shop-web-1"
+      },
+      "Error": "container shop-web-1 has no process visible from here; witr --container shop-web-1 shows the container"
+    },
+    {
+      "Target": {
+        "Type": "container",
+        "Value": "shop-api-1"
+      },
+      "Error": "container shop-api-1 has no process visible from here; witr --container shop-api-1 shows the container"
+    },
+    {
+      "Target": {
+        "Type": "container",
+        "Value": "shop-db-1"
+      },
+      "Error": "container shop-db-1 has no process visible from here; witr --container shop-db-1 shows the container"
+    },
+    {
+      "Target": {
+        "Type": "container",
+        "Value": "shop-cache-1"
+      },
+      "Error": "container shop-cache-1 has no process visible from here; witr --container shop-cache-1 shows the container"
+    }
+  ]
+}

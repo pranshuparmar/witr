@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -44,6 +45,20 @@ func TestToJSONIsValidAndIncludesKeyFields(t *testing.T) {
 		if _, ok := decoded[key]; !ok {
 			t.Errorf("ToJSON output missing top-level field %q", key)
 		}
+	}
+}
+
+// TestToJSONOmitsEnv keeps environment variables, which often hold secrets,
+// out of the full report: only --env --json prints them.
+func TestToJSONOmitsEnv(t *testing.T) {
+	t.Parallel()
+
+	s, err := ToJSON(jsonFixture())
+	if err != nil {
+		t.Fatalf("ToJSON returned error: %v", err)
+	}
+	if strings.Contains(s, `"Env"`) || strings.Contains(s, "FOO=bar") {
+		t.Errorf("ToJSON should not include environment variables; got:\n%s", s)
 	}
 }
 
@@ -175,5 +190,75 @@ func TestToEnvJSON(t *testing.T) {
 	}
 	if len(got.Env) != 2 || got.Env[0] != "FOO=bar" {
 		t.Errorf("ToEnvJSON env = %v", got.Env)
+	}
+}
+
+// Each view of the main command names the target it answers (on --short,
+// the process itself), so one entry of several targets' list stands on its
+// own. witr all's entries don't: their PID says which process each is.
+func TestViewJSONNamesTarget(t *testing.T) {
+	t.Parallel()
+	r := jsonFixture()
+	want := `"Target": {
+    "Type": "name",
+    "Value": "nginx"
+  }`
+	for name, render := range map[string]func(model.Result) (string, error){
+		"tree": ToTreeJSON, "warnings": ToWarningsJSON, "env": ToEnvJSON,
+	} {
+		s, err := render(r)
+		if err != nil || !strings.HasPrefix(s, "{\n  "+want) {
+			t.Errorf("%s: Target should come first:\n%s", name, s)
+		}
+	}
+
+	s, err := ToShortJSON(r)
+	var short []struct {
+		PID    int
+		Target *model.Target
+	}
+	if err != nil || json.Unmarshal([]byte(s), &short) != nil || len(short) != 2 {
+		t.Fatalf("short: %v\n%s", err, s)
+	}
+	if short[0].Target != nil || short[1].Target == nil || *short[1].Target != r.Target {
+		t.Errorf("short: only the process itself should name the target: %+v", short)
+	}
+
+	for _, view := range []AllView{AllShort, AllTree, AllWarnings, AllEnv} {
+		js, err := AllToJSON(model.Snapshot{Results: []model.Result{r}}, view)
+		if err != nil || strings.Contains(js, `"Target"`) {
+			t.Errorf("witr all view %v shouldn't carry Target (%v):\n%s", view, err, js)
+		}
+	}
+}
+
+// A start time witr couldn't read is left out, as a container's is, rather
+// than printed as 0001-01-01T00:00:00Z; a known one stays.
+func TestToJSONLeavesOutUnknownStartTimes(t *testing.T) {
+	r := jsonFixture()
+	started := time.Date(2026, 12, 5, 6, 0, 0, 0, time.UTC)
+	r.Ancestry[0].StartedAt = started
+	out, err := ToJSON(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Process  map[string]any
+		Ancestry []map[string]any
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := got.Process["StartedAt"]; ok {
+		t.Errorf("Process.StartedAt = %v for an unknown start time, want it left out", v)
+	}
+	if v, ok := got.Ancestry[1]["StartedAt"]; ok {
+		t.Errorf("Ancestry[1].StartedAt = %v for an unknown start time, want it left out", v)
+	}
+	if v := got.Ancestry[0]["StartedAt"]; v != started.Format(time.RFC3339) {
+		t.Errorf("Ancestry[0].StartedAt = %v, want %s", v, started.Format(time.RFC3339))
+	}
+	if strings.Contains(out, "0001-01-01") {
+		t.Errorf("the zero time is printed:\n%s", out)
 	}
 }

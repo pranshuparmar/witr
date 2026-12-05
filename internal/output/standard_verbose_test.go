@@ -106,3 +106,84 @@ func fdLabel() string {
 	label, _ := fdSummary(model.Process{})
 	return label
 }
+
+// macOS counts I/O bytes but not operations: no "(0 ops)" beside them.
+func TestRenderStandardVerboseIOWithoutOps(t *testing.T) {
+	r := richVerboseResult()
+	proc := r.Ancestry[len(r.Ancestry)-1]
+	proc.IO = model.IOStats{ReadBytes: 76 * 1024, WriteBytes: 0}
+	r.Ancestry[len(r.Ancestry)-1] = proc
+	r.Process = proc
+
+	for _, color := range []bool{false, true} {
+		var buf bytes.Buffer
+		RenderStandard(&buf, r, color, true)
+		out := buf.String()
+		if !strings.Contains(out, "76.0 KB") || strings.Contains(out, "ops)") {
+			t.Errorf("color=%v: want the bytes without an op count\n---\n%s", color, out)
+		}
+	}
+	var buf bytes.Buffer
+	RenderStandard(&buf, richVerboseResult(), false, true)
+	if !strings.Contains(buf.String(), "(100 ops)") {
+		t.Errorf("op counts should still show where the system has them\n---\n%s", buf.String())
+	}
+}
+
+// A lock note goes under the Locks list, or on the Locks line when witr
+// shows no lock (a FreeBSD flock it couldn't tell is the process's), and is
+// sanitized like a path (an escape shows as text).
+func TestRenderStandardLockNote(t *testing.T) {
+	const note = "1 flock lock not shown: witr couldn't tell whether this process holds it (sudo may)."
+	for _, c := range []struct {
+		locked []string
+		want   string
+	}{
+		{nil, "Locks       : " + note + `\x1b[2J` + "\n"},
+		{[]string{"/var/run/a.lock"}, "Locks       : /var/run/a.lock\n              " + note + `\x1b[2J` + "\n"},
+	} {
+		r := richVerboseResult()
+		r.FileContext = &model.FileContext{LockedFiles: c.locked, LockNote: note + "\x1b[2J"}
+		var buf bytes.Buffer
+		RenderStandard(&buf, r, false, true)
+		out := buf.String()
+		if !strings.Contains(out, c.want) || strings.Contains(out, "\x1b") {
+			t.Errorf("locked %q: output lacks %q or keeps the escape\n---\n%s", c.locked, c.want, out)
+		}
+	}
+	r := richVerboseResult()
+	r.FileContext = &model.FileContext{LockedFiles: []string{"/var/run/a.lock"}}
+	var buf bytes.Buffer
+	RenderStandard(&buf, r, false, true)
+	if strings.Contains(buf.String(), "flock lock not shown") {
+		t.Errorf("a note appeared without one\n---\n%s", buf.String())
+	}
+}
+
+// R2: where witr can't read the process's own open-file limit (macOS), the
+// report gives the count alone, not a limit it doesn't know.
+func TestRenderStandardVerboseUnknownLimit(t *testing.T) {
+	r := richVerboseResult()
+	proc := r.Ancestry[len(r.Ancestry)-1]
+	proc.FDCount, proc.FDLimit, proc.FDLimitUnknown = 3008, 0, true
+	r.Ancestry[len(r.Ancestry)-1] = proc
+	r.Process = proc
+	r.FileContext = &model.FileContext{OpenFiles: 3008, FileLimitUnknown: true, LockedFiles: []string{"/tmp/x.lock"}}
+
+	for _, color := range []bool{false, true} {
+		var buf bytes.Buffer
+		RenderStandard(&buf, r, color, true)
+		out := stripANSI(buf.String())
+		if !strings.Contains(out, "Open Files  : 3008\n") {
+			t.Errorf("color=%v: want the open-file count alone\n---\n%s", color, out)
+		}
+		if label := fdLabel(); label == "File Descriptors" && !strings.Contains(out, label+": 3008\n") {
+			t.Errorf("color=%v: want the descriptor count alone\n---\n%s", color, out)
+		}
+		for _, bad := range []string{"unlimited", "3008 of", "3008/"} {
+			if strings.Contains(out, bad) {
+				t.Errorf("color=%v: output claims a limit (%q)\n---\n%s", color, bad, out)
+			}
+		}
+	}
+}

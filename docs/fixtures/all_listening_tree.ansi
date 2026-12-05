@@ -1,0 +1,17 @@
+[94mSnapshot[0m    : webbox · Sat 2026-12-05 13:59:32 +00:00
+
+[95m[0m[90msystemd (pid 1)[0m
+[95m├─ [0msshd [90m(pid 711)[0m  [96msystemd: ssh.service[0m
+[95m│  └─ [0m[90msshd (pid 40122)[0m
+[95m│     └─ [0m[90msshd (pid 40140)[0m
+[95m│        └─ [0m[90mbash (pid 40141)[0m
+[95m│           ├─ [0mpython3 [90m(pid 8123)[0m  [96mshell: bash[0m  [91m⚠ 1[0m
+[95m│           └─ [0mngrok [90m(pid 14290)[0m  [96mshell: bash[0m
+[95m├─ [0mnginx [90m(pid 1201)[0m  [96msystemd: nginx.service[0m
+[95m├─ [0mdockerd [90m(pid 1480)[0m  [96msystemd: docker.service[0m
+[95m├─ [0mpostgres [90m(pid 2010)[0m  [96msystemd: postgresql@16-main.service[0m
+[95m└─ [0m[90mPM2 v5.3.1: God (pid 5034)[0m
+[95m   └─ [0mnode [90m(pid 14233)[0m  [96msupervisor: pm2[0m
+
+[94mProcesses[0m   : 7 of 26 match
+[91mWarnings[0m    : 1 process with warnings (witr all --warnings)

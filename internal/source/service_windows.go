@@ -27,6 +27,7 @@ func detectWindowsService(ancestry []model.Process) *model.Source {
 			src := &model.Source{
 				Type: model.SourceWindowsService,
 				Name: p.Service,
+				Logs: windowsServiceLogs,
 				Details: map[string]string{
 					"manager": "services.exe",
 					"service": p.Service,
@@ -50,6 +51,7 @@ func detectWindowsService(ancestry []model.Process) *model.Source {
 			return &model.Source{
 				Type: model.SourceWindowsService,
 				Name: "Service Control Manager",
+				Logs: windowsServiceLogs,
 				Details: map[string]string{
 					"manager": "services.exe",
 				},
@@ -72,6 +74,7 @@ func detectWindowsService(ancestry []model.Process) *model.Source {
 				Name:        name,
 				Description: description,
 				UnitFile:    registryKey,
+				Logs:        windowsServiceLogs,
 				Details: map[string]string{
 					"manager": "services.exe",
 				},

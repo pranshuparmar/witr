@@ -1,0 +1,7 @@
+{
+  "Target": {
+    "Type": "file",
+    "Value": "nothing-here"
+  },
+  "Error": "file /home/deploy/nothing-here does not exist"
+}

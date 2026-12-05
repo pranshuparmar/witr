@@ -27,21 +27,3 @@ func TestStripAnsi(t *testing.T) {
 		}
 	}
 }
-
-func TestNormalizeRow(t *testing.T) {
-	tests := []struct {
-		in   string
-		want string
-	}{
-		{"  a   b  c ", "a b c"},
-		{"single", "single"},
-		{"\t tabbed \t row ", "tabbed row"},
-		{"   ", ""},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := normalizeRow(tt.in); got != tt.want {
-			t.Errorf("normalizeRow(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}

@@ -4,24 +4,35 @@ package app
 
 import (
 	"io"
-	"os"
 
 	"golang.org/x/sys/windows"
+)
+
+// Console mode calls. Variables for tests.
+var (
+	getConsoleMode = windows.GetConsoleMode
+	setConsoleMode = windows.SetConsoleMode
 )
 
 // enableVirtualTerminal turns on ANSI escape-sequence processing for a Windows
 // console so colored output renders instead of printing raw escape codes (e.g.
 // "←[0m"). Some console hosts and elevated launches start with it disabled.
-// It is best-effort: if the destination isn't a console, the call is skipped.
-func enableVirtualTerminal(w io.Writer) {
-	f, ok := w.(*os.File)
+// It reports whether the escape codes will be read: false for a console that
+// refuses the mode (the legacy console, Windows before 10), where output
+// goes without color. A terminal that isn't a console (mintty) reads them
+// itself.
+func enableVirtualTerminal(w io.Writer) bool {
+	f, ok := fileOf(w)
 	if !ok {
-		return
+		return true
 	}
 	handle := windows.Handle(f.Fd())
 	var mode uint32
-	if err := windows.GetConsoleMode(handle, &mode); err != nil {
-		return
+	if err := getConsoleMode(handle, &mode); err != nil {
+		return true
 	}
-	_ = windows.SetConsoleMode(handle, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+	if mode&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
+		return true
+	}
+	return setConsoleMode(handle, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) == nil
 }

@@ -1,0 +1,5 @@
+systemd[0m ([90mpid 1[0m)[95m → [0msystemd[0m ([90mpid 2200[0m)[95m → [0m[92mcode[0m ([90mpid 3400[0m)
+systemd[0m ([90mpid 1[0m)[95m → [0msystemd[0m ([90mpid 2200[0m)[95m → [0mcode[0m ([90mpid 3400[0m)[95m → [0m[92mcode[0m ([90mpid 3410[0m)
+systemd[0m ([90mpid 1[0m)[95m → [0msystemd[0m ([90mpid 2200[0m)[95m → [0mcode[0m ([90mpid 3400[0m)[95m → [0m[92mcode[0m ([90mpid 3455[0m)
+systemd[0m ([90mpid 1[0m)[95m → [0msystemd[0m ([90mpid 2200[0m)[95m → [0mcode[0m ([90mpid 3400[0m)[95m → [0m[92mcode[0m ([90mpid 3470[0m)
+systemd[0m ([90mpid 1[0m)[95m → [0msystemd[0m ([90mpid 2200[0m)[95m → [0mcode[0m ([90mpid 3400[0m)[95m → [0m[92mcode[0m ([90mpid 3520[0m)

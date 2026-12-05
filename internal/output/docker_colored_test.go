@@ -26,7 +26,7 @@ func TestRenderContainerFallbackColoredVerbose(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderContainerFallback(&buf, "port 8080", match, true, true) // colored + verbose
+	RenderContainerFallback(&buf, "port 8080", match, nil, true, true) // colored + verbose
 	out := buf.String()
 
 	for _, want := range []string{

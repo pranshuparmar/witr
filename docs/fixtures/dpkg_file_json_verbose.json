@@ -1,0 +1,150 @@
+{
+  "Target": {
+    "Type": "file",
+    "Value": "/var/lib/dpkg//lock-frontend"
+  },
+  "ResolvedTarget": "unattended-upgr",
+  "Process": {
+    "PID": 33871,
+    "PPID": 1,
+    "Command": "unattended-upgr",
+    "Cmdline": "/usr/bin/python3 /usr/bin/unattended-upgrade --download-only",
+    "Exe": "",
+    "StartedAt": "2026-12-05T13:55:32.436Z",
+    "User": "root",
+    "CPUPercent": 3.8,
+    "MemoryRSS": 60817408,
+    "MemoryPercent": 1.416015625,
+    "WorkingDir": "",
+    "GitRepo": "",
+    "GitBranch": "",
+    "Container": "",
+    "Service": "",
+    "Sockets": null,
+    "Health": "healthy",
+    "Forked": "not-forked",
+    "ExeDeleted": false,
+    "Memory": {
+      "VMS": 125829120,
+      "RSS": 60817408,
+      "VMSMB": 120,
+      "RSSMB": 58,
+      "Shared": 18874368,
+      "Text": 0,
+      "Lib": 0,
+      "Data": 0,
+      "Dirty": 0
+    },
+    "IO": {
+      "ReadBytes": 0,
+      "WriteBytes": 0,
+      "ReadOps": 0,
+      "WriteOps": 0
+    }
+  },
+  "RestartCount": 0,
+  "Ancestry": [
+    {
+      "PID": 1,
+      "PPID": 0,
+      "Command": "systemd",
+      "Cmdline": "/sbin/init",
+      "Exe": "",
+      "StartedAt": "2026-11-14T13:59:32.436Z",
+      "User": "root",
+      "CPUPercent": 0.1,
+      "MemoryRSS": 13631488,
+      "MemoryPercent": 0.3173828125,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "",
+      "Sockets": null,
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false,
+      "Memory": {
+        "VMS": 0,
+        "RSS": 0,
+        "VMSMB": 0,
+        "RSSMB": 0,
+        "Shared": 0,
+        "Text": 0,
+        "Lib": 0,
+        "Data": 0,
+        "Dirty": 0
+      },
+      "IO": {
+        "ReadBytes": 0,
+        "WriteBytes": 0,
+        "ReadOps": 0,
+        "WriteOps": 0
+      }
+    },
+    {
+      "PID": 33871,
+      "PPID": 1,
+      "Command": "unattended-upgr",
+      "Cmdline": "/usr/bin/python3 /usr/bin/unattended-upgrade --download-only",
+      "Exe": "",
+      "StartedAt": "2026-12-05T13:55:32.436Z",
+      "User": "root",
+      "CPUPercent": 3.8,
+      "MemoryRSS": 60817408,
+      "MemoryPercent": 1.416015625,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "",
+      "Sockets": null,
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false,
+      "Memory": {
+        "VMS": 125829120,
+        "RSS": 60817408,
+        "VMSMB": 120,
+        "RSSMB": 58,
+        "Shared": 18874368,
+        "Text": 0,
+        "Lib": 0,
+        "Data": 0,
+        "Dirty": 0
+      },
+      "IO": {
+        "ReadBytes": 0,
+        "WriteBytes": 0,
+        "ReadOps": 0,
+        "WriteOps": 0
+      }
+    }
+  ],
+  "Source": {
+    "Type": "systemd",
+    "Name": "apt-daily-upgrade.service",
+    "Description": "Daily apt upgrade and clean activities",
+    "UnitFile": "/lib/systemd/system/apt-daily-upgrade.service",
+    "Logs": "journalctl -u apt-daily-upgrade.service",
+    "Details": null
+  },
+  "Warnings": null,
+  "SocketInfo": null,
+  "ResourceContext": {
+    "EnergyImpact": "Low",
+    "PreventsSleep": false,
+    "ThermalState": "",
+    "AppNapped": false,
+    "CPUUsage": 3.8,
+    "MemoryUsage": 0
+  },
+  "FileContext": {
+    "OpenFiles": 0,
+    "FileLimit": 0,
+    "LockedFiles": [
+      "/var/lib/dpkg/lock-frontend (WRITE)",
+      "/var/lib/dpkg/lock (WRITE)"
+    ]
+  }
+}

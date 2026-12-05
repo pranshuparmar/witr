@@ -3,7 +3,6 @@
 package proc
 
 import (
-	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -11,7 +10,7 @@ import (
 // GetCmdline returns the command line for a given PID
 func GetCmdline(pid int) string {
 	// FreeBSD syntax: ps -p <pid> -o args
-	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "args").Output()
+	out, err := toolCommand("ps", "-p", strconv.Itoa(pid), "-o", "args").Output()
 	if err != nil {
 		return "(unknown)"
 	}

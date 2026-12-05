@@ -21,5 +21,6 @@ type Source struct {
 	Name        string
 	Description string
 	UnitFile    string
+	Logs        string // where to read its logs, e.g. a journalctl command
 	Details     map[string]string
 }

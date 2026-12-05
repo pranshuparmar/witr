@@ -1,9 +1,11 @@
-// check-fixtures.mjs — verify the browser engine reproduces witr's real output.
+// check-fixtures.mjs — verify the playground reproduces witr's real output.
 //
-// Fixtures under docs/fixtures/ are generated from witr's actual output
-// package (see fixtures/gen). This runs the JS engine over the same world with
-// the same pinned clock and asserts byte-for-byte equality — the guarantee that
-// the playground never lies about what `witr` prints.
+// Fixtures under docs/fixtures/ are generated with witr's own code (see
+// fixtures/gen): each is a command line on one of the playground's worlds,
+// what witr prints for it and its exit code. This types every command line
+// into the playground's shell, on the same world with the same pinned clock,
+// and asserts the same bytes and the same exit code: the guarantee that the
+// playground never lies about what `witr` prints.
 //
 //   node docs/scripts/check-fixtures.mjs
 //
@@ -12,49 +14,79 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { Engine } from '../js/engine.js';
+import { Shell } from '../js/shell.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturesDir = join(here, '..', 'fixtures');
-const world = JSON.parse(readFileSync(join(here, '..', 'worlds', 'webbox.json'), 'utf8'));
+const worlds = Object.fromEntries(['webbox', 'devbox'].map((name) =>
+  [name, JSON.parse(readFileSync(join(here, '..', 'worlds', `${name}.json`), 'utf8'))]));
 const meta = JSON.parse(readFileSync(join(fixturesDir, '_meta.json'), 'utf8'));
+// The playground shows the version witr's VERSION file names, as the live
+// site reads it from main.
+const version = 'v' + readFileSync(join(here, '..', '..', 'internal', 'version', 'VERSION'), 'utf8').trim().replace(/^v/, '');
 
 const NOW = meta.generatedAtMs;
 
-function flagsFor(mode, color) {
-  const f = {
-    short: mode === 'short', tree: mode === 'tree', json: false,
-    env: mode === 'env', warnings: mode === 'warnings',
-    verbose: mode === 'verbose', exact: false, color,
-  };
-  return f;
+// shell is a fresh playground shell on the world, at the pinned time.
+function shell(world) {
+  const sh = new Shell(structuredClone(worlds[world]));
+  sh.setVersion(version);
+  sh.engine.setNow(() => NOW);
+  return sh;
 }
 
-function runCase(c, color) {
-  const eng = new Engine(world);
-  eng.setNow(() => NOW);
-  const target = { type: c.kind, value: c.value };
-  const { text } = eng.run({ targets: [target], flags: flagsFor(c.mode, color) });
-  return text;
+// withNoColor adds --no-color as an option, before any "--".
+function withNoColor(line) {
+  const i = line.indexOf(' -- ');
+  return i >= 0 ? `${line.slice(0, i)} --no-color${line.slice(i)}` : `${line} --no-color`;
 }
 
 let failed = 0;
 let passed = 0;
 
+function check(label, golden, got, wantExit, gotExit, action) {
+  if (got === golden && gotExit === wantExit && !action) {
+    passed++;
+    return;
+  }
+  failed++;
+  console.error(`\n✗ MISMATCH ${label}: exit ${gotExit}${action ? ` (${action})` : ''}, want ${wantExit}`);
+  printDiff(golden, got);
+}
+
 for (const c of meta.cases) {
-  for (const [color, ext] of [[false, '.txt'], [true, '.ansi']]) {
+  for (const ext of c.exts) {
     const path = join(fixturesDir, c.name + ext);
     if (!existsSync(path)) { console.error(`✗ ${c.name}${ext}: golden file missing`); failed++; continue; }
     const golden = readFileSync(path, 'utf8');
-    const got = runCase(c, color);
-    if (got === golden) {
-      passed++;
-    } else {
-      failed++;
-      console.error(`\n✗ MISMATCH ${c.name}${ext} (${c.mode} ${c.kind} ${c.value})`);
-      printDiff(golden, got);
-    }
+    // .txt is witr without colour (usage cases: without a terminal, as they
+    // were run); .ansi with; .json needs neither.
+    const line = ext === '.txt' && c.kind !== 'usage' ? withNoColor(c.line) : c.line;
+    const r = shell(c.world).exec(line);
+    check(`${c.name}${ext} (${line})`, golden, r.output, c.exit, r.exit, r.action);
   }
+}
+
+// The playground's help texts are cobra's own.
+for (const [name, line] of [['help_witr', 'witr --help'], ['help_witr', 'witr help'], ['help_witr_all', 'witr all --help'], ['help_witr_all', 'witr help all']]) {
+  const golden = readFileSync(join(fixturesDir, name + '.txt'), 'utf8');
+  const r = shell('webbox').exec(line);
+  check(`${name}.txt (${line})`, golden, r.output, 0, r.exit, r.action);
+}
+
+// Grouped short flags read as the real CLI splits them.
+for (const [grouped, spelled] of [
+  ['witr -sp 2010', 'witr --short --pid 2010'],
+  ['witr -sp2010', 'witr --short --pid 2010'],
+  ['witr -tp=8123', 'witr --tree --pid 8123'],
+  ['witr all -sp 2010,8123', 'witr all --short --pid 2010,8123'],
+  ['witr -sz', 'witr -s -z'],
+  ['witr -s=false --pid 2010', 'witr --pid 2010'],
+  ['witr --json=0 --tree=T --pid 2010', 'witr --tree --pid 2010'],
+]) {
+  const a = shell('webbox').exec(grouped);
+  const b = shell('webbox').exec(spelled);
+  check(`${grouped} vs ${spelled}`, b.output, a.output, b.exit, a.exit, a.action);
 }
 
 console.log(`\n${failed === 0 ? '✓' : '✗'} fixtures: ${passed} passed, ${failed} failed`);

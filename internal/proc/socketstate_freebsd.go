@@ -4,10 +4,11 @@ package proc
 
 import (
 	"fmt"
-	"os/exec"
+	"net"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -17,48 +18,52 @@ func GetSocketStates(port int) ([]model.SocketInfo, error) {
 
 	// Use netstat to get all socket states (not just LISTEN)
 	// netstat -an -p tcp shows all TCP connections with states
-	out, err := exec.Command("netstat", "-an", "-p", "tcp").Output()
+	out, err := sysbin.Command("netstat", "-an", "-p", "tcp").Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get socket states: %w", err)
 	}
+	for _, info := range parseNetstatSockets(string(out), port) {
+		addStateExplanation(&info)
+		sockets = append(sockets, info)
+	}
+	return sockets, nil
+}
 
-	portSuffix := fmt.Sprintf(".%d", port)
-	portColonSuffix := fmt.Sprintf(":%d", port)
-
-	for line := range strings.Lines(string(out)) {
+// parseNetstatSockets reads the sockets on port from `netstat -an -p tcp`
+// (Proto Recv-Q Send-Q Local Foreign State). Its addresses end in .port; they
+// are given as the other systems give them: the local address alone, with a
+// wildcard as 0.0.0.0 or ::, and the remote end as ip:port, or "" when there is
+// none (*.*).
+func parseNetstatSockets(out string, port int) []model.SocketInfo {
+	var sockets []model.SocketInfo
+	for line := range strings.Lines(out) {
 		fields := strings.Fields(line)
 		if len(fields) < 6 {
 			continue
 		}
-
-		// Check if this line mentions our port
-		localAddr := fields[3]
-		if !strings.HasSuffix(localAddr, portSuffix) && !strings.HasSuffix(localAddr, portColonSuffix) {
+		proto := fields[0] // tcp4, tcp6 or tcp46
+		local, localPort := parseSockstatAddr(fields[3], proto)
+		if localPort != port {
 			continue
 		}
-
-		// Parse the state (field 5)
-		state := fields[5]
-		remoteAddr := fields[4]
-
-		// Parse local address
-		proto := fields[0] // tcp4 or tcp6
-		address, _ := parseSockstatAddr(localAddr, proto)
-
-		info := model.SocketInfo{
-			Port:       port,
-			State:      state,
-			LocalAddr:  address,
-			RemoteAddr: remoteAddr,
+		if local == "*" {
+			local = "0.0.0.0"
+			if strings.Contains(proto, "6") {
+				local = "::"
+			}
 		}
-
-		// Add explanation and workaround based on state
-		addStateExplanation(&info)
-
-		sockets = append(sockets, info)
+		remote := ""
+		if ip, p := parseSockstatAddr(fields[4], proto); p > 0 && ip != "" && ip != "*" {
+			remote = net.JoinHostPort(ip, strconv.Itoa(p))
+		}
+		sockets = append(sockets, model.SocketInfo{
+			Port:       port,
+			State:      fields[5],
+			LocalAddr:  local,
+			RemoteAddr: remote,
+		})
 	}
-
-	return sockets, nil
+	return sockets
 }
 
 // GetSocketStateForPort returns the most relevant socket state for a port
@@ -135,7 +140,7 @@ func addStateExplanation(info *model.SocketInfo) {
 // This determines TIME_WAIT duration (2 * MSL)
 func GetMSLDuration() int {
 	// Try to read from sysctl
-	out, err := exec.Command("sysctl", "-n", "net.inet.tcp.msl").Output()
+	out, err := sysbin.Command("sysctl", "-n", "net.inet.tcp.msl").Output()
 	if err != nil {
 		return 30000 // Default 30 seconds in milliseconds
 	}

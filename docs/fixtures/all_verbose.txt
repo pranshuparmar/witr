@@ -1,0 +1,40 @@
+Snapshot    : webbox · Sat 2026-12-05 13:59:32 +00:00
+
+----- [pid: 14233] -----
+Target      : node
+
+Process     : node (pid 14233)
+User        : deploy
+Command     : node /srv/expense-manager/index.js
+Started     : 2 days ago (Thu 2026-12-03 13:59:32 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+
+Source      : pm2 (supervisor)
+Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Logs        : pm2 logs
+
+Working Dir : /srv/expense-manager
+Git Repo    : expense-manager (main)
+Sockets     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
+              127.0.0.1:51744 → 127.0.0.1:5432 (TCP | ESTABLISHED)
+
+CPU (avg)   : 2.3%
+
+Memory:
+  Virtual  : 1.1 GB
+  Resident : 179.0 MB
+  Shared   : 40.0 MB
+  Code     : 80.0 MB
+  Data     : 140.0 MB
+
+I/O Statistics:
+  Read  : 15.0 MB (2140 ops)
+  Write : 4.0 MB (512 ops)
+
+File Descriptors: 34/1024
+
+Threads: 11
+
+Processes   : 1 of 26 match

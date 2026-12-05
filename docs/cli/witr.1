@@ -1,5 +1,5 @@
 .nh
-.TH "WITR" "1" "Nov 2026" "" ""
+.TH "WITR" "1" "Dec 2026" "" ""
 
 .SH NAME
 witr - Why is this running?
@@ -14,7 +14,7 @@ witr explains why a process is running, found by name, PID, port, container or o
 
 
 .SH OPTIONS
-\fB-c\fP, \fB--container\fP=[]
+\fB-c\fP, \fB--container\fP=
 	container(s) to look up (repeatable)
 
 .PP
@@ -23,10 +23,10 @@ witr explains why a process is running, found by name, PID, port, container or o
 
 .PP
 \fB-x\fP, \fB--exact\fP[=false]
-	use exact name matching (no substring search)
+	match the whole name, or a whole command-line argument (no substring search)
 
 .PP
-\fB-f\fP, \fB--file\fP=[]
+\fB-f\fP, \fB--file\fP=
 	file(s) held open by a process (repeatable)
 
 .PP
@@ -46,11 +46,11 @@ witr explains why a process is running, found by name, PID, port, container or o
 	disable colorized output
 
 .PP
-\fB-p\fP, \fB--pid\fP=[]
+\fB-p\fP, \fB--pid\fP=
 	pid(s) to look up (repeatable)
 
 .PP
-\fB-o\fP, \fB--port\fP=[]
+\fB-o\fP, \fB--port\fP=
 	port(s) to look up (repeatable)
 
 .PP
@@ -83,7 +83,7 @@ Clean: process found, no warnings
 Warnings: process found but has one or more warnings
 .TP
 \fB2\fP
-Not found: no matching process or service
+Not found: no matching process, service or container
 .TP
 \fB3\fP
 Permission denied: insufficient privileges (retry with sudo)
@@ -92,7 +92,7 @@ Permission denied: insufficient privileges (retry with sudo)
 Invalid input: bad arguments or ambiguous match
 .TP
 \fB5\fP
-Internal error: an unexpected failure occurred
+Internal error: an unexpected failure occurred, or a container runtime didn't answer in time
 .TP
 \fB6\fP
 Cause unknown: process found, but what started it can't be traced (not used on Windows)
@@ -153,4 +153,12 @@ With several targets, the most severe result wins. Cause unknown ranks above war
   # Mixed inputs
   witr redis-server --pid 1234 --port 8080
 
+  # Every running process, or every one that matches (see witr all --help)
+  witr all --summary
+  witr all nginx
+
 .EE
+
+
+.SH SEE ALSO
+\fBwitr-all(1)\fP, \fBwitr-completion(1)\fP

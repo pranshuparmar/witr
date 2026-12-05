@@ -17,30 +17,36 @@ func resolveDockerProxyContainer(cmdline string) string {
 	if !ok {
 		return ""
 	}
-	c := ResolveContainerByPort(port, proto)
+	c, _ := ResolveContainerByPort(port, proto)
 	if c == nil {
 		return ""
 	}
-	return "forwards to docker: " + c.Name + " (id " + shortID(c.ID) + ")"
+	return "forwards to docker: " + c.Name + " (id " + model.ShortContainerID(c.ID) + ")"
 }
 
 // portForwarders are processes that hold host ports for containers, each
 // serving every port it publishes, so only the runtime can say which
 // container a port belongs to: Docker Desktop's backend on Windows and macOS
 // (older releases: vpnkit and com.docker.proxy) and, on Windows, the relay
-// for a WSL2 VM's ports; rootless Podman's rootlessport and pasta; and
-// RootlessKit, behind rootless nerdctl and Docker's rootless mode.
+// for a WSL2 VM's ports; rootless Podman's rootlessport and pasta, and
+// gvproxy, which publishes the ports of a Podman machine's VM (macOS,
+// Windows); RootlessKit, behind rootless nerdctl and Docker's rootless
+// mode; and conmon, which holds the ports of a rootful Podman container whose
+// traffic the firewall forwards.
 var portForwarders = map[string]bool{
+	"conmon":                 true,
 	"com.docker.backend.exe": true,
 	"com.docker.proxy.exe":   true,
 	"vpnkit.exe":             true,
 	"wslrelay.exe":           true,
+	"gvproxy.exe":            true,
 	"com.docker.backend":     true,
 	"com.docker.vpnkit":      true,
 	"vpnkit-bridge":          true,
 	"rootlessport":           true,
 	"rootlesskit":            true,
 	"pasta":                  true,
+	"gvproxy":                true,
 }
 
 // isPortForwarder reports whether a process name is one of portForwarders;
@@ -62,10 +68,12 @@ var (
 // pids only publishes container ports on the host (docker-proxy, or one of
 // portForwarders), with each process's name. It returns nil when any of them
 // is an ordinary listener, or when no container publishes the port: the WSL
-// relay, for one, also forwards ports of plain WSL servers.
-func PublishedContainer(port int, pids []int) (*model.ContainerMatch, []string) {
+// relay, for one, also forwards ports of plain WSL servers. When only
+// forwarders hold the port, no container was found and a runtime didn't
+// answer in time, the error is that RuntimeTimeoutError.
+func PublishedContainer(port int, pids []int) (*model.ContainerMatch, []string, error) {
 	if len(pids) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	names := make([]string, len(pids))
 	proto := ""
@@ -76,17 +84,20 @@ func PublishedContainer(port int, pids []int) (*model.ContainerMatch, []string) 
 		}
 		name := imageNameOf(pid)
 		if !isPortForwarder(name) {
-			return nil, nil
+			return nil, nil, nil
 		}
 		names[i] = name
 	}
 	// Forwarders don't say which protocol they carry, so proto stays "" (either)
 	// unless a docker-proxy named it.
-	match := containerByPort(port, proto)
-	if match == nil {
-		return nil, nil
+	match, err := containerByPort(port, proto)
+	switch {
+	case match != nil:
+		return match, names, nil
+	case err != nil:
+		return nil, names, err
 	}
-	return match, names
+	return nil, nil, nil
 }
 
 // DockerProxyProto reports whether pid is a docker-proxy publishing port, and

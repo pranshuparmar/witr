@@ -2,7 +2,15 @@
 
 package proc
 
-import "testing"
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestProcessState(t *testing.T) {
 	t.Parallel()
@@ -185,6 +193,11 @@ func TestExtractLXCBasedContainerName(t *testing.T) {
 			want:   "test_raw_lxc_container_underline",
 		},
 		{
+			name:   "process in the container's root keeps no newline",
+			cgroup: "0::/lxc.payload.witre2e-lxd\n",
+			want:   "witre2e-lxd",
+		},
+		{
 			name:   "non-lxc cgroup (docker)",
 			cgroup: "0::/system.slice/docker-abc123.scope",
 			want:   "",
@@ -203,5 +216,54 @@ func TestExtractLXCBasedContainerName(t *testing.T) {
 				t.Errorf("extractLXCBasedContainerName(%q) = %q, want %q", tt.cgroup, got, tt.want)
 			}
 		})
+	}
+}
+
+// The kernel marks a removed executable with " (deleted)"; a file that is
+// itself named that way, and still there, isn't removed.
+func TestReadExeDeleted(t *testing.T) {
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep")
+	}
+	data, err := os.ReadFile(sleepBin)
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	start := func(name string) *exec.Cmd {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(path, "30")
+		if err := cmd.Start(); err != nil {
+			t.Skip(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		return cmd
+	}
+	waitExe := func(pid int) {
+		for range 100 {
+			if l, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); strings.HasPrefix(l, dir) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	named := start("witre2e (deleted)")
+	waitExe(named.Process.Pid)
+	if path, deleted := readExe(named.Process.Pid); deleted || path != filepath.Join(dir, "witre2e (deleted)") {
+		t.Errorf("file named \"… (deleted)\": %q, deleted %v", path, deleted)
+	}
+
+	gone := start("witre2e-gone")
+	waitExe(gone.Process.Pid)
+	if err := os.Remove(filepath.Join(dir, "witre2e-gone")); err != nil {
+		t.Fatal(err)
+	}
+	if path, deleted := readExe(gone.Process.Pid); !deleted || path != filepath.Join(dir, "witre2e-gone") {
+		t.Errorf("removed executable: %q, deleted %v", path, deleted)
 	}
 }

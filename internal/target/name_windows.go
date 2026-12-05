@@ -23,11 +23,13 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	}
 
 	lowerName := strings.ToLower(name)
-	selfPid := os.Getpid()
-	ignoredPids := map[int]bool{selfPid: true}
-	if ancestry, err := procpkg.ResolveAncestry(selfPid); err == nil {
-		for _, p := range ancestry {
-			ignoredPids[p.PID] = true
+	skip, nameOnly := callerChain()
+	// So is witr's own console host: the conhost.exe Windows starts for a
+	// console program that got a console of its own.
+	self := os.Getpid()
+	for _, p := range procs {
+		if p.PPID == self && strings.EqualFold(p.Command, "conhost.exe") {
+			skip[p.PID] = true
 		}
 	}
 
@@ -37,13 +39,14 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	var pids []int
 	var nameMatched bool
 	for _, p := range procs {
-		if ignoredPids[p.PID] {
+		if skip[p.PID] {
 			continue
 		}
 		exeLower := strings.ToLower(p.Command)
 		var match bool
 		if exact {
-			match = exeLower == lowerName
+			// "-x notepad" finds notepad.exe, as typing it at a prompt does.
+			match = exeLower == lowerName || exeLower == lowerName+".exe"
 		} else {
 			match = strings.Contains(exeLower, lowerName)
 		}
@@ -59,9 +62,9 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	// Pass 2: cmdline match. Resolving the command line on Windows requires
 	// reading each candidate's PEB, which is more expensive than the snapshot
 	// scan. Only do it when the name pass produced nothing, and bound the
-	// work by skipping ignored PIDs.
+	// work by skipping witr's callers.
 	for _, p := range procs {
-		if ignoredPids[p.PID] {
+		if skip[p.PID] || nameOnly[p.PID] {
 			continue
 		}
 		// Best-effort PEB read; if denied (e.g. SYSTEM-owned), skip.
@@ -72,7 +75,8 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		cmdLower := strings.ToLower(info.CommandLine)
 		var match bool
 		if exact {
-			match = matchesExactToken(cmdLower, lowerName)
+			match = matchesExactToken(cmdLower, lowerName) ||
+				!strings.HasSuffix(lowerName, ".exe") && matchesExactToken(cmdLower, lowerName+".exe")
 		} else {
 			match = strings.Contains(cmdLower, lowerName)
 		}
@@ -82,7 +86,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	}
 
 	if len(pids) == 0 {
-		return nil, fmt.Errorf("no process found matching: %s", name)
+		return nil, NotFound("no process found matching: %s", name)
 	}
 	return pids, nil
 }

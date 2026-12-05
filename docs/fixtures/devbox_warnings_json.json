@@ -1,0 +1,70 @@
+{
+  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "Hostname": "devbox",
+  "Version": "v0.4.0",
+  "BootedAt": "2026-12-02T13:59:32.436Z",
+  "Total": 20,
+  "Filters": {
+    "Warnings": true
+  },
+  "Tree": [
+    {
+      "PID": 1,
+      "Command": "systemd",
+      "Context": true,
+      "Children": [
+        {
+          "PID": 2200,
+          "Command": "systemd",
+          "Context": true,
+          "Children": [
+            {
+              "PID": 2280,
+              "Command": "gnome-terminal-",
+              "Context": true,
+              "Children": [
+                {
+                  "PID": 2281,
+                  "Command": "bash",
+                  "Context": true,
+                  "Children": [
+                    {
+                      "PID": 6001,
+                      "Command": "ffmpeg",
+                      "Source": {
+                        "Type": "shell",
+                        "Name": "bash"
+                      },
+                      "Warnings": [
+                        "Process is using high CPU (>2h total)"
+                      ]
+                    },
+                    {
+                      "PID": 6100,
+                      "Command": "build.sh",
+                      "Context": true,
+                      "Children": [
+                        {
+                          "PID": 6120,
+                          "Command": "python3",
+                          "Source": {
+                            "Type": "shell",
+                            "Name": "build.sh"
+                          },
+                          "Warnings": [
+                            "Process is a zombie (defunct)"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "Errors": []
+}

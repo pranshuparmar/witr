@@ -3,17 +3,26 @@ package proc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-const runtimeQueryTimeout = 3 * time.Second
+// runtimeQueryTimeout is how long a container runtime gets to answer. A busy
+// machine can take seconds over one listing (rootless Podman, Docker Desktop
+// under load); a runtime that doesn't answer in time is reported as such
+// (RuntimeTimeoutError), never read as having no containers.
+var runtimeQueryTimeout = 10 * time.Second // a variable for tests
 
 var (
 	healthRe               = regexp.MustCompile(`\(([^)]+)\)\s*$`)
@@ -34,17 +43,57 @@ var rootlessBins = map[string]bool{
 	"nerdctl": true,
 }
 
-// dockerLikeList lists running containers via a docker-compatible CLI,
-// narrowed by any extra `ps` arguments (e.g. "--filter", "id=<id>").
-func dockerLikeList(bin, runtime string, filters ...string) []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
-	defer cancel()
+// RuntimeTimeoutError names the container runtimes that didn't answer in
+// time, so a lookup that found nothing can't say that nothing matches.
+type RuntimeTimeoutError struct {
+	Runtimes []string
+}
 
-	// {{.Labels}} returns the full label map as comma-separated key=value
-	// pairs. The {{.Label "key"}} form is Docker-specific and fails the
-	// template parser on Podman, so we read all labels and pick out the
-	// compose ones ourselves.
-	format := strings.Join([]string{
+func (e *RuntimeTimeoutError) Error() string {
+	return strings.Join(e.Runtimes, " and ") + " didn't answer within " + runtimeQueryTimeout.String()
+}
+
+// timeoutOf combines the runtimes of the errors that are RuntimeTimeoutErrors
+// into one, or returns nil when none is.
+func timeoutOf(errs ...error) error {
+	var names []string
+	for _, err := range errs {
+		var te *RuntimeTimeoutError
+		if !errors.As(err, &te) {
+			continue
+		}
+		for _, n := range te.Runtimes {
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return &RuntimeTimeoutError{Runtimes: names}
+}
+
+var (
+	errTimedOut  = errors.New("timed out")
+	errNoCommand = errors.New("can't run it as that user")
+)
+
+// dockerLikeList lists containers via a docker-compatible CLI, narrowed by
+// any extra `ps` arguments (e.g. "--filter", "id=<id>"). The error is a
+// RuntimeTimeoutError when the runtime didn't answer in time; the containers
+// of the stores that did answer are still returned.
+func dockerLikeList(bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
+	return dockerLikeListWithin(runtimeQueryTimeout, bin, runtime, filters...)
+}
+
+// listFormat is bin's `ps --format` template. nerdctl has no State, Networks
+// or Mounts (its template fails on them), so those fields stay empty and the
+// state comes from the status. Labels are asked for as JSON: Docker's are a
+// "k=v,k=v" string, Podman's and nerdctl's a map, which a plain {{.Labels}}
+// prints as "map[k:v …]" on some Podman releases.
+func listFormat(bin string) string {
+	fields := []string{
 		"{{.ID}}",
 		"{{.Names}}",
 		"{{.Image}}",
@@ -55,14 +104,179 @@ func dockerLikeList(bin, runtime string, filters ...string) []*model.ContainerMa
 		"{{.Networks}}",
 		"{{.Mounts}}",
 		"{{.Ports}}",
-		"{{.Labels}}",
-	}, listFieldSep)
-	args := append([]string{"ps", "--no-trunc", "--format", format}, filters...)
-	out, err := runtimeCommand(ctx, bin, args...).Output()
-	if err != nil {
-		return nil
+		"{{json .Labels}}",
 	}
-	return parseDockerLikeList(string(out), runtime)
+	if bin == "nerdctl" {
+		fields[4], fields[7], fields[8] = "", "", ""
+	}
+	return strings.Join(fields, listFieldSep)
+}
+
+// containerStore is one place a runtime keeps containers: the command that
+// reaches it, and the user to run later commands about its containers as
+// (-1 for the usual command, runtimeCommand).
+type containerStore struct {
+	command func(ctx context.Context, args ...string) *exec.Cmd
+	owner   int
+}
+
+// containerStores is where bin keeps the containers witr can see: the usual
+// command's; under sudo, root's own store too, for a rootless-typical runtime
+// that otherwise runs only as the sudo user (rootful Podman); and for root
+// without sudo, every user's rootless containers. A runtime that works only
+// as root (rootOnlyBins) has just the one store, root's.
+func containerStores(bin string) []containerStore {
+	stores := []containerStore{{
+		command: func(ctx context.Context, args ...string) *exec.Cmd { return runtimeCommand(ctx, bin, args...) },
+		owner:   -1,
+	}}
+	if rootlessBins[bin] && !rootOnlyBins[bin] && rootStoreVisible(bin) {
+		stores = append(stores, containerStore{
+			command: func(ctx context.Context, args ...string) *exec.Cmd { return rootCommand(ctx, bin, args...) },
+			owner:   0,
+		})
+	}
+	for _, uid := range userStores(bin) {
+		stores = append(stores, containerStore{
+			command: func(ctx context.Context, args ...string) *exec.Cmd { return CommandAsUID(ctx, uid, bin, args...) },
+			owner:   uid,
+		})
+	}
+	return stores
+}
+
+// dockerLikeListWithin is dockerLikeList with its own time limit. Every store
+// is listed at once, each within the limit.
+func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
+	args := append([]string{"ps", "--no-trunc", "--format", listFormat(bin)}, filters...)
+	stores := containerStores(bin)
+	found := make([][]*model.ContainerMatch, len(stores))
+	errs := make([]error, len(stores))
+	var wg sync.WaitGroup
+	for i, s := range stores {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			found[i], errs[i] = listStore(limit, s, args, runtime)
+		}()
+	}
+	wg.Wait()
+
+	var matches []*model.ContainerMatch
+	answered, timedOut := false, false
+	for i, s := range stores {
+		if errs[i] != nil {
+			timedOut = timedOut || errors.Is(errs[i], errTimedOut)
+			continue
+		}
+		answered = true
+		if s.owner >= 0 {
+			for _, c := range found[i] {
+				rememberOwner(bin, c.ID, s.owner)
+			}
+		}
+		matches = append(matches, found[i]...)
+	}
+	switch {
+	case timedOut:
+		return matches, &RuntimeTimeoutError{Runtimes: []string{bin}}
+	case !answered:
+		return nil, errs[0]
+	}
+	return matches, nil
+}
+
+// listStore runs one store's listing within limit.
+func listStore(limit time.Duration, s containerStore, args []string, runtime string) ([]*model.ContainerMatch, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	cmd := s.command(ctx, args...)
+	if cmd == nil {
+		return nil, errNoCommand
+	}
+	// A wrapper's child that outlives it would keep the output open.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, errTimedOut
+		}
+		return nil, err
+	}
+	return parseDockerLikeList(string(out), runtime), nil
+}
+
+// containerOwners records which store listed a container (keyed by bin|id):
+// for root without sudo, the user whose rootless runtime it is; under sudo,
+// root (0) for root's own. Commands about the container then run as that
+// user.
+var (
+	ownersMu        sync.Mutex
+	containerOwners = map[string]int{}
+)
+
+func rememberOwner(bin, id string, uid int) {
+	ownersMu.Lock()
+	containerOwners[bin+"|"+id] = uid
+	ownersMu.Unlock()
+}
+
+func ownerOf(bin, id string) (int, bool) {
+	ownersMu.Lock()
+	defer ownersMu.Unlock()
+	uid, ok := containerOwners[bin+"|"+id]
+	return uid, ok
+}
+
+// commandAsOwner runs bin as the owner of a container's store: root's own
+// store as root, any other as that user.
+func commandAsOwner(ctx context.Context, uid int, bin string, args ...string) *exec.Cmd {
+	if uid == 0 {
+		return rootCommand(ctx, bin, args...)
+	}
+	return CommandAsUID(ctx, uid, bin, args...)
+}
+
+// runtimeOutput runs a container runtime's command for its output. A runtime
+// may be a wrapper whose program runs as its child (Rancher Desktop's
+// nerdctl, a Lima or WSL shim): when the context's deadline kills the
+// wrapper, the child keeps the output open, and without a WaitDelay the read
+// would wait for the child however long it hangs.
+func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = time.Second
+	}
+	return cmd.Output()
+}
+
+// runtimeOutputForID runs bin with args about container id: as the owner of
+// the store that listed it, else as runtimeCommand does; and failing that, in
+// each of bin's other stores (containerStores: root's own under sudo, each
+// user's for root without sudo) until one knows it.
+func runtimeOutputForID(ctx context.Context, bin, id string, args ...string) ([]byte, error) {
+	if uid, ok := ownerOf(bin, id); ok {
+		if cmd := commandAsOwner(ctx, uid, bin, args...); cmd != nil {
+			return runtimeOutput(cmd)
+		}
+	}
+	out, err := runtimeOutput(runtimeCommand(ctx, bin, args...))
+	if err == nil || ctx.Err() != nil {
+		return out, err
+	}
+	for _, s := range containerStores(bin)[1:] {
+		cmd := s.command(ctx, args...)
+		if cmd == nil {
+			continue
+		}
+		if storeOut, storeErr := runtimeOutput(cmd); storeErr == nil {
+			rememberOwner(bin, id, s.owner)
+			return storeOut, nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return out, err
 }
 
 // listFieldSep separates the fields of a `ps --format` line. A command can hold
@@ -73,7 +287,7 @@ const listFieldSep = "\x1f"
 // parseDockerLikeList parses the `ps --format` output of dockerLikeList.
 func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 	var matches []*model.ContainerMatch
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for _, line := range listRows(out, 11) {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -82,14 +296,18 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 		if len(parts) < 11 {
 			continue
 		}
-		labels := parseLabelString(parts[10])
+		labels := parseLabels(parts[10])
+		state := parts[4]
+		if state == "" {
+			state = stateFromStatus(parts[5])
+		}
 		matches = append(matches, &model.ContainerMatch{
 			Runtime:           runtime,
 			ID:                parts[0],
 			Name:              parts[1],
 			Image:             parts[2],
 			Command:           unquoteCommand(parts[3]),
-			State:             parts[4],
+			State:             state,
 			Status:            parts[5],
 			Health:            healthFromStatus(parts[5]),
 			CreatedAt:         parseDockerTime(parts[6]),
@@ -105,6 +323,32 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 	return matches
 }
 
+// listRows joins the lines of a `ps --format` listing back into one row per
+// container. A field may hold a newline, which splits its row: Podman prints
+// a command as it is (a compose file's multi-line `sh -c` script), where
+// Docker and nerdctl quote it. A line continues the row before it while that
+// row still lacks fields and has room for the line's separators (a row has
+// fields-1); one that would overfill it starts the next row. The last field
+// is JSON, which never holds a raw newline, so a line after a whole row
+// isn't part of it.
+func listRows(out string, fields int) []string {
+	var rows []string
+	for _, line := range strings.Split(out, "\n") {
+		n, seps := len(rows), strings.Count(line, listFieldSep)
+		var have int
+		if n > 0 {
+			have = strings.Count(rows[n-1], listFieldSep)
+		}
+		switch {
+		case n > 0 && have < fields-1 && have+seps <= fields-1:
+			rows[n-1] += "\n" + line
+		case seps > 0:
+			rows = append(rows, line)
+		}
+	}
+	return rows
+}
+
 // unquoteCommand undoes Docker's quoting of the command (Go syntax, so inner
 // quotes come escaped); Podman and nerdctl print it bare or merely wrapped.
 func unquoteCommand(s string) string {
@@ -112,6 +356,70 @@ func unquoteCommand(s string) string {
 		return u
 	}
 	return strings.Trim(s, "\"")
+}
+
+// stateFromStatus reads a container's state from its status, for nerdctl,
+// which lists no state: "Up 2 minutes" is running, "Exited (0) 1 hour ago"
+// exited, "Created" created.
+func stateFromStatus(status string) string {
+	s := strings.ToLower(strings.TrimSpace(status))
+	switch {
+	case s == "":
+		return ""
+	case strings.HasPrefix(s, "up"):
+		if strings.Contains(s, "(paused)") {
+			return "paused"
+		}
+		return "running"
+	}
+	word, _, _ := strings.Cut(s, " ")
+	return word
+}
+
+// parseLabels reads a container's labels as listFormat asks for them: a JSON
+// object (Podman, nerdctl), a JSON string of "k=v,k=v" pairs (Docker), or the
+// plain forms a runtime prints without JSON.
+func parseLabels(s string) map[string]string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "{") {
+		var m map[string]string
+		if json.Unmarshal([]byte(s), &m) == nil {
+			return m
+		}
+	}
+	if strings.HasPrefix(s, `"`) {
+		var str string
+		if json.Unmarshal([]byte(s), &str) == nil {
+			s = str
+		}
+	}
+	if inner, ok := strings.CutPrefix(s, "map["); ok && strings.HasSuffix(inner, "]") {
+		return parseGoMapLabels(strings.TrimSuffix(inner, "]"))
+	}
+	return parseLabelString(s)
+}
+
+// labelKeyRe matches the start of a pair in Go's map form: a label key and
+// its colon.
+var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*:`)
+
+// parseGoMapLabels reads the inside of Go's "map[k1:v1 k2:v2]". Pairs are
+// separated by spaces, which values may also hold (a Compose project path),
+// so a word that doesn't start with "key:" continues the previous value.
+func parseGoMapLabels(s string) map[string]string {
+	out := map[string]string{}
+	key := ""
+	for _, word := range strings.Split(s, " ") {
+		if loc := labelKeyRe.FindStringIndex(word); loc != nil {
+			key = word[:loc[1]-1]
+			out[key] = word[loc[1]:]
+			continue
+		}
+		if key != "" {
+			out[key] += " " + word
+		}
+	}
+	return out
 }
 
 // parseLabelString turns "key1=val1,key2=val2" into a map. Values with embedded
@@ -171,10 +479,15 @@ func dockerLikeHostPID(bin, id string) int {
 // Reading the whole document rather than a template keeps a field one runtime
 // lacks from failing the rest.
 type containerInspect struct {
+	ID    string `json:"Id"`
 	Name  string
 	State struct {
 		Pid       int
 		StartedAt string
+		// Set for a container with a healthcheck; Podman before 4 named it
+		// Healthcheck.
+		Health      *inspectHealth
+		Healthcheck *inspectHealth
 	}
 	RestartCount int
 	HostConfig   struct {
@@ -187,6 +500,11 @@ type containerInspect struct {
 		Labels      map[string]string
 		Healthcheck json.RawMessage
 	}
+}
+
+// inspectHealth is a container's health in its inspect document.
+type inspectHealth struct {
+	Status string
 }
 
 const inspectCacheTTL = 2 * time.Second
@@ -207,23 +525,165 @@ type cachedInspect struct {
 // each call to a rootless runtime costs most of a second, so documents are
 // kept briefly.
 func inspectContainer(bin, id string) (containerInspect, bool) {
+	if batch.Active() {
+		prefetchInspect(bin)
+	}
 	key := bin + "|" + id
 	inspectMu.Lock()
 	c, hit := inspectCache[key]
 	inspectMu.Unlock()
-	if hit && time.Since(c.at) < inspectCacheTTL {
+	if hit && batch.Fresh(time.Since(c.at), inspectCacheTTL) {
 		return c.doc, c.ok
+	}
+	stalled := runtimeStalled(bin)
+	if stalled.Load() {
+		return containerInspect{}, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	c = cachedInspect{at: time.Now()}
-	if out, err := runtimeCommand(ctx, bin, "inspect", "--format", "{{json .}}", id).Output(); err == nil {
+	c = cachedInspect{}
+	if out, err := runtimeOutputForID(ctx, bin, id, "inspect", "--format", "{{json .}}", id); err == nil {
 		c.doc, c.ok = parseContainerInspect(out)
+	} else if ctx.Err() != nil {
+		stalled.Store(true)
 	}
+	// Kept from when the answer came: a slow runtime's answer still serves
+	// the calls that follow it.
+	c.at = time.Now()
 	inspectMu.Lock()
 	inspectCache[key] = c
 	inspectMu.Unlock()
 	return c.doc, c.ok
+}
+
+// A batch run lists each runtime's containers once and inspects them all in
+// one call, instead of twice per container: a rootless runtime takes most of a
+// second per call.
+var (
+	runtimeListings batch.Memo[string, listing]
+	inspectedAll    batch.Memo[string, bool]
+)
+
+// listing is one runtime's containers and dockerLikeList's error.
+type listing struct {
+	matches []*model.ContainerMatch
+	err     error
+}
+
+// listedContainers is bin's running containers, listed once per batch run.
+// Every container of the run depends on this one listing, so a runtime that
+// fails gets a second try, unless it didn't answer in time: then it counts as
+// stalled for the run (runtimeStalled), and nothing more is asked of it.
+func listedContainers(bin string) ([]*model.ContainerMatch, error) {
+	l := runtimeListings.Get(bin, func() listing {
+		label, ok := dockerLikeRuntimeLabels[bin]
+		if !ok {
+			return listing{}
+		}
+		var l listing
+		for range 2 {
+			if l.matches, l.err = dockerLikeList(bin, label); l.err == nil {
+				break
+			}
+			if _, timedOut := errors.AsType[*RuntimeTimeoutError](l.err); timedOut {
+				runtimeStalled(bin).Store(true)
+				break
+			}
+		}
+		return l
+	})
+	return l.matches, l.err
+}
+
+// stalledRuntimes marks, for a batch run, each runtime that didn't answer in
+// time. Each inspect of a stalled runtime would wait out its own timeout
+// again, so a run of many containers would take minutes; once one has, the
+// rest aren't asked.
+var stalledRuntimes batch.Memo[string, *atomic.Bool]
+
+// runtimeStalled is bin's mark for the current run; outside a run, a fresh
+// one every time, so a single lookup always asks.
+func runtimeStalled(bin string) *atomic.Bool {
+	return stalledRuntimes.Get(bin, func() *atomic.Bool { return new(atomic.Bool) })
+}
+
+// runtimeContainers is bin's running containers. In a batch run every lookup
+// shares the run's one listing (copied, so no caller changes another's);
+// outside one each call lists afresh.
+func runtimeContainers(bin string) ([]*model.ContainerMatch, error) {
+	if !batch.Active() {
+		return dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
+	}
+	listed, err := listedContainers(bin)
+	out := make([]*model.ContainerMatch, len(listed))
+	for i, c := range listed {
+		m := *c
+		out[i] = &m
+	}
+	return out, err
+}
+
+// prefetchInspect inspects every listed container of bin in one call and
+// keeps the documents for the rest of the run.
+func prefetchInspect(bin string) {
+	inspectedAll.Get(bin, func() bool {
+		// Each store's containers are inspected as its owner (ownerOf);
+		// -1 stands for the usual command.
+		byOwner := map[int][]string{}
+		var owners []int
+		listed, _ := listedContainers(bin)
+		for _, c := range listed {
+			if !isValidContainerID(c.ID) {
+				continue
+			}
+			uid, known := ownerOf(bin, c.ID)
+			if !known {
+				uid = -1
+			}
+			if _, seen := byOwner[uid]; !seen {
+				owners = append(owners, uid)
+			}
+			byOwner[uid] = append(byOwner[uid], c.ID)
+		}
+		// Each store gets its own time: many users' stores that each answer
+		// in a few seconds aren't a runtime that hangs. One that doesn't
+		// answer in time is: the runtime counts as stalled for the run, and
+		// nothing more is asked of it.
+		for _, uid := range owners {
+			if !prefetchOwner(bin, uid, byOwner[uid]) {
+				runtimeStalled(bin).Store(true)
+				break
+			}
+		}
+		return true
+	})
+}
+
+// prefetchOwner inspects the containers ids of bin, all in the store of the
+// user uid (-1: the usual command's), and keeps their documents. It reports
+// false when the runtime didn't answer in time.
+func prefetchOwner(bin string, uid int, ids []string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*runtimeQueryTimeout)
+	defer cancel()
+	args := append([]string{"inspect", "--format", "{{json .}}"}, ids...)
+	cmd := runtimeCommand(ctx, bin, args...)
+	if uid >= 0 {
+		if cmd = commandAsOwner(ctx, uid, bin, args...); cmd == nil {
+			return true
+		}
+	}
+	// A container that stops meanwhile fails its part only; the rest still
+	// print, one document per line.
+	out, err := runtimeOutput(cmd)
+	now := time.Now()
+	inspectMu.Lock()
+	for _, line := range strings.Split(string(out), "\n") {
+		if doc, ok := parseContainerInspect([]byte(line)); ok && doc.ID != "" {
+			inspectCache[bin+"|"+doc.ID] = cachedInspect{doc: doc, ok: true, at: now}
+		}
+	}
+	inspectMu.Unlock()
+	return err == nil || ctx.Err() == nil
 }
 
 func parseContainerInspect(doc []byte) (containerInspect, bool) {
@@ -233,8 +693,8 @@ func parseContainerInspect(doc []byte) (containerInspect, bool) {
 
 // dockerLikeEnrich fills in what only `<bin> inspect` reports: the actual
 // start time (the list scan only gives creation time, misleading for a
-// container that was stopped and restarted later), the restart count and the
-// restart policy.
+// container that was stopped and restarted later), the restart count, the
+// restart policy, and the health of a container `ps` shows none for.
 func dockerLikeEnrich(bin string, match *model.ContainerMatch) {
 	if match == nil || match.ID == "" {
 		return
@@ -245,8 +705,18 @@ func dockerLikeEnrich(bin string, match *model.ContainerMatch) {
 }
 
 // applyDockerInspect copies the start time, restart count and restart policy
-// from a container's inspect document.
+// from a container's inspect document. `ps` shows a health state only for a
+// running container that isn't paused, so a paused or restarting one with a
+// healthcheck takes its last state from here, not read as having none.
 func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
+	if match.Health == "" {
+		for _, h := range []*inspectHealth{c.State.Health, c.State.Healthcheck} {
+			if h != nil && h.Status != "" {
+				match.Health = strings.ToLower(h.Status)
+				break
+			}
+		}
+	}
 	if t, err := time.Parse(time.RFC3339Nano, c.State.StartedAt); err == nil && !t.IsZero() {
 		match.StartedAt = t
 	}
@@ -258,18 +728,22 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 	}
 }
 
-// runtimeCommand wraps exec.CommandContext but, for rootless-typical runtimes
-// (podman, nerdctl), drops privileges back to the original user when invoked
-// under sudo. Daemon-based runtimes (docker) are left as-is so users who rely
-// on `sudo` for docker socket access still work.
-func runtimeCommand(ctx context.Context, bin string, args ...string) *exec.Cmd {
+// runtimeCommand runs a container runtime. One that works only as root here
+// (rootOnlyBins: Podman on FreeBSD) runs as root itself, and not at all for
+// anyone else. Under sudo, rootless-typical ones (podman, nerdctl) run as the
+// original user. The rest run as sysbin.Tool runs them: daemon-based runtimes
+// (docker) stay root when only root can change them, so users who rely on
+// `sudo` for docker socket access still work. A variable for tests.
+var runtimeCommand = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	if rootOnlyBins[bin] {
+		return rootOnlyCommand(ctx, bin, args...)
+	}
 	if rootlessBins[bin] {
 		return commandAsOriginalUser(ctx, bin, args...)
 	}
-	return exec.CommandContext(ctx, bin, args...)
+	return sysbin.Tool(ctx, bin, args...)
 }
 
-func binAvailable(name string) bool {
-	_, err := exec.LookPath(name)
-	return err == nil
-}
+// binAvailable reports whether witr can run the program name (sysbin.Available).
+// A variable for tests.
+var binAvailable = sysbin.Available

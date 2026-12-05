@@ -4,6 +4,13 @@
 
 We currently support the following versions of **witr** with security updates:
 
+| Version | Supported |
+| ------- | --------- |
+| 0.4.x   | :white_check_mark: |
+| < 0.4   | :x: |
+
+on these operating systems:
+
 | OS | Supported |
 | ------- | --------- |
 | macOS   | :white_check_mark: |
@@ -11,7 +18,7 @@ We currently support the following versions of **witr** with security updates:
 | Windows | :white_check_mark: |
 | FreeBSD | :white_check_mark: |
 
-See our [Feature Compatibility Matrix](README.md#81-feature-compatibility-matrix) for more details.
+See our [Feature Compatibility Matrix](README.md#91-feature-compatibility-matrix) for more details.
 
 ## Reporting a Vulnerability
 
@@ -34,3 +41,9 @@ Use the "Report a vulnerability" button in the repository’s [Security](https:/
 2. **Investigation**: We will investigate the report and determine the severity and impact.
 3. **Fix**: If a vulnerability is confirmed, we will work on a fix and release a new version as soon as possible.
 4. **Disclosure**: We will coordinate the disclosure of the vulnerability with you to ensure that users have time to update.
+
+## Running witr as root
+
+witr only reads, unless you use the actions in its interactive mode (kill, terminate, pause, resume, renice). As root, those actions reach every process, so don't let anyone run witr with `sudo` without a password unless you'd trust them with root.
+
+As root, witr runs helper programs such as `docker`, `crictl` or `tmux` as root only from folders that only root can change. A copy elsewhere in `PATH` runs as the user who ran `sudo`, or not at all, so a program planted in a folder a user can write to never runs as root.

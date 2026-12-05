@@ -5,10 +5,10 @@ package proc
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -16,8 +16,10 @@ func init() { registerRuntime(jailRuntime{}) }
 
 type jailRuntime struct{}
 
-func (jailRuntime) Name() string    { return "jail" }
-func (jailRuntime) Available() bool { return binAvailable("jls") }
+func (jailRuntime) Name() string { return "jail" }
+
+// Available is true when the base system's jls is in place, whatever PATH holds.
+func (jailRuntime) Available() bool { return sysbin.Fixed("jls") || binAvailable("jls") }
 
 func (jailRuntime) List() []*model.ContainerMatch {
 	if matches, ok := jailListJSON(); ok {
@@ -31,7 +33,7 @@ func (jailRuntime) List() []*model.ContainerMatch {
 func jailListJSON() ([]*model.ContainerMatch, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "jls", "--libxo=json", "jid", "name", "host.hostname", "path", "dying").Output()
+	out, err := sysbin.CommandContext(ctx, "jls", "--libxo=json", "jid", "name", "host.hostname", "path", "dying").Output()
 	if err != nil {
 		return nil, false
 	}
@@ -48,7 +50,7 @@ func jailListJSON() ([]*model.ContainerMatch, bool) {
 	var matches []*model.ContainerMatch
 	for _, j := range payload.JailInformation.Jail {
 		state := "running"
-		if j["dying"] != "" && j["dying"] != "0" {
+		if jailDying(j["dying"]) {
 			state = "dying"
 		}
 		matches = append(matches, &model.ContainerMatch{
@@ -69,7 +71,7 @@ func jailListJSON() ([]*model.ContainerMatch, bool) {
 func jailListText() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "jls", "-h", "jid", "name", "host.hostname", "path", "dying").Output()
+	out, err := sysbin.CommandContext(ctx, "jls", "-h", "jid", "name", "host.hostname", "path", "dying").Output()
 	if err != nil {
 		return nil
 	}
@@ -85,7 +87,7 @@ func jailListText() []*model.ContainerMatch {
 			continue
 		}
 		state := "running"
-		if len(fields) >= 5 && fields[4] != "0" {
+		if len(fields) >= 5 && jailDying(fields[4]) {
 			state = "dying"
 		}
 		matches = append(matches, &model.ContainerMatch{
@@ -101,10 +103,16 @@ func jailListText() []*model.ContainerMatch {
 	return matches
 }
 
+// jailDying reads jls's boolean dying parameter: "false" or "true" (both
+// in its text and its JSON), or 0 and 1.
+func jailDying(v string) bool {
+	return v == "true" || v == "1"
+}
+
 func (jailRuntime) HostPID(id string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-J", id, "-o", "pid=").Output()
+	out, err := sysbin.CommandContext(ctx, "ps", "-J", id, "-o", "pid=").Output()
 	if err != nil {
 		return 0
 	}

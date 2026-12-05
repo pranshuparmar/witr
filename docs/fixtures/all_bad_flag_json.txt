@@ -1,0 +1,13 @@
+{
+  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "Hostname": "webbox",
+  "Version": "v0.4.0",
+  "Total": 0,
+  "Processes": [],
+  "Errors": [
+    {
+      "Error": "unknown flag: --bogus"
+    }
+  ]
+}
+Error: unknown flag: --bogus

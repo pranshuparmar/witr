@@ -1,0 +1,15 @@
+[94mTarget[0m      : PM2 v5.3.1: God
+
+[94mProcess[0m     : [92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
+[94mUser[0m        : deploy
+[94mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+[95mStarted[0m     : 5 days ago (Mon 2026-11-30 13:59:32 +00:00)
+[95mRestarts[0m    : 3
+
+[95mWhy It Exists[0m :
+  systemd[0m ([90mpid 1[0m) [95m→[0m [92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
+
+[96mSource[0m      : pm2-deploy.service (systemd)
+[96mDescription[0m : PM2 process manager for user deploy
+[96mUnit File[0m   : /etc/systemd/system/pm2-deploy.service
+[96mLogs[0m        : journalctl -u pm2-deploy.service

@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -14,11 +16,59 @@ func TestInitReturnsStartupCommands(t *testing.T) {
 	}
 }
 
+// The background query is sent only when the palette depends on the answer:
+// not without color (NO_COLOR, --no-color) or with the basic colors.
+func TestInitAsksForBackgroundOnlyWhenItMatters(t *testing.T) {
+	saved := basicColors
+	t.Cleanup(func() { basicColors = saved })
+
+	basicColors = true
+	if msg := InitialModel("test").Init()(); !isTick(msg) {
+		t.Errorf("with basic colors Init should only start the tick, got %T", msg)
+	}
+
+	basicColors = false
+	batch, ok := InitialModel("test").Init()().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatalf("with full colors Init should batch the tick and the background query, got %#v", batch)
+	}
+}
+
+func isTick(msg tea.Msg) bool {
+	_, ok := msg.(tickMsg)
+	return ok
+}
+
 func TestUpdateContainerDetailMessage(t *testing.T) {
 	m := InitialModel("test")
-	m, _ = step(t, m, &model.ContainerMatch{Name: "web", ID: "abc123"})
+	m = openedWith(t, m, &model.ContainerMatch{Name: "web", ID: "abc123"})
 	if m.selectedContainer == nil || m.selectedContainer.Name != "web" {
 		t.Errorf("a *ContainerMatch message should populate selectedContainer, got %v", m.selectedContainer)
+	}
+}
+
+// Opening a container enriches a copy of it, which the reply carries: the
+// command runs off the UI goroutine, and the list's own container is drawn,
+// sorted and searched on it meanwhile.
+func TestContainerDetailEnrichesACopy(t *testing.T) {
+	saved := enrichContainer
+	t.Cleanup(func() { enrichContainer = saved })
+	enrichContainer = func(c *model.ContainerMatch) { c.Command = "enriched" }
+
+	m := listWith(t, model.Process{PID: 1, Command: "init"})
+	m.activeTab = tabContainers
+	// No runtime goes by "none", so the detail is the container itself.
+	m, _ = step(t, m, containerListMsg{containers: []*model.ContainerMatch{{ID: "abc123", Name: "web", Runtime: "none", Command: "listed"}}})
+	m, cmd := step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.state != stateDetail || cmd == nil {
+		t.Fatalf("Enter on a container: state %v, cmd %v; want the detail view loading", m.state, cmd)
+	}
+	m, _ = step(t, m, cmd())
+	if m.selectedContainer == nil || m.selectedContainer.Command != "enriched" {
+		t.Errorf("detail shows %+v, want the enriched container", m.selectedContainer)
+	}
+	if got := m.containers[0].Command; got != "listed" {
+		t.Errorf("the listed container's command became %q while the detail loaded", got)
 	}
 }
 
@@ -42,9 +92,43 @@ func TestTreeMessagePopulatesViewport(t *testing.T) {
 	// Navigating the tree in the side pane re-renders it (rerenderTree).
 	m.listFocus = focusSide
 	before := m.treeCursor
-	m, _ = step(t, m, tea.KeyMsg{Type: tea.KeyUp})
+	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
 	if m.treeCursor == before {
 		t.Errorf("up in the side pane should move the tree cursor from %d", before)
+	}
+}
+
+func TestEmptyListDropsTheTree(t *testing.T) {
+	empty := map[string][]tea.Msg{
+		"the process exits":     {[]model.Process{}},
+		"a search matches none": {keyRunes("/"), keyRunes("z"), tea.KeyPressMsg{Code: tea.KeyEscape}},
+	}
+	for name, msgs := range empty {
+		m := listWith(t, model.Process{PID: 42, Command: "x"})
+		m, _ = step(t, m, treeMsg(model.Result{
+			Process:  model.Process{PID: 42, Command: "x"},
+			Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 42, PPID: 1, Command: "x"}},
+		}))
+		if len(m.treePIDs) == 0 {
+			t.Fatalf("%s: precondition: the tree should list PIDs", name)
+		}
+		for _, msg := range msgs {
+			m, _ = step(t, m, msg)
+		}
+		if len(m.filtered) != 0 {
+			t.Fatalf("%s: precondition: the list should be empty, got %d rows", name, len(m.filtered))
+		}
+		if m.treePIDs != nil || m.treeRows != nil || m.treeResult != nil {
+			t.Errorf("%s: the empty list kept the tree: PIDs %v", name, m.treePIDs)
+		}
+		if strings.Contains(m.View().Content, "init") {
+			t.Errorf("%s: the tree pane still shows the old tree", name)
+		}
+		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+		m, cmd := step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		if m.state != stateList || cmd != nil {
+			t.Errorf("%s: Enter in the side pane opened a process from the old tree", name)
+		}
 	}
 }
 
@@ -82,5 +166,191 @@ func TestDebounceMessageFetchesSelection(t *testing.T) {
 	_, cmd := step(t, m, debounceMsg{id: 7, pid: 42})
 	if cmd == nil {
 		t.Error("a debounce matching the current selection should fetch the tree")
+	}
+}
+
+// T1: FreeBSD's kernel (PID 0) has an empty tree. Once it's selected, no row
+// of the tree pane maps to a process, so a click or double click there does
+// nothing; it used to index the previous tree's rows into the cleared PIDs.
+func TestTreeClickAfterAnEmptyTree(t *testing.T) {
+	m := listWith(t, model.Process{PID: 42, Command: "x"}, model.Process{PID: 0, Command: "kernel"})
+	m, _ = step(t, m, treeMsg(model.Result{
+		Process:  model.Process{PID: 42, Command: "x"},
+		Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 7, Command: "sh"}, {PID: 42, Command: "x"}},
+	}))
+	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // the kernel
+	m, _ = step(t, m, treeMsg(model.Result{Process: model.Process{PID: 0, Command: "kernel"}}))
+	if len(m.treeRows) != 0 || len(m.treePIDs) != 0 {
+		t.Errorf("the kernel's tree maps rows %v to PIDs %v, want none", m.treeRows, m.treePIDs)
+	}
+	for y := 9; y <= 13; y++ {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("a click on tree row %d panicked: %v", y, r)
+				}
+			}()
+			m2, _ := step(t, m, click(m.width-5, y))
+			m2, cmd := step(t, m2, click(m.width-5, y))
+			if m2.state != stateList || cmd != nil {
+				t.Errorf("a double click on tree row %d opened something: state %v", y, m2.state)
+			}
+		}()
+	}
+}
+
+// T4: each line of the tree is one row of the pane, as clicks map them. A
+// name too long for the pane is shortened and keeps its PID in view, rather
+// than wrapping onto the next row and pushing every row below it down.
+func TestTreeLinesAreCutNotWrapped(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.processes = []model.Process{{PID: 42, Command: "x"}}
+	m.filterProcesses()
+	m.table.SetCursor(0)
+	m, _ = step(t, m, treeMsg(model.Result{
+		Process: model.Process{PID: 42, Command: "x", Cmdline: "/usr/bin/x " + strings.Repeat("--a-long-option ", 6)},
+		Ancestry: []model.Process{
+			{PID: 1, Command: "launchd"},
+			{PID: 500, Command: "com.apple.WebKit.Networking"},
+			{PID: 42, Command: "x"},
+		},
+		Children: []model.Process{{PID: 77, Command: "kid"}},
+	}))
+
+	width := m.treeViewport.Width()
+	lines := strings.Split(m.treeViewport.GetContent(), "\n")
+	for _, l := range lines[:1+len(m.treeRows)] {
+		if ansi.StringWidth(l) > width {
+			t.Errorf("tree line %q is %d columns, wider than the %d-column pane", ansi.Strip(l), ansi.StringWidth(l), width)
+		}
+	}
+	if v := ansi.Strip(m.render()); !strings.Contains(v, "(pid 500)") || !strings.Contains(v, "com.apple") {
+		t.Errorf("the shortened line lost the name or its PID:\n%s", v)
+	}
+
+	minX := 2 + int(float64(m.width-6)*listPaneRatio)
+	y := screenRow(m, minX, m.width, func(f []string) bool { return strings.Contains(strings.Join(f, " "), "(pid 77)") })
+	if y < 0 {
+		t.Fatalf("the child isn't on screen:\n%s", ansi.Strip(m.render()))
+	}
+	m, _ = step(t, m, click(m.width-6, y))
+	if m.treeCursor < 0 || m.treeCursor >= len(m.treePIDs) || m.treePIDs[m.treeCursor] != 77 {
+		t.Errorf("a click on the row of pid 77 put the tree cursor on %d of %v", m.treeCursor, m.treePIDs)
+	}
+}
+
+// A click maps to a tree line only where the pane draws one. With a tree
+// taller than the pane, scrolled down, the pane's header and its rule mapped
+// to lines scrolled out of view above it, and the rows below the pane (the
+// footer) to lines below it; a double click there opened a process that
+// isn't on screen.
+func TestTreeClickOnlyOnDrawnLines(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 120, Height: 24})
+	m.processes = []model.Process{{PID: 42, Command: "x"}}
+	m.filterProcesses()
+	var kids []model.Process
+	for i := range 12 {
+		kids = append(kids, model.Process{PID: 100 + i, PPID: 42, Command: "kid"})
+	}
+	m, _ = step(t, m, treeMsg(model.Result{
+		Process:  model.Process{PID: 42, Command: "x", Cmdline: "/usr/bin/x --serve"},
+		Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 42, PPID: 1, Command: "x"}},
+		Children: kids,
+	}))
+	if len(m.treeRows) <= m.treeViewport.Height() {
+		t.Fatalf("setup: the tree's %d lines fit the %d-line pane", len(m.treeRows), m.treeViewport.Height())
+	}
+	x := m.width - 6
+	for _, scroll := range []int{0, 3} {
+		m.treeViewport.SetYOffset(scroll)
+		before := m.treeCursor
+		for _, y := range []int{7, 8, 9 + m.treeViewport.Height(), m.height - 2} {
+			got, _ := step(t, m, click(x, y))
+			got, cmd := step(t, got, click(x, y))
+			if got.treeCursor != before || got.state != stateList || cmd != nil {
+				t.Errorf("scrolled %d: a double click on screen row %d, off the tree's lines, moved the tree cursor to %d (state %v)", scroll, y, got.treeCursor, got.state)
+			}
+		}
+	}
+}
+
+// treeModel is a process list of the tree's own processes, at height rows,
+// with the tree of the last ancestor opened in the side pane.
+func treeModel(t *testing.T, height int, res model.Result) MainModel {
+	t.Helper()
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: height})
+	m.processes = []model.Process{res.Process}
+	m.filterProcesses()
+	m, _ = step(t, m, treeMsg(res))
+	m.listFocus = focusSide
+	return m
+}
+
+// The pane's arrow at the top says there's more below: the arrow keys reach
+// it. At the last process they scroll on through the command, and back up
+// before the highlight moves again.
+func TestTreeArrowsScrollOnThroughTheCommand(t *testing.T) {
+	m := treeModel(t, 30, model.Result{
+		Process:  model.Process{PID: 42, Command: "x", Cmdline: "x " + strings.Repeat("--flag=value ", 200)},
+		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, {PID: 7, Command: "sh"}, {PID: 42, Command: "x"}},
+	})
+	if m.treeCursor != 2 || m.treeViewport.YOffset() != 0 || m.treeViewport.AtBottom() {
+		t.Fatalf("opened at cursor %d, line %d, at the bottom %v; want the target, the top, more below", m.treeCursor, m.treeViewport.YOffset(), m.treeViewport.AtBottom())
+	}
+	m = pressArrow(t, m, tea.KeyDown, 5)
+	if m.treeCursor != 2 || m.treeViewport.YOffset() != 5 {
+		t.Errorf("5 downs at the last process: cursor %d, line %d; want 2, 5", m.treeCursor, m.treeViewport.YOffset())
+	}
+	m = pressArrow(t, m, tea.KeyDown, 500)
+	if !m.treeViewport.AtBottom() {
+		t.Errorf("the downs didn't reach the command's end")
+	}
+	for m.treeViewport.YOffset() > m.treeEnd() {
+		before := m.treeViewport.YOffset()
+		if m = pressArrow(t, m, tea.KeyUp, 1); m.treeCursor != 2 || m.treeViewport.YOffset() != before-1 {
+			t.Fatalf("up while scrolled into the command: cursor %d, line %d; want 2, %d", m.treeCursor, m.treeViewport.YOffset(), before-1)
+		}
+	}
+	if m = pressArrow(t, m, tea.KeyUp, 1); m.treeCursor != 1 {
+		t.Errorf("up once the tree is back in view: cursor %d, want 1", m.treeCursor)
+	}
+}
+
+// A tree taller than the pane keeps its highlighted process in view: when it
+// opens, and as the arrows move it.
+func TestTreeHighlightStaysInView(t *testing.T) {
+	var ancestry []model.Process
+	for i := range 40 {
+		ancestry = append(ancestry, model.Process{PID: 100 + i, Command: "p"})
+	}
+	m := treeModel(t, 30, model.Result{Process: ancestry[39], Ancestry: ancestry})
+	visible := func(how string) {
+		t.Helper()
+		line, top, h := m.treeLine(m.treeCursor), m.treeViewport.YOffset(), m.treeViewport.Height()
+		if line < top || line >= top+h {
+			t.Fatalf("%s: process %d is on line %d, the pane shows %d to %d", how, m.treeCursor, line, top, top+h-1)
+		}
+	}
+	visible("opened")
+	for range 39 {
+		m = pressArrow(t, m, tea.KeyUp, 1)
+		visible("up")
+	}
+	if m.treeCursor != 0 || m.treeViewport.YOffset() != 0 {
+		t.Errorf("at the first process: cursor %d, line %d; want 0 with the label in view", m.treeCursor, m.treeViewport.YOffset())
+	}
+	for range 39 {
+		m = pressArrow(t, m, tea.KeyDown, 1)
+		visible("down")
+	}
+
+	// Another process's tree opens at its top, not where this one was.
+	m = pressArrow(t, m, tea.KeyDown, 5)
+	other := slices.Clone(ancestry[:3])
+	other[2].Cmdline = strings.Repeat("--flag=value ", 200)
+	m.processes = []model.Process{other[2]}
+	m.filterProcesses()
+	if m, _ = step(t, m, treeMsg(model.Result{Process: other[2], Ancestry: other})); m.treeViewport.YOffset() != 0 {
+		t.Errorf("a new tree opened at line %d, want 0", m.treeViewport.YOffset())
 	}
 }

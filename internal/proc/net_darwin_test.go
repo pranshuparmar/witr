@@ -3,8 +3,15 @@
 package proc
 
 import (
+	"maps"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -66,7 +73,7 @@ mDNSResp    300  alice    8u  IPv4 0x1234567890abcde8      0t0  UDP *:5353
 func TestParseLsofPorts(t *testing.T) {
 	want := []model.OpenPort{
 		{PID: 512, Port: 49152, Address: "0.0.0.0", Protocol: "TCP", State: "LISTEN"},
-		{PID: 512, Port: 49152, Address: "0.0.0.0", Protocol: "TCP", State: "LISTEN"},
+		{PID: 512, Port: 49152, Address: "::", Protocol: "TCP", State: "LISTEN"},
 		{PID: 700, Port: 51234, Address: "192.168.1.10", Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "17.57.146.20", RemotePort: 443},
 		{PID: 700, Port: 51235, Address: "2001:db8::10", Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "2001:db8::20", RemotePort: 443},
 		{PID: 300, Port: 5353, Address: "0.0.0.0", Protocol: "UDP", State: "OPEN"},
@@ -97,17 +104,54 @@ Address          Type   Recv-Q Send-Q            Inode             Conn         
 
 // Without root, lsof misses other users' sockets; netstat fills them in with
 // their owners, once each, skipping sockets lsof already accounts for and
-// TIME_WAIT sockets that no process owns.
+// TIME_WAIT sockets that no process owns. A wildcard bind keeps its family, so
+// an IPv4 and an IPv6 socket on the same port (launchd's *.22, timed's *.123)
+// are two sockets, as lsof reports them.
 func TestMissingPorts(t *testing.T) {
 	want := []model.OpenPort{
+		{PID: 1, Port: 22, Address: "::", Protocol: "TCP", State: "LISTEN"},
 		{PID: 1, Port: 22, Address: "0.0.0.0", Protocol: "TCP", State: "LISTEN"},
 		{PID: 250, Port: 631, Address: "127.0.0.1", Protocol: "TCP", State: "LISTEN"},
 		{PID: 250, Port: 631, Address: "::1", Protocol: "TCP", State: "LISTEN"},
 		{PID: 180, Port: 123, Address: "0.0.0.0", Protocol: "UDP", State: "OPEN"},
+		{PID: 180, Port: 123, Address: "::", Protocol: "UDP", State: "OPEN"},
 	}
 	got := missingPorts(parseNetstatSockets(sampleNetstat), parseLsofPorts(sampleLsof))
 	if !slices.Equal(got, want) {
 		t.Errorf("missingPorts =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// lsof prints a link-local address with the kernel's interface index inside
+// it ("fe80:1::1"); the socket table and netstat print it with a zone
+// ("fe80::1%lo0"). Both name one socket, which is listed once, in the
+// socket table's form.
+func TestLinkLocalSocketListedOnce(t *testing.T) {
+	zone := "1"
+	if ifc, err := net.InterfaceByIndex(1); err == nil {
+		zone = ifc.Name
+	}
+	lsof := "COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n" +
+		"Python  30166 me    3u  IPv6 0x3      0t0  TCP [fe80:1::1]:47311 (LISTEN)\n" +
+		"Python  30166 me    4u  IPv6 0x4      0t0  TCP [fe80:1::1]:47311->[fe80:1::2]:5000 (ESTABLISHED)\n" +
+		"Python  30166 me    5u  IPv6 0x5      0t0  UDP [fe80:7fff::9]:5353\n"
+	owned := parseLsofPorts(lsof)
+	want := []model.OpenPort{
+		{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "LISTEN"},
+		{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "fe80::2%" + zone, RemotePort: 5000},
+		{PID: 30166, Port: 5353, Address: "fe80::9%32767", Protocol: "UDP", State: "OPEN"},
+	}
+	if !slices.Equal(owned, want) {
+		t.Errorf("parseLsofPorts =\n%+v\nwant\n%+v", owned, want)
+	}
+	table := []model.OpenPort{{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "LISTEN"}}
+	if extra := missingPorts(table, owned); len(extra) != 0 {
+		t.Errorf("a link-local socket is listed twice: %+v", extra)
+	}
+	for _, a := range []string{"fe80::1%lo0", "::1", "::", "192.168.1.2", "0.0.0.0", "2001:db8::1"} {
+		if got := lsofAddr(a); got != a {
+			t.Errorf("lsofAddr(%q) = %q, want it unchanged", a, got)
+		}
 	}
 }
 
@@ -127,11 +171,133 @@ udp4       0      0  *.123                  *.*                                 
 tcp4       0      0  *.22                   *.*                    LISTEN                 0            0  131072  131072  Some Daemon Name:1      00002 00000006
 udp4       0      0  *.123                  *.*                                        0            0  786896    9216             timed:180    00000 00000000
 `,
+		// The owner keeps its process:pid form under a header that no longer
+		// names it, and in a column that has moved.
+		"process:pid, new header": `Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat  owner    state  options  extra
+tcp4       0      0  *.22                   *.*                    LISTEN                 0            0  131072  131072  12 34  Some Daemon Name:1      00002 00000006
+udp4       0      0  *.123                  *.*                                        0            0  786896    9216             timed:180    00000 00000000
+`,
 	}
 	for name, out := range layouts {
 		got := parseNetstatSockets(out)
 		if len(got) != 2 || got[0].Port != 22 || got[0].PID != 1 || got[1].Port != 123 || got[1].PID != 180 {
 			t.Errorf("%s: parseNetstatSockets = %+v, want port 22 owned by 1 and port 123 by 180", name, got)
 		}
+	}
+}
+
+// A wildcard bind keeps its address family: "*" is 0.0.0.0 for an IPv4
+// socket but [::] for an IPv6 or dual-stack one.
+func TestWildcardFamily(t *testing.T) {
+	lsof := "COMMAND   PID USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME\n" +
+		"v4      100 me    3u  IPv4 0x1      0t0  TCP *:45211 (LISTEN)\n" +
+		"v6only  101 me    3u  IPv6 0x2      0t0  TCP *:45212 (LISTEN)\n" +
+		"loop6   102 me    3u  IPv6 0x3      0t0  TCP [::1]:45213 (LISTEN)\n"
+	got := map[int]string{}
+	for _, p := range parseLsofPorts(lsof) {
+		got[p.PID] = p.Address
+	}
+	if want := map[int]string{100: "0.0.0.0", 101: "::", 102: "::1"}; !maps.Equal(got, want) {
+		t.Errorf("lsof addresses = %v, want %v", got, want)
+	}
+
+	netstat := `Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options
+tcp4       0      0  *.45211                *.*                    LISTEN                 0            0  131072  131072  v4:100      00002 00000006
+tcp6       0      0  *.45212                *.*                    LISTEN                 0            0  131072  131072  v6only:101  00002 00000006
+tcp46      0      0  *.45214                *.*                    LISTEN                 0            0  131072  131072  dual:103    00002 00000006
+udp46      0      0  *.45215                *.*                                           0            0  786896    9216  dualu:104    00000 00000000
+`
+	got = map[int]string{}
+	for _, p := range parseNetstatSockets(netstat) {
+		got[p.PID] = p.Address
+	}
+	if want := map[int]string{100: "0.0.0.0", 101: "::", 103: "::", 104: "::"}; !maps.Equal(got, want) {
+		t.Errorf("netstat addresses = %v, want %v", got, want)
+	}
+}
+
+// When the kernel's table can't be used, netstat is asked, per protocol: the
+// full listing on macOS 27 gave none of other users' sockets. The stand-in
+// answers only when asked for tcp or udp.
+func TestSocketTableNetstatFallback(t *testing.T) {
+	orig := readPcblist
+	t.Cleanup(func() { readPcblist = orig })
+	readPcblist = func(string) ([]model.OpenPort, bool) { return nil, false }
+
+	script := filepath.Join(t.TempDir(), "netstat")
+	const header = "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)          rxbytes      txbytes  rhiwat  shiwat          process:pid    state  options"
+	body := `#!/bin/sh
+case "$*" in
+*"-p tcp"*) printf '%s\n' "` + header + `" "tcp4       0      0  127.0.0.1.45120        *.*                    LISTEN                 0            0  131072  131072  witre2e-rootlist:8873  00100 00000006" ;;
+*"-p udp"*) printf '%s\n' "` + header + `" "udp4 0 0 *.137 *.* 321020 6828 786896 9216 netbiosd:702 00080 00000024" "udp6 0 0 *.5353 *.* 290046 115263 786896 9216 mDNSResponder:547 00100 00050200" ;;
+*) printf '%s\n' "` + header + `" "tcp4       0      0  127.0.0.1.8080         *.*                    LISTEN                 0            0  131072  131072  other:1  00100 00000006"; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	useFakeTool(t, "netstat", script)
+
+	owners := map[int]int{}
+	for _, s := range SocketTable() {
+		owners[s.Port] = s.PID
+	}
+	if want := map[int]int{45120: 8873, 137: 702, 5353: 547}; !maps.Equal(owners, want) {
+		t.Errorf("SocketTable owners = %v, want %v", owners, want)
+	}
+
+	// A table that reads fine is used, and netstat isn't asked.
+	readPcblist = func(proto string) ([]model.OpenPort, bool) {
+		if proto == "tcp" {
+			return []model.OpenPort{{PID: 77, Port: 8080, Address: "127.0.0.1", Protocol: "TCP", State: "LISTEN"}}, true
+		}
+		return []model.OpenPort{{PID: 547, Port: 5353, Address: "::", Protocol: "UDP", State: "OPEN"}}, true
+	}
+	owners = map[int]int{}
+	for _, s := range SocketTable() {
+		owners[s.Port] = s.PID
+	}
+	if want := map[int]int{8080: 77, 5353: 547}; !maps.Equal(owners, want) {
+		t.Errorf("SocketTable from the table = %v, want %v", owners, want)
+	}
+}
+
+// macOS 27 gives witr an empty socket table while the kernel still counts the
+// sockets: that's hidden, not empty.
+func TestSocketTableHiddenFrom(t *testing.T) {
+	for _, tt := range []struct {
+		counted uint32
+		listed  int
+		want    bool
+	}{
+		{70, 0, true},
+		{70, 64, false},
+		{0, 0, false},
+	} {
+		if got := socketTableHiddenFrom(tt.counted, tt.listed); got != tt.want {
+			t.Errorf("counted %d, listed %d: %v, want %v", tt.counted, tt.listed, got, tt.want)
+		}
+	}
+}
+
+// A table with nothing but witr's own sockets is what the kernel gives a
+// process it restricts: the fallback is asked, as for an empty one.
+func TestOnlyOwnSockets(t *testing.T) {
+	self := os.Getpid()
+	if !onlyOwnSockets(nil) || !onlyOwnSockets([]model.OpenPort{{PID: self, Port: 1}}) {
+		t.Error("an empty table, or witr's own sockets alone, should count as restricted")
+	}
+	if onlyOwnSockets([]model.OpenPort{{PID: self, Port: 1}, {PID: 547, Port: 5353}}) {
+		t.Error("a table with another process's socket isn't restricted")
+	}
+}
+
+// An arm64 build is never translated; an amd64 one is on an Apple silicon
+// Mac (go test runs it under Rosetta there).
+func TestRunsUnderRosetta(t *testing.T) {
+	appleSilicon, err := unix.SysctlUint32("hw.optional.arm64")
+	want := runtime.GOARCH == "amd64" && err == nil && appleSilicon == 1
+	if got := RunsUnderRosetta(); got != want {
+		t.Errorf("RunsUnderRosetta() = %v, want %v (GOARCH %s)", got, want, runtime.GOARCH)
 	}
 }

@@ -64,6 +64,10 @@ witr [process name...] [flags]
   # Mixed inputs
   witr redis-server --pid 1234 --port 8080
 
+  # Every running process, or every one that matches (see witr all --help)
+  witr all --summary
+  witr all nginx
+
 ```
 
 ### Options
@@ -71,7 +75,7 @@ witr [process name...] [flags]
 ```
   -c, --container strings   container(s) to look up (repeatable)
       --env                 show environment variables for the process
-  -x, --exact               use exact name matching (no substring search)
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
@@ -86,6 +90,11 @@ witr [process name...] [flags]
       --warnings            show only warnings
 ```
 
+### SEE ALSO
+
+* [witr all](witr_all.md)	 - Explain every running process, or every one that matches
+* [witr completion](witr_completion.md)	 - Generate the autocompletion script for the specified shell
+
 
 ### Exit codes
 
@@ -93,10 +102,10 @@ witr [process name...] [flags]
 |------|---------|
 | 0 | Clean: process found, no warnings |
 | 1 | Warnings: process found but has one or more warnings |
-| 2 | Not found: no matching process or service |
+| 2 | Not found: no matching process, service or container |
 | 3 | Permission denied: insufficient privileges (retry with sudo) |
 | 4 | Invalid input: bad arguments or ambiguous match |
-| 5 | Internal error: an unexpected failure occurred |
+| 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
 | 6 | Cause unknown: process found, but what started it can't be traced (not used on Windows) |
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).

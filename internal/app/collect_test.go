@@ -51,9 +51,10 @@ func TestCollectTargetsInOrder(t *testing.T) {
 			want:    []model.Target{tgt(model.TargetPort, "80"), tgt(model.TargetPort, "443")},
 		},
 		{
+			// A blank item is kept, for Validate to reject.
 			name:    "comma split, equals form, blanks trimmed",
 			rawArgs: []string{"--pid=1, ,2"},
-			want:    []model.Target{tgt(model.TargetPID, "1"), tgt(model.TargetPID, "2")},
+			want:    []model.Target{tgt(model.TargetPID, "1"), tgt(model.TargetPID, ""), tgt(model.TargetPID, "2")},
 		},
 		{
 			name:       "interleaved order preserved",
@@ -123,9 +124,9 @@ func TestCollectTargetsInOrder(t *testing.T) {
 			want:    nil,
 		},
 		{
-			name:    "empty value via equals yields no target",
+			name:    "empty value via equals is an empty target",
 			rawArgs: []string{"--port="},
-			want:    nil,
+			want:    []model.Target{tgt(model.TargetPort, "")},
 		},
 		{
 			// "--" ends option parsing: following tokens are positional names even
@@ -200,9 +201,10 @@ func TestJSONErrorEntry(t *testing.T) {
 // flagCmd defines the same target and short flags as witr's root command.
 func flagCmd() *cobra.Command {
 	cmd := &cobra.Command{}
-	for _, f := range [][2]string{{"pid", "p"}, {"port", "o"}, {"file", "f"}, {"container", "c"}} {
+	for _, f := range [][2]string{{"pid", "p"}, {"port", "o"}, {"container", "c"}} {
 		cmd.Flags().StringSliceP(f[0], f[1], nil, "")
 	}
+	addPathsFlag(cmd.Flags(), "file", "f", "")
 	for _, f := range [][2]string{{"short", "s"}, {"tree", "t"}, {"exact", "x"}, {"interactive", "i"}} {
 		cmd.Flags().BoolP(f[0], f[1], false, "")
 	}
@@ -241,6 +243,13 @@ func TestOrderedTargets(t *testing.T) {
 		{[]string{"nginx", "-p1", "-o=80"}, []model.Target{tgt(model.TargetName, "nginx"), tgt(model.TargetPID, "1"), tgt(model.TargetPort, "80")}},
 		{[]string{"-sp", "1", "nginx"}, []model.Target{tgt(model.TargetPID, "1"), tgt(model.TargetName, "nginx")}},
 		{[]string{"-xc", "web", "-p", "2,3"}, []model.Target{tgt(model.TargetContainer, "web"), tgt(model.TargetPID, "2"), tgt(model.TargetPID, "3")}},
+		// A file value is one path, as given: commas, quotes, spaces and
+		// non-ASCII characters are part of the name.
+		{[]string{"--file", "/tmp/witr a,b.dat", "-p", "1,2"}, []model.Target{tgt(model.TargetFile, "/tmp/witr a,b.dat"), tgt(model.TargetPID, "1"), tgt(model.TargetPID, "2")}},
+		{[]string{"-f", `/tmp/witr q"x.dat`}, []model.Target{tgt(model.TargetFile, `/tmp/witr q"x.dat`)}},
+		{[]string{`--file="/tmp/quoted,csv"`}, []model.Target{tgt(model.TargetFile, `"/tmp/quoted,csv"`)}},
+		{[]string{"-f/tmp/ünï,1.dat", "-f", " /tmp/lead space"}, []model.Target{tgt(model.TargetFile, "/tmp/ünï,1.dat"), tgt(model.TargetFile, " /tmp/lead space")}},
+		{[]string{"-sf", "/tmp/a,b", "nginx"}, []model.Target{tgt(model.TargetFile, "/tmp/a,b"), tgt(model.TargetName, "nginx")}},
 	}
 	for _, c := range cases {
 		cmd := flagCmd()

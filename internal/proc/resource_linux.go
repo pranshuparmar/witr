@@ -6,12 +6,13 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -62,26 +63,21 @@ func getThermalState() string {
 
 // checkPreventsSleep checks if a process has sleep prevention assertions
 func checkPreventsSleep(pid int) bool {
-	conn, err := dbus.SystemBus()
-	if err != nil {
-		return false
-	}
+	return preventsSleep(pid, inhibitorMemo.Get(struct{}{}, listInhibitors), parentOf)
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+// preventsSleep reports whether pid keeps the machine awake: it holds a
+// sleep, idle or shutdown inhibitor, or systemd-inhibit holds one for it, as
+// the command it runs (the lock is the parent's, for the command's lifetime).
+func preventsSleep(pid int, inhibitors []inhibitor, parent func(int) (int, string)) bool {
+	if holdsSleepInhibitor(inhibitors, pid) {
+		return true
+	}
+	ppid, comm := parent(pid)
+	return ppid > 0 && comm == "systemd-inhibit" && holdsSleepInhibitor(inhibitors, ppid)
+}
 
-	// org.freedesktop.login1.Manager.ListInhibitors returns a(ssssuu):
-	// (what, who, why, mode, uid, pid). Reading it over D-Bus avoids forking
-	// `systemd-inhibit --list` on every resource lookup. SystemBus() returns a
-	// shared connection, so we don't close it here.
-	var inhibitors []struct {
-		What, Who, Why, Mode string
-		UID, PID             uint32
-	}
-	obj := conn.Object("org.freedesktop.login1", dbus.ObjectPath("/org/freedesktop/login1"))
-	if err := obj.CallWithContext(ctx, "org.freedesktop.login1.Manager.ListInhibitors", 0).Store(&inhibitors); err != nil {
-		return false
-	}
+func holdsSleepInhibitor(inhibitors []inhibitor, pid int) bool {
 	for _, in := range inhibitors {
 		if int(in.PID) != pid {
 			continue
@@ -92,6 +88,62 @@ func checkPreventsSleep(pid int) bool {
 		}
 	}
 	return false
+}
+
+// parentOf returns pid's parent and the parent's name, or 0 when unreadable.
+func parentOf(pid int) (int, string) {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, ""
+	}
+	s := string(data)
+	end := strings.LastIndex(s, ")")
+	if end < 0 {
+		return 0, ""
+	}
+	fields := strings.Fields(s[end+1:])
+	if len(fields) < 2 {
+		return 0, ""
+	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil || ppid <= 0 {
+		return 0, ""
+	}
+	comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", ppid))
+	if err != nil {
+		return ppid, ""
+	}
+	return ppid, strings.TrimSpace(string(comm))
+}
+
+type inhibitor struct {
+	What, Who, Why, Mode string
+	UID, PID             uint32
+}
+
+// inhibitorMemo lists the inhibitors once per batch run: the list covers the
+// whole machine.
+var inhibitorMemo batch.Memo[struct{}, []inhibitor]
+
+func listInhibitors() []inhibitor {
+	conn, err := dbus.SystemBus()
+	if err != nil {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	// org.freedesktop.login1.Manager.ListInhibitors returns a(ssssuu):
+	// (what, who, why, mode, uid, pid). Reading it over D-Bus avoids forking
+	// `systemd-inhibit --list` on every resource lookup. SystemBus() returns a
+	// shared connection, so we don't close it here.
+	var inhibitors []inhibitor
+	obj := conn.Object("org.freedesktop.login1", dbus.ObjectPath("/org/freedesktop/login1"))
+	if err := obj.CallWithContext(ctx, "org.freedesktop.login1.Manager.ListInhibitors", 0).Store(&inhibitors); err != nil {
+		return nil
+	}
+	return inhibitors
 }
 
 // detect if process is in a stopped/suspended state
@@ -141,11 +193,19 @@ func GetCPUPercent(pid int, usePs ...bool) (float64, error) {
 
 	shouldUsePs := len(usePs) > 0 && usePs[0]
 
+	if shouldUsePs && batch.Active() {
+		row, err := psRow(pid, "pcpu=")
+		if err != nil {
+			return 0, err
+		}
+		return strconv.ParseFloat(row[0], 64)
+	}
+
 	if shouldUsePs {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 
-		out, err := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "pcpu=").Output()
+		out, err := sysbin.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "pcpu=").Output()
 		if err != nil {
 			return 0, err
 		}
@@ -164,7 +224,7 @@ func GetCPUPercent(pid int, usePs ...bool) (float64, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 
-		out, err := exec.CommandContext(ctx, "top", "-b", "-n", "1", "-p", strconv.Itoa(pid)).Output()
+		out, err := sysbin.CommandContext(ctx, "top", "-b", "-n", "1", "-p", strconv.Itoa(pid)).Output()
 		if err != nil {
 			return 0, err
 		}

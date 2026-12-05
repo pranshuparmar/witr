@@ -15,6 +15,7 @@ const hexDigits = "0123456789abcdef"
 //   - "nul:\x00"      -> "nul:\x00"
 //   - "bad:\xff"      -> "bad:\xff" (invalid UTF-8 byte)
 //   - "a\tb\nc"        -> "a\tb\nc" (tabs/newlines are untouched)
+//   - "x\u202egpj.exe" -> "x\u202egpj.exe" (a hidden format character, see hiddenFormat)
 func SanitizeTerminal(s string) string {
 	idx := 0
 	// fast path: scan until we find a control rune / invalid UTF-8 byte
@@ -27,7 +28,11 @@ func SanitizeTerminal(s string) string {
 			idx += size
 			continue
 		}
-		if unicode.IsControl(r) {
+		if r == blackFlag {
+			idx += size + emojiTagRun(s[idx+size:])
+			continue
+		}
+		if unicode.IsControl(r) || hiddenFormat(r) {
 			break
 		}
 		idx += size
@@ -55,8 +60,14 @@ func SanitizeTerminal(s string) string {
 			idx += size
 			continue
 		}
+		if r == blackFlag {
+			n := size + emojiTagRun(s[idx+size:])
+			b.WriteString(s[idx : idx+n])
+			idx += n
+			continue
+		}
 
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || hiddenFormat(r) {
 			appendEscapedRune(&b, r)
 			idx += size
 			continue
@@ -68,14 +79,82 @@ func SanitizeTerminal(s string) string {
 	return b.String()
 }
 
+// hiddenFormat reports whether r is a Unicode format character (Cf) that
+// hides or reorders text: bidi overrides and isolates (U+202E shows
+// "x\u202egpj.exe" as "xexe.jpg"), zero-width spaces, the BOM, the soft
+// hyphen, tag characters outside a flag. A name holding one could read as
+// something it isn't, so it is escaped like a control character. The format
+// characters that writing systems need, which hide and reorder nothing, are
+// left alone (visibleFormat).
+func hiddenFormat(r rune) bool {
+	return r > 0x7f && unicode.Is(unicode.Cf, r) && !visibleFormat(r)
+}
+
+// visibleFormat reports whether r is a format character that ordinary text
+// needs: ZWNJ and ZWJ (emoji sequences, Indic scripts), the left-to-right,
+// right-to-left and Arabic letter marks of right-to-left names, and the
+// number signs and joining controls that Arabic, Syriac, Mongolian, Kaithi,
+// Egyptian hieroglyphs, Duployan shorthand and music notation draw with.
+func visibleFormat(r rune) bool {
+	switch {
+	case r == 0x200c, r == 0x200d, r == 0x200e, r == 0x200f, r == 0x061c:
+		return true
+	case r >= 0x0600 && r <= 0x0605, r == 0x06dd, r == 0x070f, r == 0x0890, r == 0x0891, r == 0x08e2:
+		return true
+	case r == 0x180e, r == 0x110bd, r == 0x110cd:
+		return true
+	case r >= 0x13430 && r <= 0x1343f, r >= 0x1bca0 && r <= 0x1bca3, r >= 0x1d173 && r <= 0x1d17a:
+		return true
+	}
+	return false
+}
+
+// blackFlag (U+1F3F4) starts an emoji tag sequence: the flags of England,
+// Scotland and Wales are it followed by tag characters naming the region
+// and the cancel tag.
+const blackFlag = 0x1f3f4
+
+// emojiTagRun returns the length in bytes of the tag characters that complete
+// a flag at the start of s, or 0 when s doesn't start with such a run. A
+// flag's tags spell a subdivision code (gbeng, gbsct, usca): 3 to 7 tag
+// digits and lowercase letters (U+E0030–U+E0039, U+E0061–U+E007A), then the
+// cancel tag U+E007F. Any other tag characters are invisible text, and
+// escaped, so a flag can't carry a hidden message.
+func emojiTagRun(s string) int {
+	n, tags := 0, 0
+	for n < len(s) {
+		r, size := utf8.DecodeRuneInString(s[n:])
+		switch {
+		case r == 0xe007f && tags >= minFlagTags:
+			return n + size
+		case tags < maxFlagTags && (r >= 0xe0030 && r <= 0xe0039 || r >= 0xe0061 && r <= 0xe007a):
+			n += size
+			tags++
+		default:
+			return 0
+		}
+	}
+	return 0
+}
+
+// A subdivision code is a region (2 letters, or 3 digits) and 1 to 4 more.
+const minFlagTags, maxFlagTags = 3, 7
+
 // SanitizeTerminalLine is SanitizeTerminal for values rendered as a single line
 // or table cell (process names, command lines, env entries, paths).
 // SanitizeTerminal intentionally preserves \n and \t for multi-line layout; in a
 // single-line field those let an embedded value forge extra output lines or
-// shift columns, so they are escaped here too.
+// shift columns, so they are escaped here too. Unicode line and paragraph
+// separators can break a single-line field the same way, so they are escaped
+// to visible sequences as well.
 func SanitizeTerminalLine(s string) string {
-	if strings.ContainsAny(s, "\n\t") {
-		s = strings.NewReplacer("\n", `\n`, "\t", `\t`).Replace(s)
+	if strings.ContainsAny(s, "\n\t\u2028\u2029") {
+		s = strings.NewReplacer(
+			"\n", `\n`,
+			"\t", `\t`,
+			"\u2028", `\u2028`,
+			"\u2029", `\u2029`,
+		).Replace(s)
 	}
 	return SanitizeTerminal(s)
 }

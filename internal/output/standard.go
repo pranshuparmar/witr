@@ -38,6 +38,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 	}
 
 	proc.Command = SanitizeTerminal(proc.Command)
+	proc.Cmdline = CommandLine(proc.Cmdline)
 
 	if colorEnabled {
 		out.Printf("%sProcess%s     : %s%s%s (%spid %d%s)\n", ColorBlue, ColorReset, ColorGreen, proc.Command, ColorReset, ColorDim, proc.PID, ColorReset)
@@ -77,6 +78,18 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 	}
 }
 
+// gitCheckout is what a process's repository has checked out: the branch, or
+// the commit of a detached HEAD, or "".
+func gitCheckout(p model.Process) string {
+	switch {
+	case p.GitBranch != "":
+		return p.GitBranch
+	case len(p.GitCommit) >= 7:
+		return "detached at " + SanitizeTerminal(p.GitCommit[:7])
+	}
+	return ""
+}
+
 func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool) {
 	out := NewPrinter(w)
 	if len(r.Ancestry) == 0 {
@@ -84,7 +97,14 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		return
 	}
 
-	target := SanitizeTerminal(r.Ancestry[len(r.Ancestry)-1].Command)
+	// A port's socket-activated service (a systemd socket unit's service, a
+	// launchd job) answers it before it starts, while its socket's holder,
+	// PID 1, ends the chain.
+	target := r.Ancestry[len(r.Ancestry)-1].Command
+	if r.ResolvedTarget != "" {
+		target = r.ResolvedTarget
+	}
+	target = SanitizeTerminal(target)
 	if colorEnabled {
 		out.Printf("%sTarget%s      : %s\n\n", ColorBlue, ColorReset, target)
 	} else {
@@ -93,7 +113,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 
 	var proc = r.Ancestry[len(r.Ancestry)-1]
 	proc.Command = SanitizeTerminal(proc.Command)
-	proc.Cmdline = SanitizeTerminal(proc.Cmdline)
+	proc.Cmdline = SanitizeTerminal(CommandLine(proc.Cmdline))
 	proc.User = SanitizeTerminal(proc.User)
 	proc.Container = SanitizeTerminal(proc.Container)
 	proc.Service = SanitizeTerminal(proc.Service)
@@ -307,21 +327,27 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
-	// Source details (launchd triggers, plist path, etc.)
+	// Source details (a launchd job's type, triggers and KeepAlive) belong to
+	// the Source group, before Logs, which ends it as for every source. The
+	// plist is the Plist File line already.
 	if len(r.Source.Details) > 0 {
 		// Display in consistent order
 		detailKeys := []string{"type", "plist", "triggers", "keepalive"}
 		for _, key := range detailKeys {
-			if val, ok := r.Source.Details[key]; ok {
-				label := formatDetailLabel(key)
-				if colorEnabled {
-					out.Printf("%s%s%s : %s\n", ColorDim, label, ColorReset, SanitizeTerminal(val))
-				} else {
-					out.Printf("%s : %s\n", label, SanitizeTerminal(val))
-				}
+			val, ok := r.Source.Details[key]
+			if !ok || (key == "plist" && val == r.Source.UnitFile) {
+				continue
+			}
+			label := formatDetailLabel(key)
+			if colorEnabled {
+				out.Printf("%s%s%s : %s\n", ColorDim, label, ColorReset, SanitizeTerminal(val))
+			} else {
+				out.Printf("%s : %s\n", label, SanitizeTerminal(val))
 			}
 		}
 	}
+
+	printLogs(out, r.Source.Logs, colorEnabled)
 
 	// Context group
 	if colorEnabled {
@@ -329,8 +355,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			out.Printf("\n%sWorking Dir%s : %s\n", ColorCyan, ColorReset, proc.WorkingDir)
 		}
 		if proc.GitRepo != "" {
-			if proc.GitBranch != "" {
-				out.Printf("%sGit Repo%s    : %s (%s)\n", ColorCyan, ColorReset, proc.GitRepo, proc.GitBranch)
+			if at := gitCheckout(proc); at != "" {
+				out.Printf("%sGit Repo%s    : %s (%s)\n", ColorCyan, ColorReset, proc.GitRepo, at)
 			} else {
 				out.Printf("%sGit Repo%s    : %s\n", ColorCyan, ColorReset, proc.GitRepo)
 			}
@@ -340,8 +366,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			out.Printf("\nWorking Dir : %s\n", proc.WorkingDir)
 		}
 		if proc.GitRepo != "" {
-			if proc.GitBranch != "" {
-				out.Printf("Git Repo    : %s (%s)\n", proc.GitRepo, proc.GitBranch)
+			if at := gitCheckout(proc); at != "" {
+				out.Printf("Git Repo    : %s (%s)\n", proc.GitRepo, at)
 			} else {
 				out.Printf("Git Repo    : %s\n", proc.GitRepo)
 			}
@@ -420,28 +446,28 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		if proc.Memory.VMS > 0 || proc.Memory.RSS > 0 {
 			if colorEnabled {
 				out.Printf("\n%sMemory%s:\n", ColorGreen, ColorReset)
-				if proc.Memory.VMS > 0 {
-					out.Printf("  Virtual  : %s\n", formatBytes(proc.Memory.VMS))
-				}
-				out.Printf("  Resident : %s\n", formatBytes(proc.Memory.RSS))
-				if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
-					out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
-				}
-				if proc.Memory.Shared > 0 {
-					out.Printf("  Shared   : %s\n", formatBytes(proc.Memory.Shared))
-				}
 			} else {
 				out.Printf("\nMemory:\n")
-				if proc.Memory.VMS > 0 {
-					out.Printf("  Virtual  : %s\n", formatBytes(proc.Memory.VMS))
-				}
-				out.Printf("  Resident : %s\n", formatBytes(proc.Memory.RSS))
-				if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
-					out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
-				}
-				if proc.Memory.Shared > 0 {
-					out.Printf("  Shared   : %s\n", formatBytes(proc.Memory.Shared))
-				}
+			}
+			if proc.Memory.VMS > 0 {
+				out.Printf("  Virtual  : %s\n", formatBytes(proc.Memory.VMS))
+			}
+			out.Printf("  Resident : %s\n", formatBytes(proc.Memory.RSS))
+			if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
+				out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
+			}
+			if proc.Memory.Shared > 0 {
+				out.Printf("  Shared   : %s\n", formatBytes(proc.Memory.Shared))
+			}
+			// Code, data and dirty pages, where the system reports them (Linux).
+			if proc.Memory.Text > 0 {
+				out.Printf("  Code     : %s\n", formatBytes(proc.Memory.Text))
+			}
+			if proc.Memory.Data > 0 {
+				out.Printf("  Data     : %s\n", formatBytes(proc.Memory.Data))
+			}
+			if proc.Memory.Dirty > 0 {
+				out.Printf("  Dirty    : %s\n", formatBytes(proc.Memory.Dirty))
 			}
 		}
 
@@ -450,25 +476,32 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			if colorEnabled {
 				out.Printf("\n%sI/O Statistics%s:\n", ColorGreen, ColorReset)
 				if proc.IO.ReadBytes > 0 {
-					out.Printf("  Read  : %s (%d ops)\n", formatBytes(proc.IO.ReadBytes), proc.IO.ReadOps)
+					out.Printf("  Read  : %s%s\n", formatBytes(proc.IO.ReadBytes), ioOps(proc.IO.ReadOps))
 				}
 				if proc.IO.WriteBytes > 0 {
-					out.Printf("  Write : %s (%d ops)\n", formatBytes(proc.IO.WriteBytes), proc.IO.WriteOps)
+					out.Printf("  Write : %s%s\n", formatBytes(proc.IO.WriteBytes), ioOps(proc.IO.WriteOps))
 				}
 			} else {
 				out.Printf("\nI/O Statistics:\n")
 				if proc.IO.ReadBytes > 0 {
-					out.Printf("  Read  : %s (%d ops)\n", formatBytes(proc.IO.ReadBytes), proc.IO.ReadOps)
+					out.Printf("  Read  : %s%s\n", formatBytes(proc.IO.ReadBytes), ioOps(proc.IO.ReadOps))
 				}
 				if proc.IO.WriteBytes > 0 {
-					out.Printf("  Write : %s (%d ops)\n", formatBytes(proc.IO.WriteBytes), proc.IO.WriteOps)
+					out.Printf("  Write : %s%s\n", formatBytes(proc.IO.WriteBytes), ioOps(proc.IO.WriteOps))
 				}
 			}
 		}
 
 		// File context (open files, locks)
 		if r.FileContext != nil {
-			if r.FileContext.OpenFiles > 0 && r.FileContext.FileLimit == 0 {
+			if r.FileContext.OpenFiles > 0 && r.FileContext.FileLimitUnknown {
+				// The process's own limit can't be read here (macOS).
+				if colorEnabled {
+					out.Printf("\n%sOpen Files%s  : %d\n", ColorGreen, ColorReset, r.FileContext.OpenFiles)
+				} else {
+					out.Printf("\nOpen Files  : %d\n", r.FileContext.OpenFiles)
+				}
+			} else if r.FileContext.OpenFiles > 0 && r.FileContext.FileLimit == 0 {
 				if colorEnabled {
 					out.Printf("\n%sOpen Files%s  : %d of unlimited\n", ColorGreen, ColorReset, r.FileContext.OpenFiles)
 				} else {
@@ -504,6 +537,16 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 						break
 					}
 					out.Printf("              %s\n", SanitizeTerminal(f))
+				}
+			}
+			if note := SanitizeTerminal(r.FileContext.LockNote); note != "" {
+				switch {
+				case len(r.FileContext.LockedFiles) > 0:
+					out.Printf("              %s\n", note)
+				case colorEnabled:
+					out.Printf("%sLocks%s       : %s\n", ColorGreen, ColorReset, note)
+				default:
+					out.Printf("Locks       : %s\n", note)
 				}
 			}
 		}
@@ -621,12 +664,15 @@ func formatBytes(n uint64) string {
 }
 
 // fdSummary labels and counts a process's open descriptors: file descriptors
-// against their limit, or on Windows handles, which have no per-process limit
-// worth showing.
+// against their limit (alone where the limit can't be read), or on Windows
+// handles, which have no per-process limit worth showing.
 func fdSummary(p model.Process) (label, count string) {
 	switch {
 	case runtime.GOOS == "windows":
 		return "Handles", strconv.Itoa(p.FDCount)
+	case p.FDLimitUnknown:
+		// The process's own limit can't be read here (macOS).
+		return "File Descriptors", strconv.Itoa(p.FDCount)
 	case p.FDLimit == 0:
 		return "File Descriptors", fmt.Sprintf("%d/unlimited", p.FDCount)
 	}
@@ -651,7 +697,11 @@ func securityLabel(p model.Process) string {
 	if p.SecurityLabel == "" || strings.Contains(p.SecurityLabel, "unconfined") {
 		return ""
 	}
-	return SanitizeTerminalLine(p.SecurityModule + " " + p.SecurityLabel)
+	label := p.SecurityLabel
+	if p.SecurityModule != "" {
+		label = p.SecurityModule + " " + label
+	}
+	return SanitizeTerminalLine(label)
 }
 
 // formatSocket renders one row of the Sockets section as
@@ -803,4 +853,26 @@ func sortSockets(sockets []model.Socket) {
 		}
 		return a.RemotePort < b.RemotePort
 	})
+}
+
+// printLogs prints where to read the process's logs, when that's known.
+func printLogs(out Printer, logs string, colorEnabled bool) {
+	if logs == "" {
+		return
+	}
+	logs = SanitizeTerminalLine(logs)
+	if colorEnabled {
+		out.Printf("%sLogs%s        : %s\n", ColorCyan, ColorReset, logs)
+	} else {
+		out.Printf("Logs        : %s\n", logs)
+	}
+}
+
+// ioOps is the operation count after an I/O byte total, when the system
+// counts operations: macOS reports bytes only.
+func ioOps(n uint64) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%d ops)", n)
 }

@@ -10,38 +10,124 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
+	"golang.org/x/sys/unix"
 )
 
 func ListOpenPorts() ([]model.OpenPort, error) {
 	// lsof exits 1 when it has nothing to list (e.g. a user with no sockets);
 	// its output is still valid.
-	out, err := exec.Command("lsof", "-i", "-P", "-n").Output()
+	out, err := toolCommand("lsof", "-i", "-P", "-n").Output()
 	var exitErr *exec.ExitError
 	if err != nil && !errors.As(err, &exitErr) {
 		return nil, err
 	}
 	ports := parseLsofPorts(string(out))
 
-	// Without root, lsof only sees this user's processes; netstat sees every
-	// socket, and usually its owner too.
+	// Without root, lsof only sees this user's processes; the kernel's socket
+	// tables have every socket, and usually its owner too.
 	if os.Geteuid() != 0 {
-		ports = append(ports, missingPorts(NetstatSockets(), ports)...)
+		ports = append(ports, missingPorts(SocketTable(), ports)...)
 	}
 	return ports, nil
 }
 
-// NetstatSockets lists every TCP and UDP socket netstat reports, with its
-// owner when netstat knows it (PID 0 otherwise). Unlike lsof, netstat sees
-// other users' sockets without root.
-func NetstatSockets() []model.OpenPort {
-	// -l prints IPv6 addresses in full; -v adds the owner.
-	out, err := exec.Command("netstat", "-anvl").Output()
-	if err != nil {
-		return nil
+// SocketTable lists every TCP and UDP socket on the system, with its owner
+// when the kernel names it (PID 0 otherwise). Unlike lsof, it sees other
+// users' sockets without root.
+func SocketTable() []model.OpenPort {
+	var byProto [2][]model.OpenPort
+	var wg sync.WaitGroup
+	for i, proto := range []string{"tcp", "udp"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			byProto[i] = protocolSockets(proto)
+		}()
 	}
-	return parseNetstatSockets(string(out))
+	wg.Wait()
+	return append(byProto[0], byProto[1]...)
+}
+
+// protocolSockets lists one protocol's sockets from the kernel's table, as
+// netstat does internally: macOS 27 gives netstat an empty table when witr
+// starts it, but witr itself the full one. netstat, asked for the one
+// protocol, is the fallback for a table that doesn't parse (a release may
+// lay it out differently) or that the kernel restricted to witr's own
+// sockets.
+func protocolSockets(proto string) []model.OpenPort {
+	if socks, ok := readPcblist(proto); ok && !onlyOwnSockets(socks) {
+		return socks
+	}
+	return netstatProtocol(proto)
+}
+
+// onlyOwnSockets reports whether socks has nothing but witr's own sockets,
+// none included: all a process the kernel restricts gets.
+func onlyOwnSockets(socks []model.OpenPort) bool {
+	self := os.Getpid()
+	for _, s := range socks {
+		if s.PID != self {
+			return false
+		}
+	}
+	return true
+}
+
+// SocketTableHidden reports whether the kernel hides the TCP and UDP socket
+// tables from witr: it counts sockets, yet neither the tables nor netstat
+// list any. macOS 27 does this to a copy re-signed ad-hoc or with a
+// self-signed certificate, and to witr started under a program that is only
+// ad-hoc signed (a Homebrew tool, a Go program); without root, witr then sees
+// only the sockets lsof shows for this user's own processes.
+func SocketTableHidden() bool { return socketTableHidden() }
+
+var socketTableHidden = sync.OnceValue(func() bool {
+	return socketTableHiddenFrom(socketCount(), len(SocketTable()))
+})
+
+// RunsUnderRosetta reports whether witr is an Intel build that Rosetta
+// translates on an Apple silicon Mac. macOS hides the socket tables from it
+// too, though it's signed like the Apple silicon build.
+func RunsUnderRosetta() bool { return runsUnderRosetta() }
+
+var runsUnderRosetta = sync.OnceValue(func() bool {
+	v, err := unix.SysctlUint32("sysctl.proc_translated")
+	return err == nil && v == 1
+})
+
+// socketTableHiddenFrom: the kernel counts sockets, yet none were listed.
+func socketTableHiddenFrom(counted uint32, listed int) bool {
+	return counted > 0 && listed == 0
+}
+
+// socketCount is the number of TCP and UDP sockets the kernel counts. The
+// counts stay readable when the tables themselves are hidden.
+func socketCount() uint32 {
+	var n uint32
+	for _, name := range []string{"net.inet.tcp.pcbcount", "net.inet.udp.pcbcount"} {
+		if c, err := unix.SysctlUint32(name); err == nil {
+			n += c
+		}
+	}
+	return n
+}
+
+// netstatProtocol lists one protocol's sockets. -l prints IPv6 addresses in
+// full; -v adds the owner. netstat can exit non-zero after printing what it
+// could read, so whatever it printed is used; a release that rejects -l is
+// asked again without it.
+func netstatProtocol(proto string) []model.OpenPort {
+	for _, flags := range []string{"-anvl", "-anv"} {
+		out, _ := sysbin.Command("netstat", flags, "-p", proto).Output()
+		if ports := parseNetstatSockets(string(out)); len(ports) > 0 {
+			return ports
+		}
+	}
+	return nil
 }
 
 // parseLsofPorts parses `lsof -i -P -n` output.
@@ -87,6 +173,11 @@ func parseLsofPorts(out string) []model.OpenPort {
 		}
 
 		addr, port := parseNetstatAddr(nameField)
+		// lsof prints every wildcard bind as "*"; its TYPE column says
+		// whether it's IPv6 (or dual-stack, which is an IPv6 socket too).
+		if strings.HasPrefix(nameField, "*") && fields[4] == "IPv6" {
+			addr = "::"
+		}
 		if port == 0 {
 			lastColon := strings.LastIndex(nameField, ":")
 			if lastColon != -1 {
@@ -106,10 +197,10 @@ func parseLsofPorts(out string) []model.OpenPort {
 			ports = append(ports, model.OpenPort{
 				PID:           pid,
 				Port:          port,
-				Address:       addr,
+				Address:       lsofAddr(addr),
 				Protocol:      protocol,
 				State:         state,
-				RemoteAddress: remoteAddr,
+				RemoteAddress: lsofAddr(remoteAddr),
 				RemotePort:    remotePort,
 			})
 		}
@@ -174,6 +265,11 @@ func parseNetstatSockets(out string) []model.OpenPort {
 			continue
 		}
 		p.Address, p.Port = parseNetstatAddr(fields[3])
+		// netstat prints every wildcard bind as "*"; tcp6/udp6 and the
+		// dual-stack tcp46/udp46 sockets are IPv6 ones.
+		if strings.HasPrefix(fields[3], "*") && strings.Contains(fields[0], "6") {
+			p.Address = "::"
+		}
 		p.RemoteAddress, p.RemotePort = parseNetstatAddr(fields[4])
 		if p.Port == 0 {
 			continue
@@ -187,8 +283,18 @@ func parseNetstatSockets(out string) []model.OpenPort {
 // netstatOwner reads the owner PID from the -v columns of a netstat row. The
 // layout depends on the macOS release: the PID follows rhiwat and shiwat,
 // which newer releases precede with rxbytes and txbytes, and current releases
-// print it as process:pid, where the process name may contain spaces.
+// print it as process:pid, where the process name may contain spaces. That
+// form is recognised wherever it appears, since no other -v column holds a
+// colon, so a release that moves the column or renames its header still
+// gives the owner.
 func netstatOwner(cols []string, withBytes, procPID bool) int {
+	if j := slices.IndexFunc(cols, isProcessPID); j >= 0 {
+		pid, _ := strconv.Atoi(cols[j][strings.LastIndex(cols[j], ":")+1:])
+		return pid
+	}
+	if procPID {
+		return 0
+	}
 	i := 2 // rhiwat, shiwat
 	if withBytes {
 		i += 2
@@ -196,19 +302,22 @@ func netstatOwner(cols []string, withBytes, procPID bool) int {
 	if i >= len(cols) {
 		return 0
 	}
-	f := cols[i]
-	if procPID {
-		j := slices.IndexFunc(cols[i:], func(s string) bool { return strings.Contains(s, ":") })
-		if j < 0 {
-			return 0
-		}
-		f = cols[i+j][strings.LastIndex(cols[i+j], ":")+1:]
-	}
-	pid, err := strconv.Atoi(f)
+	pid, err := strconv.Atoi(cols[i])
 	if err != nil || pid < 0 {
 		return 0
 	}
 	return pid
+}
+
+// isProcessPID reports whether a netstat column is a process:pid owner, such
+// as "mDNSResponder:547".
+func isProcessPID(s string) bool {
+	i := strings.LastIndex(s, ":")
+	if i < 0 || i == len(s)-1 {
+		return false
+	}
+	_, err := strconv.Atoi(s[i+1:])
+	return err == nil
 }
 
 // parseNetstatAddr parses addresses like "*.8080", "127.0.0.1.8080", "[::1].8080"
