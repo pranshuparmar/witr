@@ -10,7 +10,7 @@ lock is authored data; the terminal simulates witr, not a real shell.
 **Live:** this folder *is* the site — GitHub Pages serves it directly (see
 [Deployment](#deployment)) at <https://pranshuparmar.github.io/witr/>.
 
-> This directory also holds `cli/` — the generated `witr` man page and markdown
+> This directory also holds `cli/` — the generated witr man pages and markdown
 > reference (produced by `make docs`). That's unrelated to the playground; it
 > just shares the Pages folder.
 
@@ -35,8 +35,9 @@ lock is authored data; the terminal simulates witr, not a real shell.
   removes the process and the tracker, constellation and TUI all reflect it live.
   Clearing all three is the finale, with the install command. Feature coverage
   (`--port`, `--file`, `--pid`, `--verbose`, the causal chain) falls out of the
-  investigation; `--json`, `--tree`, `--env`, `--container`, and the TUI are
-  optional side quests that tick off as they're tried.
+  investigation; `--tree`, `--short`, `--json`, `--verbose`, `--env`,
+  `--container`, `witr all --summary` and the TUI are optional side quests that
+  tick off as they're tried.
 - **Reactive world.** The loaded world is a mutable clone: `kill`/`pkill` remove
   processes (and their subtrees), which the engine, the constellation, the TUI,
   and the incident tracker all reflect live. **Reset** restores the pristine box.
@@ -55,7 +56,8 @@ lock is authored data; the terminal simulates witr, not a real shell.
 The whole point is that the playground never lies about what witr prints.
 
 - `js/engine.js` is a faithful port of witr's output layer
-  (`internal/output/*.go`) and app routing (`internal/app/app.go`).
+  (`internal/output/*.go`) and app routing (`internal/app/app.go`, and
+  `internal/app/all.go` for `witr all`).
 - `fixtures/gen/` is a small Go program that renders **golden fixtures using
   witr's actual output package**. `scripts/check-fixtures.mjs` replays the JS
   engine over the same world (with a pinned clock) and asserts byte-for-byte
@@ -98,7 +100,7 @@ docs/
     check-fixtures.mjs  engine ⇄ golden fixture diff
   vendor/
     three.module.min.js three.js r160 (vendored, MIT)
-  cli/                  generated witr man page + markdown (from `make docs`)
+  cli/                  generated witr man pages + markdown (from `make docs`)
   llms.txt              copy of the root llms.txt, made on push to main by update-docs.yml (edit the root one)
   .nojekyll             serve files as-is (no Jekyll processing)
 ```
@@ -121,7 +123,9 @@ clock, so it stays deterministic.
 ## Analytics
 
 The site counts visits and a handful of anonymous events (tutorial started /
-completed, tasks resolved, TUI opened, install command copied) via
+completed, tasks resolved, side quests tried, free play entered, scenario
+switched, TUI opened, install dialog opened, install command copied, GitHub
+star and repo links clicked) via
 [GoatCounter](https://www.goatcounter.com/) — cookieless, no identifier stored
 in the browser, and the dashboard is public:
 <https://witr.goatcounter.com>. `js/analytics.js` is a thin wrapper that

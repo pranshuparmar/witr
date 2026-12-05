@@ -83,10 +83,10 @@ func main() {
 var exitCodes = [][2]string{
 	{"0", "Clean: process found, no warnings"},
 	{"1", "Warnings: process found but has one or more warnings"},
-	{"2", "Not found: no matching process or service"},
+	{"2", "Not found: no matching process or service (also a port no process on this system holds, wherever witr sees every socket's owner: on Windows; on macOS and FreeBSD, unless the system hides other users' sockets from witr; and as root, on Linux only with CAP_SYS_PTRACE)"},
 	{"3", "Permission denied: insufficient privileges (retry with sudo, or as root in a container add CAP_SYS_PTRACE)"},
 	{"4", "Invalid input: bad arguments or ambiguous match"},
-	{"5", "Internal error: an unexpected failure occurred"},
+	{"5", "Internal error: an unexpected failure occurred, or a container runtime didn't answer in time"},
 	{"6", "Cause unknown: process found, but what started it can't be traced (not used on Windows)"},
 }
 
@@ -97,9 +97,9 @@ const severityNote = "With several targets, the most severe result wins. Cause u
 var allExitCodes = [][2]string{
 	{"0", "Ran: every matching process explained (warnings don't change it)"},
 	{"2", "Not found: the names, --pid, --port, --file or --container match no process"},
-	{"3", "Permission denied: a port's owner or a file's holder is hidden, or the process list can't be read (retry with sudo, or as root in a container add CAP_SYS_PTRACE)"},
+	{"3", "Permission denied: a port's owner, a file's holder or a --pid is hidden, or the process list can't be read (retry with sudo, or as root in a container add CAP_SYS_PTRACE)"},
 	{"4", "Invalid input: bad arguments"},
-	{"5", "Internal error: the process list couldn't be read"},
+	{"5", "Internal error: the process list couldn't be read, or nothing else matched and a container runtime didn't answer in time or a published port's container couldn't be identified"},
 }
 
 const allNote = "Processes witr couldn't read are listed at the end of the output (Errors in JSON) and don't change the exit code."

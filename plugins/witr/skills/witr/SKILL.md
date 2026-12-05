@@ -12,9 +12,10 @@ Reach for it instead of chaining `lsof`, `ps`, `ss`, `netstat` and `docker ps`.
 
 ## Before you start
 
-Check that it's installed with `witr --version`. If it isn't, tell the user and suggest one of these; don't install anything without asking:
+Check that it's installed with `witr --version`. This skill describes witr 0.4.0 and later: `witr all` and some of the JSON fields below are new in 0.4.0, so with an older version suggest upgrading. If it isn't installed, tell the user and suggest one of these; don't install anything without asking:
 
 - macOS or Linux: `brew install witr`, or `curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash`
+- FreeBSD: `pkg install witr`
 - Windows: `winget install -e --id PranshuParmar.witr`
 - With Go: `go install github.com/pranshuparmar/witr/cmd/witr@latest`
 
@@ -53,7 +54,7 @@ Check the exit code first:
 
 With several targets, the most severe result wins.
 
-`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden (suggest `sudo`, or `--cap-add SYS_PTRACE` when its `Errors` or `Notes` name that capability, and ask first), and 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset). With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
+`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden (suggest `sudo`, or `--cap-add SYS_PTRACE` when its `Errors` or `Notes` name that capability, and ask first), 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset), and 5 when the process list can't be read, or when nothing else matched and a container runtime didn't answer in time (a retry may pass). A `--pid` witr can't read also gives 3. With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
 
 Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
 
@@ -61,7 +62,7 @@ Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
 - **Failed lookup:** `{Target, Error}`, plus `Matches` when the target was ambiguous.
 - **`--short --json`:** a list of `{PID, Command}`. Where the process that started one has exited, that entry also has `PPID` and `ParentExited: true`. The process's own entry (the last) names the `Target` it answers, as do `--tree`, `--warnings` and `--env` (`{Target, ...}`), so each entry of several targets' list stands on its own.
 - **A container whose processes aren't visible** (Docker Desktop, a VM): `{ContainerName, Image, Ports, ..., Warnings, Note}`, with the container's own warnings (no healthcheck, many restarts).
-- **`witr all --json`:** one object, `{CapturedAt, Hostname, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order, each with `Target` naming its PID (with `--short`, `--tree`, `--warnings` or `--env`, their shapes instead, without `Target`). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it). With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
+- **`witr all --json`:** one object, `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order, each with `Target` naming its PID (with `--short`, `--tree`, `--warnings` or `--env`, their shapes instead, without `Target`). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it), or names a `--user` or `--parent` value that matches nothing on this system: fix the value, since `sudo` won't help. With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. With `--summary --tree`, `Tree` does: nested `{PID, Command, Source, Warnings, Children}`. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
 
 Match on fields and exit codes, not on wording: the text of `Error`, `Note`, `Description` and warnings can change between releases.
 
@@ -80,7 +81,8 @@ When they agree, stop it through whatever manages it, or it will come straight b
 | systemd | `systemctl stop <unit>` (`--user` for a user unit) |
 | launchd | `launchctl bootout gui/$(id -u)/<label>` (`sudo launchctl bootout system/<label>` for a daemon) |
 | FreeBSD rc (`bsdrc`) | `service <name> stop` |
-| Docker / Podman / nerdctl | `docker stop <name>` / `podman stop <name>` / `nerdctl stop <name>` |
+| Docker / Podman / nerdctl (whose containers read `containerd`) / Apple `container` | `docker stop <name>` / `podman stop <name>` / `nerdctl stop <name>` / `container stop <name>` |
+| FreeBSD jail (`Source.Name` is `jail`) | `service jail stop <name>` for a jail from `jail.conf`, `podman stop <name>` for a Podman container |
 | Kubernetes (`Source.Name` is `kubernetes`) | Deleting the pod only gets it rescheduled: scale down or remove what owns it, e.g. `kubectl scale deployment <name> --replicas=0` |
 | Incus / LXD / LXC | `incus stop <name>` / `lxc stop <name>` / `lxc-stop -n <name>` |
 | supervisor, `Source.Name` `pm2` | `pm2 stop <name>` |

@@ -4,6 +4,13 @@
 
 We currently support the following versions of **witr** with security updates:
 
+| Version | Supported |
+| ------- | --------- |
+| 0.4.x   | :white_check_mark: |
+| < 0.4   | :x: |
+
+on these operating systems:
+
 | OS | Supported |
 | ------- | --------- |
 | macOS   | :white_check_mark: |
