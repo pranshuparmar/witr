@@ -436,7 +436,9 @@ func (m *MainModel) syncTableStyles() {
 func Start(version string, targets []model.Target, exact bool) error {
 	limitProcs()
 	p := tea.NewProgram(InitialModel(version).withTargets(targets, exact), tea.WithColorProfile(renderProfile(colorProfile)))
+	stop := quitOnHangup(p)
 	_, err := p.Run()
+	stop()
 	return runError(err)
 }
 
@@ -510,7 +512,13 @@ func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
 
 // Init starts the first refresh with a tick, as every later one starts: the
 // model can't record a scan Init starts, so the next tick couldn't tell that
-// one is running.
+// one is running. The terminal is asked for its background only when the
+// palette depends on it: without color, or with the basic colors, the answer
+// can't change anything, so the query isn't sent.
 func (m MainModel) Init() tea.Cmd {
-	return tea.Batch(func() tea.Msg { return tickMsg(time.Now()) }, tea.RequestBackgroundColor)
+	tick := func() tea.Msg { return tickMsg(time.Now()) }
+	if basicColors {
+		return tick
+	}
+	return tea.Batch(tick, tea.RequestBackgroundColor)
 }

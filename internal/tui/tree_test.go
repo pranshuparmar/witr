@@ -16,6 +16,29 @@ func TestInitReturnsStartupCommands(t *testing.T) {
 	}
 }
 
+// The background query is sent only when the palette depends on the answer:
+// not without color (NO_COLOR, --no-color) or with the basic colors.
+func TestInitAsksForBackgroundOnlyWhenItMatters(t *testing.T) {
+	saved := basicColors
+	t.Cleanup(func() { basicColors = saved })
+
+	basicColors = true
+	if msg := InitialModel("test").Init()(); !isTick(msg) {
+		t.Errorf("with basic colors Init should only start the tick, got %T", msg)
+	}
+
+	basicColors = false
+	batch, ok := InitialModel("test").Init()().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatalf("with full colors Init should batch the tick and the background query, got %#v", batch)
+	}
+}
+
+func isTick(msg tea.Msg) bool {
+	_, ok := msg.(tickMsg)
+	return ok
+}
+
 func TestUpdateContainerDetailMessage(t *testing.T) {
 	m := InitialModel("test")
 	m = openedWith(t, m, &model.ContainerMatch{Name: "web", ID: "abc123"})

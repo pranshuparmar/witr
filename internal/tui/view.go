@@ -557,7 +557,8 @@ func paneHeader(style lipgloss.Style, title string, width int) string {
 
 // ownersHidden reports whether other users' sockets hide their owners from
 // witr: Windows reports every socket's owner, and so does macOS's socket
-// table, unless the kernel hides it from witr; elsewhere only root sees them
+// table, unless the kernel hides it from witr; FreeBSD shows every owner
+// unless see_other_uids or see_other_gids is 0; elsewhere only root sees them
 // all, and on Linux only with CAP_SYS_PTRACE. A variable for tests.
 var ownersHidden = func() bool {
 	switch {
@@ -567,6 +568,8 @@ var ownersHidden = func() bool {
 		return rootLacksPtrace()
 	case runtime.GOOS == "darwin":
 		return proc.SocketTableHidden()
+	case runtime.GOOS == "freebsd":
+		return proc.OthersHiddenSetting() != ""
 	}
 	return true
 }

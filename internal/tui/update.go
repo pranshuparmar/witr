@@ -727,6 +727,10 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 	m.processes = msg
 	m.sortProcesses()
 	m.filterProcesses()
+	// The ports can arrive first; their owners are named from this list.
+	if len(m.ports) > 0 {
+		m.updatePortDetails()
+	}
 
 	// `witr -i <name>` opens on a process of that name, as `witr <name>`
 	// picks one: the search also matches command lines, so a process that

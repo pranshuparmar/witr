@@ -1479,3 +1479,25 @@ func TestTableStylesFollowFocusAndTheme(t *testing.T) {
 		t.Errorf("styles for %+v after a theme change, want %+v", m.stylesFor, want(focusSide))
 	}
 }
+
+// The port list can arrive before the process list: its owner shows as ??? at
+// first and is named as soon as the process list comes in, not at the next
+// refresh.
+func TestPortOwnerNamedWhenProcessListArrives(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	m, _ = step(t, m, portListMsg{ports: []model.OpenPort{{Port: 8080, Protocol: "TCP", Address: "127.0.0.1", State: "LISTEN", PID: 4406}}})
+	owner := func() []string {
+		rows := m.portDetailTable.Rows()
+		if len(rows) != 1 {
+			t.Fatalf("want one owner row, got %v", rows)
+		}
+		return rows[0]
+	}
+	if got := owner(); got[1] != "???" {
+		t.Fatalf("before the process list the owner should be ???, got %v", got)
+	}
+	m, _ = step(t, m, []model.Process{{PID: 4406, User: "alice", Command: "web", Cmdline: "web --port 8080"}})
+	if got := owner(); got[1] != "alice" || got[2] != "web" {
+		t.Errorf("after the process list the owner should be alice's web, got %v", got)
+	}
+}
