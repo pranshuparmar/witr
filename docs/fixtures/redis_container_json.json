@@ -1,0 +1,31 @@
+{
+  "Target": "container expense-manager-cache-1",
+  "Runtime": "docker",
+  "ContainerID": "3f9a1c2b7d4e8a5c1f0b2d3e4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b",
+  "ContainerName": "expense-manager-cache-1",
+  "Image": "redis:7-alpine",
+  "Command": "docker-entrypoint.sh redis-server --appendonly yes",
+  "State": "running",
+  "Status": "Up 5 days (healthy)",
+  "Health": "healthy",
+  "RestartCount": 2,
+  "RestartPolicy": "always",
+  "CreatedAt": "2026-11-30T13:49:32.436Z",
+  "StartedAt": "2026-11-30T13:59:32.436Z",
+  "Networks": "expense-manager_default",
+  "Mounts": "expense-manager_redis-data:/data",
+  "Ports": "127.0.0.1:6379->6379/tcp",
+  "ComposeProject": "expense-manager",
+  "ComposeService": "cache",
+  "ComposeConfigFile": "/srv/expense-manager/docker-compose.yml",
+  "ComposeWorkingDir": "/srv/expense-manager",
+  "Source": "docker-compose: expense-manager/cache",
+  "Logs": "docker logs expense-manager-cache-1",
+  "Chain": [
+    "docker",
+    "expense-manager (docker-compose)",
+    "expense-manager-cache-1"
+  ],
+  "Warnings": null,
+  "Note": "The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM)."
+}

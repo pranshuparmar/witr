@@ -5,8 +5,8 @@ Image       : redis:7-alpine
 Compose File: /srv/expense-manager/docker-compose.yml
 Compose Dir : /srv/expense-manager
 Command     : docker-entrypoint.sh redis-server --appendonly yes
-Started     : 5 days ago (Sat 2026-11-28 08:33:27 +00:00)
-Created     : Sat 2026-11-28 08:23:27 +00:00
+Started     : 5 days ago (Mon 2026-11-30 13:59:32 +00:00)
+Created     : Mon 2026-11-30 13:49:32 +00:00
 Restarts    : 2 (policy: always)
 Network     : expense-manager_default
 

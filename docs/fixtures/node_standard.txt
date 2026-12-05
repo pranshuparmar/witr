@@ -3,7 +3,7 @@ Target      : node
 Process     : node (pid 14233)
 User        : deploy
 Command     : node /srv/expense-manager/index.js
-Started     : 2 days ago (Tue 2026-12-01 08:33:27 +00:00)
+Started     : 2 days ago (Thu 2026-12-03 13:59:32 +00:00)
 
 Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)

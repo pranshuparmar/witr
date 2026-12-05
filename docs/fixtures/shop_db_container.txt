@@ -1,0 +1,19 @@
+Target      : container shop-db-1
+
+Container   : shop-db-1 (id c3d4e5f60718) [healthy]
+Image       : postgres:16-alpine
+Compose File: /home/pranshu/projects/shop/docker-compose.yml
+Compose Dir : /home/pranshu/projects/shop
+Command     : postgres
+Started     : 2 hours ago (Sat 2026-12-05 11:59:32 +00:00)
+Created     : Sat 2026-12-05 11:57:52 +00:00
+Network     : shop_default
+
+Why It Exists :
+  docker → shop (docker-compose) → shop-db-1
+
+Source      : docker-compose: shop/db
+Logs        : docker logs shop-db-1
+Sockets     : 127.0.0.1:5432->5432/tcp
+
+Note        : The owning process is not visible in this environment.

@@ -6,7 +6,7 @@
 
 import { Engine, EXIT, targetValueError, withHint } from './engine.js';
 import { ESC } from './ansi.js';
-import { tokenize, parse } from './parser.js';
+import { tokenize, parse, goQuote } from './parser.js';
 
 // Fallback until app.js fetches the real value from internal/version/VERSION.
 const WITR_VERSION_FALLBACK = 'v0.4.0';
@@ -180,6 +180,133 @@ Flags:
       --warnings            show only processes with warnings
 `;
 
+// witr help completion (= witr completion --help), its shells' help, and witr
+// help help, as cobra prints them.
+const COMPLETION_HELP = `Generate the autocompletion script for witr for the specified shell.
+See each sub-command's help for details on how to use the generated script.
+
+Usage:
+  witr completion [flags]
+  witr completion [command]
+
+Available Commands:
+  bash        Generate the autocompletion script for bash
+  fish        Generate the autocompletion script for fish
+  powershell  Generate the autocompletion script for powershell
+  zsh         Generate the autocompletion script for zsh
+
+Flags:
+  -h, --help   help for completion
+
+Use "witr completion [command] --help" for more information about a command.
+`;
+
+const HELP_HELP = `Help provides help for any command in the application.
+Simply type witr help [path to command] for full details.
+
+Usage:
+  witr help [command] [flags]
+
+Flags:
+  -h, --help   help for help
+`;
+
+const COMPLETION_SHELL_HELP = {
+  bash: `Generate the autocompletion script for the bash shell.
+
+This script depends on the 'bash-completion' package.
+If it is not installed already, you can install it via your OS's package manager.
+
+To load completions in your current shell session:
+
+	source <(witr completion bash)
+
+To load completions for every new session, execute once:
+
+#### Linux:
+
+	witr completion bash > /etc/bash_completion.d/witr
+
+#### macOS:
+
+	witr completion bash > $(brew --prefix)/etc/bash_completion.d/witr
+
+You will need to start a new shell for this setup to take effect.
+
+Usage:
+  witr completion bash
+
+Flags:
+  -h, --help              help for bash
+      --no-descriptions   disable completion descriptions
+`,
+  zsh: `Generate the autocompletion script for the zsh shell.
+
+If shell completion is not already enabled in your environment you will need
+to enable it.  You can execute the following once:
+
+	echo "autoload -U compinit; compinit" >> ~/.zshrc
+
+To load completions in your current shell session:
+
+	source <(witr completion zsh)
+
+To load completions for every new session, execute once:
+
+#### Linux:
+
+	witr completion zsh > "\${fpath[1]}/_witr"
+
+#### macOS:
+
+	witr completion zsh > $(brew --prefix)/share/zsh/site-functions/_witr
+
+You will need to start a new shell for this setup to take effect.
+
+Usage:
+  witr completion zsh [flags]
+
+Flags:
+  -h, --help              help for zsh
+      --no-descriptions   disable completion descriptions
+`,
+  fish: `Generate the autocompletion script for the fish shell.
+
+To load completions in your current shell session:
+
+	witr completion fish | source
+
+To load completions for every new session, execute once:
+
+	witr completion fish > ~/.config/fish/completions/witr.fish
+
+You will need to start a new shell for this setup to take effect.
+
+Usage:
+  witr completion fish [flags]
+
+Flags:
+  -h, --help              help for fish
+      --no-descriptions   disable completion descriptions
+`,
+  powershell: `Generate the autocompletion script for powershell.
+
+To load completions in your current shell session:
+
+	witr completion powershell | Out-String | Invoke-Expression
+
+To load completions for every new session, add the output of the above command
+to your powershell profile.
+
+Usage:
+  witr completion powershell [flags]
+
+Flags:
+  -h, --help              help for powershell
+      --no-descriptions   disable completion descriptions
+`,
+};
+
 export class Shell {
   constructor(world) {
     this.version = WITR_VERSION_FALLBACK;
@@ -234,79 +361,150 @@ export class Shell {
     }
   }
 
-  // kill/pkill mutate the world: the target process (and its subtree) goes away,
-  // which the engine, map, TUI, and incident tracker all reflect.
+  // kill/pkill mutate the world: a signalled process exits, which the engine,
+  // map, TUI and incident tracker all reflect. The visitor isn't root, so other
+  // users' processes refuse the signal.
   kill(cmd, args) {
     const pids = [];
     let bad = '';
+    let notes = '';
+    const self = this.selfPids();
+    const take = (p, refuse) => {
+      const err = this.signalError(p.pid);
+      if (err) { bad += refuse(p, err); return; }
+      if (self.has(p.pid)) {
+        notes += `${ESC.dim}[sim] ${p.command} (pid ${p.pid}) runs the shell you're typing in; the playground leaves it running${ESC.reset}\n`;
+        return;
+      }
+      if (p.health === 'zombie') {
+        notes += `${ESC.dim}[sim] ${p.command} (pid ${p.pid}) is a zombie: it has already exited, so the signal does nothing. It clears when its parent reaps it.${ESC.reset}\n`;
+        return;
+      }
+      pids.push(p.pid);
+    };
     if (cmd === 'pkill') {
       const name = args.find((a) => !a.startsWith('-'));
       if (!name) return { output: 'usage: pkill <name>\n', exit: 1 };
-      for (const p of this.world.processes) {
-        if ((p.command || '').toLowerCase().includes(name.toLowerCase())) pids.push(p.pid);
-      }
-      if (pids.length === 0) return { output: `pkill: no process matched "${name}"\n`, exit: 1 };
+      const matched = this.world.processes.filter((p) => (p.command || '').toLowerCase().includes(name.toLowerCase()));
+      if (matched.length === 0) return { output: `pkill: no process matched "${name}"\n`, exit: 1 };
+      for (const p of matched) take(p, (q, err) => `pkill: killing pid ${q.pid} failed: ${err}\n`);
     } else {
       for (const a of args) {
         if (a.startsWith('-')) continue; // signal flag, ignored by the sim
-        const n = parseInt(a, 10);
-        if (Number.isNaN(n)) { bad += `kill: illegal pid: ${a}\n`; continue; }
-        if (!this.world.processes.some((p) => p.pid === n)) { bad += `kill: (${n}): No such process\n`; continue; }
-        pids.push(n);
+        const n = /^\d+$/.test(a) ? parseInt(a, 10) : NaN;
+        if (Number.isNaN(n)) { bad += `kill: ${a}: arguments must be process or job IDs\n`; continue; }
+        const p = this.engine.procByPid.get(n);
+        if (!p) { bad += `kill: (${n}) - No such process\n`; continue; }
+        take(p, (q, err) => `kill: (${q.pid}) - ${err}\n`);
       }
-      if (pids.length === 0) return { output: bad || 'usage: kill [-signal] <pid>\n', exit: 1 };
+      if (pids.length === 0 && !bad && !notes) return { output: 'usage: kill [-signal] <pid>\n', exit: 1 };
     }
 
-    const killed = this.killProcesses(pids);
-    let out = bad;
-    for (const p of killed) {
-      out += `${ESC.dim}[sim] terminated ${p.command} (pid ${p.pid})${ESC.reset}\n`;
+    const { removed, adopted } = this.killProcesses(pids);
+    let out = bad + notes;
+    for (const p of removed) {
+      const verb = pids.includes(p.pid) ? 'terminated' : 'reaped';
+      out += `${ESC.dim}[sim] ${verb} ${p.command} (pid ${p.pid})${ESC.reset}\n`;
     }
-    return { output: out, exit: bad ? 1 : 0, action: 'killed', killed: killed.map((p) => p.pid) };
+    for (const p of adopted) {
+      out += `${ESC.dim}[sim] ${p.command} (pid ${p.pid}) keeps running, adopted by pid ${p.ppid}${ESC.reset}\n`;
+    }
+    const exit = bad ? 1 : 0;
+    if (removed.length === 0) return { output: out, exit };
+    return { output: out, exit, action: 'killed', killed: removed.map((p) => p.pid), adopted: adopted.map((p) => p.pid) };
   }
 
-  // Remove the given pids and their descendants; returns the removed processes.
+  // selfPids are the visitor's shell and what it runs under, up to but not
+  // including PID 1: the processes witr -i won't act on (tui isSelf), and that
+  // kill here leaves running.
+  selfPids() {
+    const up = new Set();
+    let p = this.engine.procByPid.get(this.world.shellPid);
+    while (p && p.pid > 1 && !up.has(p.pid)) {
+      up.add(p.pid);
+      p = this.engine.procByPid.get(p.ppid);
+    }
+    return up;
+  }
+
+  // signalError says why the visitor, who isn't root, can't signal pid: kill's
+  // errno text, or '' when it can.
+  signalError(pid) {
+    const p = this.engine.procByPid.get(pid);
+    if (!p) return 'No such process';
+    if (p.user !== this.world.promptUser) return 'Operation not permitted';
+    return '';
+  }
+
+  // killProcesses makes the given processes exit, as the kernel does: each
+  // closes its files and drops its locks, and its zombie children are reaped
+  // while the rest are adopted by the nearest subreaper (systemd --user) or
+  // PID 1, their original parent gone. Returns { removed, adopted }: the
+  // processes that went away, and the ones that changed parent.
   killProcesses(pids) {
-    const toRemove = new Set();
-    const collect = (pid) => {
-      if (toRemove.has(pid)) return;
-      toRemove.add(pid);
-      for (const c of this.world.processes) if (c.ppid === pid) collect(c.pid);
-    };
-    for (const pid of pids) collect(pid);
-    const removed = this.world.processes.filter((p) => toRemove.has(p.pid));
-    this.world.processes = this.world.processes.filter((p) => !toRemove.has(p.pid));
-    // A killed process also drops any locks it held.
-    if (this.world.locks) this.world.locks = this.world.locks.filter((l) => !toRemove.has(l.pid));
+    const removed = [];
+    const adopted = new Set();
+    for (const pid of pids) {
+      const p = this.engine.procByPid.get(pid);
+      if (!p) continue;
+      const reaper = this.reaperFor(p);
+      const gone = new Set([pid]);
+      for (const c of this.world.processes) {
+        if (c.ppid !== pid || c.pid === pid) continue;
+        if (c.health === 'zombie') { gone.add(c.pid); continue; }
+        c.ppid = reaper;
+        c.parentExited = true;
+        adopted.add(c);
+      }
+      removed.push(...this.world.processes.filter((q) => gone.has(q.pid)));
+      this.world.processes = this.world.processes.filter((q) => !gone.has(q.pid));
+      for (const q of removed) adopted.delete(q);
+      this.engine.reindex();
+    }
+    const ids = new Set(removed.map((p) => p.pid));
+    if (this.world.locks) this.world.locks = this.world.locks.filter((l) => !ids.has(l.pid));
+    if (this.world.openFiles) this.world.openFiles = this.world.openFiles.filter((o) => !ids.has(o.pid));
     this.engine.reindex();
-    return removed;
+    return { removed, adopted: [...adopted] };
+  }
+
+  // reaperFor is the process that adopts p's children when p exits: the
+  // nearest systemd above it (a user's systemd is a subreaper), else PID 1.
+  reaperFor(p) {
+    const seen = new Set();
+    let up = this.engine.procByPid.get(p.ppid);
+    while (up && !seen.has(up.pid)) {
+      if (up.command === 'systemd') return up.pid;
+      seen.add(up.pid);
+      up = this.engine.procByPid.get(up.ppid);
+    }
+    return 1;
   }
 
   witr(args) {
     const parsed = parse(args);
-    const { targets, flags, errors } = parsed;
-    if (parsed.command === 'help') return this.witrHelp(parsed.args);
-    // As the completion command's RunE and cobra's NoArgs: a shell it knows,
-    // or a usage error.
-    if (parsed.command === 'completion' && !flags.help) {
-      const shell = parsed.args[0];
-      if (shell === undefined) return { output: 'Error: specify a shell: witr completion bash, zsh, fish or powershell\n', exit: EXIT.INVALID_INPUT };
-      const known = ['bash', 'zsh', 'fish', 'powershell'].includes(shell);
-      if (!known || parsed.args.length > 1) {
-        const [bad, cmd] = known ? [parsed.args[1], `witr completion ${shell}`] : [shell, 'witr completion'];
-        return { output: `Error: unknown command "${bad}" for "${cmd}"\n`, exit: EXIT.INVALID_INPUT };
-      }
-      return { output: `Shell completion scripts aren't part of the playground. On your machine, run ${ESC.cyan}witr completion ${shell}${ESC.reset}.\n`, exit: 0 };
-    }
-    if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
+    const { targets, flags } = parsed;
+    // The completion scripts take --no-descriptions.
+    const shells = ['bash', 'zsh', 'fish', 'powershell'];
+    const errors = parsed.command === 'completion' && shells.includes(parsed.args[0])
+      ? parsed.errors.filter((e) => e !== 'unknown flag: --no-descriptions')
+      : parsed.errors;
+    if (parsed.command === 'help') return this.witrHelp(parsed.args, flags, errors);
+    // pflag stops at the first bad flag, and cobra reports it before --help.
+    // witr all --json still prints its snapshot document (allFlagError).
     if (errors.length > 0) {
-      return { output: errors.map((e) => `Error: ${e}`).join('\n') + '\n', exit: EXIT.INVALID_INPUT };
+      const doc = parsed.command === 'all' && flags.json ? this.engine.allFailedJSON(flags, this.version, errors[0]) : '';
+      return { output: `${doc}Error: ${errors[0]}\n`, exit: EXIT.INVALID_INPUT };
     }
+    if (parsed.command === 'completion') return this.completion(parsed.args, flags);
+    if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
     if (parsed.command === 'all') {
-      const { text, exit } = this.engine.runAll(parsed, this.version);
+      const { text, exit } = this.engine.runAll(parsed, this.version, this.cwd);
       return { output: text, exit };
     }
-    if (flags.version) return { output: `witr ${this.version}\n`, exit: 0 };
+    // cobra's version template (app.SetVersion). The playground isn't a
+    // stamped build: it says what `go install` builds say.
+    if (flags.version) return { output: `witr ${this.version} (commit unknown, built unknown)\n`, exit: 0 };
     // -i refuses output modes and bad target values before the TUI starts,
     // as runApp does; a bad value reads as it does without -i.
     const modes = ['json', 'short', 'tree', 'warnings', 'env', 'verbose'];
@@ -315,7 +513,8 @@ export class Shell {
       if (mode) return { output: `Error: --${mode} can't be used with --interactive\n`, exit: EXIT.INVALID_INPUT };
       const bad = targets.map(targetValueError).find(Boolean);
       if (bad) return { output: withHint(bad, EXIT.INVALID_INPUT) + '\n', exit: EXIT.INVALID_INPUT };
-      return { output: '', exit: 0, action: 'tui' };
+      // The TUI opens on the targets, as tui.Start does.
+      return { output: '', exit: 0, action: 'tui', tui: { targets, exact: flags.exact } };
     }
     // No targets opens the TUI, unless an output mode needs something to
     // explain.
@@ -323,17 +522,41 @@ export class Shell {
       if (modes.some((m) => flags[m])) {
         return { output: 'Error: must specify --pid, --port, --file, --container, or a process name\n', exit: EXIT.INVALID_INPUT };
       }
-      return { output: '', exit: 0, action: 'tui' };
+      return { output: '', exit: 0, action: 'tui', tui: { targets: [], exact: flags.exact } };
     }
-    const { text, exit } = this.engine.run({ targets, flags });
+    const { text, exit } = this.engine.run({ targets, flags, cwd: this.cwd });
     return { output: text, exit };
   }
 
-  // witrHelp mirrors cobra's help command: witr help [command].
-  witrHelp(args) {
+  // completion mirrors cobra's completion command: a shell's script, which the
+  // playground doesn't print, or a usage error; --help shows the command's or
+  // the shell's help, whatever else follows.
+  completion(args, flags) {
+    const shells = ['bash', 'zsh', 'fish', 'powershell'];
+    const shell = args[0];
+    if (flags.help) return { output: shells.includes(shell) ? COMPLETION_SHELL_HELP[shell] : COMPLETION_HELP, exit: 0 };
+    if (shell === undefined) return { output: 'Error: specify a shell: witr completion bash, zsh, fish or powershell\n', exit: EXIT.INVALID_INPUT };
+    const known = shells.includes(shell);
+    if (!known || args.length > 1) {
+      const [bad, cmd] = known ? [args[1], `witr completion ${shell}`] : [shell, 'witr completion'];
+      return { output: `Error: unknown command ${goQuote(bad)} for ${goQuote(cmd)}\n`, exit: EXIT.INVALID_INPUT };
+    }
+    return { output: `Shell completion scripts aren't part of the playground. On your machine, run ${ESC.cyan}witr completion ${shell}${ESC.reset}.\n`, exit: 0 };
+  }
+
+  // witrHelp mirrors cobra's help command, witr help [command], with witr's
+  // RunE: a topic it doesn't know is a usage error.
+  witrHelp(args, flags, errors) {
+    if (errors.length > 0) return { output: `Error: ${errors[0]}\n`, exit: EXIT.INVALID_INPUT };
+    if (flags.help) return { output: HELP_HELP, exit: 0 };
+    const topic = args.join(' ');
+    const shells = ['bash', 'zsh', 'fish', 'powershell'];
     if (args.length === 0) return { output: WITR_HELP, exit: 0 };
-    if (args[0] === 'all' && args.length === 1) return { output: WITR_ALL_HELP, exit: 0 };
-    return { output: `Error: unknown help topic "${args.join(' ')}"; run witr --help for usage\n`, exit: EXIT.INVALID_INPUT };
+    if (topic === 'all') return { output: WITR_ALL_HELP, exit: 0 };
+    if (topic === 'help') return { output: HELP_HELP, exit: 0 };
+    if (topic === 'completion') return { output: COMPLETION_HELP, exit: 0 };
+    if (args.length === 2 && args[0] === 'completion' && shells.includes(args[1])) return { output: COMPLETION_SHELL_HELP[args[1]], exit: 0 };
+    return { output: `Error: unknown help topic ${goQuote(topic)}; run witr --help for usage\n`, exit: EXIT.INVALID_INPUT };
   }
 
   // ---- filesystem flavour ----------------------------------------------

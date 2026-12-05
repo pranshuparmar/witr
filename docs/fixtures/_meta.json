@@ -1,318 +1,1385 @@
 {
   "cases": [
     {
-      "kind": "name",
-      "mode": "standard",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr node",
       "name": "node_standard",
-      "pid": "14233",
-      "value": "node"
+      "world": "webbox"
     },
     {
-      "kind": "name",
-      "mode": "verbose",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr node --verbose",
       "name": "node_verbose",
-      "pid": "14233",
-      "value": "node"
+      "world": "webbox"
     },
     {
-      "kind": "port",
-      "mode": "short",
-      "name": "port5000_short",
-      "pid": "14233",
-      "value": "5000"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr node --json",
+      "name": "node_json",
+      "world": "webbox"
     },
     {
-      "kind": "pid",
-      "mode": "tree",
-      "name": "pid40141_tree",
-      "pid": "40141",
-      "value": "40141"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr node --json --verbose",
+      "name": "node_json_verbose",
+      "world": "webbox"
     },
     {
-      "kind": "file",
-      "mode": "standard",
-      "name": "dpkg_file",
-      "pid": "33871",
-      "value": "/var/lib/dpkg/lock"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr node --json --short",
+      "name": "node_json_short",
+      "world": "webbox"
     },
     {
-      "kind": "pid",
-      "mode": "warnings",
-      "name": "python_warnings",
-      "pid": "8123",
-      "value": "8123"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr node --json --tree",
+      "name": "node_json_tree",
+      "world": "webbox"
     },
     {
-      "kind": "pid",
-      "mode": "env",
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr node --json --warnings",
+      "name": "node_json_warnings",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 14233 --env",
       "name": "node_env",
-      "pid": "14233",
-      "value": "14233"
+      "world": "webbox"
     },
     {
-      "kind": "pid",
-      "mode": "standard",
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr node --json --env",
+      "name": "node_env_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 5000 --short",
+      "name": "port5000_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 40141 --tree",
+      "name": "pid40141_tree",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 8123 --warnings",
+      "name": "python_warnings",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 8123 --json --warnings",
+      "name": "python_json_warnings",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 5034",
       "name": "pm2_standard",
-      "pid": "5034",
-      "value": "5034"
+      "world": "webbox"
     },
     {
-      "kind": "port",
-      "mode": "verbose",
-      "name": "postgres_port_verbose",
-      "pid": "2010",
-      "value": "5432"
-    },
-    {
-      "kind": "pid",
-      "mode": "standard",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 27310",
       "name": "rsync_standard",
-      "pid": "27310",
-      "value": "27310"
+      "world": "webbox"
     },
     {
-      "kind": "pid",
-      "mode": "short",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 27310 --short",
       "name": "rsync_short",
-      "pid": "27310",
-      "value": "27310"
+      "world": "webbox"
     },
     {
-      "kind": "pid",
-      "mode": "tree",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 27310 --tree",
       "name": "rsync_tree",
-      "pid": "27310",
-      "value": "27310"
+      "world": "webbox"
     },
     {
-      "kind": "container",
-      "mode": "standard",
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 1 --json",
+      "name": "init_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr node --short --tree",
+      "name": "short_tree",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 8123 --warnings --tree --short",
+      "name": "warnings_tree_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr node --json --warnings --tree --short",
+      "name": "json_short_tree",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 5432 --verbose",
+      "name": "postgres_port_verbose",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 5432 --json --verbose",
+      "name": "postgres_port_verbose_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 8000 --verbose",
+      "name": "port8000_verbose",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 5000 --json",
+      "name": "port5000_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /var/lib/dpkg/lock",
+      "name": "dpkg_file",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file ../../var/lib/dpkg/lock",
+      "name": "dpkg_file_relative",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /var/lib/dpkg//lock-frontend --json --verbose",
+      "name": "dpkg_file_json_verbose",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --file nothing-here --json",
+      "name": "file_missing_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /var/lib --json",
+      "name": "file_unheld_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /var/log/nginx/access.log --json",
+      "name": "open_file_shared_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file .pm2/logs/expense-manager-out.log --short",
+      "name": "open_file_relative",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr expense-manager --exact",
+      "name": "exact_segment",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr expense --json --exact",
+      "name": "exact_none_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container redis:7-alpine --exact",
+      "name": "container_exact_image",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --container expense-manager --json --exact",
+      "name": "container_exact_project_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container 7c41 --short",
+      "name": "container_id_prefix",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container 3f9a1c2b7d4e --exact",
+      "name": "container_short_id_exact",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container expense-manager-api-1",
       "name": "api_container",
-      "pid": "3141",
-      "value": "expense-manager-api-1"
+      "world": "webbox"
     },
     {
-      "kind": "container",
-      "mode": "standard",
+      "exit": 1,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --container expense-manager-api-1 --json",
+      "name": "api_container_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container expense-manager-cache-1",
       "name": "redis_container",
-      "pid": "0",
-      "value": "expense-manager-cache-1"
+      "world": "webbox"
     },
     {
-      "args": "--summary",
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --container expense-manager-cache-1 --json",
+      "name": "redis_container_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --container expense --json",
+      "name": "container_ambiguous_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 6379 --json --env",
+      "name": "port6379_env_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 3,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 8081 --json --env",
+      "name": "port8081_env_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 8081 --json",
+      "name": "port8081_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 3,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 1 --json --env",
+      "name": "init_env_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr code --json",
+      "name": "code_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr code --json --env",
+      "name": "code_env_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 5173 --verbose",
+      "name": "vite_port_verbose",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 5173 --json --verbose",
+      "name": "vite_port_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr ffmpeg --verbose",
+      "name": "ffmpeg_verbose",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 6100 --tree",
+      "name": "build_tree",
+      "world": "devbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 6120",
+      "name": "zombie_standard",
+      "world": "devbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 6120 --json",
+      "name": "zombie_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file projects/shop/.git/index.lock --verbose",
+      "name": "git_lock_relative",
+      "world": "devbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file videos/out.mp4",
+      "name": "ffmpeg_open_file",
+      "world": "devbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --container shop --json",
+      "name": "shop_ambiguous_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container shop-db-1",
+      "name": "shop_db_container",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --container b2c3 --json",
+      "name": "shop_api_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --port 5432 --json --env",
+      "name": "port5432_env_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 2281 --env",
+      "name": "bash_env",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_summary"
+      "line": "witr all --summary",
+      "name": "all_summary",
+      "world": "webbox"
     },
     {
-      "args": "--summary --tree",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_summary_tree"
+      "line": "witr all --summary --tree",
+      "name": "all_summary_tree",
+      "world": "webbox"
     },
     {
-      "args": "--short",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_short"
+      "line": "witr all --short",
+      "name": "all_short",
+      "world": "webbox"
     },
     {
-      "args": "nginx",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_nginx"
+      "line": "witr all nginx",
+      "name": "all_nginx",
+      "world": "webbox"
     },
     {
-      "args": "--warnings",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_warnings"
+      "line": "witr all --warnings",
+      "name": "all_warnings",
+      "world": "webbox"
     },
     {
-      "args": "--tree --user deploy",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_tree_deploy"
+      "line": "witr all --tree --user deploy",
+      "name": "all_tree_deploy",
+      "world": "webbox"
     },
     {
-      "args": "--env --parent 5034",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_env_parent"
+      "line": "witr all --env --parent 5034",
+      "name": "all_env_parent",
+      "world": "webbox"
     },
     {
-      "args": "--listening --summary --tree",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_listening_tree"
+      "line": "witr all --listening --summary --tree",
+      "name": "all_listening_tree",
+      "world": "webbox"
     },
     {
-      "args": "--since 1h --short",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_since_short"
+      "line": "witr all --since 1h --short",
+      "name": "all_since_short",
+      "world": "webbox"
     },
     {
-      "args": "--container expense-manager --summary",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_containers"
+      "line": "witr all --container expense-manager --summary",
+      "name": "all_containers",
+      "world": "webbox"
     },
     {
-      "args": "--port 5432 --pid 8123 --source systemd,shell",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_port_pid"
+      "line": "witr all --port 5432 --pid 8123 --source systemd,shell",
+      "name": "all_port_pid",
+      "world": "webbox"
     },
     {
-      "args": "node --exact --verbose",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_verbose"
+      "line": "witr all node --exact --verbose",
+      "name": "all_verbose",
+      "world": "webbox"
     },
     {
-      "args": "nosuchthing --summary",
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_nomatch"
+      "line": "witr all nosuchthing --summary",
+      "name": "all_nomatch",
+      "world": "webbox"
     },
     {
-      "args": "--port 8081 --port 6379 --short",
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
       "kind": "all",
-      "name": "all_port_container"
+      "line": "witr all --port 8081 --port 6379 --short",
+      "name": "all_port_container",
+      "world": "webbox"
     },
     {
-      "args": "witr --json",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_mode_without_target"
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all --file ../../var/lib/dpkg/lock --file nothing-here --short",
+      "name": "all_files",
+      "world": "webbox"
     },
     {
-      "args": "witr --short --tree",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_modes_without_target"
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all --env",
+      "name": "all_env",
+      "world": "webbox"
     },
     {
-      "args": "witr -i --json",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_interactive_mode"
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all --container 3f9a --container expense-manager-api-1 --exact --short",
+      "name": "all_container_id",
+      "world": "webbox"
     },
     {
-      "args": "witr -i --pid abc",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_interactive_bad_pid"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all --json --since 1h",
+      "name": "all_json",
+      "world": "webbox"
     },
     {
-      "args": "witr -i --pid ''",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_interactive_empty_pid"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all node --exact --verbose --json",
+      "name": "all_json_verbose",
+      "world": "webbox"
     },
     {
-      "args": "witr --pid abc",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_bad_pid"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all --pid 33871 --tree --json",
+      "name": "all_json_tree",
+      "world": "webbox"
     },
     {
-      "args": "witr --pid 0",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_zero_pid"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all --env --json",
+      "name": "all_json_env",
+      "world": "webbox"
     },
     {
-      "args": "witr --pid 1.5",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_fraction_pid"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all --summary --json",
+      "name": "all_json_summary",
+      "world": "webbox"
     },
     {
-      "args": "witr --pid 99999999999999999999",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_huge_pid"
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all --summary",
+      "name": "devbox_summary",
+      "world": "devbox"
     },
     {
-      "args": "witr --port 70000",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_port_range"
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all code --short",
+      "name": "devbox_code_short",
+      "world": "devbox"
     },
     {
-      "args": "witr --port http",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_port_word"
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all --container shop --short --json",
+      "name": "devbox_json_short",
+      "world": "devbox"
     },
     {
-      "args": "witr --pid ''",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_empty_pid"
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all --warnings --summary --tree --json",
+      "name": "devbox_warnings_json",
+      "world": "devbox"
     },
     {
-      "args": "witr --pid ' '",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_blank_pid"
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "all",
+      "line": "witr all --bogus --json",
+      "name": "all_bad_flag_json",
+      "world": "webbox"
     },
     {
-      "args": "witr --file ''",
-      "exit": "4",
-      "kind": "usage",
-      "name": "usage_empty_file"
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "all",
+      "line": "witr all --summary --json --bogus",
+      "name": "all_bad_flag_summary_json",
+      "world": "webbox"
     },
     {
-      "args": "witr --file '  '",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_blank_file"
+      "line": "witr --json",
+      "name": "usage_mode_without_target",
+      "world": "webbox"
     },
     {
-      "args": "witr --container ''",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_empty_container"
+      "line": "witr --short --tree",
+      "name": "usage_modes_without_target",
+      "world": "webbox"
     },
     {
-      "args": "witr ''",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_empty_name"
+      "line": "witr -i --json",
+      "name": "usage_interactive_mode",
+      "world": "webbox"
     },
     {
-      "args": "witr --pid '' --json",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_empty_pid_json"
+      "line": "witr -i --pid abc",
+      "name": "usage_interactive_bad_pid",
+      "world": "webbox"
     },
     {
-      "args": "witr --pid '' --env",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_empty_env"
+      "line": "witr -i --pid ''",
+      "name": "usage_interactive_empty_pid",
+      "world": "webbox"
     },
     {
-      "args": "witr --pid abc --port 0 --no-color",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_several"
+      "line": "witr --pid abc",
+      "name": "usage_bad_pid",
+      "world": "webbox"
     },
     {
-      "args": "witr --pid abc --port 0 --json",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_several_json"
+      "line": "witr --pid 0",
+      "name": "usage_zero_pid",
+      "world": "webbox"
     },
     {
-      "args": "witr help nosuch",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_help_topic"
+      "line": "witr --pid 1.5",
+      "name": "usage_fraction_pid",
+      "world": "webbox"
     },
     {
-      "args": "witr completion",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_completion"
+      "line": "witr --pid 99999999999999999999",
+      "name": "usage_huge_pid",
+      "world": "webbox"
     },
     {
-      "args": "witr completion tcsh",
-      "exit": "4",
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
       "kind": "usage",
-      "name": "usage_completion_shell"
+      "line": "witr --port 70000",
+      "name": "usage_port_range",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --port http",
+      "name": "usage_port_word",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --pid ''",
+      "name": "usage_empty_pid",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --pid ' '",
+      "name": "usage_blank_pid",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --file ''",
+      "name": "usage_empty_file",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --file '  '",
+      "name": "usage_blank_file",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --container ''",
+      "name": "usage_empty_container",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr ''",
+      "name": "usage_empty_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --pid '' --json",
+      "name": "usage_empty_pid_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --pid '' --env",
+      "name": "usage_empty_env",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --pid abc --port 0 --no-color",
+      "name": "usage_several",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --pid abc --port 0 --json",
+      "name": "usage_several_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr -p",
+      "name": "usage_lone_pid_flag",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --port",
+      "name": "usage_lone_port_flag",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --json=maybe node",
+      "name": "usage_bool_value",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr -s=perhaps node",
+      "name": "usage_short_bool_value",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --pid '1,\"2'",
+      "name": "usage_csv_quote",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --pid '1\"2'",
+      "name": "usage_csv_bare_quote",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --since soon",
+      "name": "usage_bad_since",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --source magic",
+      "name": "usage_bad_source",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr help nosuch",
+      "name": "usage_help_topic",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr help --no-color",
+      "name": "usage_help_flag",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --help --bogus",
+      "name": "usage_help_help_bogus",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr help completion",
+      "name": "usage_help_completion",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr completion --help",
+      "name": "usage_completion_help",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr completion bash -h",
+      "name": "usage_completion_bash_help",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr completion",
+      "name": "usage_completion",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr completion tcsh",
+      "name": "usage_completion_shell",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --version",
+      "name": "usage_version",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --version=false --pid ''",
+      "name": "usage_version_false",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr zz-witr-fixture-none",
+      "name": "usage_no_such_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr zz-witr-fixture-none --json",
+      "name": "usage_no_such_name_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --file /zz-witr-fixture/none",
+      "name": "usage_no_such_file",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --file /zz-witr-fixture/none --json",
+      "name": "usage_no_such_file_json",
+      "world": "webbox"
     }
   ],
-  "generatedAtMs": 1796286807536,
-  "world": "webbox"
+  "generatedAtMs": 1796479172436
 }

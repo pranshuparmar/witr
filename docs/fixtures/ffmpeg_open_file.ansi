@@ -1,0 +1,17 @@
+[94mTarget[0m      : ffmpeg
+
+[94mProcess[0m     : [92mffmpeg[0m ([90mpid 6001[0m) [91m[high-cpu][0m
+[94mUser[0m        : pranshu
+[94mCommand[0m     : ffmpeg -i input.mov -c:v libx264 -preset veryslow out.mp4
+[95mStarted[0m     : 15 min ago (Sat 2026-12-05 13:44:32 +00:00)
+
+[95mWhy It Exists[0m :
+  systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m gnome-terminal-[0m ([90mpid 2280[0m) [95m→[0m bash[0m ([90mpid 2281[0m) [95m→[0m [92mffmpeg[0m ([90mpid 6001[0m)
+
+[96mSource[0m      : bash (shell)
+[96mDescription[0m : Started from an interactive shell (pid 2281)
+
+[96mWorking Dir[0m : /home/pranshu/videos
+
+[91mWarnings[0m    :
+  • Process is using high CPU (>2h total)

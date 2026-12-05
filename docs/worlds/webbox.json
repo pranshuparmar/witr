@@ -4,6 +4,7 @@
   "hostname": "webbox",
   "promptUser": "deploy",
   "promptHost": "webbox",
+  "shellPid": 40141,
   "kernel": "6.8.0-45-generic",
   "distro": "Ubuntu 24.04.1 LTS",
   "arch": "x86_64",
@@ -146,10 +147,30 @@
     { "pid": 2010, "process": "postgres", "path": "/var/lib/postgresql/16/main/postmaster.pid", "type": "FLOCK", "mode": "WRITE" },
     { "pid": 14233, "process": "node", "path": "/srv/expense-manager/.pid.lock", "type": "FLOCK", "mode": "WRITE" }
   ],
-  "socketOverrides": {
-    "5000": { "state": "LISTEN", "explanation": "A process is accepting new connections on this port.", "workaround": "" },
-    "8000": { "state": "LISTEN", "explanation": "A process is accepting new connections on this port.", "workaround": "This is a throwaway python http.server bound to 0.0.0.0 — stop it with: kill 8123" }
-  },
+  "openFiles": [
+    { "pid": 402, "process": "systemd-journal", "path": "/var/log/journal/4b1e3c9a7f2d4e6b8a0c1d2e3f4a5b6c/system.journal", "mode": "RW" },
+    { "pid": 690, "process": "cron", "path": "/run/crond.pid", "mode": "W" },
+    { "pid": 1201, "process": "nginx", "path": "/var/log/nginx/access.log", "mode": "W" },
+    { "pid": 1201, "process": "nginx", "path": "/var/log/nginx/error.log", "mode": "W" },
+    { "pid": 1202, "process": "nginx", "path": "/var/log/nginx/access.log", "mode": "W" },
+    { "pid": 1202, "process": "nginx", "path": "/var/log/nginx/error.log", "mode": "W" },
+    { "pid": 1203, "process": "nginx", "path": "/var/log/nginx/access.log", "mode": "W" },
+    { "pid": 1203, "process": "nginx", "path": "/var/log/nginx/error.log", "mode": "W" },
+    { "pid": 1450, "process": "containerd", "path": "/var/lib/containerd/io.containerd.metadata.v1.bolt/meta.db", "mode": "RW" },
+    { "pid": 1480, "process": "dockerd", "path": "/var/lib/docker/volumes/metadata.db", "mode": "RW" },
+    { "pid": 2010, "process": "postgres", "path": "/var/lib/postgresql/16/main/postmaster.pid", "mode": "RW" },
+    { "pid": 2010, "process": "postgres", "path": "/var/log/postgresql/postgresql-16-main.log", "mode": "W" },
+    { "pid": 2013, "process": "postgres", "path": "/var/lib/postgresql/16/main/pg_wal/000000010000000000000003", "mode": "RW" },
+    { "pid": 5034, "process": "PM2 v5.3.1: God", "path": "/home/deploy/.pm2/pm2.log", "mode": "W" },
+    { "pid": 8123, "process": "python3", "path": "/home/deploy/share/backup.tar.gz", "mode": "R" },
+    { "pid": 14233, "process": "node", "path": "/srv/expense-manager/.pid.lock", "mode": "RW" },
+    { "pid": 14233, "process": "node", "path": "/home/deploy/.pm2/logs/expense-manager-out.log", "mode": "W" },
+    { "pid": 14233, "process": "node", "path": "/home/deploy/.pm2/logs/expense-manager-error.log", "mode": "W" },
+    { "pid": 27310, "process": "rsync", "path": "/srv/uploads/receipts/receipt-0412.pdf", "mode": "R" },
+    { "pid": 33871, "process": "unattended-upgr", "path": "/var/lib/dpkg/lock-frontend", "mode": "RW" },
+    { "pid": 33871, "process": "unattended-upgr", "path": "/var/lib/dpkg/lock", "mode": "RW" },
+    { "pid": 33871, "process": "unattended-upgr", "path": "/var/log/unattended-upgrades/unattended-upgrades.log", "mode": "W" }
+  ],
   "fs": {
     "/home/deploy": ["share/", "app/", ".pm2/", ".bashrc", ".ssh/", "notes.txt"],
     "/home/deploy/share": ["report.pdf", "backup.tar.gz"],

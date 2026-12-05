@@ -51,6 +51,10 @@ class App {
     this.tree.onSelect = (pid) => this.launchFromPid(pid);
     this.tui.onClose = () => this.term.focus();
     this.tui.onKill = (pid) => this.killFromTui(pid);
+    // The TUI acts as the visitor: it won't touch their own shell, and other
+    // users' processes refuse its signals (shell.selfPids, shell.signalError).
+    this.tui.shell = this.shell;
+    this.tui.onChange = () => this.tree.setWorld(this.currentWorld());
 
     this.incident.onChange = () => this.renderIncident();
     this.incident.onResolve = (issue) => { track(`task-resolved-${issue.id}`); this.onIssueResolved(issue); };
@@ -204,14 +208,11 @@ class App {
 
     if (res.action === 'tui') {
       this.term.print(dimNote('opening interactive dashboard… (press q or Esc to return)'));
-      setTimeout(() => this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version), 260);
+      // witr -i [targets] opens on them (tui.withTargets).
+      setTimeout(() => this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version, res.tui), 260);
     }
     if (res.action === 'scenario') this.openScenario();
-    if (res.action === 'killed' && res.killed) {
-      for (const pid of res.killed) this.map.removeProcess(pid);
-      this.tree.setWorld(this.currentWorld());
-      this.refreshHostChip();
-    }
+    if (res.action === 'killed' && res.killed) this.syncAfterKill(res.killed, res.adopted);
 
     const ctx = this.analyze(line, res);
     this.updateMap(ctx);
@@ -242,15 +243,23 @@ class App {
   updateMap(ctx) {
     if (!ctx.isWitr || ctx.targets.length === 0) return;
     const eng = this.shell.engine;
+    // A target is highlighted when it names exactly one process, as witr
+    // explains only then.
+    const one = (pids) => (pids.length === 1 ? pids[0] : null);
     for (const t of ctx.targets) {
       let pid = null;
       if (t.type === 'pid') pid = eng.procByPid.has(+t.value) ? +t.value : null;
-      else if (t.type === 'port') pid = eng.resolvePort(+t.value);
-      else if (t.type === 'file') pid = eng.resolveFile(t.value);
-      else if (t.type === 'name') { const m = eng.resolveName(t.value, ctx.flags.exact); if (m.length === 1) pid = m[0]; }
+      else if (t.type === 'port') pid = one(eng.resolvePorts(parseInt(t.value, 10)));
+      else if (t.type === 'file') pid = one(eng.resolveFile(t.value, this.shell.cwd).pids);
+      else if (t.type === 'name') pid = one(eng.resolveName(t.value, ctx.flags.exact));
       else if (t.type === 'container') {
-        const runtime = this.currentWorld().processes.find((p) => /docker|containerd/.test(p.command));
-        if (runtime) pid = runtime.pid;
+        // The container's main process when it's visible, else its runtime.
+        const m = eng.resolveContainer(t.value, ctx.flags.exact);
+        pid = m.length === 1 ? eng.containerMainPID(m[0]) || null : null;
+        if (!pid && m.length === 1) {
+          const runtime = this.currentWorld().processes.find((p) => /docker|containerd/.test(p.command));
+          if (runtime) pid = runtime.pid;
+        }
       }
       if (pid) {
         const proc = eng.procByPid.get(pid);
@@ -637,20 +646,29 @@ class App {
 
   openTui() {
     track('tui-opened');
-    this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version);
+    this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version, { targets: [], exact: false });
     this.incident.observe({ targets: [], flags: {}, action: 'tui', world: this.currentWorld() });
     if (this.incident.phase === 'done') this.refreshQuests();
   }
 
-  // A kill issued from inside the TUI removes the process (and its subtree) from
-  // the shared world, then syncs every other view and the incident tracker.
-  killFromTui(pid) {
-    const killed = this.shell.killProcesses([pid]);
-    for (const p of killed) this.map.removeProcess(p.pid);
+  // syncAfterKill updates the views after processes exited: the map drops
+  // them, and lays itself out again when others changed parent.
+  syncAfterKill(killed, adopted) {
+    if (adopted && adopted.length) this.map.setWorld(this.currentWorld());
+    else for (const pid of killed) this.map.removeProcess(pid);
     this.tree.setWorld(this.currentWorld());
     this.refreshHostChip();
+  }
+
+  // A kill issued from inside the TUI makes the process exit in the shared
+  // world (shell.killProcesses), then syncs every other view and the incident
+  // tracker.
+  killFromTui(pid) {
+    const { removed, adopted } = this.shell.killProcesses([pid]);
+    this.syncAfterKill(removed.map((p) => p.pid), adopted.map((p) => p.pid));
     this.incident.observe({ targets: [{ type: 'pid', value: String(pid) }], flags: {}, action: 'kill', world: this.currentWorld() });
     if (this.incident.phase === 'done') this.refreshQuests();
+    return { removed, adopted };
   }
 
   openScenario() { document.getElementById('scenario-modal').classList.add('open'); }
@@ -706,7 +724,7 @@ class App {
     this.term.setPrompt(this.shell.prompt());
     this.renderIncident();
     const chips = this.worldId === 'webbox'
-      ? ['witr --port 8000', 'witr --file /var/lib/dpkg/lock', 'witr node --verbose', 'witr ng', 'witr']
+      ? ['witr --port 8000', 'witr all --summary --tree', 'witr --file /var/lib/dpkg/lock', 'witr ng', 'witr']
       : ['witr --file /home/pranshu/projects/shop/.git/index.lock', 'witr --pid 6120', 'top', 'witr --pid 6001', 'witr'];
     document.getElementById('chips').innerHTML = chips.map((c) => `<button class="chip" data-cmd="${escapeAttr(c)}">${escapeHtml(c)}</button>`).join('');
   }

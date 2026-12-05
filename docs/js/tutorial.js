@@ -5,9 +5,9 @@
 // are informational (witr gives the *why*; the operator decides the fix); on
 // devbox they're fix-by-kill (processes they kill, a lock that clears). A
 // tracker counts down as each task resolves; clearing them all is the finale
-// with the install command. Feature coverage (port/file/pid/verbose/chain)
-// falls out of the investigation; the rest live as optional side quests that
-// tick off as they're tried.
+// with the install command. Feature coverage (port/file/pid/chain and the
+// whole-machine summary) falls out of the investigation; the rest live as
+// optional side quests that tick off as they're tried.
 
 const gone = (pid) => (w) => !w.processes.some((p) => p.pid === pid);
 const targetsPid = (pid) => (ts) => ts.some((t) => t.type === 'pid' && t.value === String(pid));
@@ -35,6 +35,14 @@ export const INCIDENTS = {
         done: "There it is — a stray <code>python3 -m http.server</code> (pid 8123) a teammate backgrounded over SSH, still holding the port. Your call now: free it with <code>kill 8123</code>, or point the deploy at another port. witr gave you the <i>why</i>; the fix is yours.",
       },
       {
+        id: 'sweep', severity: 'warn', title: 'What else is running on this box?',
+        blurb: "So far you've asked about one process at a time. What else is running on <b>webbox</b>, and what keeps each one alive? Ask witr for the whole machine in one tree: <code>witr all --summary --tree</code>.",
+        find: 'witr all --summary --tree',
+        touched: (c) => c.command === 'all' && !!c.flags.summary && !!c.flags.tree,
+        resolveOnFind: true,
+        done: "The whole box in one tree, each process labelled with what keeps it running: systemd services, the PM2-supervised app, the API container — and, under a teammate's SSH shell, that <code>http.server</code> plus an <code>ngrok</code> tunnel. <b>⚠</b> marks what witr flags; <code>witr all --warnings</code> says why.",
+      },
+      {
         id: 'lock', severity: 'warn', title: 'apt won’t run — who holds the dpkg lock?',
         blurb: "A teammate says <code>apt</code> is frozen — something is holding <code>/var/lib/dpkg/lock</code>. Before assuming the worst, ask witr <i>who</i> has it: <code>witr --file /var/lib/dpkg/lock</code>.",
         find: 'witr --file /var/lib/dpkg/lock',
@@ -42,20 +50,12 @@ export const INCIDENTS = {
         resolveOnFind: true,
         done: "It's the scheduled <b>unattended-upgrade</b> (pid 33871) — completely expected; someone just forgot it runs on a timer. Nothing is stuck: it frees the lock the moment it finishes. Knowing <i>why</i> was the whole fix.",
       },
-      {
-        id: 'verbose', severity: 'warn', title: 'How heavy is the app, really?',
-        blurb: "The Node app has been up for weeks — is it holding more than it should? Rather than guess at its footprint, ask witr for the whole picture: <code>witr node --verbose</code>.",
-        find: 'witr node --verbose',
-        touched: (c) => !!c.flags.verbose && c.targets.some((t) => t.type === 'name' && 'node'.includes((t.value || '').toLowerCase())),
-        resolveOnFind: true,
-        done: "There's the deep dive — memory, threads, open files, sockets and I/O in one view. Add <code>--verbose</code> to any query when you need the full footprint of a process.",
-      },
     ],
     sideQuests: [
       { id: 'tree', cmd: 'witr node --tree', label: 'the full family tree', test: (c) => c.flags.tree, note: '<b>--tree</b> draws the whole ancestry top-down and lists the target’s children.' },
       { id: 'short', cmd: 'witr node --short', label: 'the one-line causal chain', test: (c) => c.flags.short, note: '<b>--short</b> collapses the answer to a single causal line — great for scripts and chat.' },
-      { id: 'json', cmd: 'witr node --json', label: 'machine-readable output', test: (c) => c.flags.json, note: 'Any query takes <b>--json</b>; witr also returns exit codes — <code>0</code> clean, <code>1</code> warnings, <code>2</code> not-found.' },
-      { id: 'verbose', cmd: 'witr node --verbose', label: 'the deep dive', test: (c) => c.flags.verbose, note: '<b>--verbose</b> adds memory, threads, open files and sockets — the full picture.' },
+      { id: 'json', cmd: 'witr node --json', label: 'machine-readable output', test: (c) => c.flags.json, note: 'Any query takes <b>--json</b>; witr also returns exit codes — <code>0</code> found, <code>1</code> warnings, <code>2</code> not found, <code>3</code> permission denied, <code>4</code> bad or ambiguous input, <code>5</code> internal error, <code>6</code> cause unknown.' },
+      { id: 'verbose', cmd: 'witr node --verbose', label: 'the deep dive', test: (c) => c.flags.verbose, note: '<b>--verbose</b> adds CPU, memory, I/O, open files and descriptors, threads and child processes — and a port\'s socket state.' },
       { id: 'env', cmd: 'witr node --env', label: 'environment variables', test: (c) => c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
       { id: 'container', cmd: 'witr --container redis', label: 'a container with no host process', test: (c) => c.targets.some((t) => t.type === 'container'), note: '<b>--container</b> finds Docker/Podman/compose workloads by name, image or service — even with no visible host process.' },
       { id: 'all', cmd: 'witr all --summary', label: 'the whole machine at a glance', test: (c) => c.command === 'all', note: '<b>witr all</b> explains every process at once — <b>--summary</b> groups them by what keeps them running, and <b>--summary --tree</b> draws one tree of the machine.' },
@@ -100,8 +100,8 @@ export const INCIDENTS = {
     sideQuests: [
       { id: 'tree', cmd: 'witr code --tree', label: "VS Code's whole process family", test: (c) => c.flags.tree, note: '<b>--tree</b> draws the whole ancestry top-down and lists the target’s children.' },
       { id: 'short', cmd: 'witr --port 5173 --short', label: 'the Vite server in one line', test: (c) => c.flags.short, note: '<b>--short</b> collapses the answer to a single causal line — great for scripts and chat.' },
-      { id: 'json', cmd: 'witr code --json', label: 'machine-readable output', test: (c) => c.flags.json, note: 'Any query takes <b>--json</b>; witr also returns exit codes — <code>0</code> clean, <code>1</code> warnings, <code>2</code> not-found.' },
-      { id: 'verbose', cmd: 'witr --port 5173 --verbose', label: 'the deep dive', test: (c) => c.flags.verbose, note: '<b>--verbose</b> adds memory, threads, open files and sockets — the full picture.' },
+      { id: 'json', cmd: 'witr code --json', label: 'machine-readable output', test: (c) => c.flags.json, note: 'Any query takes <b>--json</b>; witr also returns exit codes — <code>0</code> found, <code>1</code> warnings, <code>2</code> not found, <code>3</code> permission denied, <code>4</code> bad or ambiguous input, <code>5</code> internal error, <code>6</code> cause unknown.' },
+      { id: 'verbose', cmd: 'witr --port 5173 --verbose', label: 'the deep dive', test: (c) => c.flags.verbose, note: '<b>--verbose</b> adds CPU, memory, I/O, open files and descriptors, threads and child processes — and a port\'s socket state.' },
       { id: 'env', cmd: 'witr --port 5173 --env', label: 'environment variables', test: (c) => c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
       { id: 'containers', cmd: 'witr --container shop', label: 'the docker-compose stack', test: (c) => c.targets.some((t) => t.type === 'container'), note: '<b>--container</b> matches every container in a compose project — pass the exact name to pick one.' },
       { id: 'all', cmd: 'witr all --summary', label: 'the whole machine at a glance', test: (c) => c.command === 'all', note: '<b>witr all</b> explains every process at once — <b>--summary</b> groups them by what keeps them running, and <b>--summary --tree</b> draws one tree of the machine.' },

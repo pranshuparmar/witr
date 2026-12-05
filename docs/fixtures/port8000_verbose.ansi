@@ -1,0 +1,27 @@
+[94mTarget[0m      : python3
+
+[94mProcess[0m     : [92mpython3[0m ([90mpid 8123[0m) [93m{forked}[0m
+[94mUser[0m        : deploy
+[94mCommand[0m     : python3 -m http.server 8000
+[95mStarted[0m     : 40 min ago (Sat 2026-12-05 13:19:32 +00:00)
+
+[95mWhy It Exists[0m :
+  systemd[0m ([90mpid 1[0m) [95m→[0m sshd[0m ([90mpid 711[0m) [95m→[0m sshd[0m ([90mpid 40122[0m) [95m→[0m sshd[0m ([90mpid 40140[0m) [95m→[0m bash[0m ([90mpid 40141[0m) [95m→[0m [92mpython3[0m ([90mpid 8123[0m)
+
+[96mSource[0m      : bash (shell)
+[96mDescription[0m : Backgrounded from an interactive shell (pid 40141)
+
+[96mWorking Dir[0m : /home/deploy/share
+[92mSockets[0m     : 0.0.0.0:8000 (TCP | LISTENING)
+
+[91mWarnings[0m    :
+  • Process is listening on a public interface
+
+[92mCPU (avg)[0m   : 0.1%
+
+[92mMemory[0m:
+  Virtual  : 32.0 MB
+  Resident : 22.0 MB
+  Shared   : 8.0 MB
+[92mSocket[0m      : LISTEN
+              The process is actively waiting for incoming connections.

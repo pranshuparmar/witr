@@ -52,11 +52,90 @@ const ALL_VALUE_FLAGS = {
   '--parent': 'parent',
 };
 
+// help and completion: cobra's own commands.
+const HELP_BOOL_FLAGS = { '--help': 'help', '-h': 'help' };
+
 // Targets of the main command; the other value flags of witr all are filters.
 const TARGET_TYPES = new Set(['pid', 'port', 'file', 'container']);
 
 // Value flags that take one string rather than a comma-separated list.
 const STRING_FLAGS = new Set(['since']);
+
+// Shorthands, for pflag's "-s, --short" in flag errors.
+const SHORTHAND = { short: 's', tree: 't', exact: 'x', interactive: 'i', help: 'h', version: 'v', pid: 'p', port: 'o', file: 'f', container: 'c', user: 'u' };
+
+// flagName is how pflag names a flag in its errors: "-s, --short" or "--json".
+function flagName(long) {
+  const key = long.slice(2);
+  const short = Object.entries(SHORTHAND).find(([k]) => k === longKey(key));
+  return short ? `-${short[1]}, ${long}` : long;
+}
+function longKey(name) { return name === 'no-color' ? 'noColor' : name; }
+
+// parseBool mirrors strconv.ParseBool, which pflag uses for --flag=value.
+function parseBool(v) {
+  if (['1', 't', 'T', 'TRUE', 'true', 'True'].includes(v)) return true;
+  if (['0', 'f', 'F', 'FALSE', 'false', 'False'].includes(v)) return false;
+  return null;
+}
+
+// goQuote mirrors Go's %q (strconv.Quote).
+export function goQuote(s) {
+  let o = '"';
+  for (const ch of String(s)) {
+    const c = ch.codePointAt(0);
+    if (ch === '"' || ch === '\\') o += '\\' + ch;
+    else if (ch === '\n') o += '\\n';
+    else if (ch === '\t') o += '\\t';
+    else if (ch === '\r') o += '\\r';
+    else if (c === 7) o += '\\a';
+    else if (c === 8) o += '\\b';
+    else if (c === 12) o += '\\f';
+    else if (c === 11) o += '\\v';
+    else if (c < 0x20 || c === 0x7f) o += '\\x' + c.toString(16).padStart(2, '0');
+    else if (c < 0x80 || /[\p{L}\p{M}\p{N}\p{P}\p{S}]/u.test(ch)) o += ch;
+    else if (c <= 0xffff) o += '\\u' + c.toString(16).padStart(4, '0');
+    else o += '\\U' + c.toString(16).padStart(8, '0');
+  }
+  return o + '"';
+}
+
+// readCSV mirrors pflag's readAsCSV, which reads a list flag's value with
+// encoding/csv: one record, quotes allowed around a field. Returns the fields,
+// or throws csv's ParseError text.
+function readCSV(val) {
+  const fields = [];
+  let i = 0;
+  const err = (col, what) => { throw new Error(`parse error on line 1, column ${col}: ${what}`); };
+  const bytes = (str) => new TextEncoder().encode(str).length;
+  for (;;) {
+    if (val[i] === '"') {
+      let f = '';
+      let j = i + 1;
+      for (;;) {
+        if (j >= val.length) err(bytes(val.slice(0, j)) + 1, 'extraneous or missing " in quoted-field');
+        if (val[j] === '"') {
+          if (val[j + 1] === '"') { f += '"'; j += 2; continue; }
+          j++;
+          break;
+        }
+        f += val[j++];
+      }
+      if (j < val.length && val[j] !== ',') err(bytes(val.slice(0, j)) + 1, 'extraneous or missing " in quoted-field');
+      fields.push(f);
+      if (j >= val.length) return fields;
+      i = j + 1;
+      continue;
+    }
+    const end = val.indexOf(',', i);
+    const f = end < 0 ? val.slice(i) : val.slice(i, end);
+    const q = f.indexOf('"');
+    if (q >= 0) err(bytes(val.slice(0, i + q)) + 1, 'bare " in non-quoted-field');
+    fields.push(f);
+    if (end < 0) return fields;
+    i = end + 1;
+  }
+}
 
 const SUBCOMMANDS = new Set(['all', 'help', 'completion']);
 
@@ -109,7 +188,10 @@ export function parse(tokens) {
   const command = at >= 0 ? tokens[at] : 'witr';
   const rest = at >= 0 ? [...tokens.slice(0, at), ...tokens.slice(at + 1)] : tokens;
   if (command === 'all') return parseWith(rest, ALL_BOOL_FLAGS, ALL_VALUE_FLAGS, 'all');
-  const parsed = parseWith(rest, BOOL_FLAGS, VALUE_FLAGS, command);
+  // witr's flags are its commands' own, none persistent: help and completion
+  // know only --help (the shells' scripts add --no-descriptions).
+  const own = command === 'help' || command === 'completion';
+  const parsed = parseWith(rest, own ? HELP_BOOL_FLAGS : BOOL_FLAGS, own ? {} : VALUE_FLAGS, command);
   if (command !== 'witr') parsed.args = parsed.targets.map((t) => t.value);
   return parsed;
 }
@@ -128,14 +210,31 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
   // targetValueError to reject (app.stringsFlag, app.appendTargetValues). A
   // --file value is one path, as given (app.pathsValue); the other lists
   // split on commas.
-  const pushValue = (kind, raw) => {
-    if (STRING_FLAGS.has(kind)) { filters[kind] = String(raw); filters[`${kind}Given`] = true; return; }
-    const values = kind === 'file' ? [String(raw)] : String(raw).split(',');
-    for (const v of values) {
-      const val = kind === 'file' ? v : v.trim();
+  const pushValue = (kind, raw, name) => {
+    if (STRING_FLAGS.has(kind)) { filters[kind] = String(raw); filters[`${kind}Given`] = true; return true; }
+    let values = kind === 'file' ? [String(raw)] : String(raw).split(',').map((v) => v.trim());
+    if (kind !== 'file' && raw !== '') {
+      let fields;
+      try {
+        fields = readCSV(String(raw));
+      } catch (e) {
+        errors.push(`invalid argument ${goQuote(raw)} for ${goQuote(flagName(name))} flag: ${e.message}`);
+        return false;
+      }
+      fields = fields.map((v) => v.trim());
+      if (fields.join('\x00') !== values.join('\x00')) values = fields;
+    }
+    for (const val of values) {
       if (TARGET_TYPES.has(kind)) targets.push({ type: kind, value: val });
       else filters[kind].push(val);
     }
+    return true;
+  };
+  const longOf = (kind) => Object.keys(valueFlags).find((k) => k.startsWith('--') && valueFlags[k] === kind);
+  const setBool = (name, key, raw) => {
+    const v = parseBool(raw);
+    if (v === null) { errors.push(`invalid argument ${goQuote(raw)} for ${goQuote(flagName(name))} flag: strconv.ParseBool: parsing ${goQuote(raw)}: invalid syntax`); return; }
+    flags[key] = v;
   };
 
   for (let i = 0; i < tokens.length; i++) {
@@ -152,8 +251,8 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
       const eq = tok.indexOf('=');
       const name = tok.slice(0, eq);
       const val = tok.slice(eq + 1);
-      if (valueFlags[name]) { pushValue(valueFlags[name], val); continue; }
-      if (boolFlags[name]) { flags[boolFlags[name]] = true; continue; }
+      if (valueFlags[name]) { pushValue(valueFlags[name], val, name); continue; }
+      if (boolFlags[name]) { setBool(name, boolFlags[name], val); continue; }
       errors.push(`unknown flag: ${name}`); continue;
     }
 
@@ -161,8 +260,12 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
 
     if (valueFlags[tok] !== undefined) {
       const next = tokens[i + 1];
-      if (next === undefined) { errors.push(`flag needs an argument: ${tok}`); break; }
-      pushValue(valueFlags[tok], next);
+      if (next === undefined) {
+        // pflag names a shorthand by its letter: "'p' in -p".
+        errors.push(tok.startsWith('--') ? `flag needs an argument: ${tok}` : `flag needs an argument: '${tok[1]}' in ${tok}`);
+        break;
+      }
+      pushValue(valueFlags[tok], next, longOf(valueFlags[tok]));
       i++;
       continue;
     }
@@ -171,7 +274,7 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
     if (tok.length > 2 && tok[0] === '-' && tok[1] !== '-' && valueFlags[tok.slice(0, 2)]) {
       let val = tok.slice(2);
       if (val.startsWith('=')) val = val.slice(1);
-      pushValue(valueFlags[tok.slice(0, 2)], val);
+      pushValue(valueFlags[tok.slice(0, 2)], val, longOf(valueFlags[tok.slice(0, 2)]));
       continue;
     }
 
@@ -182,6 +285,11 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
       let stop = false;
       for (let j = 1; j < tok.length && !stop; j++) {
         const c = '-' + tok[j];
+        if (boolFlags[c] !== undefined && tok[j + 1] === '=') {
+          // -s=false: the rest is the boolean's value.
+          setBool(Object.keys(boolFlags).find((k) => k.startsWith('--') && boolFlags[k] === boolFlags[c]), boolFlags[c], tok.slice(j + 2));
+          break;
+        }
         if (boolFlags[c] !== undefined) { flags[boolFlags[c]] = true; continue; }
         stop = true;
         if (valueFlags[c] === undefined) { errors.push(`unknown shorthand flag: '${tok[j]}' in ${c}`); break; }
@@ -191,7 +299,7 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
           if (tokens[i + 1] === undefined) { errors.push(`flag needs an argument: '${tok[j]}' in ${c}`); break; }
           val = tokens[++i];
         }
-        pushValue(valueFlags[c], val);
+        pushValue(valueFlags[c], val, longOf(valueFlags[c]));
       }
       continue;
     }

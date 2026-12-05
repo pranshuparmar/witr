@@ -1,0 +1,19 @@
+[94mTarget[0m      : container shop-db-1
+
+[94mContainer[0m   : [92mshop-db-1[0m ([90mid c3d4e5f60718[0m) [92m[healthy][0m
+[94mImage[0m       : postgres:16-alpine
+[94mCompose File[0m: /home/pranshu/projects/shop/docker-compose.yml
+[94mCompose Dir[0m : /home/pranshu/projects/shop
+[94mCommand[0m     : postgres
+[95mStarted[0m     : 2 hours ago (Sat 2026-12-05 11:59:32 +00:00)
+[94mCreated[0m     : Sat 2026-12-05 11:57:52 +00:00
+[94mNetwork[0m     : shop_default
+
+[95mWhy It Exists[0m :
+  docker [95m→[0m shop (docker-compose) [95m→[0m [92mshop-db-1[0m
+
+[96mSource[0m      : docker-compose: shop/db
+[96mLogs[0m        : docker logs shop-db-1
+[92mSockets[0m     : 127.0.0.1:5432->5432/tcp
+
+[93mNote[0m        : The owning process is not visible in this environment.

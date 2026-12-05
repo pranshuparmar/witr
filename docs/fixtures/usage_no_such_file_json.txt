@@ -1,0 +1,7 @@
+{
+  "Target": {
+    "Type": "file",
+    "Value": "/zz-witr-fixture/none"
+  },
+  "Error": "file /zz-witr-fixture/none does not exist"
+}

@@ -1,0 +1,3 @@
+Process     : bash (pid 2281)
+Command     : bash
+Environment : No environment variables found.

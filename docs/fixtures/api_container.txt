@@ -8,7 +8,7 @@ Published   : 0.0.0.0:8081->8080/tcp
 Compose File: /srv/expense-manager/docker-compose.yml
 Compose Dir : /srv/expense-manager
 Command     : /usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2
-Started     : 5 days ago (Sat 2026-11-28 08:33:27 +00:00)
+Started     : 5 days ago (Mon 2026-11-30 13:59:32 +00:00)
 Restarts    : 1 (policy: unless-stopped)
 
 Why It Exists :

@@ -4,12 +4,15 @@
 // command, it produces the exact bytes the real `witr` binary would print,
 // including ANSI colour escapes. The port mirrors, function for function:
 //   internal/output/standard.go, short.go, tree.go, children.go, docker.go,
-//   json.go, envonly.go, started.go   and   internal/app/app.go (routing).
+//   json.go, envonly.go, started.go, all.go; internal/app/app.go and all.go
+//   (routing); and internal/target's lookups as they answer on Linux, for a
+//   user who isn't root.
 //
-// Fidelity is verified by fixtures/gen (Go, using witr's real output package)
-// against scripts/check-fixtures.mjs.
+// Fidelity is verified by fixtures/gen (Go, rendering with witr's own code
+// over both worlds) against scripts/check-fixtures.mjs.
 
 import { ESC } from './ansi.js';
+import { goQuote } from './parser.js';
 
 const MAX_DISPLAY_ITEMS = 10;
 
@@ -46,7 +49,7 @@ export class Engine {
   setNow(fn) { this._now = fn; }
   now() { return this._now(); }
 
-  // ---- resolution -------------------------------------------------------
+  // ---- resolution (internal/target, as on Linux) ------------------------
 
   ancestryOf(proc) {
     // Returns [pid1 ... target], matching model.Result.Ancestry ordering
@@ -70,46 +73,80 @@ export class Engine {
       .sort((a, b) => a.pid - b.pid);
   }
 
-  // Processes by name, and by command line only when none has the name.
+  // resolveName mirrors target.ResolveName: processes by name, and by command
+  // line only when none has the name; --exact matches the whole name, or a
+  // whole command-line argument or path segment of one. With no process, a
+  // systemd unit of that name gives its main process.
   resolveName(name, exact) {
     const lower = name.toLowerCase();
     const byName = [];
     const byCmdline = [];
     for (const p of this.world.processes) {
+      if (lower === String(p.pid)) continue;
       const comm = (p.command || '').toLowerCase();
+      if (exact ? comm === lower : comm.includes(lower)) { byName.push(p.pid); continue; }
+      if (byName.length > 0) continue;
       const cmd = (p.cmdline || '').toLowerCase();
-      if (exact ? comm === lower : comm.includes(lower)) byName.push(p.pid);
-      else if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
+      if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
     }
-    const out = byName.length ? byName : byCmdline;
-    out.sort((a, b) => a - b);
-    return out;
+    let out = byName.length ? byName : byCmdline;
+    if (out.length === 0) {
+      const unit = name.endsWith('.service') ? name : `${name}.service`;
+      const svc = this.world.processes.find((p) => p.source && p.source.type === 'systemd' && p.source.name === unit);
+      if (svc) out = [svc.pid];
+    }
+    return [...out].sort((a, b) => a - b);
   }
 
-  resolvePort(port) {
-    // Prefer a LISTEN socket, otherwise any socket on the port.
-    let fallback = null;
-    for (const p of this.world.processes) {
-      for (const s of p.sockets || []) {
-        if (s.port === port) {
-          if (s.state === 'LISTEN') return p.pid;
-          if (fallback === null) fallback = p.pid;
+  // resolvePorts mirrors target.ResolvePort on Linux: every process listening
+  // on the port, else every one with any socket on it; PID 1 drops out when
+  // others hold it too.
+  resolvePorts(port) {
+    const pick = (listenersOnly) => {
+      const set = new Set();
+      for (const p of this.world.processes) {
+        for (const s of p.sockets || []) {
+          if (s.port !== port) continue;
+          if (!listenersOnly || listeningSocket(s)) set.add(p.pid);
         }
       }
-    }
-    return fallback;
+      return set;
+    };
+    let set = pick(true);
+    if (set.size === 0) set = pick(false);
+    const out = [...set].filter((pid) => !(set.size > 1 && pid === 1));
+    return out.sort((a, b) => a - b);
   }
 
-  resolveFile(path) {
-    const lock = (this.world.locks || []).find((l) => l.path === path);
-    if (lock) return lock.pid;
-    // Also honour a process's declared lockedFiles ("<path> (MODE)").
+  // resolveFile mirrors target.ResolveFile: the path made absolute against
+  // the working directory, every process holding it (a lock or any open
+  // descriptor, as /proc/*/fd shows), and why none does.
+  // Returns { pids, abs, error }.
+  resolveFile(path, cwd) {
+    const abs = cleanPath(path.startsWith('/') ? path : `${cwd || `/home/${this.world.promptUser}`}/${path}`);
+    const set = new Set();
+    for (const l of this.world.locks || []) if (l.path === abs) set.add(l.pid);
+    for (const o of this.world.openFiles || []) if (o.path === abs) set.add(o.pid);
     for (const p of this.world.processes) {
       for (const lf of p.lockedFiles || []) {
-        if (lf.replace(/\s*\([^)]*\)\s*$/, '') === path) return p.pid;
+        if (lf.replace(/\s*\([^)]*\)\s*$/, '') === abs) set.add(p.pid);
       }
     }
-    return null;
+    const pids = [...set].sort((a, b) => a - b);
+    if (pids.length > 0) return { pids, abs, error: '' };
+    const exists = this.fileExists(abs);
+    return { pids, abs, error: exists ? `no process found holding file: ${abs}` : `file ${abs} does not exist` };
+  }
+
+  // fileExists says whether the world has abs: a file, a directory, or an
+  // entry of its parent's listing.
+  fileExists(abs) {
+    const fs = this.world.fs || {};
+    if ((this.world.files || {})[abs] != null || fs[abs] || fs[`${abs}/`]) return true;
+    const cut = abs.lastIndexOf('/');
+    const dir = abs.slice(0, cut) || '/';
+    const base = abs.slice(cut + 1);
+    return [dir, `${dir}/`].some((d) => (fs[d] || []).some((e) => e.replace(/\/$/, '') === base));
   }
 
   resolveContainerByPort(port) {
@@ -125,43 +162,87 @@ export class Engine {
     return null;
   }
 
+  // resolveContainer mirrors proc.ResolveContainer's matching: an ID prefix
+  // of 4 or more hex digits (with --exact the whole ID, or its short 12), or
+  // the name, image, command, Compose project or service, whole with --exact.
   resolveContainer(query, exact) {
-    const lower = query.toLowerCase();
+    const q = query.toLowerCase();
     return (this.world.containers || []).filter((c) => {
-      const fields = [c.name, c.image, c.command, c.composeProject, c.composeService];
-      if (exact) return (c.name || '').toLowerCase() === lower;
-      return fields.some((f) => (f || '').toLowerCase().includes(lower));
+      const id = (c.id || '').toLowerCase();
+      if (q.length >= 4 && /^[0-9a-f]+$/.test(q)) {
+        if (exact && (id === q || (id.length > 12 && id.slice(0, 12) === q))) return true;
+        if (!exact && id.startsWith(q)) return true;
+      }
+      return [c.name, c.image, c.command, c.composeProject, c.composeService].some((f) => {
+        f = (f || '').toLowerCase();
+        return f !== '' && (exact ? f === q : f.includes(q));
+      });
     });
   }
 
-  // ---- result assembly --------------------------------------------------
+  // containerMainPID is the container's main process when it is visible here,
+  // else 0 (app.containerMainPID).
+  containerMainPID(m) {
+    return this.procByPid.has(m.pid) ? m.pid : 0;
+  }
 
-  buildResult(pid) {
+  // envReadable says whether witr can read pid's environment: the visitor
+  // isn't root, so only their own processes' (proc.ReadProcess's
+  // EnvUnreadable).
+  envReadable(proc) {
+    return proc.user === this.world.promptUser;
+  }
+
+  // ---- result assembly (pipeline.AnalyzePID) ---------------------------
+
+  // buildResult explains pid. opts: verbose and tree, as AnalyzeConfig's,
+  // target, the Target it answers (none for witr all's, which names the PID),
+  // and container, the container it was reached through.
+  buildResult(pid, opts = {}) {
     const proc = this.procByPid.get(pid);
     if (!proc) return null;
     const ancestry = this.ancestryOf(proc);
-    const children = this.childrenOf(pid);
     const source = this.resolveSource(proc, ancestry);
-    // Restarts by the managing system, mirroring pipeline.AnalyzePID: a
-    // systemd unit's NRestarts, or the container runtime's restart count.
-    const container = (this.world.containers || []).find((c) => proc.containerId && c.id === proc.containerId) || null;
+    // Result.Container: the runtime's details for a containerized process.
+    let container = null;
+    if (proc.containerId) {
+      container = (this.world.containers || []).find((c) => c.id === proc.containerId) || opts.container || null;
+    }
+    // Restarts by the managing system: a systemd unit's NRestarts, or the
+    // container runtime's restart count.
     let restartCount = 0;
     if (source.type === 'systemd' && source.details && source.details.NRestarts) {
       restartCount = parseInt(source.details.NRestarts, 10) || 0;
     } else if (source.type === 'container' && container) {
       restartCount = container.restartCount || 0;
     }
-    return {
-      target: proc,
+    const verbose = !!opts.verbose;
+    const r = {
+      target: opts.target || null,
+      resolvedTarget: proc.command,
       ancestry,
-      children,
+      // Children are read for --verbose and --tree only.
+      children: verbose || opts.tree ? this.childrenOf(pid) : [],
       process: proc,
       source,
       restartCount,
       warnings: proc.warnings || [],
-      // Result.Container: the runtime's details for a containerized process.
       container,
+      verbose,
+      socketInfo: null,
+      resourceContext: null,
+      fileContext: null,
     };
+    if (verbose) {
+      // On Linux the resource context is always there; its CPU is the
+      // average over the process's life.
+      const cpu = proc.cpuPercent || 0;
+      r.resourceContext = { energyImpact: energyImpact(cpu), cpuUsage: cpu };
+      if ((proc.lockedFiles || []).length > 0 || proc.lockNote) {
+        r.fileContext = { lockedFiles: proc.lockedFiles || null, lockNote: proc.lockNote || '' };
+      }
+    }
+    return r;
   }
 
   resolveSource(proc, ancestry) {
@@ -171,6 +252,24 @@ export class Engine {
       if (ancestry[i].source) return ancestry[i].source;
     }
     return { type: 'unknown', name: '' };
+  }
+
+  // socketState mirrors proc.GetSocketStateForPort on Linux and
+  // source.EnrichSocketInfo: the port's TCP socket in a problem state, else
+  // its listener, else the first, with what that state means.
+  socketState(port) {
+    const states = [];
+    for (const p of this.world.processes) {
+      for (const s of p.sockets || []) {
+        if (s.port !== port || !(s.protocol || '').toUpperCase().startsWith('TCP')) continue;
+        const remote = s.remoteAddress || ((s.address || '').includes(':') ? '::' : '0.0.0.0');
+        states.push({ port, state: s.state, localAddr: s.address, remoteAddr: remote });
+      }
+    }
+    if (states.length === 0) return null;
+    const info = states.find((s) => ['TIME_WAIT', 'CLOSE_WAIT', 'FIN_WAIT_1', 'FIN_WAIT_2'].includes(s.state))
+      || states.find((s) => s.state === 'LISTEN') || states[0];
+    return { ...info, ...SOCKET_STATES[info.state] };
   }
 
   // ---- time (started.go) ------------------------------------------------
@@ -184,178 +283,190 @@ export class Engine {
 
   run(parsed) {
     const { targets, flags } = parsed;
-    const multiMode = targets.length > 1;
+    const ctx = { flags, cwd: parsed.cwd, multiMode: targets.length > 1, jsonResults: [] };
     let out = '';
     let highest = EXIT.OK;
-    const jsonResults = [];
 
     targets.forEach((t, i) => {
-      if (multiMode && !flags.json) {
+      if (ctx.multiMode && !flags.json) {
         out += printDivider(t, flags.color, i > 0);
       }
-      const r = this.processTarget(t, flags, multiMode, jsonResults);
+      const r = this.processTarget(t, ctx);
       out += r.text;
       if (SEVERITY[r.exit] > SEVERITY[highest]) highest = r.exit;
     });
 
     // As runApp: each entry indented inside the list.
-    if (flags.json && multiMode) {
-      const indented = jsonResults.map((r) => r.split('\n').map((l) => '  ' + l).join('\n'));
+    if (flags.json && ctx.multiMode) {
+      const indented = ctx.jsonResults.map((r) => r.split('\n').map((l) => '  ' + l).join('\n'));
       out = '[\n' + indented.join(',\n') + '\n]\n';
-    } else if (flags.json && jsonResults.length === 1 && out === '') {
-      out = jsonResults[0] + '\n';
     }
     return { text: out, exit: highest };
   }
 
-  processTarget(t, flags, multiMode, jsonResults) {
+  // emit is app.emitJSON: an entry of several targets' list, or the whole
+  // output of one.
+  emit(ctx, js) {
+    if (ctx.multiMode) { ctx.jsonResults.push(js); return ''; }
+    return js + '\n';
+  }
+
+  // report is app.reportCode/reportFailure: JSON gets the {Target, Error}
+  // entry with brief; text gets full, the message with its next step, in the
+  // target's section when there are several (one target's goes to stderr,
+  // which the playground shows in the same place).
+  report(t, ctx, brief, exit, full = withHint(brief, exit)) {
+    if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, brief)), exit };
+    return { text: (ctx.multiMode ? 'Error: ' : '') + full + '\n', exit };
+  }
+
+  // processTarget mirrors app.processTarget.
+  processTarget(t, ctx) {
+    const { flags } = ctx;
     const bad = targetValueError(t);
-    if (bad) {
-      return { text: failure(t, bad, withHint(bad, EXIT.INVALID_INPUT), flags, multiMode, jsonResults), exit: EXIT.INVALID_INPUT };
-    }
-    if (flags.env) return this.processEnvTarget(t, flags, multiMode, jsonResults);
-    if (t.type === 'container') return this.processContainerTarget(t, flags, multiMode, jsonResults);
+    if (bad) return this.report(t, ctx, bad, EXIT.INVALID_INPUT);
+    if (t.type === 'container') return this.processContainerTarget(t, ctx);
 
-    const pids = this.resolvePids(t, flags.exact);
-    if (pids.length === 0 && t.type === 'port') {
-      const c = this.resolveContainerByPort(parseInt(t.value, 10));
-      if (c) return this.renderContainer(c, `port ${t.value}`, t, flags, multiMode, jsonResults);
+    const value = String(t.value).trim();
+    let pids;
+    let notFound;
+    if (t.type === 'pid') {
+      const pid = parseInt(value, 10);
+      pids = [pid];
+    } else if (t.type === 'port') {
+      pids = this.resolvePorts(parseInt(value, 10));
+      notFound = `no process listening on port ${parseInt(value, 10)}`;
+    } else if (t.type === 'file') {
+      const f = this.resolveFile(t.value, ctx.cwd);
+      pids = f.pids;
+      notFound = f.error;
+    } else {
+      pids = this.resolveName(value, flags.exact);
+      notFound = `no running process or service named ${goQuote(value)}`;
     }
-
     if (pids.length === 0) {
-      return { text: this.notFound(t, flags, multiMode, jsonResults), exit: EXIT.NOT_FOUND };
+      // handleResolveError: a port no visible process holds may still be
+      // published for a container.
+      if (t.type === 'port') {
+        const c = this.resolveContainerByPort(parseInt(value, 10));
+        if (c) return this.explainContainer(t, `port ${t.value}`, c, ctx);
+      }
+      return this.report(t, ctx, notFound, EXIT.NOT_FOUND);
     }
+
     if (pids.length > 1) {
-      if (multiMode && flags.json) {
-        jsonResults.push(jsonErrorEntry(t, `multiple processes matched (${pids.length} results)`));
-        return { text: '', exit: EXIT.INVALID_INPUT };
+      if (flags.json) {
+        return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${pids.length} results)`, pids.map((pid) => this.processMatch(pid)))), exit: EXIT.INVALID_INPUT };
       }
       const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
       return { text: this.printMultiMatch(pids, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
     }
 
-    return this.renderResult(this.buildResult(pids[0]), t, flags, multiMode, jsonResults);
+    const pid = pids[0];
+    if (!this.procByPid.has(pid)) return this.report(t, ctx, `process ${pid} does not exist`, EXIT.NOT_FOUND);
+    if (flags.env) return this.renderEnv(t, pid, ctx);
+    const r = this.buildResult(pid, { verbose: flags.verbose, tree: flags.tree, target: t });
+    if (t.type === 'port') r.socketInfo = this.socketState(parseInt(value, 10));
+    return this.renderResult(r, ctx);
   }
 
-  resolvePids(t, exact) {
-    if (t.type === 'pid') {
-      const pid = parseInt(t.value, 10);
-      return this.procByPid.has(pid) ? [pid] : [];
-    }
-    if (t.type === 'port') {
-      const pid = this.resolvePort(parseInt(t.value, 10));
-      return pid ? [pid] : [];
-    }
-    if (t.type === 'file') {
-      const pid = this.resolveFile(t.value);
-      return pid ? [pid] : [];
-    }
-    return this.resolveName(t.value, exact);
+  // processMatch is app.processMatch, one candidate of an ambiguous target.
+  processMatch(pid) {
+    const p = this.procByPid.get(pid);
+    return { PID: pid, Command: p ? p.command : 'unknown', Cmdline: p ? p.cmdline || '' : '' };
   }
 
-  renderResult(r, t, flags, multiMode, jsonResults) {
+  // renderEnv mirrors app.renderEnv: the environment of pid, for --env.
+  renderEnv(t, pid, ctx) {
+    const proc = this.procByPid.get(pid);
+    // An environment witr isn't allowed to read is not an empty one.
+    if (!this.envReadable(proc)) {
+      return this.report(t, ctx, `can't read the environment of process ${pid} (insufficient permissions)`, EXIT.PERMISSION);
+    }
+    const r = { target: t, process: proc, ancestry: [proc] };
+    if (ctx.flags.json) return { text: this.emit(ctx, toEnvJSON(r, t)), exit: EXIT.OK };
+    return { text: renderEnvOnly(r, ctx.flags.color), exit: EXIT.OK };
+  }
+
+  // processContainerTarget mirrors app.processContainerTarget.
+  processContainerTarget(t, ctx) {
+    const { flags } = ctx;
+    const matches = this.resolveContainer(t.value, flags.exact);
+    if (matches.length === 0) {
+      return this.report(t, ctx, `no container found matching ${goQuote(t.value)}`, EXIT.NOT_FOUND);
+    }
+    if (matches.length > 1) {
+      if (flags.json) {
+        return { text: this.emit(ctx, jsonErrorEntry(t, `multiple containers matched (${matches.length} results)`, matches.map((m) => containerMatchJSON(m, this)))), exit: EXIT.INVALID_INPUT };
+      }
+      return { text: printContainerMultiMatch(matches, flags.color), exit: EXIT.INVALID_INPUT };
+    }
+    return this.explainContainer(t, `container ${matches[0].name}`, matches[0], ctx);
+  }
+
+  // explainContainer mirrors app.explainContainer: a container whose main
+  // process is visible gets the full analysis of that process, with the
+  // container's details; otherwise the runtime's own view of the container.
+  // --env shows the main process's environment, and without it fails.
+  explainContainer(t, label, match, ctx) {
+    const { flags } = ctx;
+    const pid = this.containerMainPID(match);
+    if (flags.env) {
+      if (pid === 0) return this.report(t, ctx, `container ${match.name} has no process visible from here`, EXIT.NOT_FOUND);
+      return this.renderEnv(t, pid, ctx);
+    }
+    if (pid === 0) return this.renderContainerMatch(t, label, match, ctx);
+    const r = this.buildResult(pid, { verbose: flags.verbose, tree: flags.tree, target: t, container: match });
+    const shown = { ...r.process, container: formatContainerLine(match) };
+    r.process = shown;
+    r.ancestry = [...r.ancestry.slice(0, -1), shown];
+    if (!r.container) r.container = match;
+    if (t.type === 'port') r.socketInfo = this.socketState(parseInt(String(t.value).trim(), 10));
+    return this.renderResult(r, ctx);
+  }
+
+  // renderResult mirrors app.renderResult: --warnings over --tree over
+  // --short; JSON's own modes the other way round.
+  renderResult(r, ctx) {
+    const { flags } = ctx;
     if (flags.json) {
       let js;
-      if (flags.short) js = toShortJSON(r, t);
-      else if (flags.tree) js = toTreeJSON(r, t);
-      else if (flags.warnings) js = toWarningsJSON(r, t);
-      else js = toJSON(r, this);
-      if (multiMode) { jsonResults.push(js); return { text: '', exit: exitFor(r) }; }
-      return { text: js + '\n', exit: exitFor(r) };
+      if (flags.short) js = toShortJSON(r, r.target);
+      else if (flags.tree) js = toTreeJSON(r, r.target);
+      else if (flags.warnings) js = toWarningsJSON(r, r.target);
+      else js = resultToJSON(r, this);
+      return { text: this.emit(ctx, js), exit: exitFor(r) };
     }
-
     let text;
-    if (flags.short) text = renderShort(r, flags.color);
+    if (flags.warnings) text = renderWarnings(r, flags.color);
     else if (flags.tree) text = renderTree(r, flags.color);
-    else if (flags.warnings) text = renderWarnings(r, flags.color);
-    else text = this.renderStandard(r, flags.color, flags.verbose, t);
-
+    else if (flags.short) text = renderShort(r, flags.color);
+    else text = this.renderStandard(r, flags.color, flags.verbose);
     return { text, exit: exitFor(r) };
   }
 
-  processEnvTarget(t, flags, multiMode, jsonResults) {
-    const fail = (msg, exit) => ({ text: failure(t, msg, withHint(msg, exit), flags, multiMode, jsonResults), exit });
-    let pid;
-    if (t.type === 'container') {
-      const matches = this.resolveContainer(t.value, flags.exact);
-      if (matches.length === 0) return fail(notFoundMessage(t), EXIT.NOT_FOUND);
-      if (matches.length > 1) return { text: printContainerMultiMatch(matches, flags.color), exit: EXIT.INVALID_INPUT };
-      if (!this.procByPid.has(matches[0].pid)) {
-        return fail(`container ${matches[0].name} has no process visible from here`, EXIT.NOT_FOUND);
-      }
-      pid = matches[0].pid;
-    } else {
-      const pids = this.resolvePids(t, flags.exact);
-      if (pids.length === 0) return fail(notFoundMessage(t), EXIT.NOT_FOUND);
-      if (pids.length > 1) {
-        return { text: this.printMultiMatch(pids, flags.color, 'witr --pid <pid> --env', allHint(t, flags.exact, true)), exit: EXIT.INVALID_INPUT };
-      }
-      pid = pids[0];
-    }
-    const r = this.buildResult(pid);
-    if (flags.json) {
-      const js = toEnvJSON(r, t);
-      if (multiMode) { jsonResults.push(js); return { text: '', exit: EXIT.OK }; }
-      return { text: js + '\n', exit: EXIT.OK };
-    }
-    return { text: renderEnvOnly(r, flags.color), exit: EXIT.OK };
-  }
-
-  processContainerTarget(t, flags, multiMode, jsonResults) {
-    const matches = this.resolveContainer(t.value, flags.exact);
-    if (matches.length === 0) {
-      return { text: this.notFound(t, flags, multiMode, jsonResults), exit: EXIT.NOT_FOUND };
-    }
-    if (matches.length > 1) {
-      return { text: printContainerMultiMatch(matches, flags.color), exit: EXIT.INVALID_INPUT };
-    }
-    return this.renderContainer(matches[0], `container ${matches[0].name}`, t, flags, multiMode, jsonResults);
-  }
-
-  // Mirrors analyzeContainer: a container whose main process is visible gets
-  // the full analysis of that process, with the container's details;
-  // otherwise the runtime's own view of the container.
-  renderContainer(match, label, t, flags, multiMode, jsonResults) {
-    const proc = this.procByPid.get(match.pid);
-    if (!proc) return this.renderSingleContainer(match, label, flags, multiMode, jsonResults);
-    const r = this.buildResult(proc.pid);
-    const shown = { ...proc, container: formatContainerLine(match) };
-    r.process = shown;
-    r.ancestry = [...r.ancestry.slice(0, -1), shown];
-    r.container = match;
-    return this.renderResult(r, t, flags, multiMode, jsonResults);
-  }
-
-  renderSingleContainer(match, label, flags, multiMode, jsonResults) {
-    // The container's own warnings make it exit 1, as a process's do.
+  // renderContainerMatch mirrors app.renderContainerMatch, the runtime's view
+  // of a container whose processes aren't visible: its own warnings make it
+  // exit 1, as a process's do.
+  renderContainerMatch(t, label, match, ctx) {
+    const { flags } = ctx;
     const exit = containerWarnings(match).length ? EXIT.WARNINGS : EXIT.OK;
-    if (flags.json) {
-      const js = containerToJSON(label, match, this);
-      if (multiMode) { jsonResults.push(js); return { text: '', exit }; }
-      return { text: js + '\n', exit };
-    }
-    // As renderResult: --warnings over --tree over --short.
+    if (flags.json) return { text: this.emit(ctx, containerToJSON(label, match, this)), exit };
     if (flags.warnings) return { text: renderContainerWarnings(match, flags.color), exit };
     if (flags.tree) return { text: renderContainerTree(match, flags.color), exit };
     if (flags.short) return { text: renderContainerShort(match, flags.color), exit };
     return { text: renderContainerFallback(label, match, flags.color, flags.verbose, this), exit };
   }
 
-  notFound(t, flags, multiMode, jsonResults) {
-    const msg = notFoundMessage(t);
-    return failure(t, msg, withHint(msg, EXIT.NOT_FOUND), flags, multiMode, jsonResults);
-  }
-
   printMultiMatch(pids, color, hint, everyHint) {
     let s = 'Multiple matching processes found:\n\n';
     pids.forEach((pid, i) => {
-      const p = this.procByPid.get(pid);
-      const command = p ? p.command : 'unknown';
-      const cmdline = commandLine(p ? p.cmdline : '');
+      const m = this.processMatch(pid);
+      const cmdline = commandLine(m.Cmdline);
       if (color) {
-        s += `[${i + 1}] ${ESC.green}${command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})\n    ${cmdline}\n`;
+        s += `[${i + 1}] ${ESC.green}${m.Command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})\n    ${cmdline}\n`;
       } else {
-        s += `[${i + 1}] ${command} (pid ${pid})\n    ${cmdline}\n`;
+        s += `[${i + 1}] ${m.Command} (pid ${pid})\n    ${cmdline}\n`;
       }
     });
     s += '\nRe-run with:\n';
@@ -366,7 +477,7 @@ export class Engine {
 
   // ---- standard render (standard.go) -----------------------------------
 
-  renderStandard(r, color, verbose, target) {
+  renderStandard(r, color, verbose) {
     if (r.ancestry.length === 0) return 'No process information available.\n';
     let o = '';
     const proc = r.ancestry[r.ancestry.length - 1];
@@ -505,12 +616,21 @@ export class Engine {
       for (const w of r.warnings) o += `  • ${w}\n`;
     }
 
-    if (verbose) o += this.renderVerbose(r, proc, color, target);
+    if (verbose) o += this.renderVerbose(r, proc, color);
     return o;
   }
 
-  renderVerbose(r, proc, color, target) {
+  renderVerbose(r, proc, color) {
     let o = '\n';
+
+    // The resource context: on Linux, the CPU averaged over the process's
+    // life (the playground's machines have no sleep or thermal data).
+    if (r.resourceContext) {
+      const cpu = r.resourceContext.cpuUsage.toFixed(1);
+      if (!color) o += `CPU (avg)   : ${cpu}%\n`;
+      else if (r.resourceContext.cpuUsage > 70) o += `${ESC.red}CPU (avg)${ESC.reset}   : ${ESC.dimYellow}${cpu}%${ESC.reset}\n`;
+      else o += `${ESC.green}CPU (avg)${ESC.reset}   : ${cpu}%\n`;
+    }
 
     if (proc.memory && (proc.memory.vms > 0 || proc.memory.rss > 0)) {
       o += color ? `\n${ESC.green}Memory${ESC.reset}:\n` : `\nMemory:\n`;
@@ -531,7 +651,8 @@ export class Engine {
     // File context: open files + locks. "Open Files" comes from the file
     // context (openFiles/fileLimit), distinct from the fd list below — matching
     // witr's model.FileContext vs model.Process.FDCount.
-    const locked = proc.lockedFiles || [];
+    const fc = r.fileContext || {};
+    const locked = fc.lockedFiles || [];
     if (proc.openFiles > 0 && proc.fileLimitUnknown) {
       // The process's own limit can't be read (macOS): the count alone.
       o += color ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles}\n` : `\nOpen Files  : ${proc.openFiles}\n`;
@@ -554,9 +675,9 @@ export class Engine {
         o += `              ${locked[i]}\n`;
       }
     }
-    if (proc.lockNote) {
-      if (locked.length > 0) o += `              ${proc.lockNote}\n`;
-      else o += color ? `${ESC.green}Locks${ESC.reset}       : ${proc.lockNote}\n` : `Locks       : ${proc.lockNote}\n`;
+    if (fc.lockNote) {
+      if (locked.length > 0) o += `              ${fc.lockNote}\n`;
+      else o += color ? `${ESC.green}Locks${ESC.reset}       : ${fc.lockNote}\n` : `Locks       : ${fc.lockNote}\n`;
     }
 
     if (proc.fdCount > 0) {
@@ -567,14 +688,12 @@ export class Engine {
         : `\nFile Descriptors: ${fds}\n`;
     }
 
-    // Socket state — only for port queries.
-    if (target && target.type === 'port') {
-      const info = this.socketInfoFor(proc, parseInt(target.value, 10));
-      if (info) {
-        o += color ? `${ESC.green}Socket${ESC.reset}      : ${info.state}\n` : `Socket      : ${info.state}\n`;
-        if (info.explanation) o += `              ${info.explanation}\n`;
-        if (info.workaround) o += color ? `              ${ESC.dimYellow}${info.workaround}${ESC.reset}\n` : `              ${info.workaround}\n`;
-      }
+    // Socket state, for a port: the port's TCP state and what it means.
+    const info = r.socketInfo;
+    if (info) {
+      o += color ? `${ESC.green}Socket${ESC.reset}      : ${info.state}\n` : `Socket      : ${info.state}\n`;
+      if (info.explanation) o += `              ${info.explanation}\n`;
+      if (info.workaround) o += color ? `              ${ESC.dimYellow}${info.workaround}${ESC.reset}\n` : `              ${info.workaround}\n`;
     }
 
     if (proc.threadCount > 1) {
@@ -588,34 +707,24 @@ export class Engine {
     return o;
   }
 
-  socketInfoFor(proc, port) {
-    const override = (this.world.socketOverrides || {})[String(port)];
-    if (override) return override;
-    const s = (proc.sockets || []).find((x) => x.port === port);
-    if (!s) return null;
-    return { state: displayState(s.state), explanation: '', workaround: '' };
-  }
-
   // ---- witr all (internal/app/all.go, pipeline/all.go) -----------------
 
   // runAll explains every process of the world, or every one matching the
-  // filters, in the view the flags pick. version names the witr in --json.
-  runAll(parsed, version) {
+  // filters, in the view the flags pick. version names the witr in --json;
+  // cwd is where relative --file paths start.
+  runAll(parsed, version, cwd) {
     const { targets, flags, filters } = parsed;
     const view = allView(flags);
     let spec;
     try {
       spec = allSpec(targets, flags, filters, this.now());
     } catch (e) {
+      // As allFailed: with --json, the snapshot document with the reason in
+      // Errors, and nothing on stderr.
       if (!flags.json) return { text: `Error: ${e.message}\n`, exit: EXIT.INVALID_INPUT };
-      // As allFailed: with --json, the wrapper with the reason in Errors.
-      const failed = {
-        capturedAt: this.now(), hostname: this.world.hostname, version: version || '', total: 0,
-        filters: null, results: [], errors: [e.target ? { target: e.target, error: e.message } : { error: e.message }],
-      };
-      return { text: allToJSON(failed, view, this) + '\n', exit: EXIT.INVALID_INPUT };
+      return { text: this.failedSnapshotJSON(view, version, e.message, e.target) + '\n', exit: EXIT.INVALID_INPUT };
     }
-    const snap = this.analyzeAll(spec, view);
+    const snap = this.analyzeAll(spec, view, cwd || `/home/${this.world.promptUser}`);
     snap.version = version || '';
 
     let text;
@@ -626,11 +735,34 @@ export class Engine {
     return { text, exit };
   }
 
+  // allFailedJSON is the snapshot document witr all --json prints when its
+  // command line can't be parsed (allFlagError); the message itself goes to
+  // stderr.
+  allFailedJSON(flags, version, msg) {
+    return this.failedSnapshotJSON(allView(flags), version, msg) + '\n';
+  }
+
+  // failedSnapshotJSON mirrors printFailedSnapshot: a run that couldn't
+  // start, with the reason in Errors.
+  failedSnapshotJSON(view, version, msg, target) {
+    const failed = {
+      capturedAt: this.now(), hostname: this.world.hostname, version: version || '', bootedAt: null, total: 0,
+      filters: null, results: [], errors: [target ? { target, error: msg } : { error: msg }],
+    };
+    return allToJSON(failed, view, this);
+  }
+
+  // bootedAt is when the world's machine started: PID 1's start.
+  bootedAt() {
+    const init = this.procByPid.get(1);
+    return init && init.startedAgo ? this.now() - init.startedAgo * 1000 : null;
+  }
+
   // analyzeAll mirrors resolveAllTargets and pipeline.AnalyzeAll on the world.
-  analyzeAll(spec, view) {
+  analyzeAll(spec, view, cwd) {
     const procs = [...this.world.processes].sort((a, b) => a.pid - b.pid);
     const snap = {
-      capturedAt: this.now(), hostname: this.world.hostname, total: procs.length,
+      capturedAt: this.now(), hostname: this.world.hostname, bootedAt: this.bootedAt(), total: procs.length,
       filters: spec.record, results: [], errors: [], targeted: 0,
     };
     const fail = (type, value, error) => ({ target: { type, value }, error });
@@ -640,17 +772,17 @@ export class Engine {
     if (spec.hasTargets) {
       allowed = new Set();
       for (const name of spec.names) {
-        const hits = this.resolveName(name, spec.exact);
-        if (hits.length === 0) snap.errors.push(fail('name', name, notFoundMessage({ type: 'name', value: name })));
+        const hits = this.resolveName(name.trim(), spec.exact);
+        if (hits.length === 0) snap.errors.push(fail('name', name, notFoundMessage({ type: 'name', value: name.trim() })));
         hits.forEach((pid) => allowed.add(pid));
       }
       for (const pid of spec.pids) {
         if (!this.procByPid.has(pid)) snap.errors.push(fail('pid', String(pid), `process ${pid} does not exist`));
-        allowed.add(pid);
+        else allowed.add(pid);
       }
       const containerTargets = [];
       for (const port of spec.ports) {
-        const hits = procs.filter((p) => (p.sockets || []).some((s) => s.port === port && listeningSocket(s)));
+        const hits = this.resolvePorts(port);
         if (hits.length === 0) {
           // As with witr --port, a port only a container publishes stands
           // for that container.
@@ -658,12 +790,12 @@ export class Engine {
           if (c) containerTargets.push({ match: c, target: { type: 'port', value: String(port) } });
           else snap.errors.push(fail('port', String(port), notFoundMessage({ type: 'port', value: port })));
         }
-        hits.forEach((p) => allowed.add(p.pid));
+        hits.forEach((pid) => allowed.add(pid));
       }
       for (const file of spec.files) {
-        const pid = this.resolveFile(file);
-        if (pid == null) snap.errors.push(fail('file', file, notFoundMessage({ type: 'file', value: file })));
-        else allowed.add(pid);
+        const f = this.resolveFile(file, cwd);
+        if (f.pids.length === 0) snap.errors.push(fail('file', file, f.error));
+        f.pids.forEach((pid) => allowed.add(pid));
       }
       for (const q of spec.containers) {
         const matches = this.resolveContainer(q, spec.exact);
@@ -683,13 +815,20 @@ export class Engine {
     }
     snap.errors.push(...hidden);
 
+    const opts = { verbose: spec.verbose && view === VIEW.STANDARD, tree: view === VIEW.TREE };
+    // Each result answers its PID, as AnalyzeAll's AnalyzeConfig.Target.
     let unknownOwners = 0;
     for (const p of procs) {
       if (allowed && !allowed.has(p.pid)) continue;
       snap.targeted++;
-      const r = this.buildResult(p.pid);
+      const r = this.buildResult(p.pid, { ...opts, target: { type: 'pid', value: String(p.pid) } });
       if (spec.filter.users.length > 0 && (!r.process.user || r.process.user === 'unknown')) unknownOwners++;
       if (!matchFilter(spec.filter, r, this)) continue;
+      // --env: an environment witr can't read is a process not read.
+      if (view === VIEW.ENV && !this.envReadable(p)) {
+        snap.errors.push({ pid: p.pid, command: p.command, error: "can't read its environment (insufficient permissions)" });
+        continue;
+      }
       snap.results.push(r);
     }
     // As unmatchableNotes. The playground has no user database, so a name
@@ -697,7 +836,7 @@ export class Engine {
     snap.notes = [];
     for (const u of spec.filter.users) {
       if (/^[+-]?\d+$/.test(u) || procs.some((p) => matchUser([u], p.user || ''))) continue;
-      snap.notes.push(`--user ${JSON.stringify(u)}: no such user on this system`);
+      snap.notes.push(`--user ${goQuote(u)}: no such user on this system`);
     }
     for (const pid of spec.filter.parents) {
       if (!this.procByPid.has(pid)) snap.notes.push(`--parent ${pid}: no such process is running`);
@@ -1042,14 +1181,6 @@ function formatContainerLine(m) {
 // brief; text gets full, the message with its next step, in the target's
 // section when there are several (one target's goes to stderr, which the
 // playground shows in the same place).
-function failure(t, brief, full, flags, multiMode, jsonResults) {
-  if (flags.json) {
-    jsonResults.push(jsonErrorEntry(t, brief));
-    return '';
-  }
-  return (multiMode ? 'Error: ' : '') + full + '\n';
-}
-
 // withHint mirrors app.withHint: the next step for a failure, by exit code.
 export function withHint(msg, exit) {
   if (exit === EXIT.NOT_FOUND) {
@@ -1086,9 +1217,8 @@ function notFoundMessage(t) {
   switch (t.type) {
     case 'pid': return `process ${t.value} does not exist`;
     case 'port': return `no process listening on port ${t.value}`;
-    case 'file': return `no process found holding file: ${t.value}`;
-    case 'container': return `no container found matching "${t.value}"`;
-    default: return `no running process or service named "${t.value}"`;
+    case 'container': return `no container found matching ${goQuote(String(t.value))}`;
+    default: return `no running process or service named ${goQuote(String(t.value))}`;
   }
 }
 
@@ -1145,35 +1275,158 @@ function renderContainerWarnings(m, color) {
 
 // ---- JSON (json.go, docker.go) ---------------------------------------
 
-function toJSON(r, engine) {
-  // Mirrors the shape of a marshalled model.Result closely enough for the demo.
-  const obj = {
-    Target: { Type: r.target._targetType || 'name', Value: r.target.command },
-    Process: {
-      PID: r.process.pid, PPID: r.process.ppid, Command: r.process.command,
-      Cmdline: r.process.cmdline || '', User: r.process.user || '',
-      // Left out when unknown, as model.Process's omitzero does.
-      ...(r.process.startedAgo != null ? { StartedAt: formatStartedAt(engine.now() - r.process.startedAgo * 1000, engine.now())[1] } : {}),
-      WorkingDir: r.process.workingDir || '', GitRepo: r.process.gitRepo || '',
-      GitBranch: r.process.gitBranch || '',
-      ...(r.process.gitCommit ? { GitCommit: r.process.gitCommit } : {}),
-    },
-    Ancestry: r.ancestry.map(shortEntry),
-    Source: { Type: r.source.type, Name: r.source.name || '', Description: r.source.description || '', Logs: sourceLogs(r) },
-    Warnings: r.warnings || [],
-  };
-  if (r.container) {
-    const c = r.container;
-    obj.Container = {
-      Runtime: c.runtime, ID: c.id, Name: c.name, Image: c.image || '', Command: c.command || '',
-      State: c.state || '', Status: c.status || '', Health: c.health || '',
-      Networks: c.networks || '', Mounts: c.mounts || '', Ports: c.ports || '',
-    };
-    for (const k of ['composeProject', 'composeService', 'composeConfigFile', 'composeWorkingDir']) {
-      if (c[k]) obj.Container[k[0].toUpperCase() + k.slice(1)] = c[k];
-    }
+// ---- JSON (output/json.go, pkg/model) ---------------------------------
+
+// visibleFormat mirrors output.visibleFormat: the format characters that
+// writing systems need, which hide and reorder nothing.
+function visibleFormat(cp) {
+  return cp === 0x200c || cp === 0x200d || cp === 0x200e || cp === 0x200f || cp === 0x061c
+    || (cp >= 0x0600 && cp <= 0x0605) || cp === 0x06dd || cp === 0x070f || cp === 0x0890 || cp === 0x0891 || cp === 0x08e2
+    || cp === 0x180e || cp === 0x110bd || cp === 0x110cd
+    || (cp >= 0x13430 && cp <= 0x1343f) || (cp >= 0x1bca0 && cp <= 0x1bca3) || (cp >= 0x1d173 && cp <= 0x1d17a);
+}
+
+const FORMAT_CHAR = /^\p{Cf}$/u;
+
+// jsonEscaped is what goJSON writes as a \u escape: what encoding/json
+// escapes beyond JSON.stringify (U+2028, U+2029), and what output.MarshalJSON
+// adds (DEL, the C1 controls, format characters that hide or reorder text).
+function jsonEscaped(cp) {
+  if (cp === 0x2028 || cp === 0x2029 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f)) return true;
+  return cp > 0x7f && FORMAT_CHAR.test(String.fromCodePoint(cp)) && !visibleFormat(cp);
+}
+
+// goJSON mirrors output.MarshalJSON: indented by two spaces, without
+// escaping <, > and &. JSON's own syntax is ASCII, so a rune to escape can
+// only be inside a string.
+export function goJSON(v) {
+  const s = JSON.stringify(v, null, 2);
+  let out = '';
+  for (const ch of s) {
+    const cp = ch.codePointAt(0);
+    if (cp < 0x7f || !jsonEscaped(cp)) { out += ch; continue; }
+    for (let i = 0; i < ch.length; i++) out += '\\u' + ch.charCodeAt(i).toString(16).padStart(4, '0');
   }
-  return JSON.stringify(obj, null, 2);
+  return out;
+}
+
+// sortedMap is a Go map as encoding/json writes it: keys in order, or null.
+function sortedMap(m) {
+  if (!m) return null;
+  const o = {};
+  for (const k of Object.keys(m).sort(cmpStr)) o[k] = String(m[k]);
+  return o;
+}
+
+function socketJSON(s) {
+  const o = { Inode: '', Port: s.port, Address: s.address || '', State: s.state || '', Protocol: s.protocol || '' };
+  if (s.remoteAddress) o.RemoteAddress = s.remoteAddress;
+  if (s.remotePort) o.RemotePort = s.remotePort;
+  return o;
+}
+
+// processJSON mirrors a marshalled model.Process as ReadProcess fills it on
+// Linux; extended adds what AnalyzePID reads for --verbose (memory, I/O,
+// descriptors, children, threads).
+function processJSON(p, engine, extended = null) {
+  const mem = p.memory || {};
+  const memTotal = engine.world.memTotalBytes || 0;
+  const o = { PID: p.pid, PPID: p.ppid, Command: p.command, Cmdline: p.cmdline || '', Exe: '' };
+  if (p.startedAgo) o.StartedAt = rfc3339(engine.now() - p.startedAgo * 1000);
+  Object.assign(o, {
+    User: p.user || '',
+    CPUPercent: p.cpuPercent || 0,
+    MemoryRSS: mem.rss || 0,
+    MemoryPercent: memTotal > 0 && mem.rss ? (mem.rss / memTotal) * 100 : 0,
+    WorkingDir: p.workingDir || '',
+    GitRepo: p.gitRepo || '',
+    GitBranch: p.gitBranch || '',
+  });
+  if (p.gitCommit) o.GitCommit = p.gitCommit;
+  o.Container = p.container || '';
+  o.Service = p.service || '';
+  if (p.containerId) o.ContainerID = p.containerId;
+  o.Sockets = (p.sockets || []).length ? p.sockets.map(socketJSON) : null;
+  o.Health = p.health || 'healthy';
+  o.Forked = p.forked || 'not-forked';
+  if (p.parentExited) o.ParentExited = true;
+  o.ExeDeleted = false;
+  if ((p.capabilities || []).length) o.Capabilities = p.capabilities;
+  if (p.securityModule) o.SecurityModule = p.securityModule;
+  if (p.securityLabel) o.SecurityLabel = p.securityLabel;
+  if (p.integrityLevel) o.IntegrityLevel = p.integrityLevel;
+  const m = extended ? mem : {};
+  const vms = m.vms || 0;
+  const rss = m.rss || 0;
+  o.Memory = {
+    VMS: vms, RSS: rss,
+    VMSMB: vms / (1024 * 1024), RSSMB: rss / (1024 * 1024),
+    Shared: m.shared || 0, Text: m.text || 0, Lib: 0, Data: m.data || 0, Dirty: m.dirty || 0,
+  };
+  const io = (extended && p.io) || {};
+  o.IO = { ReadBytes: io.readBytes || 0, WriteBytes: io.writeBytes || 0, ReadOps: io.readOps || 0, WriteOps: io.writeOps || 0 };
+  if (extended) {
+    if (p.fdCount) o.FDCount = p.fdCount;
+    if (p.fdLimit) o.FDLimit = p.fdLimit;
+    if (extended.children.length) o.Children = extended.children.map((c) => c.pid);
+    if (p.threadCount) o.ThreadCount = p.threadCount;
+  }
+  return o;
+}
+
+// containerMatchJSON mirrors a marshalled model.ContainerMatch.
+function containerMatchJSON(m, engine) {
+  const o = {
+    Runtime: m.runtime || '', ID: m.id || '', Name: m.name || '', Image: m.image || '', Command: m.command || '',
+    State: m.state || '', Status: m.status || '', Health: m.health || '',
+  };
+  if (m.restartCount) o.RestartCount = m.restartCount;
+  if (m.restartPolicy) o.RestartPolicy = m.restartPolicy;
+  if (m.createdAgo) o.CreatedAt = rfc3339(engine.now() - m.createdAgo * 1000);
+  if (m.startedAgo) o.StartedAt = rfc3339(engine.now() - m.startedAgo * 1000);
+  Object.assign(o, { Networks: m.networks || '', Mounts: m.mounts || '', Ports: m.ports || '' });
+  for (const k of ['composeProject', 'composeService', 'composeConfigFile', 'composeWorkingDir']) {
+    if (m[k]) o[k[0].toUpperCase() + k.slice(1)] = m[k];
+  }
+  return o;
+}
+
+// resultObject mirrors a marshalled model.Result (output.ToJSON).
+function resultObject(r, engine) {
+  const ext = r.verbose ? { children: r.children } : null;
+  const proc = processJSON(r.process, engine, ext);
+  const ancestry = r.ancestry.map((p, i) => (i === r.ancestry.length - 1 ? proc : processJSON(p, engine)));
+  const t = r.target || { type: '', value: '' };
+  const o = {
+    Target: { Type: t.type, Value: String(t.value) },
+    ResolvedTarget: r.resolvedTarget || '',
+    Process: proc,
+    RestartCount: r.restartCount || 0,
+    Ancestry: ancestry,
+  };
+  if (r.children.length) o.Children = r.children.map((c) => processJSON(c, engine));
+  o.Source = {
+    Type: r.source.type, Name: r.source.name || '', Description: r.source.description || '',
+    UnitFile: r.source.unitFile || '', Logs: sourceLogs(r), Details: sortedMap(r.source.details),
+  };
+  o.Warnings = r.warnings.length ? r.warnings : null;
+  if (r.container) o.Container = containerMatchJSON(r.container, engine);
+  const si = r.socketInfo;
+  o.SocketInfo = si ? { Port: si.port, State: si.state, LocalAddr: si.localAddr || '', RemoteAddr: si.remoteAddr || '', Explanation: si.explanation || '', Workaround: si.workaround || '' } : null;
+  const rc = r.resourceContext;
+  o.ResourceContext = rc ? { EnergyImpact: rc.energyImpact, PreventsSleep: false, ThermalState: '', AppNapped: false, CPUUsage: rc.cpuUsage, MemoryUsage: 0 } : null;
+  const fc = r.fileContext;
+  if (fc) {
+    o.FileContext = { OpenFiles: 0, FileLimit: 0, LockedFiles: fc.lockedFiles };
+    if (fc.lockNote) o.FileContext.LockNote = fc.lockNote;
+  } else {
+    o.FileContext = null;
+  }
+  return o;
+}
+
+function resultToJSON(r, engine) {
+  return goJSON(resultObject(r, engine));
 }
 
 // shortEntry mirrors the short/tree JSON process, which keeps the PPID where
@@ -1196,37 +1449,52 @@ function targetEntry(t) {
 function toShortJSON(r, t) {
   const list = r.ancestry.map(shortEntry);
   if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t));
-  return JSON.stringify(list, null, 2);
+  return goJSON(list);
+}
+
+function treeObject(r, t) {
+  const obj = { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry) };
+  if (r.children.length > 0) obj.Children = r.children.map(shortEntry);
+  return obj;
 }
 
 function toTreeJSON(r, t) {
-  const obj = { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry) };
-  if (r.children.length > 0) obj.Children = r.children.map(shortEntry);
-  return JSON.stringify(obj, null, 2);
+  return goJSON(treeObject(r, t));
+}
+
+function warningsObject(r, t) {
+  const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
+  return {
+    ...targetEntry(t), PID: r.process.pid, Process: proc.command,
+    Command: r.process.cmdline || r.process.command, Warnings: r.warnings || [],
+  };
 }
 
 function toWarningsJSON(r, t) {
+  return goJSON(warningsObject(r, t));
+}
+
+// envObject mirrors output.envValue: Env is null when the process has none.
+function envObject(r, t) {
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
-  return JSON.stringify({
+  const env = r.process.env || [];
+  return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
-    Command: r.process.cmdline || r.process.command, Warnings: r.warnings || [],
-  }, null, 2);
+    Command: r.process.cmdline || '', Env: env.length ? env : null,
+  };
 }
 
 function toEnvJSON(r, t) {
-  const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
-  return JSON.stringify({
-    ...targetEntry(t), PID: r.process.pid, Process: proc.command,
-    Command: r.process.cmdline || '', Env: r.process.env || [],
-  }, null, 2);
+  return goJSON(envObject(r, t));
 }
 
 function containerToJSON(label, m, engine) {
   const obj = {
-    Target: label, Runtime: m.runtime, ContainerID: m.id, ContainerName: m.name,
-    Image: m.image, Command: m.command, State: m.state, Status: m.status, Health: m.health,
-    CreatedAt: m.createdAgo != null ? rfc3339(engine.now() - m.createdAgo * 1000) : '',
-    StartedAt: m.startedAgo != null ? rfc3339(engine.now() - m.startedAgo * 1000) : '',
+    Target: label, Runtime: m.runtime || '', ContainerID: m.id || '', ContainerName: m.name || '',
+    Image: m.image || '', Command: m.command, State: m.state, Status: m.status, Health: m.health,
+    RestartCount: m.restartCount, RestartPolicy: m.restartPolicy,
+    CreatedAt: m.createdAgo ? rfc3339(engine.now() - m.createdAgo * 1000) : '',
+    StartedAt: m.startedAgo ? rfc3339(engine.now() - m.startedAgo * 1000) : '',
     Networks: m.networks, Mounts: m.mounts, Ports: m.ports,
     ComposeProject: m.composeProject, ComposeService: m.composeService,
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
@@ -1235,10 +1503,10 @@ function containerToJSON(label, m, engine) {
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
   // Drop empty optional fields to mirror `json:",omitempty"`.
-  for (const k of ['Command', 'State', 'Status', 'Health', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir']) {
+  for (const k of ['Command', 'State', 'Status', 'Health', 'RestartCount', 'RestartPolicy', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir']) {
     if (!obj[k]) delete obj[k];
   }
-  return JSON.stringify(obj, null, 2);
+  return goJSON(obj);
 }
 
 // rfc3339 formats a time as Go's time.RFC3339Nano does in UTC, the
@@ -1247,8 +1515,12 @@ function rfc3339(ms) {
   return new Date(ms).toISOString().replace(/\.000Z$/, 'Z').replace(/(\.\d*?)0+Z$/, '$1Z');
 }
 
-function jsonErrorEntry(t, msg) {
-  return JSON.stringify({ Target: { Type: t.type, Value: t.value }, Error: msg }, null, 2);
+// jsonErrorEntry mirrors app.jsonMatchEntry: a failed lookup, with the
+// candidates of an ambiguous one.
+function jsonErrorEntry(t, msg, matches = null) {
+  const o = { Target: { Type: t.type, Value: String(t.value) }, Error: msg };
+  if (matches && matches.length) o.Matches = matches;
+  return goJSON(o);
 }
 
 // ---- dividers / multi-match containers (app.go) ----------------------
@@ -1428,11 +1700,51 @@ function formatAbsUTC(ms) {
 }
 
 function matchesExactToken(cmdLower, nameLower) {
-  return cmdLower.split(/\s+/).some((tok) => {
-    const base = tok.split('/').pop();
-    return tok === nameLower || base === nameLower;
-  });
+  // target.matchesExactToken: a whole argument (strings.Fields, as Unix
+  // splits a command line), or any path segment of one.
+  if (nameLower === '') return false;
+  return cmdLower.split(/\s+/).filter(Boolean).some((tok) =>
+    tok === nameLower || tok.replace(/\\/g, '/').split('/').includes(nameLower));
 }
+
+// cleanPath mirrors Go's path.Clean for an absolute path: no empty, "." or
+// ".." segments, and no trailing slash.
+function cleanPath(p) {
+  const out = [];
+  for (const seg of p.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') out.pop();
+    else out.push(seg);
+  }
+  return '/' + out.join('/');
+}
+
+// energyImpact mirrors proc.energyImpactLabel on Linux.
+function energyImpact(cpu) {
+  if (cpu > 50) return 'Very High';
+  if (cpu > 25) return 'High';
+  if (cpu > 10) return 'Medium';
+  if (cpu > 2) return 'Low';
+  if (cpu > 0) return 'Very Low';
+  return '';
+}
+
+// SOCKET_STATES mirrors source.EnrichSocketInfo: what a TCP state means, and
+// what to do about it.
+const SOCKET_STATES = {
+  TIME_WAIT: {
+    explanation: 'The local OS is holding the port in a protocol-wait state to ensure all packets are received.',
+    workaround: 'Wait ~60s for the OS to release it, or enable SO_REUSEADDR in your code.',
+  },
+  CLOSE_WAIT: {
+    explanation: "The remote end has closed the connection, but the local application hasn't responded.",
+    workaround: 'This usually indicates a resource leak in the application. Restart the process.',
+  },
+  FIN_WAIT_1: { explanation: 'The connection is in the process of being closed.', workaround: '' },
+  FIN_WAIT_2: { explanation: 'The connection is in the process of being closed.', workaround: '' },
+  ESTABLISHED: { explanation: 'The connection is active and data can be transferred.', workaround: '' },
+  LISTEN: { explanation: 'The process is actively waiting for incoming connections.', workaround: '' },
+};
 
 // ---- witr all (internal/app/all.go, internal/output/all.go, internal/snapshot)
 
@@ -1466,7 +1778,7 @@ function allSpec(targets, flags, filters, nowMs) {
   const bad = (message, type, value) => Object.assign(new Error(message), type ? { target: { type, value } } : {});
   const positive = (values, what, type) => values.map((v) => {
     const n = /^[+-]?\d+$/.test(v) ? parseInt(v, 10) : NaN;
-    if (!(n > 0)) throw bad(`invalid ${what} "${v}": must be a positive integer`, type, v);
+    if (!(n > 0)) throw bad(`invalid ${what} ${goQuote(v)}: must be a positive integer`, type, v);
     return n;
   });
 
@@ -1476,7 +1788,7 @@ function allSpec(targets, flags, filters, nowMs) {
   const pids = positive(of('pid'), 'pid', 'pid');
   const ports = of('port').map((v) => {
     const n = /^[+-]?\d+$/.test(v) ? parseInt(v, 10) : NaN;
-    if (!(n >= 1 && n <= 65535)) throw bad(`invalid port "${v}": must be between 1 and 65535`, 'port', v);
+    if (!(n >= 1 && n <= 65535)) throw bad(`invalid port ${goQuote(v)}: must be between 1 and 65535`, 'port', v);
     return n;
   });
   const files = of('file');
@@ -1487,7 +1799,7 @@ function allSpec(targets, flags, filters, nowMs) {
   if (filters.user.includes('')) throw new Error('invalid user: must not be empty');
   const sources = filters.source.map((s) => {
     const st = s.toLowerCase();
-    if (!SOURCE_TYPES.includes(st)) throw new Error(`invalid source "${s}": use one of ${SOURCE_TYPES.join(', ')}`);
+    if (!SOURCE_TYPES.includes(st)) throw new Error(`invalid source ${goQuote(s)}: use one of ${SOURCE_TYPES.join(', ')}`);
     return st;
   });
   const since = filters.since || filters.sinceGiven ? parseSince(filters.since, nowMs) : null;
@@ -1508,12 +1820,12 @@ function allSpec(targets, flags, filters, nowMs) {
     if (containers.length) record.Containers = containers;
     if (filter.users.length) record.Users = filter.users;
     if (sources.length) record.Sources = sources;
-    if (since != null) record.Since = new Date(since).toISOString();
+    if (since != null) record.Since = rfc3339(since);
     if (filter.listening) record.Listening = true;
     if (parents.length) record.Parents = parents;
     if (filter.warnings) record.Warnings = true;
   }
-  return { names, exact: flags.exact, pids, ports, files, containers, filter, hasTargets, record };
+  return { names, exact: flags.exact, verbose: flags.verbose, pids, ports, files, containers, filter, hasTargets, record };
 }
 
 // parseSince mirrors app.parseSince: a duration back from now (90m, 1h, 2d,
@@ -1550,7 +1862,7 @@ function parseSince(s, nowMs) {
     }
     return ms;
   }
-  throw new Error(`invalid --since "${s}": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`);
+  throw new Error(`invalid --since ${goQuote(s)}: use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`);
 }
 
 // parseGoDuration reads a Go duration ("1h30m", "90m", "0") in ms, or null;
@@ -1716,8 +2028,9 @@ function renderAll(snap, opts, engine) {
   let o = '';
   if (view === VIEW.SHORT) {
     snap.results.forEach((r, i) => { o += renderAllEntry(r, i, opts, engine); });
-    // The binary prints these on stderr, which the terminal shows after.
-    return o + renderAllErrors(snap, color);
+    // The binary prints these on stderr, which the terminal shows after;
+    // witr's stderr writer isn't a terminal file, so they are never coloured.
+    return o + renderAllErrors(snap, false);
   }
   o += renderAllHeader(snap, color);
   if (view === VIEW.SUMMARY) o += renderSummary(snap, color);
@@ -1739,7 +2052,7 @@ function renderAllEntry(r, i, opts, engine) {
   if (view === VIEW.TREE) o += renderTree(r, color);
   else if (view === VIEW.WARNINGS) o += renderWarnings(r, color);
   else if (view === VIEW.ENV) o += renderEnvOnly(r, color);
-  else o += engine.renderStandard(r, color, verbose, target);
+  else o += engine.renderStandard(r, color, verbose);
   return o;
 }
 
@@ -1901,11 +2214,12 @@ function nodeLabel(n) {
 // Processes, Sources or Tree, then Errors.
 function allToJSON(snap, view, engine) {
   const doc = {
-    CapturedAt: new Date(snap.capturedAt).toISOString(),
+    CapturedAt: rfc3339(snap.capturedAt),
     Hostname: snap.hostname,
     Version: snap.version,
-    Total: snap.total,
   };
+  if (snap.bootedAt != null) doc.BootedAt = rfc3339(snap.bootedAt);
+  doc.Total = snap.total;
   if (snap.filters) doc.Filters = snap.filters;
   if (view === VIEW.SUMMARY) {
     doc.Sources = summarize(snap.results).map((g) => ({
@@ -1925,21 +2239,17 @@ function allToJSON(snap, view, engine) {
   } else {
     const one = {
       [VIEW.SHORT]: (r) => r.ancestry.map(shortEntry),
-      [VIEW.TREE]: (r) => JSON.parse(toTreeJSON(r)),
-      [VIEW.WARNINGS]: (r) => JSON.parse(toWarningsJSON(r)),
-      [VIEW.ENV]: (r) => JSON.parse(toEnvJSON(r)),
-    }[view] || ((r) => {
-      const full = JSON.parse(toJSON(r, engine));
-      full.Target = { Type: 'pid', Value: String(r.process.pid) };
-      return full;
-    });
+      [VIEW.TREE]: (r) => treeObject(r),
+      [VIEW.WARNINGS]: (r) => warningsObject(r),
+      [VIEW.ENV]: (r) => envObject(r),
+    }[view] || ((r) => resultObject(r, engine));
     doc.Processes = snap.results.map(one);
   }
   doc.Errors = snap.errors.map((e) => (e.target
     ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error }
     : { PID: e.pid, Command: e.command, Error: e.error }));
   if ((snap.notes || []).length > 0) doc.Notes = snap.notes;
-  return JSON.stringify(doc, null, 2);
+  return goJSON(doc);
 }
 
 // allHint mirrors app.allHint: the witr all command that explains every

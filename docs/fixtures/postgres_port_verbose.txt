@@ -3,7 +3,7 @@ Target      : postgres
 Process     : postgres (pid 2010)
 User        : postgres
 Command     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
-Started     : 6 days ago (Fri 2026-11-27 08:33:27 +00:00)
+Started     : 6 days ago (Sun 2026-11-29 13:59:32 +00:00)
 
 Why It Exists :
   systemd (pid 1) → postgres (pid 2010)
@@ -14,12 +14,14 @@ Unit File   : /lib/systemd/system/postgresql@.service
 Logs        : journalctl -u postgresql@16-main.service
 Sockets     : 127.0.0.1:5432 (TCP | LISTENING)
 
+CPU (avg)   : 0.5%
 
 Memory:
   Virtual  : 220.0 MB
   Resident : 26.0 MB
   Shared   : 16.0 MB
-Socket      : LISTENING
+Socket      : LISTEN
+              The process is actively waiting for incoming connections.
 
 Children of postgres (pid 2010):
   ├─ postgres (pid 2011)

@@ -1,0 +1,7 @@
+{
+  "Target": {
+    "Type": "file",
+    "Value": "/var/lib"
+  },
+  "Error": "file /var/lib does not exist"
+}

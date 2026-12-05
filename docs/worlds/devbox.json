@@ -4,6 +4,7 @@
   "hostname": "devbox",
   "promptUser": "pranshu",
   "promptHost": "devbox",
+  "shellPid": 2281,
   "kernel": "6.10.4-arch1-1",
   "distro": "Arch Linux",
   "arch": "x86_64",
@@ -89,10 +90,20 @@
     { "pid": 2400, "process": "node", "path": "/home/pranshu/projects/shop/node_modules/.vite/deps/_metadata.json", "type": "FLOCK", "mode": "WRITE" },
     { "pid": 7300, "process": "git", "path": "/home/pranshu/projects/shop/.git/index.lock", "type": "FLOCK", "mode": "WRITE" }
   ],
-  "socketOverrides": {
-    "5173": { "state": "LISTEN", "explanation": "A process is accepting new connections on this port.", "workaround": "" },
-    "8080": { "state": "LISTEN", "explanation": "A socket was found for the port, but the owning process runs inside a container namespace.", "workaround": "This port is published by the docker container shop-web-1." }
-  },
+  "openFiles": [
+    { "pid": 900, "process": "containerd", "path": "/var/lib/containerd/io.containerd.metadata.v1.bolt/meta.db", "mode": "RW" },
+    { "pid": 950, "process": "dockerd", "path": "/var/lib/docker/volumes/metadata.db", "mode": "RW" },
+    { "pid": 2260, "process": "pipewire", "path": "/dev/snd/controlC0", "mode": "RW" },
+    { "pid": 2260, "process": "pipewire", "path": "/dev/snd/pcmC0D0p", "mode": "RW" },
+    { "pid": 2400, "process": "node", "path": "/home/pranshu/projects/shop/node_modules/.vite/deps/_metadata.json", "mode": "RW" },
+    { "pid": 3400, "process": "code", "path": "/home/pranshu/.config/Code/User/globalStorage/state.vscdb", "mode": "RW" },
+    { "pid": 3400, "process": "code", "path": "/home/pranshu/.config/Code/logs/main.log", "mode": "W" },
+    { "pid": 3520, "process": "code", "path": "/home/pranshu/.config/Code/logs/exthost.log", "mode": "W" },
+    { "pid": 6001, "process": "ffmpeg", "path": "/home/pranshu/videos/input.mov", "mode": "R" },
+    { "pid": 6001, "process": "ffmpeg", "path": "/home/pranshu/videos/out.mp4", "mode": "W" },
+    { "pid": 6100, "process": "build.sh", "path": "/home/pranshu/projects/shop/build.sh", "mode": "R" },
+    { "pid": 7300, "process": "git", "path": "/home/pranshu/projects/shop/.git/index.lock", "mode": "RW" }
+  ],
   "fs": {
     "/home/pranshu": ["projects/", "videos/", ".vscode/", ".config/", ".bashrc"],
     "/home/pranshu/projects": ["shop/"],
