@@ -32,6 +32,8 @@ export const INCIDENTS = {
         find: 'witr --port 8000',
         touched: (c) => c.targets.some((t) => (t.type === 'port' && t.value === '8000')) || targetsPid(8123)(c.targets),
         resolveOnFind: true,
+        // Stopping the squatter before asking witr about it frees the port too.
+        resolved: gone(8123),
         done: "There it is — a stray <code>python3 -m http.server</code> (pid 8123) a teammate backgrounded over SSH, still holding the port. Your call now: free it with <code>kill 8123</code>, or point the deploy at another port. witr gave you the <i>why</i>; the fix is yours.",
       },
       {
