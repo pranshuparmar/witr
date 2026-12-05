@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -53,6 +54,22 @@ type scanState struct {
 	started int       // number of the latest scan started
 	shown   int       // number of the scan whose list is shown
 	since   time.Time // when the latest scan started; zero once it's back
+}
+
+// showTab switches to tab t, as its number key and its click in the tab bar
+// do: its main list takes the focus (on Ports, the port table rather than
+// its side table), and a scan of its list starts.
+func (m *MainModel) showTab(t tab) tea.Cmd {
+	m.activeTab = t
+	m.listFocus = focusMain
+	if t == tabPorts {
+		m.portTable.Focus()
+		m.portDetailTable.Blur()
+	}
+	if t == tabProcesses {
+		return nil // the refresh tick keeps it current
+	}
+	return m.startScan(t)
 }
 
 // startScan starts a scan of tab t's list.
@@ -168,9 +185,13 @@ func mergeLocksAndOpenFiles(locks, opens []*model.LockedFile) []*model.LockedFil
 // fetchContainerDetail mirrors `witr -c <name> --verbose`: enrich the match,
 // try the host-visible PID path through the normal pipeline, fall back to
 // returning the bare ContainerMatch for the runtime-info render.
-func (m MainModel) fetchContainerDetail(match *model.ContainerMatch) tea.Cmd {
+func (m MainModel) fetchContainerDetail(listed *model.ContainerMatch) tea.Cmd {
+	// The command enriches a copy, which the reply carries: the list's own
+	// container is drawn, sorted and searched on the UI goroutine meanwhile.
+	c := *listed
+	match := &c
 	return func() tea.Msg {
-		proc.EnrichContainer(match)
+		enrichContainer(match)
 		pid := proc.ResolveContainerHostPID(match.Runtime, match.ID)
 		if pid > 0 && proc.PIDBelongsToContainer(pid, match.ID) {
 			res, err := pipeline.AnalyzePID(pipeline.AnalyzeConfig{
@@ -189,6 +210,9 @@ func (m MainModel) fetchContainerDetail(match *model.ContainerMatch) tea.Cmd {
 		return match
 	}
 }
+
+// enrichContainer fills in a container's details. A variable for tests.
+var enrichContainer = proc.EnrichContainer
 
 func (m MainModel) fetchTree(p model.Process) tea.Cmd {
 	return func() tea.Msg {
@@ -496,6 +520,15 @@ func processMatches(p model.Process, filter string) bool {
 		strings.Contains(strings.ToLower(p.Cmdline), filter)
 }
 
+// namedExactly reports whether command, a process's name, matches name the
+// way `witr -x <name>` matches names (internal/target's ResolveName): ignoring
+// case, and on Windows also with ".exe" added, as typing "notepad" at a prompt
+// runs notepad.exe.
+func namedExactly(command, name string) bool {
+	return strings.EqualFold(command, name) ||
+		runtime.GOOS == "windows" && strings.EqualFold(command, name+".exe")
+}
+
 // nameMatch returns the index of the first process named name (ignoring
 // case), or else of the first whose name contains it, or -1.
 func nameMatch(procs []model.Process, name string) int {
@@ -524,7 +557,7 @@ func (m *MainModel) filterProcesses() {
 	for _, p := range m.processes {
 		match := filter == "" || processMatches(p, filter)
 		if m.exactName && filter != "" {
-			match = strings.EqualFold(p.Command, filter)
+			match = namedExactly(p.Command, filter)
 		}
 
 		if match {
@@ -549,6 +582,12 @@ func (m *MainModel) filterProcesses() {
 		}
 	}
 	m.table.SetRows(rows)
+	if len(m.filtered) == 0 {
+		// No process is selected, so the tree pane can't show one: a row of
+		// the last tree would open a process that isn't listed.
+		m.clearTree()
+		m.treeLoaded = false
+	}
 }
 
 // cellPadding is the room a table cell takes beyond its column's width: the
@@ -909,17 +948,21 @@ func (m *MainModel) updateEnvViewport() {
 	m.envViewport.SetContent(content)
 }
 
+// clearTree empties the tree pane: no row of it maps to a process.
+func (m *MainModel) clearTree() {
+	m.treeViewport.SetContent("")
+	m.treePIDs = nil
+	m.treeRows = nil
+	m.treeCursor = 0
+	m.treeResult = nil
+	m.treeAncestry = nil
+	m.treeTargetPID = 0
+}
+
 func (m *MainModel) updateTreeViewport(res model.Result) {
 	m.treeLoaded = true
 	if len(res.Ancestry) == 0 && res.Process.PID == 0 {
-		// The pane is empty: no row of it may map to a process.
-		m.treeViewport.SetContent("")
-		m.treePIDs = nil
-		m.treeRows = nil
-		m.treeCursor = 0
-		m.treeResult = nil
-		m.treeAncestry = nil
-		m.treeTargetPID = 0
+		m.clearTree()
 		return
 	}
 

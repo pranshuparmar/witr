@@ -61,22 +61,29 @@ func Suspended(pid int) bool {
 	return err == nil && s.suspended[pid]
 }
 
-// allThreadsSuspended reads the thread entries that follow a process entry.
-func allThreadsSuspended(entry []byte, threads uint32) bool {
-	if threads == 0 {
-		return false
-	}
+// SomeThreadSuspended reports whether any thread of pid is suspended right
+// now, bypassing the cache. Suspensions can stack unevenly, so one Resume can
+// leave a thread suspended while the others run.
+func SomeThreadSuspended(pid int) bool {
+	s, err := readSystemProcesses()
+	return err == nil && s.someSuspended[pid]
+}
+
+// suspendedThreads counts the suspended threads among the thread entries that
+// follow a process entry.
+func suspendedThreads(entry []byte, threads uint32) int {
 	base := unsafe.Sizeof(windows.SYSTEM_PROCESS_INFORMATION{})
 	if uintptr(len(entry)) < base+uintptr(threads)*threadEntrySize {
-		return false
+		return 0
 	}
+	n := 0
 	for i := uintptr(0); i < uintptr(threads); i++ {
 		t := (*systemThreadInformation)(unsafe.Pointer(&entry[base+i*threadEntrySize]))
-		if t.ThreadState != threadStateWaiting || t.WaitReason != waitReasonSuspended {
-			return false
+		if t.ThreadState == threadStateWaiting && t.WaitReason == waitReasonSuspended {
+			n++
 		}
 	}
-	return true
+	return n
 }
 
 // systemProcessInformation returns the raw SystemProcessInformation list,

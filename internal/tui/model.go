@@ -461,7 +461,12 @@ func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
 			}
 		case model.TargetPort:
 			if m.portInput.Value() == "" {
-				m.portInput.SetValue(t.Value)
+				// The port as the CLI reads it: "080" and "+80" are port 80.
+				port := strings.TrimSpace(t.Value)
+				if n, err := strconv.Atoi(port); err == nil {
+					port = strconv.Itoa(n)
+				}
+				m.portInput.SetValue(port)
 				m.exactPort = true
 				m.activeTab = tabPorts
 				used = true

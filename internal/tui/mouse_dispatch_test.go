@@ -2,10 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/table"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -23,6 +25,18 @@ func TestMouseTitleClickGoesHome(t *testing.T) {
 	m, _ = step(t, m, click(3, 1)) // "witr" title sits at x 1..6, y 1
 	if m.activeTab != tabProcesses || m.state != stateList {
 		t.Errorf("title click should go home: tab=%v state=%v", m.activeTab, m.state)
+	}
+}
+
+// The title goes home as the "1" key and the tab do: the process list takes
+// the focus, not the tree, though the owners pane had it on the Ports tab.
+func TestMouseTitleClickFocusesTheList(t *testing.T) {
+	m := listWith(t, model.Process{PID: 42, Command: "x"})
+	m, _ = step(t, m, keyRunes("2"))
+	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab}) // the owners pane
+	m, _ = step(t, m, click(3, 1))
+	if m.activeTab != tabProcesses || m.listFocus != focusMain {
+		t.Errorf("after the title click: tab %v, focus %v, want the process list focused", m.activeTab, m.listFocus)
 	}
 }
 
@@ -212,6 +226,154 @@ func TestDoubleClickOffRowsOpensNothing(t *testing.T) {
 		got, cmd := step(t, got, click(4, 30))
 		if got.state != stateList || cmd != nil {
 			t.Errorf("tab %v: a double-click below the rows opened the selected row (state %v)", tb, got.state)
+		}
+	}
+}
+
+// fieldAt returns the first field drawn on screen row y between columns x0
+// and x1, or "".
+func fieldAt(m MainModel, y, x0, x1 int) string {
+	lines := strings.Split(ansi.Strip(m.render()), "\n")
+	if y >= len(lines) {
+		return ""
+	}
+	if f := strings.Fields(ansi.Cut(lines[y], x0, x1)); len(f) > 0 {
+		return f[0]
+	}
+	return ""
+}
+
+// A click in a table scrolled down doesn't scroll it: the row clicked stays
+// where it's drawn, so the second click of a double click lands on it too.
+// Moving the cursor there in one go (SetCursor, or several rows at once)
+// scrolled the Ports, Containers and Locks tables, and a double click opened
+// or focused the row drawn there afterwards.
+func TestClickInAScrolledTableKeepsItsRows(t *testing.T) {
+	base, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 140, Height: 30})
+	for i := 1; i <= 80; i++ {
+		base.processes = append(base.processes, model.Process{PID: 1000 + i, Command: "proc", User: "u"})
+		base.ports = append(base.ports, model.OpenPort{Port: 2000 + i, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"})
+		base.containers = append(base.containers, &model.ContainerMatch{ID: fmt.Sprintf("c%011d", i), Name: "web", Runtime: "docker"})
+		base.locks = append(base.locks, &model.LockedFile{PID: 3000 + i, Process: "p", Type: "FLOCK", Mode: "W", Path: "/tmp/f"})
+	}
+	base.sortCol, base.sortDesc = "pid", false
+	base.sortContainerCol = "id"
+	base.sortProcesses()
+	base.filterProcesses()
+	base.updatePortTable()
+	base.updateContainerTable()
+	base.updateLockTable()
+
+	selected := map[tab]func(MainModel) string{
+		tabProcesses:  func(m MainModel) string { return strings.TrimSpace(m.table.SelectedRow()[0]) },
+		tabPorts:      func(m MainModel) string { return strings.TrimSpace(m.portTable.SelectedRow()[0]) },
+		tabContainers: func(m MainModel) string { return m.containerTable.SelectedRow()[0] },
+		tabLocks:      func(m MainModel) string { return strings.TrimSpace(m.lockTable.SelectedRow()[0]) },
+	}
+	for _, tb := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks} {
+		x1 := base.width - 2
+		switch tb {
+		case tabProcesses:
+			x1 = 2 + int(float64(base.width-6)*listPaneRatio)
+		case tabPorts:
+			x1 = 2 + int(float64(base.width-6)*portPaneRatio)
+		}
+		for _, down := range []int{18, 40} {
+			m := base
+			m.activeTab = tb
+			for range down {
+				m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+			}
+			for y := 9; y < 7+m.table.Height(); y++ {
+				drawn := fieldAt(m, y, 2, x1)
+				got, _ := step(t, m, click(4, y))
+				if sel := selected[tb](got); sel != drawn {
+					t.Errorf("tab %v, %d rows down: a click on %s selected %s", tb, down, drawn, sel)
+				}
+				if now := fieldAt(got, y, 2, x1); now != drawn {
+					t.Errorf("tab %v, %d rows down: a click on %s (row %d) scrolled the table: the row shows %s", tb, down, drawn, y, now)
+				}
+			}
+		}
+	}
+
+	// A port many processes share (a prefork server's workers): a double
+	// click opens the owner drawn where it lands.
+	m := base
+	m.ports = nil
+	for i := 1; i <= 40; i++ {
+		m.ports = append(m.ports, model.OpenPort{Port: 80, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN", PID: 1000 + i})
+	}
+	m.updatePortTable()
+	m, _ = step(t, m, keyRunes("2"))
+	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab}) // the owners
+	for range 25 {
+		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	x0 := 2 + int(float64(m.width-6)*portPaneRatio) + 3
+	for y := 11; y < 7+m.portTable.Height(); y++ {
+		drawn := fieldAt(m, y, x0, m.width-2)
+		got, _ := step(t, m, click(x0+2, y))
+		got, _ = step(t, got, click(x0+2, y))
+		if opened := strings.TrimSpace(got.portDetailTable.SelectedRow()[0]); got.state != stateDetail || opened != drawn {
+			t.Errorf("a double click on owner %s (row %d) opened %s (state %v)", drawn, y, opened, got.state)
+		}
+	}
+}
+
+// In a window too short for the tables, frame cuts their last rows and draws
+// the footer there: a click on the footer selects no row, and a double click
+// opens none.
+func TestClickOnTheFooterOfAShortWindow(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 120, Height: 14})
+	m.processes = []model.Process{{PID: 11, Command: "a"}, {PID: 22, Command: "b"}, {PID: 33, Command: "c"}, {PID: 44, Command: "d"}}
+	m.filterProcesses()
+	if y := screenRow(m, 2, 60, first("22")); y >= 0 {
+		t.Fatalf("setup: the row of PID 22 is on screen (row %d); the window should cut it", y)
+	}
+	for y := m.height - 4; y < m.height; y++ {
+		got, _ := step(t, m, click(10, y))
+		got, cmd := step(t, got, click(10, y))
+		if pid, _ := got.selectedPID(); pid != 11 || got.state != stateList || cmd != nil {
+			t.Errorf("a double click on footer row %d selected PID %d (state %v)", y, pid, got.state)
+		}
+	}
+}
+
+// moveCursorTo leaves a table as the arrow keys would: the same row selected
+// and the same rows in view, from any scroll position, in either direction.
+func TestMoveCursorToMatchesTheArrowKeys(t *testing.T) {
+	cols := []table.Column{{Title: "N", Width: 6}, {Title: "Name", Width: 12}}
+	rows := make([]table.Row, 300)
+	for i := range rows {
+		rows[i] = table.Row{strconv.Itoa(i), fmt.Sprintf("row %d", i)}
+	}
+	for _, h := range []int{5, 20} {
+		for _, start := range []int{0, 30, 150, 295} {
+			for _, d := range []int{-25, -7, -1, 1, 7, 25} {
+				target := start + d
+				if target < 0 || target >= len(rows) {
+					continue
+				}
+				keys := table.New(table.WithColumns(cols), table.WithRows(rows), table.WithHeight(h), table.WithFocused(true))
+				for keys.Cursor() < start {
+					keys.MoveDown(1)
+				}
+				walked := keys
+				for keys.Cursor() < target {
+					keys.MoveDown(1)
+				}
+				for keys.Cursor() > target {
+					keys.MoveUp(1)
+				}
+				moveCursorTo(&walked, target)
+				if walked.Cursor() != target || walked.View() != keys.View() {
+					t.Errorf("height %d, from row %d to %d: moveCursorTo shows other rows than the arrow keys", h, start, target)
+				}
+				if len(walked.Rows()) != len(rows) || walked.Rows()[target][1] != rows[target][1] {
+					t.Errorf("height %d, from row %d to %d: the table's rows changed", h, start, target)
+				}
+			}
 		}
 	}
 }

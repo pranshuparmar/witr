@@ -79,7 +79,7 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			// walked the chain. Stop here instead of stitching an unrelated
 			// process onto the ancestry. Some platforms can leave start times
 			// unavailable, so only enforce the invariant when both are known.
-			if startedAfter(p, *child) && !windowsKernel(p) || unverifiedSessionParent(*child, p) {
+			if ReusedParent(*child, p) {
 				markParentExited(child)
 				break
 			}
@@ -109,6 +109,15 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 	}
 
 	return chain, nil
+}
+
+// ReusedParent reports whether parent, the process now holding child's parent
+// PID, can't be the one that started child: it started after child, so the
+// original parent exited and its PID was reused (Windows keeps a child's
+// parent PID after the parent exits), or child is a Windows session process
+// whose parent can't be checked. ResolveAncestry ends a chain there.
+func ReusedParent(child, parent model.Process) bool {
+	return startedAfter(parent, child) && !windowsKernel(parent) || unverifiedSessionParent(child, parent)
 }
 
 // startedAfter reports whether a started after b, when both start times are

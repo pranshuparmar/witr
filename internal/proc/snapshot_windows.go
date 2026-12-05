@@ -22,10 +22,12 @@ type processSnapshot struct {
 }
 
 // systemProcesses is one read of the system's process list: every process,
-// and the ones whose threads are all suspended.
+// the ones whose threads are all suspended, and the ones with any thread
+// suspended.
 type systemProcesses struct {
-	procs     []processSnapshot
-	suspended map[int]bool
+	procs         []processSnapshot
+	suspended     map[int]bool
+	someSuspended map[int]bool
 }
 
 var (
@@ -69,7 +71,7 @@ func readSystemProcesses() (*systemProcesses, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &systemProcesses{suspended: map[int]bool{}}
+	s := &systemProcesses{suspended: map[int]bool{}, someSuspended: map[int]bool{}}
 	procSize := int(unsafe.Sizeof(windows.SYSTEM_PROCESS_INFORMATION{}))
 	for off := 0; off+procSize <= len(buf); {
 		p := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buf[off]))
@@ -87,8 +89,11 @@ func readSystemProcesses() (*systemProcesses, error) {
 			Threads: int(p.NumberOfThreads),
 			Started: filetimeToTime(p.CreateTime),
 		})
-		if allThreadsSuspended(buf[off:], p.NumberOfThreads) {
-			s.suspended[pid] = true
+		if n := suspendedThreads(buf[off:], p.NumberOfThreads); n > 0 {
+			s.someSuspended[pid] = true
+			if n == int(p.NumberOfThreads) {
+				s.suspended[pid] = true
+			}
 		}
 		if p.NextEntryOffset == 0 {
 			break

@@ -76,10 +76,22 @@ func ListProcesses() ([]model.Process, error) {
 		if len(fields) > 11 {
 			cmdline = strings.Join(fields[11:], " ")
 		}
+		// The command line and name as ReadProcess reads them. The kernel's
+		// copy of the arguments is whole and as given, where ps's is cut
+		// and escapes control characters; kernel processes have none, and
+		// keep ps's "[name]".
+		if argv, err := kernelArgs(pid); err == nil {
+			cmdline = strings.Join(argv, " ")
+		}
 
-		// Prefer the separately-captured comm value over an args-based extractor
-		// so paths containing spaces are not mis-split.
-		displayName := binaryBasename(commMap[pid])
+		// Name the process after the file it runs (a shebang script after
+		// its interpreter), then the kernel's name for it, read apart from
+		// the args so names with spaces survive, then the args.
+		exe, _ := kernelExe(pid)
+		displayName := binaryBasename(exe)
+		if displayName == "" {
+			displayName = binaryBasename(commMap[pid])
+		}
 		if displayName == "" {
 			displayName = extractExecutableName(cmdline)
 		}

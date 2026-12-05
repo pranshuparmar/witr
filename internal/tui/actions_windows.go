@@ -84,7 +84,7 @@ func resumeProcess(pid int) error {
 			if err := ntCall(procNtResumeProcess, h, pid); err != nil {
 				return err
 			}
-			if !proc.Suspended(pid) {
+			if !proc.SomeThreadSuspended(pid) {
 				proc.ForgetSuspended()
 				return nil
 			}

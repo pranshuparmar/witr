@@ -39,6 +39,31 @@ func rowAtLine(t table.Model, y int) int {
 	return i
 }
 
+// moveCursorTo selects row i of t a row at a time, as the arrow keys do, so
+// the rows in view stay where they're drawn. SetCursor, or a move of several
+// rows at once, can scroll a scrolled table: the clicked row then moves, and
+// the second click of a double click lands on another row. Every step renders
+// the rows around the cursor, so the steps are taken over blank rows, which
+// scroll the same way, and the real rows are rendered once at the end.
+func moveCursorTo(t *table.Model, i int) {
+	if i == t.Cursor() {
+		return
+	}
+	rows := t.Rows()
+	blank := make([]table.Row, len(rows))
+	for k := range blank {
+		blank[k] = table.Row{""}
+	}
+	t.SetRows(blank)
+	for n := i - t.Cursor(); n > 0; n-- {
+		t.MoveDown(1)
+	}
+	for n := t.Cursor() - i; n > 0; n-- {
+		t.MoveUp(1)
+	}
+	t.SetRows(rows)
+}
+
 // getColumnAtX returns the index of the column drawn at x, or -1. A hidden
 // column (width 0) isn't drawn.
 func (m *MainModel) getColumnAtX(x int, cols []table.Column) int {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/pranshuparmar/witr/internal/proc"
@@ -125,6 +126,57 @@ func TestWindowsPauseResume(t *testing.T) {
 	}
 	if !waitSuspended(pid, false) {
 		t.Error("resume left a process suspended three times still suspended")
+	}
+}
+
+// Suspensions stacked unevenly (one thread suspended once more than the
+// rest) are all undone by one Resume, not just until one thread runs.
+func TestWindowsResumeUndoesUnevenSuspensions(t *testing.T) {
+	c := startPing(t)
+	pid := c.Process.Pid
+
+	var ids []uint32
+	for deadline := time.Now().Add(2 * time.Second); len(ids) < 2 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+		if err != nil {
+			t.Fatalf("CreateToolhelp32Snapshot: %v", err)
+		}
+		ids = ids[:0]
+		te := windows.ThreadEntry32{Size: uint32(unsafe.Sizeof(windows.ThreadEntry32{}))}
+		for err = windows.Thread32First(snap, &te); err == nil; err = windows.Thread32Next(snap, &te) {
+			if te.OwnerProcessID == uint32(pid) {
+				ids = append(ids, te.ThreadID)
+			}
+		}
+		_ = windows.CloseHandle(snap)
+	}
+	if len(ids) < 2 {
+		t.Skipf("ping has %d thread(s); the test needs two", len(ids))
+	}
+	th, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, ids[0])
+	if err != nil {
+		t.Fatalf("OpenThread: %v", err)
+	}
+	t.Cleanup(func() { _ = windows.CloseHandle(th) })
+
+	h := openHandle(t, pid, windows.PROCESS_SUSPEND_RESUME)
+	if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
+		t.Fatalf("NtSuspendProcess: %v", err)
+	}
+	suspendThread := windows.NewLazySystemDLL("kernel32.dll").NewProc("SuspendThread")
+	if r, _, err := suspendThread.Call(uintptr(th)); r == 0xFFFFFFFF {
+		t.Fatalf("SuspendThread: %v", err)
+	}
+	if !waitSuspended(pid, true) {
+		t.Fatal("the process didn't reach the suspended state")
+	}
+	if err := resumeProcess(pid); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); proc.SomeThreadSuspended(pid); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("resume left a thread suspended")
+		}
 	}
 }
 

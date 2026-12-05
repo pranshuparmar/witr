@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"maps"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,6 +119,29 @@ func TestUpdateShiftTabReturnsFocus(t *testing.T) {
 		}
 		if tb == tabPorts && (!m.portTable.Focused() || m.portDetailTable.Focused()) {
 			t.Errorf("shift+tab on Ports should focus the port table again: portTable %v, portDetailTable %v", m.portTable.Focused(), m.portDetailTable.Focused())
+		}
+	}
+}
+
+func TestBackToPortsFocusesThePortTable(t *testing.T) {
+	ways := map[string]tea.Msg{
+		"key 2":     keyRunes("2"),
+		"tab click": tea.MouseClickMsg{X: 25, Y: 1, Button: tea.MouseLeft},
+	}
+	for name, back := range ways {
+		m := listWith(t, model.Process{PID: 1, Command: "init"})
+		m, _ = step(t, m, keyRunes("2"))
+		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab}) // the side table
+		if m.listFocus != focusSide || m.portTable.Focused() {
+			t.Fatalf("%s: precondition: tab should focus the side table", name)
+		}
+		m, _ = step(t, m, keyRunes("1"))
+		m, _ = step(t, m, back)
+		if m.activeTab != tabPorts || m.listFocus != focusMain {
+			t.Fatalf("%s: tab %v, focus %v; want Ports with the main list focused", name, m.activeTab, m.listFocus)
+		}
+		if !m.portTable.Focused() || m.portDetailTable.Focused() {
+			t.Errorf("%s: portTable focused %v, portDetailTable focused %v; want the port table", name, m.portTable.Focused(), m.portDetailTable.Focused())
 		}
 	}
 }
@@ -361,6 +387,32 @@ func TestHandleTickRefreshesWhenDue(t *testing.T) {
 	}
 }
 
+func TestFailedRefreshDoesNotHoldOffTheNext(t *testing.T) {
+	m := InitialModel("test")
+	m.lastRefresh = time.Now().Add(-time.Hour)
+	nm, _ := m.handleTick(tickMsg(time.Now()))
+	m = nm.(MainModel)
+	if m.refreshStartedAt.IsZero() {
+		t.Fatal("a due tick should start a refresh")
+	}
+
+	m, _ = step(t, m, error(fmt.Errorf("ps failed")))
+	if m.statusMsg == "" {
+		t.Error("no status message for the failed refresh")
+	}
+	// The cadence has passed. Windows' clock can read the same twice in a
+	// row, so the refresh is told by lastRefresh leaving this time.
+	stale := time.Now().Add(-time.Hour)
+	m.lastRefresh = stale
+	if !m.refreshDue() {
+		t.Fatal("after a failed refresh, the next due tick must refresh again")
+	}
+	nm, _ = m.handleTick(tickMsg(time.Now()))
+	if !nm.(MainModel).lastRefresh.After(stale) {
+		t.Error("the tick after a failed refresh didn't start one")
+	}
+}
+
 func TestDetailKeyNavigation(t *testing.T) {
 	base := func() MainModel {
 		m := InitialModel("test")
@@ -500,6 +552,27 @@ func TestActionOpenPausesRefreshAndMouse(t *testing.T) {
 	}
 }
 
+// With -x, the name filter matches names as `witr -x <name>` does: on
+// Windows, "notepad" names notepad.exe, as typing it at a prompt runs it.
+// The filter compared the whole name, so it showed no notepad.exe.
+func TestExactNameFilterMatchesAsTargetsDo(t *testing.T) {
+	m := listWith(t,
+		model.Process{PID: 1, Command: "notepad.exe"},
+		model.Process{PID: 2, Command: "Notepad"},
+		model.Process{PID: 3, Command: "notepad++.exe"},
+		model.Process{PID: 4, Command: "notepad.exe.bak"},
+	)
+	m = m.withTargets([]model.Target{{Type: model.TargetName, Value: "notepad"}}, true)
+	m.filterProcesses()
+	want := []int{2}
+	if runtime.GOOS == "windows" {
+		want = []int{1, 2}
+	}
+	if got := pids(m.filtered); !slices.Equal(got, want) {
+		t.Errorf("-x notepad lists %v, want %v", got, want)
+	}
+}
+
 func TestWithTargetsMatchExactlyAndListSkipped(t *testing.T) {
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 	m = m.withTargets([]model.Target{
@@ -624,6 +697,19 @@ func TestWithTargetsSeedsInitialState(t *testing.T) {
 		m, _ = step(t, m, portListMsg{ports: []model.OpenPort{{Port: 5432, Protocol: "tcp", State: "LISTEN"}, {Port: 80, Protocol: "tcp", State: "LISTEN"}}})
 		if rows := m.portTable.Rows(); len(rows) != 1 {
 			t.Errorf("port list should be narrowed to 1 row, got %d", len(rows))
+		}
+	})
+
+	t.Run("port target is read as a number, as the CLI reads it", func(t *testing.T) {
+		for _, v := range []string{"080", "+80", " 80"} {
+			m := InitialModel("test").withTargets([]model.Target{{Type: model.TargetPort, Value: v}}, false)
+			if m.portInput.Value() != "80" {
+				t.Errorf("%q: port filter = %q, want \"80\"", v, m.portInput.Value())
+			}
+			m, _ = step(t, m, portListMsg{ports: []model.OpenPort{{Port: 80, Protocol: "tcp", State: "LISTEN"}, {Port: 8080, Protocol: "tcp", State: "LISTEN"}}})
+			if rows := m.portTable.Rows(); len(rows) != 1 {
+				t.Errorf("%q: port list should show port 80 alone, got %d rows", v, len(rows))
+			}
 		}
 	})
 
@@ -1164,6 +1250,45 @@ func TestNoActionsOnWitrItself(t *testing.T) {
 	// PID 1 keeps its menu and prompt (TUI-M15), though everything runs under it.
 	if isSelf(model.Process{PID: 1, Command: "launchd"}) {
 		t.Error("isSelf of PID 1 = true")
+	}
+}
+
+// witr's ancestors end, as the report's ancestry does, at a process holding
+// a parent PID that started after its child: Windows keeps a parent's PID
+// after the parent exits, and another process can hold it since. The walk
+// went on through it, so witr refused actions on that process and its own
+// parents. A parent witr can't read is kept, and ends the walk.
+func TestAncestorsStopAtAReusedParentPID(t *testing.T) {
+	saved := readProcess
+	t.Cleanup(func() { readProcess = saved })
+	now := time.Now()
+	procs := map[int]model.Process{
+		200: {PID: 200, PPID: 300, Command: "shell", StartedAt: now.Add(-time.Hour)},
+		300: {PID: 300, PPID: 400, Command: "unrelated", StartedAt: now.Add(-time.Minute)}, // holds the exited parent's PID
+		400: {PID: 400, PPID: 1, Command: "its parent", StartedAt: now.Add(-2 * time.Hour)},
+		500: {PID: 500, PPID: 600, Command: "sudo", StartedAt: now.Add(-time.Hour)},
+		700: {PID: 700, PPID: 1, Command: "launcher"}, // no start time: not checked
+	}
+	readProcess = func(pid int) (model.Process, error) {
+		if p, ok := procs[pid]; ok {
+			return p, nil
+		}
+		return model.Process{}, errors.New("unreadable")
+	}
+	self := model.Process{PID: 100, Command: "witr", StartedAt: now.Add(-time.Second)}
+	for _, tc := range []struct {
+		ppid int
+		want []int
+	}{
+		{200, []int{200}},      // 300 started after 200: not its parent
+		{500, []int{500, 600}}, // 600 can't be read
+		{700, []int{700}},      // PID 1 isn't one
+	} {
+		self.PPID = tc.ppid
+		got := slices.Sorted(maps.Keys(ancestorsOf(self)))
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("ancestors under %d = %v, want %v", tc.ppid, got, tc.want)
+		}
 	}
 }
 
