@@ -1,6 +1,6 @@
 ---
 name: witr
-description: Explains why a process is running and what started it, using the witr CLI. Use when a port is already in use (EADDRINUSE), a dev server or other process was left running, an unknown or stuck process needs explaining, or you need to know which service, container, shell, supervisor or scheduled job started a process, holds a port or holds a file lock. Use it instead of chaining lsof, ps, ss, netstat and docker ps.
+description: Explains why a process is running and what started it, using the witr CLI. Use when a port is already in use (EADDRINUSE), a dev server or other process was left running, an unknown or stuck process needs explaining, or you need to know which service, container, shell, supervisor or scheduled job started a process, holds a port or holds a file lock, including when a CI job (GitHub Actions) fails on one of these. Use it instead of chaining lsof, ps, ss, netstat and docker ps.
 license: Apache-2.0
 ---
 
@@ -18,6 +18,7 @@ Check that it's installed with `witr --version`. This skill describes witr 0.4.0
 - FreeBSD: `pkg install witr`
 - Windows: `winget install -e --id PranshuParmar.witr`
 - With Go: `go install github.com/pranshuparmar/witr/cmd/witr@latest`
+- In a GitHub Actions workflow: a step with `uses: pranshuparmar/setup-witr@v1`
 
 Always give a target and `--json`, or use `witr all`. Without a target, `--json` exits with code 4 and asks for one; a bare `witr` opens an interactive dashboard, or exits with code 4 when there's no terminal.
 
@@ -37,6 +38,8 @@ Always give a target and `--json`, or use `witr all`. Without a target, `--json`
 | Everything matching a question | `witr all --json` with filters: `--user postgres`, `--source unknown` (nothing explains it), `--listening`, `--since 1h`, `--parent 1234` (everything it started), `--warnings` |
 | A process's environment, only when the user asks for it (environment variables may hold secrets) | `witr --pid 1234 --env --json` |
 | More detail | add `--verbose` (memory, I/O, open files, socket state) |
+| A GitHub Actions job failed on a busy port | Add `uses: pranshuparmar/setup-witr@v1` to the workflow, then a step with `if: failure()` that runs `witr --port 5432` (see "In CI" below) |
+| A self-hosted runner collects leftover processes between jobs | Add `uses: pranshuparmar/setup-witr/report@v1` with `if: always()` as the job's last step: it lists what the job left running, and `fail-on: left-running` fails the job. In a plain step, `witr all --user "$(id -un)" --since 30m --short` (see "In CI" below) |
 
 ## Read the result
 
@@ -56,7 +59,7 @@ With several targets, the most severe result wins.
 
 `witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden (suggest `sudo`, or `--cap-add SYS_PTRACE` when its `Errors` or `Notes` name that capability, and ask first), 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset), and 5 when the process list can't be read, or when nothing else matched and a container runtime didn't answer in time (a retry may pass). A `--pid` witr can't read also gives 3. With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
 
-Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
+Then the JSON (the full contract is in the README, section "8.3 JSON Output"):
 
 - **Found:** `Process` (`PID`, `Command`, `Cmdline`, `User`, `StartedAt`, `WorkingDir`, `Sockets`, ...), `Ancestry` (the chain from the top down to the process), `Source` (`Type`: `systemd`, `launchd`, `bsdrc`, `container`, `shell`, `ssh`, `cron`, `supervisor`, `windows_service`, `init` or `unknown`; `Name`; `Description`; `Logs`, where to read its logs, e.g. `journalctl -u nginx.service` or `docker logs web`, empty when unknown), `Warnings`, and `Container` when it runs in one. Environment variables aren't included: only `--env --json` prints them, and they may hold secrets.
 - **Failed lookup:** `{Target, Error}`, plus `Matches` when the target was ambiguous.
@@ -65,6 +68,25 @@ Then the JSON (the full contract is in the README, section "7.3 JSON Output"):
 - **`witr all --json`:** one object, `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order, each with `Target` naming its PID (with `--short`, `--tree`, `--warnings` or `--env`, their shapes instead, without `Target`). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it), or names a `--user` or `--parent` value that matches nothing on this system: fix the value, since `sudo` won't help. With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. With `--summary --tree`, `Tree` does: nested `{PID, Command, Source, Warnings, Children}`. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
 
 Match on fields and exit codes, not on wording: the text of `Error`, `Note`, `Description` and warnings can change between releases.
+
+## In CI (GitHub Actions)
+
+When a workflow fails on a busy port ("address already in use"), or a self-hosted runner keeps processes from earlier jobs, suggest adding witr to the workflow, and ask before editing it:
+
+```yaml
+- uses: pranshuparmar/setup-witr@v1
+
+- name: Explain the database port
+  if: failure()
+  run: witr --port 5432 || true
+```
+
+- Keep `|| true` (or `continue-on-error: true` on the step): witr exits non-zero for results that aren't failures, such as warnings, and any non-zero exit fails a step.
+- To see other users' processes on Linux and macOS runners, run `sudo "$(command -v witr)" ...`. sudo resets `PATH`, so a plain `sudo witr` isn't found.
+- On a self-hosted runner, add `uses: pranshuparmar/setup-witr/report@v1` with `if: always()` as the job's last step. It puts what the job left running, and which of those listen on a port, in the job summary; `fail-on: left-running` (or `listening`) fails the job until they're cleaned up.
+- To keep a record of every process with the job's results, run `witr all --json > witr-snapshot.json` and upload it with `actions/upload-artifact`, both with `if: always()`. The snapshot holds every process's full command line, and uploaded artifacts aren't masked the way logs are, so don't upload it from a public repository's workflows or from jobs that pass secrets as command-line arguments.
+- Never use `--env` in CI: it prints processes' environment variables, where tokens usually live.
+- More recipes, and the report action's inputs: [setup-witr](https://github.com/pranshuparmar/setup-witr).
 
 ## Explain it to the user
 

@@ -4,9 +4,9 @@
 
 ### Why is this running?
 Trace any process, port, container, or file back to the exact chain that started it —<br>
-one command, machine-readable JSON, or an [interactive TUI](#4-interactive-mode-tui).
+one command, machine-readable JSON, or an [interactive TUI](#5-interactive-mode-tui).
 
-[![Latest Release](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#8-platform-support) <br> [![Package Managers](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
+[![Latest Release](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-platform-support) <br> [![Package Managers](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
 <a href="https://hackergit.org/r/pranshuparmar/witr" target="_blank"><img src="https://hackergit.org/badge/pranshuparmar/witr.svg?style=rank" alt="Hacker News rank via HackerGit" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr on Trendshift" width="250" height="55" /></a>
@@ -23,9 +23,9 @@ one command, machine-readable JSON, or an [interactive TUI](#4-interactive-mode-
 
 <div align="center">
 
-[**Purpose**](#1-purpose) • [**Installation**](#2-installation) • [**AI Agents**](#3-using-witr-with-ai-coding-agents) • [**TUI**](#4-interactive-mode-tui) • [**Examples**](#5-example-outputs)
+[**Purpose**](#1-purpose) • [**Installation**](#2-installation) • [**AI Agents**](#3-using-witr-with-ai-coding-agents) • [**GitHub Actions**](#4-using-witr-in-github-actions) • [**TUI**](#5-interactive-mode-tui)
 <br>
-[**Flags**](#6-flags--options) • [**Output Behavior**](#7-output-behavior) • [**Platforms**](#8-platform-support) • [**Sponsors**](#9-sponsors)
+[**Examples**](#6-example-outputs) • [**Flags**](#7-flags--options) • [**Output Behavior**](#8-output-behavior) • [**Platforms**](#9-platform-support) • [**Sponsors**](#10-sponsors)
 
 </div>
 
@@ -582,8 +582,8 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 AI coding agents (Claude Code, Codex, Cursor and others) regularly run into ports that are already in use, leftover dev servers and confusing containers, and work around them by chaining `lsof`, `ps`, `netstat` and `docker ps`. witr answers the same questions in one command, and two things make it easy for an agent to use:
 
-- **`--json`** prints the full report (the process, its ancestry chain, the source that started it and any warnings), and a failed lookup as `{Target, Error}`. `witr all --json` does the same for every process at once, or every one matching a name or filter. Every shape is listed in [7.3 JSON Output](#73-json-output).
-- **Exit codes** say what happened without parsing any text (see [7.1 Exit Codes](#71-exit-codes)). Exit code `1` means the process was found and has warnings; it is not a failure.
+- **`--json`** prints the full report (the process, its ancestry chain, the source that started it and any warnings), and a failed lookup as `{Target, Error}`. `witr all --json` does the same for every process at once, or every one matching a name or filter. Every shape is listed in [8.3 JSON Output](#83-json-output).
+- **Exit codes** say what happened without parsing any text (see [8.1 Exit Codes](#81-exit-codes)). Exit code `1` means the process was found and has warnings; it is not a failure.
 
 Add a short note like this to your project's agent instructions (`AGENTS.md`, `CLAUDE.md` or similar):
 
@@ -618,7 +618,28 @@ For fuller guidance, install the official skill: it tells an agent which command
 
 ---
 
-## 4. Interactive Mode (TUI)
+## 4. Using witr in GitHub Actions
+
+CI jobs often fail for reasons witr explains in one command: a port already taken by a service container or by a server an earlier step left running, processes piling up on a self-hosted runner, or a build starting something unexpected.
+
+[setup-witr](https://github.com/pranshuparmar/setup-witr) installs witr on Linux, macOS and Windows runners, checked against the release's checksums. For example, to explain a busy port when a step fails:
+
+```yaml
+steps:
+  - uses: pranshuparmar/setup-witr@v1
+
+  - run: npm test
+
+  - name: Explain the database port
+    if: failure()
+    run: witr --port 5432 || true
+```
+
+`|| true` keeps witr's own exit code from failing the step (see [8.1 Exit Codes](#81-exit-codes)). setup-witr's README has more recipes: listing what a job left running on a self-hosted runner, keeping a snapshot of every process with the job's results, and running witr with sudo to see other users' processes.
+
+---
+
+## 5. Interactive Mode (TUI)
 
 Running `witr` without any arguments or with the `-i` flag launches the **Interactive Mode (TUI)**. This provides a real-time, terminal-based dashboard with four tabs (three on Windows, which has no Locks tab) for exploring processes, ports, containers, and file locks. Combine `-i` with a target to open the TUI already focused on it: `witr -i -p 1234` selects that PID, `witr -i nginx` pre-fills the process filter, and `witr -i -o 5432` / `-c web` / `-f /path` open the Ports / Containers / Locks tab with the filter set (the Locks tab lists locked files; press `a` there to include files that are only open). It uses one target of each kind and names the rest in its status line. `-i` takes no output mode: with `--json`, `--short`, `--tree`, `--warnings`, `--env` or `--verbose` it exits with code 4.
 
@@ -649,11 +670,11 @@ The mouse works too: click a row to select it, double-click to open it, click a 
 
 ---
 
-## 5. Example Outputs
+## 6. Example Outputs
 
 > 💡 Prefer learning by doing? These examples come from the simulated box in the [interactive browser tutorial](https://pranshuparmar.github.io/witr/), where you can run them yourself — no install required.
 
-### 5.1 Name Based Query
+### 6.1 Name Based Query
 
 ```bash
 witr node
@@ -682,7 +703,7 @@ Sockets     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
 
 ---
 
-### 5.2 Short Output
+### 6.2 Short Output
 
 ```bash
 witr --port 5000 --short
@@ -694,7 +715,7 @@ systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 ---
 
-### 5.3 Tree Output
+### 6.3 Tree Output
 
 ```bash
 witr --pid 40141 --tree
@@ -714,7 +735,7 @@ Note: _Tree view includes the target's direct child processes (up to 10) and hig
 
 ---
 
-### 5.4 Multiple Matches
+### 6.4 Multiple Matches
 
 ```bash
 witr ssh
@@ -745,11 +766,11 @@ Names match as substrings, so `ssh` also finds every `sshd`. To match only proce
 witr ssh -x
 ```
 
-To explain every match at once, use `witr all ssh` (see [5.9](#59-every-process-witr-all)).
+To explain every match at once, use `witr all ssh` (see [6.9](#69-every-process-witr-all)).
 
 ---
 
-### 5.5 File Based Query
+### 6.5 File Based Query
 
 ```bash
 witr --file /var/lib/dpkg/lock
@@ -776,7 +797,7 @@ A named pipe's holders are the processes that have it open. On macOS, Linux and 
 
 ---
 
-### 5.6 Container Based Query
+### 6.6 Container Based Query
 
 ```bash
 witr --container api
@@ -813,7 +834,7 @@ Looks up a container by name, ID, image, command, or compose project/service acr
 
 ---
 
-### 5.7 Multiple Inputs
+### 6.7 Multiple Inputs
 
 ```bash
 witr node --port 5432 --pid 8123
@@ -843,9 +864,9 @@ All target flags are repeatable and can be mixed. Results appear in the order yo
 
 ---
 
-### 5.8 Warnings, Verbose and JSON
+### 6.8 Warnings, Verbose and JSON
 
-Warnings close the standard report (see 5.6). `--warnings` shows only them:
+Warnings close the standard report (see 6.6). `--warnings` shows only them:
 
 ```bash
 witr --pid 8123 --warnings
@@ -935,12 +956,12 @@ witr --port 5000 --json
 }
 ```
 
-Every JSON shape is listed in [7.3 JSON Output](#73-json-output).
+Every JSON shape is listed in [8.3 JSON Output](#83-json-output).
 </details>
 
 ---
 
-### 5.9 Every Process (`witr all`)
+### 6.9 Every Process (`witr all`)
 
 `witr all` explains every running process at one moment, with the same answer witr gives for one process. Names and filters narrow it to the processes that match, and every output mode works with it. `--summary` shows the whole machine at a glance, grouped by what keeps each process running:
 
@@ -1030,11 +1051,11 @@ witr all --parent 1234 --tree       # everything a process started, directly or 
 witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review later
 ```
 
-witr stays stateless: storing and comparing snapshots is up to your own tools. Each process's report repeats its whole ancestry, so a snapshot compresses well: gzip shrinks a typical one by more than 90%. Each process is explained while it runs, and a process that exits before its turn is left out. See [6.1](#61-witr-all) for the filters.
+witr stays stateless: storing and comparing snapshots is up to your own tools. Each process's report repeats its whole ancestry, so a snapshot compresses well: gzip shrinks a typical one by more than 90%. Each process is explained while it runs, and a process that exits before its turn is left out. See [7.1](#71-witr-all) for the filters.
 
 ---
 
-## 6. Flags & Options
+## 7. Flags & Options
 
 ```
   -c, --container strings container(s) to look up (repeatable)
@@ -1064,7 +1085,7 @@ The TUI is launched if no arguments or relevant flags (`--pid`, `--port`, `--fil
 
 Color is used only when the output is a terminal. `--no-color`, or a `NO_COLOR` environment variable with any value, turns it off, in the TUI too.
 
-### 6.1 `witr all`
+### 7.1 `witr all`
 
 ```
   -c, --container strings   only processes in these containers (repeatable)
@@ -1100,9 +1121,9 @@ Color is used only when the output is a terminal. `--no-color`, or a `NO_COLOR` 
 
 ---
 
-## 7. Output Behavior
+## 8. Output Behavior
 
-### 7.1 Exit Codes
+### 8.1 Exit Codes
 
 witr returns meaningful exit codes for use in scripts, CI pipelines, and monitoring:
 
@@ -1111,7 +1132,7 @@ witr returns meaningful exit codes for use in scripts, CI pipelines, and monitor
 | 0 | Clean: process found, no warnings |
 | 1 | Warnings: process found but has one or more warnings |
 | 2 | Not found: no matching process or service (also a port no process on this system holds, wherever witr sees every socket's owner: on Windows; on macOS and FreeBSD, unless the system hides other users' sockets from witr; and as root, on Linux only with `CAP_SYS_PTRACE`) |
-| 3 | Permission denied: insufficient privileges (retry with sudo, or as root in a container add `CAP_SYS_PTRACE`: see [8.2](#82-permissions-note)) |
+| 3 | Permission denied: insufficient privileges (retry with sudo, or as root in a container add `CAP_SYS_PTRACE`: see [9.2](#92-permissions-note)) |
 | 4 | Invalid input: bad arguments or ambiguous match |
 | 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
 | 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why). Not used on Windows, where this is routine |
@@ -1139,7 +1160,7 @@ esac
 
 ---
 
-### 7.2 Standard Output Sections
+### 8.2 Standard Output Sections
 
 #### Target
 
@@ -1210,7 +1231,7 @@ Non‑blocking observations:
 
 ---
 
-### 7.3 JSON Output
+### 8.3 JSON Output
 
 `--json` is meant for scripts and tools, and its output is a contract:
 
@@ -1237,7 +1258,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 
 ---
 
-## 8. Platform Support
+## 9. Platform Support
 
 - **Linux** (x86_64, arm64, loong64) - Full feature support (`/proc`).
 - **macOS** (x86_64, arm64) - Uses `ps`, `lsof`, `netstat`, `sysctl`, `launchctl`.
@@ -1246,7 +1267,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 
 ---
 
-### 8.1 Feature Compatibility Matrix
+### 9.1 Feature Compatibility Matrix
 
 | Feature | Linux | macOS | Windows | FreeBSD | Notes |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
@@ -1305,7 +1326,7 @@ A test pins every field of every shape, so an accidental rename fails the build.
 
 ---
 
-### 8.2 Permissions Note
+### 9.2 Permissions Note
 
 #### Linux/FreeBSD
 
@@ -1352,7 +1373,7 @@ Windows doesn't say whether a UDP socket is connected to one peer, so witr can't
 
 ---
 
-## 9. Sponsors
+## 10. Sponsors
 
 Special thanks to the people who supported **witr** ❤️
 

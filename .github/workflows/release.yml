@@ -7,7 +7,8 @@ on:
       - 'v*'
 
 # Default to read-only; the release job escalates to contents: write so
-# GoReleaser can create the release and upload assets.
+# GoReleaser can create the release and upload assets. Only the attest job
+# mints an identity token (id-token: write), to sign them.
 permissions:
   contents: read
 
@@ -46,3 +47,35 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      # The attest job signs the files listed here, so the signatures cover
+      # exactly what GoReleaser built, whatever is on the release page by then.
+      - name: Keep the checksums for the attest job
+        uses: actions/upload-artifact@v7
+        with:
+          name: sha256sums
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+
+  # Signed build provenance for every file in SHA256SUMS, so a download can be
+  # checked as built here: gh attestation verify <file> --repo
+  # pranshuparmar/witr. setup-witr checks it before installing. Signing is its
+  # own job so that a GitHub or Sigstore outage can't fail the release, and
+  # "Re-run failed jobs" re-runs only the signing, not GoReleaser.
+  attest:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Get the checksums
+        uses: actions/download-artifact@v8
+        with:
+          name: sha256sums
+
+      - name: Attest the release assets
+        uses: actions/attest@v4
+        with:
+          subject-checksums: SHA256SUMS
