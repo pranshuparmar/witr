@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"charm.land/bubbles/v2/table"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -20,6 +22,50 @@ type debounceMsg struct {
 }
 
 type tickMsg time.Time
+
+// wheelFlushMsg ends a frame of wheel scrolling.
+type wheelFlushMsg struct{}
+
+// wheelTurns counts the wheel turns of a frame of scrolling: while one is
+// open, turns are only added up, and its end scrolls by all of them at once.
+type wheelTurns struct {
+	open bool
+	rows int       // rows turned, down positive
+	at   tea.Mouse // where the last turn was
+}
+
+// wheelFrameEnd ends the open frame of wheel scrolling after inputFrame.
+func wheelFrameEnd() tea.Cmd {
+	return tea.Tick(inputFrame, func(time.Time) tea.Msg { return wheelFlushMsg{} })
+}
+
+// arrowFlushMsg ends a frame of arrow-key moves.
+type arrowFlushMsg struct{}
+
+// arrowPresses counts the up and down arrow presses of a frame: while one is
+// open, presses are only added up, to at most maxArrowRows either way, and
+// its end moves by all of them at once.
+type arrowPresses struct {
+	open  bool
+	steps int // rows moved, down positive
+}
+
+// arrowFrameEnd ends the open frame of arrow-key moves after inputFrame.
+func arrowFrameEnd() tea.Cmd {
+	return tea.Tick(inputFrame, func(time.Time) tea.Msg { return arrowFlushMsg{} })
+}
+
+// arrowStep is -1 for an up arrow press without modifiers, 1 for a down one,
+// and 0 for any other key.
+func arrowStep(msg tea.KeyPressMsg) int {
+	switch msg.String() {
+	case "up":
+		return -1
+	case "down":
+		return 1
+	}
+	return 0
+}
 
 // waitTick drives the periodic list refresh; 3s mirrors top's default cadence.
 func waitTick() tea.Cmd {
@@ -41,15 +87,30 @@ func (m MainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		nm.dropLocks()
 	}
 	nm.syncTableStyles()
+	if nm.sameScreen {
+		nm.sameScreen = false
+	} else {
+		nm.screen = newScreen()
+	}
 	return nm, cmd
 }
 
 func (m MainModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	m, settled := m.settleFrames(msg)
+	next, cmd := m.dispatch(msg)
+	return next, tea.Batch(settled, cmd)
+}
+
+func (m MainModel) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tickMsg:
 		return m.handleTick(msg)
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
+	case wheelFlushMsg:
+		return m.handleWheelFlush()
+	case arrowFlushMsg:
+		return m.handleArrowFlush()
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	case tea.PasteMsg:
@@ -149,12 +210,17 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.actionActive() {
 		return m, nil
 	}
-	m.statusMsg = "" // clear any transient error on interaction
-
-	// A click is a button press; wheel turns come as their own messages.
-	msg := event.Mouse()
-	_, isWheel := event.(tea.MouseWheelMsg)
+	if wheel, ok := event.(tea.MouseWheelMsg); ok {
+		return m.handleWheel(wheel.Mouse())
+	}
+	// A new click clears a transient error. The release or drag that ends a
+	// click doesn't: the error may be that click's own answer, which can come
+	// before the button is let go.
 	_, isClick := event.(tea.MouseClickMsg)
+	if isClick {
+		m.statusMsg = ""
+	}
+	msg := event.Mouse()
 
 	isDoubleClick := false
 	if isClick {
@@ -187,7 +253,7 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	// Handle Detail View Clicks
 	if m.state == stateDetail {
-		return m.handleDetailMouse(msg, isClick, isWheel)
+		return m.handleDetailMouse(msg, isClick, 0)
 	}
 
 	// Handle Search Clicks: blur search if clicking outside the input row
@@ -248,19 +314,214 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 		switch m.activeTab {
 		case tabProcesses:
-			return m.handleProcessAreaMouse(msg, contentX, isClick, isWheel, isDoubleClick)
+			return m.handleProcessAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
 		case tabPorts:
-			return m.handlePortAreaMouse(msg, contentX, isClick, isWheel, isDoubleClick)
+			return m.handlePortAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
 		case tabContainers:
-			return m.handleContainerAreaMouse(msg, contentX, isClick, isWheel, isDoubleClick)
+			return m.handleContainerAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
 		case tabLocks:
-			return m.handleLockAreaMouse(msg, contentX, isClick, isWheel, isDoubleClick)
+			return m.handleLockAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
 		}
 	}
 	return m, nil
 }
 
+// handleWheel scrolls by a wheel turn, and clears a transient error. A turn
+// that comes in while the last one's frame is open is only counted, and the
+// frame's end scrolls by all of them at once (handleWheelFlush): drawing the
+// screen for every turn of a fast wheel or touchpad would queue them up.
+func (m MainModel) handleWheel(msg tea.Mouse) (tea.Model, tea.Cmd) {
+	step := 0
+	switch msg.Button {
+	case tea.MouseWheelUp:
+		step = -1
+	case tea.MouseWheelDown:
+		step = 1
+	}
+	cleared := m.statusMsg != ""
+	m.statusMsg = ""
+	if step == 0 {
+		return m.scrollWheel(msg, 1)
+	}
+	if m.wheel.open {
+		m.wheel.rows += step
+		m.wheel.at = msg
+		m.sameScreen = !cleared
+		return m, nil
+	}
+	m.wheel = wheelTurns{open: true}
+	next, cmd := m.scrollWheel(msg, 1)
+	return next, tea.Batch(cmd, wheelFrameEnd())
+}
+
+// handleWheelFlush ends a frame of wheel scrolling: the turns counted in it
+// are scrolled at once, starting another frame, or nothing changes.
+func (m MainModel) handleWheelFlush() (tea.Model, tea.Cmd) {
+	at, rows := m.countedTurns()
+	m.wheel = wheelTurns{}
+	if rows == 0 || m.actionActive() {
+		m.sameScreen = true
+		return m, nil
+	}
+	m.wheel.open = true
+	next, cmd := m.scrollWheel(at, rows)
+	return next, tea.Batch(cmd, wheelFrameEnd())
+}
+
+// countedTurns takes the wheel turns counted in the open frame, as a turn of
+// rows rows.
+func (m *MainModel) countedTurns() (tea.Mouse, int) {
+	rows, at := m.wheel.rows, m.wheel.at
+	m.wheel.rows = 0
+	at.Button = tea.MouseWheelDown
+	if rows < 0 {
+		at.Button, rows = tea.MouseWheelUp, -rows
+	}
+	return at, rows
+}
+
+// handleArrow moves by an up or down arrow press. A press that comes in while
+// the last one's frame is open is only counted, and the frame's end moves by
+// all of them at once (handleArrowFlush).
+func (m MainModel) handleArrow(step int, cleared bool) (tea.Model, tea.Cmd) {
+	if m.arrows.open {
+		m.arrows.steps = min(max(m.arrows.steps+step, -maxArrowRows), maxArrowRows)
+		m.sameScreen = !cleared
+		return m, nil
+	}
+	m.arrows = arrowPresses{open: true}
+	m, cmd := m.pressArrows(step)
+	return m, tea.Batch(cmd, arrowFrameEnd())
+}
+
+// handleArrowFlush ends a frame of arrow-key moves: the presses counted in it
+// move at once, starting another frame, or nothing changes.
+func (m MainModel) handleArrowFlush() (tea.Model, tea.Cmd) {
+	steps := m.arrows.steps
+	m.arrows = arrowPresses{}
+	if steps == 0 || m.actionActive() {
+		m.sameScreen = true
+		return m, nil
+	}
+	m.arrows.open = true
+	m, cmd := m.pressArrows(steps)
+	return m, tea.Batch(cmd, arrowFrameEnd())
+}
+
+// pressArrows does what steps presses of the down arrow (up when negative)
+// do in the list or the detail view.
+func (m MainModel) pressArrows(steps int) (MainModel, tea.Cmd) {
+	switch m.state {
+	case stateList:
+		if in := m.searchInput(); in.Focused() {
+			in.Blur()
+		}
+		return m.moveSelection(steps)
+	case stateDetail:
+		vp := &m.viewport
+		if m.detailFocus != focusDetail {
+			vp = &m.envViewport
+		}
+		if steps < 0 {
+			vp.ScrollUp(-steps)
+		} else {
+			vp.ScrollDown(steps)
+		}
+	}
+	return m, nil
+}
+
+// settleFrames handles the arrow presses and wheel turns still counted in
+// their frame before other input. A key or paste comes after them, so they
+// move first: an Enter right after a burst of arrows opens the row they moved
+// to. A click acts on the screen as drawn, which they haven't moved yet, so
+// they're dropped.
+func (m MainModel) settleFrames(msg tea.Msg) (MainModel, tea.Cmd) {
+	if m.arrows.steps == 0 && m.wheel.rows == 0 {
+		return m, nil
+	}
+	var arrow, wheel bool
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		arrow = arrowStep(msg) != 0
+	case tea.MouseWheelMsg:
+		wheel = true
+	case tea.MouseMsg:
+		m.arrows.steps, m.wheel.rows = 0, 0
+		return m, nil
+	case tea.PasteMsg:
+	default:
+		return m, nil
+	}
+	if m.actionActive() {
+		return m, nil
+	}
+	var cmds []tea.Cmd
+	if m.arrows.steps != 0 && !arrow {
+		var cmd tea.Cmd
+		steps := m.arrows.steps
+		m.arrows.steps = 0
+		m, cmd = m.pressArrows(steps)
+		cmds = append(cmds, cmd)
+	}
+	if m.wheel.rows != 0 && !wheel {
+		at, rows := m.countedTurns()
+		next, cmd := m.scrollWheel(at, rows)
+		if nm, ok := next.(MainModel); ok {
+			m = nm
+		}
+		cmds = append(cmds, cmd)
+	}
+	return m, tea.Batch(cmds...)
+}
+
+// scrollWheel scrolls what's under the pointer rows times the way msg's
+// wheel turned.
+func (m MainModel) scrollWheel(msg tea.Mouse, rows int) (tea.Model, tea.Cmd) {
+	if m.state == stateDetail {
+		return m.handleDetailMouse(msg, false, rows)
+	}
+	contentX := msg.X - 2
+	if msg.Y < 7 || contentX < 0 {
+		return m, nil
+	}
+	switch m.activeTab {
+	case tabProcesses:
+		return m.handleProcessAreaMouse(msg, contentX, false, rows, false)
+	case tabPorts:
+		return m.handlePortAreaMouse(msg, contentX, false, rows, false)
+	case tabContainers:
+		return m.handleContainerAreaMouse(msg, contentX, false, rows, false)
+	case tabLocks:
+		return m.handleLockAreaMouse(msg, contentX, false, rows, false)
+	}
+	return m, nil
+}
+
+// scrollViewport turns the wheel of msg rows times over vp.
+func scrollViewport(vp viewport.Model, msg tea.Mouse, rows int) (viewport.Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	for range rows {
+		var cmd tea.Cmd
+		vp, cmd = vp.Update(tea.MouseWheelMsg(msg))
+		cmds = append(cmds, cmd)
+	}
+	return vp, tea.Batch(cmds...)
+}
+
+// moveByWheel moves t's selection rows rows the way the wheel turned, as the
+// arrow keys would, without jumping it to the pointer.
+func moveByWheel(t *table.Model, button tea.MouseButton, rows int) {
+	switch button {
+	case tea.MouseWheelUp:
+		t.MoveUp(rows)
+	case tea.MouseWheelDown:
+		t.MoveDown(rows)
+	}
+}
+
 func (m MainModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	cleared := m.statusMsg != ""
 	m.statusMsg = "" // clear any transient error on interaction
 	if msg.String() == "ctrl+c" {
 		m.quitting = true
@@ -269,6 +530,9 @@ func (m MainModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// Action keys take precedence over tab, sort and quit keys in every view.
 	if m.actionActive() {
 		return m.handleActionKey(msg)
+	}
+	if step := arrowStep(msg); step != 0 {
+		return m.handleArrow(step, cleared)
 	}
 	switch msg.String() {
 	case "1":
@@ -504,34 +768,36 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 }
 
 func (m MainModel) handleDebounce(msg debounceMsg) (tea.Model, tea.Cmd) {
-	if msg.id == m.selectionID {
-		var targetProc model.Process
-		found := false
-		row := m.table.SelectedRow()
-		if len(row) > 0 {
-			var pID int
-			fmt.Sscanf(row[0], "%d", &pID)
-			if pID == msg.pid {
-				idx := m.table.Cursor()
-				if idx >= 0 && idx < len(m.filtered) {
-					targetProc = m.filtered[idx]
-					found = true
-				}
+	// The selection moved again since: a later debounce fetches its tree.
+	if msg.id != m.selectionID {
+		m.sameScreen = true
+		return m, nil
+	}
+	var targetProc model.Process
+	found := false
+	row := m.table.SelectedRow()
+	if len(row) > 0 {
+		var pID int
+		fmt.Sscanf(row[0], "%d", &pID)
+		if pID == msg.pid {
+			idx := m.table.Cursor()
+			if idx >= 0 && idx < len(m.filtered) {
+				targetProc = m.filtered[idx]
+				found = true
 			}
 		}
-		if !found {
-			for _, p := range m.processes {
-				if p.PID == msg.pid {
-					targetProc = p
-					found = true
-					break
-				}
+	}
+	if !found {
+		for _, p := range m.processes {
+			if p.PID == msg.pid {
+				targetProc = p
+				found = true
+				break
 			}
 		}
-
-		if found {
-			return m, m.fetchTree(targetProc)
-		}
+	}
+	if found {
+		return m, m.fetchTree(targetProc)
 	}
 	return m, nil
 }
@@ -652,7 +918,7 @@ func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
 	return m, m.refreshProcesses()
 }
 
-func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick, isWheel bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick bool, wheel int) (tea.Model, tea.Cmd) {
 	// Container detail has a single full-width viewport — no env pane,
 	// so the wheel goes straight to m.viewport.
 	if m.selectedContainer != nil {
@@ -660,8 +926,8 @@ func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick, isWheel bool) (tea.
 		detailMsg := msg
 		detailMsg.Y -= 3
 		detailMsg.X -= 1
-		if isWheel && detailMsg.X >= 0 {
-			m.viewport, cmd = m.viewport.Update(tea.MouseWheelMsg(detailMsg))
+		if wheel > 0 && detailMsg.X >= 0 {
+			m.viewport, cmd = scrollViewport(m.viewport, detailMsg, wheel)
 		}
 		return m, cmd
 	}
@@ -685,13 +951,13 @@ func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick, isWheel bool) (tea.
 	detailMsg := msg
 	detailMsg.Y -= 3
 
-	if !isWheel {
+	if wheel == 0 {
 		return m, nil
 	}
 	if m.detailFocus == focusDetail {
 		detailMsg.X -= 1
 		if detailMsg.X >= 0 {
-			m.viewport, cmd = m.viewport.Update(tea.MouseWheelMsg(detailMsg))
+			m.viewport, cmd = scrollViewport(m.viewport, detailMsg, wheel)
 		}
 	} else {
 		availableWidth := m.width - 6
@@ -701,13 +967,13 @@ func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick, isWheel bool) (tea.
 		detailWidth := int(float64(availableWidth) * detailPaneRatio)
 		detailMsg.X -= (detailWidth + 2)
 		if detailMsg.X >= 0 {
-			m.envViewport, cmd = m.envViewport.Update(tea.MouseWheelMsg(detailMsg))
+			m.envViewport, cmd = scrollViewport(m.envViewport, detailMsg, wheel)
 		}
 	}
 	return m, cmd
 }
 
-func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick bool, wheel int, isDoubleClick bool) (tea.Model, tea.Cmd) {
 	availableWidth := m.width - 6
 	processListPaneWidth := int(float64(availableWidth) * listPaneRatio)
 	if processListPaneWidth < 10 {
@@ -724,19 +990,11 @@ func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick, 
 			}
 		}
 
-		var cmd tea.Cmd
-		if isWheel {
-			// Convert wheel to key so the table scrolls by one row
-			// without jumping the cursor to the mouse Y position.
-			var keyMsg tea.KeyPressMsg
-			switch msg.Button {
-			case tea.MouseWheelUp:
-				keyMsg = tea.KeyPressMsg{Code: tea.KeyUp}
-			case tea.MouseWheelDown:
-				keyMsg = tea.KeyPressMsg{Code: tea.KeyDown}
-			}
+		if wheel > 0 {
 			prevCursor := m.table.Cursor()
-			m.table, cmd = m.table.Update(keyMsg)
+			if m.table.Focused() {
+				moveByWheel(&m.table, msg.Button, wheel)
+			}
 			if m.table.Cursor() != prevCursor {
 				selected := m.table.SelectedRow()
 				if len(selected) > 0 {
@@ -744,12 +1002,12 @@ func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick, 
 					fmt.Sscanf(selected[0], "%d", &pid)
 					m.selectionID++
 					id := m.selectionID
-					return m, tea.Batch(cmd, tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
+					return m, tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
 						return debounceMsg{id: id, pid: pid}
-					}))
+					})
 				}
 			}
-			return m, cmd
+			return m, nil
 		}
 
 		// Select the row drawn where the click landed: the table starts at
@@ -807,19 +1065,19 @@ func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick, 
 		}
 		var cmd tea.Cmd
 		// Forward wheel events to viewport for scrolling
-		if isWheel {
+		if wheel > 0 {
 			treeMsg := msg
 			treeMsg.X -= (6 + processListPaneWidth)
 			treeMsg.Y -= 8
 			if treeMsg.X >= 0 && treeMsg.Y >= 0 {
-				m.treeViewport, cmd = m.treeViewport.Update(tea.MouseWheelMsg(treeMsg))
+				m.treeViewport, cmd = scrollViewport(m.treeViewport, treeMsg, wheel)
 			}
 		}
 		return m, cmd
 	}
 }
 
-func (m MainModel) handlePortAreaMouse(msg tea.Mouse, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handlePortAreaMouse(msg tea.Mouse, contentX int, isClick bool, wheel int, isDoubleClick bool) (tea.Model, tea.Cmd) {
 	availableWidth := m.width - 6
 	portPaneWidth := int(float64(availableWidth) * portPaneRatio)
 
@@ -838,16 +1096,10 @@ func (m MainModel) handlePortAreaMouse(msg tea.Mouse, contentX int, isClick, isW
 		var cmd tea.Cmd
 		prevSelected := m.portTable.Cursor()
 
-		if isWheel {
-			// Convert wheel to key so the port table scrolls by one row.
-			var keyMsg tea.KeyPressMsg
-			switch msg.Button {
-			case tea.MouseWheelUp:
-				keyMsg = tea.KeyPressMsg{Code: tea.KeyUp}
-			case tea.MouseWheelDown:
-				keyMsg = tea.KeyPressMsg{Code: tea.KeyDown}
+		if wheel > 0 {
+			if m.portTable.Focused() {
+				moveByWheel(&m.portTable, msg.Button, wheel)
 			}
-			m.portTable, cmd = m.portTable.Update(keyMsg)
 			if m.portTable.Cursor() != prevSelected {
 				m.updatePortDetails()
 			}
@@ -896,7 +1148,7 @@ func (m MainModel) handlePortAreaMouse(msg tea.Mouse, contentX int, isClick, isW
 		detailMsg.Y -= 9
 
 		hit := rowAtLine(m.portDetailTable, detailMsg.Y)
-		if (isClick || isWheel) && hit >= 0 {
+		if (isClick || wheel > 0) && hit >= 0 {
 			moveCursorTo(&m.portDetailTable, hit)
 		}
 
@@ -910,7 +1162,7 @@ func (m MainModel) handlePortAreaMouse(msg tea.Mouse, contentX int, isClick, isW
 	}
 }
 
-func (m MainModel) handleContainerAreaMouse(msg tea.Mouse, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handleContainerAreaMouse(msg tea.Mouse, contentX int, isClick bool, wheel int, isDoubleClick bool) (tea.Model, tea.Cmd) {
 	if isClick {
 		m.listFocus = focusMain
 		if msg.Y == 7 {
@@ -919,13 +1171,8 @@ func (m MainModel) handleContainerAreaMouse(msg tea.Mouse, contentX int, isClick
 		}
 	}
 
-	if isWheel {
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			m.containerTable.MoveUp(1)
-		case tea.MouseWheelDown:
-			m.containerTable.MoveDown(1)
-		}
+	if wheel > 0 {
+		moveByWheel(&m.containerTable, msg.Button, wheel)
 		return m, nil
 	}
 
@@ -947,7 +1194,7 @@ func (m MainModel) handleContainerAreaMouse(msg tea.Mouse, contentX int, isClick
 	return m, nil
 }
 
-func (m MainModel) handleLockAreaMouse(msg tea.Mouse, contentX int, isClick, isWheel, isDoubleClick bool) (tea.Model, tea.Cmd) {
+func (m MainModel) handleLockAreaMouse(msg tea.Mouse, contentX int, isClick bool, wheel int, isDoubleClick bool) (tea.Model, tea.Cmd) {
 	if isClick {
 		m.listFocus = focusMain
 		if msg.Y == 7 {
@@ -956,13 +1203,8 @@ func (m MainModel) handleLockAreaMouse(msg tea.Mouse, contentX int, isClick, isW
 		}
 	}
 
-	if isWheel {
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			m.lockTable.MoveUp(1)
-		case tea.MouseWheelDown:
-			m.lockTable.MoveDown(1)
-		}
+	if wheel > 0 {
+		moveByWheel(&m.lockTable, msg.Button, wheel)
 		return m, nil
 	}
 
@@ -1120,6 +1362,78 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	return m.handleListNavKey(msg)
+}
+
+// moveSelection moves the focused list's selection steps rows down (up when
+// negative), as that many arrow presses would.
+func (m MainModel) moveSelection(steps int) (MainModel, tea.Cmd) {
+	move := func(t *table.Model) {
+		if !t.Focused() {
+			return
+		}
+		if steps < 0 {
+			t.MoveUp(-steps)
+		} else {
+			t.MoveDown(steps)
+		}
+	}
+	if m.listFocus == focusMain {
+		switch m.activeTab {
+		case tabProcesses:
+			prev := m.processCursor()
+			move(&m.table)
+			moved := m.selectionMoved(prev)
+			return m, moved
+		case tabContainers:
+			move(&m.containerTable)
+		case tabLocks:
+			move(&m.lockTable)
+		default:
+			prev := m.portTable.Cursor()
+			move(&m.portTable)
+			if m.portTable.Cursor() != prev {
+				m.updatePortDetails()
+			}
+		}
+		return m, nil
+	}
+	if m.activeTab != tabProcesses {
+		move(&m.portDetailTable)
+		return m, nil
+	}
+	c, last := m.treeCursor, len(m.treePIDs)-1
+	if steps < 0 && c > 0 {
+		c = max(c+steps, 0)
+	} else if steps > 0 && c < last {
+		c = min(c+steps, last)
+	}
+	if c != m.treeCursor {
+		m.treeCursor = c
+		m.rerenderTree()
+	}
+	return m, nil
+}
+
+// processCursor is the process list's selected row, or -1 when it's empty.
+func (m MainModel) processCursor() int {
+	if len(m.filtered) == 0 {
+		return -1
+	}
+	return m.table.Cursor()
+}
+
+// selectionMoved starts the debounce that fetches the tree of the process
+// list's selection, when it has moved from the row prev.
+func (m *MainModel) selectionMoved(prev int) tea.Cmd {
+	idx := m.table.Cursor()
+	if idx == prev || idx < 0 || idx >= len(m.filtered) || len(m.table.SelectedRow()) == 0 {
+		return nil
+	}
+	m.selectionID++
+	id, pid := m.selectionID, m.filtered[idx].PID
+	return tea.Tick(selectionDebounce, func(time.Time) tea.Msg {
+		return debounceMsg{id: id, pid: pid}
+	})
 }
 
 // actionActive reports whether the action menu, a confirmation prompt or the
@@ -1608,29 +1922,10 @@ func (m MainModel) handleListNavKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if m.listFocus == focusMain {
 		if m.activeTab == tabProcesses {
-			prevSelected := -1
-			if len(m.filtered) > 0 {
-				prevSelected = m.table.Cursor()
-			}
-
+			prev := m.processCursor()
 			m.table, cmd = m.table.Update(msg)
-
-			if len(m.filtered) > 0 && m.table.Cursor() != prevSelected {
-				selected := m.table.SelectedRow()
-				if len(selected) > 0 {
-					idx := m.table.Cursor()
-					if idx >= 0 && idx < len(m.filtered) {
-						m.selectionID++
-						id := m.selectionID
-						p := m.filtered[idx]
-						debounceCmd := tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-							return debounceMsg{id: id, pid: p.PID}
-						})
-						return m, tea.Batch(cmd, debounceCmd)
-					}
-				}
-			}
-			return m, cmd
+			moved := m.selectionMoved(prev)
+			return m, tea.Batch(cmd, moved)
 		} else if m.activeTab == tabContainers {
 			m.containerTable, cmd = m.containerTable.Update(msg)
 			return m, cmd

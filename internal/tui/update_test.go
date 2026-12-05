@@ -27,6 +27,17 @@ func keyRunes(s string) tea.KeyPressMsg {
 
 // step runs one Update and returns the concrete model, failing if the model
 // type ever changes out from under us.
+// pressArrow presses the arrow key code n times, each far enough apart to
+// move on its own: the frame each press opens ends before the next one.
+func pressArrow(t *testing.T, m MainModel, code rune, n int) MainModel {
+	t.Helper()
+	for range n {
+		m, _ = step(t, m, tea.KeyPressMsg{Code: code})
+		m, _ = step(t, m, arrowFlushMsg{})
+	}
+	return m
+}
+
 func step(t *testing.T, m MainModel, msg tea.Msg) (MainModel, tea.Cmd) {
 	t.Helper()
 	nm, cmd := m.Update(msg)
@@ -953,9 +964,7 @@ func TestSortKeepsSelection(t *testing.T) {
 		procs[i].StartedAt = time.Unix(int64((i*17)%30), 0)
 	}
 	m, _ = step(t, m, procs)
-	for range 4 {
-		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-	}
+	m = pressArrow(t, m, tea.KeyDown, 4)
 	want, _ := m.selectedPID()
 	check := func(how string) {
 		t.Helper()
@@ -1001,7 +1010,7 @@ func TestSortKeepsSelectionOnOtherTabs(t *testing.T) {
 		{tabLocks, []string{"f", "f", "n"}, func(m MainModel) []string { return m.lockTable.SelectedRow() }},
 	} {
 		m.activeTab = tc.tab
-		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+		m = pressArrow(t, m, tea.KeyDown, 1)
 		want := rowKey(tc.tbl(m))
 		for _, k := range tc.keys {
 			m, _ = step(t, m, keyRunes(k))

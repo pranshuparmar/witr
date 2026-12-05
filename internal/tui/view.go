@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -15,10 +16,35 @@ import (
 )
 
 func (m MainModel) View() tea.View {
-	v := tea.NewView(m.render())
+	v := tea.NewView(m.content())
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	return v
+}
+
+// drawnScreen is the last screen View rendered, and which one it was.
+type drawnScreen struct {
+	screen  uint64
+	content string
+}
+
+var screens atomic.Uint64
+
+// newScreen names a screen no model has shown yet.
+func newScreen() uint64 { return screens.Add(1) }
+
+// content is the screen render draws, drawn again only when the model has
+// changed since the last one: bubbletea asks for the view after every
+// message, and drawing a large screen takes milliseconds.
+func (m MainModel) content() string {
+	if m.drawn != nil && m.screen != 0 && m.drawn.screen == m.screen {
+		return m.drawn.content
+	}
+	s := m.render()
+	if m.drawn != nil {
+		m.drawn.screen, m.drawn.content = m.screen, s
+	}
+	return s
 }
 
 // render draws the screen for the current state.

@@ -228,6 +228,18 @@ type MainModel struct {
 	lastClickX    int
 	lastClickY    int
 
+	// Wheel turns and arrow presses that come in while a frame of their
+	// moves is running.
+	wheel  wheelTurns
+	arrows arrowPresses
+
+	// screen names what the model shows: Update gives it a new name unless
+	// the message changed nothing on the screen (sameScreen). drawn keeps the
+	// last screen View rendered, so such a message isn't drawn again.
+	screen     uint64
+	sameScreen bool
+	drawn      *drawnScreen
+
 	// Adaptive auto-refresh: refreshEvery is the current cadence (it adapts to
 	// how long refreshes take); lastRefresh gates the next one; refreshStartedAt
 	// marks an in-flight refresh so its duration can be measured and two don't
@@ -357,6 +369,8 @@ func InitialModel(version string) MainModel {
 
 	m := MainModel{
 		state:             stateList,
+		screen:            newScreen(),
+		drawn:             &drawnScreen{},
 		table:             t,
 		portTable:         pt,
 		portDetailTable:   pdt,

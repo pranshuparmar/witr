@@ -281,9 +281,7 @@ func TestClickInAScrolledTableKeepsItsRows(t *testing.T) {
 		for _, down := range []int{18, 40} {
 			m := base
 			m.activeTab = tb
-			for range down {
-				m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-			}
+			m = pressArrow(t, m, tea.KeyDown, down)
 			for y := 9; y < 7+m.table.Height(); y++ {
 				drawn := fieldAt(m, y, 2, x1)
 				got, _ := step(t, m, click(4, y))
@@ -307,9 +305,7 @@ func TestClickInAScrolledTableKeepsItsRows(t *testing.T) {
 	m.updatePortTable()
 	m, _ = step(t, m, keyRunes("2"))
 	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab}) // the owners
-	for range 25 {
-		m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-	}
+	m = pressArrow(t, m, tea.KeyDown, 25)
 	x0 := 2 + int(float64(m.width-6)*portPaneRatio) + 3
 	for y := 11; y < 7+m.portTable.Height(); y++ {
 		drawn := fieldAt(m, y, x0, m.width-2)
@@ -375,5 +371,224 @@ func TestMoveCursorToMatchesTheArrowKeys(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A double click on a port's hidden owner shows why nothing opened, as Enter
+// does, even when the answer comes before the button is let go (as root, the
+// container lookup answers at once): the release ends that click, it isn't a
+// new one.
+func TestOwnerDoubleClickErrorSurvivesTheRelease(t *testing.T) {
+	orig, origHidden := resolvePublishingContainer, ownersHidden
+	defer func() { resolvePublishingContainer, ownersHidden = orig, origHidden }()
+	ownersHidden = func() bool { return false }
+	resolvePublishingContainer = func(int, string) (*model.ContainerMatch, error) { return nil, nil }
+
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	m.activeTab = tabPorts
+	m.ports = []model.OpenPort{{Port: 53, Protocol: "UDP", Address: "10.0.3.1", State: "OPEN", User: "root"}}
+	m.updatePortTable()
+	m.updatePortDetails()
+	x, y := -1, -1
+	for i, l := range strings.Split(ansi.Strip(m.render()), "\n") {
+		if at := strings.Index(l, "owning process not visible"); at >= 0 {
+			x, y = ansi.StringWidth(l[:at]), i
+		}
+	}
+	if y < 0 {
+		t.Fatal("the hidden owner's row isn't drawn")
+	}
+
+	m, _ = step(t, m, click(x, y))
+	m, cmd := step(t, m, click(x, y))
+	if m.state != stateDetail || cmd == nil {
+		t.Fatalf("double click on the hidden owner: state %v, cmd %v; want the container lookup", m.state, cmd)
+	}
+	m, _ = step(t, m, cmd())
+	m, _ = step(t, m, tea.MouseReleaseMsg{Button: tea.MouseLeft, X: x, Y: y})
+	if !strings.Contains(m.statusMsg, "no process on this system holds it") {
+		t.Errorf("after the button came up, status %q; want the lookup's error", m.statusMsg)
+	}
+	m, _ = step(t, m, click(x, y+3))
+	if m.statusMsg != "" {
+		t.Errorf("a new click left the error %q", m.statusMsg)
+	}
+}
+
+// A wheel or touchpad can turn faster than the screen is drawn. The first turn
+// scrolls at once; the turns inside its frame are only counted, leaving the
+// screen as drawn, and the frame's end scrolls by all of them together.
+func TestWheelTurnsInAFrameScrollTogether(t *testing.T) {
+	var ps []model.Process
+	for i := range 30 {
+		ps = append(ps, model.Process{PID: 100 + i, Command: fmt.Sprintf("p%d", i)})
+	}
+	m := listWith(t, ps...)
+	down := tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 5, Y: 10}
+	up := tea.MouseWheelMsg{Button: tea.MouseWheelUp, X: 5, Y: 10}
+
+	m, cmd := step(t, m, down)
+	if m.table.Cursor() != 1 || cmd == nil {
+		t.Fatalf("the first turn: cursor %d, cmd %v; want 1 and the frame's end", m.table.Cursor(), cmd != nil)
+	}
+	drawn := m.View().Content
+	screen := m.screen
+	for _, w := range []tea.MouseWheelMsg{down, down, down, up, down} {
+		if m, cmd = step(t, m, w); cmd != nil {
+			t.Errorf("a turn inside the frame started something")
+		}
+	}
+	if m.table.Cursor() != 1 || m.screen != screen {
+		t.Errorf("turns inside the frame: cursor %d, screen changed %v; want 1, unchanged", m.table.Cursor(), m.screen != screen)
+	}
+	if m.View().Content != drawn {
+		t.Errorf("an unchanged screen was drawn differently")
+	}
+
+	m, cmd = step(t, m, wheelFlushMsg{})
+	if m.table.Cursor() != 4 || cmd == nil {
+		t.Errorf("the frame's end: cursor %d, cmd %v; want 4 and another frame", m.table.Cursor(), cmd != nil)
+	}
+	if got := m.View().Content; got == drawn || got != m.render() {
+		t.Errorf("the screen after the frame isn't the model's")
+	}
+
+	// A frame without turns ends the scrolling and changes nothing; the next
+	// turn scrolls at once.
+	screen = m.screen
+	if m, cmd = step(t, m, wheelFlushMsg{}); cmd != nil || m.screen != screen {
+		t.Errorf("an empty frame: cmd %v, screen changed %v", cmd != nil, m.screen != screen)
+	}
+	if m, _ = step(t, m, up); m.table.Cursor() != 3 {
+		t.Errorf("a turn after the frames: cursor %d, want 3", m.table.Cursor())
+	}
+
+	// A turn inside a frame still clears an error at once.
+	m.statusMsg = "Error: x"
+	screen = m.screen
+	if m, _ = step(t, m, down); m.statusMsg != "" || m.screen == screen {
+		t.Errorf("a turn inside a frame left the error %q, or the screen as it was", m.statusMsg)
+	}
+}
+
+// Some terminals (MobaXterm) send the wheel as arrow keys, thousands a
+// second. The first press moves at once; the presses inside its frame are
+// only counted, leaving the screen as drawn, and the frame's end moves by all
+// of them together, at most maxArrowRows.
+func TestArrowPressesInAFrameMoveTogether(t *testing.T) {
+	var ps []model.Process
+	for i := range 30 {
+		ps = append(ps, model.Process{PID: 100 + i, Command: fmt.Sprintf("p%d", i)})
+	}
+	m := listWith(t, ps...)
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	up := tea.KeyPressMsg{Code: tea.KeyUp}
+
+	m, cmd := step(t, m, down)
+	if m.table.Cursor() != 1 || cmd == nil {
+		t.Fatalf("the first press: cursor %d, cmd %v; want 1 and the frame's end", m.table.Cursor(), cmd != nil)
+	}
+	drawn := m.View().Content
+	screen := m.screen
+	for _, k := range []tea.KeyPressMsg{down, up, down} {
+		if m, cmd = step(t, m, k); cmd != nil {
+			t.Errorf("a press inside the frame started something")
+		}
+	}
+	if m.table.Cursor() != 1 || m.screen != screen || m.View().Content != drawn {
+		t.Errorf("presses inside the frame: cursor %d, screen changed %v; want 1, unchanged", m.table.Cursor(), m.screen != screen)
+	}
+
+	m, cmd = step(t, m, arrowFlushMsg{})
+	if m.table.Cursor() != 2 || cmd == nil {
+		t.Errorf("the frame's end: cursor %d, cmd %v; want 2, another frame and the tree's debounce", m.table.Cursor(), cmd != nil)
+	}
+	if got := m.View().Content; got == drawn || got != m.render() {
+		t.Errorf("the screen after the frame isn't the model's")
+	}
+
+	screen = m.screen
+	if m, cmd = step(t, m, arrowFlushMsg{}); cmd != nil || m.screen != screen {
+		t.Errorf("an empty frame: cmd %v, screen changed %v", cmd != nil, m.screen != screen)
+	}
+	if m, _ = step(t, m, up); m.table.Cursor() != 1 {
+		t.Errorf("a press after the frames: cursor %d, want 1", m.table.Cursor())
+	}
+
+	// A burst (a wheel turned in MobaXterm) moves no more than maxArrowRows
+	// a frame.
+	for range 40 {
+		m, _ = step(t, m, down)
+	}
+	if m, _ = step(t, m, arrowFlushMsg{}); m.table.Cursor() != 1+maxArrowRows {
+		t.Errorf("40 presses in one frame: cursor %d, want %d", m.table.Cursor(), 1+maxArrowRows)
+	}
+
+	// The detail view scrolls by the presses of a frame together too.
+	m.state = stateDetail
+	m.viewport.SetContent(strings.Repeat("line\n", 200))
+	m = pressArrow(t, m, tea.KeyDown, 1)
+	m, _ = step(t, m, down)
+	m, _ = step(t, m, down)
+	if m, _ = step(t, m, arrowFlushMsg{}); m.viewport.YOffset() != 3 {
+		t.Errorf("the detail view scrolled to line %d, want 3", m.viewport.YOffset())
+	}
+}
+
+// Moves still counted in their frame come before a key, which was pressed
+// after them, but not before a click, which acts on the screen as drawn.
+func TestCountedMovesKeepTheInputOrder(t *testing.T) {
+	var ps []model.Process
+	for i := range 100 {
+		ps = append(ps, model.Process{PID: 100 + i, Command: fmt.Sprintf("p%d", i)})
+	}
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	wheel := tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 5, Y: 10}
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+	for name, burst := range map[string]tea.Msg{"arrows": down, "wheel": wheel} {
+		m := listWith(t, ps...)
+		for range 3 {
+			m, _ = step(t, m, burst)
+		}
+		if m, _ = step(t, m, enter); m.state != stateDetail || m.table.Cursor() != 3 {
+			t.Errorf("%s, then Enter: state %v, cursor %d; want the detail of row 3", name, m.state, m.table.Cursor())
+		}
+		m, _ = step(t, m, arrowFlushMsg{})
+		m, _ = step(t, m, wheelFlushMsg{})
+		if m.table.Cursor() != 3 || m.viewport.YOffset() != 0 {
+			t.Errorf("%s, then Enter: the frame's end moved again (cursor %d, detail line %d)", name, m.table.Cursor(), m.viewport.YOffset())
+		}
+
+		// At the foot of the table, where every move scrolls it.
+		m = pressArrow(t, listWith(t, ps...), tea.KeyDown, 50)
+		for range 3 {
+			m, _ = step(t, m, burst)
+		}
+		y := 12
+		row := fieldAt(m, y, 2, 12)
+		if row == "" {
+			t.Fatalf("no row drawn at line %d", y)
+		}
+		m, _ = step(t, m, click(4, y))
+		m, _ = step(t, m, arrowFlushMsg{})
+		m, _ = step(t, m, wheelFlushMsg{})
+		if got := strings.TrimSpace(m.table.SelectedRow()[0]); got != row {
+			t.Errorf("%s, then a click on %s: %s is selected", name, row, got)
+		}
+	}
+}
+
+// A debounce the selection has moved past changes nothing on the screen, so
+// it isn't drawn again; the latest one fetches the tree.
+func TestStaleDebounceKeepsTheScreen(t *testing.T) {
+	m := listWith(t, model.Process{PID: 1, Command: "a"}, model.Process{PID: 2, Command: "b"})
+	m.selectionID = 2
+	screen := m.screen
+	m, cmd := step(t, m, debounceMsg{id: 1, pid: 1})
+	if cmd != nil || m.screen != screen {
+		t.Errorf("a stale debounce: cmd %v, screen changed %v", cmd != nil, m.screen != screen)
+	}
+	if _, cmd = step(t, m, debounceMsg{id: 2, pid: 1}); cmd == nil {
+		t.Errorf("the latest debounce fetched nothing")
 	}
 }

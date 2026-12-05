@@ -1340,8 +1340,8 @@ func truncate(s string, n int) string {
 // truncation for paths and command lines where the unique part is usually
 // at the end (e.g. .../Google Chrome Helper).
 func truncateMiddle(s string, n int) string {
-	runes := []rune(s)
-	if len(runes) <= n {
+	w := ansi.StringWidth(s)
+	if w <= n {
 		return s
 	}
 	if n <= 1 {
@@ -1350,12 +1350,18 @@ func truncateMiddle(s string, n int) string {
 	// Below ~8 chars there's no room to show meaningful head+tail; fall
 	// back to head truncation rather than emit something like "/…r".
 	if n < 8 {
-		return string(runes[:n-1]) + "…"
+		return ansi.Truncate(s, n, "…")
 	}
 	keep := n - 1 // reserve one cell for the ellipsis
 	head := keep / 2
 	tail := keep - head
-	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
+	// A wide character that would straddle a cut is left out, so the text
+	// may be a cell short of n, never over it.
+	end := ansi.TruncateLeft(s, w-tail, "")
+	for cut := w - tail + 1; ansi.StringWidth(end) > tail; cut++ {
+		end = ansi.TruncateLeft(s, cut, "")
+	}
+	return ansi.Truncate(s, head, "") + "…" + end
 }
 
 func (m *MainModel) updateLockTable() {

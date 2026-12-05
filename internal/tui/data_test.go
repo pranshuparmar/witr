@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -62,10 +63,23 @@ func TestTruncateMiddle(t *testing.T) {
 		{"/usr/local/bin/witr", 11, "/usr/…/witr"},
 		{"abcdefgh", 5, "abcd…"}, // n < 8 falls back to head truncation
 		{"abc", 1, "…"},
+		// Widths are screen cells: a CJK character or an emoji takes two.
+		{"数据库服务器进程", 16, "数据库服务器进程"},
+		{"数据库服务器进程", 11, "数据…进程"},
+		{"数据库服务器进程", 5, "数据…"},
+		{"🚀🚀🚀🚀🚀🚀", 9, "🚀🚀…🚀🚀"},
 	}
 	for _, tt := range tests {
 		if got := truncateMiddle(tt.s, tt.n); got != tt.want {
 			t.Errorf("truncateMiddle(%q, %d) = %q, want %q", tt.s, tt.n, got, tt.want)
+		}
+	}
+	// Whatever the text, the result fits the cells given.
+	for _, s := range []string{"/usr/local/bin/witr", "数据库服务器进程名称", "a数b据c库d服e务", "🚀x🚀y🚀z🚀", "e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301"} {
+		for n := 1; n <= ansi.StringWidth(s)+1; n++ {
+			if got := truncateMiddle(s, n); ansi.StringWidth(got) > n {
+				t.Errorf("truncateMiddle(%q, %d) = %q, %d cells", s, n, got, ansi.StringWidth(got))
+			}
 		}
 	}
 }
