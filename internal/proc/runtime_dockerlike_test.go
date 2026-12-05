@@ -112,6 +112,33 @@ func TestParseDockerLikeList(t *testing.T) {
 	}
 }
 
+// A newline in a field splits a container's line: Podman prints a command as
+// it is, such as a compose file's multi-line script. The lines are joined
+// back, the newline kept. The last field, the labels' JSON, has none, so a
+// stray line after a whole row stays out of its labels.
+func TestParseDockerLikeListMultilineFields(t *testing.T) {
+	line := func(fields ...string) string { return strings.Join(fields, listFieldSep) }
+	out := line("a1", "web", "alpine", "sh -c echo start\nexec httpd -f -p 80", "running", "Up 2 minutes", "", "", "", "0.0.0.0:8080->80/tcp", `{"com.docker.compose.project":"demo"}`) + "\n" +
+		line("b2", "api", "alpine", "sleep 1000", "running", "Up 1 minute", "", "", "", "", `{"com.docker.compose.project":"demo","com.docker.compose.service":"api"}`) + "\n" +
+		"a stray line\n" +
+		line("c3", "db", "postgres", "postgres", "running", "Up 3 minutes", "", "", "", "5432/tcp", "null") + "\n"
+
+	got := parseDockerLikeList(out, "podman")
+	if len(got) != 3 {
+		t.Fatalf("parsed %d containers, want 3", len(got))
+	}
+	if m := got[0]; m.ID != "a1" || m.Command != "sh -c echo start\nexec httpd -f -p 80" || m.State != "running" ||
+		m.Ports != "0.0.0.0:8080->80/tcp" || m.ComposeProject != "demo" {
+		t.Errorf("container with a newline in its command = %+v", *m)
+	}
+	if m := got[1]; m.ID != "b2" || m.ComposeProject != "demo" || m.ComposeService != "api" {
+		t.Errorf("container before a stray line = %+v", *m)
+	}
+	if m := got[2]; m.ID != "c3" || m.Name != "db" || m.Ports != "5432/tcp" {
+		t.Errorf("container after them = %+v", *m)
+	}
+}
+
 // Labels come as listFormat asks for them, JSON, in each runtime's shape, or
 // in the plain forms a runtime prints without it (Podman 4's Go map).
 func TestParseLabels(t *testing.T) {

@@ -4,6 +4,7 @@ package proc
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 )
@@ -278,5 +279,23 @@ func TestAppleContainerListJSONParsing(t *testing.T) {
 	}
 	if len(e.Status.Networks) != 1 || e.Status.Networks[0].IPv4Address != "172.17.0.2" {
 		t.Errorf("Networks = %+v", e.Status.Networks)
+	}
+}
+
+// Apple's container names itself when it doesn't answer in time, instead of
+// reading as no containers.
+func TestAppleContainerListingTimeout(t *testing.T) {
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	runtimeQueryTimeout = time.Second
+	fakeRuntime(t, "container", "exec sleep 30\n")
+	got, err := appleContainerRuntime{}.listChecked()
+	var te *RuntimeTimeoutError
+	if !errors.As(err, &te) || len(got) != 0 || te.Runtimes[0] != "Apple's container" {
+		t.Errorf("hanging: %v, %v; want a container timeout", got, err)
+	}
+	runtimeQueryTimeout = 5 * time.Second
+	fakeRuntime(t, "container", "echo 'not running' >&2; exit 1\n")
+	if got, err := (appleContainerRuntime{}).listChecked(); err != nil || len(got) != 0 {
+		t.Errorf("failing at once: %v, %v; want no containers and no error", got, err)
 	}
 }

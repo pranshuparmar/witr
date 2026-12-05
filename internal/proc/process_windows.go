@@ -12,11 +12,11 @@ import (
 
 // imageName returns the executable name of pid, or "".
 func imageName(pid int) string {
-	_, exe, err := getInfoFromSnapshot(pid)
+	p, err := getInfoFromSnapshot(pid)
 	if err != nil {
 		return ""
 	}
-	return filepath.Base(exe)
+	return filepath.Base(p.Exe)
 }
 
 func ReadProcess(pid int) (model.Process, error) {

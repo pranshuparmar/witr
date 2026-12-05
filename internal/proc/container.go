@@ -9,7 +9,6 @@ import (
 	"unicode"
 
 	"github.com/pranshuparmar/witr/internal/batch"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -244,22 +243,26 @@ func resolveContainerName(id, runtime string) string {
 	var cmd *exec.Cmd
 	var prefix string
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	defer cancel()
 	switch runtime {
 	case "docker", "podman", "nerdctl":
 		return dockerLikeContainerName(id, runtime)
 	case "crictl":
-		if !binAvailable("crictl") {
+		if !binAvailable("crictl") || runtimeStalled("crictl").Load() {
 			return ""
 		}
-		cmd = sysbin.Tool(ctx, "crictl", "inspect", id, "-o", "go-template", "--template", "{{.status.metadata.name}}")
+		cmd = runtimeCommand(ctx, "crictl", "inspect", id, "-o", "go-template", "--template", "{{.status.metadata.name}}")
 		prefix = "" // crictl names are usually clean
 	default:
 		return ""
 	}
 
-	out, err := cmd.Output()
+	out, err := runtimeOutput(cmd)
 	if err != nil {
+		if ctx.Err() != nil {
+			runtimeStalled(runtime).Store(true)
+		}
 		return ""
 	}
 	output := strings.TrimSpace(string(out))

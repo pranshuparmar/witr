@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
@@ -64,7 +65,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	// lsof escapes what it can't print ("\xe2\x80\xae" for U+202E), so it's
 	// only the fallback for a deleted executable, which proc_pidpath no
 	// longer names.
-	cwd := workingDir(pid)
+	cwd, cwdID, cwdKnown := workingDirFile(pid)
 	if cwd == "" {
 		cwd = "unknown"
 	}
@@ -74,12 +75,14 @@ func ReadProcess(pid int) (model.Process, error) {
 		lsofBin := lsofExecutable(pid)
 		binPath = unescapeLsof(lsofBin)
 		exeDeleted = executableDeleted(lsofBin)
+	} else if id, ok := executableFile(pid, binPath); ok {
+		exeDeleted = fileGone(binPath, id, true)
 	}
 	var envHidden string
 	if envHiddenFor(envErr, env, envUnreadable, binPath) {
 		envHidden = envHiddenReason
 	}
-	cwd = markDeletedDir(cwd)
+	cwd = markDeletedDir(cwd, cwdID, cwdKnown)
 
 	health := "healthy"
 	var forked string
@@ -229,12 +232,29 @@ func systemBinary(path string) bool {
 
 // markDeletedDir marks a working directory deleted after the process went
 // there, as Linux's kernel does ("/path (deleted)"): the kernel still names
-// its last path.
-func markDeletedDir(cwd string) string {
-	if cwd == "" || cwd == "unknown" || pathExists(cwd) {
+// its last path. id is the folder's device and inode, when known (see
+// fileGone).
+func markDeletedDir(cwd string, id fileKey, known bool) string {
+	if cwd == "" || cwd == "unknown" || !fileGone(cwd, id, known) {
 		return cwd
 	}
 	return cwd + " (deleted)"
+}
+
+// fileGone reports whether the file a process holds by path is no longer
+// there: nothing is at path, or, when its device and inode are known,
+// another file is, as after a folder is removed and made again or a new
+// file is renamed over the old. A path that can't be checked counts as
+// still there. Inode 0 names no file, so it is unknown: when the kernel's own
+// stat of a mapped file fails, PROC_PIDREGIONPATHINFO still succeeds and gives
+// the path, with the device and inode zeroed (xnu's proc_pidregionpathinfo).
+func fileGone(path string, id fileKey, known bool) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return known && id.ino != 0 && ok && (fileKey{uint64(uint32(st.Dev)), st.Ino}) != id
 }
 
 // executableDeleted reports whether the executable lsof names for a process

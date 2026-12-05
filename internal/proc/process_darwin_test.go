@@ -3,11 +3,15 @@
 package proc
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // lsof is asked only for an executable proc_pidpath can't name; its first
@@ -128,9 +132,166 @@ func TestMarkDeletedDir(t *testing.T) {
 		{filepath.Join(dir, "gone\ttoo"), filepath.Join(dir, "gone\ttoo") + " (deleted)"},
 	}
 	for _, tc := range cases {
-		if got := markDeletedDir(tc.cwd); got != tc.want {
+		if got := markDeletedDir(tc.cwd, fileKey{}, false); got != tc.want {
 			t.Errorf("markDeletedDir(%q) = %q, want %q", tc.cwd, got, tc.want)
 		}
+	}
+}
+
+// A file a process holds is gone when nothing is at its path or, when the
+// kernel gave its device and inode, another file is there: a folder removed
+// and made again, or a new file renamed over the old. Without them, or when
+// the path can't be checked, only a missing path counts.
+func TestFileGone(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	idOf := func(p string) fileKey {
+		var st syscall.Stat_t
+		if err := syscall.Stat(p, &st); err != nil {
+			t.Fatal(err)
+		}
+		return fileKey{uint64(uint32(st.Dev)), st.Ino}
+	}
+	old := idOf(path)
+	if fileGone(path, old, true) || fileGone(path, fileKey{}, false) {
+		t.Error("the same file reads as gone")
+	}
+	// The kernel zeroes the device and inode when its own stat fails, but
+	// still names the path.
+	if fileGone(path, fileKey{}, true) || fileGone(path, fileKey{dev: old.dev}, true) {
+		t.Error("a file the kernel gave no inode for reads as gone")
+	}
+	if err := os.WriteFile(path+".new", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	if !fileGone(path, old, true) {
+		t.Error("a file renamed over the old one doesn't read as gone")
+	}
+	if fileGone(path, old, false) {
+		t.Error("a replaced file reads as gone without its device and inode")
+	}
+	missing := filepath.Join(dir, "missing")
+	if !fileGone(missing, old, true) || !fileGone(missing, fileKey{}, false) {
+		t.Error("a missing path doesn't read as gone")
+	}
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(dir, "locked")
+		if err := os.Mkdir(locked, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		inside := filepath.Join(locked, "file")
+		if err := os.WriteFile(inside, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		if fileGone(inside, fileKey{}, true) {
+			t.Error("a path that can't be checked reads as gone")
+		}
+	}
+}
+
+// TestReplacedFilesHelperProcess isn't a test: TestReadProcessMarksReplacedFiles
+// runs a copy of the test binary with WITR_REPLACED_HELPER set. It says it's
+// ready, then exits when its stdin closes, or after a few seconds.
+func TestReplacedFilesHelperProcess(t *testing.T) {
+	if os.Getenv("WITR_REPLACED_HELPER") == "" {
+		t.Skip("helper process only")
+	}
+	if _, err := os.Stdout.WriteString("ready\n"); err != nil {
+		os.Exit(1)
+	}
+	go func() {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}()
+	time.Sleep(5 * time.Second)
+	os.Exit(0)
+}
+
+// A process whose executable was replaced (a new file renamed over it, as
+// upgrades and builds do), and whose working directory was removed and made
+// again, still runs the old file in the old folder. Linux marks both (the
+// deleted-binary warning, "/path (deleted)"); here proc_pidpath and the
+// kernel's folder path still name them, and something is at each path.
+func TestReadProcessMarksReplacedFiles(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(base, "helper")
+	copyExecutable(t, os.Args[0], bin)
+	cwd := filepath.Join(base, "work")
+	if err := os.Mkdir(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "-test.run=^TestReplacedFilesHelperProcess$")
+	cmd.Env = append(os.Environ(), "WITR_REPLACED_HELPER=1")
+	cmd.Dir = cwd
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	})
+	if line, _ := bufio.NewReader(stdout).ReadString('\n'); line != "ready\n" {
+		t.Fatalf("helper didn't start: %q", line)
+	}
+
+	p, err := ReadProcess(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ExeDeleted || p.WorkingDir != cwd {
+		t.Fatalf("before replacing: ExeDeleted = %v, WorkingDir = %q; want false, %q", p.ExeDeleted, p.WorkingDir, cwd)
+	}
+
+	copyExecutable(t, os.Args[0], bin+".new")
+	if err := os.Rename(bin+".new", bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cwd); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = ReadProcess(cmd.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	if !p.ExeDeleted || p.Exe != bin {
+		t.Errorf("replaced executable: Exe = %q, ExeDeleted = %v; want %q, true", p.Exe, p.ExeDeleted, bin)
+	}
+	if p.WorkingDir != cwd+" (deleted)" {
+		t.Errorf("recreated working directory: WorkingDir = %q, want %q", p.WorkingDir, cwd+" (deleted)")
+	}
+}
+
+func copyExecutable(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, data, 0o755); err != nil {
+		t.Fatal(err)
 	}
 }
 

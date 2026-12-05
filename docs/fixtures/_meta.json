@@ -253,6 +253,12 @@
       "name": "usage_empty_file"
     },
     {
+      "args": "witr --file '  '",
+      "exit": "4",
+      "kind": "usage",
+      "name": "usage_blank_file"
+    },
+    {
       "args": "witr --container ''",
       "exit": "4",
       "kind": "usage",

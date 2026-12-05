@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -228,5 +229,36 @@ func TestViewJSONNamesTarget(t *testing.T) {
 		if err != nil || strings.Contains(js, `"Target"`) {
 			t.Errorf("witr all view %v shouldn't carry Target (%v):\n%s", view, err, js)
 		}
+	}
+}
+
+// A start time witr couldn't read is left out, as a container's is, rather
+// than printed as 0001-01-01T00:00:00Z; a known one stays.
+func TestToJSONLeavesOutUnknownStartTimes(t *testing.T) {
+	r := jsonFixture()
+	started := time.Date(2026, 12, 5, 6, 0, 0, 0, time.UTC)
+	r.Ancestry[0].StartedAt = started
+	out, err := ToJSON(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Process  map[string]any
+		Ancestry []map[string]any
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := got.Process["StartedAt"]; ok {
+		t.Errorf("Process.StartedAt = %v for an unknown start time, want it left out", v)
+	}
+	if v, ok := got.Ancestry[1]["StartedAt"]; ok {
+		t.Errorf("Ancestry[1].StartedAt = %v for an unknown start time, want it left out", v)
+	}
+	if v := got.Ancestry[0]["StartedAt"]; v != started.Format(time.RFC3339) {
+		t.Errorf("Ancestry[0].StartedAt = %v, want %s", v, started.Format(time.RFC3339))
+	}
+	if strings.Contains(out, "0001-01-01") {
+		t.Errorf("the zero time is printed:\n%s", out)
 	}
 }

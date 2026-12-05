@@ -286,7 +286,7 @@ func TestDedupeContainers(t *testing.T) {
 		{Runtime: "podman", ID: "6e12cdf88ece01", Name: "web"},
 		{Runtime: "lxc", Name: "no-id"},
 		{Runtime: "lxd", Name: "no-id-either"},
-		{Runtime: "nerdctl", ID: "aaaa", Name: "only-docker"},
+		{Runtime: "containerd", ID: "aaaa", Name: "only-docker"}, // nerdctl's
 	}
 	var got []string
 	for _, c := range dedupeContainers(in) {
@@ -295,6 +295,21 @@ func TestDedupeContainers(t *testing.T) {
 	want := []string{"podman:web", "docker:only-docker", "lxc:no-id", "lxd:no-id-either"}
 	if !slices.Equal(got, want) {
 		t.Errorf("dedupeContainers = %v, want %v", got, want)
+	}
+}
+
+// LXC, LXD, Incus and Apple's container give a container's name as its ID, so
+// different containers of theirs may share one: each stays, and a lookup by
+// that name finds them all.
+func TestDedupeContainersKeepsSameNamedContainers(t *testing.T) {
+	in := []*model.ContainerMatch{
+		{Runtime: "incus", ID: "web", Name: "web"},
+		{Runtime: "lxc", ID: "web", Name: "web"},
+		{Runtime: "lxd", ID: "web", Name: "web"},
+		{Runtime: "container", ID: "web", Name: "web"},
+	}
+	if got := dedupeContainers(in); len(got) != len(in) {
+		t.Errorf("dedupeContainers kept %d of %d containers", len(got), len(in))
 	}
 }
 

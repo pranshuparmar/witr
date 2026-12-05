@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
@@ -153,17 +152,17 @@ func rmHolders(session uint32, path string) ([]rmProcessInfo, error) {
 // MAX_PATH characters or more, even with the \\?\ prefix, so a longer one goes
 // by its short (8.3) name, where the volume keeps them.
 func rmPath(abs string) (string, error) {
-	plain := strings.TrimPrefix(abs, `\\?\`)
+	plain := win32Path(abs)
 	if len(utf16.Encode([]rune(plain))) < maxPath {
 		return plain, nil
 	}
-	long, err := syscall.UTF16PtrFromString(`\\?\` + plain)
+	long, err := syscall.UTF16PtrFromString(extendedPath(plain))
 	if err != nil {
 		return "", fmt.Errorf("invalid path %q: %w", abs, err)
 	}
 	buf := make([]uint16, 32768)
 	if n, err := syscall.GetShortPathName(long, &buf[0], uint32(len(buf))); err == nil && n > 0 && int(n) < len(buf) {
-		short := strings.TrimPrefix(syscall.UTF16ToString(buf[:n]), `\\?\`)
+		short := win32Path(syscall.UTF16ToString(buf[:n]))
 		if len(utf16.Encode([]rune(short))) < maxPath {
 			return short, nil
 		}

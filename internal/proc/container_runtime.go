@@ -1,8 +1,11 @@
 package proc
 
 import (
+	"context"
+	"errors"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -25,6 +28,25 @@ func registerRuntime(rt ContainerRuntime) {
 // answer in time".
 type checkedLister interface {
 	listChecked() ([]*model.ContainerMatch, error)
+}
+
+// listingCommand starts toolListing's command. A variable for tests.
+var listingCommand = sysbin.Tool
+
+// toolListing runs a runtime's listing command (sysbin.Tool) within
+// runtimeQueryTimeout. A runtime that doesn't answer in time is a
+// RuntimeTimeoutError naming it as name (LXD's command is lxc, which reads
+// as classic LXC), so its containers read as missing, not as none; any
+// other failure is its own error, which listChecked callers drop
+// (timeoutOf): a runtime that fails at once has no containers to show.
+func toolListing(name, bin string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	defer cancel()
+	out, err := runtimeOutput(listingCommand(ctx, bin, args...))
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, &RuntimeTimeoutError{Runtimes: []string{name}}
+	}
+	return out, err
 }
 
 // ResolveContainer queries every available container runtime and returns the
@@ -77,10 +99,11 @@ func byJID(matches []*model.ContainerMatch, query string) []*model.ContainerMatc
 }
 
 // runtimeRank orders the runtimes that can list one engine's containers under
-// the same IDs, the engine's own first: docker's command pointed at Podman's
-// socket lists Podman's containers, and nerdctl in the moby namespace lists
-// Docker's. Other runtimes rank after them.
-var runtimeRank = map[string]int{"podman": 0, "docker": 1, "nerdctl": 2}
+// the same IDs, by the runtime their containers are reported under, the
+// engine's own view first: docker's command pointed at Podman's socket lists
+// Podman's containers, and nerdctl ("containerd") lists Docker's in the moby
+// namespace and Kubernetes' (crictl's "k8s") in k8s.io.
+var runtimeRank = map[string]int{"podman": 0, "docker": 1, "k8s": 2, "containerd": 3}
 
 func rankOf(runtime string) int {
 	if r, ok := runtimeRank[runtime]; ok {
@@ -90,12 +113,18 @@ func rankOf(runtime string) int {
 }
 
 // dedupeContainers keeps one entry per container ID, from the best-ranked
-// runtime that lists it, in the order the IDs were first seen.
+// runtime that lists it, in the order the IDs were first seen. Only the
+// ranked runtimes' IDs name one container: LXC, LXD, Incus and Apple's
+// container use the container's name, and jails a small number, which
+// different containers of different runtimes can share.
 func dedupeContainers(list []*model.ContainerMatch) []*model.ContainerMatch {
 	at := make(map[string]int, len(list))
 	var out []*model.ContainerMatch
 	for _, c := range list {
 		id := strings.ToLower(c.ID)
+		if _, ranked := runtimeRank[c.Runtime]; !ranked {
+			id = ""
+		}
 		i, dup := at[id]
 		switch {
 		case id == "" || !dup:

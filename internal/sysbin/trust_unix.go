@@ -69,10 +69,12 @@ func executable(p string) bool {
 // Trusted reports whether only root can change the program at path: the file
 // itself, every folder on the way to it, and every symlink followed there.
 func Trusted(path string) bool {
-	return trustedFrom(path, 0)
+	return trustedFrom(path, 0, 0)
 }
 
-func trustedFrom(path string, links int) bool {
+// trustedFrom is Trusted for path, whose first chosen folders are named by a
+// symlink root made (none for the path first asked about).
+func trustedFrom(path string, links, chosen int) bool {
 	if !filepath.IsAbs(path) || links > maxLinks {
 		return false
 	}
@@ -81,7 +83,14 @@ func trustedFrom(path string, links int) bool {
 		return false
 	}
 	parts := strings.Split(strings.TrimPrefix(filepath.Clean(path), "/"), "/")
+	shared := false // cur is a sticky folder its group can write to
 	for i, part := range parts {
+		if shared && i >= chosen {
+			// Anyone can have root-owned entries made in a shared folder
+			// (the Nix daemon writes every user's store paths as root), so
+			// only one that a link of root's names is root's choice.
+			return false
+		}
 		next := filepath.Join(cur, part)
 		fi, err := lstat(next)
 		if err != nil {
@@ -89,7 +98,12 @@ func trustedFrom(path string, links int) bool {
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
 			// The link sits in a folder only root can change, so it can't be
-			// repointed; what it points to must pass the same test.
+			// repointed; what it points to must pass the same test. In a
+			// shared folder, someone else may have made it, so it must be
+			// root's.
+			if shared && !rootOwned(fi) {
+				return false
+			}
 			target, err := readlink(next)
 			if err != nil {
 				return false
@@ -97,17 +111,24 @@ func trustedFrom(path string, links int) bool {
 			if !filepath.IsAbs(target) {
 				target = filepath.Join(cur, target)
 			}
-			return trustedFrom(filepath.Join(append([]string{target}, parts[i+1:]...)...), links+1)
-		}
-		if !rootOnly(fi) {
-			return false
+			target = filepath.Clean(target)
+			named := 0
+			if target != "/" {
+				named = strings.Count(target, "/")
+			}
+			return trustedFrom(filepath.Join(append([]string{target}, parts[i+1:]...)...), links+1, named)
 		}
 		if i == len(parts)-1 {
-			return fi.Mode().IsRegular()
+			return rootOnly(fi) && fi.Mode().IsRegular()
 		}
 		if !fi.IsDir() {
 			return false
 		}
+		ok, sticky := rootOnlyDir(fi)
+		if !ok {
+			return false
+		}
+		shared = sticky
 		cur = next
 	}
 	return false
@@ -122,6 +143,28 @@ func rootOnly(fi fs.FileInfo) bool {
 	}
 	perm := fi.Mode().Perm()
 	return st.Uid == 0 && perm&0o002 == 0 && (perm&0o020 == 0 || st.Gid == 0)
+}
+
+// rootOnlyDir is rootOnly for a folder, which may also be one its group can
+// write to if it has the sticky bit, as NixOS's /nix/store (root:nixbld 1775)
+// is. Then only root can rename or remove root's entries in it, and the caller
+// must check that each entry it follows there is root's and named by a link of
+// root's (shared). A folder anyone can write to (/tmp) still fails.
+func rootOnlyDir(fi fs.FileInfo) (ok, shared bool) {
+	if rootOnly(fi) {
+		return true, false
+	}
+	m := fi.Mode()
+	if rootOwned(fi) && m&fs.ModeSticky != 0 && m.Perm()&0o002 == 0 {
+		return true, true
+	}
+	return false, false
+}
+
+// rootOwned reports whether root owns fi.
+func rootOwned(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == 0
 }
 
 // systemLookup is where to run the operating system's tool name from: as

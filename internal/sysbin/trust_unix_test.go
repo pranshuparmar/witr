@@ -150,6 +150,65 @@ func TestTrusted(t *testing.T) {
 	}
 }
 
+// TestTrustedNixStore: NixOS's /nix/store is root:nixbld 1775, so its group
+// (the build users) can add entries but not change root's. Root's entries in
+// it are trusted; anything a build user made there isn't.
+func TestTrustedNixStore(t *testing.T) {
+	const nixbld = 30000
+	files := machine()
+	for p, e := range map[string]entry{
+		"/nix":                               dir(0, 0, 0o755),
+		"/nix/store":                         dir(0, nixbld, fs.ModeSticky|0o775),
+		"/nix/store/abc-procps":              dir(0, 0, 0o555),
+		"/nix/store/abc-procps/bin":          dir(0, 0, 0o555),
+		"/nix/store/abc-procps/bin/ps":       file(0, 0, 0o555),
+		"/nix/store/evil":                    dir(30001, nixbld, 0o755),
+		"/nix/store/evil/ps":                 file(0, 0, 0o555),
+		"/nix/store/evil-link":               {mode: fs.ModeSymlink | 0o777, uid: 30001, gid: nixbld, link: "abc-procps"},
+		"/nix/store/root-link":               link("abc-procps"),
+		"/nix/store/plain-ps":                file(30001, nixbld, 0o555),
+		"/run":                               dir(0, 0, 0o755),
+		"/run/current-system":                link("/nix/store/abc-procps"),
+		"/run/via-root-link":                 link("/nix/store/root-link"),
+		"/run/via-evil-link":                 link("/nix/store/evil-link"),
+		"/run/store":                         link("/nix/store"),
+		"/run/relative":                      link("../nix/store/abc-procps"),
+		"/shared":                            dir(0, 100, 0o775),
+		"/shared/ps":                         file(0, 0, 0o555),
+		"/sticky-world":                      dir(0, 0, fs.ModeSticky|0o777),
+		"/sticky-world/ps":                   file(0, 0, 0o555),
+		"/nix/store/abc-procps/bin/groupw":   file(0, nixbld, 0o775),
+		"/nix/store/abc-procps/bin/ownedbyu": file(30001, 0, 0o555),
+	} {
+		files[p] = e
+	}
+	useFS(t, files, 0)
+	for _, c := range []struct {
+		path string
+		want bool
+	}{
+		{"/run/current-system/bin/ps", true}, // a root symlink into the store
+		{"/run/relative/bin/ps", true},
+		{"/run/via-root-link/bin/ps", true}, // through root's own symlink in the store
+		// Any user can have the Nix daemon add a root-owned store path, so
+		// one the path itself names isn't root's choice.
+		{"/nix/store/abc-procps/bin/ps", false},
+		{"/nix/store/root-link/bin/ps", false},
+		{"/run/store/abc-procps/bin/ps", false}, // root's link names only the store
+		{"/run/via-evil-link/bin/ps", false},    // a symlink a build user made
+		{"/nix/store/evil/ps", false},           // a folder a build user made
+		{"/nix/store/plain-ps", false},          // a file a build user made
+		{"/run/current-system/bin/groupw", false},
+		{"/run/current-system/bin/ownedbyu", false},
+		{"/shared/ps", false},       // group-writable without the sticky bit
+		{"/sticky-world/ps", false}, // anyone can write to it, sticky or not
+	} {
+		if got := Trusted(c.path); got != c.want {
+			t.Errorf("Trusted(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+}
+
 func TestFind(t *testing.T) {
 	useFS(t, machine(), 0)
 	t.Setenv("PATH", "relative/bin:/home/u/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin")

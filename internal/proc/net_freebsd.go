@@ -11,11 +11,13 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// ListOpenPorts returns every IPv4 and IPv6 socket with its owner, in a
-// fixed order (PID, protocol, address, port, remote end), with TCP states
-// as the kernel reports them.
+// ListOpenPorts returns every IPv4 and IPv6 TCP and UDP socket with its
+// owner, in a fixed order (PID, protocol, address, port, remote end), with
+// TCP states as the kernel reports them. sockstat's default list also has
+// SCTP, divert and UDP-Lite sockets, which no other platform lists and
+// which would read as UNKNOWN or as UDP.
 func ListOpenPorts() ([]model.OpenPort, error) {
-	rows, err := Sockstat()
+	rows, err := Sockstat("-P", "tcp,udp")
 	if err != nil {
 		return nil, err
 	}
@@ -95,8 +97,9 @@ func addSockstatRow(r SockstatRow, sockets map[string]model.Socket) {
 		return
 	}
 	// Connections accepted on one local port differ only by the remote end,
-	// so it is part of the key.
-	inode := pid + ":" + strconv.Itoa(port) + ":" + address + ":" + foreignAddr
+	// so it is part of the key; a TCP and a UDP socket on one address and
+	// port (a DNS server's) differ only by the protocol.
+	inode := pid + ":" + strconv.Itoa(port) + ":" + address + ":" + foreignAddr + ":" + protocol
 	s := model.Socket{
 		Inode:    inode,
 		Port:     port,

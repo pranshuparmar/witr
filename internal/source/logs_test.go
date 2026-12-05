@@ -159,6 +159,8 @@ func TestSupervisordLogs(t *testing.T) {
 		{env("SUPERVISOR_PROCESS_NAME=worker_01", "SUPERVISOR_GROUP_NAME=worker", "SUPERVISOR_SERVER_URL=http://127.0.0.1:9001"),
 			"supervisorctl -s http://127.0.0.1:9001 tail worker:worker_01"},
 		{env("SUPERVISOR_PROCESS_NAME=my app", "SUPERVISOR_GROUP_NAME=my app"), "supervisorctl tail 'my app'"},
+		// zsh reads an unquoted =web as the path of a command named web.
+		{env("SUPERVISOR_PROCESS_NAME==web", "SUPERVISOR_GROUP_NAME==web"), "supervisorctl tail '=web'"},
 		{append([]model.Process{{PID: 8}}, env("SUPERVISOR_PROCESS_NAME=child", "SUPERVISOR_GROUP_NAME=child")...), "supervisorctl tail child"},
 		{env("PATH=/usr/bin"), ""},
 		{nil, ""},

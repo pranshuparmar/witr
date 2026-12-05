@@ -43,13 +43,18 @@ type lxdLikeNetworkEntry struct {
 }
 
 func lxdLikeList(bin, runtime string) []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
-	defer cancel()
-	out, err := runtimeOutput(sysbin.Tool(ctx, bin, "list", "--format", "json"))
+	ms, _ := lxdLikeListChecked(bin, runtime)
+	return ms
+}
+
+// lxdLikeListChecked is lxdLikeList with a RuntimeTimeoutError naming the
+// runtime when bin didn't answer in time.
+func lxdLikeListChecked(bin, runtime string) ([]*model.ContainerMatch, error) {
+	out, err := toolListing(runtime, bin, "list", "--format", "json")
 	if err != nil {
-		return nil
+		return nil, timeoutOf(err)
 	}
-	return parseLXDLikeList(out, runtime)
+	return parseLXDLikeList(out, runtime), nil
 }
 
 func lxdLikeHostPID(bin, id string) int {

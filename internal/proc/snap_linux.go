@@ -32,8 +32,12 @@ func snapOf(pid int, cmdline string) (name string, ok bool) {
 }
 
 // snapOfProgram names the snap whose /snap/<name>/ folder holds the program
-// cmdline runs: its first word, or an interpreter's script. snapd re-executes
-// itself from its own snap without being run as one, so it doesn't count.
+// cmdline runs: its first word, or an interpreter's script. snapd's own
+// programs don't count, as none of them runs as a snap: snapd and snap
+// re-execute from the snapd snap (or from core, on systems without it) and
+// run their helpers, such as snap-confine and snap-seccomp, by their path
+// inside it. The re-executed snapd and snap keep their argv, so only the
+// helpers show that path.
 func snapOfProgram(cmdline string) string {
 	fields := strings.Fields(cmdline)
 	if len(fields) == 0 {
@@ -53,8 +57,11 @@ func snapOfProgram(cmdline string) string {
 	if !ok {
 		return ""
 	}
-	name, _, ok := strings.Cut(rest, "/")
+	name, inSnap, ok := strings.Cut(rest, "/")
 	if !ok || name == "bin" || name == "snapd" {
+		return ""
+	}
+	if _, inner, ok := strings.Cut(inSnap, "/"); ok && (strings.HasPrefix(inner, "usr/lib/snapd/") || inner == "usr/bin/snap") {
 		return ""
 	}
 	return name

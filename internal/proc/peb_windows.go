@@ -90,6 +90,9 @@ func GetProcessDetailedInfo(pid int) (Win32ProcessInfo, error) {
 	handle, err := syscall.OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ, false, uint32(pid))
 	if err == nil {
 		defer syscall.CloseHandle(handle)
+		if !isPID(windows.Handle(handle), pid) {
+			return info, fmt.Errorf("process %d does not exist", pid)
+		}
 		err := getFullProcessInfo(handle, pid, &info)
 		if err == nil {
 			return info, nil
@@ -102,33 +105,43 @@ func GetProcessDetailedInfo(pid int) (Win32ProcessInfo, error) {
 	handleLimited, err := syscall.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		// Fallback: If we can't open the process (Access Denied), try getting basic info from the snapshot.
-		ppid, exe, snapErr := getInfoFromSnapshot(pid)
+		// Its start time is there too, so a reused parent PID is still caught.
+		snap, snapErr := getInfoFromSnapshot(pid)
 		if snapErr == nil {
-			info.PPID = ppid
-			info.Exe = exe
-			info.CommandLine = exe
+			info.PPID = snap.PPID
+			info.Exe = snap.Exe
+			info.CommandLine = snap.Exe
+			info.StartedAt = snap.Started
 			return info, nil
 		}
 		return info, err
 	}
 	defer syscall.CloseHandle(handleLimited)
+	if !isPID(windows.Handle(handleLimited), pid) {
+		return info, fmt.Errorf("process %d does not exist", pid)
+	}
 
 	// Get Start Time
 	info.StartedAt = getProcessStartTime(handleLimited)
 
-	// Get PPID and a fallback image name from the snapshot.
-	ppid, snapExe, _ := getInfoFromSnapshot(pid)
-	info.PPID = ppid
+	// Get PPID, a fallback image name and a fallback start time from the snapshot.
+	snap, _ := getInfoFromSnapshot(pid)
+	info.PPID = snap.PPID
+	if info.StartedAt.IsZero() {
+		info.StartedAt = snap.Started
+	}
 
 	// Prefer the full image path. Fall back to the snapshot's bare image name
 	// for minimal/system processes (System, Memory Compression, vmmemWSL) whose
 	// path can't be queried, so the name still resolves instead of being blank.
 	exePath := getProcessImageName(handleLimited)
 	if exePath == "" {
-		exePath = snapExe
+		exePath = snap.Exe
 	}
 	info.Exe = exePath
-	if exePath != "" {
+	// The command line needs no more than this handle's rights.
+	info.CommandLine = processCmdline(handleLimited)
+	if info.CommandLine == "" && exePath != "" {
 		info.CommandLine = filepath.Base(exePath)
 	}
 
@@ -351,17 +364,17 @@ func getProcessImageName(handle syscall.Handle) string {
 	return syscall.UTF16ToString(buf[:size])
 }
 
-func getInfoFromSnapshot(pid int) (int, string, error) {
+func getInfoFromSnapshot(pid int) (processSnapshot, error) {
 	procs, err := enumerateProcesses()
 	if err != nil {
-		return 0, "", err
+		return processSnapshot{}, err
 	}
 	for _, p := range procs {
 		if p.PID == pid {
-			return p.PPID, p.Exe, nil
+			return p, nil
 		}
 	}
-	return 0, "", fmt.Errorf("process %d not found in snapshot", pid)
+	return processSnapshot{}, fmt.Errorf("process %d not found in snapshot", pid)
 }
 
 // processCommandLineInformation is the NtQueryInformationProcess class (60,
@@ -380,7 +393,12 @@ func windowsProcessCmdline(pid int) string {
 		return ""
 	}
 	defer syscall.CloseHandle(handle)
+	return processCmdline(handle)
+}
 
+// processCmdline is windowsProcessCmdline for an open process handle, which
+// needs PROCESS_QUERY_LIMITED_INFORMATION.
+func processCmdline(handle syscall.Handle) string {
 	const statusInfoLengthMismatch = 0xC0000004
 	bufLen := uint32(4096)
 	for attempt := 0; attempt < 2; attempt++ {

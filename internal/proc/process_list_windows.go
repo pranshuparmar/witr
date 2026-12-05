@@ -30,6 +30,11 @@ func ListProcesses() ([]model.Process, error) {
 			continue
 		}
 		rss, cpu, cpuTime, started := windowsProcMetrics(p.PID)
+		if started.IsZero() {
+			// As ReadProcess reads it, so the TUI's check that an action's
+			// target is still the same process agrees.
+			started = p.Started
+		}
 		out = append(out, model.Process{
 			PID:           p.PID,
 			PPID:          p.PPID,

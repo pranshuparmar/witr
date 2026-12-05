@@ -805,7 +805,7 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-All target flags are repeatable and can be mixed. Results appear in the order you typed them. All output modes (`--short`, `--tree`, `--json`, `--env`, `--warnings`, `--verbose`) work with multiple inputs. A target that fails shows its error, and what to try next, in its own section on stdout (with `--json`, as its `{Target, Error}` entry); with a single target, errors go to stderr. An empty value, such as `--pid "$PID"` with `PID` unset, is an error (exit code 4), never skipped.
+All target flags are repeatable and can be mixed. Results appear in the order you typed them. All output modes (`--short`, `--tree`, `--json`, `--env`, `--warnings`, `--verbose`) work with multiple inputs. A target that fails shows its error, and what to try next, in its own section on stdout (with `--json`, as its `{Target, Error}` entry); with a single target, errors go to stderr. An empty value, such as `--pid "$PID"` with `PID` unset, or one that is only spaces, is an error (exit code 4), never skipped. A `--file` path is otherwise taken as given, spaces included.
 
 ---
 
@@ -1296,7 +1296,7 @@ Without root, witr reads macOS's socket tables itself, so it sees every user's l
 
 #### Running witr as root (Linux, macOS, FreeBSD)
 
-As root, witr runs a helper program such as `docker`, `crictl` or `tmux` as root only from a folder that only root can change. A copy that comes first in your `PATH` from anywhere else, such as Homebrew's or one in your home folder, is passed over for a root-only copy further down `PATH`. When there's none, it runs as the user who ran `sudo`, or not at all without `sudo`. On a Mac, that means Docker Desktop's and Homebrew's `docker` run as you under `sudo`, which is also where your containers are.
+As root, witr runs a helper program such as `docker`, `crictl` or `tmux` as root only from a folder that only root can change. A copy that comes first in your `PATH` from anywhere else, such as Homebrew's or one in your home folder, is passed over for a root-only copy further down `PATH`. NixOS's `/nix/store` counts only through a link root made outside it, such as `/run/current-system/sw/bin` or a profile's `bin`: any user can have files added to the store, so a `PATH` entry naming a store folder directly doesn't count. When there's none, it runs as the user who ran `sudo`, or not at all without `sudo`. On a Mac, that means Docker Desktop's and Homebrew's `docker` run as you under `sudo`, which is also where your containers are.
 
 Don't let anyone run witr with `sudo` without a password unless you'd trust them with root: its interactive mode can stop or pause any process.
 

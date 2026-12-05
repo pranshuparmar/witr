@@ -449,7 +449,7 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 	rec.Ports = spec.ports
 	spec.files = stringsFlag(cmd, "file")
 	for _, f := range spec.files {
-		if f == "" {
+		if strings.TrimSpace(f) == "" {
 			return spec, badFilter(model.TargetFile, f, "invalid file: must not be empty")
 		}
 	}

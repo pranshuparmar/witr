@@ -3,10 +3,14 @@
 package proc
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 // TestIsWindowsBinaryDeleted guards the issue #205 false positive: protected
@@ -81,6 +85,94 @@ func TestReadProcessNameMatchesProcessList(t *testing.T) {
 		if got.Command != p.Command && strings.EqualFold(got.Command, p.Command) {
 			t.Errorf("pid %d is named %q, the process list says %q", p.PID, got.Command, p.Command)
 		}
+	}
+	t.Logf("%d processes checked", checked)
+}
+
+// Windows ignores a PID's two low bits, and OpenProcess takes only 32 of
+// them, so these numbers open the test's own process; they name none.
+func TestReadProcessRefusesPIDAliases(t *testing.T) {
+	self := os.Getpid()
+	if _, err := ReadProcess(self); err != nil {
+		t.Fatalf("ReadProcess(self): %v", err)
+	}
+	aliases := []int{self + 1, self + 3}
+	if strconv.IntSize == 64 {
+		aliases = append(aliases, int(int64(self)+int64(1)<<32))
+	}
+	for _, pid := range aliases {
+		if p, err := ReadProcess(pid); err == nil {
+			t.Errorf("ReadProcess(%d) read %s, the test's own process (%d); want an error, as no process has that PID", pid, p.Command, self)
+		}
+	}
+}
+
+// A process witr may not open still has its start time, from the process
+// list, so a reused parent PID is caught as it is for any other process; the
+// TUI's list gives the same time. Only a user without administrator rights
+// sees such processes (other users' and the system's).
+func TestStartTimeOfProcessesWitrCannotOpen(t *testing.T) {
+	listed, err := ListProcesses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, p := range listed {
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(p.PID))
+		if err == nil {
+			_ = windows.CloseHandle(h)
+			continue
+		}
+		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			continue
+		}
+		got, err := ReadProcess(p.PID)
+		if err != nil {
+			continue // exited
+		}
+		checked++
+		if got.StartedAt.IsZero() || p.StartedAt.IsZero() {
+			t.Errorf("%s (%d) has no start time: ReadProcess %v, ListProcesses %v", p.Command, p.PID, got.StartedAt, p.StartedAt)
+		} else if !got.StartedAt.Equal(p.StartedAt) {
+			t.Errorf("%s (%d) started at %v by ReadProcess, %v by ListProcesses", p.Command, p.PID, got.StartedAt, p.StartedAt)
+		}
+	}
+	if checked == 0 {
+		t.Skip("this user may open every process")
+	}
+	t.Logf("%d processes checked", checked)
+}
+
+// A process witr may query but not read the memory of (a protected one, or
+// an elevated one for a user) still gets its whole command line, as the TUI's
+// list shows it.
+func TestCommandLineWithLimitedAccess(t *testing.T) {
+	procs, err := ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, p := range procs {
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(p.PID))
+		if err == nil {
+			_ = windows.CloseHandle(h)
+			continue
+		}
+		want := windowsProcessCmdline(p.PID)
+		if want == "" {
+			continue // not even limited access, or a process without one
+		}
+		got, err := ReadProcess(p.PID)
+		if err != nil {
+			continue // exited
+		}
+		checked++
+		if got.Cmdline != want {
+			t.Errorf("%s (%d): command line %q, want %q", p.Command, p.PID, got.Cmdline, want)
+		}
+	}
+	if checked == 0 {
+		t.Skip("no process this user may query but not read")
 	}
 	t.Logf("%d processes checked", checked)
 }

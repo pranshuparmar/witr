@@ -115,7 +115,7 @@ func ReadProcess(pid int) (model.Process, error) {
 				containerID = id
 				containerRuntime = "nerdctl"
 				if name := resolveContainerName(containerID, "nerdctl"); name != "" {
-					container = "containerd: " + name
+					container = name
 				} else {
 					container = "containerd (" + shortID(containerID) + ")"
 				}

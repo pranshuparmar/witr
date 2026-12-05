@@ -152,6 +152,21 @@ func TestMatchesExactToken(t *testing.T) {
 	}
 }
 
+// A file's path is taken as given, but one that is only spaces is empty, as
+// for every other target.
+func TestValidateBlankFile(t *testing.T) {
+	for _, value := range []string{"", " ", "\t "} {
+		if err := Validate(model.Target{Type: model.TargetFile, Value: value}); err == nil || err.Error() != "invalid file: must not be empty" {
+			t.Errorf("Validate(file %q) = %v, want the empty-file error", value, err)
+		}
+	}
+	for _, value := range []string{" held", "held ", "/tmp/a b"} {
+		if err := Validate(model.Target{Type: model.TargetFile, Value: value}); err != nil {
+			t.Errorf("Validate(file %q) = %v, want nil", value, err)
+		}
+	}
+}
+
 func TestResolveRejectsEmptyName(t *testing.T) {
 	for _, value := range []string{"", " ", "\t"} {
 		for _, exact := range []bool{false, true} {

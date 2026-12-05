@@ -4,7 +4,10 @@ package proc
 
 import (
 	"os"
+	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestEnumerateProcessesIncludesSelfWithThreads(t *testing.T) {
@@ -43,4 +46,25 @@ func TestEnumerateProcessesCacheReuse(t *testing.T) {
 	if len(first) != len(second) {
 		t.Errorf("cached vs fresh snapshot size mismatch: %d vs %d", len(first), len(second))
 	}
+}
+
+// The process list's start time is the one the process itself reports.
+func TestSnapshotStartTimeMatchesProcessTimes(t *testing.T) {
+	procs, err := enumerateProcesses()
+	if err != nil {
+		t.Fatalf("enumerateProcesses: %v", err)
+	}
+	want := getProcessStartTime(syscall.Handle(windows.CurrentProcess()))
+	if want.IsZero() {
+		t.Fatal("GetProcessTimes gave no start time for the test's own process")
+	}
+	for _, p := range procs {
+		if p.PID == os.Getpid() {
+			if !p.Started.Equal(want) {
+				t.Errorf("the process list says the test started at %v, GetProcessTimes says %v", p.Started, want)
+			}
+			return
+		}
+	}
+	t.Fatal("the process list doesn't list the test's own process")
 }

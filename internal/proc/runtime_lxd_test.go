@@ -2,6 +2,7 @@ package proc
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -78,21 +79,39 @@ func TestFormatLXDLikeNetworksAndMounts(t *testing.T) {
 }
 
 func TestParseLXCList(t *testing.T) {
-	got := parseLXCList([]byte(`[
-		{"name": "a", "state": "RUNNING", "ipv4": "10.0.3.5", "ipv6": "fd00::5"},
-		{"name": "b", "state": "STOPPED"},
-		{"name": "c", "state": "RUNNING", "ipv6": "fd00::6"}
-	]`))
-	if len(got) != 3 {
-		t.Fatalf("parsed %d containers, want 3", len(got))
+	// lxc-ls 5.0.3's tables, as printed: every line ends with a space, "-" is
+	// no value, and a container's addresses are joined with ", ".
+	cases := []struct {
+		name, out string
+		want      [][3]string // name, state, networks
+	}{
+		{"running and stopped", "" +
+			"NAME            STATE   PID   IPV4                   IPV6    \n" +
+			"witre2e-bb      RUNNING 11671 10.0.3.229, 10.0.3.250 fd42::5 \n" +
+			"witre2e-stopped STOPPED -     -                      -       \n",
+			[][3]string{{"witre2e-bb", "running", "10.0.3.229, 10.0.3.250, fd42::5"}, {"witre2e-stopped", "stopped", ""}}},
+		{"more columns", "" +
+			"NAME       STATE   PID   IPV4                   IPV6    GROUPS AUTOSTART UNPRIVILEGED \n" +
+			"witre2e-bb RUNNING 11671 10.0.3.229, 10.0.3.250 fd42::5 -      0         false        \n",
+			[][3]string{{"witre2e-bb", "running", "10.0.3.229, 10.0.3.250, fd42::5"}}},
+		{"no IPv6", "" +
+			"NAME       STATE   PID   IPV4       IPV6 GROUPS AUTOSTART UNPRIVILEGED \n" +
+			"witre2e-bb RUNNING 11671 10.0.3.229 -    -      0         false        \n",
+			[][3]string{{"witre2e-bb", "running", "10.0.3.229"}}},
+		{"no containers", "NAME STATE IPV4 IPV6 \n", nil},
+		{"no output", "", nil},
 	}
-	if m := got[0]; m.Runtime != "lxc" || m.Name != "a" || m.State != "running" || m.Networks != "10.0.3.5, fd00::5" {
-		t.Errorf("a = %+v", *m)
-	}
-	if got[1].Networks != "" || got[1].State != "stopped" || got[2].Networks != "fd00::6" {
-		t.Errorf("b, c = %+v, %+v", *got[1], *got[2])
-	}
-	if parseLXCList([]byte("[")) != nil {
-		t.Error("unreadable output parsed")
+	for _, c := range cases {
+		got := parseLXCList([]byte(c.out))
+		if len(got) != len(c.want) {
+			t.Errorf("%s: parsed %d containers, want %d", c.name, len(got), len(c.want))
+			continue
+		}
+		for i, w := range c.want {
+			m := got[i]
+			if m.Runtime != "lxc" || m.ID != w[0] || m.Name != w[0] || m.State != w[1] || m.Status != strings.ToUpper(w[1]) || m.Networks != w[2] {
+				t.Errorf("%s: container %d = %+v, want %v", c.name, i, *m, w)
+			}
+		}
 	}
 }

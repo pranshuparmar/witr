@@ -13,6 +13,13 @@ func TestSnapOfProgram(t *testing.T) {
 		"lxcfs --enable-pidfd /var/snap/lxd/common/var/lib/lxcfs -p /var/snap/lxd/c.pid": "",
 		"/snap/bin/lxc list":                    "",
 		"/snap/snapd/25935/usr/lib/snapd/snapd": "",
+		"/snap/core/16928/usr/lib/snapd/snapd":  "", // snapd's own programs inside core
+		"/snap/core/16928/usr/bin/snap run x":   "",
+		// snapd's helpers as a re-executed snapd and snap run them from core
+		"/snap/core/17290/usr/lib/snapd/snap-confine snap.hello-world.hello-world /usr/lib/snapd/snap-exec hello-world":                                               "",
+		"/snap/core/17290/usr/lib/snapd/snap-seccomp compile /var/lib/snapd/seccomp/bpf/snap.hello-world.env.src /var/lib/snapd/seccomp/bpf/snap.hello-world.env.bin": "",
+		"/snap/core/16928/usr/bin/snapctl":      "core",
+		"/snap/mysnap/3/usr/lib/snapd-helper/x": "mysnap",
 		"":                                      "",
 	} {
 		if got := snapOfProgram(cmdline); got != want {

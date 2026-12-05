@@ -282,6 +282,7 @@ func usageCases() []usageCase {
 		{"usage_empty_pid", []string{"--pid", ""}},
 		{"usage_blank_pid", []string{"--pid", " "}},
 		{"usage_empty_file", []string{"--file", ""}},
+		{"usage_blank_file", []string{"--file", "  "}},
 		{"usage_empty_container", []string{"--container", ""}},
 		{"usage_empty_name", []string{""}},
 		{"usage_empty_pid_json", []string{"--pid", "", "--json"}},

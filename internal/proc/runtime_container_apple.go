@@ -3,13 +3,11 @@
 package proc
 
 import (
-	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -21,6 +19,11 @@ func (appleContainerRuntime) Name() string    { return "container" }
 func (appleContainerRuntime) Available() bool { return binAvailable("container") }
 
 func (appleContainerRuntime) List() []*model.ContainerMatch {
+	ms, _ := appleContainerList()
+	return ms
+}
+
+func (appleContainerRuntime) listChecked() ([]*model.ContainerMatch, error) {
 	return appleContainerList()
 }
 
@@ -122,18 +125,17 @@ type appleNetwork struct {
 // List implementation
 // ---------------------------------------------------------------------------
 
-func appleContainerList() []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
-	defer cancel()
-
-	out, err := runtimeOutput(sysbin.Tool(ctx, "container", "ls", "--format", "json", "--all"))
+// appleContainerList lists Apple container's containers; the error is a
+// RuntimeTimeoutError when it didn't answer in time.
+func appleContainerList() ([]*model.ContainerMatch, error) {
+	out, err := toolListing("Apple's container", "container", "ls", "--format", "json", "--all")
 	if err != nil {
-		return nil
+		return nil, timeoutOf(err)
 	}
 
 	entries, err := parseAppleContainerEntries(out)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 
 	matches := make([]*model.ContainerMatch, 0, len(entries))
@@ -165,7 +167,7 @@ func appleContainerList() []*model.ContainerMatch {
 		}
 		matches = append(matches, m)
 	}
-	return matches
+	return matches, nil
 }
 
 // parseAppleContainerEntries decodes `container ls` output, skipping entries

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // A file nothing visible holds is explained: missing, possibly held by a
@@ -66,5 +69,24 @@ func noHolderErrorAsRoot(t *testing.T) {
 	}
 	if err := noHolderError(own); errors.Is(err, ErrFileHolderHidden) {
 		t.Errorf("root without CAP_SYS_PTRACE, its own file: %v, want not found", err)
+	}
+}
+
+// --file takes a path as given: a held file whose name starts with a space is
+// found by its relative name, not looked up with the space cut off.
+func TestResolveFileKeepsSpaces(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, " held"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := os.WriteFile(filepath.Join(dir, "held"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	got, err := Resolve(model.Target{Type: model.TargetFile, Value: " held"}, false)
+	if err != nil || !slices.Contains(got, os.Getpid()) {
+		t.Errorf("Resolve(file %q) = %v, %v; want this test's PID %d", " held", got, err, os.Getpid())
 	}
 }

@@ -79,6 +79,25 @@ func TestDetectGitInfo(t *testing.T) {
 	}
 }
 
+// A working folder witr couldn't name is a placeholder, not a path: with witr
+// run from the top of a checkout, a process whose folder was deleted
+// (FreeBSD's "(deleted)") mustn't be given witr's own repository.
+func TestDetectGitInfoIgnoresPlaceholders(t *testing.T) {
+	top := t.TempDir()
+	mustMkdir(t, filepath.Join(top, ".git"))
+	mustWrite(t, filepath.Join(top, ".git", "HEAD"), "ref: refs/heads/witrs-own\n")
+	t.Chdir(top)
+
+	for _, cwd := range []string{"", "unknown", "invalid", "(deleted)"} {
+		if name, branch, commit := detectGitInfo(cwd); name != "" || branch != "" || commit != "" {
+			t.Errorf("detectGitInfo(%q) = (%q, %q, %q), want nothing", cwd, name, branch, commit)
+		}
+	}
+	if name, branch, _ := detectGitInfo(top); name != filepath.Base(top) || branch != "witrs-own" {
+		t.Errorf("detectGitInfo(%q) = (%q, %q), want (%s, witrs-own)", top, name, branch, filepath.Base(top))
+	}
+}
+
 func TestGitDirFromFile(t *testing.T) {
 	dir := t.TempDir()
 

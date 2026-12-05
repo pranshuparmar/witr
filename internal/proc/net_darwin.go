@@ -20,7 +20,7 @@ import (
 func ListOpenPorts() ([]model.OpenPort, error) {
 	// lsof exits 1 when it has nothing to list (e.g. a user with no sockets);
 	// its output is still valid.
-	out, err := sysbin.Command("lsof", "-i", "-P", "-n").Output()
+	out, err := toolCommand("lsof", "-i", "-P", "-n").Output()
 	var exitErr *exec.ExitError
 	if err != nil && !errors.As(err, &exitErr) {
 		return nil, err

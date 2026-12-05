@@ -86,19 +86,17 @@ func Resolve(t model.Target, exact bool) ([]int, error) {
 	case model.TargetName:
 		return ResolveName(val, exact)
 	case model.TargetFile:
-		return ResolveFile(val)
+		return ResolveFile(t.Value) // a path as given, spaces and all
 	default:
 		return nil, fmt.Errorf("unknown target")
 	}
 }
 
 // Validate checks a target's value as Resolve does, without looking anything
-// up: a value that isn't empty, a positive PID, a port from 1 to 65535.
+// up: a value that isn't empty or only spaces, a positive PID, a port from 1
+// to 65535. A file's path is otherwise taken as given.
 func Validate(t model.Target) error {
 	val := strings.TrimSpace(t.Value)
-	if t.Type == model.TargetFile {
-		val = t.Value // a path as given
-	}
 	if val == "" {
 		return fmt.Errorf("invalid %s: must not be empty", t.Type)
 	}

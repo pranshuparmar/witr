@@ -144,6 +144,7 @@ func TestParseAllSpec(t *testing.T) {
 		{[]string{"--pid=1,,2"}, &model.Target{Type: model.TargetPID}, `invalid pid "": must be a positive integer`},
 		{[]string{"--port", " "}, &model.Target{Type: model.TargetPort}, `invalid port "": must be between 1 and 65535`},
 		{[]string{"--file", ""}, &model.Target{Type: model.TargetFile}, "invalid file: must not be empty"},
+		{[]string{"--file", "  "}, &model.Target{Type: model.TargetFile, Value: "  "}, "invalid file: must not be empty"},
 		{[]string{"--container", ""}, &model.Target{Type: model.TargetContainer}, "invalid container: must not be empty"},
 		{[]string{"--parent", ""}, nil, `invalid parent "": must be a positive integer`},
 		{[]string{"--user", "", "--pid", "1"}, nil, "invalid user: must not be empty"},

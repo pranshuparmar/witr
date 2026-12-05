@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -18,7 +17,9 @@ func ListAllOpenFiles() []*model.LockedFile {
 	// lsof may exit non-zero when it can't read one of the processes it
 	// scans (permission denied, process exiting mid-scan, etc.) while still
 	// emitting valid rows on stdout for the rest; salvage stdout when present.
-	out, err := sysbin.Command("lsof", "-l", "-n", "-P").Output()
+	// In witr's locale (toolCommand), so lsof doesn't escape non-ASCII paths
+	// under cron's or ssh's C locale.
+	out, err := toolCommand("lsof", "-l", "-n", "-P").Output()
 	if err != nil && len(out) == 0 {
 		return nil
 	}

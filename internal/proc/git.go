@@ -16,7 +16,10 @@ const maxGitFile = 4096
 // detectGitInfo finds the git repository holding cwd: its name, and the branch
 // checked out, or the commit when HEAD is detached.
 func detectGitInfo(cwd string) (repo, branch, commit string) {
-	if cwd == "" || cwd == "unknown" {
+	// Only a path can hold a repository. What stands in for a folder witr
+	// can't name ("", "unknown", Linux's "invalid", FreeBSD's "(deleted)") is
+	// relative, and would be looked up in witr's own working folder.
+	if !filepath.IsAbs(cwd) {
 		return "", "", ""
 	}
 

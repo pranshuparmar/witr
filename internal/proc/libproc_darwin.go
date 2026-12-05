@@ -28,10 +28,11 @@ const (
 	procInfoCallPIDRusage = 9
 
 	// PROC_INFO_CALL_PIDINFO flavors.
-	procPIDListFDs       = 1
-	procPIDTaskInfo      = 4
-	procPIDVnodePathInfo = 9
-	procPIDPathInfo      = 11
+	procPIDListFDs        = 1
+	procPIDTaskInfo       = 4
+	procPIDRegionPathInfo = 8
+	procPIDVnodePathInfo  = 9
+	procPIDPathInfo       = 11
 
 	// procPIDPathInfoMaxSize is PROC_PIDPATHINFO_MAXSIZE (4*MAXPATHLEN).
 	procPIDPathInfoMaxSize = 4096
@@ -48,6 +49,11 @@ const (
 	sizeofVnodeFDInfoWithPath = 1200
 	sizeofSocketFDInfo        = 792
 	sizeofRusageInfoV2        = 160
+	sizeofRegionWithPathInfo  = 1272
+
+	// maxScannedRegions bounds the regions read to find the executable's,
+	// which comes first, or nearly so, in a process's address space.
+	maxScannedRegions = 16
 
 	// struct proc_fdinfo.proc_fdtype values (PROX_FDTYPE_*).
 	fdTypeVnode     = 1
@@ -95,8 +101,16 @@ const (
 	offVnodeIno       = 32  // pvip.vip_vi.vi_stat.vst_ino (uint64)
 	offVnodeType      = 160 // pvip.vip_vi.vi_type
 	offVnodePath      = 176 // pvip.vip_path, MAXPATHLEN bytes
-	offCwdPath        = 152 // pvi_cdir.vip_path in proc_vnodepathinfo
+	offCwdDev         = 0   // pvi_cdir.vip_vi.vi_stat.vst_dev in proc_vnodepathinfo (uint32)
+	offCwdIno         = 8   // pvi_cdir.vip_vi.vi_stat.vst_ino (uint64)
+	offCwdPath        = 152 // pvi_cdir.vip_path
 	maxPathLen        = 1024
+
+	offRegionAddress = 80  // prp_prinfo.pri_address in proc_regionwithpathinfo
+	offRegionSize    = 88  // prp_prinfo.pri_size
+	offRegionDev     = 96  // prp_vip.vip_vi.vi_stat.vst_dev (uint32)
+	offRegionIno     = 104 // prp_vip.vip_vi.vi_stat.vst_ino (uint64)
+	offRegionPath    = 248 // prp_vip.vip_path
 
 	offSocketFamily = 184 // psi.soi_family
 	offSocketInet   = 264 // psi.soi_proto: in_sockinfo, also tcpsi_ini
@@ -284,11 +298,48 @@ func readVnodeInfo(pid, fd int, buf []byte) (vnodeInfo, error) {
 // read: another user's process when witr isn't root, or one that exited. A
 // folder removed after the process went there keeps its last path.
 func workingDir(pid int) string {
+	dir, _, _ := workingDirFile(pid)
+	return dir
+}
+
+// workingDirFile is workingDir with the device and inode of the folder the
+// process is in, which tell whether its path still names it (a folder
+// removed and made again doesn't); ok is false when it can't be read.
+func workingDirFile(pid int) (dir string, id fileKey, ok bool) {
 	buf := make([]byte, sizeofProcVnodePathInfo)
 	if err := pidInfo(pid, procPIDVnodePathInfo, buf, len(buf)); err != nil {
-		return ""
+		return "", fileKey{}, false
 	}
-	return cString(buf[offCwdPath : offCwdPath+maxPathLen])
+	id = fileKey{uint64(le.Uint32(buf[offCwdDev:])), le.Uint64(buf[offCwdIno:])}
+	return cString(buf[offCwdPath : offCwdPath+maxPathLen]), id, true
+}
+
+// executableFile returns the device and inode of the file pid runs: those of
+// its first mapped region the kernel names by path, the executable's path
+// proc_pidpath gave. A program whose file was replaced (a new one renamed
+// over it, as upgrades and builds do) runs the old file, which proc_pidpath
+// still names by that path. ok is false when the regions can't be read
+// (another user's process without root) or none is named path.
+func executableFile(pid int, path string) (id fileKey, ok bool) {
+	buf := make([]byte, sizeofRegionWithPathInfo)
+	var addr uint64
+	for range maxScannedRegions {
+		clear(buf)
+		// Each call reports the region at addr, or the next one after it.
+		n, err := procInfo(procInfoCallPIDInfo, pid, procPIDRegionPathInfo, addr, buf)
+		if err != nil || n < len(buf) {
+			return fileKey{}, false
+		}
+		if cString(buf[offRegionPath:offRegionPath+maxPathLen]) == path {
+			return fileKey{uint64(le.Uint32(buf[offRegionDev:])), le.Uint64(buf[offRegionIno:])}, true
+		}
+		next := le.Uint64(buf[offRegionAddress:]) + le.Uint64(buf[offRegionSize:])
+		if next <= addr {
+			return fileKey{}, false
+		}
+		addr = next
+	}
+	return fileKey{}, false
 }
 
 func cString(b []byte) string {

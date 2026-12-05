@@ -16,6 +16,9 @@ type processSnapshot struct {
 	PPID    int
 	Exe     string
 	Threads int
+	// Started is the process's start time, which the system lists whatever
+	// witr's rights to the process.
+	Started time.Time
 }
 
 // systemProcesses is one read of the system's process list: every process,
@@ -82,6 +85,7 @@ func readSystemProcesses() (*systemProcesses, error) {
 			PPID:    int(p.InheritedFromUniqueProcessID),
 			Exe:     name,
 			Threads: int(p.NumberOfThreads),
+			Started: filetimeToTime(p.CreateTime),
 		})
 		if allThreadsSuspended(buf[off:], p.NumberOfThreads) {
 			s.suspended[pid] = true

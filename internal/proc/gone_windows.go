@@ -32,12 +32,19 @@ func Gone(pid int) bool {
 		return errors.Is(err, windows.ERROR_INVALID_PARAMETER)
 	}
 	defer func() { _ = windows.CloseHandle(h) }()
-	// Windows ignores a PID's two low bits: asking for 5 opens process 4.
-	if id, err := windows.GetProcessId(h); err == nil && int(id) != pid {
+	if !isPID(h, pid) {
 		return true
 	}
 	var code uint32
 	return windows.GetExitCodeProcess(h, &code) == nil && code != stillActive
+}
+
+// isPID reports whether h, opened for pid, is pid's own process. Windows
+// ignores a PID's two low bits, so asking for 5 opens process 4, and
+// OpenProcess takes only 32 of them, so 2^32+4 opens it too.
+func isPID(h windows.Handle, pid int) bool {
+	id, err := windows.GetProcessId(h)
+	return err != nil || int(id) == pid
 }
 
 // processExited reports whether pid has exited even though its process object

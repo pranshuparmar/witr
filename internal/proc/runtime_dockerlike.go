@@ -249,9 +249,10 @@ func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
 	return cmd.Output()
 }
 
-// runtimeOutputForID runs bin with args about container id: as the user whose
-// rootless runtime listed it, else as runtimeCommand does; and for root
-// without sudo, as each user with rootless containers until one knows it.
+// runtimeOutputForID runs bin with args about container id: as the owner of
+// the store that listed it, else as runtimeCommand does; and failing that, in
+// each of bin's other stores (containerStores: root's own under sudo, each
+// user's for root without sudo) until one knows it.
 func runtimeOutputForID(ctx context.Context, bin, id string, args ...string) ([]byte, error) {
 	if uid, ok := ownerOf(bin, id); ok {
 		if cmd := commandAsOwner(ctx, uid, bin, args...); cmd != nil {
@@ -262,14 +263,17 @@ func runtimeOutputForID(ctx context.Context, bin, id string, args ...string) ([]
 	if err == nil || ctx.Err() != nil {
 		return out, err
 	}
-	for _, uid := range userStores(bin) {
-		cmd := CommandAsUID(ctx, uid, bin, args...)
+	for _, s := range containerStores(bin)[1:] {
+		cmd := s.command(ctx, args...)
 		if cmd == nil {
 			continue
 		}
-		if userOut, userErr := runtimeOutput(cmd); userErr == nil {
-			rememberOwner(bin, id, uid)
-			return userOut, nil
+		if storeOut, storeErr := runtimeOutput(cmd); storeErr == nil {
+			rememberOwner(bin, id, s.owner)
+			return storeOut, nil
+		}
+		if ctx.Err() != nil {
+			break
 		}
 	}
 	return out, err
@@ -283,7 +287,7 @@ const listFieldSep = "\x1f"
 // parseDockerLikeList parses the `ps --format` output of dockerLikeList.
 func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 	var matches []*model.ContainerMatch
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for _, line := range listRows(out, 11) {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -317,6 +321,32 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 		})
 	}
 	return matches
+}
+
+// listRows joins the lines of a `ps --format` listing back into one row per
+// container. A field may hold a newline, which splits its row: Podman prints
+// a command as it is (a compose file's multi-line `sh -c` script), where
+// Docker and nerdctl quote it. A line continues the row before it while that
+// row still lacks fields and has room for the line's separators (a row has
+// fields-1); one that would overfill it starts the next row. The last field
+// is JSON, which never holds a raw newline, so a line after a whole row
+// isn't part of it.
+func listRows(out string, fields int) []string {
+	var rows []string
+	for _, line := range strings.Split(out, "\n") {
+		n, seps := len(rows), strings.Count(line, listFieldSep)
+		var have int
+		if n > 0 {
+			have = strings.Count(rows[n-1], listFieldSep)
+		}
+		switch {
+		case n > 0 && have < fields-1 && have+seps <= fields-1:
+			rows[n-1] += "\n" + line
+		case seps > 0:
+			rows = append(rows, line)
+		}
+	}
+	return rows
 }
 
 // unquoteCommand undoes Docker's quoting of the command (Go syntax, so inner

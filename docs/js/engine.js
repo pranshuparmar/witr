@@ -1056,12 +1056,13 @@ export function withHint(msg, exit) {
   return `${msg}\n\nFor usage and options, run: witr --help`;
 }
 
-// targetValueError mirrors target.Validate: a value that isn't empty, a
-// positive PID, a port from 1 to 65535, read as strconv.Atoi reads them (an
-// optional sign, ASCII digits, within 64 bits); "" when the value is fine.
+// targetValueError mirrors target.Validate: a value that isn't empty or only
+// spaces, a positive PID, a port from 1 to 65535, read as strconv.Atoi reads
+// them (an optional sign, ASCII digits, within 64 bits); "" when the value is
+// fine.
 export function targetValueError(t) {
   const raw = String(t.value);
-  const v = t.type === 'file' ? raw : raw.trim();
+  const v = raw.trim();
   if (v === '') return `invalid ${t.type}: must not be empty`;
   if (t.type !== 'pid' && t.type !== 'port') return '';
   let n = null;
@@ -1149,7 +1150,8 @@ function toJSON(r, engine) {
     Process: {
       PID: r.process.pid, PPID: r.process.ppid, Command: r.process.command,
       Cmdline: r.process.cmdline || '', User: r.process.user || '',
-      StartedAt: formatStartedAt(engine.now() - (r.process.startedAgo || 0) * 1000, engine.now())[1],
+      // Left out when unknown, as model.Process's omitzero does.
+      ...(r.process.startedAgo != null ? { StartedAt: formatStartedAt(engine.now() - r.process.startedAgo * 1000, engine.now())[1] } : {}),
       WorkingDir: r.process.workingDir || '', GitRepo: r.process.gitRepo || '',
       GitBranch: r.process.gitBranch || '',
       ...(r.process.gitCommit ? { GitCommit: r.process.gitCommit } : {}),
@@ -1476,7 +1478,8 @@ function allSpec(targets, flags, filters, nowMs) {
     return n;
   });
   const files = of('file');
-  if (files.includes('')) throw bad('invalid file: must not be empty', 'file', '');
+  const blankFile = files.find((f) => f.trim() === '');
+  if (blankFile !== undefined) throw bad('invalid file: must not be empty', 'file', blankFile);
   const containers = of('container');
   if (containers.includes('')) throw bad('invalid container: must not be empty', 'container', '');
   if (filters.user.includes('')) throw new Error('invalid user: must not be empty');

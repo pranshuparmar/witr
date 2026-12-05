@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -99,6 +100,25 @@ func TestSockstatStateKept(t *testing.T) {
 		if s.Port == 18096 && s.State != "CLOSE_WAIT" || s.Port == 18080 && s.State != "LISTEN" {
 			t.Errorf("socket %+v", s)
 		}
+	}
+}
+
+// A DNS server's TCP and UDP sockets on one address and port are two
+// sockets, not one.
+func TestSockstatTCPAndUDPOnOnePort(t *testing.T) {
+	sockets := map[string]model.Socket{}
+	addSockstatRow(SockstatRow{PID: 53, Proto: "udp4", Local: "127.0.0.1:53", Foreign: "*:*"}, sockets)
+	addSockstatRow(SockstatRow{PID: 53, Proto: "tcp4", Local: "127.0.0.1:53", Foreign: "*:*"}, sockets)
+	var got []string
+	for _, s := range sockets {
+		got = append(got, s.Protocol+" "+s.State)
+		if extractPID(s.Inode) != 53 {
+			t.Errorf("socket %+v: PID %d", s, extractPID(s.Inode))
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"TCP LISTEN", "UDP OPEN"}) {
+		t.Errorf("sockets = %q, want TCP LISTEN and UDP OPEN", got)
 	}
 }
 

@@ -8,7 +8,7 @@ type Process struct {
 	Command       string
 	Cmdline       string
 	Exe           string
-	StartedAt     time.Time
+	StartedAt     time.Time `json:",omitzero"` // unknown when witr can't read it, as a container's times
 	User          string
 	CPUPercent    float64
 	MemoryRSS     uint64 // In bytes
