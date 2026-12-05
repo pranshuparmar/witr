@@ -8,8 +8,8 @@ import (
 	"maps"
 	"math"
 	"os"
-	"os/user"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +20,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
@@ -468,9 +469,16 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 		}
 		spec.filter.Users = append(spec.filter.Users, u)
 		rec.Users = append(rec.Users, u)
+		// A process's owner reads as a name, or as the uid where witr
+		// couldn't name it (a user known only to the system's name
+		// services), so each form of the user matches.
 		if _, err := strconv.Atoi(u); err == nil {
-			if found, err := user.LookupId(u); err == nil {
+			if found, err := sysbin.LookupUserID(u); err == nil {
 				spec.filter.Users = append(spec.filter.Users, found.Username)
+			}
+		} else if runtime.GOOS != "windows" {
+			if found, err := sysbin.LookupUser(u); err == nil && found.Uid != "" {
+				spec.filter.Users = append(spec.filter.Users, found.Uid)
 			}
 		}
 	}

@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"os/user"
 	"strconv"
 	"strings"
 
@@ -75,7 +74,7 @@ func CommandAsUID(ctx context.Context, uid int, bin string, args ...string) *exe
 	if path == "" || !trusted {
 		return nil
 	}
-	u, err := user.LookupId(strconv.Itoa(uid))
+	u, err := sysbin.LookupUserID(strconv.Itoa(uid))
 	if err != nil {
 		return nil
 	}

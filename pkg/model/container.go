@@ -28,9 +28,7 @@ type ContainerMatch struct {
 // for a runtime without one. Docker, Podman and nerdctl take the name;
 // Kubernetes, through crictl, takes the ID.
 func ContainerLogsCommand(runtime, name, id string) string {
-	if len(id) > 12 {
-		id = id[:12]
-	}
+	id = ShortContainerID(id)
 	if name == "" {
 		name = id
 	}
@@ -49,4 +47,20 @@ func ContainerLogsCommand(runtime, name, id string) string {
 		}
 	}
 	return ""
+}
+
+// ShortContainerID is a container ID as runtimes show it: a hexadecimal ID
+// (Docker, Podman, containerd, Kubernetes) cut to its first 12 characters.
+// Other runtimes' IDs are names (LXC, LXD, Incus, Apple's container) or jail
+// numbers, and stay whole.
+func ShortContainerID(id string) string {
+	if len(id) <= 12 {
+		return id
+	}
+	for _, c := range id {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
+			return id
+		}
+	}
+	return id[:12]
 }

@@ -225,8 +225,17 @@ func pcbAddr(b []byte, vflag byte) string {
 		}
 		return a.String()
 	}
-	var raw [16]byte
-	copy(raw[:], b)
+	a := embeddedZone([16]byte(b[:16]))
+	if a.IsUnspecified() {
+		return ""
+	}
+	return a.String()
+}
+
+// embeddedZone is the IPv6 address raw with the interface index the kernel
+// keeps in bytes 2-3 of a link-local or interface- or link-local multicast
+// address moved into a zone, as netstat prints it ("fe80::1%en0").
+func embeddedZone(raw [16]byte) netip.Addr {
 	zone := ""
 	if raw[0] == 0xfe && raw[1]&0xc0 == 0x80 || raw[0] == 0xff && (raw[1]&0x0f == 0x01 || raw[1]&0x0f == 0x02) {
 		if idx := int(binary.BigEndian.Uint16(raw[2:4])); idx != 0 {
@@ -237,11 +246,19 @@ func pcbAddr(b []byte, vflag byte) string {
 			raw[2], raw[3] = 0, 0
 		}
 	}
-	a := netip.AddrFrom16(raw)
-	if a.IsUnspecified() {
-		return ""
+	return netip.AddrFrom16(raw).WithZone(zone)
+}
+
+// lsofAddr is an address lsof printed as the socket table prints it. lsof
+// prints a link-local IPv6 address as the kernel holds it, with the
+// interface index inside ("fe80:1::1"), so without this one socket would be
+// listed twice, once each way.
+func lsofAddr(addr string) string {
+	a, err := netip.ParseAddr(addr)
+	if err != nil || !a.Is6() || a.Is4In6() || a.Zone() != "" {
+		return addr
 	}
-	return a.WithZone(zone).String()
+	return embeddedZone(a.As16()).String()
 }
 
 func roundUp8(n int) int { return (n + 7) &^ 7 }

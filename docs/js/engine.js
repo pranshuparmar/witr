@@ -673,7 +673,7 @@ export class Engine {
       for (const { match: m, target } of containerTargets) {
         const inside = procs.filter((p) => p.containerId && p.containerId === m.id);
         if (inside.length === 0) {
-          const name = m.name || m.id.slice(0, 12);
+          const name = m.name || shortContainerID(m.id);
           hidden.push(target.type === 'port'
             ? fail('port', target.value, `port ${target.value} is published by container ${name}, whose processes aren't visible from here; witr --port ${target.value} shows the container`)
             : fail('container', name, `container ${name} has no process visible from here; witr --container ${name} shows the container`));
@@ -871,7 +871,7 @@ function renderEnvOnly(r, color) {
 
 // containerLogsCommand mirrors model.ContainerLogsCommand.
 function containerLogsCommand(runtime, name, id) {
-  id = (id || '').slice(0, 12);
+  id = shortContainerID(id || '');
   name = name || id;
   switch (runtime) {
     case 'docker': case 'podman': case 'nerdctl':
@@ -930,8 +930,10 @@ function commandLine(s) {
   return `${chars.slice(0, 1000).join('')} … (${chars.length - 1000} more characters)`;
 }
 
+// shortContainerID mirrors model.ShortContainerID: only a hexadecimal ID is
+// cut to 12 characters; other runtimes' IDs are names or jail numbers.
 function shortContainerID(id) {
-  return id && id.length > 12 ? id.slice(0, 12) : id;
+  return id && id.length > 12 && /^[0-9a-fA-F]+$/.test(id) ? id.slice(0, 12) : id;
 }
 
 function renderContainerFallback(label, m, color, verbose, engine) {

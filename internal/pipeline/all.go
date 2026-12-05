@@ -15,6 +15,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -59,7 +60,7 @@ var (
 	gone               = procpkg.Gone
 	elevated           = procpkg.Elevated
 	prefetch           = procpkg.Prefetch
-	lookupUser         = func(name string) error { _, err := user.Lookup(name); return err }
+	lookupUser         = func(name string) error { _, err := sysbin.LookupUser(name); return err }
 	// orphansKeepParentPID is whether an orphan keeps its exited parent's
 	// PID, as on Windows. Elsewhere it is re-parented, so a listed
 	// descendant of witr is always witr's own.
@@ -256,7 +257,7 @@ func elevateHint() string {
 func hiddenContainer(c ContainerTarget) model.SnapshotError {
 	name := c.Match.Name
 	if name == "" {
-		name = shortContainerID(c.Match.ID)
+		name = model.ShortContainerID(c.Match.ID)
 	}
 	if c.Target.Type == model.TargetPort {
 		return model.SnapshotError{
@@ -269,13 +270,6 @@ func hiddenContainer(c ContainerTarget) model.SnapshotError {
 		Target: &model.Target{Type: model.TargetContainer, Value: name},
 		Error:  fmt.Sprintf("container %s has no process visible from here; witr --container %s shows the container", name, name),
 	}
-}
-
-func shortContainerID(id string) string {
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
 }
 
 // ownProcesses finds witr and what it started, by the listed parent PIDs.

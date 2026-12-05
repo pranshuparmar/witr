@@ -484,6 +484,10 @@ type containerInspect struct {
 	State struct {
 		Pid       int
 		StartedAt string
+		// Set for a container with a healthcheck; Podman before 4 named it
+		// Healthcheck.
+		Health      *inspectHealth
+		Healthcheck *inspectHealth
 	}
 	RestartCount int
 	HostConfig   struct {
@@ -496,6 +500,11 @@ type containerInspect struct {
 		Labels      map[string]string
 		Healthcheck json.RawMessage
 	}
+}
+
+// inspectHealth is a container's health in its inspect document.
+type inspectHealth struct {
+	Status string
 }
 
 const inspectCacheTTL = 2 * time.Second
@@ -684,8 +693,8 @@ func parseContainerInspect(doc []byte) (containerInspect, bool) {
 
 // dockerLikeEnrich fills in what only `<bin> inspect` reports: the actual
 // start time (the list scan only gives creation time, misleading for a
-// container that was stopped and restarted later), the restart count and the
-// restart policy.
+// container that was stopped and restarted later), the restart count, the
+// restart policy, and the health of a container `ps` shows none for.
 func dockerLikeEnrich(bin string, match *model.ContainerMatch) {
 	if match == nil || match.ID == "" {
 		return
@@ -696,8 +705,18 @@ func dockerLikeEnrich(bin string, match *model.ContainerMatch) {
 }
 
 // applyDockerInspect copies the start time, restart count and restart policy
-// from a container's inspect document.
+// from a container's inspect document. `ps` shows a health state only for a
+// running container that isn't paused, so a paused or restarting one with a
+// healthcheck takes its last state from here, not read as having none.
 func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
+	if match.Health == "" {
+		for _, h := range []*inspectHealth{c.State.Health, c.State.Healthcheck} {
+			if h != nil && h.Status != "" {
+				match.Health = strings.ToLower(h.Status)
+				break
+			}
+		}
+	}
 	if t, err := time.Parse(time.RFC3339Nano, c.State.StartedAt); err == nil && !t.IsZero() {
 		match.StartedAt = t
 	}

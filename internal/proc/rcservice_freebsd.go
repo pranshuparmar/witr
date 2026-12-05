@@ -296,6 +296,9 @@ var processNames = func(pid int) (comm string, argv []string) {
 // own. For a script, the interpreter must be running it. A script that names
 // no program is taken to start one named after itself.
 func runsService(pid int, svc rcService) bool {
+	if !inServiceJail(pid, svc) {
+		return false
+	}
 	comm, argv := processNames(pid)
 	arg0 := ""
 	if len(argv) > 0 {
@@ -314,6 +317,25 @@ func runsService(pid int, svc rcService) bool {
 		return false
 	}
 	return slices.ContainsFunc(argv[1:], func(a string) bool { return a == program })
+}
+
+// processJail is the JID of the jail a process runs in, 0 for witr's own
+// (kernelJID), and whether it could be read; jailName names a JID's jail.
+// Variables for tests.
+var (
+	processJail = kernelJID
+	jailName    = func(jid int) string { return resolveJailName(strconv.Itoa(jid)) }
+)
+
+// inServiceJail reports whether pid runs where svc's script looks for it.
+// check_pidfile counts only a process that ps shows with JID 0, in rc.subr's
+// own jail, or, for a service run in a jail of its own (<name>_svcj), one in
+// that jail, svcj-<name>. So a jailed process whose PID is in the host's
+// pidfile isn't the host's service. A JID that can't be read rules nothing
+// out.
+func inServiceJail(pid int, svc rcService) bool {
+	jid, ok := processJail(pid)
+	return !ok || jid == 0 || jailName(jid) == "svcj-"+svc.name
 }
 
 // isProgram reports whether a process whose first argument is arg0 and whose

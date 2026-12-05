@@ -100,7 +100,8 @@ func ListProcesses() ([]model.Process, error) {
 		if displayName == "" {
 			continue
 		}
-		if cmdline == "" {
+		displayName = undefunct(pid, displayName)
+		if cmdline == "" || cmdline == defunctName {
 			cmdline = displayName
 		}
 
@@ -160,6 +161,7 @@ func ListProcessSnapshot() ([]model.Process, error) {
 			if base := binaryBasename(command); base != "" {
 				command = base
 			}
+			command = undefunct(pid, command)
 		}
 		processes = append(processes, model.Process{
 			PID:     pid,

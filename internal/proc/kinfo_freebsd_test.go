@@ -178,3 +178,14 @@ func TestEmptyEnvAndLongArgs(t *testing.T) {
 		t.Errorf("ReadProcess: EnvUnreadable %v, Cmdline %d bytes; want readable and whole", p.EnvUnreadable, len(p.Cmdline))
 	}
 }
+
+// ki_jid is 0 for witr's own process, outside a jail or in one, as ps shows
+// it; a PID no process has can't be read.
+func TestKernelJID(t *testing.T) {
+	if jid, ok := kernelJID(os.Getpid()); !ok || jid != 0 {
+		t.Errorf("kernelJID(own PID) = %d, %v; want 0, true", jid, ok)
+	}
+	if jid, ok := kernelJID(2147483646); ok {
+		t.Errorf("kernelJID(no such PID) = %d, true", jid)
+	}
+}

@@ -12,14 +12,14 @@ import (
 // NO_COLOR convention) AND the destination is an interactive terminal — so
 // piping or redirecting to a file yields clean text with no escape codes. When
 // color is enabled it also ensures the terminal will interpret the sequences (a
-// no-op outside Windows). The terminal setup is idempotent, so calling this on
-// each render path is harmless.
+// no-op outside Windows), and leaves color off for a console that won't. The
+// terminal setup is idempotent, so calling this on each render path is
+// harmless.
 func useColor(flags appFlags, w io.Writer) bool {
 	if flags.noColor || os.Getenv("NO_COLOR") != "" || !isTerminal(w) {
 		return false
 	}
-	enableVirtualTerminal(w)
-	return true
+	return enableVirtualTerminal(w)
 }
 
 // isTerminal reports whether w is an interactive terminal/console rather than a

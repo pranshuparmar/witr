@@ -135,24 +135,6 @@ func TestFindLongHexID(t *testing.T) {
 	}
 }
 
-func TestShortID(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		in, want string
-	}{
-		{"a1b2c3d4e5f6a1b2c3d4e5f6", "a1b2c3d4e5f6"},
-		{"a1b2c3d4e5f6", "a1b2c3d4e5f6"},
-		{"a1b2", "a1b2"},
-		{"", ""},
-	}
-	for _, tt := range tests {
-		if got := shortID(tt.in); got != tt.want {
-			t.Errorf("shortID(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
 func TestIsValidContainerID(t *testing.T) {
 	tests := []struct {
 		in   string
@@ -316,8 +298,9 @@ func TestDedupeContainersKeepsSameNamedContainers(t *testing.T) {
 // A lookup that finds nothing running can name the stopped containers that
 // match, once each, from the engine's own runtime.
 func TestStoppedContainers(t *testing.T) {
-	orig := listAllRuntimeContainers
-	defer func() { listAllRuntimeContainers = orig }()
+	orig, origRuntimes := listAllRuntimeContainers, registeredRuntimes
+	defer func() { listAllRuntimeContainers, registeredRuntimes = orig, origRuntimes }()
+	registeredRuntimes = nil
 	lists := map[string][]*model.ContainerMatch{
 		"podman": {
 			{Runtime: "podman", ID: "aa11", Name: "migrate", State: "exited", Status: "Exited (0) 2 hours ago"},

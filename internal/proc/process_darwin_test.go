@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // lsof is asked only for an executable proc_pidpath can't name; its first
@@ -330,5 +332,58 @@ func TestReadProcessGone(t *testing.T) {
 	_, err := ReadProcess(pid)
 	if err == nil || err.Error() != fmt.Sprintf("process %d does not exist", pid) {
 		t.Errorf("ReadProcess(%d) error = %v", pid, err)
+	}
+}
+
+// ps names a zombie "<defunct>"; witr names it after the command the kernel
+// still keeps for it, in the report and in both process lists, as on Linux.
+func TestZombieKeepsItsName(t *testing.T) {
+	cmd := exec.Command("/usr/bin/true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Wait() })
+	pid := cmd.Process.Pid
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		p, err := ReadProcess(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Health == "zombie" {
+			if p.Command != "true" || p.Cmdline != "true" {
+				t.Errorf("ReadProcess: Command %q, Cmdline %q; want \"true\" for both", p.Command, p.Cmdline)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d never became a zombie (health %q)", pid, p.Health)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for name, list := range map[string]func() ([]model.Process, error){
+		"ListProcesses":       ListProcesses,
+		"ListProcessSnapshot": ListProcessSnapshot,
+	} {
+		procs, err := list()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		found := false
+		for _, p := range procs {
+			if p.PID != pid {
+				continue
+			}
+			found = true
+			if p.Command != "true" {
+				t.Errorf("%s: Command %q, want \"true\"", name, p.Command)
+			}
+			if name == "ListProcesses" && p.Cmdline != "true" {
+				t.Errorf("%s: Cmdline %q, want \"true\"", name, p.Cmdline)
+			}
+		}
+		if !found {
+			t.Errorf("%s: pid %d not listed", name, pid)
+		}
 	}
 }

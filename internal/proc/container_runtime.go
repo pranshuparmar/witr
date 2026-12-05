@@ -30,6 +30,12 @@ type checkedLister interface {
 	listChecked() ([]*model.ContainerMatch, error)
 }
 
+// stoppedLister is a runtime that can also list its instances that exist but
+// aren't running, which StoppedContainers names when nothing running matches.
+type stoppedLister interface {
+	listStopped() []*model.ContainerMatch
+}
+
 // listingCommand starts toolListing's command. A variable for tests.
 var listingCommand = sysbin.Tool
 

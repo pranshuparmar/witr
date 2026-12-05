@@ -14,6 +14,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/launchd"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
+	"golang.org/x/sys/unix"
 )
 
 func ReadProcess(pid int) (model.Process, error) {
@@ -125,7 +126,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	if displayName == "" {
 		displayName = extractExecutableName(cmdline)
 	}
-	if cmdline == "" {
+	displayName = undefunct(pid, displayName)
+	if cmdline == "" || cmdline == defunctName {
 		cmdline = displayName
 	}
 
@@ -328,6 +330,32 @@ func processRow(pid int) (string, error) {
 		return "", fmt.Errorf("process %d not found", pid)
 	}
 	return line, nil
+}
+
+// defunctName is what ps prints as a zombie's comm and args.
+const defunctName = "<defunct>"
+
+// undefunct is name, unless ps named the process "<defunct>" (a zombie): then
+// the command name the kernel still keeps for it, as Linux's stat gives a
+// zombie's.
+func undefunct(pid int, name string) string {
+	if name != defunctName {
+		return name
+	}
+	if c := kernelComm(pid); c != "" {
+		return c
+	}
+	return name
+}
+
+// kernelComm returns the command name the kernel keeps for pid (p_comm, cut to
+// 16 bytes), or "". A variable for tests.
+var kernelComm = func(pid int) string {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(kp.Proc.P_pid) != pid {
+		return ""
+	}
+	return cString(kp.Proc.P_comm[:])
 }
 
 // processComm returns ps's comm for pid (its executable path), or "".

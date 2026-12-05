@@ -54,11 +54,9 @@ func containerStateTag(match *model.ContainerMatch) string {
 	return ""
 }
 
+// ShortContainerID is model.ShortContainerID.
 func ShortContainerID(id string) string {
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
+	return model.ShortContainerID(id)
 }
 
 // FormatContainerLine produces the value rendered after "Container   : ", in

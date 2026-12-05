@@ -3,6 +3,8 @@ package proc
 import (
 	"strings"
 	"unicode"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // detectContainerFromCmdline names the container runtime a process belongs to,
@@ -45,7 +47,7 @@ func detectContainerFromCmdline(exe, cmdline string) string {
 			if name := resolveContainerName(id, "crictl"); name != "" {
 				return "k8s: " + name
 			}
-			return "k8s (" + shortID(id) + ")"
+			return "k8s (" + model.ShortContainerID(id) + ")"
 		}
 		return "kubernetes"
 	case prog["colima"]:

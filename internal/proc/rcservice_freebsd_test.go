@@ -63,9 +63,10 @@ func TestRunsService(t *testing.T) {
 		10: {"", nil}, // gone
 		11: {"nginx", []string{"/usr/local/sbin/nginx-debug"}},
 	}
-	old := processNames
-	t.Cleanup(func() { processNames = old })
+	old, oldJail := processNames, processJail
+	t.Cleanup(func() { processNames, processJail = old, oldJail })
 	processNames = func(pid int) (string, []string) { return procs[pid].comm, procs[pid].argv }
+	processJail = func(int) (int, bool) { return 0, true }
 
 	nginx := rcService{name: "nginx", program: "/usr/local/sbin/nginx"}
 	svd := rcService{name: "sv", program: "/usr/local/bin/svd", interp: "/usr/local/bin/python3.11"}
@@ -92,6 +93,35 @@ func TestRunsService(t *testing.T) {
 	} {
 		if got := runsService(c.pid, c.svc); got != c.want {
 			t.Errorf("runsService(%d %q, %+v) = %v, want %v", c.pid, procs[c.pid].argv, c.svc, got, c.want)
+		}
+	}
+}
+
+// check_pidfile counts only a process in rc.subr's own jail (JID 0 as ps shows
+// it), or one in a jailed service's own jail, svcj-<name>: a jailed nginx
+// whose PID is in the host's pidfile isn't the host's nginx.
+func TestRunsServiceOnlyInItsJail(t *testing.T) {
+	oldNames, oldJail, oldName := processNames, processJail, jailName
+	t.Cleanup(func() { processNames, processJail, jailName = oldNames, oldJail, oldName })
+	processNames = func(int) (string, []string) { return "nginx", []string{"/usr/local/sbin/nginx"} }
+	jids := map[int]int{1: 0, 2: 7, 3: 8} // PID 4's can't be read
+	processJail = func(pid int) (int, bool) { jid, ok := jids[pid]; return jid, ok }
+	jailName = func(jid int) string { return map[int]string{7: "www", 8: "svcj-nginx"}[jid] }
+
+	nginx := rcService{name: "nginx", program: "/usr/local/sbin/nginx"}
+	for _, c := range []struct {
+		pid  int
+		svc  rcService
+		want bool
+	}{
+		{1, nginx, true},
+		{2, nginx, false},
+		{3, nginx, true},
+		{3, rcService{name: "web", program: "/usr/local/sbin/nginx"}, false},
+		{4, nginx, true},
+	} {
+		if got := runsService(c.pid, c.svc); got != c.want {
+			t.Errorf("runsService(%d in JID %d, %s) = %v, want %v", c.pid, jids[c.pid], c.svc.name, got, c.want)
 		}
 	}
 }

@@ -197,10 +197,10 @@ func parseLsofPorts(out string) []model.OpenPort {
 			ports = append(ports, model.OpenPort{
 				PID:           pid,
 				Port:          port,
-				Address:       addr,
+				Address:       lsofAddr(addr),
 				Protocol:      protocol,
 				State:         state,
-				RemoteAddress: remoteAddr,
+				RemoteAddress: lsofAddr(remoteAddr),
 				RemotePort:    remotePort,
 			})
 		}

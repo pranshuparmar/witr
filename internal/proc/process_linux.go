@@ -79,7 +79,7 @@ func ReadProcess(pid int) (model.Process, error) {
 				if name := resolveContainerName(containerID, "docker"); name != "" {
 					container = name
 				} else {
-					container = "docker (" + shortID(containerID) + ")"
+					container = "docker (" + model.ShortContainerID(containerID) + ")"
 				}
 			}
 
@@ -90,7 +90,7 @@ func ReadProcess(pid int) (model.Process, error) {
 				if name := resolveContainerName(containerID, "podman"); name != "" {
 					container = name
 				} else {
-					container = "podman (" + shortID(containerID) + ")"
+					container = "podman (" + model.ShortContainerID(containerID) + ")"
 				}
 			}
 
@@ -102,7 +102,7 @@ func ReadProcess(pid int) (model.Process, error) {
 				if name := resolveContainerName(containerID, "crictl"); name != "" {
 					container = "k8s: " + name
 				} else {
-					container = "k8s (" + shortID(containerID) + ")"
+					container = "k8s (" + model.ShortContainerID(containerID) + ")"
 				}
 			}
 
@@ -117,7 +117,7 @@ func ReadProcess(pid int) (model.Process, error) {
 				if name := resolveContainerName(containerID, "nerdctl"); name != "" {
 					container = name
 				} else {
-					container = "containerd (" + shortID(containerID) + ")"
+					container = "containerd (" + model.ShortContainerID(containerID) + ")"
 				}
 			}
 

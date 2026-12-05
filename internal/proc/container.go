@@ -61,8 +61,9 @@ var listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
 }
 
 // StoppedContainers returns the containers matching query, as ResolveContainer
-// matches them, that exist but aren't running, from Podman, Docker and
-// nerdctl: what a lookup that found nothing running can point to.
+// matches them, that exist but aren't running: from Podman, Docker and
+// nerdctl, and from the other runtimes that can list them (stoppedLister).
+// That's what a lookup that found nothing running can point to.
 func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 	q := strings.ToLower(query)
 	bins := []string{"podman", "docker", "nerdctl"}
@@ -84,7 +85,35 @@ func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 	for _, list := range found {
 		out = append(out, list...)
 	}
+	for _, rt := range registeredRuntimes {
+		sl, ok := rt.(stoppedLister)
+		if !ok || !rt.Available() {
+			continue
+		}
+		for _, c := range sl.listStopped() {
+			if matchContainer(c, q, exact) {
+				out = append(out, c)
+			}
+		}
+	}
 	return dedupeContainers(out)
+}
+
+// instancesByState splits LXC, LXD or Incus instances into those that are up,
+// as Docker's ps lists containers, and those with nothing running, which
+// StoppedContainers names. Only stopped, aborting (LXC's way to stopped) and
+// error (LXD's and Incus's) are down: an instance starting, stopping or
+// frozen still has its processes.
+func instancesByState(all []*model.ContainerMatch) (up, stopped []*model.ContainerMatch) {
+	for _, c := range all {
+		switch strings.ToLower(c.State) {
+		case "stopped", "aborting", "error":
+			stopped = append(stopped, c)
+		default:
+			up = append(up, c)
+		}
+	}
+	return up, stopped
 }
 
 // runningState reports whether a container in state is still up: running,
@@ -332,15 +361,6 @@ func findLongHexID(s string) string {
 		}
 	}
 	return ""
-}
-
-// shortID returns the first 12 characters of a container ID, or the full
-// string if it is shorter than 12 characters.
-func shortID(id string) string {
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
 }
 
 // extractFlagValue extracts the value of a specific flag from a command line string.

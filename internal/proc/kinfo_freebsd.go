@@ -24,6 +24,7 @@ const (
 	kiPIDOff   = 72
 	kiCommOff  = 447
 	kiCommLen  = 20 // COMMLEN + 1
+	kiJIDOff   = 592
 )
 
 // struct kinfo_file's descriptor number, and the numbers it gives the entries
@@ -107,6 +108,17 @@ func kernelName(pid int) string {
 		return ""
 	}
 	return names[pid]
+}
+
+// kernelJID returns the JID of the jail pid runs in (ki_jid) from
+// kern.proc.pid, and whether it could be read. As ps's jid column, it is 0 for
+// a process in witr's own jail, the host included.
+func kernelJID(pid int) (int, bool) {
+	buf, err := unix.SysctlRaw("kern.proc.pid", pid)
+	if err != nil || len(buf) < kiProcSize || readInt32(buf, 0) != kiProcSize || readInt32(buf, kiPIDOff) != pid {
+		return 0, false
+	}
+	return readInt32(buf, kiJIDOff), true
 }
 
 // kernelArgs returns pid's arguments from kern.proc.args, all of them.

@@ -78,6 +78,32 @@ func TestApplyDockerInspect(t *testing.T) {
 	}
 }
 
+// A paused or restarting container's `ps` status has no health, so its
+// healthcheck comes from inspect, which keeps the last state (Podman before 4
+// calls it Healthcheck); one without a healthcheck still has none, and a
+// health `ps` showed is kept.
+func TestApplyDockerInspectHealth(t *testing.T) {
+	for _, tt := range []struct {
+		name, listed, doc, want string
+	}{
+		{"docker paused", "", `{"State":{"Health":{"Status":"healthy"}}}`, "healthy"},
+		{"podman 3", "", `{"State":{"Healthcheck":{"Status":"unhealthy"}}}`, "unhealthy"},
+		{"podman without one", "", `{"State":{"Health":{"Status":"","Log":null}}}`, ""},
+		{"no healthcheck", "", `{"State":{}}`, ""},
+		{"ps showed one", "starting", `{"State":{"Health":{"Status":"healthy"}}}`, "starting"},
+	} {
+		d, ok := parseContainerInspect([]byte(tt.doc))
+		if !ok {
+			t.Fatalf("%s: parseContainerInspect failed", tt.name)
+		}
+		m := &model.ContainerMatch{State: "paused", Health: tt.listed}
+		applyDockerInspect(m, d)
+		if m.Health != tt.want {
+			t.Errorf("%s: health %q, want %q", tt.name, m.Health, tt.want)
+		}
+	}
+}
+
 // A command may contain "|" (sh -c 'a | b'); the fields after it must not
 // shift, or the state, ports and Compose labels come out wrong.
 func TestParseDockerLikeList(t *testing.T) {

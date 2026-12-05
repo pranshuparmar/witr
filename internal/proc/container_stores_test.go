@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // fakeRuntime writes a stand-in for bin that runs script, first on PATH.
@@ -296,6 +297,40 @@ func TestLXDNeedsItsDaemonSocket(t *testing.T) {
 	defer l.Close()
 	if !(lxdRuntime{}).Available() {
 		t.Error("LXD unavailable with its daemon's socket")
+	}
+}
+
+// LXC, LXD and Incus list stopped instances too: those aren't matches, as
+// Docker's ps lists only running containers, but what StoppedContainers
+// names. A frozen, starting or stopping instance is up, as a paused or
+// restarting container is: its processes still run.
+func TestInstanceRuntimesListStoppedApart(t *testing.T) {
+	fakeRuntime(t, "incus", `echo '[{"name":"web","status":"Running"},{"name":"cache","status":"Frozen"},{"name":"old","status":"Stopped"},{"name":"broken","status":"Error"}]'`+"\n")
+	fakeRuntime(t, "lxc-ls", `printf '%s\n' 'NAME  STATE   IPV4 IPV6 ' 'bb    RUNNING -    -    ' 'gone  STOPPED -    -    ' 'boot  STARTING -   -    ' 'halt  STOPPING -   -    '`+"\n")
+	names := func(ms []*model.ContainerMatch) string {
+		var n []string
+		for _, m := range ms {
+			n = append(n, m.Name)
+		}
+		return strings.Join(n, ",")
+	}
+	for _, c := range []struct {
+		rt interface {
+			checkedLister
+			stoppedLister
+		}
+		up, stopped string
+	}{
+		{incusRuntime{}, "web,cache", "old,broken"},
+		{lxcRuntime{}, "bb,boot,halt", "gone"},
+	} {
+		up, err := c.rt.listChecked()
+		if err != nil || names(up) != c.up {
+			t.Errorf("%T up: %s, %v; want %s", c.rt, names(up), err, c.up)
+		}
+		if got := names(c.rt.listStopped()); got != c.stopped {
+			t.Errorf("%T stopped: %s, want %s", c.rt, got, c.stopped)
+		}
 	}
 }
 

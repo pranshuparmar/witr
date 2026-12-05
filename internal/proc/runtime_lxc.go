@@ -16,10 +16,10 @@ type lxcRuntime struct{}
 func (lxcRuntime) Name() string    { return "lxc" }
 func (lxcRuntime) Available() bool { return binAvailable("lxc-ls") }
 
-// List uses lxc-ls's table of every container's name, state and addresses
-// (lxc-ls has no JSON output). Image and PID aren't part of the listing — PID
-// is filled in lazily via HostPID, image is left empty since classic LXC
-// doesn't track image metadata after create.
+// List uses lxc-ls's table of the containers that are up: name, state and
+// addresses (lxc-ls has no JSON output). Image and PID aren't part of the
+// listing — PID is filled in lazily via HostPID, image is left empty since
+// classic LXC doesn't track image metadata after create.
 func (lxcRuntime) List() []*model.ContainerMatch {
 	ms, _ := lxcRuntime{}.listChecked()
 	return ms
@@ -28,6 +28,20 @@ func (lxcRuntime) List() []*model.ContainerMatch {
 // listChecked is List with a RuntimeTimeoutError when lxc-ls didn't answer
 // in time.
 func (lxcRuntime) listChecked() ([]*model.ContainerMatch, error) {
+	all, err := lxcListAll()
+	up, _ := instancesByState(all)
+	return up, err
+}
+
+// listStopped is lxc-ls's containers that aren't up.
+func (lxcRuntime) listStopped() []*model.ContainerMatch {
+	all, _ := lxcListAll()
+	_, stopped := instancesByState(all)
+	return stopped
+}
+
+// lxcListAll is every container lxc-ls lists, whatever its state.
+func lxcListAll() ([]*model.ContainerMatch, error) {
 	out, err := toolListing("lxc-ls", "lxc-ls", "--fancy", "--fancy-format", "NAME,STATE,IPV4,IPV6")
 	if err != nil {
 		return nil, timeoutOf(err)

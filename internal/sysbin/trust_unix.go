@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -21,7 +20,7 @@ var (
 	lstat      = os.Lstat
 	stat       = os.Stat
 	readlink   = os.Readlink
-	lookupUser = user.Lookup
+	lookupUser = LookupUser
 )
 
 // maxLinks bounds the symlinks Trusted follows, as the kernel does.
@@ -288,13 +287,7 @@ func RunAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
 
 // userGroups lists the IDs of the groups the user name belongs to. A variable
 // for tests.
-var userGroups = func(name string) ([]string, error) {
-	u, err := lookupUser(name)
-	if err != nil {
-		return nil, err
-	}
-	return u.GroupIds()
-}
+var userGroups = GroupIDs
 
 // maxGroups is how many groups a process may have, where the kernel allows
 // fewer than a user can belong to: macOS's NGROUPS (kern.ngroups) is 16, and

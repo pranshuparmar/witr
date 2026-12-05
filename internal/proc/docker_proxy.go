@@ -21,7 +21,7 @@ func resolveDockerProxyContainer(cmdline string) string {
 	if c == nil {
 		return ""
 	}
-	return "forwards to docker: " + c.Name + " (id " + shortID(c.ID) + ")"
+	return "forwards to docker: " + c.Name + " (id " + model.ShortContainerID(c.ID) + ")"
 }
 
 // portForwarders are processes that hold host ports for containers, each

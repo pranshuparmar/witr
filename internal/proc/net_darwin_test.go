@@ -4,6 +4,7 @@ package proc
 
 import (
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -118,6 +119,39 @@ func TestMissingPorts(t *testing.T) {
 	got := missingPorts(parseNetstatSockets(sampleNetstat), parseLsofPorts(sampleLsof))
 	if !slices.Equal(got, want) {
 		t.Errorf("missingPorts =\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// lsof prints a link-local address with the kernel's interface index inside
+// it ("fe80:1::1"); the socket table and netstat print it with a zone
+// ("fe80::1%lo0"). Both name one socket, which is listed once, in the
+// socket table's form.
+func TestLinkLocalSocketListedOnce(t *testing.T) {
+	zone := "1"
+	if ifc, err := net.InterfaceByIndex(1); err == nil {
+		zone = ifc.Name
+	}
+	lsof := "COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n" +
+		"Python  30166 me    3u  IPv6 0x3      0t0  TCP [fe80:1::1]:47311 (LISTEN)\n" +
+		"Python  30166 me    4u  IPv6 0x4      0t0  TCP [fe80:1::1]:47311->[fe80:1::2]:5000 (ESTABLISHED)\n" +
+		"Python  30166 me    5u  IPv6 0x5      0t0  UDP [fe80:7fff::9]:5353\n"
+	owned := parseLsofPorts(lsof)
+	want := []model.OpenPort{
+		{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "LISTEN"},
+		{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "fe80::2%" + zone, RemotePort: 5000},
+		{PID: 30166, Port: 5353, Address: "fe80::9%32767", Protocol: "UDP", State: "OPEN"},
+	}
+	if !slices.Equal(owned, want) {
+		t.Errorf("parseLsofPorts =\n%+v\nwant\n%+v", owned, want)
+	}
+	table := []model.OpenPort{{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "LISTEN"}}
+	if extra := missingPorts(table, owned); len(extra) != 0 {
+		t.Errorf("a link-local socket is listed twice: %+v", extra)
+	}
+	for _, a := range []string{"fe80::1%lo0", "::1", "::", "192.168.1.2", "0.0.0.0", "2001:db8::1"} {
+		if got := lsofAddr(a); got != a {
+			t.Errorf("lsofAddr(%q) = %q, want it unchanged", a, got)
+		}
 	}
 }
 
