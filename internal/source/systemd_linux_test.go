@@ -272,6 +272,10 @@ func TestUnitLogs(t *testing.T) {
 		{1000, "app.service", 0, "journalctl _UID=0 _SYSTEMD_USER_UNIT=app.service + _UID=0 USER_UNIT=app.service"},
 		{1000, "cron.service", -1, "journalctl -u cron.service"},
 		{1000, "init.scope", -1, ""},
+		{1000, "init.scope", 1000, ""}, // the reader's own systemd --user
+		{1000, "init.scope", 1001, ""}, // another user's systemd --user
+		{0, "init.scope", 1001, ""},
+		{1000, "", 1001, ""},
 		{1000, `myapp@foo\x2dbar.service`, -1, `journalctl -u 'myapp@foo\x2dbar.service'`},
 		{1000, `myapp@foo\x2dbar.service`, 1000, `journalctl --user -u 'myapp@foo\x2dbar.service'`},
 		{0, `myapp@foo\x2dbar.service`, 1000, `journalctl _UID=1000 '_SYSTEMD_USER_UNIT=myapp@foo\x2dbar.service' + _UID=1000 'USER_UNIT=myapp@foo\x2dbar.service'`},

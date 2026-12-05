@@ -199,9 +199,11 @@ func commandWord(s string) string {
 // powerShellWord quotes s for PowerShell when it needs it (always, when
 // always is set), in single quotes, where only a single quote is special.
 // PowerShell takes the typographic single quotes (U+2018 to U+201B) as
-// single quotes too, so each of them is doubled as well.
+// single quotes too, so each of them is doubled as well. A comma is quoted:
+// unquoted, web,api is an array, which a script (npm's pm2.ps1 shim) passes
+// on as "web api".
 func powerShellWord(s string, always bool) string {
-	if !always && s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:+,=-") == "" {
+	if !always && s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:+=-") == "" {
 		return s
 	}
 	return "'" + powerShellQuotes.Replace(s) + "'"

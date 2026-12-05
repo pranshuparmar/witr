@@ -69,9 +69,13 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 // uid of the user whose manager it is). --user means the reader's own journal,
 // so another user's unit is named by what --user -u matches for that user: the
 // unit's own messages, and its manager's about it. Root, and members of the
-// adm or systemd-journal groups, can read them.
+// adm or systemd-journal groups, can read them. A manager's own init.scope
+// has no logs line, whoever's manager it is (journalLogs).
 func unitLogs(unit string, manager int) string {
-	if unit != "" && manager >= 0 && manager != geteuid() {
+	if unit == "" || unit == "init.scope" {
+		return ""
+	}
+	if manager >= 0 && manager != geteuid() {
 		return fmt.Sprintf("journalctl _UID=%d %s + _UID=%d %s",
 			manager, shellWord("_SYSTEMD_USER_UNIT="+unit), manager, shellWord("USER_UNIT="+unit))
 	}

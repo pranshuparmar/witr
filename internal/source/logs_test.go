@@ -122,6 +122,7 @@ func TestPowerShellWordTypographicQuotes(t *testing.T) {
 		"a\u2018b\u201ac\u201bd":     "'a\u2018\u2018b\u201a\u201ac\u201b\u201bd'",
 		"it's":                       "'it''s'",
 		"web":                        "web",
+		"web,api":                    "'web,api'", // an array unquoted
 	} {
 		if got := powerShellWord(in, false); got != want {
 			t.Errorf("powerShellWord(%q) = %q, want %q", in, got, want)
