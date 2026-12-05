@@ -8,10 +8,35 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
+
+// requireRootOwnedTmp skips a test that makes its folders in /tmp when /tmp,
+// or a folder above it, isn't root's. In a Nix build sandbox / and /tmp belong
+// to uid 65534 (root outside the sandbox), so witr rightly calls every folder
+// below them changeable by others, and the test can't make one it trusts.
+func requireRootOwnedTmp(t *testing.T) {
+	t.Helper()
+	tmp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Skipf("no /tmp: %v", err)
+	}
+	for d := tmp; ; d = filepath.Dir(d) {
+		fi, err := os.Stat(d)
+		if err != nil {
+			t.Skipf("can't read %s: %v", d, err)
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Uid != 0 {
+			t.Skipf("%s belongs to uid %d, not root (a build sandbox?), so witr trusts no folder below it", d, st.Uid)
+		}
+		if d == "/" {
+			return
+		}
+	}
+}
 
 // witr connects only to a socket that is one and is its user's own, by the
 // path the socket has once links are resolved.
@@ -19,6 +44,7 @@ func TestTmuxClientChecksTheSocket(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("checks the unprivileged rules")
 	}
+	requireRootOwnedTmp(t)
 	dir, err := os.MkdirTemp("/tmp", "witre2e-tmux")
 	if err != nil {
 		t.Fatal(err)
@@ -90,6 +116,7 @@ func TestHeldBy(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("the folders are root's")
 	}
+	requireRootOwnedTmp(t)
 	me := os.Geteuid()
 	base, err := os.MkdirTemp("/tmp", "witre2e-held")
 	if err != nil {
@@ -146,6 +173,7 @@ func TestHeldBy(t *testing.T) {
 // swapped between witr's check and tmux's connect, so witr doesn't ask that
 // server: the description shows the session id from TMUX and names the folder.
 func TestTmuxSocketInOpenFolder(t *testing.T) {
+	requireRootOwnedTmp(t)
 	base, err := os.MkdirTemp("/tmp", "witre2e-open")
 	if err != nil {
 		t.Fatal(err)

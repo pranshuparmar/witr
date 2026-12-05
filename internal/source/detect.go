@@ -247,7 +247,8 @@ func detect(ancestry []model.Process) model.Source {
 	// A cron daemon or process manager above the target says more than the
 	// session, shell or init system that runs it, so it comes right after
 	// containers. The generic supervisor check stays behind the init systems
-	// to avoid false positives.
+	// and Windows' service manager to avoid false positives, and so that a
+	// manager they run (nssm as a Windows service) is credited to them.
 	if src := detectContainer(ancestry); src != nil {
 		return *src
 	}
@@ -269,13 +270,13 @@ func detect(ancestry []model.Process) model.Source {
 	if src := detectBsdRc(ancestry); src != nil {
 		return *src
 	}
+	if src := detectWindowsService(ancestry); src != nil {
+		return *src
+	}
 	if src := detectSupervisor(ancestry); src != nil {
 		return *src
 	}
 	if src := detectCron(ancestry); src != nil {
-		return *src
-	}
-	if src := detectWindowsService(ancestry); src != nil {
 		return *src
 	}
 	if src := detectInit(ancestry); src != nil {

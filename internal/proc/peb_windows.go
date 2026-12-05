@@ -5,6 +5,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -376,6 +377,23 @@ func getProcessImageName(handle syscall.Handle) string {
 		return ""
 	}
 	return syscall.UTF16ToString(buf[:size])
+}
+
+// ImagePath is the full path of pid's executable, or "" when witr may not
+// open the process or no process has the PID.
+func ImagePath(pid int) string {
+	if pid <= 0 || uint64(pid) > math.MaxUint32 {
+		return ""
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	if !isPID(h, pid) {
+		return ""
+	}
+	return getProcessImageName(syscall.Handle(h))
 }
 
 func getInfoFromSnapshot(pid int) (processSnapshot, error) {

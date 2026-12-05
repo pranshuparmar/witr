@@ -6,8 +6,10 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -284,5 +286,41 @@ func TestUnitLogs(t *testing.T) {
 		if got := unitLogs(tt.unit, tt.manager); got != tt.want {
 			t.Errorf("euid %d, unitLogs(%q, %d) = %q, want %q", tt.euid, tt.unit, tt.manager, got, tt.want)
 		}
+	}
+}
+
+// The user manager's private socket is used only when it is a socket the user
+// owns: not a link, another user's socket or a plain file put in its place.
+func TestOwnSocket(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "private")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("cannot listen on a unix socket: %v", err)
+	}
+	defer func() { _ = l.Close() }()
+	me := os.Getuid()
+	if !ownSocket(sock, me) {
+		t.Errorf("ownSocket(own socket, %d) = false", me)
+	}
+	if ownSocket(sock, me+1) {
+		t.Errorf("ownSocket(own socket, %d) = true for another uid", me+1)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(sock, link); err != nil {
+		t.Fatal(err)
+	}
+	if ownSocket(link, me) {
+		t.Error("ownSocket follows a link")
+	}
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ownSocket(file, me) {
+		t.Error("ownSocket accepts a plain file")
+	}
+	if ownSocket(filepath.Join(dir, "missing"), me) {
+		t.Error("ownSocket accepts a missing path")
 	}
 }

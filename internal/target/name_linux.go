@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
@@ -109,10 +110,11 @@ func ResolveName(name string, exact bool) ([]int, error) {
 // commLen is the longest name the kernel keeps for a process (TASK_COMM_LEN - 1).
 const commLen = 15
 
-// programNameOf is a process's name: its comm, or, when the kernel cut that
-// short, the program name from its argv[0] that comm begins.
+// programNameOf is a process's name: its comm, or the program name from its
+// argv[0] when the kernel cut comm short (comm begins it) or comm is only the
+// main thread's name.
 func programNameOf(pid, comm string) string {
-	if len(comm) < commLen {
+	if len(comm) < commLen && !procpkg.MainThreadNamed(comm) {
 		return comm
 	}
 	cmdline, err := os.ReadFile("/proc/" + pid + "/cmdline")
@@ -120,7 +122,7 @@ func programNameOf(pid, comm string) string {
 		return comm
 	}
 	argv0, _, _ := strings.Cut(string(cmdline), "\x00")
-	return untruncated(comm, argv0, commLen)
+	return untruncated(procpkg.ProgramComm(comm, argv0), argv0, commLen)
 }
 
 // resolveSystemdServiceMainPID tries to resolve a systemd service and returns

@@ -24,3 +24,33 @@ func TestDetectJobManagerPm2Windows(t *testing.T) {
 		t.Errorf("logs = %q, want %q", src.Logs, "pm2 logs web")
 	}
 }
+
+// nssm run as a Windows service is that service, and the program it keeps
+// running names the service nssm runs as.
+func TestDetectNssmService(t *testing.T) {
+	chain := []model.Process{
+		{PID: 700, Command: "services.exe"},
+		{PID: cronPID, PPID: 700, Command: "nssm.exe", Cmdline: `C:\tools\nssm.exe`, Service: "app-svc"},
+		{PID: jobPID, PPID: cronPID, Command: "app.exe", Cmdline: `C:\app\app.exe`},
+	}
+	if src := Detect(chain[:2]); src.Type != model.SourceWindowsService || src.Name != "app-svc" || src.UnitFile != `HKLM\SYSTEM\CurrentControlSet\Services\app-svc` {
+		t.Errorf("nssm.exe: Detect = %+v, want the Windows service app-svc", src)
+	}
+	src := Detect(chain)
+	want := "Kept running by nssm (pid 5000001), which runs as the Windows service app-svc"
+	if src.Type != model.SourceSupervisor || src.Name != "nssm" || src.Description != want || src.Details["service"] != "app-svc" {
+		t.Errorf("app.exe: Detect = %+v, want %q with service app-svc", src, want)
+	}
+}
+
+// A service's program whose command line holds a supervisor's name is the
+// service's, not that supervisor's.
+func TestDetectServiceBeforeSupervisorFallback(t *testing.T) {
+	chain := []model.Process{
+		{PID: 700, Command: "services.exe"},
+		{PID: 800, PPID: 700, Command: "agent.exe", Cmdline: `C:\agent\agent.exe --watch forever`, Service: "Agent"},
+	}
+	if src := Detect(chain); src.Type != model.SourceWindowsService || src.Name != "Agent" {
+		t.Errorf("Detect = %+v, want the Windows service Agent", src)
+	}
+}

@@ -18,39 +18,66 @@ func ListAllOpenFiles() []*model.LockedFile {
 	// scans (permission denied, process exiting mid-scan, etc.) while still
 	// emitting valid rows on stdout for the rest; salvage stdout when present.
 	// In witr's locale (toolCommand), so lsof doesn't escape non-ASCII paths
-	// under cron's or ssh's C locale.
-	out, err := toolCommand("lsof", "-l", "-n", "-P").Output()
+	// under cron's or ssh's C locale. Field output (-F) with +c 0 gives the
+	// whole process name: lsof's columns cut it to 9 characters and escape
+	// its spaces.
+	out, err := toolCommand("lsof", "-l", "-n", "-P", "+c", "0", "-F", "pcfatn").Output()
 	if err != nil && len(out) == 0 {
 		return nil
 	}
+	return parseLsofOpenFiles(string(out))
+}
 
+// parseLsofOpenFiles reads lsof's field output: a p (PID) line starts each
+// process and is followed by its c (command) line, then each file starts with
+// an f (descriptor) line followed by its a (access), t (type) and n (name)
+// lines.
+func parseLsofOpenFiles(out string) []*model.LockedFile {
 	var files []*model.LockedFile
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		// COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
-		if len(fields) < 9 {
-			continue
-		}
-		fdType := fields[4]
-		if !lsofTypeIsFile(fdType) {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[1])
-		if err != nil || pid <= 0 {
-			continue
-		}
-		path := strings.Join(fields[8:], " ")
-		if !isInterestingDarwinPath(path) {
-			continue
-		}
-		files = append(files, &model.LockedFile{
-			PID:     pid,
-			Process: fields[0],
-			Path:    path,
-			Type:    "OPEN",
-			Mode:    lsofFDMode(fields[3]),
-		})
+	var pid int
+	var command string
+	var file struct {
+		started           bool
+		access, typ, name string
 	}
+	flush := func() {
+		if file.started && pid > 0 && lsofTypeIsFile(file.typ) && isInterestingDarwinPath(file.name) {
+			files = append(files, &model.LockedFile{
+				PID:     pid,
+				Process: command,
+				Path:    file.name,
+				Type:    "OPEN",
+				Mode:    lsofAccessMode(file.access),
+			})
+		}
+		file.started, file.access, file.typ, file.name = false, "", "", ""
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
+			continue
+		}
+		v := line[1:]
+		switch line[0] {
+		case 'p':
+			flush()
+			pid, command = 0, ""
+			if n, err := strconv.Atoi(v); err == nil {
+				pid = n
+			}
+		case 'c':
+			command = v
+		case 'f':
+			flush()
+			file.started = true
+		case 'a':
+			file.access = v
+		case 't':
+			file.typ = v
+		case 'n':
+			file.name = v
+		}
+	}
+	flush()
 	return files
 }
 
@@ -76,31 +103,15 @@ func isInterestingDarwinPath(p string) bool {
 	return true
 }
 
-// lsofFDMode strips the lock indicators from an lsof FD column and returns
-// R/W/RW based on the access mode character. Returns "" if unrecognized.
-func lsofFDMode(fd string) string {
-	if fd == "" {
-		return ""
-	}
-	// Strip trailing lock indicators (W,R,r,w,u,U).
-	end := len(fd)
-	for end > 0 {
-		switch fd[end-1] {
-		case 'W', 'R', 'r', 'w', 'u', 'U', 'N', ' ':
-			end--
-			continue
-		}
-		break
-	}
-	if end == 0 {
-		return ""
-	}
-	switch fd[end-1] {
-	case 'r':
+// lsofAccessMode turns lsof's access field into R, W or RW, or "" when the
+// descriptor's mode is unknown.
+func lsofAccessMode(a string) string {
+	switch strings.TrimSpace(a) {
+	case "r":
 		return "R"
-	case 'w':
+	case "w":
 		return "W"
-	case 'u':
+	case "u":
 		return "RW"
 	}
 	return ""

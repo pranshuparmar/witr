@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	sd "github.com/coreos/go-systemd/v22/dbus"
@@ -168,11 +169,23 @@ func dialManager(ctx context.Context, manager int) (*sd.Conn, error) {
 	return userManagerConn(ctx, manager)
 }
 
-// userManagerConn connects to the service manager of the user with uid over
-// that user's bus, /run/user/<uid>/bus. The bus admits only its own user, so
-// root goes through a systemd-stdio-bridge run as that user (dialUserBus);
-// anyone else is refused, and the unit keeps its cgroup-derived name only.
+// userManagerConn connects to the service manager of the user with uid. It
+// talks to the manager directly over its private socket, as systemctl --user
+// does: the user's bus, /run/user/<uid>/bus, would start that user's D-Bus
+// daemon where nothing has used it yet, and leave it running. The private
+// socket admits only the user and root, and is used only when it is the
+// user's own (ownSocket). Without it the bus is used; it admits
+// only its own user, so root goes through a systemd-stdio-bridge run as that
+// user (dialUserBus). Anyone else is refused, and the unit keeps its
+// cgroup-derived name only.
 func userManagerConn(ctx context.Context, uid int) (*sd.Conn, error) {
+	private := fmt.Sprintf("/run/user/%d/systemd/private", uid)
+	if ownSocket(private, uid) {
+		conn, err := sd.NewConnection(func() (*dbus.Conn, error) { return dialPrivate(ctx, private) })
+		if err == nil {
+			return conn, nil
+		}
+	}
 	path := fmt.Sprintf("/run/user/%d/bus", uid)
 	if _, err := os.Stat(path); err != nil {
 		return nil, err
@@ -184,6 +197,32 @@ func userManagerConn(ctx context.Context, uid int) (*sd.Conn, error) {
 		}
 		return conn, greet(conn, bridged)
 	})
+}
+
+// ownSocket reports whether path is a socket owned by uid, as that user's
+// manager creates it, rather than a link or another user's socket put in its
+// place, which root would otherwise follow.
+func ownSocket(path string, uid int) bool {
+	fi, err := os.Lstat(path)
+	if err != nil || fi.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == uid
+}
+
+// dialPrivate opens a connection to a service manager's private socket. No bus
+// daemon is there, so it authenticates without saying hello.
+func dialPrivate(ctx context.Context, path string) (*dbus.Conn, error) {
+	conn, err := dbus.Dial("unix:path="+path, dbus.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Getuid()))}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 // greet authenticates a new bus connection and says hello, closing it on

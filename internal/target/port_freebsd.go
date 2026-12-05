@@ -4,11 +4,8 @@ package target
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
-
-	"golang.org/x/sys/unix"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
@@ -101,17 +98,7 @@ func portNotFound(port int) error {
 // othersHidden names the setting that hides other users' processes and
 // sockets from this user, or "" when none does (and always as root). A
 // variable for tests.
-var othersHidden = func() string {
-	if os.Geteuid() == 0 {
-		return ""
-	}
-	for _, name := range []string{"security.bsd.see_other_uids", "security.bsd.see_other_gids"} {
-		if v, err := unix.SysctlUint32(name); err == nil && v == 0 {
-			return name
-		}
-	}
-	return ""
-}
+var othersHidden = procpkg.OthersHiddenSetting
 
 // ownedTCPStates are the TCP states of a socket some process still holds
 // open. After the process closes it, a connection lingers (TIME_WAIT,

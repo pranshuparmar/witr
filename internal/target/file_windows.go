@@ -103,12 +103,14 @@ func ResolveFile(path string) ([]int, error) {
 	}
 
 	// A holder that exited since (a scanner or indexer that opened the file
-	// for a moment) isn't one any more.
+	// for a moment) isn't one any more, and another witr asking about the
+	// file at the same moment is only looking.
+	looking := witrLookups(abs)
 	var pids []int
 	seen := make(map[int]bool)
 	for _, info := range infos {
 		pid := int(info.Process.ProcessID)
-		if pid > 0 && !seen[pid] && !procpkg.Gone(pid) {
+		if pid > 0 && !seen[pid] && !looking(pid) && !procpkg.Gone(pid) {
 			pids = append(pids, pid)
 			seen[pid] = true
 		}
@@ -117,6 +119,39 @@ func ResolveFile(path string) ([]int, error) {
 		return nil, NotFound("no process is holding %s", abs)
 	}
 	return pids, nil
+}
+
+// witrLookups reports which other holders of abs run this same witr program.
+// Restart Manager opens the file in the process that asks about it, so two
+// lookups of one file at once would list each other. Its own query doesn't
+// list the asking process, so a witr that finds itself really holds the file.
+// Every running witr holds its own executable, so for that file they are real
+// holders too.
+func witrLookups(abs string) func(pid int) bool {
+	none := func(int) bool { return false }
+	me := os.Getpid()
+	self, err := os.Executable()
+	if err != nil {
+		return none
+	}
+	selfInfo, err := os.Stat(self)
+	if err != nil {
+		return none
+	}
+	if fi, err := os.Stat(abs); err == nil && os.SameFile(fi, selfInfo) {
+		return none
+	}
+	return func(pid int) bool {
+		if pid == me {
+			return false
+		}
+		exe := procpkg.ImagePath(pid)
+		if exe == "" {
+			return false
+		}
+		fi, err := os.Stat(exe)
+		return err == nil && os.SameFile(fi, selfInfo)
+	}
 }
 
 // rmHolders lists the processes Restart Manager finds holding the session's

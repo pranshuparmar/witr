@@ -15,7 +15,14 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          version = if self ? rev then "git-${builtins.substring 0 7 self.rev}" else "dirty";
+          # The release this tree is on and its commit, such as 0.4.0-git-4d80410
+          # (witr prints it with a v, as the release builds do).
+          release = lib.trim (builtins.readFile ./VERSION);
+          version =
+            if self ? rev then
+              "${release}-git-${builtins.substring 0 7 self.rev}"
+            else
+              "${release}-dirty";
           commit = self.rev or "dirty";
           buildDate = pkgs.lib.concatStringsSep "-" [
             (builtins.substring 0 4 self.lastModifiedDate)
