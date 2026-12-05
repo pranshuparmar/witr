@@ -1,6 +1,6 @@
 # witr
 
-> A single static-binary CLI (Linux, macOS, Windows, FreeBSD) that answers "why is this running?" by tracing any process, port, container, or open file back to the exact causal chain that started it — supervisors, containers, services, shells — as human-readable output, JSON, or an interactive TUI.
+> A single static-binary CLI (Linux, macOS, Windows, FreeBSD) that answers "why is this running?" by tracing any process, port, container, or open file back to the exact causal chain that started it (supervisors, containers, services, shells), as human-readable output, JSON, or an interactive TUI. `witr all` does the same for every running process at once, or every one matching a filter.
 
 ## Docs
 

@@ -1,6 +1,6 @@
 ---
 name: witr
-description: Explains why a process is running and what started it, using the witr CLI. Use when a port is already in use (EADDRINUSE), a dev server or other process was left running, an unknown or stuck process needs explaining, or you need to know which service, container, shell, supervisor or scheduled job started a process, holds a port or holds a file lock, including when a CI job (GitHub Actions) fails on one of these. Use it instead of chaining lsof, ps, ss, netstat and docker ps.
+description: Explains why a process is running and what started it, using the witr CLI. Use when a port is already in use (EADDRINUSE), a dev server or other process was left running, an unknown or stuck process needs explaining, or you need to know which service, container, shell, supervisor or scheduled job started a process, holds a port or holds a file lock, including when a CI job (GitHub Actions) fails on one of these. Also use it (witr all) to see everything running on a machine and why, or everything matching a question: what a user or a job left running, what is listening, what nothing explains. Use it instead of chaining lsof, ps, ss, netstat and docker ps.
 license: Apache-2.0
 ---
 

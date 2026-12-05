@@ -81,8 +81,8 @@ witr all [process name...] [flags]
 |------|---------|
 | 0 | Ran: every matching process explained (warnings don't change it) |
 | 2 | Not found: the names, --pid, --port, --file or --container match no process |
-| 3 | Permission denied: a port's owner, a file's holder or a --pid is hidden, or the process list can't be read (retry with sudo, or as root in a container add CAP_SYS_PTRACE) |
+| 3 | Permission denied: a matching process may be hidden from you, or the process list can't be read (retry with sudo) |
 | 4 | Invalid input: bad arguments |
-| 5 | Internal error: the process list couldn't be read, or nothing else matched and a container runtime didn't answer in time or a published port's container couldn't be identified |
+| 5 | Internal error: the process list couldn't be read, or a container runtime didn't answer in time |
 
 Processes witr couldn't read are listed at the end of the output (Errors in JSON) and don't change the exit code.
