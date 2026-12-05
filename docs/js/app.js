@@ -219,7 +219,7 @@ class App {
     this.incident.observe(ctx);
     this.maybeScheduleAutoResolve();
     if (this.incident.phase === 'done') this.refreshQuests();
-    this.term.setPrompt(this.shell.prompt());
+    this.syncPrompt();
   }
 
   // Keep the finale's side-quest checklist in sync as they're tried afterwards.
@@ -466,7 +466,7 @@ class App {
     this.welcome();
     // Reset the process views to their initial, unfiltered state.
     this.viewClear();
-    this.term.setPrompt(this.shell.prompt());
+    this.syncPrompt();
     this.term.focus();
   }
 
@@ -690,7 +690,7 @@ class App {
     this.restoreWorld();
     this.term.clear();
     this.enterScenario(false);
-    this.term.setPrompt(this.shell.prompt());
+    this.syncPrompt();
     this.term.focus();
   }
 
@@ -711,6 +711,14 @@ class App {
 
   currentWorld() { return this.live; }
 
+  // The prompt and the terminal's title follow the shell's folder.
+  syncPrompt() {
+    const p = this.shell.prompt();
+    this.term.setPrompt(p);
+    const w = this.currentWorld();
+    document.getElementById('term-title').textContent = `${w.promptUser}@${w.hostname}: ${p.dir}`;
+  }
+
   refreshHostChip() {
     const w = this.currentWorld();
     document.getElementById('host-distro').textContent = `${w.distro} · ${w.processes.length} procs`;
@@ -719,9 +727,8 @@ class App {
   applyWorld() {
     const w = this.currentWorld();
     document.getElementById('host-name').textContent = `${w.promptUser}@${w.hostname}`;
-    document.getElementById('term-title').textContent = `${w.promptUser}@${w.hostname}: ~`;
     this.refreshHostChip();
-    this.term.setPrompt(this.shell.prompt());
+    this.syncPrompt();
     this.renderIncident();
     const chips = this.worldId === 'webbox'
       ? ['witr --port 8000', 'witr all --summary --tree', 'witr --file /var/lib/dpkg/lock', 'witr ng', 'witr']

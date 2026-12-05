@@ -323,7 +323,10 @@ export class Shell {
   }
 
   prompt() {
-    const dir = this.cwd === `/home/${this.world.promptUser}` ? '~' : this.cwd;
+    const home = `/home/${this.world.promptUser}`;
+    let dir = this.cwd;
+    if (dir === home) dir = '~';
+    else if (dir.startsWith(`${home}/`)) dir = `~${dir.slice(home.length)}`;
     return { user: this.world.promptUser, host: this.world.promptHost, dir };
   }
 

@@ -36,8 +36,8 @@ lock is authored data; the terminal simulates witr, not a real shell.
   Clearing all three is the finale, with the install command. Feature coverage
   (`--port`, `witr all --summary --tree`, `--file`, `--pid`, the causal chain)
   falls out of the investigation; `--tree`, `--short`, `--json`, `--verbose`,
-  `--env`, `--container`, `witr all --summary` and the TUI are optional side
-  quests that tick off as they're tried.
+  `--env`, `--container`, `witr all --warnings` (webbox) or `witr all --summary`
+  (devbox) and the TUI are optional side quests that tick off as they're tried.
 - **Reactive world.** The loaded world is a mutable clone: `kill`/`pkill` make a
   process exit as on Linux, closing its files and dropping its locks. Its
   zombie children are reaped and the others are adopted by the nearest
