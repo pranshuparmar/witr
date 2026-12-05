@@ -45,8 +45,14 @@
             };
 
             vendorHash = null;
-            # The man page generator is a build tool, not something to install.
-            excludedPackages = [ "internal/tools/docgen" ];
+            # Static, as the release binaries are built.
+            env.CGO_ENABLED = 0;
+            # Build tools, not something to install: the man page generator and
+            # the playground's fixture generator (built only with -tags fixtures).
+            excludedPackages = [
+              "internal/tools/docgen"
+              "docs/fixtures/gen"
+            ];
             ldflags = [
               "-X github.com/pranshuparmar/witr/internal/version.Version=v${version}"
               "-X github.com/pranshuparmar/witr/internal/version.Commit=${commit}"

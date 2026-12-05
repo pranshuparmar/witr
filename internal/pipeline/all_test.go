@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -509,7 +510,8 @@ func TestAnalyzeAllNotesFiltersThatCantMatch(t *testing.T) {
 	}
 }
 
-// Only a lookup that says no account has the name makes the note. Windows
+// Only a lookup that says no account has the name makes the note; one whose
+// name services didn't answer says so instead. Windows
 // can't look up some accounts processes run as at all (DWM-1, UMFD-0), which
 // doesn't make them missing, and it says a name is unknown with
 // ERROR_NONE_MAPPED rather than user.UnknownUserError.
@@ -523,14 +525,17 @@ func TestAnalyzeAllNotesNoSuchUserOnlyWhenTheLookupSaysSo(t *testing.T) {
 			return errors.New("user: should be user account type, not 5")
 		case "typo":
 			return syscall.Errno(1332) // ERROR_NONE_MAPPED
+		case "nis-user":
+			return &sysbin.NameServicesError{Key: name, Err: errors.New("getent didn't answer within 5s")}
 		}
 		return user.UnknownUserError(name)
 	}
-	snap, _, _ := AnalyzeAll(AllConfig{Filter: snapshot.Filter{Users: []string{"DWM-1", "UMFD-0", "nosuchuser", "typo"}}})
+	snap, _, _ := AnalyzeAll(AllConfig{Filter: snapshot.Filter{Users: []string{"DWM-1", "UMFD-0", "nosuchuser", "typo", "nis-user"}}})
 	want := []string{`--user "nosuchuser": no such user on this system`}
 	if runtime.GOOS == "windows" {
 		want = append(want, `--user "typo": no such user on this system`)
 	}
+	want = append(want, `--user "nis-user": can't ask the system's name services (getent didn't answer within 5s), so processes shown by its uid don't match`)
 	if !reflect.DeepEqual(snap.Notes, want) {
 		t.Errorf("notes = %q, want %q", snap.Notes, want)
 	}

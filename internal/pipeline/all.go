@@ -196,7 +196,9 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 // owners on most systems, so the analysed processes' owners count too: the
 // lookup doesn't know every account a process runs as (Windows' Font Driver
 // Host\UMFD-0, NT SERVICE\TrustedInstaller), and only its answer that no
-// account has the name counts.
+// account has the name counts. When the system's name services couldn't be
+// asked (a NIS or LDAP server that doesn't answer), the note says that
+// instead: the user's processes then show by uid, which the name can't match.
 func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) []string {
 	var notes []string
 	for _, u := range f.Users {
@@ -204,10 +206,16 @@ func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) 
 			continue
 		}
 		runsAs := func(owner string) bool { return snapshot.UserIs(u, owner) }
-		if slices.ContainsFunc(list, func(p model.Process) bool { return runsAs(p.User) }) || slices.ContainsFunc(owners, runsAs) || !noSuchUser(lookupUser(u)) {
+		if slices.ContainsFunc(list, func(p model.Process) bool { return runsAs(p.User) }) || slices.ContainsFunc(owners, runsAs) {
 			continue
 		}
-		notes = append(notes, fmt.Sprintf("--user %q: no such user on this system", u))
+		var unasked *sysbin.NameServicesError
+		switch err := lookupUser(u); {
+		case noSuchUser(err):
+			notes = append(notes, fmt.Sprintf("--user %q: no such user on this system", u))
+		case errors.As(err, &unasked):
+			notes = append(notes, fmt.Sprintf("--user %q: can't ask the system's name services (%v), so processes shown by its uid don't match", u, unasked.Err))
+		}
 	}
 	for _, pid := range f.Parents {
 		if gone(pid) {

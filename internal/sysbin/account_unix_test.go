@@ -4,19 +4,28 @@ package sysbin
 
 import (
 	"errors"
+	"fmt"
 	"os/user"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
+
+// exitStatus stands in for a tool's exit status, as exec reports it.
+type exitStatus int
+
+func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+func (e exitStatus) ExitCode() int { return int(e) }
 
 // nameServices stands in for getent and id, knowing one user that only the
 // system's name services have (LDAP, sssd), and records what was asked.
 func nameServices(t *testing.T, files bool) *[]string {
 	t.Helper()
-	oldOutput, oldFiles := accountOutput, filesOnly
-	t.Cleanup(func() { accountOutput, filesOnly = oldOutput, oldFiles })
-	filesOnly = files
+	oldOutput, oldFiles, oldAnswers := accountOutput, filesOnly, passwdAnswers
+	t.Cleanup(func() { accountOutput, filesOnly, passwdAnswers = oldOutput, oldFiles, oldAnswers })
+	filesOnly, passwdAnswers = files, map[string]passwdAnswer{}
 	var asked []string
 	accountOutput = func(name string, args ...string) ([]byte, error) {
 		asked = append(asked, name+" "+strings.Join(args, " "))
@@ -27,8 +36,10 @@ func nameServices(t *testing.T, files bool) *[]string {
 			return []byte("someone-else:*:1234568:1234500::/home/someone-else:/bin/sh\n"), nil
 		case "id -G witr-ldap-user":
 			return []byte("1234500 5000 5001\n"), nil
+		case "getent passwd witr-nis-user", "getent passwd 1234569":
+			return nil, errors.New("getent didn't answer within 5s")
 		}
-		return nil, errors.New("exit status 2")
+		return nil, exitStatus(2)
 	}
 	return &asked
 }
@@ -55,6 +66,34 @@ func TestLookupUserFromNameServices(t *testing.T) {
 	// An answer for another user isn't taken.
 	if u, err := LookupUser("witr-other"); err == nil {
 		t.Errorf("took getent's entry for another user: %+v", u)
+	}
+}
+
+// A name server that doesn't answer leaves open whether the user exists, so
+// witr all doesn't call the user missing, and it's asked once per run.
+func TestLookupUserWhenNameServicesDontAnswer(t *testing.T) {
+	asked := nameServices(t, true)
+	end := batch.Begin()
+	defer end()
+	var unknown user.UnknownUserError
+	var unasked *NameServicesError
+	for range 2 {
+		if _, err := LookupUser("witr-nis-user"); !errors.As(err, &unasked) || errors.As(err, &unknown) || unasked.Key != "witr-nis-user" {
+			t.Errorf("LookupUser = %v, want a NameServicesError", err)
+		}
+		if _, err := LookupUserID("1234569"); !errors.As(err, &unasked) || unasked.Key != "1234569" {
+			t.Errorf("LookupUserID = %v, want a NameServicesError", err)
+		}
+	}
+	if want := []string{"getent passwd witr-nis-user", "getent passwd 1234569"}; !slices.Equal(*asked, want) {
+		t.Errorf("asked %q, want %q", *asked, want)
+	}
+	// Any other failure of getent says nothing about the user either; only
+	// its exit status 2 does, or no getent at all.
+	for err, missing := range map[error]bool{exitStatus(2): true, exitStatus(1): false, exitStatus(-1): false, ErrUntrusted: false, notFound("getent"): true} {
+		if got := noEntry(err); got != missing {
+			t.Errorf("noEntry(%v) = %v, want %v", err, got, missing)
+		}
 	}
 }
 
