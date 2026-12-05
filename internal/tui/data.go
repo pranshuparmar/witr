@@ -1022,6 +1022,73 @@ func (m *MainModel) updateTreeViewport(res model.Result) {
 	}
 
 	m.renderTreeContent(res, ancestry)
+	// A refresh keeps the pane where it was scrolled; another process's tree
+	// opens at its top, with the highlighted process in view.
+	if !isRefresh {
+		m.treeViewport.GotoTop()
+		m.showTreeCursor()
+	}
+}
+
+// stepTree moves through the tree pane steps rows down (up when negative),
+// as that many arrow presses would. The highlight moves from process to
+// process and stays in view; past the last one the pane scrolls on through
+// the command below it, and back up before the highlight moves again.
+func (m *MainModel) stepTree(steps int) {
+	cursor := m.treeCursor
+	for ; steps > 0; steps-- {
+		if m.treeCursor < len(m.treePIDs)-1 {
+			m.treeCursor++
+			m.showTreeCursor()
+		} else {
+			m.treeViewport.ScrollDown(1)
+		}
+	}
+	for ; steps < 0; steps++ {
+		if m.treeViewport.YOffset() > m.treeEnd() {
+			m.treeViewport.ScrollUp(1)
+		} else if m.treeCursor > 0 {
+			m.treeCursor--
+			m.showTreeCursor()
+		}
+	}
+	if m.treeCursor != cursor {
+		m.rerenderTree()
+	}
+}
+
+// treeLine is the pane line of the tree's process idx, or -1. Line 0 is the
+// "Ancestry Tree:" label, and the lines of m.treeRows follow it.
+func (m MainModel) treeLine(idx int) int {
+	if i := slices.Index(m.treeRows, idx); i >= 0 {
+		return i + 1
+	}
+	return -1
+}
+
+// treeEnd is the pane's offset with the tree's last line at its foot: below
+// it is only the command.
+func (m MainModel) treeEnd() int {
+	return max(0, len(m.treeRows)+1-m.treeViewport.Height())
+}
+
+// showTreeCursor scrolls the tree pane as little as it takes to show the
+// highlighted process, and the label too for the first one.
+func (m *MainModel) showTreeCursor() {
+	line := m.treeLine(m.treeCursor)
+	if line < 0 {
+		return
+	}
+	top := line
+	if m.treeCursor == 0 {
+		top = 0
+	}
+	switch vp := &m.treeViewport; {
+	case top < vp.YOffset():
+		vp.SetYOffset(top)
+	case line >= vp.YOffset()+vp.Height():
+		vp.SetYOffset(line - vp.Height() + 1)
+	}
 }
 
 // rerenderTree re-renders the tree viewport with the current cursor position.

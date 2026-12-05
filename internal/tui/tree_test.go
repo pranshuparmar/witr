@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -247,5 +248,86 @@ func TestTreeClickOnlyOnDrawnLines(t *testing.T) {
 				t.Errorf("scrolled %d: a double click on screen row %d, off the tree's lines, moved the tree cursor to %d (state %v)", scroll, y, got.treeCursor, got.state)
 			}
 		}
+	}
+}
+
+// treeModel is a process list of the tree's own processes, at height rows,
+// with the tree of the last ancestor opened in the side pane.
+func treeModel(t *testing.T, height int, res model.Result) MainModel {
+	t.Helper()
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: height})
+	m.processes = []model.Process{res.Process}
+	m.filterProcesses()
+	m, _ = step(t, m, treeMsg(res))
+	m.listFocus = focusSide
+	return m
+}
+
+// The pane's arrow at the top says there's more below: the arrow keys reach
+// it. At the last process they scroll on through the command, and back up
+// before the highlight moves again.
+func TestTreeArrowsScrollOnThroughTheCommand(t *testing.T) {
+	m := treeModel(t, 30, model.Result{
+		Process:  model.Process{PID: 42, Command: "x", Cmdline: "x " + strings.Repeat("--flag=value ", 200)},
+		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, {PID: 7, Command: "sh"}, {PID: 42, Command: "x"}},
+	})
+	if m.treeCursor != 2 || m.treeViewport.YOffset() != 0 || m.treeViewport.AtBottom() {
+		t.Fatalf("opened at cursor %d, line %d, at the bottom %v; want the target, the top, more below", m.treeCursor, m.treeViewport.YOffset(), m.treeViewport.AtBottom())
+	}
+	m = pressArrow(t, m, tea.KeyDown, 5)
+	if m.treeCursor != 2 || m.treeViewport.YOffset() != 5 {
+		t.Errorf("5 downs at the last process: cursor %d, line %d; want 2, 5", m.treeCursor, m.treeViewport.YOffset())
+	}
+	m = pressArrow(t, m, tea.KeyDown, 500)
+	if !m.treeViewport.AtBottom() {
+		t.Errorf("the downs didn't reach the command's end")
+	}
+	for m.treeViewport.YOffset() > m.treeEnd() {
+		before := m.treeViewport.YOffset()
+		if m = pressArrow(t, m, tea.KeyUp, 1); m.treeCursor != 2 || m.treeViewport.YOffset() != before-1 {
+			t.Fatalf("up while scrolled into the command: cursor %d, line %d; want 2, %d", m.treeCursor, m.treeViewport.YOffset(), before-1)
+		}
+	}
+	if m = pressArrow(t, m, tea.KeyUp, 1); m.treeCursor != 1 {
+		t.Errorf("up once the tree is back in view: cursor %d, want 1", m.treeCursor)
+	}
+}
+
+// A tree taller than the pane keeps its highlighted process in view: when it
+// opens, and as the arrows move it.
+func TestTreeHighlightStaysInView(t *testing.T) {
+	var ancestry []model.Process
+	for i := range 40 {
+		ancestry = append(ancestry, model.Process{PID: 100 + i, Command: "p"})
+	}
+	m := treeModel(t, 30, model.Result{Process: ancestry[39], Ancestry: ancestry})
+	visible := func(how string) {
+		t.Helper()
+		line, top, h := m.treeLine(m.treeCursor), m.treeViewport.YOffset(), m.treeViewport.Height()
+		if line < top || line >= top+h {
+			t.Fatalf("%s: process %d is on line %d, the pane shows %d to %d", how, m.treeCursor, line, top, top+h-1)
+		}
+	}
+	visible("opened")
+	for range 39 {
+		m = pressArrow(t, m, tea.KeyUp, 1)
+		visible("up")
+	}
+	if m.treeCursor != 0 || m.treeViewport.YOffset() != 0 {
+		t.Errorf("at the first process: cursor %d, line %d; want 0 with the label in view", m.treeCursor, m.treeViewport.YOffset())
+	}
+	for range 39 {
+		m = pressArrow(t, m, tea.KeyDown, 1)
+		visible("down")
+	}
+
+	// Another process's tree opens at its top, not where this one was.
+	m = pressArrow(t, m, tea.KeyDown, 5)
+	other := slices.Clone(ancestry[:3])
+	other[2].Cmdline = strings.Repeat("--flag=value ", 200)
+	m.processes = []model.Process{other[2]}
+	m.filterProcesses()
+	if m, _ = step(t, m, treeMsg(model.Result{Process: other[2], Ancestry: other})); m.treeViewport.YOffset() != 0 {
+		t.Errorf("a new tree opened at line %d, want 0", m.treeViewport.YOffset())
 	}
 }

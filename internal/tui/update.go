@@ -1401,16 +1401,7 @@ func (m MainModel) moveSelection(steps int) (MainModel, tea.Cmd) {
 		move(&m.portDetailTable)
 		return m, nil
 	}
-	c, last := m.treeCursor, len(m.treePIDs)-1
-	if steps < 0 && c > 0 {
-		c = max(c+steps, 0)
-	} else if steps > 0 && c < last {
-		c = min(c+steps, last)
-	}
-	if c != m.treeCursor {
-		m.treeCursor = c
-		m.rerenderTree()
-	}
+	m.stepTree(steps)
 	return m, nil
 }
 
@@ -1944,15 +1935,9 @@ func (m MainModel) handleListNavKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.activeTab == tabProcesses {
 			switch msg.Code {
 			case tea.KeyUp:
-				if m.treeCursor > 0 {
-					m.treeCursor--
-					m.rerenderTree()
-				}
+				m.stepTree(-1)
 			case tea.KeyDown:
-				if m.treeCursor < len(m.treePIDs)-1 {
-					m.treeCursor++
-					m.rerenderTree()
-				}
+				m.stepTree(1)
 			case tea.KeyEnter:
 				if !m.treeStale() && m.treeCursor >= 0 && m.treeCursor < len(m.treePIDs) {
 					pid := m.treePIDs[m.treeCursor]
