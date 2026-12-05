@@ -96,25 +96,29 @@ func GetServiceLabel(pid int) (string, string, error) {
 		return "", "", fmt.Errorf("process not managed by a named launchd service: %s", line)
 	}
 
-	// Parse domain and label from service path
-	parts := strings.SplitN(line, "/", 2)
-	if len(parts) < 2 {
-		return line, "", nil
+	domain, label := splitServicePath(line)
+	return label, domain, nil
+}
+
+// splitServicePath splits a launchd service path into its domain and label:
+// system/<label>, or gui/<uid>/<label>, user/<uid>/<label>,
+// login/<asid>/<label>, session/<asid>/<label> and pid/<pid>/<label>, whose
+// domains carry an id too. launchctl(1) names the audit-session domain
+// login/<asid>; `launchctl help` lists session/<asid> as well, though
+// launchctl print doesn't take it (macOS 27.2), so it's split only so that
+// its label never reads as "<asid>/<label>".
+func splitServicePath(path string) (domain, label string) {
+	domain, label, ok := strings.Cut(path, "/")
+	if !ok {
+		return "", path
 	}
-
-	domain := parts[0]
-	label := parts[1]
-
-	// Handle gui/501/label format
-	if domain == "gui" {
-		subParts := strings.SplitN(label, "/", 2)
-		if len(subParts) == 2 {
-			domain = "gui/" + subParts[0]
-			label = subParts[1]
+	switch domain {
+	case "gui", "user", "login", "session", "pid":
+		if id, rest, ok := strings.Cut(label, "/"); ok {
+			return domain + "/" + id, rest
 		}
 	}
-
-	return label, domain, nil
+	return domain, label
 }
 
 // findServiceByPID queries launchctl list to find a service matching the given PID
@@ -474,12 +478,17 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 		return nil, err
 	}
 
-	plistPath := FindPlistPath(label)
+	// launchd's own path wins: some labels are both a per-user agent and a
+	// system daemon, and the search paths find the agent first.
 	files := jobFilesFor(pid, label, domain)
-	if plistPath == "" && files.plist != "" {
+	plistPath := ""
+	if files.plist != "" {
 		if _, err := os.Stat(files.plist); err == nil {
 			plistPath = files.plist
 		}
+	}
+	if plistPath == "" {
+		plistPath = FindPlistPath(label)
 	}
 	return jobInfo(label, domain, plistPath, files), nil
 }
@@ -504,9 +513,11 @@ func jobInfo(label, domain, plistPath string, files jobFiles) *LaunchdInfo {
 	if parsed.err != nil {
 		// Return basic info on parse error
 		return &LaunchdInfo{
-			Label:     label,
-			Domain:    domain,
-			PlistPath: plistPath,
+			Label:             label,
+			Domain:            domain,
+			PlistPath:         plistPath,
+			StandardOutPath:   files.stdout,
+			StandardErrorPath: files.stderr,
 		}
 	}
 
@@ -613,7 +624,7 @@ var printedJobs = newCache[jobFiles]()
 func jobFilesFor(pid int, label, domain string) jobFiles {
 	var targets []string
 	switch {
-	case domain == "system" || strings.HasPrefix(domain, "gui/") || strings.HasPrefix(domain, "user/"):
+	case domain == "system" || strings.Contains(domain, "/"): // gui/, user/, login/, session/ or pid/<id>
 		targets = []string{domain + "/" + label}
 	default:
 		// launchctl list doesn't say which of the caller's domains a job is in.
@@ -712,9 +723,14 @@ var (
 // "gui/501/com.example.app", or a reason such as "speculative".
 func Blame(pid int) ([]byte, error) {
 	return blames.Get(pid, func() commandOutput {
-		out, err := sysbin.Command("launchctl", "blame", strconv.Itoa(pid)).Output()
+		out, err := blameCommand(pid)
 		return commandOutput{out, err}
 	}).values()
+}
+
+// blameCommand runs `launchctl blame`; tests replace it.
+var blameCommand = func(pid int) ([]byte, error) {
+	return sysbin.Command("launchctl", "blame", strconv.Itoa(pid)).Output()
 }
 
 // blameWorkers is how many launchctl calls PrefetchBlame runs at once.

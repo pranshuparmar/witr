@@ -4,7 +4,10 @@ package launchd
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -380,5 +383,90 @@ func TestKeepAliveConditions(t *testing.T) {
 	}
 	if !info.KeepAlive || !info.KeepAliveConditional || !info.RunAtLoad || info.Label != "com.witre2e.keepalive" {
 		t.Errorf("parsed %+v", info)
+	}
+}
+
+func TestGetServiceLabelSplitsEveryDomain(t *testing.T) {
+	saved := blameCommand
+	t.Cleanup(func() { blameCommand = saved })
+
+	tests := []struct {
+		blame, label, domain string
+	}{
+		{"system/com.example.daemon\n", "com.example.daemon", "system"},
+		{"gui/501/com.example.agent\n", "com.example.agent", "gui/501"},
+		{"user/501/com.example.agent\n", "com.example.agent", "user/501"},
+		{"pid/812/com.example.helper\n", "com.example.helper", "pid/812"},
+		{"login/100008/com.example.agent", "com.example.agent", "login/100008"},
+		{"session/100008/com.example.agent\n", "com.example.agent", "session/100008"},
+		{"system/com.example/odd", "com.example/odd", "system"},
+	}
+	for _, tt := range tests {
+		blameCommand = func(int) ([]byte, error) { return []byte(tt.blame), nil }
+		label, domain, err := GetServiceLabel(1234)
+		if err != nil || label != tt.label || domain != tt.domain {
+			t.Errorf("blame %q: got label %q, domain %q, err %v; want %q, %q", tt.blame, label, domain, err, tt.label, tt.domain)
+		}
+	}
+}
+
+// Apple ships some labels (com.apple.lsd, ctkd, cloudd) as both a per-user
+// agent and a system daemon. For the system job, the plist is the one
+// launchd says it loaded, not the agent found first in the search paths.
+func TestGetLaunchdInfoPrefersLaunchdsPlist(t *testing.T) {
+	const label = "com.example.shared"
+	dir := t.TempDir()
+	writePlist := func(sub, log string, keepAlive bool) string {
+		if err := os.Mkdir(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, sub, label+".plist")
+		data := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+	<key>Label</key><string>` + label + `</string>
+	<key>KeepAlive</key><` + strconv.FormatBool(keepAlive) + `/>
+	<key>StandardOutPath</key><string>` + log + `</string>
+</dict></plist>`
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	writePlist("LaunchAgents", "/var/log/agent.log", true)
+	daemonPlist := writePlist("LaunchDaemons", "/var/log/daemon.log", false)
+
+	savedPaths, savedBlame := plistSearchPaths, blameCommand
+	plistSearchPaths = []string{filepath.Join(dir, "LaunchAgents"), filepath.Join(dir, "LaunchDaemons")}
+	blameCommand = func(int) ([]byte, error) { return []byte("system/" + label + "\n"), nil }
+	// What launchctl print system/com.example.shared says.
+	printedJobs.mu.Lock()
+	printedJobs.entries["system/"+label] = cacheEntry[jobFiles]{jobFiles{plist: daemonPlist}, time.Now()}
+	printedJobs.mu.Unlock()
+	t.Cleanup(func() {
+		plistSearchPaths, blameCommand = savedPaths, savedBlame
+		printedJobs.mu.Lock()
+		delete(printedJobs.entries, "system/"+label)
+		printedJobs.mu.Unlock()
+	})
+
+	info, err := GetLaunchdInfo(4242)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.PlistPath != daemonPlist || info.StandardOutPath != "/var/log/daemon.log" || info.KeepAlive {
+		t.Errorf("got plist %q, stdout %q, KeepAlive %v; want %q, /var/log/daemon.log, false", info.PlistPath, info.StandardOutPath, info.KeepAlive, daemonPlist)
+	}
+}
+
+// A plist that can't be parsed still leaves the output files launchd knows.
+func TestJobInfoKeepsOutputFilesOnParseError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "com.example.broken.plist")
+	if err := os.WriteFile(path, []byte("not a plist"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files := jobFiles{plist: path, stdout: "/var/log/broken.out", stderr: "/var/log/broken.err"}
+	info := jobInfo("com.example.broken", "system", path, files)
+	if info.PlistPath != path || info.StandardOutPath != files.stdout || info.StandardErrorPath != files.stderr {
+		t.Errorf("got plist %q, output %q, %q; want %q, %q, %q", info.PlistPath, info.StandardOutPath, info.StandardErrorPath, path, files.stdout, files.stderr)
 	}
 }
