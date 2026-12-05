@@ -15,7 +15,7 @@ One command, machine-readable JSON, or an [interactive TUI](#5-interactive-mode-
 ### 🎮 [**Try witr in your browser →**](https://pranshuparmar.github.io/witr/)
 *Investigate a simulated Linux box in a guided tutorial or a free-play sandbox, no install required.*
 
-<a href="https://pranshuparmar.github.io/witr/"><img width="1232" alt="witr's interactive TUI, a one-line --short answer and witr all --summary --tree explaining every process on a machine, with node's chain shown in each" src="https://github.com/user-attachments/assets/42a19fb2-6837-477a-b347-e2e2b2005834" /></a>
+<a href="https://pranshuparmar.github.io/witr/"><img width="1232" alt="witr's interactive TUI, witr all --listening --summary --tree explaining every listening process and what keeps it running, and witr --port 5000 --short tracing a port to node through PM2" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
 
 </div>
 
