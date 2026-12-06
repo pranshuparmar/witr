@@ -24,8 +24,10 @@ func quitOnHangup(p *tea.Program) (stop func()) {
 		for {
 			select {
 			case <-sig:
-				// Send waits for the program to read it, or to end.
-				go p.Quit()
+				// Send waits for the program to read it, or to end. Unlike
+				// p.Quit, it isn't lost when the hangup comes before Run
+				// has started.
+				go p.Send(tea.Quit())
 			case <-done:
 				return
 			}

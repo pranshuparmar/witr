@@ -96,8 +96,15 @@ func (m MainModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m MainModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	steps, rows := m.arrows.steps, m.wheel.rows
 	m, settled := m.settleFrames(msg)
 	next, cmd := m.dispatch(msg)
+	// Moves a frame had counted, applied before msg, change the screen even
+	// where msg itself only counts another move.
+	if nm, ok := next.(MainModel); ok && (m.arrows.steps != steps || m.wheel.rows != rows) {
+		nm.sameScreen = false
+		next = nm
+	}
 	return next, tea.Batch(settled, cmd)
 }
 

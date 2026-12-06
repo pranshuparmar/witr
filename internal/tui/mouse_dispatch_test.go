@@ -592,3 +592,31 @@ func TestStaleDebounceKeepsTheScreen(t *testing.T) {
 		t.Errorf("the latest debounce fetched nothing")
 	}
 }
+
+// A move that an open frame had counted, and that the next input applies
+// before counting its own, is drawn at once: bubbletea calls View after every
+// Update, and a screen kept from before would show the old row.
+func TestSettledMoveIsDrawn(t *testing.T) {
+	var ps []model.Process
+	for i := range 100 {
+		ps = append(ps, model.Process{PID: 100 + i, Command: fmt.Sprintf("p%d", i)})
+	}
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	wheel := tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 5, Y: 10}
+	run := func(m MainModel, msgs ...tea.Msg) MainModel {
+		for _, msg := range msgs {
+			m, _ = step(t, m, msg)
+			_ = m.View()
+		}
+		return m
+	}
+	for name, msgs := range map[string][]tea.Msg{
+		"an arrow settled by a wheel turn": {down, wheel, down, wheel},
+		"wheel turns settled by an arrow":  {wheel, down, wheel, down},
+	} {
+		m := run(listWith(t, ps...), msgs...)
+		if m.View().Content != m.render() {
+			t.Errorf("%s: cursor %d, but the screen drawn is the one from before", name, m.table.Cursor())
+		}
+	}
+}
