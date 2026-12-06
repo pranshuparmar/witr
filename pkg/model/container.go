@@ -26,7 +26,8 @@ type ContainerMatch struct {
 
 // ContainerLogsCommand is the runtime's command for a container's logs, or ""
 // for a runtime without one. Docker, Podman and nerdctl take the name;
-// Kubernetes, through crictl, takes the ID.
+// Kubernetes, through crictl, takes the ID. nerdctl's containers are reported
+// under the runtime "containerd"; a process read as in one says "nerdctl".
 func ContainerLogsCommand(runtime, name, id string) string {
 	id = ShortContainerID(id)
 	if name == "" {
@@ -36,6 +37,10 @@ func ContainerLogsCommand(runtime, name, id string) string {
 	case "docker", "podman", "nerdctl":
 		if name != "" {
 			return runtime + " logs " + name
+		}
+	case "containerd":
+		if name != "" {
+			return "nerdctl logs " + name
 		}
 	case "container": // Apple's container, where the ID is the name
 		if name != "" {

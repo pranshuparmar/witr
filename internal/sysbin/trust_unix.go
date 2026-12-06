@@ -223,6 +223,7 @@ func Available(name string) bool {
 // account is a user to run a program as.
 type account struct {
 	uid, gid   uint32
+	id         int // uid as an int; -1 on a 32-bit system for a uid above 2^31-1
 	name, home string
 }
 
@@ -240,17 +241,23 @@ func sudoUser() (account, bool) {
 	if err1 != nil || err2 != nil || uid == 0 {
 		return account{}, false
 	}
+	id, err := strconv.Atoi(uidStr)
+	if err != nil {
+		id = -1
+	}
 	u, err := lookupUser(name)
 	if err != nil {
 		return account{}, false
 	}
-	return account{uint32(uid), uint32(gid), name, u.HomeDir}, true
+	return account{uint32(uid), uint32(gid), id, name, u.HomeDir}, true
 }
 
-// SudoUID is the user who ran sudo, when witr runs as root through it.
+// SudoUID is the user who ran sudo, when witr runs as root through it. It
+// reports false, too, for a uid an int can't hold (above 2^31-1 on a 32-bit
+// system), which would otherwise read as someone else's.
 func SudoUID() (uid int, ok bool) {
 	a, ok := sudoUser()
-	return int(a.uid), ok
+	return a.id, ok && a.id >= 0
 }
 
 // UnderSudo reports whether witr runs as root through sudo, run by a user

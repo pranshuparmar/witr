@@ -335,6 +335,14 @@ func processRow(pid int) (string, error) {
 // defunctName is what ps prints as a zombie's comm and args.
 const defunctName = "<defunct>"
 
+// DefunctName is defunctName, for the name lookup.
+const DefunctName = defunctName
+
+// Undefunct is undefunct, for the name lookup, which reads ps itself.
+func Undefunct(pid int, name string) string {
+	return undefunct(pid, name)
+}
+
 // undefunct is name, unless ps named the process "<defunct>" (a zombie): then
 // the command name the kernel still keeps for it, as Linux's stat gives a
 // zombie's.

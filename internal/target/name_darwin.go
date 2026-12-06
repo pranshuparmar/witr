@@ -59,9 +59,19 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			continue
 		}
 
+		rawArgs := argsByPID[pid]
+		// ps names a zombie "<defunct>" in both columns; every report and
+		// list names it after its command, as Linux and FreeBSD do, so the
+		// lookup does too.
+		if kernelName := procpkg.Undefunct(pid, rawComm); kernelName != rawComm {
+			rawComm = kernelName
+			if rawArgs == procpkg.DefunctName {
+				rawArgs = kernelName
+			}
+		}
 		comm := strings.ToLower(rawComm)
 		exe := strings.ToLower(exes[pid])
-		args := strings.ToLower(argsByPID[pid])
+		args := strings.ToLower(rawArgs)
 		// Match against what ps calls the executable: its name exactly, or
 		// anywhere in its path for a substring search. Then against the name
 		// of the file it runs, which the process list shows.

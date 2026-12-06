@@ -78,11 +78,15 @@ func CommandAsUID(ctx context.Context, uid int, bin string, args ...string) *exe
 	if err != nil {
 		return nil
 	}
-	gid, err := strconv.ParseUint(u.Gid, 10, 32)
-	if err != nil {
+	// The record's own IDs, read as the 32-bit values they are. The record
+	// must be uid's: os/user can cut a uid past 32 bits down to another
+	// user's (2^32 to root's).
+	id, err1 := strconv.ParseUint(u.Uid, 10, 32)
+	gid, err2 := strconv.ParseUint(u.Gid, 10, 32)
+	if err1 != nil || err2 != nil || uint64(uid) != id {
 		return nil
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
-	sysbin.RunAs(cmd, uint32(uid), uint32(gid), u.Username, u.HomeDir)
+	sysbin.RunAs(cmd, uint32(id), uint32(gid), u.Username, u.HomeDir)
 	return cmd
 }

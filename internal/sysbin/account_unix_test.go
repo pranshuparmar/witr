@@ -69,6 +69,20 @@ func TestLookupUserFromNameServices(t *testing.T) {
 	}
 }
 
+// A uid past 32 bits names no one, though macOS's os/user (and glibc's
+// getent) would cut it down to another user's: 2^32 to root's.
+func TestLookupUserIDPast32Bits(t *testing.T) {
+	nameServices(t, true)
+	for _, uid := range []string{"4294967296", "4294967297", "-1"} {
+		if u, err := LookupUserID(uid); err == nil {
+			t.Errorf("LookupUserID(%s) = %s (uid %s), want no user", uid, u.Username, u.Uid)
+		}
+	}
+	if u, err := LookupUserID("1234567"); err != nil || u.Username != "witr-ldap-user" {
+		t.Errorf("LookupUserID(1234567) = %+v, %v", u, err)
+	}
+}
+
 // A name server that doesn't answer leaves open whether the user exists, so
 // witr all doesn't call the user missing, and it's asked once per run.
 func TestLookupUserWhenNameServicesDontAnswer(t *testing.T) {
@@ -127,6 +141,9 @@ func TestSudoUserFromNameServices(t *testing.T) {
 	a, ok := sudoUser()
 	if !ok || a.home != "/home/witr-ldap-user" {
 		t.Fatalf("sudoUser = %+v, %v; want the LDAP user", a, ok)
+	}
+	if uid, ok := SudoUID(); !ok || uid != 1234567 {
+		t.Errorf("SudoUID = %d, %v; want 1234567", uid, ok)
 	}
 	if got := groupsOf("witr-ldap-user", 1234500, "linux"); !slices.Equal(got, []uint32{1234500, 5000, 5001}) {
 		t.Errorf("groups = %v", got)

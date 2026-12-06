@@ -1181,8 +1181,9 @@ func explainContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 // ownersHidden reports whether other users' sockets hide their owners from
 // witr: Windows reports every socket's owner, and so does macOS's socket
 // table, unless the kernel hides it from witr; FreeBSD shows every owner
-// unless see_other_uids or see_other_gids is 0; elsewhere only root sees them
-// all, and on Linux only with CAP_SYS_PTRACE. A variable for tests.
+// unless see_other_uids or see_other_gids is 0, or see_jail_proc is 0 while a
+// jail runs; elsewhere only root sees them all, and on Linux only with
+// CAP_SYS_PTRACE. A variable for tests.
 var ownersHidden = func() bool {
 	switch {
 	case runtime.GOOS == "windows":

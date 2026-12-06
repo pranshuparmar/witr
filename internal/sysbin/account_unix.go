@@ -79,9 +79,14 @@ func LookupUser(name string) (*user.User, error) {
 }
 
 // LookupUserID is user.LookupId, also finding a user the system knows only
-// from its name services.
+// from its name services. A record is taken only for the uid asked for: on
+// macOS os/user reads the uid as a 32-bit uid_t, so one past 32 bits would
+// name another user (2^32 root), as glibc's getent would too.
 func LookupUserID(uid string) (*user.User, error) {
 	u, err := user.LookupId(uid)
+	if err == nil && !sameUID(u.Uid, uid) {
+		return nil, unknownUID(uid)
+	}
 	if !servicesKnow(err, uid) {
 		return u, err
 	}
@@ -89,10 +94,28 @@ func LookupUserID(uid string) (*user.User, error) {
 	if servicesErr != nil {
 		return nil, servicesErr
 	}
-	if found != nil && found.Uid == uid {
+	if found != nil && sameUID(found.Uid, uid) {
 		return found, nil
 	}
 	return u, err
+}
+
+// sameUID reports whether a record's uid is the uid asked for, compared as
+// the 32-bit numbers uids are.
+func sameUID(record, asked string) bool {
+	a, err1 := strconv.ParseUint(record, 10, 32)
+	b, err2 := strconv.ParseUint(asked, 10, 32)
+	return err1 == nil && err2 == nil && a == b
+}
+
+// unknownUID is the error for a uid no user can have: os/user's own error
+// for an unknown uid, or the parse error where an int can't hold it.
+func unknownUID(uid string) error {
+	n, err := strconv.Atoi(uid)
+	if err != nil {
+		return err
+	}
+	return user.UnknownUserIdError(n)
 }
 
 // servicesKnow reports whether the system's name services may know the user

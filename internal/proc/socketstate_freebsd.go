@@ -122,7 +122,7 @@ func addStateExplanation(info *model.SocketInfo) {
 	case "SYN_SENT":
 		info.Explanation = "Connection request sent, waiting for response"
 
-	case "SYN_RECEIVED":
+	case "SYN_RCVD", "SYN_RECEIVED":
 		info.Explanation = "Connection request received, sending acknowledgment"
 
 	case "CLOSING":

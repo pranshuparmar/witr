@@ -85,14 +85,18 @@ func resolvePortNetstat(port int) ([]int, error) {
 }
 
 // portNotFound is the error for a port no socket witr can see is on. Where
-// the system hides other users' sockets from this user, the kernel leaves
-// them out of sockstat and netstat alike, so the port may only look free:
-// the message says so, and that sudo can check.
+// the system hides other users' sockets, or those of processes in jails, from
+// this user, the kernel leaves them out of sockstat and netstat alike, so the
+// port may only look free: the message says so, and that sudo can check.
 func portNotFound(port int) error {
-	if setting := othersHidden(); setting != "" {
+	switch setting := othersHidden(); setting {
+	case "":
+		return NotFound("no process listening on port %d", port)
+	case "security.bsd.see_jail_proc":
+		return NotFound("no process listening on port %d that you can see: %s=0 hides the sockets of processes in jails (sudo can check them)", port, setting)
+	default:
 		return NotFound("no process listening on port %d that you can see: %s=0 hides other users' sockets (sudo can check them)", port, setting)
 	}
-	return NotFound("no process listening on port %d", port)
 }
 
 // othersHidden names the setting that hides other users' processes and

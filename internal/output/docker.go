@@ -37,21 +37,21 @@ func containerChain(match *model.ContainerMatch) []string {
 
 // containerStateTag returns the bracketed suffix for the Container line —
 // mirrors the [zombie] / [stopped] convention used for processes. Returns ""
-// when the container is healthy and running (no need to clutter the line).
+// when the container is running with no health to report. An unhealthy
+// container says so whatever its state; otherwise a state other than running
+// (paused, restarting, exited) comes first, since the health inspect keeps
+// for such a container is its last one, not a current "healthy".
 func containerStateTag(match *model.ContainerMatch) string {
 	state := strings.ToLower(match.State)
 	health := strings.ToLower(match.Health)
 
-	if health != "" && health != "healthy" {
+	if health == "unhealthy" {
 		return health
-	}
-	if health == "healthy" {
-		return "healthy"
 	}
 	if state != "" && state != "running" {
 		return state
 	}
-	return ""
+	return health
 }
 
 // ShortContainerID is model.ShortContainerID.

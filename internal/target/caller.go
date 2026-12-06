@@ -36,6 +36,12 @@ func callerChain() (skip, nameOnly map[int]bool) {
 	return splitCallerChain(chain, self)
 }
 
+// SplitCallerChain is splitCallerChain, for the playground's fixture
+// generator, whose witr runs from a simulated shell.
+func SplitCallerChain(chain []model.Process, self int) (skip, nameOnly map[int]bool) {
+	return splitCallerChain(chain, self)
+}
+
 // splitCallerChain does callerChain's work on an ancestry ordered from the
 // root down to witr.
 func splitCallerChain(chain []model.Process, self int) (skip, nameOnly map[int]bool) {

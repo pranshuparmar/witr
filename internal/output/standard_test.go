@@ -344,6 +344,10 @@ func TestContainerStateTag(t *testing.T) {
 		{"exited", "", "exited"},
 		{"Restarting", "", "restarting"},
 		{"exited", "unhealthy", "unhealthy"},
+		{"paused", "healthy", "paused"},
+		{"paused", "starting", "paused"},
+		{"restarting", "unhealthy", "unhealthy"},
+		{"", "healthy", "healthy"},
 	}
 	for _, tt := range tests {
 		if got := containerStateTag(&model.ContainerMatch{State: tt.state, Health: tt.health}); got != tt.want {

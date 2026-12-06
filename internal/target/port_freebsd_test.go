@@ -53,6 +53,7 @@ func TestPortNotFoundHiddenSockets(t *testing.T) {
 		"":                            "no process listening on port 18098",
 		"security.bsd.see_other_uids": "no process listening on port 18098 that you can see: security.bsd.see_other_uids=0 hides other users' sockets (sudo can check them)",
 		"security.bsd.see_other_gids": "no process listening on port 18098 that you can see: security.bsd.see_other_gids=0 hides other users' sockets (sudo can check them)",
+		"security.bsd.see_jail_proc":  "no process listening on port 18098 that you can see: security.bsd.see_jail_proc=0 hides the sockets of processes in jails (sudo can check them)",
 	} {
 		othersHidden = func() string { return setting }
 		err := portNotFound(18098)
