@@ -17,6 +17,8 @@ func TestSplitQuoted(t *testing.T) {
 		{"quoted path with spaces", `python.exe "C:\Program Files\My App\main.py" --flag`, []string{"python.exe", `C:\Program Files\My App\main.py`, "--flag"}},
 		{"apostrophe in an earlier argument is literal", `cmd.exe /c "C:\Users\O'Brien\app.exe" --arg`, []string{"cmd.exe", "/c", `C:\Users\O'Brien\app.exe`, "--arg"}},
 		{"tabs separate too", "a\tb", []string{"a", "b"}},
+		{"empty quoted argument is kept", `cmd.exe "" /c`, []string{"cmd.exe", "", "/c"}},
+		{"empty quoted argument at the end is kept", `cmd.exe /c ""`, []string{"cmd.exe", "/c", ""}},
 		{"empty", "", nil},
 	}
 	for _, tt := range tests {

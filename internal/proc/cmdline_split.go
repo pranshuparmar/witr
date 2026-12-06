@@ -20,21 +20,24 @@ func SplitCommandLine(cmdline string) []string {
 func splitQuoted(cmdline string) []string {
 	var tokens []string
 	var current strings.Builder
-	inQuotes := false
+	inQuotes, started := false, false
 	for _, r := range cmdline {
 		switch {
 		case r == '"':
 			inQuotes = !inQuotes
+			started = true
 		case (r == ' ' || r == '\t') && !inQuotes:
-			if current.Len() > 0 {
+			if started {
 				tokens = append(tokens, current.String())
 				current.Reset()
+				started = false
 			}
 		default:
 			current.WriteRune(r)
+			started = true
 		}
 	}
-	if current.Len() > 0 {
+	if started {
 		tokens = append(tokens, current.String())
 	}
 	return tokens
