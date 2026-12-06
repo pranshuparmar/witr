@@ -623,7 +623,7 @@ options.
 
 משימות CI נכשלות לעיתים קרובות מסיבות ש-witr מסביר בפקודה אחת: פורט שכבר תפוס על ידי קונטיינר שירות (service container) או על ידי שרת ששלב קודם השאיר רץ, תהליכים שמצטברים על runner באירוח עצמי, או תהליך בנייה שמפעיל משהו לא צפוי.
 
-הפעולה [setup-witr](https://github.com/pranshuparmar/setup-witr) מתקינה את witr ב-runners של Linux, macOS ו-Windows, ומאמתת אותו מול סכומי הביקורת של הגרסה. לדוגמה, כדי להסביר פורט תפוס כששלב נכשל:
+הפעולה [setup-witr](https://github.com/pranshuparmar/setup-witr) מתקינה את witr ב-runners של Linux, macOS ו-Windows, ומאמתת אותו מול סכומי הביקורת של הגרסה, ומגרסה 0.4.0 ואילך גם מול אישורי הבנייה החתומים שלה. לדוגמה, כדי להסביר פורט תפוס כששלב נכשל:
 
 ```yaml
 steps:

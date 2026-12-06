@@ -623,7 +623,7 @@ Untuk panduan yang lebih lengkap, instal skill resminya: skill ini memberi tahu 
 
 Job CI sering gagal karena hal-hal yang dapat dijelaskan witr dalam satu perintah: port yang sudah dipakai oleh service container atau oleh server yang dibiarkan berjalan oleh step sebelumnya, proses yang menumpuk di self-hosted runner, atau build yang menjalankan sesuatu yang tidak terduga.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) menginstal witr di runner Linux, macOS, dan Windows, lalu memeriksanya dengan checksum rilis. Misalnya, untuk menjelaskan port yang sedang dipakai ketika sebuah step gagal:
+[setup-witr](https://github.com/pranshuparmar/setup-witr) menginstal witr di runner Linux, macOS, dan Windows, lalu memeriksanya dengan checksum rilis dan, mulai 0.4.0, dengan atestasi build-nya. Misalnya, untuk menjelaskan port yang sedang dipakai ketika sebuah step gagal:
 
 ```yaml
 steps:

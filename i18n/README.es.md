@@ -623,7 +623,7 @@ Para una guía más completa, instala la skill oficial: le indica al agente qué
 
 Los trabajos de CI suelen fallar por motivos que witr explica con un solo comando: un puerto ya ocupado por un contenedor de servicio o por un servidor que un paso anterior dejó en ejecución, procesos que se acumulan en un ejecutor autohospedado, o una compilación que inicia algo inesperado.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) instala witr en ejecutores Linux, macOS y Windows y lo verifica con los checksums de la versión. Por ejemplo, para explicar un puerto ocupado cuando falla un paso:
+[setup-witr](https://github.com/pranshuparmar/setup-witr) instala witr en ejecutores Linux, macOS y Windows y lo verifica con los checksums de la versión y, a partir de 0.4.0, con sus atestaciones de compilación. Por ejemplo, para explicar un puerto ocupado cuando falla un paso:
 
 ```yaml
 steps:

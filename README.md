@@ -621,7 +621,7 @@ For fuller guidance, install the official skill: it tells an agent which command
 
 CI jobs often fail for reasons witr explains in one command: a port already taken by a service container or by a server an earlier step left running, processes piling up on a self-hosted runner, or a build starting something unexpected.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) installs witr on Linux, macOS and Windows runners, checked against the release's checksums. For example, to explain a busy port when a step fails:
+[setup-witr](https://github.com/pranshuparmar/setup-witr) installs witr on Linux, macOS and Windows runners, checked against the release's checksums and, from 0.4.0 on, its build attestations. For example, to explain a busy port when a step fails:
 
 ```yaml
 steps:

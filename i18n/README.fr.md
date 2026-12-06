@@ -623,7 +623,7 @@ Pour des consignes plus complètes, installez le skill officiel : il indique à 
 
 Les jobs de CI échouent souvent pour des raisons que witr explique en une commande : un port déjà pris par un conteneur de service ou par un serveur qu'une étape précédente a laissé tourner, des processus qui s'accumulent sur un runner auto-hébergé, ou un build qui lance quelque chose d'inattendu.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) installe witr sur les runners Linux, macOS et Windows, en le vérifiant avec les sommes de contrôle de la version. Par exemple, pour expliquer un port occupé quand une étape échoue :
+[setup-witr](https://github.com/pranshuparmar/setup-witr) installe witr sur les runners Linux, macOS et Windows, en le vérifiant avec les sommes de contrôle de la version et, à partir de 0.4.0, avec ses attestations de build. Par exemple, pour expliquer un port occupé quand une étape échoue :
 
 ```yaml
 steps:

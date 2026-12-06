@@ -623,7 +623,7 @@ options.
 
 CI 작업은 witr가 명령 하나로 설명할 수 있는 이유로 실패하는 경우가 많습니다. 서비스 컨테이너나 이전 단계에서 실행된 채 남은 서버가 이미 포트를 차지하고 있거나, 셀프 호스티드 러너에 프로세스가 쌓이거나, 빌드가 예상치 못한 무언가를 실행하는 경우입니다.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr)는 Linux, macOS, Windows 러너에 witr를 설치하며, 릴리스의 체크섬으로 검증합니다. 예를 들어 단계가 실패했을 때 사용 중인 포트를 설명하려면 다음과 같이 합니다.
+[setup-witr](https://github.com/pranshuparmar/setup-witr)는 Linux, macOS, Windows 러너에 witr를 설치하며, 릴리스의 체크섬으로 검증하며, 0.4.0부터는 빌드 증명으로도 검증합니다. 예를 들어 단계가 실패했을 때 사용 중인 포트를 설명하려면 다음과 같이 합니다.
 
 ```yaml
 steps:

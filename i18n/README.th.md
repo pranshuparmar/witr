@@ -623,7 +623,7 @@ options.
 
 CI job มักล้มเหลวด้วยสาเหตุที่ witr อธิบายได้ในคำสั่งเดียว: พอร์ตถูกใช้ไปแล้วโดย service container หรือโดยเซิร์ฟเวอร์ที่ step ก่อนหน้าปล่อยทิ้งไว้ให้ทำงานอยู่ โปรเซสที่สะสมพอกพูนบน self-hosted runner หรือการบิลด์ที่ไปเริ่มบางอย่างที่ไม่คาดคิด
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) ติดตั้ง witr บน runner ที่เป็น Linux, macOS และ Windows โดยตรวจสอบกับ checksum ของรุ่นนั้น ตัวอย่างเช่น หากต้องการอธิบายพอร์ตที่ถูกใช้งานอยู่เมื่อ step ล้มเหลว:
+[setup-witr](https://github.com/pranshuparmar/setup-witr) ติดตั้ง witr บน runner ที่เป็น Linux, macOS และ Windows โดยตรวจสอบกับ checksum ของรุ่นนั้น และตั้งแต่ 0.4.0 เป็นต้นไปจะตรวจสอบกับ build attestation ด้วย ตัวอย่างเช่น หากต้องการอธิบายพอร์ตที่ถูกใช้งานอยู่เมื่อ step ล้มเหลว:
 
 ```yaml
 steps:

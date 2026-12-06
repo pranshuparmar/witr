@@ -623,7 +623,7 @@ options.
 
 CI 工作常常因為一些 witr 用一個指令就能解釋的原因而失敗：連接埠已被服務容器或先前步驟留下的伺服器佔用、行程在自架 runner 上越積越多，或是建置過程啟動了意料之外的東西。
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) 會在 Linux、macOS 與 Windows runner 上安裝 witr，並以該版本的校驗碼進行驗證。例如，在某個步驟失敗時解釋被佔用的連接埠：
+[setup-witr](https://github.com/pranshuparmar/setup-witr) 會在 Linux、macOS 與 Windows runner 上安裝 witr，並以該版本的校驗碼進行驗證，自 0.4.0 起也會驗證其建置證明。例如，在某個步驟失敗時解釋被佔用的連接埠：
 
 ```yaml
 steps:

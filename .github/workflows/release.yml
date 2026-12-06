@@ -59,9 +59,13 @@ jobs:
 
   # Signed build provenance for every file in SHA256SUMS, so a download can be
   # checked as built here: gh attestation verify <file> --repo
-  # pranshuparmar/witr. setup-witr checks it before installing. Signing is its
-  # own job so that a GitHub or Sigstore outage can't fail the release, and
-  # "Re-run failed jobs" re-runs only the signing, not GoReleaser.
+  # pranshuparmar/witr. setup-witr checks it before installing, and requires
+  # that this file (.github/workflows/release.yml) signed it for the release's
+  # tag: renaming this workflow, or signing from another one, breaks installs.
+  # From 0.4.0 on, setup-witr refuses a release that has no attestations, so
+  # if this job fails, re-run it. Signing is its own job so that a GitHub or
+  # Sigstore outage can't fail the release, and "Re-run failed jobs" re-runs
+  # only the signing, not GoReleaser.
   attest:
     needs: release
     runs-on: ubuntu-latest

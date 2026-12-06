@@ -623,7 +623,7 @@ Daha kapsamlı yönlendirme için resmî beceriyi (skill) kurun: bu beceri ajana
 
 CI işleri çoğu zaman witr'ın tek komutla açıklayabildiği nedenlerle başarısız olur: bir servis konteynerinin ya da önceki bir adımın çalışır hâlde bıraktığı bir sunucunun zaten tuttuğu bir port, kendi barındırdığınız bir runner'da birikip duran süreçler veya beklenmedik bir şey başlatan bir derleme.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr), witr'ı Linux, macOS ve Windows runner'larına sürümün sağlama toplamlarıyla doğrulayarak kurar. Örneğin bir adım başarısız olduğunda meşgul bir portu açıklamak için:
+[setup-witr](https://github.com/pranshuparmar/setup-witr), witr'ı Linux, macOS ve Windows runner'larına sürümün sağlama toplamlarıyla ve 0.4.0'dan itibaren derleme kanıtlarıyla (build attestations) doğrulayarak kurar. Örneğin bir adım başarısız olduğunda meşgul bir portu açıklamak için:
 
 ```yaml
 steps:

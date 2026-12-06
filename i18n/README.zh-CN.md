@@ -623,7 +623,7 @@ options.
 
 CI 任务经常因为一些 witr 用一条命令就能解释的原因而失败：端口已被服务容器或之前某个步骤遗留的服务器占用、自托管 runner 上的进程不断堆积，或者构建过程启动了意料之外的东西。
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) 会在 Linux、macOS 和 Windows runner 上安装 witr，并根据发布版本的校验和进行验证。例如，在某个步骤失败时解释被占用的端口：
+[setup-witr](https://github.com/pranshuparmar/setup-witr) 会在 Linux、macOS 和 Windows runner 上安装 witr，并根据发布版本的校验和进行验证，从 0.4.0 起还会验证其构建证明。例如，在某个步骤失败时解释被占用的端口：
 
 ```yaml
 steps:

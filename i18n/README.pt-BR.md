@@ -623,7 +623,7 @@ Para uma orientação mais completa, instale a skill oficial: ela diz ao agente 
 
 Jobs de CI muitas vezes falham por motivos que o witr explica com um só comando: uma porta já ocupada por um contêiner de serviço ou por um servidor que uma etapa anterior deixou rodando, processos se acumulando em um runner auto-hospedado, ou um build que inicia algo inesperado.
 
-O [setup-witr](https://github.com/pranshuparmar/setup-witr) instala o witr em runners Linux, macOS e Windows, conferido com os checksums da release. Por exemplo, para explicar uma porta ocupada quando uma etapa falha:
+O [setup-witr](https://github.com/pranshuparmar/setup-witr) instala o witr em runners Linux, macOS e Windows, conferido com os checksums da release e, a partir da 0.4.0, com seus atestados de build. Por exemplo, para explicar uma porta ocupada quando uma etapa falha:
 
 ```yaml
 steps:

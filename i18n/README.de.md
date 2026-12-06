@@ -623,7 +623,7 @@ Für eine ausführlichere Anleitung installieren Sie den offiziellen Skill: Er s
 
 CI-Jobs scheitern oft aus Gründen, die witr mit einem Befehl erklärt: ein Port, der bereits von einem Service-Container oder von einem Server belegt ist, den ein früherer Schritt laufen gelassen hat, Prozesse, die sich auf einem selbst gehosteten Runner ansammeln, oder ein Build, der unerwartet etwas startet.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) installiert witr auf Linux-, macOS- und Windows-Runnern und prüft es dabei anhand der Prüfsummen des Releases. So erklären Sie zum Beispiel einen belegten Port, wenn ein Schritt fehlschlägt:
+[setup-witr](https://github.com/pranshuparmar/setup-witr) installiert witr auf Linux-, macOS- und Windows-Runnern und prüft es dabei anhand der Prüfsummen des Releases und ab 0.4.0 auch anhand seiner Build-Attestierungen. So erklären Sie zum Beispiel einen belegten Port, wenn ein Schritt fehlschlägt:
 
 ```yaml
 steps:
