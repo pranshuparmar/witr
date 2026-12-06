@@ -1,5 +1,9 @@
 <div align="center">
 
+<!-- i18n-languages:start -->
+**English** · [简体中文](i18n/README.zh-CN.md) · [Русский](i18n/README.ru.md) · [Français](i18n/README.fr.md) · [繁體中文](i18n/README.zh-TW.md) · [Español](i18n/README.es.md) · [日本語](i18n/README.ja.md) · [Português (Brasil)](i18n/README.pt-BR.md) · [한국어](i18n/README.ko.md) · [Deutsch](i18n/README.de.md) · [Українська](i18n/README.uk.md) · [Bahasa Indonesia](i18n/README.id.md) · [ไทย](i18n/README.th.md) · [עברית](i18n/README.he.md) · [Türkçe](i18n/README.tr.md) · [Italiano](i18n/README.it.md) · [العربية](i18n/README.ar.md)
+<!-- i18n-languages:end -->
+
 # witr
 
 ### Why is this running?
@@ -341,7 +345,7 @@ mise use github:pranshuparmar/witr
 
 - Generic download command using `curl`:
   ```bash
-  # Replace <package name with the actual package that you need>
+  # Replace <package-name> with the package you need
   curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
   ```
 
@@ -1330,7 +1334,7 @@ If you are not seeing the expected information, try running witr with sudo:
 sudo witr [your arguments]
 ```
 
-On Linux without root, a port held by another user's process shows which user it belongs to, but not the process, and when no process you can see holds a file you don't own, witr says another user's process may hold it (exit `3`). FreeBSD shows every user's sockets without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0: then witr says it can't see other users' sockets and exits `2` (sudo can check). With root, a port no process holds is reported as not found (exit `2`): on WSL, that's usually a process in another distro, since all distros share one network. Rootless Podman and nerdctl containers belong to the user who runs them: under `sudo` witr asks that user's runtime as well as root's, and as root without `sudo`, the runtime of every user with rootless containers running. On FreeBSD, where Podman has no rootless mode, witr runs Podman only as root.
+On Linux without root, a port held by another user's process shows which user it belongs to, but not the process, and when no process you can see holds a file you don't own, witr says another user's process may hold it (exit `3`). FreeBSD shows every user's sockets without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0, or `see_jail_proc` is 0 while a jail runs: then witr says which sockets it can't see and exits `2` (sudo can check). With root, a port no process holds is reported as not found (exit `2`): on WSL, that's usually a process in another distro, since all distros share one network. Rootless Podman and nerdctl containers belong to the user who runs them: under `sudo` witr asks that user's runtime as well as root's, and as root without `sudo`, the runtime of every user with rootless containers running. On FreeBSD, where Podman has no rootless mode, witr runs Podman only as root.
 
 In a container, root usually runs without `CAP_SYS_PTRACE`, so Linux hides other users' processes' details from it as from anyone else; witr then names that capability instead of sudo (exit `3`). Start the container with `--cap-add SYS_PTRACE` to let witr see every process.
 
