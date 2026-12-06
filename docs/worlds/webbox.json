@@ -5,6 +5,7 @@
   "promptUser": "deploy",
   "promptHost": "webbox",
   "shellPid": 40141,
+  "uids": { "root": 0, "www-data": 33, "postgres": 110, "deploy": 1000, "nobody": 65534 },
   "kernel": "6.8.0-45-generic",
   "distro": "Ubuntu 24.04.1 LTS",
   "arch": "x86_64",

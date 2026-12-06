@@ -7,28 +7,36 @@
 import { Engine, EXIT, targetValueError, withHint } from './engine.js';
 import { ESC } from './ansi.js';
 import { tokenize, parse, goQuote } from './parser.js';
+import { t, bidi } from './i18n.js';
 
 // Fallback until app.js fetches the real value from internal/version/VERSION.
 const WITR_VERSION_FALLBACK = 'v0.4.0';
 
-const HELP = `Available commands in this playground:
+// helpText is the playground's own help (help, ?). The commands stay as they
+// are; what they do is said in the visitor's language (i18n.t).
+function helpText() {
+  const g = (x) => `${ESC.green}${x}${ESC.reset}`;
+  const d = (x) => `${ESC.dim}${x}${ESC.reset}`;
+  const c = (x) => `${ESC.cyan}${x}${ESC.reset}`;
+  return `${bidi(t('Available commands in this playground:'))}
 
-  ${ESC.green}witr${ESC.reset} [name|flags]     the tool itself — try: ${ESC.cyan}witr node${ESC.reset}
-  ${ESC.green}witr${ESC.reset} (no args)         launch the interactive TUI dashboard
-  ${ESC.green}witr --help${ESC.reset}            full witr flag reference
+  ${g('witr')} [name|flags]     ${bidi(t('the tool itself — try: {cmd}', { cmd: c('witr node') }))}
+  ${g('witr')} (no args)         ${bidi(t('launch the interactive TUI dashboard'))}
+  ${g('witr --help')}            ${bidi(t('full witr flag reference'))}
 
-  ${ESC.dim}ls${ESC.reset} [dir]               list a directory
-  ${ESC.dim}cat${ESC.reset} <file>             print a file
-  ${ESC.dim}ps${ESC.reset} / ${ESC.dim}top${ESC.reset}               list processes / by CPU
-  ${ESC.dim}kill${ESC.reset} <pid>             stop a process (it really goes away here)
-  ${ESC.dim}pwd / cd / whoami${ESC.reset}      the usual
-  ${ESC.dim}uname${ESC.reset} [-a] / ${ESC.dim}hostname${ESC.reset}  system info
-  ${ESC.dim}neofetch${ESC.reset}               about this machine
-  ${ESC.dim}clear${ESC.reset}                  clear the screen
-  ${ESC.dim}scenario${ESC.reset}               show / switch the machine you're on
+  ${d('ls')} [dir]               ${bidi(t('list a directory'))}
+  ${d('cat')} <file>             ${bidi(t('print a file'))}
+  ${d('ps')} / ${d('top')}               ${bidi(t('list processes / by CPU'))}
+  ${d('kill')} <pid>             ${bidi(t('stop a process (it really goes away here)'))}
+  ${d('pwd / cd / whoami')}      ${bidi(t('the usual'))}
+  ${d('uname')} [-a] / ${d('hostname')}  ${bidi(t('system info'))}
+  ${d('neofetch')}               ${bidi(t('about this machine'))}
+  ${d('clear')}                  ${bidi(t('clear the screen'))}
+  ${d('scenario')}               ${bidi(t('show / switch the machine you’re on'))}
 
-Everything here runs against a ${ESC.dimYellow}simulated${ESC.reset} machine — nothing touches your computer.
-Type ${ESC.cyan}witr node${ESC.reset} to start, or open the tutorial with the button on the left.`;
+${bidi(t('Everything here runs against a {start}simulated{end} machine — nothing touches your computer.', { start: ESC.dimYellow, end: ESC.reset }))}
+${bidi(t('Type {cmd} to start, or open the tutorial with the Tutorial button at the top.', { cmd: c('witr node') }))}`;
+}
 
 // witr --help and witr all --help, exactly as cobra prints them;
 // scripts/check-fixtures.mjs compares them with docs/fixtures/help_*.txt.
@@ -334,13 +342,13 @@ export class Shell {
   exec(line) {
     const trimmed = line.trim();
     if (trimmed === '') return { output: '', exit: 0 };
-    const tokens = tokenize(trimmed);
+    const tokens = tokenize(trimmed, `/home/${this.world.promptUser}`);
     const cmd = tokens[0];
     const args = tokens.slice(1);
 
     switch (cmd) {
       case 'witr': return this.witr(args);
-      case 'help': case '?': return { output: HELP + '\n', exit: 0 };
+      case 'help': case '?': return { output: helpText() + '\n', exit: 0 };
       case 'clear': return { output: '', exit: 0, action: 'clear' };
       case 'ls': return this.ls(args);
       case 'cat': return this.cat(args);
@@ -376,11 +384,11 @@ export class Shell {
       const err = this.signalError(p.pid);
       if (err) { bad += refuse(p, err); return; }
       if (self.has(p.pid)) {
-        notes += `${ESC.dim}[sim] ${p.command} (pid ${p.pid}) runs the shell you're typing in; the playground leaves it running${ESC.reset}\n`;
+        notes += `${ESC.dim}[sim] ${bidi(t('{cmd} (pid {pid}) runs the shell you\'re typing in; the playground leaves it running', { cmd: p.command, pid: p.pid }))}${ESC.reset}\n`;
         return;
       }
       if (p.health === 'zombie') {
-        notes += `${ESC.dim}[sim] ${p.command} (pid ${p.pid}) is a zombie: it has already exited, so the signal does nothing. It clears when its parent reaps it.${ESC.reset}\n`;
+        notes += `${ESC.dim}[sim] ${bidi(t('{cmd} (pid {pid}) is a zombie: it has already exited, so the signal does nothing. It clears when its parent reaps it.', { cmd: p.command, pid: p.pid }))}${ESC.reset}\n`;
         return;
       }
       pids.push(p.pid);
@@ -406,11 +414,11 @@ export class Shell {
     const { removed, adopted } = this.killProcesses(pids);
     let out = bad + notes;
     for (const p of removed) {
-      const verb = pids.includes(p.pid) ? 'terminated' : 'reaped';
-      out += `${ESC.dim}[sim] ${verb} ${p.command} (pid ${p.pid})${ESC.reset}\n`;
+      const what = pids.includes(p.pid) ? t('terminated {cmd} (pid {pid})', { cmd: p.command, pid: p.pid }) : t('reaped {cmd} (pid {pid})', { cmd: p.command, pid: p.pid });
+      out += `${ESC.dim}[sim] ${bidi(what)}${ESC.reset}\n`;
     }
     for (const p of adopted) {
-      out += `${ESC.dim}[sim] ${p.command} (pid ${p.pid}) keeps running, adopted by pid ${p.ppid}${ESC.reset}\n`;
+      out += `${ESC.dim}[sim] ${bidi(t('{cmd} (pid {pid}) keeps running, adopted by pid {ppid}', { cmd: p.command, pid: p.pid, ppid: p.ppid }))}${ESC.reset}\n`;
     }
     const exit = bad ? 1 : 0;
     if (removed.length === 0) return { output: out, exit };
@@ -487,11 +495,7 @@ export class Shell {
   witr(args) {
     const parsed = parse(args);
     const { targets, flags } = parsed;
-    // The completion scripts take --no-descriptions.
-    const shells = ['bash', 'zsh', 'fish', 'powershell'];
-    const errors = parsed.command === 'completion' && shells.includes(parsed.args[0])
-      ? parsed.errors.filter((e) => e !== 'unknown flag: --no-descriptions')
-      : parsed.errors;
+    const errors = parsed.errors;
     if (parsed.command === 'help') return this.witrHelp(parsed.args, flags, errors);
     // pflag stops at the first bad flag, and cobra reports it before --help.
     // witr all --json still prints its snapshot document (allFlagError).
@@ -499,11 +503,11 @@ export class Shell {
       const doc = parsed.command === 'all' && flags.json ? this.engine.allFailedJSON(flags, this.version, errors[0]) : '';
       return { output: `${doc}Error: ${errors[0]}\n`, exit: EXIT.INVALID_INPUT };
     }
-    if (parsed.command === 'completion') return this.completion(parsed.args, flags);
+    if (parsed.command === 'completion') return this.completion(parsed.args, flags, parsed.shell);
     if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
     if (parsed.command === 'all') {
-      const { text, exit } = this.engine.runAll(parsed, this.version, this.cwd);
-      return { output: text, exit };
+      const { text, exit, pids } = this.engine.runAll(parsed, this.version, this.cwd);
+      return { output: text, exit, pids };
     }
     // cobra's version template (app.SetVersion). The playground isn't a
     // stamped build: it says what `go install` builds say.
@@ -532,19 +536,20 @@ export class Shell {
   }
 
   // completion mirrors cobra's completion command: a shell's script, which the
-  // playground doesn't print, or a usage error; --help shows the command's or
-  // the shell's help, whatever else follows.
-  completion(args, flags) {
+  // playground doesn't print, or a usage error; --help shows the shell's help
+  // where the parser found the shell (found), the command's otherwise,
+  // whatever else follows.
+  completion(args, flags, found) {
     const shells = ['bash', 'zsh', 'fish', 'powershell'];
     const shell = args[0];
-    if (flags.help) return { output: shells.includes(shell) ? COMPLETION_SHELL_HELP[shell] : COMPLETION_HELP, exit: 0 };
+    if (flags.help) return { output: found ? COMPLETION_SHELL_HELP[found] : COMPLETION_HELP, exit: 0 };
     if (shell === undefined) return { output: 'Error: specify a shell: witr completion bash, zsh, fish or powershell\n', exit: EXIT.INVALID_INPUT };
     const known = shells.includes(shell);
     if (!known || args.length > 1) {
       const [bad, cmd] = known ? [args[1], `witr completion ${shell}`] : [shell, 'witr completion'];
       return { output: `Error: unknown command ${goQuote(bad)} for ${goQuote(cmd)}\n`, exit: EXIT.INVALID_INPUT };
     }
-    return { output: `Shell completion scripts aren't part of the playground. On your machine, run ${ESC.cyan}witr completion ${shell}${ESC.reset}.\n`, exit: 0 };
+    return { output: `${bidi(t('Shell completion scripts aren\'t part of the playground. On your machine, run {cmd}.', { cmd: `${ESC.cyan}witr completion ${shell}${ESC.reset}` }))}\n`, exit: 0 };
   }
 
   // witrHelp mirrors cobra's help command, witr help [command], with witr's
@@ -665,7 +670,7 @@ export class Shell {
       `${ESC.blue}Kernel${ESC.reset}: ${w.kernel}`,
       `${ESC.blue}Procs${ESC.reset}:  ${w.processes.length}`,
       `${ESC.blue}Shell${ESC.reset}:  witr-playground`,
-      `${ESC.dimYellow}note${ESC.reset}:   this machine is simulated`,
+      `${ESC.dimYellow}note${ESC.reset}:   ${bidi(t('this machine is simulated'))}`,
     ];
     let o = '';
     const rows = Math.max(art.length, info.length);

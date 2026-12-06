@@ -4,6 +4,7 @@
 // tab-completion. A hidden <input> backs the buffer so paste, IME, and mobile
 // keyboards all work; we render the prompt, buffer, and cursor ourselves.
 
+import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
 
 export class Terminal {
@@ -16,6 +17,7 @@ export class Terminal {
     this.completer = null;
     this.promptObj = { user: 'you', host: 'witr', dir: '~' };
     this._locked = false;
+    this._typing = 0;     // bumped by clear() to drop a typeAndRun in progress
     // Stick-to-bottom: new output only auto-scrolls while the reader is already
     // near the bottom. Scroll up (or jump to the top after the cold open) and
     // incoming lines stay put so you can read at your own pace.
@@ -32,7 +34,7 @@ export class Terminal {
     this.input.setAttribute('autocapitalize', 'off');
     this.input.setAttribute('autocorrect', 'off');
     this.input.setAttribute('spellcheck', 'false');
-    this.input.setAttribute('aria-label', 'terminal input');
+    this.input.setAttribute('aria-label', t('terminal input'));
 
     root.appendChild(this.output);
     root.appendChild(this.line);
@@ -193,8 +195,12 @@ export class Terminal {
     this.scroll();
   }
 
+  // Clearing also drops a command typeAndRun is still typing, so a Reset or
+  // Free play mid-typing doesn't run it into the fresh screen.
   clear() {
     this.output.innerHTML = '';
+    this._typing++;
+    if (this._locked) this.locked = false;
   }
 
   scroll() {
@@ -235,7 +241,9 @@ export class Terminal {
       const rowPromptOnly = document.createElement('div');
       rowPromptOnly.className = 'term-row typing-row';
       this.output.appendChild(rowPromptOnly);
+      const run = this._typing;
       const tick = () => {
+        if (run !== this._typing) return resolve();   // the screen was cleared
         buf.v = cmd.slice(0, i);
         const cursor = i <= cmd.length ? '<span class="term-cursor focused">&nbsp;</span>' : '';
         rowPromptOnly.innerHTML = `${this.promptHtml()}<span class="term-typed">${escapeHtml(buf.v)}</span>${cursor}`;
@@ -247,6 +255,7 @@ export class Terminal {
           this.histIdx = -1;
           // Beat to let the command register, then run it.
           setTimeout(() => {
+            if (run !== this._typing) return resolve();
             this.locked = false;
             if (this.onSubmit) this.onSubmit(cmd);
             // Rewind so the just-run command sits at the top and its output can

@@ -73,19 +73,35 @@ export class Engine {
       .sort((a, b) => a.pid - b.pid);
   }
 
+  // callerChain mirrors target.callerChain for a witr run from the world's
+  // shell (shellPid): the shell and the launchers right above it are
+  // skipped, and the rest of its ancestry matches by name only.
+  callerChain() {
+    const skip = new Set();
+    const nameOnly = new Set();
+    let launching = true;
+    for (let pid = this.world.shellPid, p; pid > 0 && (p = this.procByPid.get(pid)) && !skip.has(pid) && !nameOnly.has(pid); pid = p.ppid) {
+      if (launching && pid !== 1 && LAUNCHERS.has(programName(p.command))) skip.add(pid);
+      else { launching = false; nameOnly.add(pid); }
+    }
+    return { skip, nameOnly };
+  }
+
   // resolveName mirrors target.ResolveName: processes by name, and by command
   // line only when none has the name; --exact matches the whole name, or a
-  // whole command-line argument or path segment of one. With no process, a
-  // systemd unit of that name gives its main process.
+  // whole command-line argument or path segment of one. witr's own shell
+  // isn't matched, nor the rest of its ancestry by command line. With no
+  // process, a systemd unit of that name gives its main process.
   resolveName(name, exact) {
     const lower = name.toLowerCase();
+    const { skip, nameOnly } = this.callerChain();
     const byName = [];
     const byCmdline = [];
     for (const p of this.world.processes) {
-      if (lower === String(p.pid)) continue;
+      if (lower === String(p.pid) || skip.has(p.pid)) continue;
       const comm = (p.command || '').toLowerCase();
       if (exact ? comm === lower : comm.includes(lower)) { byName.push(p.pid); continue; }
-      if (byName.length > 0) continue;
+      if (byName.length > 0 || nameOnly.has(p.pid)) continue;
       const cmd = (p.cmdline || '').toLowerCase();
       if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
     }
@@ -717,7 +733,7 @@ export class Engine {
     const view = allView(flags);
     let spec;
     try {
-      spec = allSpec(targets, flags, filters, this.now());
+      spec = allSpec(targets, flags, filters, this.now(), this.world.uids || {});
     } catch (e) {
       // As allFailed: with --json, the snapshot document with the reason in
       // Errors, and nothing on stderr.
@@ -732,7 +748,8 @@ export class Engine {
     else text = renderAll(snap, { view, verbose: flags.verbose, color: flags.color }, this);
 
     const exit = spec.hasTargets && snap.targeted === 0 ? EXIT.NOT_FOUND : EXIT.OK;
-    return { text, exit };
+    // pids, the processes listed, tell the tutorial what witr all found.
+    return { text, exit, pids: snap.results.map((r) => r.process.pid) };
   }
 
   // allFailedJSON is the snapshot document witr all --json prints when its
@@ -831,11 +848,12 @@ export class Engine {
       }
       snap.results.push(r);
     }
-    // As unmatchableNotes. The playground has no user database, so a name
-    // no process here runs as counts as no user on this system.
+    // As unmatchableNotes. The playground's user database is the world's
+    // uids, so a name no process here runs as and that isn't there counts as
+    // no user on this system.
     snap.notes = [];
     for (const u of spec.filter.users) {
-      if (/^[+-]?\d+$/.test(u) || procs.some((p) => matchUser([u], p.user || ''))) continue;
+      if (/^[+-]?\d+$/.test(u) || procs.some((p) => matchUser([u], p.user || '')) || Object.hasOwn(this.world.uids || {}, u)) continue;
       snap.notes.push(`--user ${goQuote(u)}: no such user on this system`);
     }
     for (const pid of spec.filter.parents) {
@@ -1015,6 +1033,8 @@ function containerLogsCommand(runtime, name, id) {
   switch (runtime) {
     case 'docker': case 'podman': case 'nerdctl':
       return name ? `${runtime} logs ${name}` : '';
+    case 'containerd':
+      return name ? `nerdctl logs ${name}` : '';
     case 'container':
       return name ? `container logs ${name}` : '';
     case 'k8s': case 'crictl':
@@ -1055,10 +1075,9 @@ function containerChain(m) {
 function containerStateTag(m) {
   const state = (m.state || '').toLowerCase();
   const health = (m.health || '').toLowerCase();
-  if (health && health !== 'healthy') return health;
-  if (health === 'healthy') return 'healthy';
+  if (health === 'unhealthy') return health;
   if (state && state !== 'running') return state;
-  return '';
+  return health;
 }
 
 // commandLine mirrors output.CommandLine: a command line cut after 1000
@@ -1699,6 +1718,26 @@ function formatAbsUTC(ms) {
   return `${wd} ${y}-${mo}-${da} ${h}:${mi}:${s} +00:00`;
 }
 
+// LAUNCHERS mirrors target.launchers: the programs between the user and
+// witr (shells, privilege changers, wrappers).
+const LAUNCHERS = new Set([
+  'sh', 'bash', 'zsh', 'fish', 'dash', 'ash', 'ksh', 'mksh', 'csh', 'tcsh', 'nu', 'elvish',
+  'xonsh', 'cmd', 'powershell', 'pwsh',
+  'sudo', 'doas', 'su', 'runuser', 'pkexec',
+  'env', 'nohup', 'timeout', 'time', 'nice', 'ionice', 'stdbuf', 'setsid', 'script', 'watch',
+  'xargs', 'go',
+]);
+
+// programName mirrors target.programName: the base name, lowercased, without
+// a login shell's leading dash or Windows' ".exe".
+function programName(command) {
+  let name = (command || '').trim().toLowerCase();
+  const i = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+  if (i >= 0) name = name.slice(i + 1);
+  if (name.startsWith('-')) name = name.slice(1);
+  return name.endsWith('.exe') ? name.slice(0, -4) : name;
+}
+
 function matchesExactToken(cmdLower, nameLower) {
   // target.matchesExactToken: a whole argument (strings.Fields, as Unix
   // splits a command line), or any path segment of one.
@@ -1771,8 +1810,9 @@ function allView(f) {
   return VIEW.STANDARD;
 }
 
-// allSpec mirrors app.parseAllSpec, throwing its usage errors.
-function allSpec(targets, flags, filters, nowMs) {
+// allSpec mirrors app.parseAllSpec, throwing its usage errors. uids is the
+// world's accounts, name to uid.
+function allSpec(targets, flags, filters, nowMs, uids = {}) {
   const of = (type) => targets.filter((t) => t.type === type).map((t) => t.value);
   // A bad target value names its target, as app.badFilter does.
   const bad = (message, type, value) => Object.assign(new Error(message), type ? { target: { type, value } } : {});
@@ -1805,8 +1845,21 @@ function allSpec(targets, flags, filters, nowMs) {
   const since = filters.since || filters.sinceGiven ? parseSince(filters.since, nowMs) : null;
   const parents = positive(filters.parent, 'parent');
 
+  // As parseAllSpec, each form of a user matches: the name for a uid and the
+  // uid for a name. The record keeps the users as given.
+  const users = [];
+  for (const u of filters.user) {
+    users.push(u);
+    if (/^[+-]?\d+$/.test(u)) {
+      // LookupUserID: only a uid that fits in 32 bits, without a sign.
+      const name = /^\d+$/.test(u) ? Object.keys(uids).find((n) => uids[n] === Number(u)) : undefined;
+      if (name !== undefined) users.push(name);
+    } else if (Object.hasOwn(uids, u)) {
+      users.push(String(uids[u]));
+    }
+  }
   const filter = {
-    users: filters.user, sources, since, listening: flags.listening, parents, warnings: flags.warnings,
+    users, sources, since, listening: flags.listening, parents, warnings: flags.warnings,
   };
   const hasTargets = names.length + pids.length + ports.length + files.length + containers.length > 0;
   let record = null;
@@ -1818,7 +1871,7 @@ function allSpec(targets, flags, filters, nowMs) {
     if (ports.length) record.Ports = ports;
     if (files.length) record.Files = files;
     if (containers.length) record.Containers = containers;
-    if (filter.users.length) record.Users = filter.users;
+    if (filters.user.length) record.Users = filters.user;
     if (sources.length) record.Sources = sources;
     if (since != null) record.Since = rfc3339(since);
     if (filter.listening) record.Listening = true;

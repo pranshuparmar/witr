@@ -338,6 +338,38 @@
       "world": "webbox"
     },
     {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr bash --json",
+      "name": "caller_shell_skipped_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr bash --short",
+      "name": "caller_shell_cmdline",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr deploy --short",
+      "name": "caller_ancestry_name_only",
+      "world": "webbox"
+    },
+    {
       "exit": 0,
       "exts": [
         ".txt",
@@ -715,6 +747,17 @@
       "kind": "all",
       "line": "witr all --tree --user deploy",
       "name": "all_tree_deploy",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all --user 1000 --short",
+      "name": "all_user_uid",
       "world": "webbox"
     },
     {

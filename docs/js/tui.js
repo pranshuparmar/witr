@@ -9,6 +9,7 @@
 // menu, with its confirmations, renice prompt, self-protection and statuses.
 // Comments name the Go function each part mirrors.
 
+import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
@@ -16,7 +17,8 @@ const PROCS = 0;
 const PORTS = 1;
 const CONTAINERS = 2;
 const LOCKS = 3;
-const DISCLAIMER = '<div class="tui-disclaimer">A simulated recreation for the playground — the real witr TUI may look and behave slightly differently.</div>';
+// The playground's note under the TUI, in the visitor's language (i18n.t).
+const disclaimer = () => `<div class="tui-disclaimer">${t('A simulated recreation for the playground — the real witr TUI may look and behave slightly differently.')}</div>`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // InitialModel: the search boxes' placeholders, and the renice prompt's.
@@ -454,6 +456,10 @@ export class TUI {
     if (e.metaKey) return; // the browser's own shortcuts (copy, reload)
     const k = keyName(e);
     if (!k) return;
+    // Ctrl+V (and Ctrl+Shift+V) pastes where there's no Cmd key: left to the
+    // browser, it arrives as a paste event (_onPaste), as the real TUI's
+    // terminal sends it.
+    if (k === 'ctrl+v') return;
     e.preventDefault();
     this.statusMsg = '';
     if (k === 'ctrl+c') { this.close(); return; }
@@ -1059,7 +1065,7 @@ export class TUI {
   render() {
     if (!this.open) return;
     const html = this.state === 'detail' && this.detail ? this._detailView() : this._listView();
-    this.root.innerHTML = html + DISCLAIMER;
+    this.root.innerHTML = html + disclaimer();
     this._afterPaint();
   }
 

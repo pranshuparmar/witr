@@ -5,6 +5,8 @@
 // It shares the SystemMap surface (setWorld / highlightPids / clearHighlight /
 // removeProcess / onSelect) so the app can treat the two views interchangeably.
 
+import { t } from './i18n.js';
+
 export class Tree {
   constructor(container) {
     this.el = container;
@@ -43,7 +45,7 @@ export class Tree {
     };
     for (const r of roots) walk(r, 0);
 
-    this.el.innerHTML = html || '<div class="tree-empty">no processes</div>';
+    this.el.innerHTML = html || `<div class="tree-empty">${t('no processes')}</div>`;
     this._applyHighlight(this.highlightSet.size > 0, false);
   }
 

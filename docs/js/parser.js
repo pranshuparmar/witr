@@ -139,8 +139,10 @@ function readCSV(val) {
 
 const SUBCOMMANDS = new Set(['all', 'help', 'completion']);
 
-// Tokenize respecting single/double quotes.
-export function tokenize(line) {
+// tokenize splits a command line into words as a shell does, with quotes.
+// Given home, a word's unquoted leading ~ (alone or before /) becomes home,
+// as the shell expands it before witr sees it.
+export function tokenize(line, home) {
   const tokens = [];
   let cur = '';
   let quote = null;
@@ -155,6 +157,9 @@ export function tokenize(line) {
       has = true;
     } else if (ch === ' ' || ch === '\t') {
       if (has) { tokens.push(cur); cur = ''; has = false; }
+    } else if (ch === '~' && !has && home && (i + 1 === line.length || ' \t/'.includes(line[i + 1]))) {
+      cur = home;
+      has = true;
     } else {
       cur += ch;
       has = true;
@@ -164,33 +169,56 @@ export function tokenize(line) {
   return tokens;
 }
 
+// LATE_FLAGS are cobra's own -h/--help and -v/--version, which it adds only
+// when a command runs, after it has found the subcommand: until then they're
+// unknown flags, which take the next word as their value (witr -h all is
+// witr's help, witr -v all its version).
+const LATE_FLAGS = new Set(['-h', '--help', '-v', '--version']);
+
 // subcommandAt finds the word that names a subcommand, the way cobra does:
 // the first token that is neither a flag nor the value of one. A flag that
-// isn't a known boolean of the main command is taken to have a value, and
-// "--" ends the search. Returns its index, or -1.
-function subcommandAt(tokens) {
+// isn't a known boolean of the command (bools) is taken to have a value, and
+// "--" ends the search. Returns its index if that word is one of names, or -1.
+function subcommandAt(tokens, names = SUBCOMMANDS, bools = BOOL_FLAGS) {
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     if (tok === '--') return -1;
     if (tok.startsWith('-') && tok !== '-') {
       const long = tok.startsWith('--') && !tok.includes('=');
       const short = !tok.startsWith('--') && tok.length === 2;
-      if ((long || short) && BOOL_FLAGS[tok] === undefined) i++;
+      if ((long || short) && (bools[tok] === undefined || LATE_FLAGS.has(tok))) i++;
       continue;
     }
-    return SUBCOMMANDS.has(tok) ? i : -1;
+    return names.has(tok) ? i : -1;
   }
   return -1;
 }
+
+// The completion command's shells, each a subcommand of its own whose script
+// takes --no-descriptions.
+const SHELLS = new Set(['bash', 'zsh', 'fish', 'powershell']);
+const SHELL_BOOL_FLAGS = { ...HELP_BOOL_FLAGS, '--no-descriptions': 'noDescriptions' };
 
 export function parse(tokens) {
   const at = subcommandAt(tokens);
   const command = at >= 0 ? tokens[at] : 'witr';
   const rest = at >= 0 ? [...tokens.slice(0, at), ...tokens.slice(at + 1)] : tokens;
   if (command === 'all') return parseWith(rest, ALL_BOOL_FLAGS, ALL_VALUE_FLAGS, 'all');
-  // witr's flags are its commands' own, none persistent: help and completion
-  // know only --help (the shells' scripts add --no-descriptions).
-  const own = command === 'help' || command === 'completion';
+  // completion finds its shell as cobra finds a subcommand, where it knows no
+  // flags yet: witr completion -h bash is completion's help. A shell found so
+  // is parsed.shell, and its script takes --no-descriptions.
+  if (command === 'completion') {
+    const at2 = subcommandAt(rest, SHELLS, {});
+    const shell = at2 >= 0 ? rest[at2] : '';
+    const words = at2 >= 0 ? [...rest.slice(0, at2), ...rest.slice(at2 + 1)] : rest;
+    const parsed = parseWith(words, shell ? SHELL_BOOL_FLAGS : HELP_BOOL_FLAGS, {}, command);
+    parsed.shell = shell;
+    parsed.args = [...(shell ? [shell] : []), ...parsed.targets.map((t) => t.value)];
+    return parsed;
+  }
+  // witr's flags are its commands' own, none persistent: help knows only
+  // --help.
+  const own = command === 'help';
   const parsed = parseWith(rest, own ? HELP_BOOL_FLAGS : BOOL_FLAGS, own ? {} : VALUE_FLAGS, command);
   if (command !== 'witr') parsed.args = parsed.targets.map((t) => t.value);
   return parsed;

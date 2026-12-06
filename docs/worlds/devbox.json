@@ -5,6 +5,7 @@
   "promptUser": "pranshu",
   "promptHost": "devbox",
   "shellPid": 2281,
+  "uids": { "root": 0, "pranshu": 1000, "nobody": 65534 },
   "kernel": "6.10.4-arch1-1",
   "distro": "Arch Linux",
   "arch": "x86_64",

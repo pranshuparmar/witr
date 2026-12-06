@@ -100,9 +100,9 @@ a.brand-mark:hover { text-decoration: underline; }
    explicit order below reproduces the original button order exactly. On mobile
    it becomes a dropdown behind the ☰ button. */
 .top-menu { display: contents; }
-#btn-menu { display: none; order: 8; }
+#btn-menu { display: none; order: 9; }
 #btn-theme { order: 1; } #btn-tui { order: 2; } #btn-tutorial { order: 3; }
-#btn-scenario { order: 4; } #btn-reset { order: 5; } #btn-install { order: 6; } .btn-star { order: 7; }
+#btn-scenario { order: 4; } #btn-reset { order: 5; } #btn-install { order: 6; } .lang-pick { order: 7; } .btn-star { order: 8; }
 
 .btn {
   border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text);
@@ -690,4 +690,79 @@ a.brand-mark:hover { text-decoration: underline; }
 }
 @media (prefers-reduced-motion: reduce) {
   .term-cursor.focused { animation: none; }
+}
+
+/* ---- language picker ----
+   A button showing the current language's code, with the native list laid
+   invisibly over it: clicking anywhere on it opens the list, and keyboards
+   and screen readers get a real <select>. On phones the menu shows the name. */
+.lang-pick { position: relative; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.lang-pick .lang-name { display: none; }
+.lang-pick select {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0;
+  cursor: pointer; border: 0; font-size: 16px; appearance: none;
+}
+.lang-pick:focus-within { border-color: var(--accent); }
+@media (max-width: 720px) {
+  .lang-pick .lang-code { display: none; }
+  .lang-pick .lang-name { display: inline; }
+}
+
+/* ---- top bar: room for longer labels ----
+   Buttons keep their label on one line. When the bar is full, the distro's
+   name shortens (…), and app.js's fitTopbar drops parts one at a time:
+   fit-1 the distro, fit-2 the "playground" tag, fit-3 the buttons' roomy
+   padding, fit-4 the host chip. On phones the bar folds into the ☰ menu. */
+.brand, .top-actions { flex-shrink: 0; }
+.brand-tag { white-space: nowrap; }
+.top-actions .btn { white-space: nowrap; }
+.host-chip { min-width: 0; overflow: hidden; white-space: nowrap; }
+.host-chip > * { flex-shrink: 0; }
+.host-chip > .host-distro { display: flex; flex-shrink: 1; min-width: 0; overflow: hidden; gap: 0.5ch; }
+.host-os { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.host-procs { flex-shrink: 0; }
+.topbar.fit-1 :is(.host-sep, .host-distro) { display: none; }
+.topbar.fit-2 .brand-tag { display: none; }
+.topbar.fit-3 .top-actions { gap: 6px; }
+.topbar.fit-3 .top-actions .btn { padding: 6px 9px; font-size: 12px; }
+.topbar.fit-4 .host-chip { display: none; }
+
+/* ---- right-to-left languages (Hebrew) ----
+   The playground's own panels flow right to left. What a machine prints (the
+   terminal, the TUI, the process views) and every command stay left to right,
+   as they do on a real machine; the cards the playground prints into the
+   terminal follow the language. */
+[dir="rtl"] .terminal-wrap, [dir="rtl"] .view-panel, [dir="rtl"] .tui, [dir="rtl"] .host-chip { direction: ltr; }
+[dir="rtl"] code, [dir="rtl"] pre, [dir="rtl"] .tk-cmd { direction: ltr; unicode-bidi: isolate; }
+/* The playground's own words inside those areas still read right to left
+   (the terminal's are wrapped by i18n.bidi). */
+[dir="rtl"] :is(.view-title, .tui-disclaimer, .host-procs) { direction: rtl; unicode-bidi: isolate; }
+[dir="rtl"] .top-actions { margin-left: 0; margin-right: auto; }
+[dir="rtl"] .host-chip { margin-left: 0; margin-right: 6px; }
+[dir="rtl"] #terminal :is(.welcome, .learned, .co-note, .co-brief, .finale-card) { direction: rtl; text-align: right; }
+[dir="rtl"] #terminal .welcome { border-left: 0; border-right: 2px solid var(--accent); padding: 2px 14px 8px 0; }
+[dir="rtl"] #terminal .learned { border-left: 0; border-right: 2px solid var(--accent-2); border-radius: 8px 0 0 8px; }
+[dir="rtl"] #terminal .learned.finale { border-right-color: var(--accent); }
+[dir="rtl"] #terminal .co-note { border-left: 0; border-right: 2px solid var(--accent-2); padding: 8px 14px 8px 0; }
+[dir="rtl"] .learned-badge { margin-right: 0; margin-left: 4px; }
+[dir="rtl"] .co-brief-tag { margin-right: 0; margin-left: 6px; }
+[dir="rtl"] .issue { border-left-width: 1px; border-right-width: 3px; }
+[dir="rtl"] .issue.sev-high { border-left-color: var(--line); border-right-color: var(--danger); }
+[dir="rtl"] .issue.sev-warn { border-left-color: var(--line); border-right-color: var(--warn); }
+[dir="rtl"] .issue.resolved { border-left-color: var(--line); border-right-color: var(--accent); }
+[dir="rtl"] :is(.sq, .tk-row, .io-cmd, .scenario-card, .top-menu .btn) { text-align: right; }
+[dir="rtl"] .sc-tag { right: auto; left: 14px; }
+[dir="rtl"] .stats-note { direction: rtl; text-align: left; }
+@media (max-width: 720px) {
+  [dir="rtl"] .top-menu { right: auto; left: 10px; }
+}
+
+/* Arabic letters join up, and letter-spacing pulls them apart. The monospace
+   fonts have no Arabic letters, and the generic monospace at the end of the
+   stack would draw them in a fixed-width Arabic font, stretched apart: give
+   Arabic proportional fonts first. Latin text keeps its monospace font. */
+:lang(ar) :is(.brand-tag, .sim-pill, .tut-kicker, .tut-title, .finale-badge, .fq-h, .tk-head, .view-title, .sc-tag) { letter-spacing: 0; }
+html:lang(ar) {
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo, Consolas,
+    "Geeza Pro", "SF Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, monospace;
 }

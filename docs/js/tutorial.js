@@ -24,7 +24,7 @@ export const INCIDENTS = {
       { type: 'line', html: '<span class="a-dim">  deploy aborted. something is already on that port.</span>', delay: 733 },
       { type: 'note', html: 'Every deploy hits this eventually — and <b>witr</b> answers it in one command. Your turn: investigate what’s on the port.', delay: 900 },
     ],
-    briefing: 'That <span class="a-red">EADDRINUSE</span> is one of <b>three</b> questions a quick sweep raised on <b>webbox</b>. None of these need forcing — trace each and let witr tell you the <i>why</i>. Start by investigating what’s on :8000; the tracker on the left counts down.',
+    briefing: 'That <span class="a-red">EADDRINUSE</span> is one of <b>three</b> questions a quick sweep raised on <b>webbox</b>. None of these need forcing — trace each and let witr tell you the <i>why</i>. Start by investigating what’s on :8000; the tracker counts down.',
     issues: [
       {
         id: 'squatter', severity: 'high', title: 'What is holding :8000?',
@@ -172,11 +172,16 @@ export class Incident {
     if (this.phase === 'done') return [];
 
     // A task is found only when witr found the process: exit 0, 1 (warnings)
-    // or 6 (cause unknown), not a failed lookup (2-5).
-    const answered = ctx.exit === undefined || [0, 1, 6].includes(ctx.exit);
+    // or 6 (cause unknown), not a failed lookup (2-5), nor its help or
+    // version. witr all finds only the processes it lists (matched).
+    const flags = ctx.flags || {};
+    const listed = ctx.command === 'all' && Array.isArray(ctx.matched) ? ctx.matched : null;
+    const answered = (ctx.exit === undefined || [0, 1, 6].includes(ctx.exit))
+      && !flags.help && !flags.version && !(listed && listed.length === 0);
+    const seen = listed ? { ...ctx, targets: ctx.targets.filter((t) => t.type !== 'pid' || listed.includes(Number(t.value))) } : ctx;
     const newlyResolved = [];
     for (const issue of this.issues()) {
-      if (answered && !this.found.has(issue.id) && issue.touched(ctx)) {
+      if (answered && !this.found.has(issue.id) && issue.touched(seen)) {
         this.found.add(issue.id);
         // Informational issues are answered the moment they're investigated —
         // witr tells you the why, and that's the whole task.

@@ -46,6 +46,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/snapshot"
 	witrsource "github.com/pranshuparmar/witr/internal/source"
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
 )
@@ -88,6 +89,8 @@ type proc struct {
 type world struct {
 	Hostname      string              `json:"hostname"`
 	PromptUser    string              `json:"promptUser"`
+	ShellPid      int                 `json:"shellPid"`
+	UIDs          map[string]uint32   `json:"uids"`
 	MemTotalBytes uint64              `json:"memTotalBytes"`
 	Processes     []proc              `json:"processes"`
 	Containers    []container         `json:"containers"`
@@ -192,20 +195,42 @@ func listening(s socket) bool {
 	return s.State == "LISTEN" || (s.State == "OPEN" && s.RemotePort == 0)
 }
 
+// callerChain is target.callerChain for a witr run from the world's shell:
+// the shell and the launchers above it are skipped, and the rest of its
+// ancestry matches by name only.
+func (m *machine) callerChain() (skip, nameOnly map[int]bool) {
+	var chain []model.Process
+	for pid, seen := m.w.ShellPid, map[int]bool{}; pid > 0 && !seen[pid]; {
+		p, ok := m.byPID[pid]
+		if !ok {
+			break
+		}
+		seen[pid] = true
+		chain = append([]model.Process{{PID: p.PID, Command: p.Command}}, chain...)
+		pid = p.PPID
+	}
+	return target.SplitCallerChain(chain, -1)
+}
+
 // resolveName mirrors target.ResolveName on Linux: processes by name, and by
 // command line only when none has the name; --exact matches the whole name,
-// or a whole argument or any path segment of one (matchesExactToken). With
+// or a whole argument or any path segment of one (matchesExactToken). witr's
+// own shell isn't matched, nor the rest of its ancestry by command line. With
 // no process, a systemd unit of that name gives its main process.
 func (m *machine) resolveName(name string, exact bool) ([]int, error) {
 	lower := strings.ToLower(name)
+	skip, nameOnly := m.callerChain()
 	var byName, byCmdline []int
 	for _, p := range m.w.Processes {
-		if lower == strconv.Itoa(p.PID) {
+		if lower == strconv.Itoa(p.PID) || skip[p.PID] {
 			continue
 		}
 		comm := strings.ToLower(p.Command)
 		if (exact && comm == lower) || (!exact && strings.Contains(comm, lower)) {
 			byName = append(byName, p.PID)
+			continue
+		}
+		if nameOnly[p.PID] {
 			continue
 		}
 		cmd := strings.ToLower(p.Cmdline)
@@ -879,6 +904,11 @@ func cmdCases() []cmdCase {
 		// Any open descriptor holds a file, not only a lock.
 		{"open_file_shared_json", "webbox", file("/var/log/nginx/access.log"), []string{j}},
 		{"open_file_relative", "webbox", file(".pm2/logs/expense-manager-out.log"), []string{"--short"}},
+		// The caller's own chain: its shell and the launchers right above it
+		// are skipped, and the rest of its ancestry matches by name only.
+		{"caller_shell_skipped_json", "webbox", named("bash"), []string{j}},
+		{"caller_shell_cmdline", "devbox", named("bash"), []string{"--short"}},
+		{"caller_ancestry_name_only", "webbox", named("deploy"), []string{"--short"}},
 		// --exact: a path segment of an argument; containers by name, image,
 		// Compose project or ID.
 		{"exact_segment", "webbox", named("expense-manager"), []string{"--exact"}},
@@ -1187,6 +1217,7 @@ func allCases() []allCase {
 		{name: "all_nginx", world: "webbox", args: "nginx", view: output.AllStandard, names: []string{"nginx"}},
 		{name: "all_warnings", world: "webbox", args: "--warnings", view: output.AllWarnings, filter: snapshot.Filter{Warnings: true}},
 		{name: "all_tree_deploy", world: "webbox", args: "--tree --user deploy", view: output.AllTree, filter: snapshot.Filter{Users: []string{"deploy"}}},
+		{name: "all_user_uid", world: "webbox", args: "--user 1000 --short", view: output.AllShort, filter: snapshot.Filter{Users: []string{"1000"}}},
 		{name: "all_env_parent", world: "webbox", args: "--env --parent 5034", view: output.AllEnv, filter: snapshot.Filter{Parents: []int{5034}}},
 		{name: "all_listening_tree", world: "webbox", args: "--listening --summary --tree", view: output.AllSummaryTree, filter: snapshot.Filter{Listening: true}},
 		{name: "all_since_short", world: "webbox", args: "--since 1h --short", view: output.AllShort, since: time.Hour},
@@ -1225,10 +1256,24 @@ func (m *machine) buildSnapshot(c allCase) (model.Snapshot, int) {
 		c.filter.Since = m.now.Add(-c.since)
 	}
 	f := c.filter
+	// As parseAllSpec, each form of a user matches: the name for a uid and the
+	// uid for a name, from the world's accounts. The record keeps them as given.
+	f.Users = slices.Clone(c.filter.Users)
+	for _, u := range c.filter.Users {
+		if _, err := strconv.Atoi(u); err == nil {
+			for name, uid := range m.w.UIDs {
+				if id, err := strconv.ParseUint(u, 10, 32); err == nil && uint32(id) == uid {
+					f.Users = append(f.Users, name)
+				}
+			}
+		} else if uid, ok := m.w.UIDs[u]; ok {
+			f.Users = append(f.Users, strconv.FormatUint(uint64(uid), 10))
+		}
+	}
 	targeted := len(c.names)+len(c.pids)+len(c.ports)+len(c.files)+len(c.containers) > 0
 	if targeted || len(f.Users)+len(f.Sources)+len(f.Parents) > 0 || !f.Since.IsZero() || f.Listening || f.Warnings {
 		rec := &model.SnapshotFilters{Names: c.names, PIDs: c.pids, Ports: c.ports, Files: c.files, Containers: c.containers,
-			Users: f.Users, Since: f.Since, Listening: f.Listening, Parents: f.Parents, Warnings: f.Warnings}
+			Users: c.filter.Users, Since: f.Since, Listening: f.Listening, Parents: f.Parents, Warnings: f.Warnings}
 		rec.Exact = c.exact && len(c.names)+len(c.containers) > 0
 		for _, s := range f.Sources {
 			rec.Sources = append(rec.Sources, string(s))

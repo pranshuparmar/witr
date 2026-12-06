@@ -1,0 +1,7 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "bash"
+  },
+  "Error": "no running process or service named \"bash\""
+}
