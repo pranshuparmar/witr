@@ -14,9 +14,12 @@
 
 [![Последний релиз](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Платформы](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-поддерживаемые-платформы) <br> [![Менеджеры пакетов](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN месяца на Hacker News, декабрь 2025" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr на Trendshift" width="250" height="55" /></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 Go-репозиторий месяца на Trendshift" width="250" height="55" /></a><br>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN месяца на Hacker News, декабрь 2025" width="250" height="55" /></a>
 <a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr — Почему это запущено? Отслеживание процессов, портов, контейнеров и файлов. | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
+
+🖥️ [**`witr all`**](#69-все-процессы-witr-all) для всех процессов сразу &nbsp;·&nbsp; 🤖 [**ИИ-агенты**](#3-использование-witr-с-ии-агентами-для-программирования) с JSON и навыком &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-использование-witr-в-github-actions) с setup-witr
 
 ### 🎮 [**Попробуйте witr в браузере →**](https://pranshuparmar.github.io/witr/?lang=ru)
 *Исследуйте симулированную Linux-машину в пошаговом руководстве или в песочнице для свободных экспериментов — ничего не нужно устанавливать.*

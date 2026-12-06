@@ -14,9 +14,12 @@
 
 [![最新リリース](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![対応プラットフォーム](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-対応プラットフォーム) <br> [![パッケージマネージャー](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News の 2025 年 12 月の月間 Show HN 第 1 位" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift の pranshuparmar/witr" width="250" height="55" /></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift の月間 Go リポジトリ第 1 位" width="250" height="55" /></a><br>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News の 2025 年 12 月の月間 Show HN 第 1 位" width="250" height="55" /></a>
 <a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - これはなぜ動いているのか？プロセス、ポート、コンテナ、ファイルを追跡 | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
+
+🖥️ [**`witr all`**](#69-すべてのプロセスwitr-all) で全プロセスを一度に &nbsp;·&nbsp; 🤖 [**AI エージェント**](#3-ai-コーディングエージェントで-witr-を使う)に JSON とスキル &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-github-actions-で-witr-を使う) で setup-witr
 
 ### 🎮 [**ブラウザで witr を試す →**](https://pranshuparmar.github.io/witr/?lang=ja)
 *シミュレートされた Linux マシンを、ガイド付きチュートリアルまたは自由に操作できるサンドボックスで調査できます。インストールは不要です。*

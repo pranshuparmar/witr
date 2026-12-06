@@ -14,9 +14,12 @@
 
 [![รุ่นล่าสุด](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![แพลตฟอร์ม](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-แพลตฟอร์มที่รองรับ) <br> [![ตัวจัดการแพ็กเกจ](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="อันดับ 1 Show HN ประจำเดือนบน Hacker News ธันวาคม 2025" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr บน Trendshift" width="250" height="55" /></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="อันดับ 1 repository Go ประจำเดือนบน Trendshift" width="250" height="55" /></a><br>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="อันดับ 1 Show HN ประจำเดือนบน Hacker News ธันวาคม 2025" width="250" height="55" /></a>
 <a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - ทำไมสิ่งนี้ถึงทำงานอยู่? ติดตามโปรเซส พอร์ต คอนเทนเนอร์ หรือไฟล์ | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
+
+🖥️ [**`witr all`**](#69-ทุกโปรเซส-witr-all) ทุกโปรเซสในคราวเดียว &nbsp;·&nbsp; 🤖 [**เอเจนต์ AI**](#3-ใช้-witr-กับ-ai-coding-agent) พร้อม JSON และ skill &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-ใช้-witr-ใน-github-actions) พร้อม setup-witr
 
 ### 🎮 [**ลองใช้ witr บนเบราว์เซอร์ของคุณ →**](https://pranshuparmar.github.io/witr/?lang=th)
 *สำรวจเครื่อง Linux จำลองผ่านบทช่วยสอนแบบมีคำแนะนำ หรือแซนด์บ็อกซ์ที่ลองเล่นได้อย่างอิสระ โดยไม่ต้องติดตั้งอะไร*

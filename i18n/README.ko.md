@@ -14,9 +14,12 @@
 
 [![최신 릴리스](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![지원 플랫폼](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-플랫폼-지원) <br> [![패키지 관리자](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News 2025년 12월 이달의 Show HN 1위" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift의 pranshuparmar/witr" width="250" height="55" /></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift 이달의 Go 저장소 1위" width="250" height="55" /></a><br>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News 2025년 12월 이달의 Show HN 1위" width="250" height="55" /></a>
 <a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - 이건 왜 실행 중일까요? 프로세스, 포트, 컨테이너, 파일을 추적합니다. | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
+
+🖥️ [**`witr all`**](#69-모든-프로세스-witr-all)로 모든 프로세스를 한 번에 &nbsp;·&nbsp; 🤖 [**AI 에이전트**](#3-ai-코딩-에이전트에서-witr-사용하기)용 JSON과 스킬 &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-github-actions에서-witr-사용하기)에서 setup-witr
 
 ### 🎮 [**브라우저에서 witr 체험하기 →**](https://pranshuparmar.github.io/witr/?lang=ko)
 *가이드 튜토리얼이나 자유롭게 다뤄 보는 샌드박스에서 시뮬레이션된 Linux 머신을 조사해 볼 수 있습니다. 설치는 필요 없습니다.*

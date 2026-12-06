@@ -14,9 +14,12 @@ Tek komut, makine tarafından okunabilir JSON ya da [etkileşimli bir TUI](#5-et
 
 [![Son Sürüm](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Platformlar](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-platform-desteği) <br> [![Paket Yöneticileri](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News'te ayın #1 Show HN gönderisi, Aralık 2025" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift'te pranshuparmar/witr" width="250" height="55" /></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift'te ayın #1 Go deposu" width="250" height="55" /></a><br>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News'te ayın #1 Show HN gönderisi, Aralık 2025" width="250" height="55" /></a>
 <a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - Bu neden çalışıyor? Süreci, portu, konteyneri veya dosyayı izleyin. | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
+
+🖥️ [**`witr all`**](#69-tüm-süreçler-witr-all) ile tüm süreçler &nbsp;·&nbsp; 🤖 [**Yapay zeka ajanları**](#3-witrı-yapay-zeka-kodlama-ajanlarıyla-kullanma) için JSON ve beceri &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-witrı-github-actionsta-kullanma) için setup-witr
 
 ### 🎮 [**witr'ı tarayıcınızda deneyin →**](https://pranshuparmar.github.io/witr/?lang=tr)
 *Simüle edilmiş bir Linux makinesini rehberli bir eğitimle ya da serbest modda kendi başınıza inceleyin; kurulum gerekmez.*
