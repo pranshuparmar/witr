@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 const (
@@ -83,7 +85,7 @@ func scanServices() (*serviceTable, error) {
 	serviceMapCacheMu.Lock()
 	defer serviceMapCacheMu.Unlock()
 
-	if serviceMapCache != nil && time.Since(serviceMapCacheTime) < serviceMapCacheTTL {
+	if serviceMapCache != nil && batch.Fresh(time.Since(serviceMapCacheTime), serviceMapCacheTTL) {
 		return serviceMapCache, nil
 	}
 

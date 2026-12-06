@@ -1,0 +1,34 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "code"
+  },
+  "Error": "multiple processes matched (5 results)",
+  "Matches": [
+    {
+      "PID": 3400,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --unity-launch"
+    },
+    {
+      "PID": 3410,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --type=zygote"
+    },
+    {
+      "PID": 3455,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --type=gpu-process"
+    },
+    {
+      "PID": 3470,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --type=renderer"
+    },
+    {
+      "PID": 3520,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --type=extensionHost"
+    }
+  ]
+}

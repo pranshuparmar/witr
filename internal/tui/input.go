@@ -4,8 +4,8 @@ import (
 	"strings"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 	"github.com/rivo/uniseg"
@@ -19,7 +19,8 @@ import (
 // clipboard tools every time witr starts (most of a second on WSL, where PATH
 // includes the Windows directories). It behaves as textinput did in witr: no
 // suggestions, and no blinking or Ctrl+V paste, whose messages the TUI never
-// routed back to the input. Terminals paste on their own.
+// routed back to the input. Terminals paste on their own (bracketed paste,
+// which the TUI routes here as a paste message).
 type textInput struct {
 	Prompt           string
 	Placeholder      string
@@ -71,17 +72,35 @@ func (m *textInput) setValue(runes []rune) {
 	m.scroll()
 }
 
+// SetWidth sets the visible width and scrolls the text to show the cursor.
+func (m *textInput) SetWidth(w int) {
+	m.Width = w
+	m.offset, m.offsetRight = len(m.value), len(m.value)
+	m.scroll()
+}
+
 func (m *textInput) setCursor(pos int) {
 	m.pos = max(0, min(pos, len(m.value)))
 	m.scroll()
 }
 
-// Update applies a key press to a focused input.
+// Update applies a key press or a paste to a focused input.
 func (m textInput) Update(msg tea.Msg) (textInput, tea.Cmd) {
-	key, ok := msg.(tea.KeyMsg)
-	if !m.focus || !ok {
+	if !m.focus {
 		return m, nil
 	}
+	switch msg := msg.(type) {
+	case tea.PasteMsg:
+		m.insert([]rune(msg.Content))
+	case tea.KeyPressMsg:
+		m.applyKey(msg)
+	}
+	m.scroll()
+	return m, nil
+}
+
+// applyKey applies an editing key, or types the key's text.
+func (m *textInput) applyKey(key tea.KeyPressMsg) {
 	switch key.String() {
 	case "alt+backspace", "ctrl+w":
 		m.deleteWordBackward()
@@ -122,11 +141,8 @@ func (m textInput) Update(msg tea.Msg) (textInput, tea.Cmd) {
 	case "alt+delete", "alt+d":
 		m.deleteWordForward()
 	default:
-		// Typed characters, and pasted text (bracketed paste).
-		m.insert(key.Runes)
+		m.insert([]rune(key.Text))
 	}
-	m.scroll()
-	return m, nil
 }
 
 // sanitizeInput keeps the input on one line: tabs and line breaks become

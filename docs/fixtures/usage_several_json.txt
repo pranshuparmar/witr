@@ -1,0 +1,16 @@
+[
+  {
+    "Target": {
+      "Type": "pid",
+      "Value": "abc"
+    },
+    "Error": "invalid pid"
+  },
+  {
+    "Target": {
+      "Type": "port",
+      "Value": "0"
+    },
+    "Error": "invalid port: must be between 1 and 65535"
+  }
+]

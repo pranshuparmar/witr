@@ -1,0 +1,33 @@
+Target      : node
+
+Process     : node (pid 2400)
+User        : pranshu
+Command     : node /home/pranshu/projects/shop/node_modules/.bin/vite
+Started     : 1 hour ago (Sat 2026-12-05 12:29:32 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → node (pid 2400)
+
+Source      : bash (shell)
+Description : Started from an interactive shell (pid 2281) via npm run dev
+
+Working Dir : /home/pranshu/projects/shop
+Git Repo    : shop (feat/checkout)
+Sockets     : 127.0.0.1:5173 (TCP | LISTENING)
+              [::]:5173 (TCP | LISTENING)
+
+CPU (avg)   : 3.1%
+
+Memory:
+  Virtual  : 941.9 MB
+  Resident : 256.0 MB
+  Shared   : 32.0 MB
+
+File Descriptors: 61/1024
+Socket      : LISTEN
+              The process is actively waiting for incoming connections.
+
+Threads: 7
+
+Children of node (pid 2400):
+  └─ esbuild (pid 2455)

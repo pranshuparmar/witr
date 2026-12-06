@@ -1,0 +1,407 @@
+//go:build linux || darwin || freebsd
+
+package proc
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// fakeRuntime writes a stand-in for bin that runs script, first on PATH.
+func fakeRuntime(t *testing.T, bin, script string) string {
+	t.Helper()
+	asUser(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, bin), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir
+}
+
+// asUser has runtimes run as they do for an ordinary user, so a test's
+// stand-ins answer when the tests run as root too: root runs a runtime only
+// from folders only root can change (a temporary folder isn't one), and also
+// lists root's and other users' stores. A runtime that works only as root
+// (Podman on FreeBSD) runs as any other does.
+func asUser(t *testing.T) {
+	t.Helper()
+	rootOnly := rootOnlyBins
+	rootOnlyBins = map[string]bool{}
+	t.Cleanup(func() { rootOnlyBins = rootOnly })
+	if os.Geteuid() != 0 {
+		return
+	}
+	command, listing, available, visible, owners := runtimeCommand, listingCommand, binAvailable, rootStoreVisible, rootlessOwners
+	t.Cleanup(func() {
+		runtimeCommand, listingCommand, binAvailable, rootStoreVisible, rootlessOwners = command, listing, available, visible, owners
+	})
+	runtimeCommand = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, bin, args...)
+	}
+	listingCommand = runtimeCommand
+	binAvailable = func(name string) bool {
+		_, err := exec.LookPath(name)
+		return err == nil
+	}
+	rootStoreVisible = func(string) bool { return false }
+	rootlessOwners = func(string) []int { return nil }
+}
+
+func listRow(id, name string) string {
+	return strings.Join([]string{id, name, "alpine", "sleep", "running", "Up", "", "", "", "", "null"}, listFieldSep)
+}
+
+// Under sudo, Podman runs as the sudo user, so root's own (rootful)
+// containers are listed by root too, and later commands about them run as
+// root.
+func TestRootStoreListedUnderSudo(t *testing.T) {
+	user, root := strings.Repeat("d", 64), strings.Repeat("e", 64)
+	fakeRuntime(t, "podman", "printf '%s\\n' '"+listRow(user, "mine")+"'\n")
+	rootDir := t.TempDir()
+	rootPodman := filepath.Join(rootDir, "podman")
+	log := filepath.Join(rootDir, "calls")
+	script := "#!/bin/sh\necho \"$1\" >> " + log + "\ncase \"$1\" in\nps) printf '%s\\n' '" + listRow(root, "rootful") + "' ;;\ninspect) echo '{\"Id\":\"" + root + "\",\"State\":{\"Pid\":4242}}' ;;\nesac\n"
+	if err := os.WriteFile(rootPodman, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origVisible, origRoot := rootStoreVisible, rootCommand
+	defer func() { rootStoreVisible, rootCommand = origVisible, origRoot }()
+	rootStoreVisible = func(bin string) bool { return bin == "podman" }
+	rootCommand = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, rootPodman, args...)
+	}
+
+	got, err := dockerLikeList("podman", "podman")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("listing = %d containers, %v; want the user's and root's", len(got), err)
+	}
+	if _, ok := ownerOf("podman", user); ok {
+		t.Error("the user's container should keep the usual command")
+	}
+	if uid, ok := ownerOf("podman", root); !ok || uid != 0 {
+		t.Errorf("root's container owner = %d, %v; want root", uid, ok)
+	}
+	if pid := dockerLikeHostPID("podman", root); pid != 4242 {
+		t.Errorf("root's container's PID = %d, want 4242 from root's inspect", pid)
+	}
+	if data, _ := os.ReadFile(log); strings.Join(strings.Fields(string(data)), " ") != "ps inspect" {
+		t.Errorf("root's runtime calls = %q", data)
+	}
+
+	// Without sudo (or with no rootful store) only the usual command lists.
+	rootStoreVisible = func(string) bool { return false }
+	if got, _ := dockerLikeList("podman", "podman"); len(got) != 1 {
+		t.Errorf("without a root store: %d containers, want 1", len(got))
+	}
+}
+
+// Under sudo, a rootful container that no listing has named yet (witr --pid
+// reads the process before it lists containers) is inspected in root's own
+// store once the sudo user's runtime doesn't know it, and is then root's.
+func TestRootStoreInspectedUnderSudo(t *testing.T) {
+	root := strings.Repeat("c7", 32)
+	fakeRuntime(t, "podman", "echo 'Error: no such container' >&2\nexit 125\n")
+	rootDir := t.TempDir()
+	rootPodman := filepath.Join(rootDir, "podman")
+	script := "#!/bin/sh\ncase \"$1\" in\ninspect) echo '{\"Id\":\"" + root + "\",\"Name\":\"/web\",\"State\":{\"Pid\":4343,\"StartedAt\":\"2026-12-04T10:00:00Z\"},\"RestartCount\":7}' ;;\nesac\n"
+	if err := os.WriteFile(rootPodman, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origVisible, origRoot := rootStoreVisible, rootCommand
+	defer func() { rootStoreVisible, rootCommand = origVisible, origRoot }()
+	rootStoreVisible = func(bin string) bool { return bin == "podman" }
+	rootCommand = func(ctx context.Context, bin string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, rootPodman, args...)
+	}
+
+	info, ok := inspectContainer("podman", root)
+	if !ok || info.Name != "/web" || info.RestartCount != 7 {
+		t.Fatalf("inspect = %+v, %v; want root's answer", info, ok)
+	}
+	if uid, ok := ownerOf("podman", root); !ok || uid != 0 {
+		t.Errorf("owner = %d, %v; want root", uid, ok)
+	}
+
+	// Without a root store the user's failure stands.
+	other := strings.Repeat("c8", 32)
+	rootStoreVisible = func(string) bool { return false }
+	if _, ok := inspectContainer("podman", other); ok {
+		t.Error("inspected a container no store knows")
+	}
+}
+
+// In a run over many containers, a runtime that doesn't answer in time is
+// asked once: no second listing, and no inspect per container, each of
+// which would wait out its own timeout.
+func TestStalledRuntimeAskedOnce(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeRuntime(t, "podman", "echo \"$1\" >> '"+calls+"'\nexec sleep 5\n")
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	runtimeQueryTimeout = time.Second
+	end := batch.Begin()
+	defer end()
+	start := time.Now()
+	if _, err := listedContainers("podman"); err == nil {
+		t.Fatal("a stalled runtime listed containers")
+	}
+	for range 3 {
+		if _, ok := inspectContainer("podman", strings.Repeat("ab", 32)); ok {
+			t.Fatal("a stalled runtime inspected a container")
+		}
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("took %v", took)
+	}
+	// The one listing may be cut off before it logs itself, on a busy host.
+	data, _ := os.ReadFile(calls)
+	if got := strings.Fields(string(data)); len(got) > 1 || len(got) == 1 && got[0] != "ps" {
+		t.Errorf("the runtime was asked %q, want one ps at most", got)
+	}
+}
+
+// In a run, each store's inspect gets its own time: stores that each answer
+// in time, though not all within one store's time, are not a stalled runtime.
+// One that doesn't answer is.
+func TestPrefetchOwnerOwnDeadline(t *testing.T) {
+	id := strings.Repeat("f1", 32)
+	fakeRuntime(t, "podman", "sleep 1.2\necho '{\"Id\":\""+id+"\",\"State\":{\"Pid\":4242}}'\n")
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	runtimeQueryTimeout = time.Second // each store: 2 s
+	for i := range 2 {
+		if !prefetchOwner("podman", -1, []string{id}) {
+			t.Fatalf("store %d answered in its time but counted as stalled", i)
+		}
+	}
+	inspectMu.Lock()
+	c, ok := inspectCache["podman|"+id]
+	delete(inspectCache, "podman|"+id)
+	inspectMu.Unlock()
+	if !ok || !c.ok || c.doc.State.Pid != 4242 {
+		t.Errorf("kept document = %+v, %v", c, ok)
+	}
+	fakeRuntime(t, "podman", "exec sleep 6\n")
+	if prefetchOwner("podman", -1, []string{id}) {
+		t.Error("a store that didn't answer didn't count as stalled")
+	}
+}
+
+// A runtime that is a wrapper whose program outlives it (holding the output
+// open) is still bounded by the timeout.
+func TestRuntimeOutputWrapperBounded(t *testing.T) {
+	fakeRuntime(t, "podman", "sleep 4 &\nexec sleep 4\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := runtimeOutputForID(ctx, "podman", "x", "inspect", "x"); err == nil {
+		t.Fatal("a hung runtime answered")
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("a wrapper's child kept the read waiting %v", took)
+	}
+}
+
+// crictl, classic LXC, LXD and Incus name themselves when they don't answer
+// in time, as Docker, Podman and nerdctl do, instead of reading as no
+// containers; one that fails at once still has none. LXD's command is lxc,
+// but it's named as LXD, not to read as classic LXC.
+func TestOtherRuntimesListingTimeout(t *testing.T) {
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	for _, c := range []struct {
+		bin, name string
+		rt        checkedLister
+	}{
+		{"crictl", "crictl", crictlRuntime{}},
+		{"lxc-ls", "lxc-ls", lxcRuntime{}},
+		{"lxc", "lxd", lxdRuntime{}},
+		{"incus", "incus", incusRuntime{}},
+	} {
+		runtimeQueryTimeout = time.Second
+		fakeRuntime(t, c.bin, "exec sleep 30\n")
+		start := time.Now()
+		got, err := c.rt.listChecked()
+		var te *RuntimeTimeoutError
+		if !errors.As(err, &te) || len(got) != 0 || strings.Join(te.Runtimes, ",") != c.name {
+			t.Errorf("%s hanging: %v, %v; want a %s timeout", c.bin, got, err, c.name)
+		}
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("%s: the listing took %v, waiting for the runtime past its limit", c.bin, took)
+		}
+		// Long enough for a first run of a new script (macOS checks it).
+		runtimeQueryTimeout = 5 * time.Second
+		fakeRuntime(t, c.bin, "echo 'not running' >&2; exit 1\n")
+		if got, err := c.rt.listChecked(); err != nil || len(got) != 0 {
+			t.Errorf("%s failing at once: %v, %v; want no containers and no error", c.bin, got, err)
+		}
+	}
+}
+
+// A runtime that doesn't answer in time is a RuntimeTimeoutError, never an
+// empty listing.
+func TestListingTimeout(t *testing.T) {
+	fakeRuntime(t, "podman", "exec sleep 5\n")
+	start := time.Now()
+	got, err := dockerLikeListWithin(300*time.Millisecond, "podman", "podman")
+	var te *RuntimeTimeoutError
+	if !errors.As(err, &te) || len(got) != 0 || strings.Join(te.Runtimes, ",") != "podman" {
+		t.Fatalf("got %v, %v; want a podman timeout", got, err)
+	}
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("the listing took %v after its limit", took)
+	}
+	if !strings.Contains(err.Error(), "podman didn't answer within") {
+		t.Errorf("message %q", err)
+	}
+
+	// A runtime that fails at once (its daemon isn't running) isn't a timeout.
+	fakeRuntime(t, "podman", "echo 'Cannot connect to Podman' >&2; exit 125\n")
+	if _, err := dockerLikeList("podman", "podman"); err == nil || errors.As(err, &te) {
+		t.Errorf("failing runtime: %v, want a plain error", err)
+	}
+}
+
+// Ubuntu's lxd-installer puts stand-ins for lxc and lxd on PATH, which install
+// the LXD snap when root runs one: LXD counts only once its daemon has made
+// its socket.
+func TestLXDNeedsItsDaemonSocket(t *testing.T) {
+	origAvailable, origSockets := binAvailable, lxdSockets
+	t.Cleanup(func() { binAvailable, lxdSockets = origAvailable, origSockets })
+	binAvailable = func(name string) bool { return name == "lxc" || name == "lxd" }
+	dir := t.TempDir()
+	t.Chdir(dir) // a socket's name must be short; the path is checked whole
+	lxdSockets = []string{filepath.Join(dir, "snap.socket"), filepath.Join(dir, "deb.socket")}
+
+	if (lxdRuntime{}).Available() {
+		t.Error("LXD available with lxc and lxd but no daemon socket")
+	}
+	if err := os.WriteFile(lxdSockets[0], nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if (lxdRuntime{}).Available() {
+		t.Error("LXD available with a plain file where its socket goes")
+	}
+	l, err := net.Listen("unix", "deb.socket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if !(lxdRuntime{}).Available() {
+		t.Error("LXD unavailable with its daemon's socket")
+	}
+}
+
+// LXC, LXD and Incus list stopped instances too: those aren't matches, as
+// Docker's ps lists only running containers, but what StoppedContainers
+// names. A frozen, starting or stopping instance is up, as a paused or
+// restarting container is: its processes still run.
+func TestInstanceRuntimesListStoppedApart(t *testing.T) {
+	fakeRuntime(t, "incus", `echo '[{"name":"web","status":"Running"},{"name":"cache","status":"Frozen"},{"name":"old","status":"Stopped"},{"name":"broken","status":"Error"}]'`+"\n")
+	fakeRuntime(t, "lxc-ls", `printf '%s\n' 'NAME  STATE   IPV4 IPV6 ' 'bb    RUNNING -    -    ' 'gone  STOPPED -    -    ' 'boot  STARTING -   -    ' 'halt  STOPPING -   -    '`+"\n")
+	names := func(ms []*model.ContainerMatch) string {
+		var n []string
+		for _, m := range ms {
+			n = append(n, m.Name)
+		}
+		return strings.Join(n, ",")
+	}
+	for _, c := range []struct {
+		rt interface {
+			checkedLister
+			stoppedLister
+		}
+		up, stopped string
+	}{
+		{incusRuntime{}, "web,cache", "old,broken"},
+		{lxcRuntime{}, "bb,boot,halt", "gone"},
+	} {
+		up, err := c.rt.listChecked()
+		if err != nil || names(up) != c.up {
+			t.Errorf("%T up: %s, %v; want %s", c.rt, names(up), err, c.up)
+		}
+		if got := names(c.rt.listStopped()); got != c.stopped {
+			t.Errorf("%T stopped: %s, want %s", c.rt, got, c.stopped)
+		}
+	}
+}
+
+// lxc-ls has no JSON output: witr asks for its table, which it accepts.
+func TestLXCListingRunsLxcLs(t *testing.T) {
+	fakeRuntime(t, "lxc-ls", `for a in "$@"; do
+case "$a" in
+-f|--fancy|-F|--fancy-format|NAME,*) ;;
+*) echo "lxc-ls: unrecognized option '$a'" >&2; exit 1 ;;
+esac
+done
+printf '%s\n' 'NAME       STATE   IPV4       IPV6 ' 'witre2e-bb RUNNING 10.0.3.229 -    '
+`)
+	got, err := lxcRuntime{}.listChecked()
+	if err != nil || len(got) != 1 || got[0].Name != "witre2e-bb" || got[0].State != "running" || got[0].Networks != "10.0.3.229" {
+		t.Fatalf("listing = %v, %v; want witre2e-bb running on 10.0.3.229", got, err)
+	}
+}
+
+// crictl's name lookup has the time limit every runtime query has, and a
+// wrapper's child can't keep it waiting past it.
+func TestCrictlNameBounded(t *testing.T) {
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	id := strings.Repeat("ab", 32)
+	runtimeQueryTimeout = 5 * time.Second
+	fakeRuntime(t, "crictl", "echo web\n")
+	if got := resolveContainerName(id, "crictl"); got != "web" {
+		t.Errorf("name = %q, want web", got)
+	}
+	runtimeQueryTimeout = time.Second
+	fakeRuntime(t, "crictl", "sleep 5 &\nexec sleep 5\n")
+	start := time.Now()
+	if got := resolveContainerName(id, "crictl"); got != "" {
+		t.Errorf("a hung crictl named the container %q", got)
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("the lookup took %v, past its limit", took)
+	}
+}
+
+// In a batch run, a crictl that didn't answer in time isn't asked again: each
+// pod's processes would otherwise wait out the limit once more.
+func TestCrictlStalledForTheRun(t *testing.T) {
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	runtimeQueryTimeout = time.Second
+	fakeRuntime(t, "crictl", "exec sleep 5\n")
+	end := batch.Begin()
+	defer end()
+	if got := resolveContainerName(strings.Repeat("ab", 32), "crictl"); got != "" {
+		t.Fatalf("a hung crictl named the container %q", got)
+	}
+	start := time.Now()
+	if got := resolveContainerName(strings.Repeat("cd", 32), "crictl"); got != "" {
+		t.Errorf("a stalled crictl named the container %q", got)
+	}
+	if _, ok := crictlInspect(strings.Repeat("ef", 32)); ok {
+		t.Error("a stalled crictl was inspected")
+	}
+	if took := time.Since(start); took > 500*time.Millisecond {
+		t.Errorf("a stalled crictl was asked again: %v", took)
+	}
+}
+
+// A Docker-like runtime's name comes with its runtime's label already, so the
+// Container line uses it as it is: nerdctl's reads "containerd: web".
+func TestContainerNameCarriesRuntimeLabel(t *testing.T) {
+	id := strings.Repeat("cd", 32)
+	for bin, want := range map[string]string{"nerdctl": "containerd: web", "podman": "podman: web", "docker": "docker: web"} {
+		fakeRuntime(t, bin, `echo '{"Id":"`+id+`","Name":"/web"}'`+"\n")
+		if got := resolveContainerName(id, bin); got != want {
+			t.Errorf("%s name = %q, want %q", bin, got, want)
+		}
+	}
+}

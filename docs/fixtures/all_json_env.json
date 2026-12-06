@@ -1,0 +1,158 @@
+{
+  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "Hostname": "webbox",
+  "Version": "v0.4.0",
+  "BootedAt": "2026-11-14T13:59:32.436Z",
+  "Total": 26,
+  "Processes": [
+    {
+      "PID": 5034,
+      "Process": "PM2 v5.3.1: God",
+      "Command": "PM2 v5.3.1: God Daemon (/home/deploy/.pm2)",
+      "Env": null
+    },
+    {
+      "PID": 8123,
+      "Process": "python3",
+      "Command": "python3 -m http.server 8000",
+      "Env": null
+    },
+    {
+      "PID": 14233,
+      "Process": "node",
+      "Command": "node /srv/expense-manager/index.js",
+      "Env": [
+        "NODE_ENV=production",
+        "PORT=5000",
+        "PM2_HOME=/home/deploy/.pm2",
+        "PM2_USAGE=CLI",
+        "DATABASE_URL=postgres://app@127.0.0.1:5432/expenses",
+        "REDIS_URL=redis://127.0.0.1:6379",
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "PWD=/srv/expense-manager"
+      ]
+    },
+    {
+      "PID": 14290,
+      "Process": "ngrok",
+      "Command": "ngrok http 5000",
+      "Env": null
+    },
+    {
+      "PID": 27310,
+      "Process": "rsync",
+      "Command": "rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/",
+      "Env": null
+    },
+    {
+      "PID": 27311,
+      "Process": "ssh",
+      "Command": "ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/",
+      "Env": null
+    },
+    {
+      "PID": 40140,
+      "Process": "sshd",
+      "Command": "sshd: deploy@pts/0",
+      "Env": null
+    },
+    {
+      "PID": 40141,
+      "Process": "bash",
+      "Command": "-bash",
+      "Env": null
+    }
+  ],
+  "Errors": [
+    {
+      "PID": 1,
+      "Command": "systemd",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 402,
+      "Command": "systemd-journald",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 455,
+      "Command": "systemd-logind",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 690,
+      "Command": "cron",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 711,
+      "Command": "sshd",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 1201,
+      "Command": "nginx",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 1202,
+      "Command": "nginx",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 1203,
+      "Command": "nginx",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 1450,
+      "Command": "containerd",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 1480,
+      "Command": "dockerd",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 2010,
+      "Command": "postgres",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 2011,
+      "Command": "postgres",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 2012,
+      "Command": "postgres",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 2013,
+      "Command": "postgres",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 3120,
+      "Command": "containerd-shim",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 3141,
+      "Command": "gunicorn",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 33871,
+      "Command": "unattended-upgr",
+      "Error": "can't read its environment (insufficient permissions)"
+    },
+    {
+      "PID": 40122,
+      "Command": "sshd",
+      "Error": "can't read its environment (insufficient permissions)"
+    }
+  ]
+}

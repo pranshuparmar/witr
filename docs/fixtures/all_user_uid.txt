@@ -1,0 +1,8 @@
+systemd (pid 1) → PM2 v5.3.1: God (pid 5034)
+systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140) → bash (pid 40141) → python3 (pid 8123)
+systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140) → bash (pid 40141) → ngrok (pid 14290)
+systemd (pid 1) → ? (original parent exited) → rsync (pid 27310)
+systemd (pid 1) → ? (original parent exited) → rsync (pid 27310) → ssh (pid 27311)
+systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140)
+systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140) → bash (pid 40141)

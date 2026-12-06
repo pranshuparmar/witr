@@ -1,0 +1,70 @@
+[94mSnapshot[0m    : webbox · Sat 2026-12-05 13:59:32 +00:00
+
+[96m----- [pid: 5034] -----[0m
+[94mProcess[0m     : [92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
+[94mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+[94mEnvironment[0m : [91mNo environment variables found.[0m
+
+[96m----- [pid: 8123] -----[0m
+[94mProcess[0m     : [92mpython3[0m ([90mpid 8123[0m)
+[94mCommand[0m     : python3 -m http.server 8000
+[94mEnvironment[0m : [91mNo environment variables found.[0m
+
+[96m----- [pid: 14233] -----[0m
+[94mProcess[0m     : [92mnode[0m ([90mpid 14233[0m)
+[94mCommand[0m     : node /srv/expense-manager/index.js
+[94mEnvironment[0m :
+  NODE_ENV=production
+  PORT=5000
+  PM2_HOME=/home/deploy/.pm2
+  PM2_USAGE=CLI
+  DATABASE_URL=postgres://app@127.0.0.1:5432/expenses
+  REDIS_URL=redis://127.0.0.1:6379
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  PWD=/srv/expense-manager
+
+[96m----- [pid: 14290] -----[0m
+[94mProcess[0m     : [92mngrok[0m ([90mpid 14290[0m)
+[94mCommand[0m     : ngrok http 5000
+[94mEnvironment[0m : [91mNo environment variables found.[0m
+
+[96m----- [pid: 27310] -----[0m
+[94mProcess[0m     : [92mrsync[0m ([90mpid 27310[0m)
+[94mCommand[0m     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
+[94mEnvironment[0m : [91mNo environment variables found.[0m
+
+[96m----- [pid: 27311] -----[0m
+[94mProcess[0m     : [92mssh[0m ([90mpid 27311[0m)
+[94mCommand[0m     : ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
+[94mEnvironment[0m : [91mNo environment variables found.[0m
+
+[96m----- [pid: 40140] -----[0m
+[94mProcess[0m     : [92msshd[0m ([90mpid 40140[0m)
+[94mCommand[0m     : sshd: deploy@pts/0
+[94mEnvironment[0m : [91mNo environment variables found.[0m
+
+[96m----- [pid: 40141] -----[0m
+[94mProcess[0m     : [92mbash[0m ([90mpid 40141[0m)
+[94mCommand[0m     : -bash
+[94mEnvironment[0m : [91mNo environment variables found.[0m
+
+[94mProcesses[0m   : 8
+[91mNot read[0m    : 18
+  systemd (pid 1): can't read its environment (insufficient permissions)
+  systemd-journald (pid 402): can't read its environment (insufficient permissions)
+  systemd-logind (pid 455): can't read its environment (insufficient permissions)
+  cron (pid 690): can't read its environment (insufficient permissions)
+  sshd (pid 711): can't read its environment (insufficient permissions)
+  nginx (pid 1201): can't read its environment (insufficient permissions)
+  nginx (pid 1202): can't read its environment (insufficient permissions)
+  nginx (pid 1203): can't read its environment (insufficient permissions)
+  containerd (pid 1450): can't read its environment (insufficient permissions)
+  dockerd (pid 1480): can't read its environment (insufficient permissions)
+  postgres (pid 2010): can't read its environment (insufficient permissions)
+  postgres (pid 2011): can't read its environment (insufficient permissions)
+  postgres (pid 2012): can't read its environment (insufficient permissions)
+  postgres (pid 2013): can't read its environment (insufficient permissions)
+  containerd-shim (pid 3120): can't read its environment (insufficient permissions)
+  gunicorn (pid 3141): can't read its environment (insufficient permissions)
+  unattended-upgr (pid 33871): can't read its environment (insufficient permissions)
+  sshd (pid 40122): can't read its environment (insufficient permissions)

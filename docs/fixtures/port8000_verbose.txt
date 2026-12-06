@@ -1,0 +1,27 @@
+Target      : python3
+
+Process     : python3 (pid 8123) {forked}
+User        : deploy
+Command     : python3 -m http.server 8000
+Started     : 40 min ago (Sat 2026-12-05 13:19:32 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140) → bash (pid 40141) → python3 (pid 8123)
+
+Source      : bash (shell)
+Description : Backgrounded from an interactive shell (pid 40141)
+
+Working Dir : /home/deploy/share
+Sockets     : 0.0.0.0:8000 (TCP | LISTENING)
+
+Warnings    :
+  • Process is listening on a public interface
+
+CPU (avg)   : 0.1%
+
+Memory:
+  Virtual  : 32.0 MB
+  Resident : 22.0 MB
+  Shared   : 8.0 MB
+Socket      : LISTEN
+              The process is actively waiting for incoming connections.

@@ -79,7 +79,7 @@ func ReadProcess(pid int) (model.Process, error) {
 				if name := resolveContainerName(containerID, "docker"); name != "" {
 					container = name
 				} else {
-					container = "docker (" + shortID(containerID) + ")"
+					container = "docker (" + model.ShortContainerID(containerID) + ")"
 				}
 			}
 
@@ -90,7 +90,7 @@ func ReadProcess(pid int) (model.Process, error) {
 				if name := resolveContainerName(containerID, "podman"); name != "" {
 					container = name
 				} else {
-					container = "podman (" + shortID(containerID) + ")"
+					container = "podman (" + model.ShortContainerID(containerID) + ")"
 				}
 			}
 
@@ -102,7 +102,7 @@ func ReadProcess(pid int) (model.Process, error) {
 				if name := resolveContainerName(containerID, "crictl"); name != "" {
 					container = "k8s: " + name
 				} else {
-					container = "k8s (" + shortID(containerID) + ")"
+					container = "k8s (" + model.ShortContainerID(containerID) + ")"
 				}
 			}
 
@@ -115,9 +115,9 @@ func ReadProcess(pid int) (model.Process, error) {
 				containerID = id
 				containerRuntime = "nerdctl"
 				if name := resolveContainerName(containerID, "nerdctl"); name != "" {
-					container = "containerd: " + name
+					container = name
 				} else {
-					container = "containerd (" + shortID(containerID) + ")"
+					container = "containerd (" + model.ShortContainerID(containerID) + ")"
 				}
 			}
 
@@ -163,7 +163,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	// probe whose parser never matched, so the field used to be empty.)
 	service := serviceFromCgroup(pid)
 
-	gitRepo, gitBranch := detectGitInfo(cwd)
+	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
 
 	// stat format is evil, command is inside ()
 	raw := string(stat)
@@ -275,8 +275,18 @@ func ReadProcess(pid int) (model.Process, error) {
 		cmdline = strings.TrimSpace(cmd)
 	}
 
+	// Only root reads other users' environments; what anyone can read
+	// still tells a snap.
+	if container == "" {
+		if name, ok := snapOf(pid, cmdline); ok && name != "" {
+			container = "snap: " + name
+		} else if ok {
+			container = "snap"
+		}
+	}
+
 	// Recover full process name when kernel comm field is truncated
-	displayName := deriveDisplayCommand(comm, cmdline)
+	displayName := deriveDisplayCommand(ProgramComm(comm, argv0Of(cmdlineBytes)), cmdline)
 	if displayName == "" {
 		displayName = comm
 	}
@@ -286,6 +296,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	securityModule, securityLabel := readSecurityLabel("", pid)
+	exe, exeDeleted := readExe(pid)
 
 	return model.Process{
 		PID:              pid,
@@ -300,6 +311,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		WorkingDir:       cwd,
 		GitRepo:          gitRepo,
 		GitBranch:        gitBranch,
+		GitCommit:        gitCommit,
 		Container:        container,
 		ContainerID:      containerID,
 		ContainerRuntime: containerRuntime,
@@ -309,7 +321,9 @@ func ReadProcess(pid int) (model.Process, error) {
 		Forked:           forked,
 		Session:          session,
 		Env:              env,
-		ExeDeleted:       isBinaryDeleted(pid),
+		EnvUnreadable:    errEnv != nil,
+		Exe:              exe,
+		ExeDeleted:       exeDeleted,
 		Capabilities:     ReadCapabilities(pid),
 		SecurityModule:   securityModule,
 		SecurityLabel:    securityLabel,
@@ -344,12 +358,27 @@ func totalMemoryBytes() uint64 {
 	return totalMemBytes
 }
 
-func isBinaryDeleted(pid int) bool {
-	exePath, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+// readExe returns the process's executable and whether it was deleted after
+// the process started; "" when it can't be read (another user's process,
+// without root, or a kernel thread).
+func readExe(pid int) (path string, deleted bool) {
+	exe := fmt.Sprintf("/proc/%d/exe", pid)
+	link, err := os.Readlink(exe)
 	if err != nil {
-		return false
+		return "", false
 	}
-	return strings.HasSuffix(exePath, " (deleted)")
+	trimmed, marked := strings.CutSuffix(link, " (deleted)")
+	if !marked {
+		return link, false
+	}
+	// A file can itself be named "… (deleted)": it's the one running when
+	// that path is the executable's own file.
+	if named, err := os.Stat(link); err == nil {
+		if running, err := os.Stat(exe); err == nil && os.SameFile(named, running) {
+			return link, false
+		}
+	}
+	return trimmed, true
 }
 
 // The kernel emits the state immediately after the command, so fields[0] always carries it.
@@ -436,8 +465,10 @@ func extractLXCBasedContainerName(cgroup string) string {
 		}
 	}
 
-	if slash := strings.Index(rest, "/"); slash != -1 {
-		rest = rest[:slash]
+	// The name ends at the next path element, or with the cgroup file's
+	// line for a process in the container's own root.
+	if end := strings.IndexAny(rest, "/\n"); end != -1 {
+		rest = rest[:end]
 	}
-	return rest
+	return strings.TrimSpace(rest)
 }

@@ -25,6 +25,18 @@ func TestInOtherUserNamespaceSelf(t *testing.T) {
 	}
 }
 
+// The uid maps tell an unprivileged container's namespace from the host's,
+// whatever their padding.
+func TestSameUIDMap(t *testing.T) {
+	host := []byte("         0          0 4294967295\n")
+	if !sameUIDMap(host, []byte("0 0 4294967295")) {
+		t.Error("the host's map, padded differently, should match")
+	}
+	if sameUIDMap(host, []byte("         0       1000          1\n")) {
+		t.Error("an unprivileged container's map should differ from the host's")
+	}
+}
+
 // The label comes from AppArmor's own file, or from the shared file only when
 // the module is known to be active: on WSL the shared file reads "kernel".
 func TestReadSecurityLabel(t *testing.T) {

@@ -4,17 +4,22 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/charmbracelet/bubbles/table"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/table"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/reflow/wrap"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	"github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -40,28 +45,116 @@ func (m MainModel) refreshProcesses() tea.Cmd {
 	}
 }
 
-func (m MainModel) refreshPorts() tea.Cmd {
+// scanState tracks the scans of one tab's list. Each scan is numbered, so a
+// list that comes back after a newer one is shown is dropped rather than shown
+// over it, and the refresh tick starts no scan of the tab while one is
+// running: a scan of every open file, or of a container runtime that hangs,
+// can take longer than the tick.
+type scanState struct {
+	started int       // number of the latest scan started
+	shown   int       // number of the scan whose list is shown
+	since   time.Time // when the latest scan started; zero once it's back
+}
+
+// showTab switches to tab t, as its number key and its click in the tab bar
+// do: its main list takes the focus (on Ports, the port table rather than
+// its side table), and a scan of its list starts.
+func (m *MainModel) showTab(t tab) tea.Cmd {
+	m.activeTab = t
+	m.listFocus = focusMain
+	if t == tabPorts {
+		m.portTable.Focus()
+		m.portDetailTable.Blur()
+	}
+	if t == tabProcesses {
+		return nil // the refresh tick keeps it current
+	}
+	return m.startScan(t)
+}
+
+// startScan starts a scan of tab t's list.
+func (m *MainModel) startScan(t tab) tea.Cmd {
+	s := &m.scans[t]
+	s.started++
+	s.since = time.Now()
+	switch t {
+	case tabPorts:
+		return refreshPorts(s.started)
+	case tabContainers:
+		return refreshContainers(s.started)
+	case tabLocks:
+		return refreshLocks(s.started, m.showAllFiles)
+	}
+	return nil
+}
+
+// scanRunning reports whether a scan of tab t's list is running. One started
+// more than maxRefreshInterval ago is taken as lost, so it can't stop the tab
+// refreshing for good.
+func (m MainModel) scanRunning(t tab) bool {
+	s := m.scans[t]
+	return !s.since.IsZero() && time.Since(s.since) < maxRefreshInterval
+}
+
+// scanDone records that scan n of tab t's list is back and reports whether to
+// show its list: not when the list of a newer scan is shown already.
+func (m *MainModel) scanDone(t tab, n int) bool {
+	s := &m.scans[t]
+	if n == s.started {
+		s.since = time.Time{}
+	}
+	if n < s.shown {
+		return false
+	}
+	s.shown = n
+	return true
+}
+
+// portListMsg is the Ports tab's list as scan n read it, or the error the
+// scan ended with.
+type portListMsg struct {
+	scan  int
+	ports []model.OpenPort
+	err   error
+}
+
+func refreshPorts(n int) tea.Cmd {
 	return func() tea.Msg {
 		ports, err := proc.ListOpenPorts()
-		if err != nil {
-			return err
-		}
-		return ports
+		return portListMsg{scan: n, ports: ports, err: err}
 	}
 }
 
-func (m MainModel) refreshContainers() tea.Cmd {
+// containerListMsg is the Containers tab's list as scan n read it.
+type containerListMsg struct {
+	scan       int
+	containers []*model.ContainerMatch
+}
+
+func refreshContainers(n int) tea.Cmd {
 	return func() tea.Msg {
-		return proc.ListAllContainers()
+		return containerListMsg{scan: n, containers: proc.ListAllContainers()}
 	}
 }
 
-func (m MainModel) refreshLocks() tea.Cmd {
+// lockListMsg is the Locks tab's list as scan n read it: all says whether it
+// includes every open file, so a scan that finishes after the mode changed is
+// dropped.
+type lockListMsg struct {
+	scan  int
+	all   bool
+	locks []*model.LockedFile
+	note  string
+}
+
+func refreshLocks(n int, all bool) tea.Cmd {
 	return func() tea.Msg {
-		if m.showAllFiles {
-			return mergeLocksAndOpenFiles(proc.ListLockedFiles(), proc.ListAllOpenFiles())
+		locks := proc.ListLockedFiles()
+		note := proc.LockNote()
+		if all {
+			locks = mergeLocksAndOpenFiles(locks, proc.ListAllOpenFiles())
 		}
-		return proc.ListLockedFiles()
+		return lockListMsg{scan: n, all: all, locks: locks, note: note}
 	}
 }
 
@@ -92,9 +185,13 @@ func mergeLocksAndOpenFiles(locks, opens []*model.LockedFile) []*model.LockedFil
 // fetchContainerDetail mirrors `witr -c <name> --verbose`: enrich the match,
 // try the host-visible PID path through the normal pipeline, fall back to
 // returning the bare ContainerMatch for the runtime-info render.
-func (m MainModel) fetchContainerDetail(match *model.ContainerMatch) tea.Cmd {
+func (m MainModel) fetchContainerDetail(listed *model.ContainerMatch) tea.Cmd {
+	// The command enriches a copy, which the reply carries: the list's own
+	// container is drawn, sorted and searched on the UI goroutine meanwhile.
+	c := *listed
+	match := &c
 	return func() tea.Msg {
-		proc.EnrichContainer(match)
+		enrichContainer(match)
 		pid := proc.ResolveContainerHostPID(match.Runtime, match.ID)
 		if pid > 0 && proc.PIDBelongsToContainer(pid, match.ID) {
 			res, err := pipeline.AnalyzePID(pipeline.AnalyzeConfig{
@@ -113,6 +210,9 @@ func (m MainModel) fetchContainerDetail(match *model.ContainerMatch) tea.Cmd {
 		return match
 	}
 }
+
+// enrichContainer fills in a container's details. A variable for tests.
+var enrichContainer = proc.EnrichContainer
 
 func (m MainModel) fetchTree(p model.Process) tea.Cmd {
 	return func() tea.Msg {
@@ -133,13 +233,14 @@ func (m MainModel) fetchTree(p model.Process) tea.Cmd {
 
 // fetchPortOwnerDetail opens what explains a port's owner: the container
 // whose port it publishes (docker-proxy, Docker Desktop), as --port does, or
-// else the process itself.
+// else the process itself, analysed for the port as --port does (launchd's
+// socket-activated jobs).
 func (m MainModel) fetchPortOwnerDetail(pid, port int) tea.Cmd {
 	return func() tea.Msg {
-		if match, _ := proc.PublishedContainer(port, []int{pid}); match != nil {
+		if match, _, _ := proc.PublishedContainer(port, []int{pid}); match != nil {
 			return m.fetchContainerDetail(match)()
 		}
-		return m.fetchProcessDetail(pid)()
+		return analyzeDetail(pid, model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)})
 	}
 }
 
@@ -151,11 +252,15 @@ var resolvePublishingContainer = proc.ResolveContainerByPort
 // as --port does.
 func (m MainModel) fetchPublishingContainer(port int, proto string) tea.Cmd {
 	return func() tea.Msg {
-		if match := resolvePublishingContainer(port, proto); match != nil {
+		match, err := resolvePublishingContainer(port, proto)
+		if match != nil {
 			return m.fetchContainerDetail(match)()
 		}
+		if err != nil {
+			return fmt.Errorf("port %d: can't tell which container publishes it: %w", port, err)
+		}
 		if ownersHidden() {
-			return fmt.Errorf("port %d: the process holding it isn't visible; run witr with sudo to see it", port)
+			return fmt.Errorf("port %d: the process holding it isn't visible; run witr with %s to see it", port, moreAccess())
 		}
 		return fmt.Errorf("port %d: no process on this system holds it", port)
 	}
@@ -169,22 +274,49 @@ func (m MainModel) openPortOwner() (MainModel, tea.Cmd, bool) {
 	if len(row) == 0 {
 		return m, nil, false
 	}
-	var cmd tea.Cmd
+	var fetch tea.Cmd
 	pid := 0
 	fmt.Sscanf(row[0], "%d", &pid)
 	port := m.selectedPortNumber()
 	switch {
 	case pid > 0:
-		cmd = m.fetchPortOwnerDetail(pid, port)
+		fetch = m.fetchPortOwnerDetail(pid, port)
 	case strings.TrimSpace(row[0]) == "-" && port > 0:
-		cmd = m.fetchPublishingContainer(port, m.selectedPortProtocol())
+		fetch = m.fetchPublishingContainer(port, m.selectedPortProtocol())
 	default:
 		return m, nil, false
 	}
+	cmd := m.openDetail(fetch)
+	return m, cmd, true
+}
+
+// detailReply is what a detail request read: the process's report
+// (model.Result), the container (*model.ContainerMatch), or the error the read
+// ended with. req is the number of the request.
+type detailReply struct {
+	req int
+	msg tea.Msg
+}
+
+// requestDetail numbers a read for the detail view. Only the reply to the
+// latest request is shown, and only while the detail view is open: a reply
+// for a process the user has since left, or one a reload after an action has
+// overtaken, is dropped.
+func (m *MainModel) requestDetail(fetch tea.Cmd) tea.Cmd {
+	m.detailReq++
+	req := m.detailReq
+	return func() tea.Msg { return detailReply{req: req, msg: fetch()} }
+}
+
+// openDetail opens the detail view on what fetch reads. Until the reply comes
+// the view says it's loading; it never shows the process opened before.
+func (m *MainModel) openDetail(fetch tea.Cmd) tea.Cmd {
 	m.state = stateDetail
+	m.selectedDetail = nil
+	m.selectedContainer = nil
 	m.viewport.GotoTop()
 	m.envViewport.GotoTop()
-	return m, cmd, true
+	return m.requestDetail(fetch)
 }
 
 // selectedPortProtocol returns the protocol family of the selected Ports-tab
@@ -206,17 +338,22 @@ func (m MainModel) selectedPortNumber() int {
 }
 
 func (m MainModel) fetchProcessDetail(pid int) tea.Cmd {
-	return func() tea.Msg {
-		res, err := pipeline.AnalyzePID(pipeline.AnalyzeConfig{
-			PID:     pid,
-			Verbose: true,
-			Tree:    true,
-		})
-		if err != nil {
-			return err
-		}
-		return res
+	return func() tea.Msg { return analyzeDetail(pid, model.Target{}) }
+}
+
+// analyzeDetail is the detail view's analysis of pid, for target when the
+// process was opened as the answer to one.
+func analyzeDetail(pid int, target model.Target) tea.Msg {
+	res, err := pipeline.AnalyzePID(pipeline.AnalyzeConfig{
+		PID:     pid,
+		Verbose: true,
+		Tree:    true,
+		Target:  target,
+	})
+	if err != nil {
+		return err
 	}
+	return res
 }
 
 type processSorter struct {
@@ -279,29 +416,83 @@ func (m *MainModel) sortProcesses() {
 	sort.Stable(s)
 }
 
-func (m *MainModel) sortPorts() {
-	sort.Slice(m.ports, func(i, j int) bool {
-		less := lessPorts(m.ports[i], m.ports[j], m.sortPortCol)
-		if m.sortPortDesc {
-			return !less
+// selectedPID returns the PID of the selected process. PID 0 is a valid
+// selection (FreeBSD's kernel), so ok says whether there is one.
+func (m MainModel) selectedPID() (pid int, ok bool) {
+	if i := m.table.Cursor(); i >= 0 && i < len(m.filtered) && i < len(m.table.Rows()) {
+		return m.filtered[i].PID, true
+	}
+	return 0, false
+}
+
+// treeStale says the tree pane doesn't show the selected process: the
+// selection moved and its tree hasn't arrived yet.
+func (m MainModel) treeStale() bool {
+	pid, ok := m.selectedPID()
+	return ok && (!m.treeLoaded || pid != m.treeTargetPID)
+}
+
+// selectPID moves the cursor to pid's row, if it is listed.
+func (m *MainModel) selectPID(pid int) bool {
+	i := slices.IndexFunc(m.filtered, func(p model.Process) bool { return p.PID == pid })
+	if i < 0 {
+		return false
+	}
+	m.table.SetCursor(i)
+	return true
+}
+
+// resortProcesses re-sorts the list after the sort column or direction
+// changed. The selected process stays selected: the cursor follows it to its
+// new row rather than staying on the row number.
+func (m *MainModel) resortProcesses() {
+	pid, ok := m.selectedPID()
+	cols := m.table.Columns()
+	newCols := m.getColumns()
+	for i := range cols {
+		if i < len(newCols) {
+			newCols[i].Width = cols[i].Width
 		}
-		return less
+	}
+	m.table.SetColumns(newCols)
+	m.sortProcesses()
+	m.filterProcesses()
+	if ok {
+		m.selectPID(pid)
+	}
+}
+
+// sortPorts orders the ports by the sort column. Rows that tie on it (one
+// listener's IPv4 and IPv6 sockets share a port) are ordered by the rest of
+// the row, so they keep their places from one refresh to the next.
+func (m *MainModel) sortPorts() {
+	slices.SortStableFunc(m.ports, func(a, b model.OpenPort) int {
+		n := comparePorts(a, b, m.sortPortCol)
+		if m.sortPortDesc {
+			return -n
+		}
+		return n
 	})
 }
 
-// lessPorts orders two ports by the given column (ascending). Unknown columns
-// fall back to port number.
-func lessPorts(a, b model.OpenPort, col string) bool {
+// comparePorts orders two ports by the given column, ascending, then by port,
+// protocol, address, state and PID. Unknown columns sort by port.
+func comparePorts(a, b model.OpenPort, col string) int {
+	n := 0
 	switch col {
 	case "proto":
-		return strings.ToLower(a.Protocol) < strings.ToLower(b.Protocol)
+		n = cmp.Compare(strings.ToLower(a.Protocol), strings.ToLower(b.Protocol))
 	case "addr":
-		return strings.ToLower(a.Address) < strings.ToLower(b.Address)
+		n = cmp.Compare(strings.ToLower(a.Address), strings.ToLower(b.Address))
 	case "state":
-		return strings.ToLower(a.State) < strings.ToLower(b.State)
-	default: // "port" and anything unspecified
-		return a.Port < b.Port
+		n = cmp.Compare(strings.ToLower(a.State), strings.ToLower(b.State))
 	}
+	return cmp.Or(n,
+		cmp.Compare(a.Port, b.Port),
+		cmp.Compare(strings.ToLower(a.Protocol), strings.ToLower(b.Protocol)),
+		cmp.Compare(strings.ToLower(a.Address), strings.ToLower(b.Address)),
+		cmp.Compare(strings.ToLower(a.State), strings.ToLower(b.State)),
+		cmp.Compare(a.PID, b.PID))
 }
 
 func formatBytes(bytes uint64) string {
@@ -329,6 +520,25 @@ func processMatches(p model.Process, filter string) bool {
 		strings.Contains(strings.ToLower(p.Cmdline), filter)
 }
 
+// namedExactly reports whether command, a process's name, matches name the
+// way `witr -x <name>` matches names (internal/target's ResolveName): ignoring
+// case, and on Windows also with ".exe" added, as typing "notepad" at a prompt
+// runs notepad.exe.
+func namedExactly(command, name string) bool {
+	return strings.EqualFold(command, name) ||
+		runtime.GOOS == "windows" && strings.EqualFold(command, name+".exe")
+}
+
+// nameMatch returns the index of the first process named name (ignoring
+// case), or else of the first whose name contains it, or -1.
+func nameMatch(procs []model.Process, name string) int {
+	if i := slices.IndexFunc(procs, func(p model.Process) bool { return strings.EqualFold(p.Command, name) }); i >= 0 {
+		return i
+	}
+	lower := strings.ToLower(name)
+	return slices.IndexFunc(procs, func(p model.Process) bool { return strings.Contains(strings.ToLower(p.Command), lower) })
+}
+
 func (m *MainModel) filterProcesses() {
 	filter := strings.ToLower(m.input.Value())
 	var rows []table.Row
@@ -347,7 +557,7 @@ func (m *MainModel) filterProcesses() {
 	for _, p := range m.processes {
 		match := filter == "" || processMatches(p, filter)
 		if m.exactName && filter != "" {
-			match = strings.EqualFold(p.Command, filter)
+			match = namedExactly(p.Command, filter)
 		}
 
 		if match {
@@ -372,6 +582,66 @@ func (m *MainModel) filterProcesses() {
 		}
 	}
 	m.table.SetRows(rows)
+	if len(m.filtered) == 0 {
+		// No process is selected, so the tree pane can't show one: a row of
+		// the last tree would open a process that isn't listed.
+		m.clearTree()
+		m.treeLoaded = false
+	}
+}
+
+// cellPadding is the room a table cell takes beyond its column's width: the
+// header and cell styles pad it by one column on each side.
+const cellPadding = 2
+
+// colMin names a column and the narrowest fitColumns may make it.
+type colMin struct{ col, min int }
+
+// tableWidth is the width a table's shown columns take, padding included.
+// The table skips a column of width 0.
+func tableWidth(cols []table.Column) int {
+	w := 0
+	for _, c := range cols {
+		if c.Width > 0 {
+			w += c.Width + cellPadding
+		}
+	}
+	return w
+}
+
+// fitColumns fits cols into a table width wide, so the header never wraps
+// and rows aren't cut. When the columns are too wide, those in shrink narrow
+// to their minimums, one after another, and then those in hide are hidden,
+// one after another. Room left over goes back to the shrunk columns, in the
+// same order, up to their widths before, and then to the flex column (-1 for
+// none). A width too narrow for what can't shrink or hide cuts the rows.
+func fitColumns(cols []table.Column, width, flex int, shrink []colMin, hide []int) {
+	before := make([]int, len(cols))
+	for i, c := range cols {
+		before[i] = c.Width
+	}
+	over := tableWidth(cols) - width
+	for _, s := range shrink {
+		if cut := min(over, cols[s.col].Width-s.min); cut > 0 {
+			cols[s.col].Width -= cut
+			over -= cut
+		}
+	}
+	for _, i := range hide {
+		if over > 0 && cols[i].Width > 0 {
+			over -= cols[i].Width + cellPadding
+			cols[i].Width = 0
+		}
+	}
+	for _, s := range shrink {
+		if give := min(-over, before[s.col]-cols[s.col].Width); cols[s.col].Width > 0 && give > 0 {
+			cols[s.col].Width += give
+			over += give
+		}
+	}
+	if flex >= 0 && over < 0 && cols[flex].Width > 0 {
+		cols[flex].Width -= over
+	}
 }
 
 func centerHeader(title string, width int) string {
@@ -453,6 +723,30 @@ func (m *MainModel) getPortColumns() []table.Column {
 	return cols
 }
 
+// rowKey identifies a table row by its cells, spaces trimmed.
+func rowKey(row table.Row) string {
+	cells := make([]string, len(row))
+	for i, c := range row {
+		cells[i] = strings.TrimSpace(c)
+	}
+	return strings.Join(cells, "\x00")
+}
+
+// setRowsKeepingSelection replaces t's rows and keeps the selected row
+// selected wherever it moved to, by key. A row that is gone leaves the cursor
+// where it was.
+func setRowsKeepingSelection(t *table.Model, rows []table.Row, key func(table.Row) string) {
+	selected := t.SelectedRow()
+	t.SetRows(rows)
+	if len(selected) == 0 {
+		return
+	}
+	want := key(selected)
+	if i := slices.IndexFunc(rows, func(r table.Row) bool { return key(r) == want }); i >= 0 {
+		t.SetCursor(i)
+	}
+}
+
 func (m *MainModel) updatePortTable() {
 	m.sortPorts()
 
@@ -508,7 +802,7 @@ func (m *MainModel) updatePortTable() {
 		}
 	}
 
-	m.portTable.SetRows(rows)
+	setRowsKeepingSelection(&m.portTable, rows, rowKey)
 	m.updatePortDetailsWithMap(procMap)
 }
 
@@ -546,8 +840,8 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 					cols := m.portDetailTable.Columns()
 					if len(cols) > 3 {
 						width := cols[3].Width
-						if width > 3 && len(cmd) > width {
-							cmd = cmd[:width-3] + "..."
+						if width > 3 {
+							cmd = ansi.Truncate(cmd, width, "...")
 						}
 					}
 					rows = append(rows, table.Row{
@@ -562,7 +856,7 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 						user = output.SanitizeTerminalLine(p.User)
 					}
 					if ownersHidden() {
-						note = "run witr with sudo to see it"
+						note = "run witr with " + moreAccess() + " to see it"
 					}
 					rows = append(rows, table.Row{
 						fmt.Sprintf("%8s", "-"),
@@ -581,9 +875,16 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 			}
 		}
 	}
-	m.portDetailTable.SetRows(rows)
-	if len(rows) > 0 {
-		m.portDetailTable.SetCursor(0)
+	// A refresh keeps the selected owner of the same port selected; another
+	// port starts at its first owner.
+	if key := rowKey(selected); key == m.portDetailKey {
+		setRowsKeepingSelection(&m.portDetailTable, rows, func(r table.Row) string { return strings.TrimSpace(r[0]) })
+	} else {
+		m.portDetailKey = key
+		m.portDetailTable.SetRows(rows)
+		if len(rows) > 0 {
+			m.portDetailTable.SetCursor(0)
+		}
 	}
 }
 
@@ -595,26 +896,23 @@ func (m *MainModel) updateDetailViewport() {
 		if m.width > 6 {
 			availableWidth := m.width - 6
 			detailViewWidth := int(float64(availableWidth) * detailPaneRatio)
-			m.viewport.Width = detailViewWidth - 4
-			if m.viewport.Width < 1 {
-				m.viewport.Width = 1
-			}
+			m.viewport.SetWidth(max(1, detailViewWidth-4))
 		}
 		output.RenderStandard(&b, *m.selectedDetail, !noColor, true)
 	case m.selectedContainer != nil:
 		// Container detail occupies the full width — no env pane to share with.
 		if w := m.width - 6; w > 0 {
-			m.viewport.Width = w
+			m.viewport.SetWidth(w)
 		}
 		label := "container " + m.selectedContainer.Name
-		output.RenderContainerFallback(&b, label, m.selectedContainer, !noColor, true)
+		output.RenderContainerFallback(&b, label, m.selectedContainer, source.ContainerWarnings(m.selectedContainer), !noColor, true)
 	default:
 		return
 	}
 
 	content := b.String()
-	if m.viewport.Width > 0 {
-		content = wrap.String(content, m.viewport.Width)
+	if m.viewport.Width() > 0 {
+		content = wrap.String(content, m.viewport.Width())
 	}
 	m.viewport.SetContent(content)
 }
@@ -631,24 +929,40 @@ func (m *MainModel) updateEnvViewport() {
 			fmt.Fprintf(&b, "%s\n", output.SanitizeTerminalLine(env))
 		}
 	} else {
+		// An environment witr can't read is not an empty one.
+		msg := "No environment variables found."
+		switch {
+		case res.Process.EnvUnreadable:
+			msg = "Can't read the environment (insufficient permissions)."
+		case res.Process.EnvHidden != "":
+			msg = "Can't read the environment: " + res.Process.EnvHidden + "."
+		}
 		dimStyle := lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
-		fmt.Fprintf(&b, "%s\n", dimStyle.Render("No environment variables found."))
+		fmt.Fprintf(&b, "%s\n", dimStyle.Render(msg))
 	}
 
 	content := b.String()
-	if m.envViewport.Width > 0 {
-		content = wrap.String(content, m.envViewport.Width)
+	if m.envViewport.Width() > 0 {
+		content = wrap.String(content, m.envViewport.Width())
 	}
 	m.envViewport.SetContent(content)
 }
 
+// clearTree empties the tree pane: no row of it maps to a process.
+func (m *MainModel) clearTree() {
+	m.treeViewport.SetContent("")
+	m.treePIDs = nil
+	m.treeRows = nil
+	m.treeCursor = 0
+	m.treeResult = nil
+	m.treeAncestry = nil
+	m.treeTargetPID = 0
+}
+
 func (m *MainModel) updateTreeViewport(res model.Result) {
+	m.treeLoaded = true
 	if len(res.Ancestry) == 0 && res.Process.PID == 0 {
-		m.treeViewport.SetContent("")
-		m.treePIDs = nil
-		m.treeCursor = 0
-		m.treeResult = nil
-		m.treeAncestry = nil
+		m.clearTree()
 		return
 	}
 
@@ -708,6 +1022,73 @@ func (m *MainModel) updateTreeViewport(res model.Result) {
 	}
 
 	m.renderTreeContent(res, ancestry)
+	// A refresh keeps the pane where it was scrolled; another process's tree
+	// opens at its top, with the highlighted process in view.
+	if !isRefresh {
+		m.treeViewport.GotoTop()
+		m.showTreeCursor()
+	}
+}
+
+// stepTree moves through the tree pane steps rows down (up when negative),
+// as that many arrow presses would. The highlight moves from process to
+// process and stays in view; past the last one the pane scrolls on through
+// the command below it, and back up before the highlight moves again.
+func (m *MainModel) stepTree(steps int) {
+	cursor := m.treeCursor
+	for ; steps > 0; steps-- {
+		if m.treeCursor < len(m.treePIDs)-1 {
+			m.treeCursor++
+			m.showTreeCursor()
+		} else {
+			m.treeViewport.ScrollDown(1)
+		}
+	}
+	for ; steps < 0; steps++ {
+		if m.treeViewport.YOffset() > m.treeEnd() {
+			m.treeViewport.ScrollUp(1)
+		} else if m.treeCursor > 0 {
+			m.treeCursor--
+			m.showTreeCursor()
+		}
+	}
+	if m.treeCursor != cursor {
+		m.rerenderTree()
+	}
+}
+
+// treeLine is the pane line of the tree's process idx, or -1. Line 0 is the
+// "Ancestry Tree:" label, and the lines of m.treeRows follow it.
+func (m MainModel) treeLine(idx int) int {
+	if i := slices.Index(m.treeRows, idx); i >= 0 {
+		return i + 1
+	}
+	return -1
+}
+
+// treeEnd is the pane's offset with the tree's last line at its foot: below
+// it is only the command.
+func (m MainModel) treeEnd() int {
+	return max(0, len(m.treeRows)+1-m.treeViewport.Height())
+}
+
+// showTreeCursor scrolls the tree pane as little as it takes to show the
+// highlighted process, and the label too for the first one.
+func (m *MainModel) showTreeCursor() {
+	line := m.treeLine(m.treeCursor)
+	if line < 0 {
+		return
+	}
+	top := line
+	if m.treeCursor == 0 {
+		top = 0
+	}
+	switch vp := &m.treeViewport; {
+	case top < vp.YOffset():
+		vp.SetYOffset(top)
+	case line >= vp.YOffset()+vp.Height():
+		vp.SetYOffset(line - vp.Height() + 1)
+	}
 }
 
 // rerenderTree re-renders the tree viewport with the current cursor position.
@@ -730,37 +1111,61 @@ func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process
 	dim := lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
 	sectionLabel := lipgloss.NewStyle().Foreground(colorSectionLabel).Bold(true)
 
-	fmt.Fprintf(&b, "%s\n", sectionLabel.Render("Ancestry Tree:"))
+	// Each line of the tree takes one row of the pane, as m.treeRows maps
+	// them for clicks: a line too wide for the pane is cut, not wrapped onto
+	// the rows below.
+	width := m.treeViewport.Width()
+	line := func(s string) {
+		if width > 0 {
+			s = truncate(s, width)
+		}
+		b.WriteString(s)
+		b.WriteByte('\n')
+	}
+	// label names p on a line that starts with prefix columns of indent and
+	// connector. A name too long for the line is shortened, so the PID stays
+	// in view.
+	label := func(p model.Process, prefix int) string {
+		name := output.SanitizeTerminalLine(output.ChainName(p))
+		pid := fmt.Sprintf(" (pid %d)", p.PID)
+		if room := width - prefix - ansi.StringWidth(pid); width > 0 && room >= 2 && ansi.StringWidth(name) > room {
+			name = truncate(name, room)
+		}
+		return name + pid
+	}
+
+	line(sectionLabel.Render("Ancestry Tree:"))
 
 	var rows []int
 	if len(ancestry) == 0 {
-		fmt.Fprintf(&b, "  %s\n", dim.Render("No ancestry found"))
+		line("  " + dim.Render("No ancestry found"))
 		rows = append(rows, -1)
 	}
 
 	idx := 0
 	depth := 0
-	branch := func() {
+	branch := func() string {
+		prefix := ""
 		if depth > 0 {
-			fmt.Fprintf(&b, "%s%s ", strings.Repeat("  ", depth), magenta.Render("└─"))
+			prefix = strings.Repeat("  ", depth) + magenta.Render("└─") + " "
 		}
 		depth++
+		return prefix
 	}
 	for i, proc := range ancestry {
 		if gap := output.ParentGap(ancestry, i); gap != "" {
-			branch()
-			fmt.Fprintf(&b, "%s\n", dim.Render(gap))
+			line(branch() + dim.Render(gap))
 			rows = append(rows, -1)
 		}
-		branch()
+		prefix := branch()
 
-		label := fmt.Sprintf("%s (pid %d)", output.SanitizeTerminalLine(output.ChainName(proc)), proc.PID)
+		text := label(proc, ansi.StringWidth(prefix))
 		if idx == m.treeCursor {
-			label = highlight.Render(label)
+			text = highlight.Render(text)
 		} else if i == len(ancestry)-1 {
-			label = green.Render(label)
+			text = green.Render(text)
 		}
-		fmt.Fprintf(&b, "%s\n", label)
+		line(prefix + text)
 		rows = append(rows, idx)
 		idx++
 	}
@@ -773,7 +1178,7 @@ func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process
 		for i, child := range children {
 			if i >= limit {
 				remaining := count - limit
-				fmt.Fprintf(&b, "%s%s ... and %d more\n", baseIndent, magenta.Render("└─"), remaining)
+				line(fmt.Sprintf("%s%s ... and %d more", baseIndent, magenta.Render("└─"), remaining))
 				rows = append(rows, -1)
 				break
 			}
@@ -783,11 +1188,12 @@ func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process
 				connector = "└─"
 			}
 
-			label := fmt.Sprintf("%s (pid %d)", output.SanitizeTerminalLine(output.ChainName(child)), child.PID)
+			prefix := baseIndent + magenta.Render(connector) + " "
+			text := label(child, ansi.StringWidth(prefix))
 			if idx == m.treeCursor {
-				label = highlight.Render(label)
+				text = highlight.Render(text)
 			}
-			fmt.Fprintf(&b, "%s%s %s\n", baseIndent, magenta.Render(connector), label)
+			line(prefix + text)
 			rows = append(rows, idx)
 			idx++
 		}
@@ -795,65 +1201,76 @@ func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process
 
 	m.treeRows = rows
 
-	if res.Process.Cmdline != "" {
-		fmt.Fprintf(&b, "\n%s\n%s\n", sectionLabel.Render("Command:"), output.SanitizeTerminalLine(res.Process.Cmdline))
-	}
-
+	// The command line comes after every tree row, so it can wrap.
 	content := b.String()
-	if m.treeViewport.Width > 0 {
-		content = wrap.String(content, m.treeViewport.Width)
+	if res.Process.Cmdline != "" {
+		command := fmt.Sprintf("\n%s\n%s\n", sectionLabel.Render("Command:"), output.SanitizeTerminalLine(res.Process.Cmdline))
+		if width > 0 {
+			command = wrap.String(command, width)
+		}
+		content += command
 	}
 	m.treeViewport.SetContent(content)
 }
 
+// sortContainers orders the containers by the sort column, then by name and
+// ID, so containers that tie on it keep their places across refreshes.
 func (m *MainModel) sortContainers() {
 	col := m.sortContainerCol
 	desc := m.sortContainerDesc
-	sort.SliceStable(m.containers, func(i, j int) bool {
-		a, b := m.containers[i], m.containers[j]
-		var less bool
+	slices.SortStableFunc(m.containers, func(a, b *model.ContainerMatch) int {
+		n := 0
 		switch col {
 		case "id":
-			less = a.ID < b.ID
+			n = cmp.Compare(a.ID, b.ID)
 		case "runtime":
-			less = strings.ToLower(a.Runtime) < strings.ToLower(b.Runtime)
+			n = cmp.Compare(strings.ToLower(a.Runtime), strings.ToLower(b.Runtime))
 		case "image":
-			less = strings.ToLower(a.Image) < strings.ToLower(b.Image)
+			n = cmp.Compare(strings.ToLower(a.Image), strings.ToLower(b.Image))
 		case "status":
-			less = strings.ToLower(a.Status) < strings.ToLower(b.Status)
-		default: // "name"
-			less = strings.ToLower(a.Name) < strings.ToLower(b.Name)
+			n = cmp.Compare(strings.ToLower(a.Status), strings.ToLower(b.Status))
 		}
+		n = cmp.Or(n, cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
 		if desc {
-			return !less
+			return -n
 		}
-		return less
+		return n
 	})
 }
 
+// sortLocks orders the locks by the sort column, then by PID, path, type and
+// mode, so locks that tie on it keep their places across refreshes.
 func (m *MainModel) sortLocks() {
 	col := m.sortLockCol
 	desc := m.sortLockDesc
-	sort.SliceStable(m.locks, func(i, j int) bool {
-		a, b := m.locks[i], m.locks[j]
-		var less bool
+	slices.SortStableFunc(m.locks, func(a, b *model.LockedFile) int {
+		n := 0
 		switch col {
 		case "process":
-			less = strings.ToLower(a.Process) < strings.ToLower(b.Process)
+			n = cmp.Compare(strings.ToLower(a.Process), strings.ToLower(b.Process))
 		case "type":
-			less = a.Type < b.Type
+			n = cmp.Compare(a.Type, b.Type)
 		case "mode":
-			less = a.Mode < b.Mode
+			n = cmp.Compare(a.Mode, b.Mode)
 		case "path":
-			less = a.Path < b.Path
-		default: // "pid"
-			less = a.PID < b.PID
+			n = cmp.Compare(a.Path, b.Path)
 		}
+		n = cmp.Or(n, cmp.Compare(a.PID, b.PID), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Type, b.Type), cmp.Compare(a.Mode, b.Mode))
 		if desc {
-			return !less
+			return -n
 		}
-		return less
+		return n
 	})
+}
+
+// portDetailColumns returns the columns of the Ports tab's owner table.
+func portDetailColumns() []table.Column {
+	return []table.Column{
+		{Title: centerHeader("PID", 8), Width: 8},
+		{Title: "User", Width: 12},
+		{Title: "Name", Width: 15},
+		{Title: "Command", Width: 20},
+	}
 }
 
 // getContainerColumns returns container columns with sort-arrow suffixes.
@@ -957,7 +1374,7 @@ func (m *MainModel) updateContainerTable() {
 		})
 		filtered = append(filtered, c)
 	}
-	m.containerTable.SetRows(rows)
+	setRowsKeepingSelection(&m.containerTable, rows, func(r table.Row) string { return r[0] })
 	m.filteredContainers = filtered
 }
 
@@ -973,14 +1390,16 @@ func centerCursor(t *table.Model, i int) {
 	}
 }
 
+// truncate cuts s to at most n terminal cells, ending in an ellipsis when it
+// doesn't fit. Wide characters count as two cells, and none is split.
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	if ansi.StringWidth(s) <= n {
 		return s
 	}
 	if n <= 1 {
 		return "…"
 	}
-	return s[:n-1] + "…"
+	return ansi.Truncate(s, n, "…")
 }
 
 // truncateMiddle preserves the head and tail of s and replaces the middle
@@ -988,8 +1407,8 @@ func truncate(s string, n int) string {
 // truncation for paths and command lines where the unique part is usually
 // at the end (e.g. .../Google Chrome Helper).
 func truncateMiddle(s string, n int) string {
-	runes := []rune(s)
-	if len(runes) <= n {
+	w := ansi.StringWidth(s)
+	if w <= n {
 		return s
 	}
 	if n <= 1 {
@@ -998,12 +1417,18 @@ func truncateMiddle(s string, n int) string {
 	// Below ~8 chars there's no room to show meaningful head+tail; fall
 	// back to head truncation rather than emit something like "/…r".
 	if n < 8 {
-		return string(runes[:n-1]) + "…"
+		return ansi.Truncate(s, n, "…")
 	}
 	keep := n - 1 // reserve one cell for the ellipsis
 	head := keep / 2
 	tail := keep - head
-	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
+	// A wide character that would straddle a cut is left out, so the text
+	// may be a cell short of n, never over it.
+	end := ansi.TruncateLeft(s, w-tail, "")
+	for cut := w - tail + 1; ansi.StringWidth(end) > tail; cut++ {
+		end = ansi.TruncateLeft(s, cut, "")
+	}
+	return ansi.Truncate(s, head, "") + "…" + end
 }
 
 func (m *MainModel) updateLockTable() {
@@ -1056,7 +1481,7 @@ func (m *MainModel) updateLockTable() {
 		})
 		filtered = append(filtered, l)
 	}
-	m.lockTable.SetRows(rows)
+	setRowsKeepingSelection(&m.lockTable, rows, rowKey)
 	m.filteredLocks = filtered
 }
 

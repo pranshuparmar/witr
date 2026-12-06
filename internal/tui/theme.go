@@ -1,13 +1,13 @@
 package tui
 
 import (
+	"image/color"
 	"os"
 	"strconv"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
 )
 
 // Terminal color support, detected with the same rule as the CLI palette
@@ -51,7 +51,7 @@ func detectProfile(environ, args []string) colorprofile.Profile {
 
 // pick returns full, basic on terminals below 256 colors, or no color at all
 // under NO_COLOR.
-func pick(full, basic lipgloss.TerminalColor) lipgloss.TerminalColor {
+func pick(full, basic color.Color) color.Color {
 	switch {
 	case noColor:
 		return lipgloss.NoColor{}
@@ -61,27 +61,27 @@ func pick(full, basic lipgloss.TerminalColor) lipgloss.TerminalColor {
 	return full
 }
 
-// lipglossProfile maps the detected profile onto lipgloss. Anything below 256
-// colors renders as ANSI, which the basic palette fits in. That includes
-// NO_COLOR, where the palette is colorless: lipgloss's ASCII profile would also
-// drop the reverse video that marks the selection.
-func lipglossProfile(p colorprofile.Profile) termenv.Profile {
+// renderProfile is the profile the TUI renders with. Anything below 256 colors
+// renders as ANSI, which the basic palette fits in. That includes NO_COLOR,
+// where the palette is colorless: the ASCII profile would also drop the reverse
+// video that marks the selection. Passing it to the program also keeps
+// bubbletea from detecting one itself, which runs `tmux info` inside tmux.
+func renderProfile(p colorprofile.Profile) colorprofile.Profile {
 	switch p {
-	case colorprofile.TrueColor:
-		return termenv.TrueColor
-	case colorprofile.ANSI256:
-		return termenv.ANSI256
+	case colorprofile.TrueColor, colorprofile.ANSI256:
+		return p
 	}
-	return termenv.ANSI
+	return colorprofile.ANSI
 }
 
 // Theme palette.
 //
-// Foreground, text, and border colors are AdaptiveColor so the TUI stays
-// readable on both light and dark terminals: lipgloss picks Light or Dark at
-// render time from the detected background. The Dark values match the original
-// scheme, so dark terminals look unchanged; the Light values are darker
-// equivalents chosen for contrast on a light background.
+// Foreground, text, and border colors have a light and a dark variant so the
+// TUI stays readable on both light and dark terminals. The TUI asks the
+// terminal for its background when it starts and renders the dark variants
+// until the answer comes (or if none does). The Dark values match the original
+// scheme; the Light values are darker equivalents chosen for contrast on a
+// light background.
 //
 // Colors that paint their own background (title bar, selected row, tabs) read
 // the same on any terminal, so they stay fixed.
@@ -91,25 +91,25 @@ func lipglossProfile(p colorprofile.Profile) termenv.Profile {
 // faint instead.
 var (
 	// Accent — table/pane headers, prompts, active borders.
-	colorAccent = pick(lipgloss.AdaptiveColor{Light: "#4338ca", Dark: "#5f5fd7"}, lipgloss.Color("4"))
+	colorAccent color.Color
 	// Inactive borders.
-	colorBorderDim = pick(lipgloss.AdaptiveColor{Light: "#c2c2c2", Dark: "#585858"}, lipgloss.NoColor{})
+	colorBorderDim color.Color
 	// Inactive panel header text.
-	colorHeaderDim = pick(lipgloss.AdaptiveColor{Light: "#5b616e", Dark: "#bcbcbc"}, lipgloss.NoColor{})
+	colorHeaderDim color.Color
 	// Secondary / muted text (footer, placeholders, empty states).
-	colorMuted = pick(lipgloss.AdaptiveColor{Light: "#6e6e6e", Dark: "#767676"}, lipgloss.NoColor{})
+	colorMuted color.Color
 	// Error text.
-	colorError = pick(lipgloss.AdaptiveColor{Light: "#c0271d", Dark: "#ff5f5f"}, lipgloss.Color("1"))
+	colorError color.Color
 	// Action-menu text.
-	colorAmber = pick(lipgloss.AdaptiveColor{Light: "#9a6700", Dark: "#ffdf87"}, lipgloss.Color("3"))
+	colorAmber color.Color
 	// Confirmation prompt text.
-	colorConfirm = pick(lipgloss.AdaptiveColor{Light: "#b45309", Dark: "#ffaf5f"}, lipgloss.Color("3"))
+	colorConfirm color.Color
 	// Ancestry-tree connectors.
-	colorTreeConn = pick(lipgloss.AdaptiveColor{Light: "#9333ea", Dark: "#d787ff"}, lipgloss.Color("5"))
+	colorTreeConn color.Color
 	// Ancestry-tree target node.
-	colorTreeTarget = pick(lipgloss.AdaptiveColor{Light: "#15803d", Dark: "#00d700"}, lipgloss.Color("2"))
+	colorTreeTarget color.Color
 	// Section labels in the detail / tree panes.
-	colorSectionLabel = pick(lipgloss.AdaptiveColor{Light: "#7c3aed", Dark: "#af87ff"}, lipgloss.Color("5"))
+	colorSectionLabel color.Color
 
 	// Fixed colors — painted over their own background, so they need no
 	// adaptation to the terminal background. The basic selection colors are
@@ -122,3 +122,39 @@ var (
 	colorSelectFg  = pick(lipgloss.Color("#ffffaf"), lipgloss.NoColor{})
 	colorSelectBg  = pick(lipgloss.Color("#5f00d7"), lipgloss.NoColor{})
 )
+
+func init() {
+	setTheme(true)
+}
+
+// setTheme picks the palette's variants for a dark or light terminal
+// background and rebuilds the styles made from it.
+func setTheme(dark bool) {
+	c := func(light, darkHex, basic string) color.Color {
+		return pick(lipgloss.LightDark(dark)(lipgloss.Color(light), lipgloss.Color(darkHex)), basicColor(basic))
+	}
+	colorAccent = c("#4338ca", "#5f5fd7", "4")
+	colorBorderDim = c("#c2c2c2", "#585858", "")
+	colorHeaderDim = c("#5b616e", "#bcbcbc", "")
+	colorMuted = c("#6e6e6e", "#767676", "")
+	colorError = c("#c0271d", "#ff5f5f", "1")
+	colorAmber = c("#9a6700", "#ffdf87", "3")
+	colorConfirm = c("#b45309", "#ffaf5f", "3")
+	colorTreeConn = c("#9333ea", "#d787ff", "5")
+	colorTreeTarget = c("#15803d", "#00d700", "2")
+	colorSectionLabel = c("#7c3aed", "#af87ff", "5")
+	buildStyles()
+	themeVersion++
+}
+
+// themeVersion counts setTheme's palettes, so the tables can tell when theirs
+// is out of date.
+var themeVersion int
+
+// basicColor is the standard color numbered s, or none for "".
+func basicColor(s string) color.Color {
+	if s == "" {
+		return lipgloss.NoColor{}
+	}
+	return lipgloss.Color(s)
+}

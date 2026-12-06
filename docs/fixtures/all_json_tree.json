@@ -1,0 +1,27 @@
+{
+  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "Hostname": "webbox",
+  "Version": "v0.4.0",
+  "BootedAt": "2026-11-14T13:59:32.436Z",
+  "Total": 26,
+  "Filters": {
+    "PIDs": [
+      33871
+    ]
+  },
+  "Processes": [
+    {
+      "Ancestry": [
+        {
+          "PID": 1,
+          "Command": "systemd"
+        },
+        {
+          "PID": 33871,
+          "Command": "unattended-upgr"
+        }
+      ]
+    }
+  ],
+  "Errors": []
+}

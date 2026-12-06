@@ -3,6 +3,7 @@ package proc
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +103,16 @@ func TestResolveAncestryExplainsUnreadableTarget(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "insufficient permissions") {
 		t.Errorf("a hidden target should say it can't be read, got %v", err)
 	}
+	// Under hidepid the read itself says the process doesn't exist, as
+	// Linux's ReadProcess does; the message mustn't repeat that after saying
+	// it exists.
+	hidden := func(pid int) (model.Process, error) {
+		return model.Process{}, fmt.Errorf("process %d does not exist", pid)
+	}
+	_, err = resolveAncestry(1, hidden, func(int) bool { return false })
+	if err == nil || strings.Contains(err.Error(), "does not exist") || !strings.Contains(err.Error(), "process 1 exists but can't be read") {
+		t.Errorf("the hidden target's message contradicts itself: %v", err)
+	}
 }
 
 func TestResolveAncestryDoesNotClaimHiddenParentExited(t *testing.T) {
@@ -127,6 +138,72 @@ func TestResolveAncestryWindowsSessionProcesses(t *testing.T) {
 	}
 	if want := runtime.GOOS != "windows"; chain[0].ParentExited != want {
 		t.Errorf("ParentExited = %v, want %v on %s", chain[0].ParentExited, want, runtime.GOOS)
+	}
+}
+
+func TestResolveAncestryWindowsKernelChildren(t *testing.T) {
+	// Windows records System's start a few seconds after Registry's.
+	now := time.Now()
+	processes := map[int]model.Process{
+		4:   {PID: 4, Command: "System", StartedAt: now.Add(-time.Hour + 5*time.Second)},
+		232: {PID: 232, PPID: 4, Command: "Registry", StartedAt: now.Add(-time.Hour)},
+	}
+
+	chain, err := resolveAncestry(232, processMapReader(processes), allGone)
+	if err != nil {
+		t.Fatalf("resolveAncestry: %v", err)
+	}
+	onWindows := runtime.GOOS == "windows"
+	if want := map[bool]int{true: 2, false: 1}[onWindows]; len(chain) != want || chain[len(chain)-1].ParentExited == onWindows {
+		t.Errorf("chain = %+v; on %s want %d processes, Registry's parent exited: %v", chain, runtime.GOOS, want, !onWindows)
+	}
+}
+
+func TestResolveAncestryStopsAtUnverifiableSessionParent(t *testing.T) {
+	// wininit.exe's launcher exited and its PID now belongs to a service host
+	// whose parent is services.exe, a child of wininit. Without elevation none
+	// of their start times can be read.
+	processes := map[int]model.Process{
+		1044: {PID: 1044, PPID: 1444, Command: "svchost.exe"},
+		1320: {PID: 1320, PPID: 1044, Command: "wininit.exe"},
+		1444: {PID: 1444, PPID: 1320, Command: "services.exe"},
+		4980: {PID: 4980, PPID: 1444, Command: "spoolsv.exe"},
+	}
+
+	chain, err := resolveAncestry(4980, processMapReader(processes), allGone)
+	if err != nil {
+		t.Fatalf("resolveAncestry: %v", err)
+	}
+	want := []int{1044, 1320, 1444, 4980}
+	if runtime.GOOS == "windows" {
+		want = []int{1320, 1444, 4980}
+	}
+	var got []int
+	for _, p := range chain {
+		got = append(got, p.PID)
+		if p.ParentExited {
+			t.Errorf("pid %d marked ParentExited; session processes never are, and nothing else lost its parent", p.PID)
+		}
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("chain = %v, want %v on %s", got, want, runtime.GOOS)
+	}
+}
+
+func TestResolveAncestryKeepsVerifiedSessionParent(t *testing.T) {
+	// explorer.exe started from a shell that is still running keeps it.
+	now := time.Now()
+	processes := map[int]model.Process{
+		900:  {PID: 900, Command: "cmd.exe", StartedAt: now.Add(-2 * time.Hour)},
+		5228: {PID: 5228, PPID: 900, Command: "explorer.exe", StartedAt: now.Add(-time.Hour)},
+	}
+
+	chain, err := resolveAncestry(5228, processMapReader(processes), allGone)
+	if err != nil {
+		t.Fatalf("resolveAncestry: %v", err)
+	}
+	if len(chain) != 2 || chain[0].PID != 900 {
+		t.Errorf("chain = %+v, want PIDs [900 5228]", chain)
 	}
 }
 
@@ -223,5 +300,33 @@ func TestResolveAncestryKeepsEqualStartTimes(t *testing.T) {
 	}
 	if len(chain) != 3 || chain[0].PID != 1 || chain[1].PID != 100 || chain[2].PID != 200 {
 		t.Fatalf("chain = %+v, want PIDs [1 100 200]", chain)
+	}
+}
+
+// A chain deeper than deepChain is handed to prefetchChain once, from the
+// process the walk has reached, so the rest reads ahead in one go.
+func TestDeepChainPrefetch(t *testing.T) {
+	old := prefetchChain
+	t.Cleanup(func() { prefetchChain = old })
+	var asked []int
+	ended := 0
+	prefetchChain = func(pid int) func() {
+		asked = append(asked, pid)
+		return func() { ended++ }
+	}
+	read := func(pid int) (model.Process, error) {
+		return model.Process{PID: pid, PPID: pid - 1, Command: "p"}, nil
+	}
+	gone := func(int) bool { return false }
+
+	if _, err := resolveAncestry(5, read, gone); err != nil || len(asked) != 0 {
+		t.Errorf("a short chain shouldn't prefetch: %v (%v)", asked, err)
+	}
+	chain, err := resolveAncestry(30, read, gone)
+	if err != nil || len(chain) != 30 {
+		t.Fatalf("chain of %d (%v), want 30", len(chain), err)
+	}
+	if want := []int{30 - deepChain}; !slices.Equal(asked, want) || ended != 1 {
+		t.Errorf("prefetch asked for %v and ended %d times, want %v once", asked, ended, want)
 	}
 }

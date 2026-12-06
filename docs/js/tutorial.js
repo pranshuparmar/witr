@@ -5,9 +5,9 @@
 // are informational (witr gives the *why*; the operator decides the fix); on
 // devbox they're fix-by-kill (processes they kill, a lock that clears). A
 // tracker counts down as each task resolves; clearing them all is the finale
-// with the install command. Feature coverage (port/file/pid/verbose/chain)
-// falls out of the investigation; the rest live as optional side quests that
-// tick off as they're tried.
+// with the install command. Feature coverage (port/file/pid/chain and the
+// whole-machine summary) falls out of the investigation; the rest live as
+// optional side quests that tick off as they're tried.
 
 const gone = (pid) => (w) => !w.processes.some((p) => p.pid === pid);
 const targetsPid = (pid) => (ts) => ts.some((t) => t.type === 'pid' && t.value === String(pid));
@@ -24,7 +24,7 @@ export const INCIDENTS = {
       { type: 'line', html: '<span class="a-dim">  deploy aborted. something is already on that port.</span>', delay: 733 },
       { type: 'note', html: 'Every deploy hits this eventually — and <b>witr</b> answers it in one command. Your turn: investigate what’s on the port.', delay: 900 },
     ],
-    briefing: 'That <span class="a-red">EADDRINUSE</span> is one of <b>three</b> questions a quick sweep raised on <b>webbox</b>. None of these need forcing — trace each and let witr tell you the <i>why</i>. Start by investigating what’s on :8000; the tracker on the left counts down.',
+    briefing: 'That <span class="a-red">EADDRINUSE</span> is one of <b>three</b> questions a quick sweep raised on <b>webbox</b>. None of these need forcing — trace each and let witr tell you the <i>why</i>. Start by investigating what’s on :8000; the tracker counts down.',
     issues: [
       {
         id: 'squatter', severity: 'high', title: 'What is holding :8000?',
@@ -32,7 +32,17 @@ export const INCIDENTS = {
         find: 'witr --port 8000',
         touched: (c) => c.targets.some((t) => (t.type === 'port' && t.value === '8000')) || targetsPid(8123)(c.targets),
         resolveOnFind: true,
+        // Stopping the squatter before asking witr about it frees the port too.
+        resolved: gone(8123),
         done: "There it is — a stray <code>python3 -m http.server</code> (pid 8123) a teammate backgrounded over SSH, still holding the port. Your call now: free it with <code>kill 8123</code>, or point the deploy at another port. witr gave you the <i>why</i>; the fix is yours.",
+      },
+      {
+        id: 'sweep', severity: 'warn', title: 'What else is running on this box?',
+        blurb: "So far you've asked about one process at a time. What else is running on <b>webbox</b>, and what keeps each one alive? Ask witr for the whole machine in one tree: <code>witr all --summary --tree</code>.",
+        find: 'witr all --summary --tree',
+        touched: (c) => c.command === 'all' && !!c.flags.summary && !!c.flags.tree,
+        resolveOnFind: true,
+        done: "The whole box in one tree, each process labelled with what keeps it running: systemd services, the PM2-supervised app, the API container — and, under a teammate's SSH shell, that <code>http.server</code> plus an <code>ngrok</code> tunnel. <b>⚠</b> marks what witr flags; <code>witr all --warnings</code> says why.",
       },
       {
         id: 'lock', severity: 'warn', title: 'apt won’t run — who holds the dpkg lock?',
@@ -42,22 +52,15 @@ export const INCIDENTS = {
         resolveOnFind: true,
         done: "It's the scheduled <b>unattended-upgrade</b> (pid 33871) — completely expected; someone just forgot it runs on a timer. Nothing is stuck: it frees the lock the moment it finishes. Knowing <i>why</i> was the whole fix.",
       },
-      {
-        id: 'verbose', severity: 'warn', title: 'How heavy is the app, really?',
-        blurb: "The Node app has been up for weeks — is it holding more than it should? Rather than guess at its footprint, ask witr for the whole picture: <code>witr node --verbose</code>.",
-        find: 'witr node --verbose',
-        touched: (c) => !!c.flags.verbose && c.targets.some((t) => t.type === 'name' && 'node'.includes((t.value || '').toLowerCase())),
-        resolveOnFind: true,
-        done: "There's the deep dive — memory, threads, open files, sockets and I/O in one view. Add <code>--verbose</code> to any query when you need the full footprint of a process.",
-      },
     ],
     sideQuests: [
-      { id: 'tree', cmd: 'witr node --tree', label: 'the full family tree', test: (c) => c.flags.tree, note: '<b>--tree</b> draws the whole ancestry top-down and lists the target’s children.' },
-      { id: 'short', cmd: 'witr node --short', label: 'the one-line causal chain', test: (c) => c.flags.short, note: '<b>--short</b> collapses the answer to a single causal line — great for scripts and chat.' },
-      { id: 'json', cmd: 'witr node --json', label: 'machine-readable output', test: (c) => c.flags.json, note: 'Any query takes <b>--json</b>; witr also returns exit codes — <code>0</code> clean, <code>1</code> warnings, <code>2</code> not-found.' },
-      { id: 'verbose', cmd: 'witr node --verbose', label: 'the deep dive', test: (c) => c.flags.verbose, note: '<b>--verbose</b> adds memory, threads, open files and sockets — the full picture.' },
-      { id: 'env', cmd: 'witr node --env', label: 'environment variables', test: (c) => c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
+      { id: 'tree', cmd: 'witr node --tree', label: 'the full family tree', test: (c) => c.command === 'witr' && !!c.flags.tree, note: '<b>--tree</b> draws the whole ancestry top-down and lists the target’s children.' },
+      { id: 'short', cmd: 'witr node --short', label: 'the one-line causal chain', test: (c) => c.command === 'witr' && !!c.flags.short, note: '<b>--short</b> collapses the answer to a single causal line — great for scripts and chat.' },
+      { id: 'json', cmd: 'witr node --json', label: 'machine-readable output', test: (c) => c.flags.json, note: 'Any query takes <b>--json</b>; witr also returns exit codes — <code>0</code> found, <code>1</code> warnings, <code>2</code> not found, <code>3</code> permission denied, <code>4</code> bad or ambiguous input, <code>5</code> internal error, <code>6</code> cause unknown.' },
+      { id: 'verbose', cmd: 'witr node --verbose', label: 'the deep dive', test: (c) => c.command === 'witr' && !!c.flags.verbose, note: '<b>--verbose</b> adds CPU, memory, I/O, open files and descriptors, threads and child processes — and a port\'s socket state.' },
+      { id: 'env', cmd: 'witr node --env', label: 'environment variables', test: (c) => c.command === 'witr' && !!c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
       { id: 'container', cmd: 'witr --container redis', label: 'a container with no host process', test: (c) => c.targets.some((t) => t.type === 'container'), note: '<b>--container</b> finds Docker/Podman/compose workloads by name, image or service — even with no visible host process.' },
+      { id: 'warnings', cmd: 'witr all --warnings', label: 'only what needs attention', test: (c) => c.command === 'all' && !!c.flags.warnings, note: '<b>witr all --warnings</b> lists only the processes witr flags, each with its warnings — the <b>⚠</b> marks from the summary, explained.' },
       { id: 'tui', cmd: 'witr', label: 'the live TUI dashboard', test: (c) => c.action === 'tui', note: '<b>witr</b> with no arguments opens the live TUI — Processes / Ports / Containers / Locks.' },
     ],
   },
@@ -97,12 +100,13 @@ export const INCIDENTS = {
       },
     ],
     sideQuests: [
-      { id: 'tree', cmd: 'witr code --tree', label: "VS Code's whole process family", test: (c) => c.flags.tree, note: '<b>--tree</b> draws the whole ancestry top-down and lists the target’s children.' },
-      { id: 'short', cmd: 'witr --port 5173 --short', label: 'the Vite server in one line', test: (c) => c.flags.short, note: '<b>--short</b> collapses the answer to a single causal line — great for scripts and chat.' },
-      { id: 'json', cmd: 'witr code --json', label: 'machine-readable output', test: (c) => c.flags.json, note: 'Any query takes <b>--json</b>; witr also returns exit codes — <code>0</code> clean, <code>1</code> warnings, <code>2</code> not-found.' },
-      { id: 'verbose', cmd: 'witr --port 5173 --verbose', label: 'the deep dive', test: (c) => c.flags.verbose, note: '<b>--verbose</b> adds memory, threads, open files and sockets — the full picture.' },
-      { id: 'env', cmd: 'witr --port 5173 --env', label: 'environment variables', test: (c) => c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
+      { id: 'tree', cmd: 'witr code --tree', label: "VS Code's whole process family", test: (c) => c.command === 'witr' && !!c.flags.tree, note: '<b>--tree</b> draws the whole ancestry top-down and lists the target’s children.' },
+      { id: 'short', cmd: 'witr --port 5173 --short', label: 'the Vite server in one line', test: (c) => c.command === 'witr' && !!c.flags.short, note: '<b>--short</b> collapses the answer to a single causal line — great for scripts and chat.' },
+      { id: 'json', cmd: 'witr code --json', label: 'machine-readable output', test: (c) => c.flags.json, note: 'Any query takes <b>--json</b>; witr also returns exit codes — <code>0</code> found, <code>1</code> warnings, <code>2</code> not found, <code>3</code> permission denied, <code>4</code> bad or ambiguous input, <code>5</code> internal error, <code>6</code> cause unknown.' },
+      { id: 'verbose', cmd: 'witr --port 5173 --verbose', label: 'the deep dive', test: (c) => c.command === 'witr' && !!c.flags.verbose, note: '<b>--verbose</b> adds CPU, memory, I/O, open files and descriptors, threads and child processes — and a port\'s socket state.' },
+      { id: 'env', cmd: 'witr --port 5173 --env', label: 'environment variables', test: (c) => c.command === 'witr' && !!c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
       { id: 'containers', cmd: 'witr --container shop', label: 'the docker-compose stack', test: (c) => c.targets.some((t) => t.type === 'container'), note: '<b>--container</b> matches every container in a compose project — pass the exact name to pick one.' },
+      { id: 'all', cmd: 'witr all --summary', label: 'the whole machine at a glance', test: (c) => c.command === 'all', note: '<b>witr all</b> explains every process at once — <b>--summary</b> groups them by what keeps them running, and <b>--summary --tree</b> draws one tree of the machine.' },
       { id: 'tui', cmd: 'witr', label: 'the live TUI dashboard', test: (c) => c.action === 'tui', note: '<b>witr</b> with no arguments opens the live TUI — Processes / Ports / Containers / Locks.' },
     ],
   },
@@ -147,7 +151,7 @@ export class Incident {
     return 'open';
   }
 
-  // Called after each executed command. ctx = { targets, flags, action, world }.
+  // Called after each executed command. ctx = { targets, flags, action, exit, world }.
   observe(ctx) {
     if (!this.active) return [];
     ctx = { ...ctx, targets: ctx.targets || [], flags: ctx.flags || {} };
@@ -167,9 +171,17 @@ export class Incident {
     }
     if (this.phase === 'done') return [];
 
+    // A task is found only when witr found the process: exit 0, 1 (warnings)
+    // or 6 (cause unknown), not a failed lookup (2-5), nor its help or
+    // version. witr all finds only the processes it lists (matched).
+    const flags = ctx.flags || {};
+    const listed = ctx.command === 'all' && Array.isArray(ctx.matched) ? ctx.matched : null;
+    const answered = (ctx.exit === undefined || [0, 1, 6].includes(ctx.exit))
+      && !flags.help && !flags.version && !(listed && listed.length === 0);
+    const seen = listed ? { ...ctx, targets: ctx.targets.filter((t) => t.type !== 'pid' || listed.includes(Number(t.value))) } : ctx;
     const newlyResolved = [];
     for (const issue of this.issues()) {
-      if (!this.found.has(issue.id) && issue.touched(ctx)) {
+      if (answered && !this.found.has(issue.id) && issue.touched(seen)) {
         this.found.add(issue.id);
         // Informational issues are answered the moment they're investigated —
         // witr tells you the why, and that's the whole task.

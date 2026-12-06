@@ -2,10 +2,13 @@ name: Playground
 
 # Fidelity guard for the interactive playground (docs/). The in-browser JS
 # engine must reproduce witr's real output byte-for-byte; golden fixtures were
-# generated from witr's own output package (docs/fixtures/gen). This replays the
+# generated from witr's own code (docs/fixtures/gen renders help text, usage
+# errors and output through internal/app, internal/output and the rest, so
+# any of them, or a dependency, can change a fixture). This replays the
 # engine against them on every change, then regenerates them from the current
 # Go renderers and replays it again, so an output change that isn't mirrored in
-# docs/js/engine.js fails here.
+# docs/js/engine.js fails here. It also checks the playground's translations
+# (docs/locales) against its English.
 #
 # Deployment is handled by GitHub Pages directly (Settings → Pages → Deploy from
 # a branch → main /docs), so there is no deploy job here.
@@ -13,9 +16,9 @@ name: Playground
 on:
   push:
     branches: [main]
-    paths: ['docs/**', 'internal/output/**', 'pkg/model/**', '.github/workflows/playground.yml']
+    paths: ['docs/**', 'i18n/**', 'internal/**', 'cmd/**', 'pkg/**', 'go.mod', 'go.sum', 'vendor/**', '.github/workflows/playground.yml']
   pull_request:
-    paths: ['docs/**', 'internal/output/**', 'pkg/model/**', '.github/workflows/playground.yml']
+    paths: ['docs/**', 'i18n/**', 'internal/**', 'cmd/**', 'pkg/**', 'go.mod', 'go.sum', 'vendor/**', '.github/workflows/playground.yml']
   workflow_dispatch:
 
 permissions:
@@ -31,9 +34,15 @@ jobs:
           node-version: '20'
       - name: Check the engine against witr's golden fixtures
         run: node docs/scripts/check-fixtures.mjs
+      # Untranslated text is only a warning: it shows in English until a
+      # translator catches up. Broken placeholders, tags or commands fail.
+      - name: Check the playground's translations
+        run: node docs/scripts/check-i18n.mjs
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.25'
+          go-version: '1.26'
+      - name: Test the fixture generator's lookups
+        run: go test -tags fixtures ./docs/fixtures/gen
       - name: Check the engine against fixtures regenerated from the Go renderers
         run: |
           go run -tags fixtures ./docs/fixtures/gen

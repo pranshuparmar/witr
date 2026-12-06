@@ -8,6 +8,7 @@ import (
 	"sync"
 	"unicode"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -16,38 +17,124 @@ import (
 // whichever are installed, or nil. It matches the published ports itself,
 // since Podman has no publish filter, and lists the runtimes at once, since a
 // rootless runtime takes most of a second to answer.
-func ResolveContainerByPort(port int, proto string) *model.ContainerMatch {
-	bins := []string{"docker", "podman", "nerdctl"}
+//
+// When none does and a runtime didn't answer in time, the error is a
+// RuntimeTimeoutError: the port may be that runtime's.
+func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, error) {
+	// In runtimeRank's order: the first that publishes the port is the
+	// engine's own view of the container.
+	bins := []string{"podman", "docker", "nerdctl"}
 	found := make([]*model.ContainerMatch, len(bins))
+	errs := make([]error, len(bins))
 	var wg sync.WaitGroup
 	for i, bin := range bins {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for _, m := range listRuntimeContainers(bin) {
+			ms, err := listRuntimeContainers(bin)
+			for _, m := range ms {
 				if publishesPort(m.Ports, port, proto) {
 					found[i] = m
 					return
 				}
 			}
+			errs[i] = err
 		}()
 	}
 	wg.Wait()
 	for _, m := range found {
 		if m != nil {
-			return m
+			return m, nil
 		}
 	}
-	return nil
+	return nil, timeoutOf(errs...)
 }
 
 // listRuntimeContainers lists the running containers of a docker-compatible
-// runtime, or nothing when it isn't installed. A variable for tests.
-var listRuntimeContainers = func(bin string) []*model.ContainerMatch {
-	if !binAvailable(bin) {
+// runtime, or nothing when witr can't ask it (runtimeAvailable). A variable
+// for tests.
+var listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
+	if !runtimeAvailable(bin) {
+		return nil, nil
+	}
+	return runtimeContainers(bin)
+}
+
+// StoppedContainers returns the containers matching query, as ResolveContainer
+// matches them, that exist but aren't running: from Podman, Docker and
+// nerdctl, and from the other runtimes that can list them (stoppedLister).
+// That's what a lookup that found nothing running can point to.
+func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
+	q := strings.ToLower(query)
+	bins := []string{"podman", "docker", "nerdctl"}
+	found := make([][]*model.ContainerMatch, len(bins))
+	var wg sync.WaitGroup
+	for i, bin := range bins {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, c := range listAllRuntimeContainers(bin) {
+				if !runningState(c.State) && matchContainer(c, q, exact) {
+					found[i] = append(found[i], c)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	var out []*model.ContainerMatch
+	for _, list := range found {
+		out = append(out, list...)
+	}
+	for _, rt := range registeredRuntimes {
+		sl, ok := rt.(stoppedLister)
+		if !ok || !rt.Available() {
+			continue
+		}
+		for _, c := range sl.listStopped() {
+			if matchContainer(c, q, exact) {
+				out = append(out, c)
+			}
+		}
+	}
+	return dedupeContainers(out)
+}
+
+// instancesByState splits LXC, LXD or Incus instances into those that are up,
+// as Docker's ps lists containers, and those with nothing running, which
+// StoppedContainers names. Only stopped, aborting (LXC's way to stopped) and
+// error (LXD's and Incus's) are down: an instance starting, stopping or
+// frozen still has its processes.
+func instancesByState(all []*model.ContainerMatch) (up, stopped []*model.ContainerMatch) {
+	for _, c := range all {
+		switch strings.ToLower(c.State) {
+		case "stopped", "aborting", "error":
+			stopped = append(stopped, c)
+		default:
+			up = append(up, c)
+		}
+	}
+	return up, stopped
+}
+
+// runningState reports whether a container in state is still up: running,
+// paused or being restarted.
+func runningState(state string) bool {
+	switch strings.ToLower(state) {
+	case "running", "paused", "restarting":
+		return true
+	}
+	return false
+}
+
+// listAllRuntimeContainers lists every container of a docker-compatible
+// runtime, stopped ones included, or nothing when witr can't ask it
+// (runtimeAvailable). A variable for tests.
+var listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
+	if !runtimeAvailable(bin) {
 		return nil
 	}
-	return dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
+	ms, _ := dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
+	return ms
 }
 
 // publishesPort reports whether a container's published ports, as `ps` lists
@@ -91,7 +178,17 @@ func ContainerByID(id, runtime string) *model.ContainerMatch {
 	if !ok || !isValidContainerID(id) {
 		return nil
 	}
-	if ms := dockerLikeList(runtime, label, "--filter", "id="+id); len(ms) == 1 {
+	if batch.Active() {
+		listed, _ := listedContainers(runtime)
+		for _, c := range listed {
+			if strings.HasPrefix(c.ID, id) {
+				m := *c
+				return &m
+			}
+		}
+		return nil
+	}
+	if ms, _ := dockerLikeList(runtime, label, "--filter", "id="+id); len(ms) == 1 {
 		return ms[0]
 	}
 	return nil
@@ -109,6 +206,25 @@ var dockerLikeRuntimeLabels = map[string]string{
 // a healthcheck: "present", "absent", or "" when that can't be told. known, if
 // set, is the container already looked up, sparing another runtime query.
 func ContainerDetails(id, runtime string, known *model.ContainerMatch) (*model.ContainerMatch, string) {
+	if known != nil {
+		return containerDetails(id, runtime, known)
+	}
+	// A batch run asks once per container, not once per process in it.
+	d := detailsMemo.Get(runtime+"|"+id, func() containerDetail {
+		c, hc := containerDetails(id, runtime, nil)
+		return containerDetail{c, hc}
+	})
+	return d.match, d.healthcheck
+}
+
+type containerDetail struct {
+	match       *model.ContainerMatch
+	healthcheck string
+}
+
+var detailsMemo batch.Memo[string, containerDetail]
+
+func containerDetails(id, runtime string, known *model.ContainerMatch) (*model.ContainerMatch, string) {
 	c := known
 	if c == nil {
 		// The list scan has no restart count, policy or start time.
@@ -156,22 +272,26 @@ func resolveContainerName(id, runtime string) string {
 	var cmd *exec.Cmd
 	var prefix string
 
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	defer cancel()
 	switch runtime {
 	case "docker", "podman", "nerdctl":
 		return dockerLikeContainerName(id, runtime)
 	case "crictl":
-		if _, err := exec.LookPath("crictl"); err != nil {
+		if !binAvailable("crictl") || runtimeStalled("crictl").Load() {
 			return ""
 		}
-		cmd = exec.CommandContext(ctx, "crictl", "inspect", id, "-o", "go-template", "--template", "{{.status.metadata.name}}")
+		cmd = runtimeCommand(ctx, "crictl", "inspect", id, "-o", "go-template", "--template", "{{.status.metadata.name}}")
 		prefix = "" // crictl names are usually clean
 	default:
 		return ""
 	}
 
-	out, err := cmd.Output()
+	out, err := runtimeOutput(cmd)
 	if err != nil {
+		if ctx.Err() != nil {
+			runtimeStalled(runtime).Store(true)
+		}
 		return ""
 	}
 	output := strings.TrimSpace(string(out))
@@ -243,22 +363,18 @@ func findLongHexID(s string) string {
 	return ""
 }
 
-// shortID returns the first 12 characters of a container ID, or the full
-// string if it is shorter than 12 characters.
-func shortID(id string) string {
-	if len(id) > 12 {
-		return id[:12]
-	}
-	return id
-}
-
 // extractFlagValue extracts the value of a specific flag from a command line string.
 func extractFlagValue(cmdline string, flags ...string) string {
 	args := splitCmdline(cmdline)
 	for i, arg := range args {
 		for _, flag := range flags {
+			// Both "--name value" and "--name=value" are accepted by the
+			// runtimes whose command lines we inspect.
 			if arg == flag && i+1 < len(args) {
 				return args[i+1]
+			}
+			if val, ok := strings.CutPrefix(arg, flag+"="); ok {
+				return val
 			}
 		}
 	}

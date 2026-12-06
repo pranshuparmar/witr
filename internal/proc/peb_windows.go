@@ -3,11 +3,16 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Win32 API constants and structures
@@ -15,8 +20,6 @@ const (
 	PROCESS_QUERY_INFORMATION         = 0x0400
 	PROCESS_VM_READ                   = 0x0010
 	PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-
-	TH32CS_SNAPPROCESS = 0x00000002
 )
 
 var (
@@ -26,9 +29,6 @@ var (
 	procReadProcessMem            = modkernel32.NewProc("ReadProcessMemory")
 	procGetProcessTimes           = modkernel32.NewProc("GetProcessTimes")
 	procQueryFullProcessImageName = modkernel32.NewProc("QueryFullProcessImageNameW")
-	procCreateToolhelp32Snapshot  = modkernel32.NewProc("CreateToolhelp32Snapshot")
-	procProcess32First            = modkernel32.NewProc("Process32FirstW")
-	procProcess32Next             = modkernel32.NewProc("Process32NextW")
 )
 
 type processBasicInformation struct {
@@ -39,6 +39,18 @@ type processBasicInformation struct {
 	UniqueProcessId              uintptr
 	InheritedFromUniqueProcessId uintptr
 }
+
+// processExtendedBasicInformation is PROCESS_EXTENDED_BASIC_INFORMATION;
+// Size must hold its size before the query.
+type processExtendedBasicInformation struct {
+	Size      uintptr
+	BasicInfo processBasicInformation
+	Flags     uint32
+}
+
+// secureProcessFlag marks a process running in isolated user mode (a VBS
+// trustlet, such as LsaIso).
+const secureProcessFlag = 1 << 7
 
 type unicodeString struct {
 	Length        uint16
@@ -58,27 +70,20 @@ type rtlUserProcessParameters struct {
 	Environment            uintptr
 }
 
-type PROCESSENTRY32 struct {
-	Size            uint32
-	CntUsage        uint32
-	ProcessID       uint32
-	DefaultHeapID   uintptr
-	ModuleID        uint32
-	CntThreads      uint32
-	ParentProcessID uint32
-	PriClassBase    int32
-	Flags           uint32
-	ExeFile         [260]uint16
-}
-
 type Win32ProcessInfo struct {
 	PPID        int
 	CommandLine string
 	Exe         string
 	Cwd         string
 	Env         []string
+	EnvRead     bool   // false when the environment couldn't be read
+	EnvHidden   string // why Windows keeps the environment even from administrators
 	StartedAt   time.Time
 }
+
+// envProtectedReason says why a protected or isolated process's environment
+// can't be read.
+const envProtectedReason = "Windows protects this process's memory, even from administrators"
 
 func GetProcessDetailedInfo(pid int) (Win32ProcessInfo, error) {
 	var info Win32ProcessInfo
@@ -87,6 +92,9 @@ func GetProcessDetailedInfo(pid int) (Win32ProcessInfo, error) {
 	handle, err := syscall.OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ, false, uint32(pid))
 	if err == nil {
 		defer syscall.CloseHandle(handle)
+		if !isPID(windows.Handle(handle), pid) {
+			return info, fmt.Errorf("process %d does not exist", pid)
+		}
 		err := getFullProcessInfo(handle, pid, &info)
 		if err == nil {
 			return info, nil
@@ -98,43 +106,101 @@ func GetProcessDetailedInfo(pid int) (Win32ProcessInfo, error) {
 	// This allows getting Exe Path and Start Time for elevated processes from standard user.
 	handleLimited, err := syscall.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
+		if !snapshotFallback(err) {
+			return info, err
+		}
 		// Fallback: If we can't open the process (Access Denied), try getting basic info from the snapshot.
-		ppid, exe, snapErr := getInfoFromSnapshot(pid)
+		// Its start time is there too, so a reused parent PID is still caught.
+		snap, snapErr := getInfoFromSnapshot(pid)
 		if snapErr == nil {
-			info.PPID = ppid
-			info.Exe = exe
-			info.CommandLine = exe
+			info.PPID = snap.PPID
+			info.Exe = snap.Exe
+			info.CommandLine = snap.Exe
+			info.StartedAt = snap.Started
 			return info, nil
 		}
 		return info, err
 	}
 	defer syscall.CloseHandle(handleLimited)
+	if !isPID(windows.Handle(handleLimited), pid) {
+		return info, fmt.Errorf("process %d does not exist", pid)
+	}
 
 	// Get Start Time
 	info.StartedAt = getProcessStartTime(handleLimited)
 
-	// Get PPID and a fallback image name from the snapshot.
-	ppid, snapExe, _ := getInfoFromSnapshot(pid)
-	info.PPID = ppid
+	// Get PPID, a fallback image name and a fallback start time from the snapshot.
+	snap, _ := getInfoFromSnapshot(pid)
+	info.PPID = snap.PPID
+	if info.StartedAt.IsZero() {
+		info.StartedAt = snap.Started
+	}
 
 	// Prefer the full image path. Fall back to the snapshot's bare image name
 	// for minimal/system processes (System, Memory Compression, vmmemWSL) whose
 	// path can't be queried, so the name still resolves instead of being blank.
 	exePath := getProcessImageName(handleLimited)
 	if exePath == "" {
-		exePath = snapExe
+		exePath = snap.Exe
 	}
 	info.Exe = exePath
-	if exePath != "" {
+	// The command line needs no more than this handle's rights.
+	info.CommandLine = processCmdline(handleLimited)
+	if info.CommandLine == "" && exePath != "" {
 		info.CommandLine = filepath.Base(exePath)
 	}
 
-	// Cwd and Env are unavailable without VM_READ
+	// Cwd and Env are unavailable without VM_READ. A minimal process (System,
+	// Registry, Memory Compression) has no environment at all, and a protected
+	// or isolated one's memory is kept even from administrators.
 	info.Cwd = ""
 	info.Env = []string{}
+	switch {
+	case withoutPEB(windows.Handle(handleLimited)):
+		info.EnvRead = true
+	case memoryProtected(windows.Handle(handleLimited)):
+		info.EnvHidden = envProtectedReason
+	}
 
 	return info, nil
 }
+
+// withoutPEB reports whether the process has no PEB, and so no environment,
+// as minimal processes don't. Under WoW64 a 64-bit process's PEB address reads
+// as 0 too, so a 32-bit witr there can't tell.
+func withoutPEB(h windows.Handle) bool {
+	if underWoW64() {
+		return false
+	}
+	ext, ok := extendedBasicInfo(h)
+	return ok && ext.BasicInfo.PebBaseAddress == 0
+}
+
+// memoryProtected reports whether Windows keeps the process's memory from
+// other processes, administrators included: a protected process (PP or PPL),
+// or a secure one running in isolated user mode.
+func memoryProtected(h windows.Handle) bool {
+	var level uint8 // PS_PROTECTION: type in the low 3 bits, signer above
+	if windows.NtQueryInformationProcess(h, windows.ProcessProtectionInformation,
+		unsafe.Pointer(&level), uint32(unsafe.Sizeof(level)), nil) == nil && level&7 != 0 {
+		return true
+	}
+	ext, ok := extendedBasicInfo(h)
+	return ok && ext.Flags&secureProcessFlag != 0
+}
+
+func extendedBasicInfo(h windows.Handle) (processExtendedBasicInformation, bool) {
+	ext := processExtendedBasicInformation{Size: unsafe.Sizeof(processExtendedBasicInformation{})}
+	err := windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation,
+		unsafe.Pointer(&ext), uint32(ext.Size), nil)
+	return ext, err == nil
+}
+
+// underWoW64 reports whether witr is a 32-bit program on 64-bit Windows.
+var underWoW64 = sync.OnceValue(func() bool {
+	var wow64 bool
+	return windows.IsWow64Process(windows.CurrentProcess(), &wow64) == nil && wow64
+})
 
 func getFullProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) error {
 	info.StartedAt = getProcessStartTime(handle)
@@ -177,8 +243,13 @@ func getFullProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) 
 
 	info.Cwd = readUnicodeString(handle, params.CurrentDirectoryPath)
 	info.CommandLine = readUnicodeString(handle, params.CommandLine)
-	info.Exe = readUnicodeString(handle, params.ImagePathName)
-	info.Env = readEnvironmentBlock(handle, params.Environment)
+	// The path as the file system spells it, as a read with limited rights
+	// gets it, so a process's name doesn't change with witr's rights.
+	info.Exe = getProcessImageName(handle)
+	if info.Exe == "" {
+		info.Exe = readUnicodeString(handle, params.ImagePathName)
+	}
+	info.Env, info.EnvRead = readEnvironmentBlock(handle, params.Environment)
 
 	return nil
 }
@@ -202,10 +273,11 @@ func readProcessMemory(handle syscall.Handle, addr uintptr, dest unsafe.Pointer,
 // readEnvironmentBlock reads a process's environment from its PEB. The block is
 // a run of "KEY=VALUE\0" entries terminated by an empty entry (a \0\0). It is
 // read in chunks until that terminator appears or a read fails, and bounded so a
-// corrupt pointer can't drive an unbounded read of remote memory.
-func readEnvironmentBlock(handle syscall.Handle, addr uintptr) []string {
+// corrupt pointer can't drive an unbounded read of remote memory. ok is false
+// when none of it could be read.
+func readEnvironmentBlock(handle syscall.Handle, addr uintptr) (env []string, ok bool) {
 	if addr == 0 {
-		return nil
+		return nil, true
 	}
 	const chunkWords = 2048    // 4 KiB per read
 	const maxWords = 64 * 1024 // cap at 128 KiB
@@ -220,7 +292,7 @@ func readEnvironmentBlock(handle syscall.Handle, addr uintptr) []string {
 			break
 		}
 	}
-	return parseEnvBlock(block)
+	return parseEnvBlock(block), len(block) > 0
 }
 
 // envBlockEnd returns the index of the \0\0 terminator, or -1 if not yet read.
@@ -266,6 +338,16 @@ func readUnicodeString(handle syscall.Handle, us unicodeString) string {
 	return syscall.UTF16ToString(buf)
 }
 
+// snapshotFallback reports whether a process that OpenProcess refused with
+// err may still be read from the process snapshot: only one witr may not open
+// (ERROR_ACCESS_DENIED: a protected process, or an elevated one for a user).
+// Any other error, ERROR_INVALID_PARAMETER above all, means no process has
+// the PID any more, though the snapshot witr all keeps for its run still
+// lists it.
+func snapshotFallback(err error) bool {
+	return errors.Is(err, syscall.ERROR_ACCESS_DENIED)
+}
+
 func getProcessStartTime(handle syscall.Handle) time.Time {
 	var creation, exit, kernel, user syscall.Filetime
 	ret, _, _ := procGetProcessTimes.Call(
@@ -297,17 +379,34 @@ func getProcessImageName(handle syscall.Handle) string {
 	return syscall.UTF16ToString(buf[:size])
 }
 
-func getInfoFromSnapshot(pid int) (int, string, error) {
+// ImagePath is the full path of pid's executable, or "" when witr may not
+// open the process or no process has the PID.
+func ImagePath(pid int) string {
+	if pid <= 0 || uint64(pid) > math.MaxUint32 {
+		return ""
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	if !isPID(h, pid) {
+		return ""
+	}
+	return getProcessImageName(syscall.Handle(h))
+}
+
+func getInfoFromSnapshot(pid int) (processSnapshot, error) {
 	procs, err := enumerateProcesses()
 	if err != nil {
-		return 0, "", err
+		return processSnapshot{}, err
 	}
 	for _, p := range procs {
 		if p.PID == pid {
-			return p.PPID, p.Exe, nil
+			return p, nil
 		}
 	}
-	return 0, "", fmt.Errorf("process %d not found in snapshot", pid)
+	return processSnapshot{}, fmt.Errorf("process %d not found in snapshot", pid)
 }
 
 // processCommandLineInformation is the NtQueryInformationProcess class (60,
@@ -326,7 +425,12 @@ func windowsProcessCmdline(pid int) string {
 		return ""
 	}
 	defer syscall.CloseHandle(handle)
+	return processCmdline(handle)
+}
 
+// processCmdline is windowsProcessCmdline for an open process handle, which
+// needs PROCESS_QUERY_LIMITED_INFORMATION.
+func processCmdline(handle syscall.Handle) string {
 	const statusInfoLengthMismatch = 0xC0000004
 	bufLen := uint32(4096)
 	for attempt := 0; attempt < 2; attempt++ {

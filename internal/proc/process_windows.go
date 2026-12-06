@@ -12,11 +12,11 @@ import (
 
 // imageName returns the executable name of pid, or "".
 func imageName(pid int) string {
-	_, exe, err := getInfoFromSnapshot(pid)
+	p, err := getInfoFromSnapshot(pid)
 	if err != nil {
 		return ""
 	}
-	return filepath.Base(exe)
+	return filepath.Base(p.Exe)
 }
 
 func ReadProcess(pid int) (model.Process, error) {
@@ -43,8 +43,8 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	procSockets := GetSocketsForPID(pid)
 	serviceName := detectWindowsServiceSource(pid)
-	container := detectContainerFromCmdline(info.CommandLine)
-	gitRepo, gitBranch := detectGitInfo(info.Cwd)
+	container := detectContainerFromCmdline(info.Exe, info.CommandLine)
+	gitRepo, gitBranch, gitCommit := detectGitInfo(info.Cwd)
 
 	// Resident memory (working set) and lifetime-average CPU%. CPU mirrors the
 	// figure shown in the verbose report (ResourceContext) so every output mode
@@ -67,10 +67,13 @@ func ReadProcess(pid int) (model.Process, error) {
 		WorkingDir:     info.Cwd,
 		GitRepo:        gitRepo,
 		GitBranch:      gitBranch,
+		GitCommit:      gitCommit,
 		Sockets:        procSockets,
-		Health:         windowsHealth(rss, cpuTime),
+		Health:         windowsHealth(rss, cpuTime, suspendedPIDs()[pid]),
 		Forked:         "unknown",
 		Env:            info.Env,
+		EnvUnreadable:  !info.EnvRead && info.EnvHidden == "",
+		EnvHidden:      info.EnvHidden,
 		Service:        serviceName,
 		Container:      container,
 		ExeDeleted:     isWindowsBinaryDeleted(info.Exe),

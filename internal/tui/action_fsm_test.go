@@ -52,6 +52,8 @@ func TestValidateNiceValue(t *testing.T) {
 		{"20", 0, true},  // above range
 		{"-21", 0, true}, // below range
 		{"abc", 0, true}, // not a number
+		{"3.5", 0, true}, // not a whole number
+		{"5abc", 0, true},
 		{"  5  ", 5, false},
 	}
 	for _, tt := range tests {

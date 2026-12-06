@@ -1,0 +1,22 @@
+[94mTarget[0m      : git
+
+[94mProcess[0m     : [92mgit[0m ([90mpid 7300[0m)
+[94mUser[0m        : pranshu
+[94mCommand[0m     : git commit -m wip
+[95mStarted[0m     : 5 min ago (Sat 2026-12-05 13:54:32 +00:00)
+
+[95mWhy It Exists[0m :
+  systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m gnome-terminal-[0m ([90mpid 2280[0m) [95m→[0m bash[0m ([90mpid 2281[0m) [95m→[0m [92mgit[0m ([90mpid 7300[0m)
+
+[96mSource[0m      : bash (shell)
+[96mDescription[0m : Started from an interactive shell (pid 2281)
+
+[96mWorking Dir[0m : /home/pranshu/projects/shop
+
+[92mCPU (avg)[0m   : 0.0%
+
+[92mMemory[0m:
+  Virtual  : 180.0 MB
+  Resident : 15.0 MB
+  Shared   : 9.0 MB
+[92mLocks[0m       : /home/pranshu/projects/shop/.git/index.lock (WRITE)

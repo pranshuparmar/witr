@@ -4,10 +4,12 @@ package proc
 
 import (
 	"fmt"
-	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -35,35 +37,90 @@ func GetResourceContext(pid int) *model.ResourceContext {
 	return nil
 }
 
-// checkPreventsSleep checks if a process has sleep prevention assertions
+// checkPreventsSleep reports whether pid keeps the Mac awake: it holds a
+// sleep assertion, or one is held on its behalf (pmset -g assertions).
 func checkPreventsSleep(pid int) bool {
-	// pmset -g assertions shows all power assertions
-	out, err := exec.Command("pmset", "-g", "assertions").Output()
+	out, err := sharedOutput("pmset", "-g", "assertions")
 	if err != nil {
 		return false
 	}
+	return sleepPreventers(string(out))[pid]
+}
 
-	pidStr := strconv.Itoa(pid)
+var (
+	// An assertion in "Listed by owning process":
+	// `   pid 85279(caffeinate): [0x0001784a0001961b] 00:00:01 PreventUserIdleSystemSleep named: "…"`.
+	assertionOwner = regexp.MustCompile(`^\s+pid (\d+)\(.*\): \[0x[0-9A-Fa-f]+\]\s+\S+\s+(\w+)`)
+	// The lines under it that name the process it's held for. caffeinate
+	// holds its assertion for the command it runs
+	// ("asserting on behalf of '/bin/sleep' (pid 85277)") or the process it
+	// waits for ("asserting on behalf of Process ID 85294"); other daemons
+	// record the requester ("Created for PID: 58299.").
+	assertionFor = []*regexp.Regexp{
+		regexp.MustCompile(`on behalf of .*\(pid (\d+)\)`),
+		regexp.MustCompile(`on behalf of Process ID (\d+)`),
+		regexp.MustCompile(`Created for PID: (\d+)`),
+	}
+)
 
-	for line := range strings.Lines(string(out)) {
-		if containsWholeWord(line, pidStr) {
-			lower := strings.ToLower(line)
-			if strings.Contains(lower, "preventsystemsleep") ||
-				strings.Contains(lower, "preventuseridledisplaysleep") ||
-				strings.Contains(lower, "preventuseridlesystemsleep") ||
-				strings.Contains(lower, "nosleep") {
-				return true
+// sleepAssertion reports whether an assertion type keeps the Mac, or its
+// display, from sleeping. NoIdleSleepAssertion and NoDisplaySleepAssertion are
+// the older names apps (Electron among them) still use.
+func sleepAssertion(kind string) bool {
+	for _, s := range []string{"PreventSystemSleep", "PreventUserIdleSystemSleep", "PreventUserIdleDisplaySleep",
+		"NoIdleSleepAssertion", "NoDisplaySleepAssertion", "InternalPreventSleep", "InternalPreventDisplaySleep"} {
+		if strings.HasPrefix(kind, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// sleepPreventers reads `pmset -g assertions` for the processes that keep the
+// Mac awake: each owner of a sleep assertion, and each process one is held
+// for. Only the "Listed by owning process" section counts, and a held-for
+// line only for the assertion it's under. Matching a PID anywhere in the text
+// would also match the counts above it ("PreventUserIdleDisplaySleep    1")
+// and the times ("02:37:51").
+func sleepPreventers(out string) map[int]bool {
+	pids := map[int]bool{}
+	listed, current := false, false
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\r\n")
+		switch {
+		case strings.HasPrefix(line, "Listed by owning process:"):
+			listed = true
+			continue
+		case !listed:
+			continue
+		case line != "" && line[0] != ' ' && line[0] != '\t':
+			return pids // the next section ("Kernel Assertions: …")
+		}
+		if m := assertionOwner.FindStringSubmatch(line); m != nil {
+			current = sleepAssertion(m[2])
+			if current {
+				pid, _ := strconv.Atoi(m[1])
+				pids[pid] = true
+			}
+			continue
+		}
+		if !current || !strings.HasPrefix(line, "\t") {
+			continue
+		}
+		for _, re := range assertionFor {
+			if m := re.FindStringSubmatch(line); m != nil {
+				pid, _ := strconv.Atoi(m[1])
+				pids[pid] = true
 			}
 		}
 	}
-
-	return false
+	return pids
 }
 
 // getThermalState returns the current thermal pressure state
 func getThermalState() string {
 	// pmset -g therm shows thermal conditions
-	out, err := exec.Command("pmset", "-g", "therm").Output()
+	out, err := sharedOutput("pmset", "-g", "therm")
 	if err != nil {
 		return ""
 	}
@@ -121,17 +178,22 @@ func getThermalState() string {
 }
 
 func getCPUAndMemoryUsage(pid int) (float64, uint64, error) {
-	// Construct the command to execute
-	cmd := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=")
-	cmd.Env = buildEnvForPS()
-	out, err := cmd.Output()
-
-	if err != nil {
-		return 0, 0, err
+	var fields []string
+	if batch.Active() {
+		row, err := psRow(pid, "%cpu=,rss=")
+		if err != nil {
+			return 0, 0, err
+		}
+		fields = row
+	} else {
+		cmd := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=")
+		cmd.Env = buildEnvForPS()
+		out, err := cmd.Output()
+		if err != nil {
+			return 0, 0, err
+		}
+		fields = strings.Fields(string(out))
 	}
-
-	output := string(out)
-	fields := strings.Fields(output)
 	if len(fields) < 2 {
 		return 0, 0, fmt.Errorf("could not read CPU and memory usage")
 	}

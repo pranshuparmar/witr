@@ -27,31 +27,6 @@ func deriveDisplayCommand(comm, cmdline string) string {
 	return trimmedComm
 }
 
-// containsWholeWord checks if s contains word as a standalone token,
-// not as a substring of a larger number or identifier.
-func containsWholeWord(s, word string) bool {
-	idx := 0
-	for {
-		i := strings.Index(s[idx:], word)
-		if i < 0 {
-			return false
-		}
-		start := idx + i
-		end := start + len(word)
-
-		leftOK := start == 0 || !isWordChar(s[start-1])
-		rightOK := end == len(s) || !isWordChar(s[end])
-		if leftOK && rightOK {
-			return true
-		}
-		idx = start + 1
-	}
-}
-
-func isWordChar(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-}
-
 // binaryBasename returns the executable name from a string that is known to
 // be a single full binary path (e.g. from `lsof ftxt`, `/proc/<pid>/exe`, or
 // `ps -o comm=` on its own line). Unlike extractExecutableName it does NOT

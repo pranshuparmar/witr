@@ -25,7 +25,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
 
 ## Building from source
 
-When you need to verify a change locally, compile the CLI with Go 1.25+
+When you need to verify a change locally, compile the CLI with Go 1.26+
 so that the embedded version data stays accurate:
 
 ```bash
@@ -101,8 +101,8 @@ Dependencies are vendored in `vendor/`, so there is nothing to download.
 - Fixing or adding something in a platform file (`_linux.go`)? Check its `_darwin.go`, `_freebsd.go` and `_windows.go` counterparts for the same gap. Each platform reads processes differently, but features should match.
 - Many features exist twice: once for the CLI (`internal/target`, `internal/output`) and once for the TUI (`internal/tui`, `internal/proc`). Update both.
 - Don't add symlinks: Git for Windows checks them out as plain text files, and CI rejects them.
-- Changing flags, JSON fields or exit codes? Update the README and the agent skill (`plugins/witr/skills/witr/SKILL.md`) too.
-- A version bump edits three files: `internal/version/VERSION`, the root `VERSION` and the plugin's `version` in `plugins/witr/.claude-plugin/plugin.json`. Tests fail until they match.
+- Changing flags, JSON fields or exit codes? Update the README and the agent skill (`plugins/witr/skills/witr/SKILL.md`) too, and regenerate the man pages and CLI reference in `docs/cli` with `make docs`. The exit-code tables in those pages are kept by hand in `internal/tools/docgen/main.go`: update them with the README's. On every push to main, CI regenerates `docs/cli` and copies `llms.txt` to `docs/llms.txt`.
+- A version bump edits four files: `internal/version/VERSION`, the root `VERSION`, the plugin's `version` in `plugins/witr/.claude-plugin/plugin.json` (tests fail until these three match) and the playground's `WITR_VERSION_FALLBACK` in `docs/js/shell.js`, which no test checks.
 - Changing what witr prints (`internal/output`)? Mirror it in the playground engine (`docs/js/engine.js`), regenerate its fixtures with `go run -tags fixtures ./docs/fixtures/gen` and check them with `node docs/scripts/check-fixtures.mjs`; CI does the same.
 - Adding a `--json` field? Record it with `go test ./internal/app -run TestJSONContract -update` and commit the updated golden file. Renaming, removing or retyping a field breaks the JSON contract.
 - Changing dependencies? Run `go mod tidy && go mod vendor`; CI checks that `vendor/` is in sync.
@@ -128,13 +128,13 @@ make lint
 # Tests
 make test
 
-# golangci-lint, once per platform as CI does (CI uses v2.12.2)
+# golangci-lint, once per platform as CI does (CI uses v2.15.0)
 for t in linux/amd64 linux/loong64 darwin/amd64 windows/amd64 freebsd/amd64; do
   GOOS=${t%/*} GOARCH=${t#*/} golangci-lint run ./...
 done
 
 # Known vulnerabilities
-go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
 # Every release target still builds
 for t in linux/amd64 linux/arm64 linux/loong64 darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64; do

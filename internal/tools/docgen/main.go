@@ -46,25 +46,29 @@ func main() {
 				log.Fatal(err)
 			}
 		}
-		var md strings.Builder
-		md.WriteString("\n### Exit codes\n\n| Code | Meaning |\n|------|---------|\n")
-		for _, c := range exitCodes {
-			fmt.Fprintf(&md, "| %s | %s |\n", c[0], c[1])
+		for _, p := range exitPages {
+			var md strings.Builder
+			md.WriteString("\n### Exit codes\n\n| Code | Meaning |\n|------|---------|\n")
+			for _, c := range p.codes {
+				fmt.Fprintf(&md, "| %s | %s |\n", c[0], c[1])
+			}
+			md.WriteString("\n" + p.note + "\n")
+			insertSection(filepath.Join(*out, strings.ReplaceAll(p.command, " ", "_")+".md"), "", md.String())
 		}
-		md.WriteString("\n" + severityNote + "\n")
-		insertSection(filepath.Join(*out, root.Name()+".md"), "", md.String())
 	case "man":
 		hdr := &doc.GenManHeader{Title: strings.ToUpper(root.Name()), Section: "1"}
 		if err := doc.GenManTree(root, hdr, *out); err != nil {
 			log.Fatal(err)
 		}
-		var man strings.Builder
-		man.WriteString(".SH EXIT STATUS\n")
-		for _, c := range exitCodes {
-			fmt.Fprintf(&man, ".TP\n\\fB%s\\fP\n%s\n", c[0], c[1])
+		for _, p := range exitPages {
+			var man strings.Builder
+			man.WriteString(".SH EXIT STATUS\n")
+			for _, c := range p.codes {
+				fmt.Fprintf(&man, ".TP\n\\fB%s\\fP\n%s\n", c[0], c[1])
+			}
+			man.WriteString(".PP\n" + p.note + "\n\n\n")
+			insertSection(filepath.Join(*out, strings.ReplaceAll(p.command, " ", "-")+".1"), ".SH EXAMPLE", man.String())
 		}
-		man.WriteString(".PP\n" + severityNote + "\n\n\n")
-		insertSection(filepath.Join(*out, root.Name()+".1"), ".SH EXAMPLE", man.String())
 	case "rest":
 		if err := doc.GenReSTTree(root, *out); err != nil {
 			log.Fatal(err)
@@ -79,14 +83,36 @@ func main() {
 var exitCodes = [][2]string{
 	{"0", "Clean: process found, no warnings"},
 	{"1", "Warnings: process found but has one or more warnings"},
-	{"2", "Not found: no matching process or service"},
+	{"2", "Not found: no matching process, service or container"},
 	{"3", "Permission denied: insufficient privileges (retry with sudo)"},
 	{"4", "Invalid input: bad arguments or ambiguous match"},
-	{"5", "Internal error: an unexpected failure occurred"},
+	{"5", "Internal error: an unexpected failure occurred, or a container runtime didn't answer in time"},
 	{"6", "Cause unknown: process found, but what started it can't be traced (not used on Windows)"},
 }
 
 const severityNote = "With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5)."
+
+// allExitCodes mirrors runAll in internal/app: witr all reports whether it
+// ran, not what it found.
+var allExitCodes = [][2]string{
+	{"0", "Ran: every matching process explained (warnings don't change it)"},
+	{"2", "Not found: the names, --pid, --port, --file or --container match no process"},
+	{"3", "Permission denied: a matching process may be hidden from you, or the process list can't be read (retry with sudo)"},
+	{"4", "Invalid input: bad arguments"},
+	{"5", "Internal error: the process list couldn't be read, or a container runtime didn't answer in time"},
+}
+
+const allNote = "Processes witr couldn't read are listed at the end of the output (Errors in JSON) and don't change the exit code."
+
+// exitPages are the generated pages that get an exit-status section.
+var exitPages = []struct {
+	command string
+	codes   [][2]string
+	note    string
+}{
+	{"witr", exitCodes, severityNote},
+	{"witr all", allExitCodes, allNote},
+}
 
 // insertSection adds text to a generated page just before marker, or at the
 // end when marker is empty or missing.

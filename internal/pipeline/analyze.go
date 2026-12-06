@@ -56,6 +56,17 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		resolvedTarget = proc.Command
 	}
 
+	// A port launchd holds is a socket-activated job's until a connection
+	// starts the job: the job explains it, as a socket unit's service does
+	// on Linux.
+	if cfg.Target.Type == model.TargetPort && cfg.PID == 1 {
+		if port, err := strconv.Atoi(cfg.Target.Value); err == nil {
+			if job, label := source.SocketJobSource(port); job != nil {
+				src, resolvedTarget = *job, label
+			}
+		}
+	}
+
 	// Resolve the target container's details and healthcheck; the warning only
 	// fires when the runtime confirms none is configured.
 	var container *model.ContainerMatch
@@ -72,7 +83,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	var childPIDs []int
 	var childProcesses []model.Process
 	if (cfg.Verbose || cfg.Tree) && proc.PID > 0 {
-		snapshot, err := procpkg.ListProcessSnapshot()
+		snapshot, err := procpkg.SharedProcessSnapshot()
 		if err == nil {
 			for _, p := range snapshot {
 				if p.PPID == proc.PID {
@@ -95,6 +106,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 			proc.FileDescs = fileDescs
 			proc.FDCount = fdCount
 			proc.FDLimit = fdLimit
+			proc.FDLimitUnknown = !procpkg.FDLimitKnown
 			proc.Children = childPIDs
 			proc.ThreadCount = threadCount
 			ancestry[len(ancestry)-1] = proc
@@ -106,6 +118,10 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	if cfg.Verbose {
 		resCtx = procpkg.GetResourceContext(cfg.PID)
 		fileCtx = procpkg.GetFileContext(cfg.PID)
+	}
+
+	if src.Type == model.SourceContainer {
+		src.Logs = containerLogs(container, proc)
 	}
 
 	// Restarts by the managing system: a systemd unit's NRestarts, or the

@@ -1,12 +1,78 @@
 package tui
 
-import "github.com/charmbracelet/bubbles/table"
+import (
+	"strconv"
+	"strings"
 
-// returns the column index at x pixels, or -1 if not found.
+	"charm.land/bubbles/v2/table"
+)
+
+// rowAtLine returns the index of the row t draws on line y of its View, or -1
+// for a header line, a blank line below the rows or a line past the table.
+// The row is found by where it's drawn, not by its text: rows can look alike
+// (one process's locks, a listener's IPv4 and IPv6 sockets), a narrow window
+// cuts them short, and a number in one column can look like another's PID.
+// A copy of t whose rows show only their own index is drawn with the same
+// rows in view, and the index is read off its line y.
+func rowAtLine(t table.Model, y int) int {
+	n := len(t.Rows())
+	if y < 0 || n == 0 {
+		return -1
+	}
+	index := make([]table.Row, n)
+	for i := range index {
+		index[i] = table.Row{strconv.Itoa(i)}
+	}
+	t.SetRows(index)
+	lines := strings.Split(t.View(), "\n")
+	if y >= len(lines) {
+		return -1
+	}
+	f := strings.Fields(stripAnsi(lines[y]))
+	if len(f) == 0 {
+		return -1
+	}
+	i, err := strconv.Atoi(f[0])
+	if err != nil || i < 0 || i >= n {
+		return -1
+	}
+	return i
+}
+
+// moveCursorTo selects row i of t a row at a time, as the arrow keys do, so
+// the rows in view stay where they're drawn. SetCursor, or a move of several
+// rows at once, can scroll a scrolled table: the clicked row then moves, and
+// the second click of a double click lands on another row. Every step renders
+// the rows around the cursor, so the steps are taken over blank rows, which
+// scroll the same way, and the real rows are rendered once at the end.
+func moveCursorTo(t *table.Model, i int) {
+	if i == t.Cursor() {
+		return
+	}
+	rows := t.Rows()
+	blank := make([]table.Row, len(rows))
+	for k := range blank {
+		blank[k] = table.Row{""}
+	}
+	t.SetRows(blank)
+	for n := i - t.Cursor(); n > 0; n-- {
+		t.MoveDown(1)
+	}
+	for n := t.Cursor() - i; n > 0; n-- {
+		t.MoveUp(1)
+	}
+	t.SetRows(rows)
+}
+
+// getColumnAtX returns the index of the column drawn at x, or -1. A hidden
+// column (width 0) isn't drawn.
 func (m *MainModel) getColumnAtX(x int, cols []table.Column) int {
 	currentX := 0
 	for i, col := range cols {
-		colWidth := col.Width + 2
+		if col.Width <= 0 {
+			continue
+		}
+		colWidth := col.Width + cellPadding
 		if x >= currentX && x < currentX+colWidth {
 			return i
 		}
@@ -43,16 +109,7 @@ func (m *MainModel) handleProcessHeaderClick(x int) {
 				m.sortCol = newCol
 				m.sortDesc = true
 			}
-			m.sortProcesses()
-			m.filterProcesses()
-
-			newCols := m.getColumns()
-			for i := range cols {
-				if i < len(newCols) {
-					newCols[i].Width = cols[i].Width
-				}
-			}
-			m.table.SetColumns(newCols)
+			m.resortProcesses()
 		}
 	}
 }

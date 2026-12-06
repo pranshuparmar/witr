@@ -4,58 +4,316 @@
 // offers just enough coreutils flavour (ls, cat, ps, ...) to make the box feel
 // real to poke at. Everything routes through the world data.
 
-import { Engine, EXIT } from './engine.js';
+import { Engine, EXIT, targetValueError, withHint } from './engine.js';
 import { ESC } from './ansi.js';
-import { tokenize, parse } from './parser.js';
+import { tokenize, parse, goQuote } from './parser.js';
+import { t, bidi } from './i18n.js';
 
 // Fallback until app.js fetches the real value from internal/version/VERSION.
-const WITR_VERSION_FALLBACK = 'v0.3.4';
+const WITR_VERSION_FALLBACK = 'v0.4.0';
 
-const HELP = `Available commands in this playground:
+// helpText is the playground's own help (help, ?). The commands stay as they
+// are; what they do is said in the visitor's language (i18n.t).
+function helpText() {
+  const g = (x) => `${ESC.green}${x}${ESC.reset}`;
+  const d = (x) => `${ESC.dim}${x}${ESC.reset}`;
+  const c = (x) => `${ESC.cyan}${x}${ESC.reset}`;
+  return `${bidi(t('Available commands in this playground:'))}
 
-  ${ESC.green}witr${ESC.reset} [name|flags]     the tool itself — try: ${ESC.cyan}witr node${ESC.reset}
-  ${ESC.green}witr${ESC.reset} (no args)         launch the interactive TUI dashboard
-  ${ESC.green}witr --help${ESC.reset}            full witr flag reference
+  ${g('witr')} [name|flags]     ${bidi(t('the tool itself — try: {cmd}', { cmd: c('witr node') }))}
+  ${g('witr')} (no args)         ${bidi(t('launch the interactive TUI dashboard'))}
+  ${g('witr --help')}            ${bidi(t('full witr flag reference'))}
 
-  ${ESC.dim}ls${ESC.reset} [dir]               list a directory
-  ${ESC.dim}cat${ESC.reset} <file>             print a file
-  ${ESC.dim}ps${ESC.reset} / ${ESC.dim}top${ESC.reset}               list processes / by CPU
-  ${ESC.dim}kill${ESC.reset} <pid>             stop a process (it really goes away here)
-  ${ESC.dim}pwd / cd / whoami${ESC.reset}      the usual
-  ${ESC.dim}uname${ESC.reset} [-a] / ${ESC.dim}hostname${ESC.reset}  system info
-  ${ESC.dim}neofetch${ESC.reset}               about this machine
-  ${ESC.dim}clear${ESC.reset}                  clear the screen
-  ${ESC.dim}scenario${ESC.reset}               show / switch the machine you're on
+  ${d('ls')} [dir]               ${bidi(t('list a directory'))}
+  ${d('cat')} <file>             ${bidi(t('print a file'))}
+  ${d('ps')} / ${d('top')}               ${bidi(t('list processes / by CPU'))}
+  ${d('kill')} <pid>             ${bidi(t('stop a process (it really goes away here)'))}
+  ${d('pwd / cd / whoami')}      ${bidi(t('the usual'))}
+  ${d('uname')} [-a] / ${d('hostname')}  ${bidi(t('system info'))}
+  ${d('neofetch')}               ${bidi(t('about this machine'))}
+  ${d('clear')}                  ${bidi(t('clear the screen'))}
+  ${d('scenario')}               ${bidi(t('show / switch the machine you’re on'))}
 
-Everything here runs against a ${ESC.dimYellow}simulated${ESC.reset} machine — nothing touches your computer.
-Type ${ESC.cyan}witr node${ESC.reset} to start, or open the tutorial with the button on the left.`;
+${bidi(t('Everything here runs against a {start}simulated{end} machine — nothing touches your computer.', { start: ESC.dimYellow, end: ESC.reset }))}
+${bidi(t('Type {cmd} to start, or open the tutorial with the Tutorial button at the top.', { cmd: c('witr node') }))}`;
+}
 
-const WITR_HELP = `witr — Why Is This Running?
-
-Explains where a running thing came from, how it started, and what chain of
-systems is responsible for it existing right now.
+// witr --help and witr all --help, exactly as cobra prints them;
+// scripts/check-fixtures.mjs compares them with docs/fixtures/help_*.txt.
+export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.
 
 Usage:
-  witr [flags] [name...]
+  witr [process name...] [flags]
+  witr [command]
+
+Examples:
+
+  # Inspect a running process by name
+  witr redis-server
+
+  # Look up a process by PID
+  witr --pid 1234
+
+  # Find the process listening on a specific port
+  witr --port 5432
+
+  # Find the process holding a file open
+  witr --file /var/lib/dpkg/lock
+
+  # Inspect a container by name
+  witr --container redis
+
+  # Inspect a process by name with exact matching (no fuzzy search)
+  witr bun --exact
+
+  # Show the full process ancestry (who started whom)
+  witr mysqld --tree
+
+  # Show only warnings (running as root, public bind, restarts, ...)
+  witr dockerd --warnings
+
+  # Display only environment variables of the process
+  witr --pid 1234 --env
+
+  # Short, single-line output (useful for scripts)
+  witr --port 22 --short
+
+  # Disable colorized output (CI or piping)
+  witr --port 5432 --no-color
+
+  # Output machine-readable JSON
+  witr --port 3000 --json
+
+  # Show extended process information (memory, I/O, file descriptors)
+  witr mysqld --verbose
+
+  # Combine flags: inspect port, show environment variables, output JSON
+  witr --port 8080 --env --json
+
+  # Multiple inputs
+  witr mysqld redis-server
+  witr --port 8080 --port 3000
+  witr --pid 1234 --pid 5678
+
+  # Mixed inputs
+  witr redis-server --pid 1234 --port 8080
+
+  # Every running process, or every one that matches (see witr all --help)
+  witr all --summary
+  witr all nginx
+
+
+Available Commands:
+  all         Explain every running process, or every one that matches
+  completion  Generate the autocompletion script for the specified shell
+  help        Help about any command
 
 Flags:
-  -c, --container strings  container(s) to look up (repeatable)
-      --env                show environment variables for the process
-  -x, --exact              use exact name matching (no substring search)
-  -f, --file strings       file(s) held open by a process (repeatable)
-  -h, --help               help for witr
-  -i, --interactive        interactive mode (TUI)
-      --json               show result as JSON
-      --no-color           disable colorized output
-  -p, --pid strings        pid(s) to look up (repeatable)
-  -o, --port strings       port(s) to look up (repeatable)
-  -s, --short              show only ancestry
-  -t, --tree               show only ancestry as a tree
-      --verbose            show extended process information
-  -v, --version            version for witr
-      --warnings           show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 
-Positional arguments are treated as process or service names (substring match).`;
+Use "witr [command] --help" for more information about a command.
+`;
+
+export const WITR_ALL_HELP = `witr all explains every running process at one moment, with the same answer witr gives for one process: what started it and what keeps it running. Names and the filter flags narrow it to the processes that match. Every output mode of witr works here too, and --summary shows the whole set at a glance.
+
+Usage:
+  witr all [process name...] [flags]
+
+Examples:
+
+  # Explain every running process
+  witr all
+
+  # The whole machine at a glance, grouped by what keeps each process running
+  witr all --summary
+
+  # One tree of every process, labelled with what started each one
+  witr all --summary --tree
+
+  # Every process named nginx, where witr nginx would ask you to pick one
+  witr all nginx
+
+  # Every process with warnings
+  witr all --warnings
+
+  # What nothing explains, one line each
+  witr all --source unknown --short
+
+  # Everything listening on this machine, and why it runs
+  witr all --listening
+
+  # A user's processes that started in the last hour
+  witr all --user postgres --since 1h
+
+  # Everything a process started, directly or through others
+  witr all --parent 1234
+
+  # A snapshot to keep, for review later with your own tools
+  witr all --json > snapshot.json
+
+
+Flags:
+  -c, --container strings   only processes in these containers (repeatable)
+      --env                 show environment variables for each process
+  -x, --exact               match whole names, command-line arguments and container names (no substring search)
+  -f, --file strings        only processes holding these files open (repeatable)
+  -h, --help                help for all
+      --json                show result as JSON
+      --listening           only processes with a listening socket
+      --no-color            disable colorized output
+      --parent strings      only processes started by these pids, directly or through others (repeatable)
+  -p, --pid strings         only these pids (repeatable)
+  -o, --port strings        only processes on these ports, as witr --port finds them (repeatable)
+  -s, --short               show only ancestry
+      --since string        only processes started at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)
+      --source strings      only processes started by these sources: container, ssh, shell, systemd, launchd, bsdrc, supervisor, cron, windows_service, init, unknown (repeatable)
+      --summary             show the processes as a whole: grouped by source, or one tree with --tree
+  -t, --tree                show only ancestry as a tree
+  -u, --user strings        only processes owned by these users, by name or uid (repeatable)
+      --verbose             show extended process information
+      --warnings            show only processes with warnings
+`;
+
+// witr help completion (= witr completion --help), its shells' help, and witr
+// help help, as cobra prints them.
+const COMPLETION_HELP = `Generate the autocompletion script for witr for the specified shell.
+See each sub-command's help for details on how to use the generated script.
+
+Usage:
+  witr completion [flags]
+  witr completion [command]
+
+Available Commands:
+  bash        Generate the autocompletion script for bash
+  fish        Generate the autocompletion script for fish
+  powershell  Generate the autocompletion script for powershell
+  zsh         Generate the autocompletion script for zsh
+
+Flags:
+  -h, --help   help for completion
+
+Use "witr completion [command] --help" for more information about a command.
+`;
+
+const HELP_HELP = `Help provides help for any command in the application.
+Simply type witr help [path to command] for full details.
+
+Usage:
+  witr help [command] [flags]
+
+Flags:
+  -h, --help   help for help
+`;
+
+const COMPLETION_SHELL_HELP = {
+  bash: `Generate the autocompletion script for the bash shell.
+
+This script depends on the 'bash-completion' package.
+If it is not installed already, you can install it via your OS's package manager.
+
+To load completions in your current shell session:
+
+	source <(witr completion bash)
+
+To load completions for every new session, execute once:
+
+#### Linux:
+
+	witr completion bash > /etc/bash_completion.d/witr
+
+#### macOS:
+
+	witr completion bash > $(brew --prefix)/etc/bash_completion.d/witr
+
+You will need to start a new shell for this setup to take effect.
+
+Usage:
+  witr completion bash
+
+Flags:
+  -h, --help              help for bash
+      --no-descriptions   disable completion descriptions
+`,
+  zsh: `Generate the autocompletion script for the zsh shell.
+
+If shell completion is not already enabled in your environment you will need
+to enable it.  You can execute the following once:
+
+	echo "autoload -U compinit; compinit" >> ~/.zshrc
+
+To load completions in your current shell session:
+
+	source <(witr completion zsh)
+
+To load completions for every new session, execute once:
+
+#### Linux:
+
+	witr completion zsh > "\${fpath[1]}/_witr"
+
+#### macOS:
+
+	witr completion zsh > $(brew --prefix)/share/zsh/site-functions/_witr
+
+You will need to start a new shell for this setup to take effect.
+
+Usage:
+  witr completion zsh [flags]
+
+Flags:
+  -h, --help              help for zsh
+      --no-descriptions   disable completion descriptions
+`,
+  fish: `Generate the autocompletion script for the fish shell.
+
+To load completions in your current shell session:
+
+	witr completion fish | source
+
+To load completions for every new session, execute once:
+
+	witr completion fish > ~/.config/fish/completions/witr.fish
+
+You will need to start a new shell for this setup to take effect.
+
+Usage:
+  witr completion fish [flags]
+
+Flags:
+  -h, --help              help for fish
+      --no-descriptions   disable completion descriptions
+`,
+  powershell: `Generate the autocompletion script for powershell.
+
+To load completions in your current shell session:
+
+	witr completion powershell | Out-String | Invoke-Expression
+
+To load completions for every new session, add the output of the above command
+to your powershell profile.
+
+Usage:
+  witr completion powershell [flags]
+
+Flags:
+  -h, --help              help for powershell
+      --no-descriptions   disable completion descriptions
+`,
+};
 
 export class Shell {
   constructor(world) {
@@ -73,7 +331,10 @@ export class Shell {
   }
 
   prompt() {
-    const dir = this.cwd === `/home/${this.world.promptUser}` ? '~' : this.cwd;
+    const home = `/home/${this.world.promptUser}`;
+    let dir = this.cwd;
+    if (dir === home) dir = '~';
+    else if (dir.startsWith(`${home}/`)) dir = `~${dir.slice(home.length)}`;
     return { user: this.world.promptUser, host: this.world.promptHost, dir };
   }
 
@@ -81,13 +342,13 @@ export class Shell {
   exec(line) {
     const trimmed = line.trim();
     if (trimmed === '') return { output: '', exit: 0 };
-    const tokens = tokenize(trimmed);
+    const tokens = tokenize(trimmed, `/home/${this.world.promptUser}`);
     const cmd = tokens[0];
     const args = tokens.slice(1);
 
     switch (cmd) {
       case 'witr': return this.witr(args);
-      case 'help': case '?': return { output: HELP + '\n', exit: 0 };
+      case 'help': case '?': return { output: helpText() + '\n', exit: 0 };
       case 'clear': return { output: '', exit: 0, action: 'clear' };
       case 'ls': return this.ls(args);
       case 'cat': return this.cat(args);
@@ -111,67 +372,199 @@ export class Shell {
     }
   }
 
-  // kill/pkill mutate the world: the target process (and its subtree) goes away,
-  // which the engine, map, TUI, and incident tracker all reflect.
+  // kill/pkill mutate the world: a signalled process exits, which the engine,
+  // map, TUI and incident tracker all reflect. The visitor isn't root, so other
+  // users' processes refuse the signal.
   kill(cmd, args) {
     const pids = [];
     let bad = '';
+    let notes = '';
+    const self = this.selfPids();
+    const take = (p, refuse) => {
+      const err = this.signalError(p.pid);
+      if (err) { bad += refuse(p, err); return; }
+      if (self.has(p.pid)) {
+        notes += `${ESC.dim}[sim] ${bidi(t('{cmd} (pid {pid}) runs the shell you\'re typing in; the playground leaves it running', { cmd: p.command, pid: p.pid }))}${ESC.reset}\n`;
+        return;
+      }
+      if (p.health === 'zombie') {
+        notes += `${ESC.dim}[sim] ${bidi(t('{cmd} (pid {pid}) is a zombie: it has already exited, so the signal does nothing. It clears when its parent reaps it.', { cmd: p.command, pid: p.pid }))}${ESC.reset}\n`;
+        return;
+      }
+      pids.push(p.pid);
+    };
     if (cmd === 'pkill') {
       const name = args.find((a) => !a.startsWith('-'));
       if (!name) return { output: 'usage: pkill <name>\n', exit: 1 };
-      for (const p of this.world.processes) {
-        if ((p.command || '').toLowerCase().includes(name.toLowerCase())) pids.push(p.pid);
-      }
-      if (pids.length === 0) return { output: `pkill: no process matched "${name}"\n`, exit: 1 };
+      const matched = this.world.processes.filter((p) => (p.command || '').toLowerCase().includes(name.toLowerCase()));
+      if (matched.length === 0) return { output: `pkill: no process matched "${name}"\n`, exit: 1 };
+      for (const p of matched) take(p, (q, err) => `pkill: killing pid ${q.pid} failed: ${err}\n`);
     } else {
       for (const a of args) {
         if (a.startsWith('-')) continue; // signal flag, ignored by the sim
-        const n = parseInt(a, 10);
-        if (Number.isNaN(n)) { bad += `kill: illegal pid: ${a}\n`; continue; }
-        if (!this.world.processes.some((p) => p.pid === n)) { bad += `kill: (${n}): No such process\n`; continue; }
-        pids.push(n);
+        const n = /^\d+$/.test(a) ? parseInt(a, 10) : NaN;
+        if (Number.isNaN(n)) { bad += `kill: ${a}: arguments must be process or job IDs\n`; continue; }
+        const p = this.engine.procByPid.get(n);
+        if (!p) { bad += `kill: (${n}) - No such process\n`; continue; }
+        take(p, (q, err) => `kill: (${q.pid}) - ${err}\n`);
       }
-      if (pids.length === 0) return { output: bad || 'usage: kill [-signal] <pid>\n', exit: 1 };
+      if (pids.length === 0 && !bad && !notes) return { output: 'usage: kill [-signal] <pid>\n', exit: 1 };
     }
 
-    const killed = this.killProcesses(pids);
-    let out = bad;
-    for (const p of killed) {
-      out += `${ESC.dim}[sim] terminated ${p.command} (pid ${p.pid})${ESC.reset}\n`;
+    const { removed, adopted } = this.killProcesses(pids);
+    let out = bad + notes;
+    for (const p of removed) {
+      const what = pids.includes(p.pid) ? t('terminated {cmd} (pid {pid})', { cmd: p.command, pid: p.pid }) : t('reaped {cmd} (pid {pid})', { cmd: p.command, pid: p.pid });
+      out += `${ESC.dim}[sim] ${bidi(what)}${ESC.reset}\n`;
     }
-    return { output: out, exit: bad ? 1 : 0, action: 'killed', killed: killed.map((p) => p.pid) };
+    for (const p of adopted) {
+      out += `${ESC.dim}[sim] ${bidi(t('{cmd} (pid {pid}) keeps running, adopted by pid {ppid}', { cmd: p.command, pid: p.pid, ppid: p.ppid }))}${ESC.reset}\n`;
+    }
+    const exit = bad ? 1 : 0;
+    if (removed.length === 0) return { output: out, exit };
+    return { output: out, exit, action: 'killed', killed: removed.map((p) => p.pid), adopted: adopted.map((p) => p.pid) };
   }
 
-  // Remove the given pids and their descendants; returns the removed processes.
+  // selfPids are the visitor's shell and what it runs under, up to but not
+  // including PID 1: the processes witr -i won't act on (tui isSelf), and that
+  // kill here leaves running.
+  selfPids() {
+    const up = new Set();
+    let p = this.engine.procByPid.get(this.world.shellPid);
+    while (p && p.pid > 1 && !up.has(p.pid)) {
+      up.add(p.pid);
+      p = this.engine.procByPid.get(p.ppid);
+    }
+    return up;
+  }
+
+  // signalError says why the visitor, who isn't root, can't signal pid: kill's
+  // errno text, or '' when it can.
+  signalError(pid) {
+    const p = this.engine.procByPid.get(pid);
+    if (!p) return 'No such process';
+    if (p.user !== this.world.promptUser) return 'Operation not permitted';
+    return '';
+  }
+
+  // killProcesses makes the given processes exit, as the kernel does: each
+  // closes its files and drops its locks, and its zombie children are reaped
+  // while the rest are adopted by the nearest subreaper (systemd --user) or
+  // PID 1, their original parent gone. Returns { removed, adopted }: the
+  // processes that went away, and the ones that changed parent.
   killProcesses(pids) {
-    const toRemove = new Set();
-    const collect = (pid) => {
-      if (toRemove.has(pid)) return;
-      toRemove.add(pid);
-      for (const c of this.world.processes) if (c.ppid === pid) collect(c.pid);
-    };
-    for (const pid of pids) collect(pid);
-    const removed = this.world.processes.filter((p) => toRemove.has(p.pid));
-    this.world.processes = this.world.processes.filter((p) => !toRemove.has(p.pid));
-    // A killed process also drops any locks it held.
-    if (this.world.locks) this.world.locks = this.world.locks.filter((l) => !toRemove.has(l.pid));
+    const removed = [];
+    const adopted = new Set();
+    for (const pid of pids) {
+      const p = this.engine.procByPid.get(pid);
+      if (!p) continue;
+      const reaper = this.reaperFor(p);
+      const gone = new Set([pid]);
+      for (const c of this.world.processes) {
+        if (c.ppid !== pid || c.pid === pid) continue;
+        if (c.health === 'zombie') { gone.add(c.pid); continue; }
+        c.ppid = reaper;
+        c.parentExited = true;
+        adopted.add(c);
+      }
+      removed.push(...this.world.processes.filter((q) => gone.has(q.pid)));
+      this.world.processes = this.world.processes.filter((q) => !gone.has(q.pid));
+      for (const q of removed) adopted.delete(q);
+      this.engine.reindex();
+    }
+    const ids = new Set(removed.map((p) => p.pid));
+    if (this.world.locks) this.world.locks = this.world.locks.filter((l) => !ids.has(l.pid));
+    if (this.world.openFiles) this.world.openFiles = this.world.openFiles.filter((o) => !ids.has(o.pid));
     this.engine.reindex();
-    return removed;
+    return { removed, adopted: [...adopted] };
+  }
+
+  // reaperFor is the process that adopts p's children when p exits: the
+  // nearest systemd above it (a user's systemd is a subreaper), else PID 1.
+  reaperFor(p) {
+    const seen = new Set();
+    let up = this.engine.procByPid.get(p.ppid);
+    while (up && !seen.has(up.pid)) {
+      if (up.command === 'systemd') return up.pid;
+      seen.add(up.pid);
+      up = this.engine.procByPid.get(up.ppid);
+    }
+    return 1;
   }
 
   witr(args) {
-    const { targets, flags, errors } = parse(args);
-    if (flags.help) return { output: WITR_HELP + '\n', exit: 0 };
-    if (flags.version) return { output: `witr ${this.version}\n`, exit: 0 };
+    const parsed = parse(args);
+    const { targets, flags } = parsed;
+    const errors = parsed.errors;
+    if (parsed.command === 'help') return this.witrHelp(parsed.args, flags, errors);
+    // pflag stops at the first bad flag, and cobra reports it before --help.
+    // witr all --json still prints its snapshot document (allFlagError).
     if (errors.length > 0) {
-      return { output: errors.map((e) => `Error: ${e}`).join('\n') + '\n', exit: EXIT.INVALID_INPUT };
+      const doc = parsed.command === 'all' && flags.json ? this.engine.allFailedJSON(flags, this.version, errors[0]) : '';
+      return { output: `${doc}Error: ${errors[0]}\n`, exit: EXIT.INVALID_INPUT };
     }
-    // No targets, or explicit -i → launch the TUI.
-    if (targets.length === 0 || flags.interactive) {
-      return { output: '', exit: 0, action: 'tui' };
+    if (parsed.command === 'completion') return this.completion(parsed.args, flags, parsed.shell);
+    if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
+    if (parsed.command === 'all') {
+      const { text, exit, pids } = this.engine.runAll(parsed, this.version, this.cwd);
+      return { output: text, exit, pids };
     }
-    const { text, exit } = this.engine.run({ targets, flags });
+    // cobra's version template (app.SetVersion). The playground isn't a
+    // stamped build: it says what `go install` builds say.
+    if (flags.version) return { output: `witr ${this.version} (commit unknown, built unknown)\n`, exit: 0 };
+    // -i refuses output modes and bad target values before the TUI starts,
+    // as runApp does; a bad value reads as it does without -i.
+    const modes = ['json', 'short', 'tree', 'warnings', 'env', 'verbose'];
+    if (flags.interactive) {
+      const mode = modes.find((m) => flags[m]);
+      if (mode) return { output: `Error: --${mode} can't be used with --interactive\n`, exit: EXIT.INVALID_INPUT };
+      const bad = targets.map(targetValueError).find(Boolean);
+      if (bad) return { output: withHint(bad, EXIT.INVALID_INPUT) + '\n', exit: EXIT.INVALID_INPUT };
+      // The TUI opens on the targets, as tui.Start does.
+      return { output: '', exit: 0, action: 'tui', tui: { targets, exact: flags.exact } };
+    }
+    // No targets opens the TUI, unless an output mode needs something to
+    // explain.
+    if (targets.length === 0) {
+      if (modes.some((m) => flags[m])) {
+        return { output: 'Error: must specify --pid, --port, --file, --container, or a process name\n', exit: EXIT.INVALID_INPUT };
+      }
+      return { output: '', exit: 0, action: 'tui', tui: { targets: [], exact: flags.exact } };
+    }
+    const { text, exit } = this.engine.run({ targets, flags, cwd: this.cwd });
     return { output: text, exit };
+  }
+
+  // completion mirrors cobra's completion command: a shell's script, which the
+  // playground doesn't print, or a usage error; --help shows the shell's help
+  // where the parser found the shell (found), the command's otherwise,
+  // whatever else follows.
+  completion(args, flags, found) {
+    const shells = ['bash', 'zsh', 'fish', 'powershell'];
+    const shell = args[0];
+    if (flags.help) return { output: found ? COMPLETION_SHELL_HELP[found] : COMPLETION_HELP, exit: 0 };
+    if (shell === undefined) return { output: 'Error: specify a shell: witr completion bash, zsh, fish or powershell\n', exit: EXIT.INVALID_INPUT };
+    const known = shells.includes(shell);
+    if (!known || args.length > 1) {
+      const [bad, cmd] = known ? [args[1], `witr completion ${shell}`] : [shell, 'witr completion'];
+      return { output: `Error: unknown command ${goQuote(bad)} for ${goQuote(cmd)}\n`, exit: EXIT.INVALID_INPUT };
+    }
+    return { output: `${bidi(t('Shell completion scripts aren\'t part of the playground. On your machine, run {cmd}.', { cmd: `${ESC.cyan}witr completion ${shell}${ESC.reset}` }))}\n`, exit: 0 };
+  }
+
+  // witrHelp mirrors cobra's help command, witr help [command], with witr's
+  // RunE: a topic it doesn't know is a usage error.
+  witrHelp(args, flags, errors) {
+    if (errors.length > 0) return { output: `Error: ${errors[0]}\n`, exit: EXIT.INVALID_INPUT };
+    if (flags.help) return { output: HELP_HELP, exit: 0 };
+    const topic = args.join(' ');
+    const shells = ['bash', 'zsh', 'fish', 'powershell'];
+    if (args.length === 0) return { output: WITR_HELP, exit: 0 };
+    if (topic === 'all') return { output: WITR_ALL_HELP, exit: 0 };
+    if (topic === 'help') return { output: HELP_HELP, exit: 0 };
+    if (topic === 'completion') return { output: COMPLETION_HELP, exit: 0 };
+    if (args.length === 2 && args[0] === 'completion' && shells.includes(args[1])) return { output: COMPLETION_SHELL_HELP[args[1]], exit: 0 };
+    return { output: `Error: unknown help topic ${goQuote(topic)}; run witr --help for usage\n`, exit: EXIT.INVALID_INPUT };
   }
 
   // ---- filesystem flavour ----------------------------------------------
@@ -277,7 +670,7 @@ export class Shell {
       `${ESC.blue}Kernel${ESC.reset}: ${w.kernel}`,
       `${ESC.blue}Procs${ESC.reset}:  ${w.processes.length}`,
       `${ESC.blue}Shell${ESC.reset}:  witr-playground`,
-      `${ESC.dimYellow}note${ESC.reset}:   this machine is simulated`,
+      `${ESC.dimYellow}note${ESC.reset}:   ${bidi(t('this machine is simulated'))}`,
     ];
     let o = '';
     const rows = Math.max(art.length, info.length);
@@ -289,7 +682,7 @@ export class Shell {
   }
 
   man(args) {
-    if (args[0] === 'witr') return { output: WITR_HELP + '\n', exit: 0 };
+    if (args[0] === 'witr') return { output: WITR_HELP, exit: 0 };
     return { output: `No manual entry for ${args[0] || ''}\n`, exit: 1 };
   }
 }

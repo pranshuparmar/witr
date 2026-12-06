@@ -11,7 +11,7 @@ REPO="pranshuparmar/witr"
 INSTALL_PREFIX="${INSTALL_PREFIX:=/usr/local}"
 
 INSTALL_PATH="$INSTALL_PREFIX/bin/witr"
-MAN_PATH="$INSTALL_PREFIX/share/man/man1/witr.1"
+INSTALL_MAN_DIR="$INSTALL_PREFIX/share/man/man1"
 
 # Detect OS
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -68,21 +68,72 @@ fi
 # Construct download URL
 URL="https://github.com/$REPO/releases/download/$LATEST/witr-$OS-$ARCH"
 TMP=$(mktemp)
-MANURL="https://github.com/$REPO/releases/download/$LATEST/witr.1"
-MAN_TMP=$(mktemp)
+MAN_TMP=$(mktemp -d)
+SUMSURL="https://github.com/$REPO/releases/download/$LATEST/SHA256SUMS"
+SUMS_TMP=$(mktemp)
 
 # Cleanup on exit
 cleanup() {
-    rm -f "${TMP:-}" "${MAN_TMP:-}"
+    rm -f "${TMP:-}" "${SUMS_TMP:-}"
+    rm -rf "${MAN_TMP:-}"
 }
 trap cleanup EXIT
 
 # Download release
 curl -fL "$URL" -o "$TMP"
-curl -fL "$MANURL" -o "$MAN_TMP"
+curl -fsSL "$SUMSURL" -o "$SUMS_TMP"
+
+# The man pages: witr.1 and one per subcommand (witr-all.1, ...), as many as
+# the release lists. Releases before 0.4.0 list none, and have witr.1 alone.
+MAN_NAMES=$(awk '{ n = $2; sub(/^\*/, "", n) } n ~ /^witr(-[a-z0-9-]+)?\.1$/ { print n }' "$SUMS_TMP")
+[[ -n "$MAN_NAMES" ]] || MAN_NAMES="witr.1"
+for name in $MAN_NAMES; do
+    curl -fL "https://github.com/$REPO/releases/download/$LATEST/$name" -o "$MAN_TMP/$name"
+done
+
+# file_sha256 prints a file's SHA-256 with the tool the system has: sha256sum
+# (Linux), shasum (macOS) or sha256 (FreeBSD).
+file_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d ' ' -f1
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | cut -d ' ' -f1
+    elif command -v sha256 >/dev/null 2>&1; then
+        sha256 -q "$1"
+    else
+        echo "Can't verify the download: no sha256sum, shasum or sha256 found" >&2
+        return 1
+    fi
+}
+
+# verify checks a download against the release's SHA256SUMS. A file the list
+# doesn't name fails, unless it's optional: releases before 0.4.0 list no man
+# page.
+verify() {
+    local file=$1 name=$2 optional=${3:-}
+    local expected actual
+    expected=$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1; exit }' "$SUMS_TMP")
+    if [[ -z "$expected" ]]; then
+        [[ -n "$optional" ]] && return 0
+        echo "Checksum verification failed: $name isn't listed in SHA256SUMS" >&2
+        exit 1
+    fi
+    actual=$(file_sha256 "$file")
+    if [[ "$actual" != "$expected" ]]; then
+        echo "Checksum mismatch for $name" >&2
+        echo "Expected: $expected" >&2
+        echo "Actual:   $actual" >&2
+        exit 1
+    fi
+}
+
+verify "$TMP" "witr-$OS-$ARCH"
+for name in $MAN_NAMES; do
+    verify "$MAN_TMP/$name" "$name" optional
+done
+echo "Checksum verified."
 
 INSTALL_BIN_DIR=$(dirname "$INSTALL_PATH")
-INSTALL_MAN_DIR=$(dirname "$MAN_PATH")
 
 # Decide whether we need sudo (based on whether we can write to the target dirs)
 need_sudo=0
@@ -113,8 +164,10 @@ fi
 ${SUDO[@]+"${SUDO[@]}"} mkdir -p "$INSTALL_BIN_DIR"
 ${SUDO[@]+"${SUDO[@]}"} install -m 755 "$TMP" "$INSTALL_PATH"
 
-# Install man page
+# Install the man pages
 ${SUDO[@]+"${SUDO[@]}"} mkdir -p "$INSTALL_MAN_DIR"
-${SUDO[@]+"${SUDO[@]}"} install -m 644 "$MAN_TMP" "$MAN_PATH"
+for name in $MAN_NAMES; do
+    ${SUDO[@]+"${SUDO[@]}"} install -m 644 "$MAN_TMP/$name" "$INSTALL_MAN_DIR/$name"
+done
 echo "witr installed successfully to $INSTALL_PATH (version: $LATEST, os: $OS, arch: $ARCH)"
-echo "Man page installed to $MAN_PATH"
+echo "Man pages installed to $INSTALL_MAN_DIR: ${MAN_NAMES//$'\n'/ }"

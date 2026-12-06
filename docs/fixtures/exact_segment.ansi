@@ -1,0 +1,18 @@
+[94mTarget[0m      : node
+
+[94mProcess[0m     : [92mnode[0m ([90mpid 14233[0m)
+[94mUser[0m        : deploy
+[94mCommand[0m     : node /srv/expense-manager/index.js
+[95mStarted[0m     : 2 days ago (Thu 2026-12-03 13:59:32 +00:00)
+
+[95mWhy It Exists[0m :
+  systemd[0m ([90mpid 1[0m) [95m→[0m PM2 v5.3.1: God[0m ([90mpid 5034[0m) [95m→[0m [92mnode[0m ([90mpid 14233[0m)
+
+[96mSource[0m      : pm2 (supervisor)
+[96mDescription[0m : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+[96mLogs[0m        : pm2 logs
+
+[96mWorking Dir[0m : /srv/expense-manager
+[96mGit Repo[0m    : expense-manager (main)
+[92mSockets[0m     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
+              127.0.0.1:51744 → 127.0.0.1:5432 (TCP | ESTABLISHED)

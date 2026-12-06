@@ -83,11 +83,12 @@ func readProcessListEntry(pid, ticks int, boot time.Time, totalMem, pageSize flo
 		memPercent = memBytes / totalMem * 100.0
 	}
 
-	cmdline := ""
+	cmdline, argv0 := "", ""
 	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
 		cmdline = strings.TrimSpace(strings.ReplaceAll(string(b), "\x00", " "))
+		argv0 = argv0Of(b)
 	}
-	displayName := deriveDisplayCommand(comm, cmdline)
+	displayName := deriveDisplayCommand(ProgramComm(comm, argv0), cmdline)
 	if displayName == "" {
 		displayName = comm
 	}
@@ -169,6 +170,6 @@ func parseStatSnapshot(pid int, stat []byte) (model.Process, error) {
 	return model.Process{
 		PID:     pid,
 		PPID:    ppid,
-		Command: comm,
+		Command: commOf(pid, comm),
 	}, nil
 }

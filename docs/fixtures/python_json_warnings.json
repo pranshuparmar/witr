@@ -1,0 +1,12 @@
+{
+  "Target": {
+    "Type": "pid",
+    "Value": "8123"
+  },
+  "PID": 8123,
+  "Process": "python3",
+  "Command": "python3 -m http.server 8000",
+  "Warnings": [
+    "Process is listening on a public interface"
+  ]
+}

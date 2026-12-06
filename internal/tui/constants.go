@@ -15,6 +15,18 @@ const (
 	// doubleClickThreshold is the maximum gap between two clicks for them to
 	// count as a double-click.
 	doubleClickThreshold = 500 * time.Millisecond
+
+	// inputFrame is how long wheel turns and arrow presses are added up
+	// before the view moves by all of them at once: a wheel or touchpad can
+	// turn faster than the screen can be drawn for each turn, and some
+	// terminals (MobaXterm) send the wheel as thousands of arrow keys a second.
+	inputFrame = 30 * time.Millisecond
+
+	// maxArrowRows caps how far the arrow presses counted in one frame move.
+	// A keyboard repeats a held key once or twice a frame; MobaXterm sends
+	// three arrows for every wheel notch, so a turned wheel would jump many
+	// rows a frame.
+	maxArrowRows = 2
 )
 
 // Pane split ratios — the fraction of the available width given to the primary

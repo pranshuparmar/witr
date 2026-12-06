@@ -27,7 +27,7 @@ body:
     id: os
     attributes:
       label: OS
-      description: e.g. macOS, Ubuntu, Windows (mention WSL if you use it)
+      description: e.g. macOS, Ubuntu, Windows (mention WSL if you use it), FreeBSD
       placeholder: macOS 14.0
     validations:
       required: true

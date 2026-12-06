@@ -1,0 +1,1 @@
+Error: --json can't be used with --interactive

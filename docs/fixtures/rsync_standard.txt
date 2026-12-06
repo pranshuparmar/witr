@@ -3,12 +3,13 @@ Target      : rsync
 Process     : rsync (pid 27310)
 User        : deploy
 Command     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
-Started     : 1 hour ago (Sun 2026-10-04 08:58:38 +00:00)
+Started     : 1 hour ago (Sat 2026-12-05 12:29:32 +00:00)
 
 Why It Exists :
   systemd (pid 1) → ? (original parent exited) → rsync (pid 27310)
 
 Source      : session-3.scope (systemd)
 Description : Session 3 of User deploy
+Logs        : journalctl -u session-3.scope
 
 Working Dir : /home/deploy

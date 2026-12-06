@@ -100,7 +100,7 @@ func TestRenderResultDispatch(t *testing.T) {
 // names the host processes publishing it.
 func TestRenderContainerMatch(t *testing.T) {
 	t.Parallel()
-	match := &model.ContainerMatch{Runtime: "docker", ID: "5d9581a8eafb0000", Name: "web", Image: "nginx:stable-alpine", State: "running", Ports: "0.0.0.0:8080->80/tcp"}
+	match := &model.ContainerMatch{Runtime: "docker", ID: "5d9581a8eafb0000", Name: "web", Image: "nginx:stable-alpine", State: "running", Health: "healthy", Ports: "0.0.0.0:8080->80/tcp"}
 	tgt := model.Target{Type: model.TargetPort, Value: "8080"}
 	note := "Published on the host by docker-proxy (pid 42); the container's own processes are not visible from here."
 	render := func(flags appFlags, note string) (int, string) {
@@ -127,5 +127,13 @@ func TestRenderContainerMatch(t *testing.T) {
 	}
 	if _, out := render(appFlags{json: true}, ""); json.Unmarshal([]byte(out), &d) != nil || !strings.Contains(d.Note, "not visible") {
 		t.Errorf("json without a note: %s", out)
+	}
+
+	// The container's own warnings make it exit 1, as a process's do.
+	match.Health = ""
+	for _, f := range []appFlags{{}, {short: true}, {warn: true}, {json: true}} {
+		if code, out := render(f, ""); code != ExitWarnings {
+			t.Errorf("no healthcheck, %+v: exit %d, want %d; output %q", f, code, ExitWarnings, out)
+		}
 	}
 }

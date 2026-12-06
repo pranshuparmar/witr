@@ -1,73 +1,156 @@
-// tui.js — a faithful, DOM-based rendition of witr's interactive TUI.
+// tui.js — a DOM rendition of witr's interactive TUI (`witr -i`, internal/tui).
 //
-// It mirrors the real bubbletea dashboard: a purple "witr" brand badge and
-// green/grey tabs (Processes / Ports / Containers / Locks), a status + search
-// line, a process table beside a live "Details" ancestry pane, and a footer
-// with the real key hints and version. Enter opens the Process Detail view —
-// the standard witr output beside the process's environment. `a`, from the
-// process list or the detail view, opens the action menu (kill / term / pause /
-// resume / nice) exactly like the tool.
+// It mirrors the bubbletea dashboard of witr 0.4.0: the purple "witr" badge
+// and the four tabs (Processes / Ports / Containers / Locks), each with its
+// own search box, sort keys and header clicks; the side panes (the ancestry
+// tree beside the process list, a port's owners beside the port list) that
+// Tab, ←/→ and h/l move the focus to; the detail view (witr's verbose output
+// beside the environment, or a container's runtime view); and the action
+// menu, with its confirmations, renice prompt, self-protection and statuses.
+// Comments name the Go function each part mirrors.
 
+import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
-const DISCLAIMER = '<div class="tui-disclaimer">A simulated recreation for the playground — the real witr TUI may look and behave slightly differently.</div>';
+const PROCS = 0;
+const PORTS = 1;
+const CONTAINERS = 2;
+const LOCKS = 3;
+// The playground's note under the TUI, in the visitor's language (i18n.t).
+const disclaimer = () => `<div class="tui-disclaimer">${t('A simulated recreation for the playground — the real witr TUI may look and behave slightly differently.')}</div>`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// InitialModel: the search boxes' placeholders, and the renice prompt's.
+const PLACEHOLDERS = [
+  'Search PID, Name, User, Command...',
+  'Search Port, Protocol, Address, State...',
+  'Search ID, Name, Runtime, Image, Status, Ports, Command...',
+  'Search PID, Process, Type, Mode, Path...',
+];
+const NICE_PLACEHOLDER = '−20…19';
+const SEARCH_LIMIT = 156;
+const NICE_LIMIT = 4;
+
+const STATUS_NAV = 'Mode: Navigation (Press / to search)';
+const STATUS_SEARCH = 'Mode: Searching (↑↓ to navigate, Esc/Enter to stop)';
+// update.go selfRefusal.
+const SELF_REFUSAL = "witr can't act on itself or what it runs under";
+
+const REFRESH_MS = 3000;        // constants.go refreshInterval
+const DOUBLE_CLICK_MS = 500;    // constants.go doubleClickThreshold
+const OPEN_FILES_CAP = 100;     // data.go openFilesDisplayCap
+const CHILD_LIMIT = 10;         // renderTreeContent's children
+const WHEEL_ROW_PX = 40;        // wheel travel that moves a list one row
+
+// handleSortKey: each tab's sort keys and the column each picks.
+const SORT_KEYS = [
+  { c: 'cpu', p: 'pid', n: 'name', m: 'mem', t: 'time', u: 'user' },
+  { p: 'port', t: 'proto', n: 'addr', s: 'state' },
+  { i: 'id', n: 'name', r: 'runtime', g: 'image', s: 'status' },
+  { p: 'pid', n: 'process', t: 'type', m: 'mode', f: 'path' },
+];
+// handle*HeaderClick: the column a click on each header sorts by.
+const HEAD_COLS = [
+  ['pid', 'user', 'name', 'cpu', 'mem', 'time', ''],
+  ['port', 'proto', 'addr', 'state'],
+  ['id', 'name', 'runtime', 'image', 'status', '', ''],
+  ['pid', 'process', 'type', 'mode', 'path'],
+];
+const DEFAULT_SORT = [
+  { col: 'mem', desc: true },
+  { col: 'port', desc: false },
+  { col: 'name', desc: false },
+  { col: 'pid', desc: false },
+];
+
+// sendSignal's error names the signal as Go's syscall.Signal prints it on Linux.
+const SIGNAL_NAMES = { kill: 'killed', term: 'terminated', pause: 'stopped (signal)', resume: 'continued' };
+// actionFooter's confirmation verbs.
+const CONFIRM_VERBS = { kill: 'Kill', term: 'Terminate', pause: 'Pause', resume: 'Resume' };
+// actionMenuSelect.
+const MENU_KEYS = { k: 'kill', t: 'term', p: 'pause', r: 'resume', n: 'nice' };
+// isPortForwarder / DockerProxyProto: processes that only publish a container's port.
+const PORT_FORWARDERS = new Set(['docker-proxy', 'com.docker.backend', 'vpnkit', 'gvproxy', 'rootlessport', 'slirp4netns']);
+// source.Warnings' health warnings, which a stopped process's replaces.
+const HEALTH_WARNINGS = ['Process is a zombie (defunct)', 'Process is stopped (T state)', 'Process is using high CPU (>2h total)', 'Process is using high memory (>1GB RSS)'];
+const STOPPED_WARNING = 'Process is stopped (T state)';
 
 export class TUI {
   constructor(rootEl) {
     this.root = rootEl;
+    this.root.setAttribute('tabindex', '-1');
     this.open = false;
-    this.tab = 0;
-    this.sel = 0;
-    this.filter = '';
-    this.filtering = false;
     this.version = '';
+    this.shell = null;     // the visitor's shell: selfPids, signalError
     this.onClose = null;
-    this.onKill = null;
-
-    // detail state
-    this.state = 'list';        // 'list' | 'detail'
-    this.detailPid = null;
-    this.detailContainer = null;
-    this.detailFocus = 'detail'; // 'detail' | 'env'
-    this.actionMenuOpen = false;
-    this.pendingAction = null;   // 'kill' | 'term' | 'pause' | 'resume' | 'nice'
-    this.actionTarget = null;    // process the open menu / prompt acts on
-    this.statusMsg = '';
-
+    this.onKill = null;    // (pid) => { removed, adopted }: the process exits
+    this.onChange = null;  // a process changed in place (paused, resumed)
+    this._scroll = {};
+    this._cw = 0;
+    this._lastClick = { t: 0, key: '' };
+    this._wheelAcc = 0;
     this._tick = null;
     this._keyHandler = (e) => this._onKey(e);
-    // Click the backdrop (or the disclaimer beneath it) to close. Test the
-    // target directly rather than closest('.tui-window'): a tab/row click
-    // re-renders innerHTML, so by the time the event bubbles here that element
-    // is detached and closest() would wrongly report "outside".
-    this.root.addEventListener('click', (e) => {
-      if (this.open && (e.target === this.root || e.target.classList.contains('tui-disclaimer'))) this.close();
-    });
+    this._pasteHandler = (e) => this._onPaste(e);
+    this.root.addEventListener('click', (e) => this._onClick(e));
+    this.root.addEventListener('wheel', (e) => this._onWheel(e), { passive: false });
+    this.root.addEventListener('scroll', (e) => this._onScroll(e), true);
+    this._reset();
   }
 
-  show(world, engine, version) {
+  // InitialModel: every run starts on the process list, sorted by memory.
+  _reset() {
+    this.state = 'list';          // 'list' | 'detail'
+    this.tab = PROCS;
+    this.listFocus = 'main';      // 'main' | 'side'
+    this.detailFocus = 'detail';  // 'detail' | 'env'
+    this.inputs = TABS.map(() => newInput(SEARCH_LIMIT));
+    this.sort = DEFAULT_SORT.map((s) => ({ ...s }));
+    this.selPid = null;           // the process list's selection
+    this.cursor = [0, 0, 0, 0];   // the other tables' cursors
+    this.selKey = [null, null, null, null];
+    this.ownerKey = '';
+    this.ownerCursor = 0;
+    this.ownerPid = null;
+    this.treeTarget = null;
+    this.treeCursor = 0;
+    this.treePid = null;
+    this.showAllPorts = false;
+    this.showAllFiles = false;
+    this.exactName = false;
+    this.exactPort = false;
+    this.statusMsg = '';
+    this.detail = null;
+    this.actionMenuOpen = false;
+    this.pendingAction = null;    // 'kill' | 'term' | 'pause' | 'resume' | 'nice'
+    this.actionTarget = null;
+    this.reniceInput = newInput(NICE_LIMIT);
+    this._center = false;
+    this._revealTree = false;
+    this._scroll = {};
+  }
+
+  // Start: opts.targets and opts.exact are witr -i's (withTargets).
+  show(world, engine, version, opts = {}) {
     this.world = world;
     this.engine = engine;
     if (version) this.version = version;
+    this._reset();
+    this._withTargets(opts.targets || [], !!opts.exact);
     this.open = true;
-    this.tab = 0;
-    this.sel = 0;
-    this.filter = '';
-    this.filtering = false;
-    this.state = 'list';
-    this.detailPid = null;
-    this.detailContainer = null;
-    this.actionMenuOpen = false;
-    this.pendingAction = null;
-    this.statusMsg = '';
+    this._cw = 0;
     this.root.classList.add('tui-open');
     this.root.setAttribute('aria-hidden', 'false');
+    // The keyboard is the TUI's now: nothing typed may reach the terminal's
+    // prompt behind it.
+    const active = document.activeElement;
+    if (active && active !== document.body && active.blur) active.blur();
+    this.root.focus({ preventScroll: true });
     document.addEventListener('keydown', this._keyHandler, true);
+    document.addEventListener('paste', this._pasteHandler, true);
     this.render();
-    // Match top's 3s auto-refresh cadence (relative times, live state).
-    this._tick = setInterval(() => { if (this.state === 'list' && !this._acting()) this.render(); }, 3000);
+    this._tick = setInterval(() => this._onTick(), REFRESH_MS);
   }
 
   close() {
@@ -75,507 +158,1494 @@ export class TUI {
     this.open = false;
     this.root.classList.remove('tui-open');
     this.root.setAttribute('aria-hidden', 'true');
+    this.root.innerHTML = '';
     document.removeEventListener('keydown', this._keyHandler, true);
+    document.removeEventListener('paste', this._pasteHandler, true);
     if (this._tick) clearInterval(this._tick);
+    this._tick = null;
     if (this.onClose) this.onClose();
+  }
+
+  // withTargets: the first target of each type picks the tab, the search and
+  // the selection the TUI opens on; any others are named in the status line.
+  _withTargets(targets, exact) {
+    const skipped = [];
+    let initialPid = 0;
+    let initialName = '';
+    for (const t of targets) {
+      const value = String(t.value);
+      let used = false;
+      switch (t.type) {
+        case 'pid': {
+          const pid = atoi(value);
+          if (pid !== null && initialPid === 0) { initialPid = pid; used = true; }
+          break;
+        }
+        case 'name': {
+          const name = value.trim();
+          if (name === '') used = true;
+          else if (this.inputs[PROCS].value === '') {
+            setInputValue(this.inputs[PROCS], name);
+            this.exactName = exact;
+            initialName = name;
+            used = true;
+          }
+          break;
+        }
+        case 'port':
+          if (this.inputs[PORTS].value === '') {
+            // The port as the CLI reads it: "080" and "+80" are port 80.
+            let port = value.trim();
+            const n = atoi(port);
+            if (n !== null) port = String(n);
+            setInputValue(this.inputs[PORTS], port);
+            this.exactPort = true;
+            this.tab = PORTS;
+            used = true;
+          }
+          break;
+        case 'container':
+          if (this.inputs[CONTAINERS].value === '') {
+            setInputValue(this.inputs[CONTAINERS], value);
+            this.tab = CONTAINERS;
+            used = true;
+          }
+          break;
+        case 'file':
+          if (this.inputs[LOCKS].value === '') {
+            setInputValue(this.inputs[LOCKS], value);
+            this.tab = LOCKS;
+            used = true;
+          }
+          break;
+        default: break;
+      }
+      if (!used) skipped.push(`${t.type} ${value}`);
+    }
+    if (skipped.length) this.statusMsg = 'Interactive mode shows one target of each type; not shown: ' + skipped.join(', ');
+
+    // handleProcessList: the first list opens on the PID, or else on a
+    // process of the name, centred.
+    const rows = this._procRows();
+    let pid = initialPid > 0 ? initialPid : null;
+    if (initialName && !(initialPid > 0)) {
+      const i = nameMatch(rows, initialName);
+      if (i >= 0) pid = rows[i].pid;
+    }
+    if (pid != null && rows.some((p) => p.pid === pid)) {
+      this.selPid = pid;
+      this._center = true;
+    }
   }
 
   // ---- data ------------------------------------------------------------
 
-  rows() {
-    const w = this.world;
-    if (this.tab === 0) {
-      // Default sort is by resident memory, descending — same as the real TUI.
-      let list = [...w.processes].sort((a, b) => rss(b) - rss(a));
-      if (this.filter) {
-        const f = this.filter.toLowerCase();
-        list = list.filter((p) => (p.command + ' ' + (p.cmdline || '') + ' ' + (p.user || '') + ' ' + p.pid).toLowerCase().includes(f));
+  _proc(pid) { return this.engine.procByPid.get(pid); }
+
+  // sortProcesses + filterProcesses.
+  _procRows() {
+    const { col, desc } = this.sort[PROCS];
+    const key = (p) => {
+      switch (col) {
+        case 'pid': return p.pid;
+        case 'name': return (p.command || '').toLowerCase();
+        case 'user': return (p.user || '').toLowerCase();
+        case 'cpu': return p.cpuPercent || 0;
+        case 'time': return p.startedAgo == null ? -Infinity : -p.startedAgo;
+        default: return rss(p);
       }
-      return list;
+    };
+    const list = [...this.world.processes].sort((a, b) => {
+      const n = cmp(key(a), key(b)) || cmp(a.pid, b.pid);
+      return desc ? -n : n;
+    });
+    const filter = this.inputs[PROCS].value.toLowerCase();
+    if (!filter) return list;
+    if (this.exactName) return list.filter((p) => (p.command || '').toLowerCase() === filter);
+    return list.filter((p) => processMatches(p, filter));
+  }
+
+  // ListOpenPorts, sorted (sortPorts): one entry per socket.
+  _sortedPorts() {
+    const out = [];
+    for (const p of this.world.processes) {
+      for (const s of p.sockets || []) {
+        out.push({ pid: p.pid, port: s.port, protocol: protocolOf(s), address: s.address || '', state: s.state || '' });
+      }
     }
-    if (this.tab === 1) {
-      const ports = [];
-      for (const p of w.processes) for (const s of p.sockets || []) if (s.state === 'LISTEN') ports.push({ p, s });
-      return ports.sort((a, b) => a.s.port - b.s.port);
+    const { col, desc } = this.sort[PORTS];
+    return out.sort((a, b) => {
+      const n = comparePorts(a, b, col);
+      return desc ? -n : n;
+    });
+  }
+
+  // updatePortTable: listening (or open UDP) ports unless `a` shows all,
+  // one row per port, protocol, address and state.
+  _portRows() {
+    const filter = this.inputs[PORTS].value.toLowerCase();
+    const seen = new Set();
+    const rows = [];
+    for (const p of this._sortedPorts()) {
+      if (filter) {
+        const match = this.exactPort
+          ? String(p.port) === filter
+          : String(p.port).includes(filter) || p.protocol.toLowerCase().includes(filter) ||
+            p.address.toLowerCase().includes(filter) || p.state.toLowerCase().includes(filter);
+        if (!match) continue;
+      }
+      if (!this.showAllPorts && p.state !== 'LISTEN' && p.state !== 'OPEN') continue;
+      const key = `${p.port}|${p.protocol}|${p.address}|${p.state}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({ ...p, key });
     }
-    if (this.tab === 2) {
-      let list = [...(w.containers || [])].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-      if (this.filter) { const f = this.filter.toLowerCase(); list = list.filter((c) => (c.name + ' ' + c.image + ' ' + (c.status || '')).toLowerCase().includes(f)); }
-      return list;
+    return rows;
+  }
+
+  // updatePortDetails: the selected port's owners. A refresh keeps the
+  // selected owner of the same port; another port starts at its first.
+  _owners(row) {
+    if (!row) { this.ownerKey = ''; return []; }
+    const owners = [];
+    const seen = new Set();
+    for (const p of this._sortedPorts()) {
+      if (p.port !== row.port || p.protocol !== row.protocol || p.address !== row.address || p.state !== row.state) continue;
+      if (seen.has(p.pid)) continue;
+      seen.add(p.pid);
+      const proc = this._proc(p.pid);
+      owners.push(proc
+        ? { pid: p.pid, user: proc.user || '', command: proc.command || '', cmdline: proc.cmdline || '' }
+        : { pid: p.pid, user: '???', command: '???', cmdline: '???' });
     }
-    let list = w.locks || [];
-    if (this.filter) { const f = this.filter.toLowerCase(); list = list.filter((l) => (l.process + ' ' + l.path + ' ' + l.pid).toLowerCase().includes(f)); }
-    return list;
+    if (row.key !== this.ownerKey) {
+      this.ownerKey = row.key;
+      this.ownerCursor = 0;
+    } else {
+      const i = owners.findIndex((o) => o.pid === this.ownerPid);
+      this.ownerCursor = i >= 0 ? i : clamp(this.ownerCursor, 0, Math.max(0, owners.length - 1));
+    }
+    this.ownerPid = owners[this.ownerCursor] ? owners[this.ownerCursor].pid : null;
+    return owners;
+  }
+
+  // sortContainers + updateContainerTable.
+  _containerRows() {
+    const { col, desc } = this.sort[CONTAINERS];
+    const lower = (s) => (s || '').toLowerCase();
+    const list = [...(this.world.containers || [])].sort((a, b) => {
+      let n = 0;
+      if (col === 'id') n = cmp(a.id || '', b.id || '');
+      else if (col === 'runtime') n = cmp(lower(a.runtime), lower(b.runtime));
+      else if (col === 'image') n = cmp(lower(a.image), lower(b.image));
+      else if (col === 'status') n = cmp(lower(a.status), lower(b.status));
+      n = n || cmp(lower(a.name), lower(b.name)) || cmp(a.id || '', b.id || '');
+      return desc ? -n : n;
+    });
+    const filter = this.inputs[CONTAINERS].value.trim().toLowerCase();
+    return list
+      .filter((c) => !filter || [c.id, c.name, c.runtime, c.image, c.status, c.ports, c.command].map((x) => x || '').join(' ').toLowerCase().includes(filter))
+      .map((c) => ({ c, key: shortId(c.id) }));
+  }
+
+  // refreshLocks + sortLocks + updateLockTable. With `a` the locks are joined
+  // by every open file (ListAllOpenFiles), shown up to a cap until searched.
+  _lockData() {
+    let locks = [...(this.world.locks || [])];
+    if (this.showAllFiles) locks = mergeLocksAndOpenFiles(locks, this.world.openFiles || []);
+    const { col, desc } = this.sort[LOCKS];
+    locks.sort((a, b) => {
+      let n = 0;
+      if (col === 'process') n = cmp((a.process || '').toLowerCase(), (b.process || '').toLowerCase());
+      else if (col === 'type') n = cmp(a.type || '', b.type || '');
+      else if (col === 'mode') n = cmp(a.mode || '', b.mode || '');
+      else if (col === 'path') n = cmp(a.path || '', b.path || '');
+      n = n || cmp(a.pid, b.pid) || cmp(a.path || '', b.path || '') || cmp(a.type || '', b.type || '') || cmp(a.mode || '', b.mode || '');
+      return desc ? -n : n;
+    });
+    const filter = this.inputs[LOCKS].value.trim().toLowerCase();
+    const limit = this.showAllFiles && !filter ? OPEN_FILES_CAP : 0;
+    const rows = [];
+    let total = 0;
+    for (const l of locks) {
+      if (filter && !`${l.pid} ${l.process || ''} ${l.type || ''} ${l.mode || ''} ${l.path || ''}`.toLowerCase().includes(filter)) continue;
+      total++;
+      if (limit && rows.length >= limit) continue;
+      rows.push({ l, key: `${l.pid}|${l.process}|${l.type}|${l.mode}|${l.path}` });
+    }
+    return { rows, total };
+  }
+
+  _rows(t) {
+    switch (t) {
+      case PORTS: return this._portRows();
+      case CONTAINERS: return this._containerRows();
+      case LOCKS: return this._lockData().rows;
+      default: return this._procRows();
+    }
+  }
+
+  // The selected row of tab t. The process list keeps its process selected
+  // across refreshes and re-sorts, and one that's gone selects the first row
+  // (handleProcessList); the other tables keep their row by its cells, or the
+  // cursor stays where it was (setRowsKeepingSelection).
+  _cursorOf(t, rows) {
+    if (!rows.length) {
+      if (t === PROCS) this.selPid = null;
+      else { this.cursor[t] = 0; this.selKey[t] = null; }
+      return -1;
+    }
+    if (t === PROCS) {
+      let i = rows.findIndex((p) => p.pid === this.selPid);
+      if (i < 0) i = 0;
+      this.selPid = rows[i].pid;
+      return i;
+    }
+    let i = this.selKey[t] == null ? -1 : rows.findIndex((r) => r.key === this.selKey[t]);
+    if (i < 0) i = clamp(this.cursor[t], 0, rows.length - 1);
+    this.cursor[t] = i;
+    this.selKey[t] = rows[i].key;
+    return i;
+  }
+
+  _setCursor(t, rows, i) {
+    if (!rows[i]) return;
+    if (t === PROCS) this.selPid = rows[i].pid;
+    else { this.cursor[t] = i; this.selKey[t] = rows[i].key; }
+  }
+
+  _selectedProc() {
+    const rows = this._procRows();
+    const i = this._cursorOf(PROCS, rows);
+    return i >= 0 ? rows[i] : null;
+  }
+
+  _selectedPort() {
+    const rows = this._portRows();
+    const i = this._cursorOf(PORTS, rows);
+    return i >= 0 ? rows[i] : null;
+  }
+
+  // fetchTree + updateTreeViewport: the ancestry and first children of the
+  // selected process. A refresh keeps the tree cursor on its process; another
+  // process's tree starts on that process, scrolled to the top.
+  _tree(sel) {
+    if (!sel) { this.treeTarget = null; return null; }
+    const ancestry = this.engine.ancestryOf(sel);
+    const children = this.engine.childrenOf(sel.pid);
+    const pids = [...ancestry.map((p) => p.pid), ...children.slice(0, CHILD_LIMIT).map((c) => c.pid)];
+    let i = this.treeTarget === sel.pid ? pids.indexOf(this.treePid) : -1;
+    if (this.treeTarget !== sel.pid) {
+      this.treeTarget = sel.pid;
+      this._scroll.tree = 0;
+      this._revealTree = true;
+    }
+    if (i < 0) i = Math.max(0, ancestry.length - 1);
+    this.treeCursor = i;
+    this.treePid = pids[i];
+    return { sel, ancestry, children, pids };
   }
 
   // ---- keys ------------------------------------------------------------
 
+  // handleKey. Every key clears a transient status; Ctrl+C quits from
+  // anywhere; an open action menu or prompt takes every other key.
   _onKey(e) {
     if (!this.open) return;
     e.stopPropagation();
-    if (this._acting()) { this._onActionKey(e); return; }
-    if (this.state === 'detail') { this._onDetailKey(e); return; }
+    if (e.metaKey) return; // the browser's own shortcuts (copy, reload)
+    const k = keyName(e);
+    if (!k) return;
+    // Ctrl+V (and Ctrl+Shift+V) pastes where there's no Cmd key: left to the
+    // browser, it arrives as a paste event (_onPaste), as the real TUI's
+    // terminal sends it.
+    if (k === 'ctrl+v') return;
+    e.preventDefault();
+    this.statusMsg = '';
+    if (k === 'ctrl+c') { this.close(); return; }
+    if (this._acting()) this._actionKey(k);
+    else if (k === 'up' || k === 'down') this._pressArrows(k === 'up' ? -1 : 1);
+    else if (/^[1-4]$/.test(k) && !this._searchFocused()) this._showTab(+k - 1);
+    else if (this.state === 'list') this._listKey(k);
+    else this._detailKey(k);
+    if (this.open) this.render();
+  }
 
-    if (this.filtering) {
-      if (e.key === 'Enter' || e.key === 'Escape') { this.filtering = false; e.preventDefault(); this.render(); return; }
-      if (e.key === 'Backspace') { this.filter = this.filter.slice(0, -1); e.preventDefault(); this.sel = 0; this.render(); return; }
-      if (e.key.length === 1) { this.filter += e.key; e.preventDefault(); this.sel = 0; this.render(); return; }
-      return;
+  // handlePaste: a paste types into the renice prompt or the search box that
+  // has the keyboard.
+  _onPaste(e) {
+    if (!this.open) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const text = (e.clipboardData && e.clipboardData.getData('text')) || '';
+    this.statusMsg = '';
+    if (this._acting()) {
+      if (this.pendingAction === 'nice') insertText(this.reniceInput, text);
+    } else if (this.state === 'list' && this.inputs[this.tab].focus) {
+      insertText(this.inputs[this.tab], text);
+      this._searchEdited();
     }
+    this.render();
+  }
 
-    const rows = this.rows();
-    switch (e.key) {
-      case 'Escape': case 'q': e.preventDefault(); this.close(); break;
-      case 'Tab':
-        e.preventDefault();
-        this.tab = (this.tab + (e.shiftKey ? TABS.length - 1 : 1)) % TABS.length;
-        this.sel = 0; this.filter = ''; this.statusMsg = ''; this.render();
-        break;
-      case '1': case '2': case '3': case '4':
-        e.preventDefault();
-        this.tab = Math.min(TABS.length - 1, parseInt(e.key, 10) - 1); this.sel = 0; this.filter = ''; this.statusMsg = ''; this.render();
-        break;
-      case 'ArrowDown': case 'j':
-        e.preventDefault(); this.sel = Math.min(rows.length - 1, this.sel + 1); this.render(); break;
-      case 'ArrowUp': case 'k':
-        e.preventDefault(); this.sel = Math.max(0, this.sel - 1); this.render(); break;
-      case 'Enter':
-        e.preventDefault(); this._openDetail(rows[this.sel]); break;
-      case 'a':
-        if (this.tab === 0 && rows[this.sel]) { e.preventDefault(); this._openActions(rows[this.sel]); }
-        break;
-      case '/':
-        if (this.tab !== 1) { e.preventDefault(); this.filtering = true; this.render(); }
-        break;
-      default: break;
+  _onTick() {
+    // handleTick: the list refreshes, unless a menu or the search is open.
+    if (!this.open || this.state !== 'list' || this._acting() || this._searchFocused()) return;
+    this.render();
+  }
+
+  // pressArrows: the arrows move the focused list's selection (leaving the
+  // search box), or scroll the focused detail pane.
+  _pressArrows(step) {
+    if (this.state === 'list') {
+      this.inputs[this.tab].focus = false;
+      this._moveSelection(step);
+    } else {
+      this._scrollPane(this._detailPane(), step < 0 ? 'up' : 'down');
     }
   }
+
+  // moveSelection.
+  _moveSelection(steps) {
+    if (this.listFocus === 'main' || this.tab === CONTAINERS || this.tab === LOCKS) this._moveCursor(this.tab, steps);
+    else if (this.tab === PORTS) this._moveOwner(steps);
+    else this._stepTree(steps);
+  }
+
+  _moveCursor(t, d) {
+    const rows = this._rows(t);
+    if (!rows.length) return;
+    const cur = Math.max(0, this._cursorOf(t, rows));
+    const i = d === 'top' ? 0 : d === 'bottom' ? rows.length - 1 : cur + d;
+    this._setCursor(t, rows, clamp(i, 0, rows.length - 1));
+  }
+
+  _moveOwner(d) {
+    const owners = this._owners(this._selectedPort());
+    if (!owners.length) return;
+    const i = d === 'top' ? 0 : d === 'bottom' ? owners.length - 1 : this.ownerCursor + d;
+    this.ownerCursor = clamp(i, 0, owners.length - 1);
+    this.ownerPid = owners[this.ownerCursor].pid;
+  }
+
+  // stepTree: the highlight moves from process to process; past the last one
+  // the pane scrolls on through the command below, and back up before the
+  // highlight moves again.
+  _stepTree(steps) {
+    const tree = this._tree(this._selectedProc());
+    if (!tree) return;
+    const box = this.root.querySelector('[data-scroll="tree"]');
+    const lh = box ? lineHeight(box) : 0;
+    const max = box ? box.scrollHeight - box.clientHeight : 0;
+    let top = this._scroll.tree || 0;
+    for (; steps > 0; steps--) {
+      if (this.treeCursor < tree.pids.length - 1) { this.treeCursor++; this._revealTree = true; }
+      else top = Math.min(max, top + lh);
+    }
+    for (; steps < 0; steps++) {
+      if (box && top > this._treeEnd(box)) top = Math.max(0, top - lh);
+      else if (this.treeCursor > 0) { this.treeCursor--; this._revealTree = true; }
+    }
+    this._scroll.tree = top;
+    this.treePid = tree.pids[this.treeCursor];
+  }
+
+  // treeEnd: the tree pane's offset with the tree's last line at its foot.
+  _treeEnd(box) {
+    const lines = box.querySelectorAll('.tui-tl');
+    const last = lines[lines.length - 1];
+    return last ? Math.max(0, last.offsetTop + last.offsetHeight - box.clientHeight) : 0;
+  }
+
+  // handleListKey.
+  _listKey(k) {
+    // handleListFilterInput: the focused search box takes the keys; Enter
+    // and Esc leave it.
+    const inp = this.inputs[this.tab];
+    if (inp.focus) {
+      if (k === 'enter' || k === 'esc') inp.focus = false;
+      else { applyInputKey(inp, k); this._searchEdited(); }
+      return;
+    }
+    if (k === '/') { inp.focus = true; return; }
+
+    switch (k) {
+      case 'q': case 'Q': case 'esc':
+        this.close();
+        return;
+      case 'enter':
+        this._listEnter();
+        return;
+      // Focus switching, on the tabs with a side pane.
+      case 'tab': case 'shift+tab': case 'right': case 'left': case 'l': case 'L': case 'h': case 'H':
+        if (this.tab === PROCS || this.tab === PORTS) this.listFocus = this.listFocus === 'main' ? 'side' : 'main';
+        return;
+      // Process actions / Toggle All Ports / Toggle Open Files.
+      case 'a': case 'A':
+        if (this.tab === PROCS && this.listFocus === 'main') {
+          const p = this._selectedProc();
+          if (p) this._openActionMenu(p);
+          return;
+        }
+        if (this.tab === PORTS) { this.showAllPorts = !this.showAllPorts; return; }
+        if (this.tab === LOCKS) {
+          this.showAllFiles = !this.showAllFiles;
+          this.cursor[LOCKS] = 0;
+          this.selKey[LOCKS] = null;
+          return;
+        }
+        break;
+      default: {
+        const col = k.length === 1 ? SORT_KEYS[this.tab][k.toLowerCase()] : null;
+        if (col) { this._setSort(this.tab, col); return; }
+      }
+    }
+    this._navKey(k);
+  }
+
+  _listEnter() {
+    if (this.tab === LOCKS) {
+      const rows = this._rows(LOCKS);
+      const r = rows[this._cursorOf(LOCKS, rows)];
+      if (r && r.l.pid > 0) this._openProcess(r.l.pid);
+      return;
+    }
+    if (this.tab === CONTAINERS) {
+      const rows = this._rows(CONTAINERS);
+      const r = rows[this._cursorOf(CONTAINERS, rows)];
+      if (r) this._openContainer(r.c);
+      return;
+    }
+    if (this.tab === PROCS) {
+      if (this.listFocus === 'main') {
+        const p = this._selectedProc();
+        if (p && p.pid > 0) this._openProcess(p.pid);
+      } else {
+        const tree = this._tree(this._selectedProc());
+        const pid = tree ? tree.pids[this.treeCursor] : 0;
+        if (pid > 0) this._openProcess(pid);
+      }
+      return;
+    }
+    // Ports: Enter focuses the owners, and then opens the selected one.
+    if (this.listFocus === 'main') this.listFocus = 'side';
+    else this._openPortOwner();
+  }
+
+  // handleListNavKey: the focused table's keys (bubbles' table KeyMap), or
+  // the tree pane's viewport keys.
+  _navKey(k) {
+    if (this.listFocus === 'main' || this.tab === CONTAINERS || this.tab === LOCKS) {
+      const d = tableMove(k, this._pageRows(`list-${this.tab}`));
+      if (d != null) this._moveCursor(this.tab, d);
+    } else if (this.tab === PORTS) {
+      const d = tableMove(k, this._pageRows('owners'));
+      if (d != null) this._moveOwner(d);
+    } else {
+      this._scrollPane('tree', k);
+    }
+  }
+
+  // editSearch: the list is filtered by the new text, from its first row.
+  _searchEdited() {
+    if (this.tab === PROCS) {
+      this.exactName = false;
+      const rows = this._procRows();
+      this.selPid = rows.length ? rows[0].pid : null;
+      return;
+    }
+    if (this.tab === PORTS) this.exactPort = false;
+    this.cursor[this.tab] = 0;
+    this.selKey[this.tab] = null;
+  }
+
+  // handleSortKey / handle*HeaderClick: a new column sorts descending on
+  // Processes and ascending elsewhere; the same column again reverses it.
+  _setSort(t, col) {
+    const s = this.sort[t];
+    if (s.col === col) s.desc = !s.desc;
+    else { s.col = col; s.desc = t === PROCS; }
+  }
+
+  // handleDetailKey.
+  _detailKey(k) {
+    const d = this.detail;
+    switch (k) {
+      case 'esc': case 'q': case 'Q': case 'backspace':
+        this.state = 'list';
+        this.detail = null;
+        this.detailFocus = 'detail';
+        return;
+      case 'a': case 'A':
+        if (d && d.kind === 'process' && d.proc) this._openActionMenu(d.proc);
+        return;
+      case 'left': case 'h': case 'H':
+        this.detailFocus = 'detail';
+        return;
+      case 'right': case 'l': case 'L':
+        // A container's runtime view has no environment pane to focus.
+        if (d && d.kind === 'process') this.detailFocus = 'env';
+        return;
+      case 'tab': case 'shift+tab':
+        if (d && d.kind === 'process') this.detailFocus = this.detailFocus === 'detail' ? 'env' : 'detail';
+        return;
+      default:
+        this._scrollPane(this._detailPane(), k);
+    }
+  }
+
+  _detailPane() {
+    return this.detail && this.detail.kind === 'process' && this.detailFocus === 'env' ? 'env' : 'detail';
+  }
+
+  // viewport.Update: the keys that scroll a pane.
+  _scrollPane(key, k) {
+    const box = this.root.querySelector(`[data-scroll="${key}"]`);
+    if (!box) return;
+    const lh = lineHeight(box);
+    const rows = Math.max(1, Math.floor(box.clientHeight / lh));
+    const page = rows * lh;
+    const half = Math.max(1, Math.floor(rows / 2)) * lh;
+    const delta = {
+      up: -lh, down: lh, k: -lh, j: lh,
+      pgdown: page, space: page, f: page, pgup: -page, b: -page,
+      u: -half, 'ctrl+u': -half, d: half, 'ctrl+d': half,
+    }[k];
+    if (!delta) return;
+    this._scroll[key] = clamp((this._scroll[key] || 0) + delta, 0, Math.max(0, box.scrollHeight - box.clientHeight));
+  }
+
+  _pageRows(key) {
+    const box = this.root.querySelector(`[data-scroll="${key}"]`);
+    const row = box && box.querySelector('.tui-r:not(.head)');
+    if (!box || !row) return 10;
+    const head = box.querySelector('.tui-r.head');
+    return Math.max(1, Math.floor((box.clientHeight - (head ? head.offsetHeight : 0)) / row.offsetHeight));
+  }
+
+  _searchFocused() { return this.inputs.some((i) => i.focus); }
+  _blurSearch() { for (const i of this.inputs) i.focus = false; }
+
+  // showTab: the tab's main list takes the focus. The lock list is dropped
+  // on leaving its tab and read again on coming back, from its first row.
+  _showTab(t) {
+    if (this.tab === LOCKS && t !== LOCKS) { this.cursor[LOCKS] = 0; this.selKey[LOCKS] = null; }
+    this.tab = t;
+    this.listFocus = 'main';
+  }
+
+  // ---- actions ---------------------------------------------------------
 
   _acting() { return this.actionMenuOpen || this.pendingAction != null; }
 
-  // The target is captured when the menu opens, so the action hits that
-  // process even if the list changes underneath.
-  _openActions(proc) {
-    if (!proc) return;
-    this.actionTarget = proc;
-    this.actionMenuOpen = true;
-    this.statusMsg = '';
-    this.render();
+  // isSelf: the visitor's shell and what it runs under.
+  _isSelf(t) { return !!(this.shell && this.shell.selfPids().has(t.pid)); }
+
+  // targetChanged: the process exited, or its PID now names another one.
+  _targetChanged(t) {
+    const cur = this._proc(t.pid);
+    return !cur || cur.startedAgo !== t.startedAgo;
   }
 
-  _closeActions() {
+  // openActionMenu: the menu acts on a snapshot of p, so it hits that
+  // process even if the list re-sorts underneath; witr won't act on itself.
+  _openActionMenu(p) {
+    if (this._isSelf(p)) { this.statusMsg = SELF_REFUSAL; return; }
+    this.actionTarget = snapshot(p);
+    this.actionMenuOpen = true;
+  }
+
+  // closeAction.
+  _closeAction() {
     this.actionMenuOpen = false;
     this.pendingAction = null;
     this.actionTarget = null;
-    this.render();
+    this.reniceInput = newInput(NICE_LIMIT);
   }
 
-  // Action keys take precedence over tab, sort and quit keys in every view.
-  _onActionKey(e) {
-    e.preventDefault();
-    if (this.pendingAction) {
-      if (e.key === 'y' || e.key === 'Y') this._performAction(this.pendingAction, this.actionTarget.pid);
-      else if (e.key === 'n' || e.key === 'N' || e.key === 'Escape') this._closeActions();
+  // handleActionKey.
+  _actionKey(k) {
+    const t = this.actionTarget;
+    if (!t) { this._closeAction(); return; }
+    if (this._isSelf(t)) { this._closeAction(); this.statusMsg = SELF_REFUSAL; return; }
+
+    if (this.pendingAction === 'nice') {
+      if (k === 'esc') this._closeAction();
+      else if (k === 'enter') this._renice(t);
+      else applyInputKey(this.reniceInput, k);
       return;
     }
-    const map = { k: 'kill', t: 'term', p: 'pause', r: 'resume', n: 'nice' };
-    if (map[e.key]) { this.actionMenuOpen = false; this.pendingAction = map[e.key]; this.render(); }
-    else if (e.key === 'Escape' || e.key === 'q') this._closeActions();
-  }
-
-  _onDetailKey(e) {
-    switch (e.key) {
-      case 'Escape': case 'q':
-        e.preventDefault(); this.state = 'list'; this.detailPid = null; this.detailContainer = null; this.render(); break;
-      case 'a':
-        if (this.detailPid != null) { e.preventDefault(); this._openActions(this.engine.procByPid.get(this.detailPid)); }
-        break;
-      case 'Tab':
-        e.preventDefault(); this.detailFocus = this.detailFocus === 'detail' ? 'env' : 'detail'; this.render(); break;
-      default: break;
+    if (this.pendingAction) {
+      // confirmKey.
+      if (k === 'y' || k === 'Y') this._execute(this.pendingAction, t);
+      else if (k === 'n' || k === 'N' || k === 'esc') this._closeAction();
+      return;
+    }
+    // actionMenuSelect.
+    const pick = k.length === 1 ? MENU_KEYS[k.toLowerCase()] : null;
+    if (pick) {
+      this.actionMenuOpen = false;
+      this.pendingAction = pick;
+      if (pick === 'nice') this.reniceInput.focus = true;
+    } else if (k === 'esc' || k === 'q' || k === 'Q') {
+      this._closeAction();
     }
   }
 
-  _openDetail(row) {
-    if (!row) return;
-    if (this.tab === 0) { this.detailPid = row.pid; this.detailContainer = null; }
-    else if (this.tab === 2) { this.detailContainer = row; this.detailPid = null; }
-    else if (this.tab === 3) {
-      const owner = this.engine.procByPid.get(row.pid);
-      if (!owner) return;
-      this.detailPid = owner.pid; this.detailContainer = null;
-    } else { return; } // Ports: no detail (matches the real footer)
-    this.state = 'detail';
-    this.detailFocus = 'detail';
-    this.actionMenuOpen = false;
-    this.pendingAction = null;
-    this.statusMsg = '';
-    this.render();
+  // The kernel's answer to a signal or renice from the visitor, who isn't
+  // root: Go's errno text, or ''.
+  _permissionError(pid) {
+    const err = this.shell ? this.shell.signalError(pid) : '';
+    if (!err) return '';
+    return err === 'No such process' ? 'os: process already finished' : err.toLowerCase();
   }
 
-  _performAction(action, pid) {
-    const proc = this.engine.procByPid.get(pid);
-    const name = proc ? proc.command : `pid ${pid}`;
-    this.pendingAction = null;
-    this.actionTarget = null;
-    if (action === 'kill' || action === 'term') {
-      if (this.onKill) this.onKill(pid);
-      else { this.world.processes = this.world.processes.filter((p) => p.pid !== pid); this.engine.reindex(); }
-      // The process is gone — drop back to the list.
+  // executeAction.
+  _execute(action, t) {
+    this._closeAction();
+    if (this._targetChanged(t)) { this.statusMsg = `PID ${t.pid} changed since selected — refresh and retry`; return; }
+    const err = this._permissionError(t.pid);
+    if (err) { this.statusMsg = `Error: signal ${SIGNAL_NAMES[action]} to PID ${t.pid} failed: ${err}`; return; }
+    const p = this._proc(t.pid);
+    // A zombie has exited already. A stopped process holds SIGTERM until
+    // it's continued, and then dies of it.
+    const stopped = p.health === 'stopped';
+    let exits = false;
+    if (p.health !== 'zombie') {
+      if (action === 'kill') exits = true;
+      else if (action === 'term') exits = !stopped;
+      else if (action === 'resume') exits = stopped && !!p._termHeld;
+    }
+    if (action === 'term' && stopped && !exits) Object.defineProperty(p, '_termHeld', { value: true, configurable: true, enumerable: false });
+    this.statusMsg = `Signal sent to ${targetLabel(t)}`;
+    if (exits) {
+      // refreshDetailAfterAction finds a resumed process gone (handleError).
+      const d = this.detail;
+      if (action === 'resume' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this.statusMsg = `Error: process ${t.pid} does not exist`;
+      this._exit(t.pid);
+    } else if (action === 'pause' || action === 'resume') {
+      setStopped(p, action === 'pause');
+      if (this.onChange) this.onChange();
+    }
+    if (action === 'kill' || action === 'term' || exits) {
+      // The process is gone, so leave its detail view for the list.
       this.state = 'list';
-      this.detailPid = null;
-      this.sel = Math.max(0, Math.min(this.sel, this.rows().length - 1));
-      this.statusMsg = `Sent ${action === 'kill' ? 'SIGKILL' : 'SIGTERM'} to ${name} (pid ${pid})`;
+      this.detail = null;
     } else {
-      const verb = { pause: 'Paused', resume: 'Resumed', nice: 'Reniced' }[action];
-      this.statusMsg = `${verb} ${name} (pid ${pid}) — simulated`;
+      this._refreshDetail(t.pid);
+    }
+  }
+
+  // The renice prompt's Enter: validateNiceValue, then setNice.
+  _renice(t) {
+    const { val, err } = validateNiceValue(this.reniceInput.value);
+    if (err) {
+      this.statusMsg = 'Invalid nice value: ' + err;
+    } else if (this._targetChanged(t)) {
+      this.statusMsg = `PID ${t.pid} changed since selected — refresh and retry`;
+    } else {
+      // setpriority: another user's process refuses (EPERM), and without
+      // privilege a nice value can only go up (EACCES).
+      const p = this._proc(t.pid);
+      const perr = this._permissionError(t.pid) || (val < (p.nice || 0) ? 'permission denied' : '');
+      if (perr) {
+        this.statusMsg = `Renice failed: renice PID ${t.pid} to ${val} failed: ${perr}`;
+      } else {
+        p.nice = val;
+        this.statusMsg = `${targetLabel(t)} reniced to ${val}`;
+        this._closeAction();
+        this._refreshDetail(t.pid);
+        return;
+      }
+    }
+    this._closeAction();
+  }
+
+  _exit(pid) {
+    if (this.onKill) { this.onKill(pid); return; }
+    this.world.processes = this.world.processes.filter((p) => p.pid !== pid);
+    this.engine.reindex();
+  }
+
+  // refreshDetailAfterAction: the open detail view of pid shows the state the
+  // action left the process in.
+  _refreshDetail(pid) {
+    const d = this.detail;
+    if (this.state === 'detail' && d && d.kind === 'process' && d.pid === pid) this._loadDetail();
+  }
+
+  // ---- detail ----------------------------------------------------------
+
+  // fetchProcessDetail / analyzeDetail; handleError when it's gone.
+  _openProcess(pid, target) {
+    if (!this._proc(pid)) { this.statusMsg = `Error: process ${pid} does not exist`; return; }
+    this._enterDetail({ kind: 'process', pid, target: target || null });
+  }
+
+  // fetchContainerDetail: the main process's detail when it's visible here,
+  // else the runtime's view of the container.
+  _openContainer(c) {
+    const pid = this.engine.containerMainPID ? this.engine.containerMainPID(c) : (this._proc(c.pid) ? c.pid : 0);
+    this._enterDetail({ kind: pid ? 'process' : 'container', pid, container: c });
+  }
+
+  // openPortOwner / fetchPortOwnerDetail: the container whose port a
+  // forwarder publishes, or else the owner analysed for the port, as --port
+  // does.
+  _openPortOwner() {
+    const row = this._selectedPort();
+    const owner = this._owners(row)[this.ownerCursor];
+    if (!row || !owner) return;
+    if (owner.pid > 0) {
+      const c = PORT_FORWARDERS.has(owner.command) ? this.engine.resolveContainerByPort(row.port) : null;
+      if (c) this._openContainer(c);
+      else this._openProcess(owner.pid, { type: 'port', value: String(row.port) });
+    }
+  }
+
+  // openDetail: the view opens at the top of both panes.
+  _enterDetail(d) {
+    this.state = 'detail';
+    this.detail = d;
+    this.detailFocus = 'detail';
+    this._scroll.detail = 0;
+    this._scroll.env = 0;
+    this._loadDetail();
+  }
+
+  // The detail view's read (analyzeDetail, fetchContainerDetail) and its
+  // render (updateDetailViewport, updateEnvViewport). A process that has
+  // exited since keeps what it showed.
+  _loadDetail() {
+    const d = this.detail;
+    const eng = this.engine;
+    const flags = { color: true, verbose: true, exact: true };
+    let text = '';
+    if (d.kind === 'container') {
+      text = eng.run({ targets: [{ type: 'container', value: d.container.id || d.container.name }], flags }).text;
+    } else {
+      const proc = this._proc(d.pid);
+      if (!proc) return;
+      d.proc = snapshot(proc);
+      if (d.container) {
+        text = eng.run({ targets: [{ type: 'container', value: d.container.id || d.container.name }], flags }).text;
+      } else if (d.target && d.target.type === 'port') {
+        const port = parseInt(d.target.value, 10);
+        const pids = eng.resolvePorts ? eng.resolvePorts(port) : [];
+        if (pids.length === 1 && pids[0] === d.pid) {
+          text = eng.run({ targets: [d.target], flags }).text;
+        } else if (eng.buildResult && eng.socketState && eng.renderStandard) {
+          // One of several owners: analysed for the port all the same.
+          const r = eng.buildResult(d.pid, { verbose: true, tree: true, target: d.target });
+          r.socketInfo = eng.socketState(port);
+          text = eng.renderStandard(r, true, true);
+        }
+      }
+      if (!text) text = eng.run({ targets: [{ type: 'pid', value: String(d.pid) }], flags }).text;
+      // An environment witr can't read is not an empty one.
+      const readable = eng.envReadable ? eng.envReadable(proc) : true;
+      d.env = readable ? (proc.env || []) : null;
+    }
+    d.html = ansiToHtml((text || '').replace(/\n$/, ''));
+  }
+
+  // ---- mouse -----------------------------------------------------------
+
+  // handleMouse.
+  _onClick(e) {
+    if (!this.open) return;
+    const el0 = e.target;
+    // The backdrop, the disclaimer and the ✕ are the playground's: they close.
+    if (el0 === this.root || el0.classList.contains('tui-disclaimer') || el0.closest('[data-close]')) { this.close(); return; }
+    if (!el0.closest('.tui-window')) return;
+    // An open action menu or prompt must be answered from the keyboard.
+    if (this._acting()) return;
+    this.statusMsg = '';
+    const el = el0.closest('[data-act]');
+    const act = el ? el.dataset.act : '';
+    const i = el && el.dataset.i != null ? +el.dataset.i : -1;
+    const now = Date.now();
+    const key = `${this.state}:${this.tab}:${act}:${i}`;
+    const dbl = i >= 0 && key === this._lastClick.key && now - this._lastClick.t < DOUBLE_CLICK_MS;
+    this._lastClick = { t: now, key };
+
+    if (act === 'home') {
+      // The "witr" title: back to the process list.
+      this._blurSearch();
+      this.state = 'list';
+      this.detail = null;
+      this._showTab(PROCS);
+    } else if (this.state === 'detail') {
+      // handleDetailMouse: a click picks the pane the keys scroll.
+      if (act === 'pane' && this.detail && this.detail.kind === 'process') this.detailFocus = el.dataset.pane;
+    } else {
+      if (act !== 'input') this._blurSearch();
+      switch (act) {
+        case 'tab': if (+el.dataset.tab !== this.tab) this._showTab(+el.dataset.tab); break;
+        case 'input': this.inputs[this.tab].focus = true; break;
+        case 'head': this._headClick(el0); break;
+        case 'row': this._rowClick(i, dbl); break;
+        case 'owner': this._ownerClick(i, dbl); break;
+        case 'tree': this._treeClick(i, dbl); break;
+        case 'pane': this.listFocus = el.dataset.pane === 'side' ? 'side' : 'main'; break;
+        default: break;
+      }
     }
     this.render();
+  }
+
+  _headClick(el) {
+    this.listFocus = 'main';
+    const c = el.closest('[data-col]');
+    const col = c ? HEAD_COLS[this.tab][+c.dataset.col] : '';
+    if (col) this._setSort(this.tab, col);
+  }
+
+  // A click selects the row; a double-click opens it (on Ports, focuses its
+  // owners).
+  _rowClick(i, dbl) {
+    this.listFocus = 'main';
+    const rows = this._rows(this.tab);
+    const r = rows[i];
+    if (!r) return;
+    this._setCursor(this.tab, rows, i);
+    if (!dbl) return;
+    if (this.tab === PROCS && r.pid > 0) this._openProcess(r.pid);
+    else if (this.tab === PORTS) this.listFocus = 'side';
+    else if (this.tab === CONTAINERS) this._openContainer(r.c);
+    else if (this.tab === LOCKS && r.l.pid > 0) this._openProcess(r.l.pid);
+  }
+
+  _ownerClick(i, dbl) {
+    this.listFocus = 'side';
+    const owners = this._owners(this._selectedPort());
+    if (!owners[i]) return;
+    this.ownerCursor = i;
+    this.ownerPid = owners[i].pid;
+    if (dbl) this._openPortOwner();
+  }
+
+  _treeClick(i, dbl) {
+    this.listFocus = 'side';
+    const tree = this._tree(this._selectedProc());
+    if (!tree || tree.pids[i] == null) return;
+    this.treeCursor = i;
+    this.treePid = tree.pids[i];
+    if (dbl && this.treePid > 0) this._openProcess(this.treePid);
+  }
+
+  // handleWheel: a wheel turn over a list moves its selection, as the arrow
+  // keys do (moveByWheel); the panes scroll as they are.
+  _onWheel(e) {
+    if (!this.open || !e.target.closest) return;
+    if (!e.target.closest('.tui-window')) return;
+    if (this._acting()) { e.preventDefault(); return; }
+    const pane = e.target.closest('[data-wheel]');
+    if (!pane || this.state !== 'list') return;
+    e.preventDefault();
+    if (this.tab === PORTS && this.listFocus !== 'main') return; // the port table is blurred
+    this._wheelAcc += e.deltaMode === 1 ? e.deltaY * 19 : e.deltaY;
+    const steps = Math.trunc(this._wheelAcc / WHEEL_ROW_PX);
+    if (!steps) return;
+    this._wheelAcc -= steps * WHEEL_ROW_PX;
+    this.statusMsg = '';
+    this._moveCursor(this.tab, steps);
+    this.render();
+  }
+
+  _onScroll(e) {
+    const el = e.target;
+    if (!el || !el.dataset || !el.dataset.scroll) return;
+    this._scroll[el.dataset.scroll] = el.scrollTop;
+    this._updateArrows();
   }
 
   // ---- render ----------------------------------------------------------
 
   render() {
     if (!this.open) return;
-    if (this.state === 'detail') { this._renderDetail(); this._wireCommon(); return; }
+    const html = this.state === 'detail' && this.detail ? this._detailView() : this._listView();
+    this.root.innerHTML = html + disclaimer();
+    this._afterPaint();
+  }
 
-    const w = this.world;
-    const rows = this.rows();
-    if (this.sel >= rows.length) this.sel = Math.max(0, rows.length - 1);
+  // After drawing: the panes keep their scroll, the tables keep their cursor
+  // in view, cells are cut to fit and the scroll arrows are set.
+  _afterPaint() {
+    const boxes = {};
+    this.root.querySelectorAll('[data-scroll]').forEach((box) => {
+      boxes[box.dataset.scroll] = box;
+      box.scrollTop = this._scroll[box.dataset.scroll] || 0;
+    });
+    for (const [key, box] of Object.entries(boxes)) {
+      const sel = box.classList.contains('tui-rows') && box.querySelector('.tui-r.sel');
+      if (!sel) continue;
+      const head = box.querySelector('.tui-r.head');
+      const top = head ? head.offsetHeight : 0;
+      // centerCursor: the target witr -i opened on sits mid-table.
+      if (this._center && key.startsWith('list')) box.scrollTop = sel.offsetTop - (box.clientHeight + top) / 2;
+      else reveal(box, sel, top);
+    }
+    this._center = false;
+    if (this._revealTree && boxes.tree) {
+      // showTreeCursor: the highlighted process in view, the label too for the first.
+      const line = boxes.tree.querySelector(`[data-act="tree"][data-i="${this.treeCursor}"]`);
+      if (line) reveal(boxes.tree, line, 0, this.treeCursor === 0 ? 0 : undefined);
+    }
+    this._revealTree = false;
+    for (const [key, box] of Object.entries(boxes)) this._scroll[key] = box.scrollTop;
+    this._fitText();
+    this._updateArrows();
+  }
 
-    const tabs = TABS.map((t, i) =>
-      `<span class="tui-tab${i === this.tab ? ' active' : ''}" data-tab="${i}">${i + 1}. ${t}</span>`).join('');
+  // truncateMiddle and actionTargetLine need the cells' widths in columns.
+  _fitText() {
+    const cw = this._charWidth();
+    if (!cw) return;
+    const mids = [...this.root.querySelectorAll('[data-mid]')];
+    const widths = mids.map((el) => el.clientWidth);
+    mids.forEach((el, i) => { el.textContent = truncateMiddle(el.dataset.mid, Math.floor(widths[i] / cw)); });
+    const tl = this.root.querySelector('[data-target-line]');
+    if (tl) {
+      const width = Math.floor((tl.clientWidth - 8) / cw);
+      let line = tl.dataset.base;
+      const cmd = tl.dataset.cmd;
+      const room = width - [...line].length - 3;
+      if (cmd && room >= 10) line += ' · ' + truncateMiddle(cmd, room);
+      tl.textContent = truncateMiddle(line, width);
+    }
+  }
 
+  _charWidth() {
+    if (this._cw) return this._cw;
+    const win = this.root.querySelector('.tui-window');
+    if (!win) return 0;
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    probe.textContent = 'M'.repeat(40);
+    win.appendChild(probe);
+    this._cw = probe.getBoundingClientRect().width / 40;
+    probe.remove();
+    return this._cw;
+  }
+
+  // The ↓/↑/↕ on a pane's title says which way it scrolls.
+  _updateArrows() {
+    this.root.querySelectorAll('[data-arrows]').forEach((h) => {
+      const box = this.root.querySelector(`[data-scroll="${h.dataset.arrows}"]`);
+      let arrow = '';
+      if (box && box.scrollHeight > box.clientHeight + 1) {
+        const atTop = box.scrollTop <= 1;
+        const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+        arrow = !atTop && !atBottom ? ' ↕' : !atTop ? ' ↑' : ' ↓';
+      }
+      h.textContent = h.dataset.base + arrow;
+    });
+  }
+
+  // viewList.
+  _listView() {
+    const t = this.tab;
+    const tabs = TABS.map((name, i) =>
+      `<span class="tui-tab${i === t ? ' active' : ''}" data-act="tab" data-tab="${i}">${i + 1}. ${name}</span>`).join('');
+
+    let status = STATUS_NAV;
     let statusClass = '';
-    let statusText = 'Mode: Navigation (Press / to search)';
-    if (this.statusMsg) { statusText = escapeHtml(this.statusMsg); statusClass = ' err'; }
-    else if (this.filtering) { statusText = 'Mode: Searching (↑↓ to navigate, Esc/Enter to stop)'; statusClass = ' searching'; }
-
-    const placeholders = [
-      'Search PID, Name, User, Command...',
-      'Search Port, Protocol, Address, State...',
-      'Search ID, Name, Runtime, Image, Status, Ports,…',
-      'Search PID, Process, Type, Mode, Path…',
-    ];
-    const inputLine = (this.filtering || this.filter)
-      ? `<span class="tui-prompt">&gt; </span>${escapeHtml(this.filter)}${this.filtering ? '<span class="tui-caret">▏</span>' : ''}`
-      : `<span class="tui-prompt">&gt; </span><span class="tui-muted">${placeholders[this.tab]}</span>`;
+    if (this.statusMsg) { status = this.statusMsg; statusClass = ' err'; }
+    if (this.inputs[t].focus) { status = STATUS_SEARCH; statusClass = ''; }
 
     let main;
-    if (this.tab === 0) main = this._procsView(rows);
-    else if (this.tab === 1) main = this._portsView(rows);
-    else if (this.tab === 2) main = this._containersView(rows);
-    else main = this._locksView(rows);
+    let footer;
+    if (t === PORTS) {
+      const rows = this._portRows();
+      main = this._portsView(rows);
+      footer = this._listFooter(`Total: ${rows.length} [${this.showAllPorts ? 'ALL' : 'LISTEN'}] | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll`);
+    } else if (t === CONTAINERS) {
+      const rows = this._containerRows();
+      main = this._containersView(rows);
+      footer = this._listFooter(`Total: ${rows.length} | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
+    } else if (t === LOCKS) {
+      const { rows, total } = this._lockData();
+      main = this._locksView(rows);
+      const count = rows.length < total ? `${rows.length} of ${total}` : `Total: ${total}`;
+      footer = this._listFooter(`${count} [${this.showAllFiles ? 'OPEN' : 'LOCKED'}] | Enter: Detail | a: Toggle Open Files | p/n/t/m/f: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
+    } else {
+      const rows = this._procRows();
+      main = this._procsView(rows);
+      footer = this._listFooter(`Total: ${rows.length} | Enter: Detail | a: Actions | p/n/u/c/m/t: Sort | Esc/q: Quit | Tab: Focus`);
+    }
 
-    this.root.innerHTML = `
+    let above = '';
+    let footClass = '';
+    if (this._acting() && this.actionTarget) {
+      [footClass, footer] = this._actionFooter();
+      above = this._actionTargetHtml();
+    }
+
+    return `
       <div class="tui-window" role="dialog" aria-label="witr interactive dashboard">
         <div class="tui-top">
-          <span class="tui-brand" data-home title="Back to processes">witr</span>${tabs}
-          <button class="tui-x" data-close title="Close (q)">✕</button>
+          <span class="tui-brand" data-act="home" title="Back to processes">witr</span>${tabs}
+          <button class="tui-x" data-close title="Quit (Ctrl+C)">✕</button>
         </div>
         <div class="tui-spacer"></div>
-        <div class="tui-status${statusClass}">${statusText}</div>
-        <div class="tui-input">${inputLine}</div>
+        <div class="tui-status${statusClass}">${esc(status)}</div>
+        <div class="tui-input" data-act="input">${inputHtml(this.inputs[t], PLACEHOLDERS[t])}</div>
         <div class="tui-main">${main}</div>
-        ${this._acting() ? this._actionTargetHtml() : ''}
-        <div class="tui-foot ${this._acting() ? this._detailFootClass() : ''}">${this._acting() ? this._actionFooter() : this._footer(rows.length)}</div>
-      </div>
-      ${DISCLAIMER}`;
-
-    this._wireCommon();
-    this.root.querySelectorAll('.tui-tab').forEach((b) =>
-      b.addEventListener('click', () => { this.tab = +b.dataset.tab; this.sel = 0; this.filter = ''; this.statusMsg = ''; this.render(); }));
-    this.root.querySelectorAll('.tui-r[data-i]').forEach((r) =>
-      r.addEventListener('click', () => { this.sel = +r.dataset.i; this.render(); }));
-    this.root.querySelectorAll('.tui-r[data-i]').forEach((r) =>
-      r.addEventListener('dblclick', () => { this.sel = +r.dataset.i; this._openDetail(this.rows()[this.sel]); }));
+        ${above}
+        <div class="tui-foot ${footClass}">${footer}</div>
+      </div>`;
   }
 
-  _wireCommon() {
-    const x = this.root.querySelector('[data-close]');
-    if (x) x.addEventListener('click', () => this.close());
-    const home = this.root.querySelector('[data-home]');
-    if (home) home.addEventListener('click', () => this._goHome());
+  _listFooter(help) {
+    return `<span class="tui-help">${esc(help)}</span>${this.version ? `<span class="tui-ver">${esc(this.version)}</span>` : ''}`;
   }
 
-  // Clicking the "witr" badge returns to the Processes list from anywhere.
-  _goHome() {
-    this.state = 'list';
-    this.tab = 0;
-    this.sel = 0;
-    this.filter = '';
-    this.filtering = false;
-    this.detailPid = null;
-    this.detailContainer = null;
-    this.actionMenuOpen = false;
-    this.pendingAction = null;
-    this.statusMsg = '';
-    this.render();
+  // A table's header: the sorted column carries its arrow; the focused
+  // table's underline is the accent.
+  _head(cls, cols, sort, active, act = 'head') {
+    const cells = cols.map(([title, col, num], i) => {
+      const arrow = col && sort && sort.col === col ? (sort.desc ? ' ↓' : ' ↑') : '';
+      return `<span class="${num ? 'tui-c' : ''}" data-col="${i}">${title}${arrow}</span>`;
+    }).join('');
+    return `<div class="tui-r ${cls} head${active ? ' active' : ''}" data-act="${act}"${act === 'pane' ? ' data-pane="side"' : ''}>${cells}</div>`;
   }
-
-  _footer(total) {
-    let help;
-    switch (this.tab) {
-      case 1: help = `Total: ${total} [LISTEN] | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll`; break;
-      case 2: help = `Total: ${total} | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`; break;
-      case 3: help = `Total: ${total} [LOCKED] | Enter: Detail | a: Toggle Open Files | p/n/t/m/f: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`; break;
-      default: help = `Total: ${total} | Enter: Detail | a: Actions | p/n/u/c/m/t: Sort | Esc/q: Quit | Tab: Focus`;
-    }
-    return `<span class="tui-help">${escapeHtml(help)}</span><span class="tui-ver">${escapeHtml(this.version)}</span>`;
-  }
-
-  // ---- list views ------------------------------------------------------
 
   _procsView(rows) {
+    const sel = this._cursorOf(PROCS, rows);
     const now = this.engine.now();
     const total = this.world.memTotalBytes || 8 * 1024 * 1024 * 1024;
-    let table = `<div class="tui-r head"><span class="tui-num">PID</span><span>User</span><span>Name</span>` +
-      `<span class="tui-num">Avg CPU</span><span class="tui-num">Mem ↓</span><span>Started</span><span>Command</span></div>`;
+    const head = this._head('t-procs', [['PID', 'pid', 1], ['User', 'user'], ['Name', 'name'], ['Avg CPU', 'cpu', 1], ['Mem', 'mem', 1], ['Started', 'time'], ['Command', '']],
+      this.sort[PROCS], this.listFocus === 'main');
+    const body = rows.map((p, i) => {
+      const started = p.startedAgo == null ? '' : fmtStarted(now - p.startedAgo * 1000);
+      const mem = `${fmtBytes(rss(p))} (${(rss(p) / total * 100).toFixed(1)}%)`;
+      return `<div class="tui-r t-procs${i === sel ? ' sel' : ''}" data-act="row" data-i="${i}">` +
+        `<span class="tui-num">${p.pid}</span><span>${esc(p.user || '')}</span>${midCell(p.command)}` +
+        `<span class="tui-num">${(p.cpuPercent || 0).toFixed(1)}%</span><span class="tui-num">${esc(mem)}</span>` +
+        `<span>${esc(started)}</span>${midCell(p.cmdline || '')}</div>`;
+    }).join('');
+    return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-0" data-wheel>${head}${body}</div></div>` +
+      this._treePane(sel >= 0 ? rows[sel] : null);
+  }
+
+  // The tree pane (renderTreeContent): the ancestry down to the selected
+  // process, its first children, and its command line.
+  _treePane(sel) {
+    const focus = this.listFocus === 'side';
+    const title = sel ? `PID ${sel.pid}` : 'Details';
     let body = '';
-    rows.forEach((p, i) => {
-      const started = fmtStarted(now - (p.startedAgo || 0) * 1000);
-      const cpu = `${(p.cpuPercent || 0).toFixed(1)}%`;
-      const r = (p.memory && p.memory.rss) || 0;
-      const mem = r > 0 ? `${fmtBytes(r)} (${(r / total * 100).toFixed(1)}%)` : '0 B';
-      body += `<div class="tui-r${i === this.sel ? ' sel' : ''}" data-i="${i}">` +
-        `<span class="tui-num">${p.pid}</span><span>${escapeHtml(p.user || '')}</span><span>${escapeHtml(p.command)}</span>` +
-        `<span class="tui-num">${cpu}</span><span class="tui-num">${escapeHtml(mem)}</span>` +
-        `<span>${escapeHtml(started)}</span><span>${escapeHtml(p.cmdline || p.command)}</span></div>`;
-    });
-    return `<div class="tui-pane tui-pane-list"><div class="tui-rows">${table}${body}</div></div>` +
-      this._sidePane(rows[this.sel]);
-  }
-
-  _sidePane(sel) {
-    let head = 'Details';
-    let body = '<div class="tui-muted">no process</div>';
-    if (sel) {
-      head = `PID ${sel.pid}`;
-      body = this._treeHtml(sel);
-    }
-    return `<div class="tui-pane tui-pane-side divider${this.detailFocus === 'side' ? ' focus' : ''}">` +
-      `<div class="tui-hdr">${escapeHtml(head)}</div><div class="tui-side-body">${body}</div></div>`;
-  }
-
-  _treeHtml(proc) {
-    const chain = this.engine.ancestryOf(proc);
-    const kids = this.engine.childrenOf(proc.pid);
-    let s = `<span class="tui-sec">Ancestry Tree:</span>\n`;
-    chain.forEach((p, i) => {
-      const indent = '  '.repeat(i);
-      const conn = i > 0 ? `${indent}<span class="tui-conn">└─</span> ` : '';
-      const label = `${escapeHtml(p.command)} <span class="tui-muted">(pid ${p.pid})</span>`;
-      const isTarget = i === chain.length - 1;
-      s += `${conn}${isTarget ? `<span class="tui-target">${label}</span>` : label}\n`;
-    });
-    if (kids.length) {
-      const base = '  '.repeat(chain.length);
-      const limit = 10;
-      kids.slice(0, limit).forEach((c, i) => {
-        const last = i === Math.min(kids.length, limit) - 1 && kids.length <= limit;
-        const conn = last ? '└─' : '├─';
-        s += `${base}<span class="tui-conn">${conn}</span> ${escapeHtml(c.command)} <span class="tui-muted">(pid ${c.pid})</span>\n`;
+    const tree = this._tree(sel);
+    if (tree) {
+      const { ancestry, children } = tree;
+      const line = (html, i) => `<div class="tui-tl"${i != null ? ` data-act="tree" data-i="${i}"` : ''}>${html}</div>`;
+      const label = (p) => esc(`${chainName(p)} (pid ${p.pid})`);
+      body += line('<span class="tui-sec">Ancestry Tree:</span>');
+      if (!ancestry.length) body += line('  <span class="tui-muted">No ancestry found</span>');
+      let idx = 0;
+      let depth = 0;
+      const branch = () => {
+        const prefix = depth > 0 ? `${'  '.repeat(depth)}<span class="tui-conn">└─</span> ` : '';
+        depth++;
+        return prefix;
+      };
+      ancestry.forEach((p, i) => {
+        const gap = parentGap(ancestry, i);
+        if (gap) body += line(`${branch()}<span class="tui-muted">${esc(gap)}</span>`);
+        const prefix = branch();
+        let text = label(p);
+        if (idx === this.treeCursor) text = `<span class="tui-hl">${text}</span>`;
+        else if (i === ancestry.length - 1) text = `<span class="tui-target">${text}</span>`;
+        body += line(prefix + text, idx);
+        idx++;
       });
-      if (kids.length > limit) s += `${base}<span class="tui-conn">└─</span> <span class="tui-muted">… and ${kids.length - limit} more</span>\n`;
+      const base = '  '.repeat(depth);
+      for (let i = 0; i < children.length; i++) {
+        if (i >= CHILD_LIMIT) {
+          body += line(`${base}<span class="tui-conn">└─</span> ... and ${children.length - CHILD_LIMIT} more`);
+          break;
+        }
+        const last = i === children.length - 1;
+        let text = label(children[i]);
+        if (idx === this.treeCursor) text = `<span class="tui-hl">${text}</span>`;
+        body += line(`${base}<span class="tui-conn">${last ? '└─' : '├─'}</span> ${text}`, idx);
+        idx++;
+      }
+      if (sel.cmdline) body += `<div class="tui-cmd">\n<span class="tui-sec">Command:</span>\n${esc(sel.cmdline)}</div>`;
     }
-    if (proc.cmdline) s += `\n<span class="tui-sec">Command:</span>\n${escapeHtml(proc.cmdline)}\n`;
-    return s;
+    return `<div class="tui-pane tui-pane-side divider${focus ? ' focus' : ''}" data-act="pane" data-pane="side">` +
+      `<div class="tui-hdr${focus ? ' accent' : ''}" data-arrows="tree" data-base="${escAttr(title)}">${esc(title)}</div>` +
+      `<div class="tui-side-body" data-scroll="tree">${body}</div></div>`;
   }
 
   _portsView(rows) {
-    let table = `<div class="tui-r t-ports head"><span class="tui-num">Port ↑</span><span>Protocol</span><span>Address</span><span>State</span></div>`;
-    let body = '';
-    rows.forEach(({ s }, i) => {
-      body += `<div class="tui-r t-ports${i === this.sel ? ' sel' : ''}" data-i="${i}">` +
-        `<span class="tui-num">${s.port}</span><span>${escapeHtml(s.protocol || 'TCP')}</span>` +
-        `<span>${escapeHtml(s.address)}</span><span>${escapeHtml(s.state || 'LISTEN')}</span></div>`;
-    });
-    if (!rows.length) body = '<div class="tui-empty">no listening ports</div>';
-    return `<div class="tui-pane tui-pane-list"><div class="tui-rows">${table}${body}</div></div>` +
-      this._portSidePane(rows[this.sel]);
-  }
-
-  _portSidePane(sel) {
-    let body = '<div class="tui-muted">select a port</div>';
-    if (sel) {
-      const port = sel.s.port;
-      const attached = this.world.processes.filter((p) => (p.sockets || []).some((s) => s.port === port));
-      if (attached.length) {
-        let t = `<div class="tui-r t-attached head"><span class="tui-num">PID</span><span>User</span><span>Name</span><span>Command</span></div>`;
-        attached.forEach((p) => {
-          t += `<div class="tui-r t-attached"><span class="tui-num">${p.pid}</span><span>${escapeHtml(p.user || '')}</span>` +
-            `<span>${escapeHtml(p.command)}</span><span>${escapeHtml(p.cmdline || p.command)}</span></div>`;
-        });
-        body = `<div class="tui-rows">${t}</div>`;
-      } else body = '<div class="tui-muted">no attached process</div>';
-    }
-    return `<div class="tui-pane tui-pane-portside divider"><div class="tui-hdr">Attached Processes</div>${body}</div>`;
+    const sel = this._cursorOf(PORTS, rows);
+    const focus = this.listFocus === 'side';
+    const head = this._head('t-ports', [['Port', 'port', 1], ['Protocol', 'proto'], ['Address', 'addr'], ['State', 'state']], this.sort[PORTS], !focus);
+    const body = rows.map((r, i) =>
+      `<div class="tui-r t-ports${i === sel ? ' sel' : ''}" data-act="row" data-i="${i}">` +
+      `<span class="tui-num">${r.port}</span><span>${esc(r.protocol)}</span><span>${esc(r.address)}</span><span>${esc(r.state)}</span></div>`).join('');
+    const owners = this._owners(sel >= 0 ? rows[sel] : null);
+    const ohead = this._head('t-attached', [['PID', '', 1], ['User'], ['Name'], ['Command']], null, focus, 'pane');
+    const obody = owners.map((o, i) =>
+      `<div class="tui-r t-attached${i === this.ownerCursor ? ' sel' : ''}" data-act="owner" data-i="${i}">` +
+      `<span class="tui-num">${o.pid}</span><span>${esc(o.user)}</span><span>${esc(o.command)}</span><span>${esc(o.cmdline)}</span></div>`).join('');
+    return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-1" data-wheel>${head}${body}</div></div>` +
+      `<div class="tui-pane tui-pane-portside divider${focus ? ' focus' : ''}" data-act="pane" data-pane="side">` +
+      `<div class="tui-hdr${focus ? ' accent' : ''}">Attached Processes</div>` +
+      `<div class="tui-rows" data-scroll="owners">${ohead}${obody}</div></div>`;
   }
 
   _containersView(rows) {
-    let table = `<div class="tui-r t-containers head"><span>ID</span><span>Name ↑</span><span>Runtime</span><span>Image</span><span>Status</span><span>Ports</span><span>Command</span></div>`;
-    let body = '';
-    rows.forEach((c, i) => {
-      const id = (c.id || '').slice(0, 12);
-      body += `<div class="tui-r t-containers${i === this.sel ? ' sel' : ''}" data-i="${i}">` +
-        `<span>${escapeHtml(id)}</span><span>${escapeHtml(c.name)}</span><span>${escapeHtml(c.runtime || 'docker')}</span>` +
-        `<span>${escapeHtml(c.image)}</span><span>${escapeHtml(c.status || c.state)}</span><span>${escapeHtml(c.ports || '—')}</span>` +
-        `<span>${escapeHtml(c.command || '')}</span></div>`;
-    });
-    if (!rows.length) body = '<div class="tui-empty">no containers</div>';
-    return `<div class="tui-pane tui-pane-list"><div class="tui-rows">${table}${body}</div></div>`;
+    const sel = this._cursorOf(CONTAINERS, rows);
+    const head = this._head('t-containers', [['ID', 'id'], ['Name', 'name'], ['Runtime', 'runtime'], ['Image', 'image'], ['Status', 'status'], ['Ports', ''], ['Command', '']],
+      this.sort[CONTAINERS], true);
+    const body = rows.map(({ c }, i) =>
+      `<div class="tui-r t-containers${i === sel ? ' sel' : ''}" data-act="row" data-i="${i}">` +
+      `<span>${esc(shortId(c.id))}</span><span>${esc(c.name || '')}</span><span>${esc(c.runtime || '')}</span>` +
+      `${midCell(c.image || '')}<span>${esc(c.status || '')}</span><span>${esc(c.ports || '')}</span>${midCell(c.command || '')}</div>`).join('');
+    return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-2" data-wheel>${head}${body}</div></div>`;
   }
 
   _locksView(rows) {
-    let table = `<div class="tui-r t-locks head"><span class="tui-num">PID</span><span>Process</span><span>Type</span><span>Mode</span><span>Path</span></div>`;
-    let body = '';
-    rows.forEach((l, i) => {
-      body += `<div class="tui-r t-locks${i === this.sel ? ' sel' : ''}" data-i="${i}">` +
-        `<span class="tui-num">${l.pid}</span><span>${escapeHtml(l.process)}</span><span>${escapeHtml(l.type)}</span>` +
-        `<span>${escapeHtml(l.mode)}</span><span>${escapeHtml(l.path)}</span></div>`;
-    });
-    if (!rows.length) body = '<div class="tui-empty">no file locks</div>';
-    return `<div class="tui-pane tui-pane-list"><div class="tui-rows">${table}${body}</div></div>`;
+    const sel = this._cursorOf(LOCKS, rows);
+    const head = this._head('t-locks', [['PID', 'pid', 1], ['Process', 'process'], ['Type', 'type'], ['Mode', 'mode'], ['Path', 'path']], this.sort[LOCKS], true);
+    const body = rows.map(({ l }, i) =>
+      `<div class="tui-r t-locks${i === sel ? ' sel' : ''}" data-act="row" data-i="${i}">` +
+      `<span class="tui-num">${l.pid}</span><span>${esc(l.process || '')}</span><span>${esc(l.type || '')}</span>` +
+      `<span>${esc(l.mode || '')}</span>${midCell(l.path || '')}</div>`).join('');
+    return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-3" data-wheel>${head}${body}</div></div>`;
   }
 
-  // ---- detail view -----------------------------------------------------
-
-  _renderDetail() {
-    const badge = this.detailContainer
-      ? `<span class="tui-pidbadge">ID ${escapeHtml((this.detailContainer.id || '').slice(0, 12))}</span>`
-      : `<span class="tui-pidbadge">PID ${this.detailPid}</span>`;
-
-    let main;
-    if (this.detailContainer) {
-      main = `<div class="tui-pane tui-pane-detail"><div class="tui-hdr accent">Container Detail</div>` +
-        `<div class="tui-body-scroll"><pre>${this._containerDetailHtml(this.detailContainer)}</pre></div></div>`;
-    } else {
-      const detailFocused = this.detailFocus === 'detail';
-      main =
-        `<div class="tui-pane tui-pane-detail"><div class="tui-hdr ${detailFocused ? 'accent' : ''}">Process Detail</div>` +
-        `<div class="tui-body-scroll"><pre>${this._processDetailHtml(this.detailPid)}</pre></div></div>` +
-        `<div class="tui-pane tui-pane-env divider${detailFocused ? '' : ' focus'}"><div class="tui-hdr ${detailFocused ? '' : 'accent'}">Environment Variables</div>` +
-        `<div class="tui-body-scroll"><pre>${this._envHtml(this.detailPid)}</pre></div></div>`;
+  // actionFooter: the menu, a confirmation, or the renice prompt.
+  _actionFooter() {
+    const label = esc(targetLabel(this.actionTarget));
+    const p = this.pendingAction;
+    if (p === 'nice') {
+      return ['confirm', `Nice value for ${label} (−20…19): <span class="tui-plain">${inputHtml(this.reniceInput, NICE_PLACEHOLDER, true)}</span>`];
     }
+    if (p) return ['confirm', `${CONFIRM_VERBS[p]} ${label}? [y]es / [n]o`];
+    return ['actions', `Esc/q: cancel | ${label} → [k]ill  [t]erm  [p]ause  [r]esume  [n]ice`];
+  }
 
-    this.root.innerHTML = `
-      <div class="tui-window" role="dialog" aria-label="witr process detail">
+  // actionTargetLine: in the list, which re-sorts as it refreshes, the
+  // target is spelled out above the prompt.
+  _actionTargetHtml() {
+    const t = this.actionTarget;
+    const [rel] = relStarted(t.startedAgo);
+    const base = `Target: ${targetLabel(t)} · user ${t.user || ''} · started ${rel}`;
+    return `<div class="tui-status tui-action-target" data-target-line data-base="${escAttr(base)}" data-cmd="${escAttr(t.cmdline || '')}">${esc(base)}</div>`;
+  }
+
+  // viewProcessDetail / viewContainerDetail.
+  _detailView() {
+    const d = this.detail;
+    let badge = '';
+    let main;
+    let foot;
+    let footClass = '';
+    if (d.kind === 'container') {
+      const id = shortId(d.container.id);
+      if (id) badge = `<span class="tui-pidbadge">ID ${esc(id)}</span>`;
+      main = `<div class="tui-pane tui-pane-full"><div class="tui-hdr accent" data-arrows="detail" data-base="Container Detail">Container Detail</div>` +
+        `<div class="tui-body-scroll" data-scroll="detail"><pre>${d.html}</pre></div></div>`;
+      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll');
+    } else {
+      badge = `<span class="tui-pidbadge">PID ${d.pid}</span>`;
+      const envFocus = this.detailFocus === 'env';
+      let env;
+      if (d.env == null) env = '<span class="tui-muted">Can\'t read the environment (insufficient permissions).</span>';
+      else if (!d.env.length) env = '<span class="tui-muted">No environment variables found.</span>';
+      else env = d.env.map((v) => esc(v)).join('\n');
+      main =
+        `<div class="tui-pane tui-pane-detail" data-act="pane" data-pane="detail"><div class="tui-hdr${envFocus ? '' : ' accent'}" data-arrows="detail" data-base="Process Detail">Process Detail</div>` +
+        `<div class="tui-body-scroll" data-scroll="detail"><pre>${d.html}</pre></div></div>` +
+        `<div class="tui-pane tui-pane-env divider${envFocus ? ' focus' : ''}" data-act="pane" data-pane="env"><div class="tui-hdr${envFocus ? ' accent' : ''}" data-arrows="env" data-base="Environment Variables">Environment Variables</div>` +
+        `<div class="tui-body-scroll" data-scroll="env"><pre>${env}</pre></div></div>`;
+      if (this._acting() && this.actionTarget) [footClass, foot] = this._actionFooter();
+      else if (this.statusMsg) { footClass = 'err'; foot = esc(this.statusMsg); }
+      else foot = this._listFooter('a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll');
+    }
+    return `
+      <div class="tui-window" role="dialog" aria-label="witr detail">
         <div class="tui-top">
-          <span class="tui-brand" data-home title="Back to processes">witr</span>${badge}
-          <button class="tui-x" data-close title="Back (q)">✕</button>
+          <span class="tui-brand" data-act="home" title="Back to processes">witr</span>${badge}
+          <button class="tui-x" data-close title="Quit (Ctrl+C)">✕</button>
         </div>
         <div class="tui-spacer"></div>
         <div class="tui-main">${main}</div>
-        <div class="tui-foot ${this._detailFootClass()}">${this._detailFooter()}</div>
-      </div>
-      ${DISCLAIMER}`;
-    // Scroll-position arrows (↓/↑/↕) on each pane header, like the real TUI.
-    this._updateDetailArrows();
-    this.root.querySelectorAll('.tui-body-scroll').forEach((el) =>
-      el.addEventListener('scroll', () => this._updateDetailArrows()));
-  }
-
-  _updateDetailArrows() {
-    this.root.querySelectorAll('.tui-pane').forEach((pane) => {
-      const hdr = pane.querySelector('.tui-hdr');
-      const sc = pane.querySelector('.tui-body-scroll');
-      if (!hdr || !sc) return;
-      const base = hdr.dataset.base || hdr.textContent.replace(/ [↓↑↕]$/, '');
-      hdr.dataset.base = base;
-      let arrow = '';
-      if (sc.scrollHeight > sc.clientHeight + 1) {
-        const atTop = sc.scrollTop <= 1;
-        const atBottom = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 1;
-        arrow = (!atTop && !atBottom) ? ' ↕' : (atTop ? ' ↓' : ' ↑');
-      }
-      hdr.textContent = base + arrow;
-    });
-  }
-
-  _detailFootClass() {
-    if (this.actionMenuOpen) return 'actions';
-    if (this.pendingAction) return 'confirm';
-    if (this.statusMsg) return 'err';
-    return '';
-  }
-
-  _actionLabel() {
-    const t = this.actionTarget;
-    return `${escapeHtml(t.command)} (PID ${t.pid})`;
-  }
-
-  _actionFooter() {
-    if (this.pendingAction) {
-      const verb = { kill: 'Kill', term: 'Terminate', pause: 'Pause', resume: 'Resume', nice: 'Renice' }[this.pendingAction];
-      return `${verb} ${this._actionLabel()}? [y]es / [n]o`;
-    }
-    return `Esc/q: cancel | ${this._actionLabel()} → [k]ill  [t]erm  [p]ause  [r]esume  [n]ice`;
-  }
-
-  // In the list, the highlighted row alone doesn't prove which process was
-  // picked, so the target is spelled out above the prompt.
-  _actionTargetHtml() {
-    const t = this.actionTarget;
-    const started = fmtStarted(this.engine.now() - (t.startedAgo || 0) * 1000);
-    return `<div class="tui-status tui-action-target">Target: ${this._actionLabel()} · user ${escapeHtml(t.user || '')}` +
-      ` · started ${escapeHtml(started)} · ${escapeHtml(t.cmdline || t.command)}</div>`;
-  }
-
-  _detailFooter() {
-    if (this._acting()) return this._actionFooter();
-    if (this.statusMsg) return escapeHtml(this.statusMsg);
-    const help = this.detailContainer
-      ? 'Esc/q: Back | Up/Down: Scroll'
-      : 'a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll';
-    return `<span class="tui-help">${escapeHtml(help)}</span><span class="tui-ver">${escapeHtml(this.version)}</span>`;
-  }
-
-  _processDetailHtml(pid) {
-    // The real TUI shows the *verbose*, *colorized* standard output in the pane.
-    const res = this.engine.run({ targets: [{ type: 'pid', value: String(pid) }], flags: { verbose: true, color: true } });
-    return ansiToHtml((res.text || '').replace(/\n$/, ''));
-  }
-
-  _envHtml(pid) {
-    const proc = this.engine.procByPid.get(pid);
-    const env = (proc && proc.env) || [];
-    if (!env.length) return '<span class="tui-muted">No environment variables found.</span>';
-    return env.map((e) => escapeHtml(e)).join('\n');
-  }
-
-  _containerDetailHtml(c) {
-    const lines = [];
-    const add = (k, v) => { if (v) lines.push(`<span class="tui-sec">${k}</span>  ${escapeHtml(String(v))}`); };
-    add('Name', c.name); add('Image', c.image); add('Runtime', c.runtime); add('State', c.state);
-    add('Status', c.status); add('Health', c.health); add('Ports', c.ports); add('Networks', c.networks);
-    add('Mounts', c.mounts);
-    if (c.composeProject) add('Compose', `${c.composeProject}/${c.composeService}`);
-    add('Config', c.composeConfigFile); add('Command', c.command);
-    return lines.join('\n');
+        <div class="tui-foot ${footClass}">${foot}</div>
+      </div>`;
   }
 }
 
-function fmtStarted(ms) {
-  if (ms == null) return '';
-  const d = new Date(ms);
-  const mo = MONTHS[d.getUTCMonth()];
-  const da = String(d.getUTCDate()).padStart(2, '0');
-  const h = String(d.getUTCHours()).padStart(2, '0');
-  const mi = String(d.getUTCMinutes()).padStart(2, '0');
-  const s = String(d.getUTCSeconds()).padStart(2, '0');
-  return `${mo} ${da} ${h}:${mi}:${s}`;
+// ---- keys ------------------------------------------------------------------
+
+const NAMED_KEYS = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+  Enter: 'enter', Escape: 'esc', Backspace: 'backspace', Delete: 'delete',
+  Home: 'home', End: 'end', PageUp: 'pgup', PageDown: 'pgdown', Tab: 'tab', ' ': 'space',
+};
+
+// keyName names a key press as bubbletea's KeyPressMsg.String() does:
+// "up", "enter", "shift+tab", "ctrl+c", "a", "G", or '' for one the TUI
+// never sees (a bare modifier, a function key).
+function keyName(e) {
+  let base = NAMED_KEYS[e.key];
+  if (!base) {
+    if ([...e.key].length !== 1) return '';
+    base = e.key;
+  }
+  let mods = '';
+  if (e.ctrlKey) mods += 'ctrl+';
+  if (e.altKey) mods += 'alt+';
+  if (mods) {
+    // Alt changes the letter a Mac types; the key's place doesn't change.
+    if (/^Key[A-Z]$/.test(e.code || '')) base = e.code.slice(3).toLowerCase();
+    return mods + base;
+  }
+  if (e.shiftKey && NAMED_KEYS[e.key] && base !== 'space') return 'shift+' + base;
+  return base;
 }
 
+// tableMove: what bubbles' table KeyMap does with k, as a row delta or an
+// end; null for a key it doesn't bind.
+function tableMove(k, page) {
+  switch (k) {
+    case 'k': return -1;
+    case 'j': return 1;
+    case 'b': case 'pgup': return -page;
+    case 'f': case 'pgdown': case 'space': return page;
+    case 'u': case 'ctrl+u': return -Math.floor(page / 2);
+    case 'd': case 'ctrl+d': return Math.floor(page / 2);
+    case 'home': case 'g': return 'top';
+    case 'end': case 'G': return 'bottom';
+    default: return null;
+  }
+}
+
+// ---- textInput (input.go) --------------------------------------------------
+
+function newInput(limit) { return { value: '', pos: 0, focus: false, limit }; }
+
+// sanitizeInput: one line, without control characters.
+function sanitizeInput(s) {
+  return [...s].map((c) => (c === '\t' || c === '\r' || c === '\n' ? ' ' : c))
+    .filter((c) => !/[\u0000-\u001f\u007f-\u009f�]/.test(c)).join('');
+}
+
+function setInputValue(inp, s) {
+  const v = [...sanitizeInput(s)].slice(0, inp.limit);
+  inp.value = v.join('');
+  inp.pos = v.length;
+}
+
+function insertText(inp, s) {
+  const v = [...inp.value];
+  const add = [...sanitizeInput(s)].slice(0, Math.max(0, inp.limit - v.length));
+  v.splice(inp.pos, 0, ...add);
+  inp.value = v.join('');
+  inp.pos += add.length;
+}
+
+const isSpace = (c) => /\s/.test(c);
+
+// applyKey: shell-style editing keys, or the key's text.
+function applyInputKey(inp, k) {
+  const v = [...inp.value];
+  let pos = inp.pos;
+  const back = () => { let i = pos; while (i > 0 && isSpace(v[i - 1])) i--; while (i > 0 && !isSpace(v[i - 1])) i--; return i; };
+  const fwd = () => { let i = pos; while (i < v.length && isSpace(v[i])) i++; while (i < v.length && !isSpace(v[i])) i++; return i; };
+  switch (k) {
+    case 'alt+backspace': case 'ctrl+w': { const i = back(); v.splice(i, pos - i); pos = i; break; }
+    case 'backspace': case 'ctrl+h': if (pos > 0) { v.splice(pos - 1, 1); pos--; } break;
+    case 'alt+left': case 'ctrl+left': case 'alt+b': pos = back(); break;
+    case 'left': case 'ctrl+b': pos = Math.max(0, pos - 1); break;
+    case 'alt+right': case 'ctrl+right': case 'alt+f': pos = fwd(); break;
+    case 'right': case 'ctrl+f': pos = Math.min(v.length, pos + 1); break;
+    case 'home': case 'ctrl+a': pos = 0; break;
+    case 'end': case 'ctrl+e': pos = v.length; break;
+    case 'delete': case 'ctrl+d': if (pos < v.length) v.splice(pos, 1); break;
+    case 'ctrl+k': v.length = pos; break;
+    case 'ctrl+u': v.splice(0, pos); pos = 0; break;
+    case 'alt+delete': case 'alt+d': { const i = fwd(); v.splice(pos, i - pos); break; }
+    default:
+      if (k === 'space' || [...k].length === 1) { insertText(inp, k === 'space' ? ' ' : k); return; }
+      return;
+  }
+  inp.value = v.join('');
+  inp.pos = pos;
+}
+
+// View: the prompt, then the text with a block cursor while focused, or the
+// placeholder, its first character under the cursor.
+function inputHtml(inp, placeholder, plainPrompt) {
+  const prompt = `<span class="${plainPrompt ? 'tui-plain' : 'tui-prompt'}">&gt; </span>`;
+  const cursor = (c, cls) => (inp.focus ? `<span class="tui-cursor">${esc(c)}</span>` : cls ? `<span class="${cls}">${esc(c)}</span>` : esc(c));
+  if (!inp.value && placeholder) {
+    const [first, ...rest] = [...placeholder];
+    return prompt + cursor(first, 'tui-muted') + `<span class="tui-muted">${esc(rest.join(''))}</span>`;
+  }
+  const v = [...inp.value];
+  return prompt + esc(v.slice(0, inp.pos).join('')) + cursor(v[inp.pos] || ' ') + esc(v.slice(inp.pos + 1).join(''));
+}
+
+// validateNiceValue: strconv.Atoi of the trimmed text, within −20…19.
+function validateNiceValue(s) {
+  const n = atoi(s.trim());
+  if (n === null) return { err: 'not a number' };
+  if (n < -20 || n > 19) return { err: 'out of range (−20…19)' };
+  return { val: n };
+}
+
+// atoi is strconv.Atoi: an optional sign and decimal digits, or null.
+function atoi(s) {
+  if (!/^[+-]?\d+$/.test(s)) return null;
+  const n = parseInt(s, 10);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+// ---- data helpers ----------------------------------------------------------
+
+function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
 function rss(p) { return (p.memory && p.memory.rss) || 0; }
+function shortId(id) { return (id || '').slice(0, 12); }
 
+// processMatches: name, PID, user or command line.
+function processMatches(p, filter) {
+  return (p.command || '').toLowerCase().includes(filter) || String(p.pid).includes(filter) ||
+    (p.user || '').toLowerCase().includes(filter) || (p.cmdline || '').toLowerCase().includes(filter);
+}
+
+// nameMatch: the first process named name, or else the first whose name
+// contains it.
+function nameMatch(procs, name) {
+  const lower = name.toLowerCase();
+  const i = procs.findIndex((p) => (p.command || '').toLowerCase() === lower);
+  return i >= 0 ? i : procs.findIndex((p) => (p.command || '').toLowerCase().includes(lower));
+}
+
+// comparePorts: by the column, then port, protocol, address, state and PID.
+function comparePorts(a, b, col) {
+  const low = (s) => s.toLowerCase();
+  let n = 0;
+  if (col === 'proto') n = cmp(low(a.protocol), low(b.protocol));
+  else if (col === 'addr') n = cmp(low(a.address), low(b.address));
+  else if (col === 'state') n = cmp(low(a.state), low(b.state));
+  return n || cmp(a.port, b.port) || cmp(low(a.protocol), low(b.protocol)) ||
+    cmp(low(a.address), low(b.address)) || cmp(low(a.state), low(b.state)) || cmp(a.pid, b.pid);
+}
+
+// The protocol as Linux's ListOpenPorts names it: an IPv6 socket comes from
+// /proc/net/tcp6 or udp6.
+function protocolOf(s) {
+  const p = (s.protocol || 'TCP').toUpperCase();
+  return (s.address || '').includes(':') && !p.endsWith('6') ? p + '6' : p;
+}
+
+// mergeLocksAndOpenFiles: a lock wins over an open file of the same PID and path.
+function mergeLocksAndOpenFiles(locks, opens) {
+  const seen = new Set(locks.map((l) => `${l.pid}\u0000${l.path}`));
+  return [...locks, ...opens.filter((o) => !seen.has(`${o.pid}\u0000${o.path}`)).map((o) => ({ type: 'OPEN', ...o }))];
+}
+
+// output.ParentGap.
+function parentGap(chain, i) {
+  const p = chain[i];
+  if (!p.parentExited) return '';
+  if (i === 0 && p.ppid > 0) return `? (parent pid ${p.ppid} exited)`;
+  return '? (original parent exited)';
+}
+
+// output.ChainName.
+function chainName(p) { return p.command || p.cmdline || '(unknown)'; }
+
+function snapshot(p) {
+  return { pid: p.pid, command: p.command || '', user: p.user || '', cmdline: p.cmdline || '', startedAgo: p.startedAgo };
+}
+
+// actionTargetLabel.
+function targetLabel(t) { return `${t.command} (PID ${t.pid})`; }
+
+// A stopped process as the kernel shows it (proc health "stopped", and
+// source.Warnings' "Process is stopped (T state)"), until SIGCONT. A zombie
+// stays a zombie.
+function setStopped(p, on) {
+  if (!p || p.health === 'zombie') return;
+  if (on) {
+    if (p.health === 'stopped') return;
+    Object.defineProperty(p, '_running', { value: { health: p.health, warnings: p.warnings }, configurable: true, enumerable: false });
+    const w = [...(p.warnings || [])];
+    const at = w.findIndex((x) => HEALTH_WARNINGS.includes(x));
+    if (at >= 0) w[at] = STOPPED_WARNING;
+    else w.splice(w.filter((x) => / has restarted \d+ times$/.test(x)).length, 0, STOPPED_WARNING);
+    p.health = 'stopped';
+    p.warnings = w;
+  } else if (p.health === 'stopped') {
+    const was = p._running || {};
+    if (was.health === undefined) delete p.health; else p.health = was.health;
+    if (was.warnings === undefined) delete p.warnings; else p.warnings = was.warnings;
+    delete p._running;
+  }
+}
+
+// output.FormatStartedAt's relative half.
+function relStarted(startedAgo) {
+  if (startedAgo == null) return ['unknown'];
+  const hours = startedAgo / 3600;
+  if (hours >= 48) return [`${Math.floor(Math.floor(hours) / 24)} days ago`];
+  if (hours >= 24) return ['1 day ago'];
+  if (hours >= 2) return [`${Math.floor(hours)} hours ago`];
+  if (startedAgo >= 3600) return ['1 hour ago'];
+  const mins = Math.floor(startedAgo / 60);
+  return [mins > 0 ? `${mins} min ago` : 'just now'];
+}
+
+// The Started column's "Jan 02 15:04:05" (the playground's box runs in UTC).
+function fmtStarted(ms) {
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+}
+
+// formatBytes.
 function fmtBytes(n) {
   const unit = 1024;
   if (n < unit) return `${n} B`;
-  let div = unit, exp = 0;
-  for (let m = Math.floor(n / unit); m >= unit; m = Math.floor(m / unit)) { div *= unit; exp++; }
+  let div = unit;
+  let exp = 0;
+  for (let m = Math.floor(n / unit); m >= unit && exp < 5; m = Math.floor(m / unit)) { div *= unit; exp++; }
   return `${(n / div).toFixed(1)} ${'KMGTPE'[exp]}B`;
 }
 
-function escapeHtml(s) {
+// truncateMiddle: the head and tail of s around an ellipsis, when it's wider
+// than n columns.
+function truncateMiddle(s, n) {
+  const c = [...s];
+  if (c.length <= n) return s;
+  if (n <= 1) return '…';
+  if (n < 8) return c.slice(0, n - 1).join('') + '…';
+  const keep = n - 1;
+  const head = Math.floor(keep / 2);
+  return c.slice(0, head).join('') + '…' + c.slice(c.length - (keep - head)).join('');
+}
+
+// A cell whose text is cut in the middle to fit (truncateMiddle).
+function midCell(s) { return `<span data-mid="${escAttr(s)}">${esc(s)}</span>`; }
+
+// reveal scrolls box as little as it takes to show el below a header of top
+// pixels (or from the line at from, when given).
+function reveal(box, el, top, from) {
+  const y = from != null && from < el.offsetTop ? from : el.offsetTop;
+  const bottom = el.offsetTop + el.offsetHeight;
+  if (y - top < box.scrollTop) box.scrollTop = y - top;
+  else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
+}
+
+function lineHeight(el) { return parseFloat(getComputedStyle(el).lineHeight) || 18.75; }
+
+function esc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
+function escAttr(s) { return esc(s).replace(/"/g, '&quot;'); }

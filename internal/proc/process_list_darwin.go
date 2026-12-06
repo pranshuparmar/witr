@@ -4,12 +4,12 @@ package proc
 
 import (
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -21,7 +21,7 @@ func ListProcesses() ([]model.Process, error) {
 	// "Microsoft Teams") which breaks the strings.Fields column parse used below;
 	// it is fetched separately via readPIDCommMap() so the display name is taken
 	// from an unambiguous source rather than re-derived from the space-joined args.
-	cmd := exec.Command("ps", "-axo", "pid,ppid,user,lstart,%cpu,rss,%mem,args")
+	cmd := sysbin.Command("ps", "-axo", "pid,ppid,user,lstart,%cpu,rss,%mem,args")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
 	if err != nil {
@@ -30,6 +30,7 @@ func ListProcesses() ([]model.Process, error) {
 	}
 
 	commMap := readPIDCommMap()
+	pathBuf := make([]byte, procPIDPathInfoMaxSize)
 
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 
@@ -74,11 +75,22 @@ func ListProcesses() ([]model.Process, error) {
 		if len(fields) > 11 {
 			cmdline = strings.Join(fields[11:], " ")
 		}
+		if args, _, err := procArgs(pid); err == nil {
+			if c := argvCommandLine(args); c != "" {
+				cmdline = c
+			}
+		}
 
-		// Prefer the comm value (full executable path on macOS, captured
-		// separately so embedded spaces survive) over an args-based extractor
-		// which would mis-split paths like "/Applications/Microsoft Teams.app/...".
-		displayName := binaryBasename(commMap[pid])
+		// Name the process after the file it runs, as ReadProcess does: a
+		// process that rewrites its title (PM2's "PM2 v7: God Daemon
+		// (/Users/…/.pm2)") changes what ps calls comm, but not that. Then
+		// ps's comm (the full path on macOS, read separately so spaces
+		// survive), then the args, which mis-split paths like
+		// "/Applications/Microsoft Teams.app/...".
+		displayName := binaryBasename(executablePath(pid, pathBuf))
+		if displayName == "" {
+			displayName = binaryBasename(commMap[pid])
+		}
 		if displayName == "" {
 			displayName = extractExecutableName(cmdline)
 		}
@@ -88,7 +100,8 @@ func ListProcesses() ([]model.Process, error) {
 		if displayName == "" {
 			continue
 		}
-		if cmdline == "" {
+		displayName = undefunct(pid, displayName)
+		if cmdline == "" || cmdline == defunctName {
 			cmdline = displayName
 		}
 
@@ -112,11 +125,12 @@ func ListProcesses() ([]model.Process, error) {
 // for child/descendant discovery. We avoid full ReadProcess calls to keep
 // this path fast and to reduce permission-sensitive reads.
 func ListProcessSnapshot() ([]model.Process, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,comm=").Output()
+	out, err := toolCommand("ps", "-axo", "pid=,ppid=,comm=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("ps process list: %w", err)
 	}
 
+	pathBuf := make([]byte, procPIDPathInfoMaxSize)
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	processes := make([]model.Process, 0, len(lines))
 	for _, line := range lines {
@@ -137,7 +151,18 @@ func ListProcessSnapshot() ([]model.Process, error) {
 			continue
 		}
 
-		command := strings.Join(fields[2:], " ")
+		// A process is named after the file it runs everywhere else
+		// (Process.Command, the ancestry, the TUI list), so children in
+		// --tree read the same way. ps's comm, the fallback, follows argv[0]
+		// and is vis-encoded ("\040-." for U+202E).
+		command := binaryBasename(executablePath(pid, pathBuf))
+		if command == "" {
+			command = strings.Join(fields[2:], " ")
+			if base := binaryBasename(command); base != "" {
+				command = base
+			}
+			command = undefunct(pid, command)
+		}
 		processes = append(processes, model.Process{
 			PID:     pid,
 			PPID:    ppid,

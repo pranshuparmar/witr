@@ -1,0 +1,349 @@
+package pipeline
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/user"
+	"runtime"
+	"slices"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/sysbin"
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// AllConfig configures AnalyzeAll.
+type AllConfig struct {
+	Verbose bool
+	Tree    bool
+	// Env sends a process whose environment can't be read to the errors
+	// instead of the results, for --env.
+	Env bool
+	// Only, when set, limits the run to these PIDs: what the name, PID, port
+	// and file filters found.
+	Only map[int]bool
+	// Containers adds the processes running in these containers to Only.
+	Containers []ContainerTarget
+	Filter     snapshot.Filter
+	// OnStart, when set, receives the snapshot's header (when and where it was
+	// taken) once the processes are listed, before any result.
+	OnStart func(model.Snapshot)
+	// OnResult, when set, receives each matching result in PID order as soon
+	// as it is known, so output can stream.
+	OnResult func(model.Result)
+	// Discard leaves the results out of the snapshot, for a caller that has
+	// all it needs from OnResult; a long run then holds none of them.
+	Discard bool
+}
+
+// ContainerTarget is a container a target filter found: by name with
+// --container, or as the container publishing a --port.
+type ContainerTarget struct {
+	Match  *model.ContainerMatch
+	Target model.Target
+}
+
+// The live lookups AnalyzeAll makes, as variables so tests needn't read the
+// system.
+var (
+	listAll            = procpkg.ListAll
+	startedAt          = processStart
+	analyze            = AnalyzePID
+	containerProcesses = procpkg.ContainerProcesses
+	gone               = procpkg.Gone
+	elevated           = procpkg.Elevated
+	prefetch           = procpkg.Prefetch
+	lookupUser         = func(name string) error { _, err := sysbin.LookupUser(name); return err }
+	// orphansKeepParentPID is whether an orphan keeps its exited parent's
+	// PID, as on Windows. Elsewhere it is re-parented, so a listed
+	// descendant of witr is always witr's own.
+	orphansKeepParentPID = runtime.GOOS == "windows"
+)
+
+// AnalyzeAll explains every running process at one moment, except witr itself,
+// what it started, and the kernel's own processes: the same analysis AnalyzePID gives one
+// process, with lookups shared across the run. Processes that exit before
+// their turn are left out; ones that can't be read are listed in Errors.
+// targeted counts the processes the target filters (Only, Containers) found,
+// before the other filters; without target filters it is every process.
+func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
+	end := batch.Begin()
+	defer end()
+
+	list, err := listAll()
+	if err != nil {
+		return model.Snapshot{}, 0, fmt.Errorf("can't list processes: %w", err)
+	}
+	snap = model.Snapshot{CapturedAt: time.Now(), BootedAt: procpkg.BootTime()}
+	snap.Hostname, _ = os.Hostname()
+
+	parents := map[int]int{}
+	for _, p := range list {
+		parents[p.PID] = p.PPID
+	}
+	// witr and what it started (its console host on Windows) exist only
+	// because of this run.
+	ours := ownProcesses(list, parents)
+	var pids []int
+	for _, p := range list {
+		if !ours[p.PID] {
+			pids = append(pids, p.PID)
+		}
+	}
+	allowed := cfg.Only
+	if len(cfg.Containers) > 0 {
+		allowed = maps.Clone(cfg.Only)
+		if allowed == nil {
+			allowed = map[int]bool{}
+		}
+		for _, c := range cfg.Containers {
+			in := containerProcesses(c.Match, pids)
+			if len(in) == 0 {
+				snap.Errors = append(snap.Errors, hiddenContainer(c))
+			}
+			for _, pid := range in {
+				allowed[pid] = true
+			}
+		}
+	}
+
+	snap.Total = len(pids)
+	if cfg.OnStart != nil {
+		cfg.OnStart(snap)
+	}
+	var todo []model.Process
+	for _, p := range list {
+		if ours[p.PID] {
+			continue
+		}
+		if allowed != nil && !allowed[p.PID] {
+			continue
+		}
+		targeted++
+		if len(cfg.Filter.Parents) > 0 && !descends(parents, p.PID, cfg.Filter.Parents) {
+			continue
+		}
+		todo = append(todo, p)
+	}
+	todoPIDs := make([]int, len(todo))
+	for i, p := range todo {
+		todoPIDs[i] = p.PID
+	}
+	prefetch(todoPIDs, cfg.Verbose)
+
+	unknownOwners := 0
+	var owners []string // the users the analysed processes run as
+	for _, p := range todo {
+		res, err := analyze(AnalyzeConfig{
+			PID:     p.PID,
+			Verbose: cfg.Verbose,
+			Tree:    cfg.Tree,
+			Target:  model.Target{Type: model.TargetPID, Value: strconv.Itoa(p.PID)},
+		})
+		if err != nil {
+			if !gone(p.PID) {
+				snap.Errors = append(snap.Errors, model.SnapshotError{PID: p.PID, Command: p.Command, Error: err.Error()})
+			}
+			continue
+		}
+		if len(cfg.Filter.Users) > 0 && (res.Process.User == "" || res.Process.User == snapshot.UnknownUser) {
+			unknownOwners++
+		}
+		owners = append(owners, res.Process.User)
+		if !cfg.Filter.Match(res) {
+			continue
+		}
+		if cfg.Env && (res.Process.EnvUnreadable || res.Process.EnvHidden != "") {
+			if gone(p.PID) {
+				continue
+			}
+			reason := "insufficient permissions"
+			if !res.Process.EnvUnreadable {
+				reason = res.Process.EnvHidden
+			}
+			snap.Errors = append(snap.Errors, model.SnapshotError{
+				PID:     p.PID,
+				Command: res.Process.Command,
+				Error:   "can't read its environment (" + reason + ")",
+			})
+			continue
+		}
+		if !cfg.Discard {
+			snap.Results = append(snap.Results, res)
+		}
+		if cfg.OnResult != nil {
+			cfg.OnResult(res)
+		}
+	}
+	snap.Notes = append(snap.Notes, unmatchableNotes(cfg.Filter, list, owners)...)
+	if unknownOwners > 0 {
+		snap.Notes = append(snap.Notes, unknownOwnersNote(unknownOwners))
+	}
+	return snap, targeted, nil
+}
+
+// unmatchableNotes names the filter values that can match nothing, which
+// would otherwise leave only "0 of N match": a --user that no process runs
+// as and that names no user on this system (a typo, say), and a --parent
+// that isn't running. A uid is taken as given. The process list carries no
+// owners on most systems, so the analysed processes' owners count too: the
+// lookup doesn't know every account a process runs as (Windows' Font Driver
+// Host\UMFD-0, NT SERVICE\TrustedInstaller), and only its answer that no
+// account has the name counts. When the system's name services couldn't be
+// asked (a NIS or LDAP server that doesn't answer), the note says that
+// instead: the user's processes then show by uid, which the name can't match.
+func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) []string {
+	var notes []string
+	for _, u := range f.Users {
+		if _, err := strconv.Atoi(u); err == nil {
+			continue
+		}
+		runsAs := func(owner string) bool { return snapshot.UserIs(u, owner) }
+		if slices.ContainsFunc(list, func(p model.Process) bool { return runsAs(p.User) }) || slices.ContainsFunc(owners, runsAs) {
+			continue
+		}
+		var unasked *sysbin.NameServicesError
+		switch err := lookupUser(u); {
+		case noSuchUser(err):
+			notes = append(notes, fmt.Sprintf("--user %q: no such user on this system", u))
+		case errors.As(err, &unasked):
+			notes = append(notes, fmt.Sprintf("--user %q: can't ask the system's name services (%v), so processes shown by its uid don't match", u, unasked.Err))
+		}
+	}
+	for _, pid := range f.Parents {
+		if gone(pid) {
+			notes = append(notes, fmt.Sprintf("--parent %d: no such process is running", pid))
+		}
+	}
+	return notes
+}
+
+// noSuchUser reports whether a user lookup failed because no account has the
+// name. Other failures say nothing about the user: Windows can't look up some
+// accounts processes run as at all (Window Manager\DWM-1: "The RPC server is
+// unavailable"). Windows answers a name no account has with
+// ERROR_NONE_MAPPED rather than user.UnknownUserError.
+func noSuchUser(err error) bool {
+	var unknown user.UnknownUserError
+	return errors.As(err, &unknown) || runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1332))
+}
+
+// unknownOwnersNote says that --user can't match n processes. Running witr
+// with full access is suggested only when it doesn't have it already: then
+// nothing would read them.
+func unknownOwnersNote(n int) string {
+	note := fmt.Sprintf("the owners of %d processes couldn't be read, so --user can't match them", n)
+	include := " to include them"
+	if n == 1 {
+		note = "the owner of 1 process couldn't be read, so --user can't match it"
+		include = " to include it"
+	}
+	if !elevated() {
+		note += "; " + elevateHint() + include
+	}
+	return note
+}
+
+// elevateHint says how to run witr with full access on this OS.
+func elevateHint() string {
+	if runtime.GOOS == "windows" {
+		return "run witr as administrator"
+	}
+	return "run witr with sudo"
+}
+
+// hiddenContainer is the error for a container whose processes this host
+// can't see, such as one in Docker Desktop's VM. It points to the main
+// command, which shows such a container from what its runtime reports.
+func hiddenContainer(c ContainerTarget) model.SnapshotError {
+	name := c.Match.Name
+	if name == "" {
+		name = model.ShortContainerID(c.Match.ID)
+	}
+	if c.Target.Type == model.TargetPort {
+		return model.SnapshotError{
+			Target: &model.Target{Type: model.TargetPort, Value: c.Target.Value},
+			Error: fmt.Sprintf("port %s is published by container %s, whose processes aren't visible from here; witr --port %s shows the container",
+				c.Target.Value, name, c.Target.Value),
+		}
+	}
+	return model.SnapshotError{
+		Target: &model.Target{Type: model.TargetContainer, Value: name},
+		Error:  fmt.Sprintf("container %s has no process visible from here; witr --container %s shows the container", name, name),
+	}
+}
+
+// ownProcesses finds witr and what it started, by the listed parent PIDs.
+// Elsewhere that's all it takes. Windows doesn't re-parent an orphan, so a process keeps its exited parent's
+// PID, which witr or a process witr started may now reuse (explorer.exe names
+// userinit.exe's, csrss.exe and wininit.exe an smss.exe instance's), and it
+// and everything under it must stay in the run. So a process is witr's only
+// when it and each process between it and witr started no earlier than witr.
+// A start time that can't be read counts only for a process that has exited:
+// witr can read what it started, but not a protected process without
+// elevation.
+func ownProcesses(list []model.Process, parents map[int]int) map[int]bool {
+	self := os.Getpid()
+	var selfStart time.Time
+	ours := map[int]bool{self: true}
+	var mine func(pid int) bool
+	mine = func(pid int) bool {
+		if v, ok := ours[pid]; ok {
+			return v
+		}
+		ours[pid] = false // until known, so a loop of parent PIDs ends
+		if ppid, ok := parents[pid]; !ok || ppid <= 0 || !mine(ppid) {
+			return false
+		}
+		if !orphansKeepParentPID {
+			ours[pid] = true
+			return true
+		}
+		if selfStart.IsZero() {
+			selfStart = startedAt(self)
+		}
+		started := startedAt(pid)
+		ours[pid] = selfStart.IsZero() || !started.Before(selfStart) || started.IsZero() && gone(pid)
+		return ours[pid]
+	}
+	for _, p := range list {
+		mine(p.PID)
+	}
+	return ours
+}
+
+// processStart reads when pid started; zero when it can't be read.
+func processStart(pid int) time.Time {
+	p, err := procpkg.ReadProcess(pid)
+	if err != nil {
+		return time.Time{}
+	}
+	return p.StartedAt
+}
+
+// descends reports whether pid's parent chain, as listed, passes through one
+// of parents. The listing's parent PIDs aren't checked against reuse, so this
+// only narrows the run; Filter.Match decides on the checked ancestry.
+func descends(parents map[int]int, pid int, of []int) bool {
+	seen := map[int]bool{pid: true}
+	for {
+		ppid, ok := parents[pid]
+		if !ok || ppid <= 0 || seen[ppid] {
+			return false
+		}
+		for _, p := range of {
+			if ppid == p {
+				return true
+			}
+		}
+		seen[ppid] = true
+		pid = ppid
+	}
+}

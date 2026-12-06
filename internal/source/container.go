@@ -1,6 +1,7 @@
 package source
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -53,16 +54,30 @@ func detectContainer(ancestry []model.Process) *model.Source {
 		}
 	}
 
-	// Snap/Flatpak sandbox detection via environment variables
+	// Snap/Flatpak sandbox detection via environment variables, or, where
+	// they can't be read, the snap the process reader recognised. A snap's
+	// own systemd service (the lxd daemon) is systemd's to explain; the
+	// Container line still names the snap.
 	if len(ancestry) > 0 {
 		target := ancestry[len(ancestry)-1]
-		for _, e := range target.Env {
-			if strings.HasPrefix(e, "SNAP_NAME=") {
-				return &model.Source{
-					Type: model.SourceContainer,
-					Name: "snap",
-				}
+		// A jailed process: the kernel records its jail (FreeBSD).
+		if target.ContainerRuntime == "jail" {
+			return &model.Source{
+				Type: model.SourceContainer,
+				Name: "jail",
 			}
+		}
+		snap := target.Container == "snap" || strings.HasPrefix(target.Container, "snap: ")
+		for _, e := range target.Env {
+			snap = snap || strings.HasPrefix(e, "SNAP_NAME=")
+		}
+		if snap && !inSnapService(ancestry) {
+			return &model.Source{
+				Type: model.SourceContainer,
+				Name: "snap",
+			}
+		}
+		for _, e := range target.Env {
 			if strings.HasPrefix(e, "FLATPAK_ID=") {
 				return &model.Source{
 					Type: model.SourceContainer,
@@ -111,4 +126,19 @@ func detectLXCRuntime(ancestry []model.Process) string {
 		}
 	}
 	return "lxc" // fallback
+}
+
+// ContainerWarnings are the warnings about a container itself, for the view
+// shown when its processes aren't visible: the ones a process in it gets for
+// the container. Docker and Podman show a health state exactly when a
+// healthcheck is set.
+func ContainerWarnings(m *model.ContainerMatch) []string {
+	var w []string
+	if m.RestartCount > 5 {
+		w = append(w, fmt.Sprintf("Container has restarted %d times", m.RestartCount))
+	}
+	if (m.Runtime == "docker" || m.Runtime == "podman") && m.Health == "" {
+		w = append(w, "Container has no healthcheck configured")
+	}
+	return w
 }

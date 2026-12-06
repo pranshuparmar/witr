@@ -100,9 +100,9 @@ a.brand-mark:hover { text-decoration: underline; }
    explicit order below reproduces the original button order exactly. On mobile
    it becomes a dropdown behind the ☰ button. */
 .top-menu { display: contents; }
-#btn-menu { display: none; order: 8; }
+#btn-menu { display: none; order: 9; }
 #btn-theme { order: 1; } #btn-tui { order: 2; } #btn-tutorial { order: 3; }
-#btn-scenario { order: 4; } #btn-reset { order: 5; } #btn-install { order: 6; } .btn-star { order: 7; }
+#btn-scenario { order: 4; } #btn-reset { order: 5; } #btn-install { order: 6; } .lang-pick { order: 7; } .btn-star { order: 8; }
 
 .btn {
   border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text);
@@ -534,6 +534,7 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center;
   background: rgba(3,6,10,0.72); backdrop-filter: blur(5px); padding: 18px; }
 .tui.tui-open { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.tui:focus { outline: none; }
 .tui-disclaimer { flex: 0 0 auto; font-family: var(--sans); font-size: 11.5px; color: rgba(230,235,242,0.7); text-align: center; max-width: 90%; }
 .tui-window {
   /* light (default) */
@@ -566,14 +567,14 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui-spacer { height: 10px; flex: 0 0 auto; }
 /* status + input lines */
 .tui-status { flex: 0 0 auto; padding-left: 1px; color: var(--t-fg); }
-.tui-status.searching { color: var(--t-accent); }
 .tui-status.err { color: var(--t-error); font-weight: 700; }
 .tui-status.tui-action-target { margin-top: 6px; padding: 0 2px; background: var(--t-selbg); color: var(--t-selfg);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tui-input { flex: 0 0 auto; padding-left: 1px; margin-bottom: 8px; color: var(--t-fg); min-height: 1.5em; }
 .tui-input .tui-prompt { color: var(--t-accent); font-weight: 700; }
-.tui-caret { color: var(--t-accent); animation: tblink 1.1s step-end infinite; }
-@keyframes tblink { 50% { opacity: 0; } }
+/* the text inputs' block cursor (reverse video), and plain text in a styled line */
+.tui-cursor { background: var(--t-fg); color: var(--t-surface); }
+.tui-plain { color: var(--t-fg); font-weight: 400; }
 /* main split: list + side pane (or the two detail panes) */
 .tui-main { flex: 1 1 auto; min-height: 0; display: flex; gap: 0; }
 .tui-pane { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -582,19 +583,21 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui-pane-list { flex: 1 1 auto; }
 .tui-pane-side { flex: 0 0 31%; }
 .tui-pane-portside { flex: 0 0 47%; }
-.tui-pane-detail { flex: 1 1 62%; }
-.tui-pane-env { flex: 1 1 38%; }
+.tui-pane-detail { flex: 0 0 69%; }
+.tui-pane-env { flex: 1 1 auto; min-width: 0; }
+.tui-pane-full { flex: 1 1 auto; }
 /* pane / table headers: accent, bold, underlined */
 .tui-hdr { flex: 0 0 auto; color: var(--t-headerdim); font-weight: 700; border-bottom: 1px solid var(--t-border);
   padding: 0 2px 3px; margin-bottom: 4px; white-space: nowrap; }
 .tui-hdr.accent { color: var(--t-accent); border-bottom-color: var(--t-accent); }
 /* table rows */
-.tui-rows { flex: 1 1 auto; overflow-y: auto; overflow-x: auto; }
-.tui-r { display: grid; grid-template-columns: 52px 80px 118px 62px 138px 118px minmax(120px, 1fr); gap: 8px;
+.tui-rows { flex: 1 1 auto; overflow-y: auto; overflow-x: auto; position: relative; }
+.tui-r { display: grid; grid-template-columns: 52px 80px 140px 62px 124px 118px minmax(120px, 1fr); gap: 8px;
   padding: 0 2px; white-space: nowrap; cursor: pointer; }
 .tui-r > span { overflow: hidden; text-overflow: ellipsis; }
 .tui-r.head { color: var(--t-accent); font-weight: 700; border-bottom: 1px solid var(--t-border); padding-bottom: 3px; margin-bottom: 3px; position: sticky; top: 0; background: var(--t-surface); }
-.tui-r.head.dim { color: var(--t-headerdim); }
+.tui-r.head.active { border-bottom-color: var(--t-accent); }
+.tui-c { text-align: center; }
 .tui-r.sel { background: var(--t-selbg); color: var(--t-selfg); }
 .tui-r.t-ports { grid-template-columns: 80px 100px 1fr 140px; }
 .tui-r.t-attached { grid-template-columns: 72px 110px 96px minmax(120px, 1fr); }
@@ -603,7 +606,11 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui-num { text-align: right; }
 .tui-empty { color: var(--t-dim); padding: 12px 2px; }
 /* side pane (ancestry tree) */
-.tui-side-body { flex: 1 1 auto; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
+.tui-side-body { flex: 1 1 auto; overflow-y: auto; position: relative; }
+/* a tree line is cut to the pane, the command below it wraps */
+.tui-tl { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.tui-tl[data-act] { cursor: pointer; }
+.tui-cmd { white-space: pre-wrap; word-break: break-all; }
 .tui-sec { color: var(--t-section); font-weight: 700; }
 .tui-conn { color: var(--t-conn); }
 .tui-target { color: var(--t-target); }
@@ -611,10 +618,10 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui-muted { color: var(--t-dim); }
 /* detail panes: witr output + env */
 .tui-body-scroll { flex: 1 1 auto; overflow: auto; padding-right: 6px; }
-.tui-body-scroll pre { margin: 0; font: inherit; white-space: pre; }
+.tui-body-scroll pre { margin: 0; font: inherit; white-space: pre-wrap; word-break: break-all; }
 /* footer */
 .tui-foot { flex: 0 0 auto; border-top: 1px solid var(--t-border); margin-top: 8px; padding: 6px 2px 0;
-  color: var(--t-dim); display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; overflow: hidden; }
+  color: var(--t-dim); display: flex; justify-content: space-between; gap: 12px; white-space: pre; overflow: hidden; }
 .tui-foot.actions { color: var(--t-amber); font-weight: 700; }
 .tui-foot.confirm { color: var(--t-confirm); font-weight: 700; }
 .tui-foot.err { color: var(--t-error); font-weight: 700; }
@@ -682,5 +689,80 @@ a.brand-mark:hover { text-decoration: underline; }
   .install-foot { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .term-cursor.focused, .tui-caret { animation: none; }
+  .term-cursor.focused { animation: none; }
+}
+
+/* ---- language picker ----
+   A button showing the current language's code, with the native list laid
+   invisibly over it: clicking anywhere on it opens the list, and keyboards
+   and screen readers get a real <select>. On phones the menu shows the name. */
+.lang-pick { position: relative; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.lang-pick .lang-name { display: none; }
+.lang-pick select {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0;
+  cursor: pointer; border: 0; font-size: 16px; appearance: none;
+}
+.lang-pick:focus-within { border-color: var(--accent); }
+@media (max-width: 720px) {
+  .lang-pick .lang-code { display: none; }
+  .lang-pick .lang-name { display: inline; }
+}
+
+/* ---- top bar: room for longer labels ----
+   Buttons keep their label on one line. When the bar is full, the distro's
+   name shortens (…), and app.js's fitTopbar drops parts one at a time:
+   fit-1 the distro, fit-2 the "playground" tag, fit-3 the buttons' roomy
+   padding, fit-4 the host chip. On phones the bar folds into the ☰ menu. */
+.brand, .top-actions { flex-shrink: 0; }
+.brand-tag { white-space: nowrap; }
+.top-actions .btn { white-space: nowrap; }
+.host-chip { min-width: 0; overflow: hidden; white-space: nowrap; }
+.host-chip > * { flex-shrink: 0; }
+.host-chip > .host-distro { display: flex; flex-shrink: 1; min-width: 0; overflow: hidden; gap: 0.5ch; }
+.host-os { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.host-procs { flex-shrink: 0; }
+.topbar.fit-1 :is(.host-sep, .host-distro) { display: none; }
+.topbar.fit-2 .brand-tag { display: none; }
+.topbar.fit-3 .top-actions { gap: 6px; }
+.topbar.fit-3 .top-actions .btn { padding: 6px 9px; font-size: 12px; }
+.topbar.fit-4 .host-chip { display: none; }
+
+/* ---- right-to-left languages (Hebrew) ----
+   The playground's own panels flow right to left. What a machine prints (the
+   terminal, the TUI, the process views) and every command stay left to right,
+   as they do on a real machine; the cards the playground prints into the
+   terminal follow the language. */
+[dir="rtl"] .terminal-wrap, [dir="rtl"] .view-panel, [dir="rtl"] .tui, [dir="rtl"] .host-chip { direction: ltr; }
+[dir="rtl"] code, [dir="rtl"] pre, [dir="rtl"] .tk-cmd { direction: ltr; unicode-bidi: isolate; }
+/* The playground's own words inside those areas still read right to left
+   (the terminal's are wrapped by i18n.bidi). */
+[dir="rtl"] :is(.view-title, .tui-disclaimer, .host-procs) { direction: rtl; unicode-bidi: isolate; }
+[dir="rtl"] .top-actions { margin-left: 0; margin-right: auto; }
+[dir="rtl"] .host-chip { margin-left: 0; margin-right: 6px; }
+[dir="rtl"] #terminal :is(.welcome, .learned, .co-note, .co-brief, .finale-card) { direction: rtl; text-align: right; }
+[dir="rtl"] #terminal .welcome { border-left: 0; border-right: 2px solid var(--accent); padding: 2px 14px 8px 0; }
+[dir="rtl"] #terminal .learned { border-left: 0; border-right: 2px solid var(--accent-2); border-radius: 8px 0 0 8px; }
+[dir="rtl"] #terminal .learned.finale { border-right-color: var(--accent); }
+[dir="rtl"] #terminal .co-note { border-left: 0; border-right: 2px solid var(--accent-2); padding: 8px 14px 8px 0; }
+[dir="rtl"] .learned-badge { margin-right: 0; margin-left: 4px; }
+[dir="rtl"] .co-brief-tag { margin-right: 0; margin-left: 6px; }
+[dir="rtl"] .issue { border-left-width: 1px; border-right-width: 3px; }
+[dir="rtl"] .issue.sev-high { border-left-color: var(--line); border-right-color: var(--danger); }
+[dir="rtl"] .issue.sev-warn { border-left-color: var(--line); border-right-color: var(--warn); }
+[dir="rtl"] .issue.resolved { border-left-color: var(--line); border-right-color: var(--accent); }
+[dir="rtl"] :is(.sq, .tk-row, .io-cmd, .scenario-card, .top-menu .btn) { text-align: right; }
+[dir="rtl"] .sc-tag { right: auto; left: 14px; }
+[dir="rtl"] .stats-note { direction: rtl; text-align: left; }
+@media (max-width: 720px) {
+  [dir="rtl"] .top-menu { right: auto; left: 10px; }
+}
+
+/* Arabic letters join up, and letter-spacing pulls them apart. The monospace
+   fonts have no Arabic letters, and the generic monospace at the end of the
+   stack would draw them in a fixed-width Arabic font, stretched apart: give
+   Arabic proportional fonts first. Latin text keeps its monospace font. */
+:lang(ar) :is(.brand-tag, .sim-pill, .tut-kicker, .tut-title, .finale-badge, .fq-h, .tk-head, .view-title, .sc-tag) { letter-spacing: 0; }
+html:lang(ar) {
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Fira Code", "Cascadia Code", Menlo, Consolas,
+    "Geeza Pro", "SF Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, monospace;
 }

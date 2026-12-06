@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -30,8 +29,7 @@ func TestPrintDivider(t *testing.T) {
 	t.Parallel()
 
 	var buf bytes.Buffer
-	p := output.NewPrinter(&buf)
-	printDivider(p, model.Target{Type: model.TargetPort, Value: "8080"}, false, false)
+	printDivider(&buf, model.Target{Type: model.TargetPort, Value: "8080"}, false, false)
 
 	if got := buf.String(); !strings.Contains(got, "port: 8080") {
 		t.Errorf("divider missing target label; got %q", got)

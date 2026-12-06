@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -54,8 +55,8 @@ func confirmKey(key string) confirmDecision {
 // allowed −20…19 range. Validating here, before the syscall, lets the TUI
 // reject bad input with a clear message.
 func validateNiceValue(s string) (int, error) {
-	var v int
-	if _, err := fmt.Sscanf(strings.TrimSpace(s), "%d", &v); err != nil {
+	v, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
 		return 0, fmt.Errorf("not a number")
 	}
 	if v < -20 || v > 19 {

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -50,7 +51,10 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 
 	for _, p := range ancestry {
 		base := filepath.Base(p.Command)
-		if base == "init" {
+		// PID 1 is the init system itself, not a supervisor above the target:
+		// on FreeBSD and SysV-init Linux it's named init, and every daemon
+		// descends from it. detectInit answers for it.
+		if base == "init" && p.PID != 1 {
 			if !hasShell {
 				return &model.Source{
 					Type: model.SourceSupervisor,
@@ -66,6 +70,7 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 			return &model.Source{
 				Type: model.SourceSupervisor,
 				Name: label,
+				Logs: supervisorLogs(label),
 			}
 		}
 		// Match individual tokens from the cmdline against supervisor keys
@@ -73,6 +78,7 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 			return &model.Source{
 				Type: model.SourceSupervisor,
 				Name: label,
+				Logs: supervisorLogs(label),
 			}
 		}
 	}
@@ -82,12 +88,14 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 // matchCmdlineTokens extracts the executable basename and each argument token
 // from a command line, then looks up each against knownSupervisors by exact match.
 func matchCmdlineTokens(cmdline string, hasShell bool) string {
-	for _, token := range strings.Fields(strings.ToLower(cmdline)) {
+	for _, token := range procpkg.SplitCommandLine(strings.ToLower(cmdline)) {
 		// Skip flags and env assignments
 		if strings.HasPrefix(token, "-") || strings.Contains(token, "=") {
 			continue
 		}
-		base := filepath.Base(token)
+		// A server that retitles itself ("gunicorn: master [app]", after
+		// FreeBSD's "python3.12: ") ends its name with a colon.
+		base := strings.TrimSuffix(filepath.Base(strings.TrimSuffix(token, ":")), ".exe")
 		if label, ok := knownSupervisors[base]; ok {
 			if label == "init" && hasShell {
 				continue

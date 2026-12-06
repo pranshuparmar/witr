@@ -1,0 +1,219 @@
+{
+  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "Hostname": "webbox",
+  "Version": "v0.4.0",
+  "BootedAt": "2026-11-14T13:59:32.436Z",
+  "Total": 26,
+  "Sources": [
+    {
+      "Type": "systemd",
+      "Name": "postgresql@16-main.service",
+      "Count": 4,
+      "PIDs": [
+        2010,
+        2011,
+        2012,
+        2013
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "postgres"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "nginx.service",
+      "Count": 3,
+      "PIDs": [
+        1201,
+        1202,
+        1203
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "nginx"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "ssh.service",
+      "Count": 3,
+      "PIDs": [
+        711,
+        40122,
+        40140
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "sshd"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "containerd.service",
+      "Count": 2,
+      "PIDs": [
+        1450,
+        3120
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "containerd",
+        "containerd-shim"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "session-3.scope",
+      "Count": 2,
+      "PIDs": [
+        27310,
+        27311
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "rsync",
+        "ssh"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "apt-daily-upgrade.service",
+      "Count": 1,
+      "PIDs": [
+        33871
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "unattended-upgr"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "cron.service",
+      "Count": 1,
+      "PIDs": [
+        690
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "cron"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "docker.service",
+      "Count": 1,
+      "PIDs": [
+        1480
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "dockerd"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "pm2-deploy.service",
+      "Count": 1,
+      "PIDs": [
+        5034
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "PM2 v5.3.1: God"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "systemd-journald.service",
+      "Count": 1,
+      "PIDs": [
+        402
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "systemd-journald"
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "systemd-logind.service",
+      "Count": 1,
+      "PIDs": [
+        455
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "systemd-logind"
+      ]
+    },
+    {
+      "Type": "shell",
+      "Name": "bash",
+      "Count": 2,
+      "PIDs": [
+        8123,
+        14290
+      ],
+      "WarningPIDs": [
+        8123
+      ],
+      "Commands": [
+        "python3",
+        "ngrok"
+      ]
+    },
+    {
+      "Type": "container",
+      "Name": "expense-manager-api-1 (docker)",
+      "Count": 1,
+      "PIDs": [
+        3141
+      ],
+      "WarningPIDs": [
+        3141
+      ],
+      "Commands": [
+        "gunicorn"
+      ]
+    },
+    {
+      "Type": "init",
+      "Name": "systemd",
+      "Count": 1,
+      "PIDs": [
+        1
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "systemd"
+      ]
+    },
+    {
+      "Type": "ssh",
+      "Name": "sshd",
+      "Count": 1,
+      "PIDs": [
+        40141
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "bash"
+      ]
+    },
+    {
+      "Type": "supervisor",
+      "Name": "pm2",
+      "Count": 1,
+      "PIDs": [
+        14233
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "node"
+      ]
+    }
+  ],
+  "Errors": []
+}

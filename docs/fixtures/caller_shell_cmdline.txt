@@ -1,0 +1,1 @@
+systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → build.sh (pid 6100)

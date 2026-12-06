@@ -1,0 +1,22 @@
+Target      : git
+
+Process     : git (pid 7300)
+User        : pranshu
+Command     : git commit -m wip
+Started     : 5 min ago (Sat 2026-12-05 13:54:32 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → git (pid 7300)
+
+Source      : bash (shell)
+Description : Started from an interactive shell (pid 2281)
+
+Working Dir : /home/pranshu/projects/shop
+
+CPU (avg)   : 0.0%
+
+Memory:
+  Virtual  : 180.0 MB
+  Resident : 15.0 MB
+  Shared   : 9.0 MB
+Locks       : /home/pranshu/projects/shop/.git/index.lock (WRITE)

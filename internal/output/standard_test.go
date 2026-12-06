@@ -250,6 +250,7 @@ func TestIntegrityAndSecurityLabel(t *testing.T) {
 		{"SELinux", "system_u:system_r:httpd_t:s0", "SELinux system_u:system_r:httpd_t:s0"},
 		{"SELinux", "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023", ""},
 		{"", "", ""},
+		{"", "system_u:system_r:httpd_t:s0", "system_u:system_r:httpd_t:s0"},
 	}
 	for _, tt := range tests {
 		if got := securityLabel(model.Process{SecurityModule: tt.module, SecurityLabel: tt.label}); got != tt.want {
@@ -343,10 +344,85 @@ func TestContainerStateTag(t *testing.T) {
 		{"exited", "", "exited"},
 		{"Restarting", "", "restarting"},
 		{"exited", "unhealthy", "unhealthy"},
+		{"paused", "healthy", "paused"},
+		{"paused", "starting", "paused"},
+		{"restarting", "unhealthy", "unhealthy"},
+		{"", "healthy", "healthy"},
 	}
 	for _, tt := range tests {
 		if got := containerStateTag(&model.ContainerMatch{State: tt.state, Health: tt.health}); got != tt.want {
 			t.Errorf("containerStateTag(%q, %q) = %q, want %q", tt.state, tt.health, got, tt.want)
 		}
+	}
+}
+
+// A detached HEAD reads as such, with its commit, where a branch would be.
+func TestGitCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		p    model.Process
+		want string
+	}{
+		{model.Process{GitRepo: "r", GitBranch: "main"}, "main"},
+		{model.Process{GitRepo: "r", GitCommit: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"}, "detached at 1a2b3c4"},
+		{model.Process{GitRepo: "r"}, ""},
+	} {
+		if got := gitCheckout(tc.p); got != tc.want {
+			t.Errorf("gitCheckout(%+v) = %q, want %q", tc.p, got, tc.want)
+		}
+	}
+}
+
+// A launchd job's details sit in the Source group, before Logs, which ends
+// it; its plist prints once, as Plist File; its schedule is a Schedule line
+// without --verbose, as a systemd timer's is.
+func TestRenderStandardLaunchdDetails(t *testing.T) {
+	t.Parallel()
+
+	r := model.Result{
+		Ancestry: []model.Process{{PID: 5, Command: "worker"}},
+		Source: model.Source{
+			Type: model.SourceLaunchd, Name: "com.example.worker", UnitFile: "/Users/a/Library/LaunchAgents/com.example.worker.plist",
+			Logs: "/tmp/worker.log",
+			Details: map[string]string{
+				"type": "Launch Agent", "plist": "/Users/a/Library/LaunchAgents/com.example.worker.plist",
+				"schedule": "StartInterval (every 1h)", "triggers": "RunAtLoad", "keepalive": "Yes (restarts if killed)",
+			},
+		},
+	}
+	got := renderPlain(r)
+	want := "Source      : com.example.worker (launchd)\n" +
+		"Plist File  : /Users/a/Library/LaunchAgents/com.example.worker.plist\n" +
+		"              Type : Launch Agent\n" +
+		"              Trigger : RunAtLoad\n" +
+		"              KeepAlive : Yes (restarts if killed)\n" +
+		"Logs        : /tmp/worker.log\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("launchd Source group: want\n%s\nin\n%s", want, got)
+	}
+	if n := strings.Count(got, "com.example.worker.plist"); n != 1 {
+		t.Errorf("plist path printed %d times:\n%s", n, got)
+	}
+	if !strings.Contains(got, "Schedule    : StartInterval (every 1h)\n") {
+		t.Errorf("no Schedule line:\n%s", got)
+	}
+
+	// A plist detail that isn't the unit file still shows.
+	r.Source.UnitFile = ""
+	if got := renderPlain(r); !strings.Contains(got, "              Plist : /Users/a/Library/LaunchAgents/com.example.worker.plist\n") {
+		t.Errorf("plist detail without a unit file:\n%s", got)
+	}
+
+	// systemd is unchanged: its timer's schedule, unit file, then Logs.
+	sd := model.Result{
+		Ancestry: []model.Process{{PID: 5, Command: "backup"}},
+		Source: model.Source{
+			Type: model.SourceSystemd, Name: "backup.service", UnitFile: "/etc/systemd/system/backup.service",
+			Logs: "journalctl -u backup.service", Details: map[string]string{"schedule": "daily (backup.timer)"},
+		},
+	}
+	got = renderPlain(sd)
+	if !strings.Contains(got, "Schedule    : daily (backup.timer)\n") ||
+		!strings.Contains(got, "Unit File   : /etc/systemd/system/backup.service\nLogs        : journalctl -u backup.service\n") {
+		t.Errorf("systemd Source group:\n%s", got)
 	}
 }

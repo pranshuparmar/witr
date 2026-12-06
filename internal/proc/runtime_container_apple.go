@@ -3,9 +3,8 @@
 package proc
 
 import (
-	"context"
 	"encoding/json"
-	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,8 +19,36 @@ type appleContainerRuntime struct{}
 func (appleContainerRuntime) Name() string    { return "container" }
 func (appleContainerRuntime) Available() bool { return binAvailable("container") }
 
+// List lists the running containers, as docker's ps does; a stopped one is
+// for listStopped.
 func (appleContainerRuntime) List() []*model.ContainerMatch {
-	return appleContainerList()
+	ms, _ := appleContainerRunning()
+	return ms
+}
+
+func (appleContainerRuntime) listChecked() ([]*model.ContainerMatch, error) {
+	return appleContainerRunning()
+}
+
+// listStopped lists the containers that exist but aren't running, which a
+// lookup that found nothing running names (StoppedContainers).
+func (appleContainerRuntime) listStopped() []*model.ContainerMatch {
+	ms, _ := appleContainerList()
+	return slices.DeleteFunc(ms, func(m *model.ContainerMatch) bool { return appleRunning(m.State) })
+}
+
+// appleContainerRunning lists the running containers; the error is
+// appleContainerList's.
+func appleContainerRunning() ([]*model.ContainerMatch, error) {
+	ms, err := appleContainerList()
+	return slices.DeleteFunc(ms, func(m *model.ContainerMatch) bool { return !appleRunning(m.State) }), err
+}
+
+// appleRunning reports whether an Apple container in state is up. Its states
+// are unknown, stopped, running and stopping; a container being stopped is
+// still up, as docker reports one as running until it has stopped.
+func appleRunning(state string) bool {
+	return runningState(state) || strings.EqualFold(state, "stopping")
 }
 
 // HostPID returns 0 because Apple container runs containers as lightweight VMs
@@ -122,18 +149,17 @@ type appleNetwork struct {
 // List implementation
 // ---------------------------------------------------------------------------
 
-func appleContainerList() []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
-	defer cancel()
-
-	out, err := exec.CommandContext(ctx, "container", "ls", "--format", "json", "--all").Output()
+// appleContainerList lists Apple container's containers; the error is a
+// RuntimeTimeoutError when it didn't answer in time.
+func appleContainerList() ([]*model.ContainerMatch, error) {
+	out, err := toolListing("Apple's container", "container", "ls", "--format", "json", "--all")
 	if err != nil {
-		return nil
+		return nil, timeoutOf(err)
 	}
 
 	entries, err := parseAppleContainerEntries(out)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 
 	matches := make([]*model.ContainerMatch, 0, len(entries))
@@ -165,7 +191,7 @@ func appleContainerList() []*model.ContainerMatch {
 		}
 		matches = append(matches, m)
 	}
-	return matches
+	return matches, nil
 }
 
 // parseAppleContainerEntries decodes `container ls` output, skipping entries

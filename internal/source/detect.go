@@ -3,6 +3,7 @@ package source
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +12,68 @@ import (
 )
 
 var suspiciousDirs = map[string]bool{"/": true, "/tmp": true, "/var/tmp": true}
+
+// serviceManagers start jobs in "/" unless told otherwise (systemd's,
+// launchd's and supervisord's default working directory), as daemons chdir
+// to it by convention, so "/" is no warning sign for what they run.
+var serviceManagers = map[model.SourceType]bool{
+	model.SourceSystemd: true, model.SourceLaunchd: true, model.SourceBsdRc: true,
+	model.SourceInit: true, model.SourceWindowsService: true, model.SourceSupervisor: true,
+}
+
+// inParentService reports whether the last process in chain runs in the same
+// service as its parent, so it isn't the process the service is named for.
+func inParentService(chain []model.Process) bool {
+	n := len(chain)
+	return n >= 2 && chain[n-2].Service == chain[n-1].Service
+}
+
+// isDaemon8 reports whether p is FreeBSD's daemon(8).
+func isDaemon8(p model.Process) bool {
+	return p.Command == "daemon" && (p.Exe == "" || p.Exe == "/usr/sbin/daemon")
+}
+
+// suspiciousWorkingDir reports whether dir is a working directory to warn
+// about for a process started by st. macOS's /tmp and /var/tmp are links to
+// /private/tmp and /private/var/tmp, which is what a process there reports.
+func suspiciousWorkingDir(dir string, st model.SourceType) bool {
+	dir = strings.TrimPrefix(dir, "/private")
+	if dir == "" {
+		return false
+	}
+	return suspiciousDirs[dir] && (dir != "/" || !serviceManagers[st])
+}
+
+// tempDirs are folders anyone can write to and that don't last, so software
+// that's installed doesn't run from them.
+var tempDirs = []string{"/tmp/", "/var/tmp/", "/dev/shm/"}
+
+// inTempDir reports whether exe lives in a temporary folder: macOS's shared
+// ones are under /private, and each user's is /var/folders/xx/yyyy/T. An
+// AppImage's program runs from the image's mount under /tmp/.mount_*, which
+// is how those apps ship, so it doesn't count; a plain folder with that name
+// does.
+func inTempDir(exe string) bool {
+	exe = strings.TrimPrefix(exe, "/private")
+	if rest, ok := strings.CutPrefix(exe, "/tmp/.mount_"); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		if isMountPoint("/tmp/.mount_" + name) {
+			return false
+		}
+	}
+	for _, dir := range tempDirs {
+		if strings.HasPrefix(exe, dir) {
+			return true
+		}
+	}
+	// /var/folders/<2>/<random>/T/...
+	if rest, ok := strings.CutPrefix(exe, "/var/folders/"); ok {
+		if parts := strings.SplitN(rest, "/", 4); len(parts) == 4 && parts[2] == "T" {
+			return true
+		}
+	}
+	return false
+}
 
 var dangerousCapabilities = map[string]bool{
 	"CAP_SYS_ADMIN":       true,
@@ -32,7 +95,13 @@ type envSuspiciousRule struct {
 	match       func(key, pattern string) bool
 	warning     string
 	includeKeys bool
+	// goos lists the systems whose dynamic loader reads the variable; it's
+	// inert, and not worth a warning, anywhere else.
+	goos []string
 }
+
+// envGOOS is the system whose loader rules apply. A variable for tests.
+var envGOOS = runtime.GOOS
 
 var (
 	envVarRules = []envSuspiciousRule{
@@ -40,6 +109,7 @@ var (
 			pattern: "LD_PRELOAD",
 			match:   func(key, pattern string) bool { return key == pattern },
 			warning: "Process sets LD_PRELOAD (potential library injection)",
+			goos:    []string{"linux", "freebsd"},
 		},
 
 		{
@@ -47,6 +117,7 @@ var (
 			match:       strings.HasPrefix,
 			warning:     "Process sets DYLD_* variables (potential library injection)",
 			includeKeys: true,
+			goos:        []string{"darwin"},
 		},
 	}
 )
@@ -74,6 +145,9 @@ func forOrphan(src model.Source, ancestry []model.Process) model.Source {
 		// Without a richer service manager, daemons are routinely adopted by
 		// init, so keep init as the source but say it only adopted the process.
 		src.Description = adoptedByInitDescription
+		if cut < len(ancestry)-1 {
+			src.Description = fmt.Sprintf("%s was adopted by init after the process that started it exited", procName(ancestry[cut]))
+		}
 		return src
 	case !explainsOrphan(src, ancestry[cut:]):
 		return model.Source{Type: model.SourceUnknown, Description: orphanDescription(ancestry, cut)}
@@ -82,16 +156,39 @@ func forOrphan(src model.Source, ancestry []model.Process) model.Source {
 }
 
 // orphanDescription explains an unknown source whose chain was cut where the
-// process that started the target exited. With nothing above the cut (Windows
-// doesn't reparent orphans), nothing adopted it either.
+// process that started the target exited, or one of its ancestors: then it
+// names that ancestor. With nothing above the cut (Windows doesn't reparent
+// orphans), nothing adopted it either.
 func orphanDescription(ancestry []model.Process, cut int) string {
+	own := cut == len(ancestry)-1
+	name := procName(ancestry[cut])
 	switch {
-	case cut > 0:
+	case cut > 0 && own:
 		return orphanedDescription
-	case ancestry[0].PPID > 0:
+	case cut > 0:
+		return fmt.Sprintf("The process that started %s has exited; what remains above %s only adopted it", name, ancestry[cut].Command)
+	case ancestry[0].PPID > 0 && own:
 		return fmt.Sprintf("The process that started it (pid %d) has exited", ancestry[0].PPID)
+	case ancestry[0].PPID > 0:
+		return fmt.Sprintf("The process (pid %d) that started %s has exited", ancestry[0].PPID, name)
+	case own:
+		return "The process that started it has exited"
 	}
-	return "The process that started it has exited"
+	return fmt.Sprintf("The process that started %s has exited", name)
+}
+
+// orphanWarning says the chain is cut where the process that started the
+// target exited, or names the ancestor whose starter exited.
+func orphanWarning(ancestry []model.Process, cut int) string {
+	if cut == len(ancestry)-1 {
+		return "Original parent process has exited, so what started this process can't be traced"
+	}
+	return fmt.Sprintf("The process that started %s has exited, so what started this process can't be traced", procName(ancestry[cut]))
+}
+
+// procName names p as the ancestry does: "relay (pid 100)".
+func procName(p model.Process) string {
+	return fmt.Sprintf("%s (pid %d)", p.Command, p.PID)
 }
 
 // parentExitedAt returns the index of the last process in the chain whose
@@ -137,9 +234,9 @@ func explainsOrphan(src model.Source, below []model.Process) bool {
 	case model.SourceSSH:
 		return detectSSH(below) != nil
 	case model.SourceSupervisor:
-		return detectSupervisor(below) != nil
+		return detectJobManager(below) != nil || detectSupervisor(below) != nil
 	case model.SourceCron:
-		return detectCron(below) != nil
+		return detectJobManager(below) != nil || detectCron(below) != nil
 	case model.SourceWindowsService:
 		return detectWindowsService(below) != nil
 	}
@@ -147,9 +244,15 @@ func explainsOrphan(src model.Source, below []model.Process) bool {
 }
 
 func detect(ancestry []model.Process) model.Source {
-	// Detection order prioritizes platform-specific init systems
-	// over generic supervisor detection to avoid false positives
+	// A cron daemon or process manager above the target says more than the
+	// session, shell or init system that runs it, so it comes right after
+	// containers. The generic supervisor check stays behind the init systems
+	// and Windows' service manager to avoid false positives, and so that a
+	// manager they run (nssm as a Windows service) is credited to them.
 	if src := detectContainer(ancestry); src != nil {
+		return *src
+	}
+	if src := detectJobManager(ancestry); src != nil {
 		return *src
 	}
 	if src := detectSSH(ancestry); src != nil {
@@ -167,13 +270,13 @@ func detect(ancestry []model.Process) model.Source {
 	if src := detectBsdRc(ancestry); src != nil {
 		return *src
 	}
+	if src := detectWindowsService(ancestry); src != nil {
+		return *src
+	}
 	if src := detectSupervisor(ancestry); src != nil {
 		return *src
 	}
 	if src := detectCron(ancestry); src != nil {
-		return *src
-	}
-	if src := detectWindowsService(ancestry); src != nil {
 		return *src
 	}
 	if src := detectInit(ancestry); src != nil {
@@ -206,7 +309,7 @@ func envSuspiciousWarnings(env []string) []string {
 
 		// check this key against each configured rule
 		for i, rule := range envVarRules {
-			if !rule.match(key, rule.pattern) {
+			if !slices.Contains(rule.goos, envGOOS) || !rule.match(key, rule.pattern) {
 				continue
 			}
 			matched[i] = true
@@ -265,7 +368,11 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 	case "zombie":
 		w = append(w, "Process is a zombie (defunct)")
 	case "stopped":
-		w = append(w, "Process is stopped (T state)")
+		if runtime.GOOS == "windows" {
+			w = append(w, "Process is suspended (all its threads are paused)")
+		} else {
+			w = append(w, "Process is stopped (T state)")
+		}
 	case "high-cpu":
 		w = append(w, "Process is using high CPU (>2h total)")
 	case "high-mem":
@@ -297,8 +404,8 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		st = Detect(p).Type
 	}
 	if Untraced(st) {
-		if parentExitedAt(p) >= 0 {
-			w = append(w, "Original parent process has exited, so what started this process can't be traced")
+		if cut := parentExitedAt(p); cut >= 0 {
+			w = append(w, orphanWarning(p, cut))
 		} else {
 			w = append(w, "No known supervisor or service manager detected")
 		}
@@ -313,8 +420,12 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 
 	// A container's working directory is a path inside the container's own
 	// filesystem (usually "/"), so this host-path check doesn't apply.
-	if suspiciousDirs[last.WorkingDir] && last.ContainerID == "" {
+	if suspiciousWorkingDir(last.WorkingDir, st) && last.ContainerID == "" {
 		w = append(w, "Process is running from a suspicious working directory: "+last.WorkingDir)
+	}
+	// The same holds for its executable's path.
+	if inTempDir(last.Exe) && last.ContainerID == "" {
+		w = append(w, "Process is running an executable from a temporary directory: "+last.Exe)
 	}
 
 	// Warn only when the runtime confirms no healthcheck is configured. Unknown
@@ -323,8 +434,16 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		w = append(w, "Container has no healthcheck configured")
 	}
 
-	// Warn if service name and process name are genuinely unrelated
-	if last.Service != "" && last.Command != "" {
+	// Warn if service name and process name are genuinely unrelated. Only
+	// the service's own top process is named after it: one started by another
+	// process of the same service (a CI runner's job steps, a server's
+	// helpers, a cron job, a supervised program) just runs inside it.
+	// Windows service names are registry keys, not program names (Spooler
+	// runs spoolsv.exe, and every shared service runs in svchost.exe), so
+	// they're never compared. Nor is an rc.d service's daemon(8), which runs
+	// the service's program as its child and, with -P, is what its pidfile
+	// names.
+	if last.Service != "" && last.Command != "" && st != model.SourceCron && st != model.SourceSupervisor && st != model.SourceWindowsService && !inParentService(p) && !(st == model.SourceBsdRc && isDaemon8(last)) {
 		svcCore := last.Service
 		for _, suffix := range []string{".service", ".socket", ".timer", ".scope", ".slice", ".plist"} {
 			svcCore = strings.TrimSuffix(svcCore, suffix)
@@ -335,8 +454,11 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		if at := strings.IndexByte(svcCore, '@'); at >= 0 {
 			svcCore = svcCore[:at]
 		}
-		svcCore = strings.ToLower(svcCore)
-		cmdBase := strings.ToLower(last.Command)
+		// rc.d script names are shell variable names (${name}_enable), so a
+		// program named with "-" runs as a service named with "_"
+		// (local-unbound as local_unbound, php-fpm as php_fpm).
+		svcCore = strings.ReplaceAll(strings.ToLower(svcCore), "_", "-")
+		cmdBase := strings.ReplaceAll(strings.ToLower(last.Command), "_", "-")
 		if !strings.Contains(svcCore, cmdBase) && !strings.Contains(cmdBase, svcCore) {
 			w = append(w, "Service name and process name do not match")
 		}

@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -42,13 +43,33 @@ type lxdLikeNetworkEntry struct {
 }
 
 func lxdLikeList(bin, runtime string) []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "list", "--format", "json").Output()
+	ms, _ := lxdLikeListChecked(bin, runtime)
+	return ms
+}
+
+// lxdLikeListChecked is lxdLikeList with a RuntimeTimeoutError naming the
+// runtime when bin didn't answer in time. Both list the instances that are
+// up; lxdLikeListStopped lists the rest.
+func lxdLikeListChecked(bin, runtime string) ([]*model.ContainerMatch, error) {
+	all, err := lxdLikeListAll(bin, runtime)
+	up, _ := instancesByState(all)
+	return up, err
+}
+
+// lxdLikeListStopped is bin's instances that aren't up.
+func lxdLikeListStopped(bin, runtime string) []*model.ContainerMatch {
+	all, _ := lxdLikeListAll(bin, runtime)
+	_, stopped := instancesByState(all)
+	return stopped
+}
+
+// lxdLikeListAll is every instance bin lists, whatever its state.
+func lxdLikeListAll(bin, runtime string) ([]*model.ContainerMatch, error) {
+	out, err := toolListing(runtime, bin, "list", "--format", "json")
 	if err != nil {
-		return nil
+		return nil, timeoutOf(err)
 	}
-	return parseLXDLikeList(out, runtime)
+	return parseLXDLikeList(out, runtime), nil
 }
 
 func lxdLikeHostPID(bin, id string) int {
@@ -57,7 +78,7 @@ func lxdLikeHostPID(bin, id string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "list", id, "--format", "json").Output()
+	out, err := runtimeOutput(sysbin.Tool(ctx, bin, "list", id, "--format", "json"))
 	if err != nil {
 		return 0
 	}
@@ -82,7 +103,7 @@ func lxdLikeEnrich(bin string, match *model.ContainerMatch) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "list", match.Name, "--format", "json").Output()
+	out, err := runtimeOutput(sysbin.Tool(ctx, bin, "list", match.Name, "--format", "json"))
 	if err != nil {
 		return
 	}
@@ -104,6 +125,26 @@ func lxdLikeEnrich(bin string, match *model.ContainerMatch) {
 	}
 }
 
+// lxdProjects is, for each instance name LXD or Incus listed in a project
+// other than the default one, those projects: such an instance's processes
+// run under lxc.payload.<project>_<name>, not lxc.payload.<name>.
+var (
+	lxdProjectsMu sync.Mutex
+	lxdProjects   = map[string]map[string]bool{}
+)
+
+func rememberLXDProject(name, project string) {
+	if project == "" || project == "default" {
+		return
+	}
+	lxdProjectsMu.Lock()
+	defer lxdProjectsMu.Unlock()
+	if lxdProjects[name] == nil {
+		lxdProjects[name] = map[string]bool{}
+	}
+	lxdProjects[name][project] = true
+}
+
 func parseLXDLikeList(out []byte, runtime string) []*model.ContainerMatch {
 	var instances []lxdLikeInstance
 	if err := json.Unmarshal(out, &instances); err != nil {
@@ -117,6 +158,7 @@ func parseLXDLikeList(out []byte, runtime string) []*model.ContainerMatch {
 				image = strings.TrimSpace(os + " " + in.Config["image.release"])
 			}
 		}
+		rememberLXDProject(in.Name, in.Project)
 		state := strings.ToLower(in.Status)
 		created, _ := time.Parse(time.RFC3339Nano, in.CreatedAt)
 		matches = append(matches, &model.ContainerMatch{

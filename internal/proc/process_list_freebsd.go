@@ -4,12 +4,12 @@ package proc
 
 import (
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -23,7 +23,7 @@ func ListProcesses() ([]model.Process, error) {
 	// instead of being re-derived from the space-joined args.
 	// LC_ALL=C is required so lstart yields the expected 5-token English format;
 	// otherwise field offsets shift and %cpu picks up the rss column
-	cmd := exec.Command("ps", "-axo", "pid,ppid,user,lstart,%cpu,rss,%mem,args")
+	cmd := sysbin.Command("ps", "-axo", "pid,ppid,user,lstart,%cpu,rss,%mem,args")
 	cmd.Env = buildEnvForPS()
 	out, err := cmd.Output()
 	if err != nil {
@@ -76,10 +76,22 @@ func ListProcesses() ([]model.Process, error) {
 		if len(fields) > 11 {
 			cmdline = strings.Join(fields[11:], " ")
 		}
+		// The command line and name as ReadProcess reads them. The kernel's
+		// copy of the arguments is whole and as given, where ps's is cut
+		// and escapes control characters; kernel processes have none, and
+		// keep ps's "[name]".
+		if argv, err := kernelArgs(pid); err == nil {
+			cmdline = strings.Join(argv, " ")
+		}
 
-		// Prefer the separately-captured comm value over an args-based extractor
-		// so paths containing spaces are not mis-split.
-		displayName := binaryBasename(commMap[pid])
+		// Name the process after the file it runs (a shebang script after
+		// its interpreter), then the kernel's name for it, read apart from
+		// the args so names with spaces survive, then the args.
+		exe, _ := kernelExe(pid)
+		displayName := binaryBasename(exe)
+		if displayName == "" {
+			displayName = binaryBasename(commMap[pid])
+		}
 		if displayName == "" {
 			displayName = extractExecutableName(cmdline)
 		}
@@ -112,7 +124,7 @@ func ListProcesses() ([]model.Process, error) {
 // ListProcessSnapshot collects a lightweight view of running processes
 // for child/descendant discovery. We use ps on FreeBSD similar to Darwin.
 func ListProcessSnapshot() ([]model.Process, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,comm=").Output()
+	out, err := toolCommand("ps", append([]string{"-ax"}, psColumns("pid=,ppid=,comm=")...)...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("ps process list: %w", err)
 	}

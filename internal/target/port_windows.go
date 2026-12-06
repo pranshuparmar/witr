@@ -3,8 +3,6 @@
 package target
 
 import (
-	"fmt"
-
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
@@ -17,9 +15,9 @@ func ResolvePort(port int) ([]int, error) {
 }
 
 // portOwnerPIDs picks the processes behind port from the socket tables: those
-// listening on it (TCP) or bound to it (UDP), else those with a connection on
-// it at either end. A listener without an owner (PID 0) means the owner isn't
-// visible.
+// listening on it (TCP) or bound to it (UDP), else those with a connection
+// from it. A connection to the port on another machine doesn't count. A
+// listener without an owner (PID 0) means the owner isn't visible.
 func portOwnerPIDs(socks []procpkg.WinSocket, port int) ([]int, error) {
 	var pids, fallbackPIDs []int
 	seen := make(map[int]bool)
@@ -37,10 +35,10 @@ func portOwnerPIDs(socks []procpkg.WinSocket, port int) ([]int, error) {
 			continue
 		}
 
-		if !matchesLocal && s.RemotePort != port {
+		if !matchesLocal {
 			continue
 		}
-		isListen := matchesLocal && s.State == "LISTEN"
+		isListen := s.State == "LISTEN"
 		if s.PID == 0 {
 			if isListen {
 				sawListenNoOwner = true
@@ -67,5 +65,5 @@ func portOwnerPIDs(socks []procpkg.WinSocket, port int) ([]int, error) {
 	if sawListenNoOwner {
 		return nil, ErrSocketOwnerUnknown
 	}
-	return nil, fmt.Errorf("no process found listening on port %d", port)
+	return nil, NotFound("no process found listening on port %d", port)
 }

@@ -1,0 +1,3 @@
+invalid container: must not be empty
+
+For usage and options, run: witr --help

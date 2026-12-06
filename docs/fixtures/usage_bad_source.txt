@@ -1,0 +1,1 @@
+Error: invalid source "magic": use one of container, ssh, shell, systemd, launchd, bsdrc, supervisor, cron, windows_service, init, unknown

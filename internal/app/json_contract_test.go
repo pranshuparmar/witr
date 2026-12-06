@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -19,7 +20,9 @@ import (
 
 var updateContract = flag.Bool("update", false, "rewrite testdata/json_contract.golden")
 
-// --json is a contract (README, "7.3 JSON Output"): field names and types stay
+var nestedChildren = regexp.MustCompile(`\.Children\[\](\.Children\[\])+\.`)
+
+// --json is a contract (README, "8.3 JSON Output"): field names and types stay
 // stable, and releases only add fields. This pins every field of every JSON
 // shape witr prints, built from fully populated values, so a rename, removal
 // or type change fails here. After deliberately adding a field, run
@@ -34,6 +37,28 @@ func TestJSONContract(t *testing.T) {
 	contractFill(reflect.ValueOf(&cm).Elem())
 	target := model.Target{Type: model.TargetName, Value: "x"}
 
+	// A snapshot whose --summary --tree has every kind of node: a root that
+	// matched, with a match below an ancestor that didn't (Context), and a
+	// root that didn't match.
+	var snap model.Snapshot
+	contractFill(reflect.ValueOf(&snap).Elem())
+	base := snap.Results[0]
+	result := func(chain ...int) model.Result {
+		r := base
+		r.Ancestry = nil
+		for _, pid := range chain {
+			p := base.Process
+			p.PID = pid
+			r.Ancestry = append(r.Ancestry, p)
+		}
+		r.Process = r.Ancestry[len(r.Ancestry)-1]
+		return r
+	}
+	snap.Results = []model.Result{result(1), result(1, 3, 4), result(2, 5)}
+	all := func(view output.AllView) func() (string, error) {
+		return func() (string, error) { return output.AllToJSON(snap, view) }
+	}
+
 	shapes := []struct {
 		name string
 		json func() (string, error)
@@ -43,7 +68,9 @@ func TestJSONContract(t *testing.T) {
 		{"--tree --json", func() (string, error) { return output.ToTreeJSON(r) }},
 		{"--warnings --json", func() (string, error) { return output.ToWarningsJSON(r) }},
 		{"--env --json", func() (string, error) { return output.ToEnvJSON(r) }},
-		{"container view", func() (string, error) { return output.ContainerFallbackToJSON("container x", &cm, "note") }},
+		{"container view", func() (string, error) {
+			return output.ContainerFallbackToJSON("container x", &cm, []string{"w"}, "note")
+		}},
 		{"failed lookup", func() (string, error) { return jsonErrorEntry(target, "error"), nil }},
 		{"ambiguous process", func() (string, error) {
 			return jsonMatchEntry(target, "error", []processMatch{{PID: 1, Command: "x", Cmdline: "x"}}), nil
@@ -51,6 +78,13 @@ func TestJSONContract(t *testing.T) {
 		{"ambiguous container", func() (string, error) {
 			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}), nil
 		}},
+		{"witr all --json", all(output.AllStandard)},
+		{"witr all --short --json", all(output.AllShort)},
+		{"witr all --tree --json", all(output.AllTree)},
+		{"witr all --warnings --json", all(output.AllWarnings)},
+		{"witr all --env --json", all(output.AllEnv)},
+		{"witr all --summary --json", all(output.AllSummary)},
+		{"witr all --summary --tree --json", all(output.AllSummaryTree)},
 	}
 
 	var b strings.Builder
@@ -65,6 +99,14 @@ func TestJSONContract(t *testing.T) {
 		}
 		paths := map[string]string{}
 		contractPaths(v, "", paths)
+		// A tree's Children nest to any depth, each level with the same
+		// fields: the first level stands for all of them.
+		for k, typ := range paths {
+			if short := nestedChildren.ReplaceAllString(k, ".Children[]."); short != k {
+				delete(paths, k)
+				paths[short] = typ
+			}
+		}
 		keys := make([]string, 0, len(paths))
 		for k := range paths {
 			keys = append(keys, k)

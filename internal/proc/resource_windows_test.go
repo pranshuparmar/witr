@@ -70,8 +70,12 @@ func TestWindowsHealth(t *testing.T) {
 		{"1 GiB exactly is not high-mem", gib, time.Minute, "healthy"},
 	}
 	for _, tt := range tests {
-		if got := windowsHealth(tt.rss, tt.cpuTime); got != tt.want {
+		if got := windowsHealth(tt.rss, tt.cpuTime, false); got != tt.want {
 			t.Errorf("windowsHealth(%d, %v) = %q, want %q", tt.rss, tt.cpuTime, got, tt.want)
 		}
+	}
+	// A suspended process reads as stopped, ahead of high CPU or memory, as on Unix.
+	if got := windowsHealth(2*gib, 3*time.Hour, true); got != "stopped" {
+		t.Errorf("suspended windowsHealth = %q, want \"stopped\"", got)
 	}
 }

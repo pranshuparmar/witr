@@ -8,7 +8,7 @@ type Process struct {
 	Command       string
 	Cmdline       string
 	Exe           string
-	StartedAt     time.Time
+	StartedAt     time.Time `json:",omitzero"` // unknown when witr can't read it, as a container's times
 	User          string
 	CPUPercent    float64
 	MemoryRSS     uint64 // In bytes
@@ -17,8 +17,11 @@ type Process struct {
 	WorkingDir string
 	GitRepo    string
 	GitBranch  string
-	Container  string
-	Service    string
+	// GitCommit is the commit checked out when no branch is (a detached
+	// HEAD).
+	GitCommit string `json:",omitempty"`
+	Container string
+	Service   string
 
 	// Container runtime identity (from Linux cgroup detection) and the runtime's
 	// healthcheck verdict for the target: "", "present", or "absent".
@@ -44,8 +47,19 @@ type Process struct {
 	// top of a chain, its parent PID now names nothing or a newer process.
 	ParentExited bool `json:",omitempty"`
 
-	// Environment variables (key=value)
-	Env []string
+	// Environment variables (key=value). Kept out of the full --json report,
+	// which would otherwise print the environment of every process in the
+	// chain; --env --json prints the target's own through ToEnvJSON.
+	Env []string `json:"-"`
+
+	// EnvUnreadable is set when the environment exists but couldn't be read,
+	// such as another user's process without root.
+	EnvUnreadable bool `json:"-"`
+
+	// EnvHidden says why the system keeps the environment from witr even
+	// with the rights to read it: macOS does for its own programs (/bin/zsh),
+	// Windows for protected and isolated processes. Empty when it doesn't.
+	EnvHidden string `json:"-"`
 
 	// True if the executable was deleted after the process started
 	ExeDeleted bool
@@ -64,13 +78,16 @@ type Process struct {
 	IntegrityLevel string `json:",omitempty"`
 
 	// Extended information for verbose output
-	Memory      MemoryInfo `json:",omitempty"`
-	IO          IOStats    `json:",omitempty"`
-	FileDescs   []string   `json:",omitempty"`
-	FDCount     int        `json:",omitempty"`
-	FDLimit     uint64     `json:",omitempty"`
-	Children    []int      `json:",omitempty"`
-	ThreadCount int        `json:",omitempty"`
+	Memory    MemoryInfo `json:",omitempty"`
+	IO        IOStats    `json:",omitempty"`
+	FileDescs []string   `json:",omitempty"`
+	FDCount   int        `json:",omitempty"`
+	FDLimit   uint64     `json:",omitempty"`
+	// FDLimitUnknown is set where witr can't read the process's own limit
+	// (macOS): FDLimit is then 0 without meaning unlimited.
+	FDLimitUnknown bool  `json:"-"`
+	Children       []int `json:",omitempty"`
+	ThreadCount    int   `json:",omitempty"`
 }
 
 // MemoryInfo contains detailed memory information

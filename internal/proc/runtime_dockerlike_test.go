@@ -78,6 +78,32 @@ func TestApplyDockerInspect(t *testing.T) {
 	}
 }
 
+// A paused or restarting container's `ps` status has no health, so its
+// healthcheck comes from inspect, which keeps the last state (Podman before 4
+// calls it Healthcheck); one without a healthcheck still has none, and a
+// health `ps` showed is kept.
+func TestApplyDockerInspectHealth(t *testing.T) {
+	for _, tt := range []struct {
+		name, listed, doc, want string
+	}{
+		{"docker paused", "", `{"State":{"Health":{"Status":"healthy"}}}`, "healthy"},
+		{"podman 3", "", `{"State":{"Healthcheck":{"Status":"unhealthy"}}}`, "unhealthy"},
+		{"podman without one", "", `{"State":{"Health":{"Status":"","Log":null}}}`, ""},
+		{"no healthcheck", "", `{"State":{}}`, ""},
+		{"ps showed one", "starting", `{"State":{"Health":{"Status":"healthy"}}}`, "starting"},
+	} {
+		d, ok := parseContainerInspect([]byte(tt.doc))
+		if !ok {
+			t.Fatalf("%s: parseContainerInspect failed", tt.name)
+		}
+		m := &model.ContainerMatch{State: "paused", Health: tt.listed}
+		applyDockerInspect(m, d)
+		if m.Health != tt.want {
+			t.Errorf("%s: health %q, want %q", tt.name, m.Health, tt.want)
+		}
+	}
+}
+
 // A command may contain "|" (sh -c 'a | b'); the fields after it must not
 // shift, or the state, ports and Compose labels come out wrong.
 func TestParseDockerLikeList(t *testing.T) {
@@ -109,5 +135,86 @@ func TestParseDockerLikeList(t *testing.T) {
 	}
 	if m := got[1]; m.Name != "witr-pd-slirp" || m.Ports != "0.0.0.0:18200->80/tcp" || m.Health != "" || m.ComposeProject != "" {
 		t.Errorf("second container = %+v", *m)
+	}
+}
+
+// A newline in a field splits a container's line: Podman prints a command as
+// it is, such as a compose file's multi-line script. The lines are joined
+// back, the newline kept. The last field, the labels' JSON, has none, so a
+// stray line after a whole row stays out of its labels.
+func TestParseDockerLikeListMultilineFields(t *testing.T) {
+	line := func(fields ...string) string { return strings.Join(fields, listFieldSep) }
+	out := line("a1", "web", "alpine", "sh -c echo start\nexec httpd -f -p 80", "running", "Up 2 minutes", "", "", "", "0.0.0.0:8080->80/tcp", `{"com.docker.compose.project":"demo"}`) + "\n" +
+		line("b2", "api", "alpine", "sleep 1000", "running", "Up 1 minute", "", "", "", "", `{"com.docker.compose.project":"demo","com.docker.compose.service":"api"}`) + "\n" +
+		"a stray line\n" +
+		line("c3", "db", "postgres", "postgres", "running", "Up 3 minutes", "", "", "", "5432/tcp", "null") + "\n"
+
+	got := parseDockerLikeList(out, "podman")
+	if len(got) != 3 {
+		t.Fatalf("parsed %d containers, want 3", len(got))
+	}
+	if m := got[0]; m.ID != "a1" || m.Command != "sh -c echo start\nexec httpd -f -p 80" || m.State != "running" ||
+		m.Ports != "0.0.0.0:8080->80/tcp" || m.ComposeProject != "demo" {
+		t.Errorf("container with a newline in its command = %+v", *m)
+	}
+	if m := got[1]; m.ID != "b2" || m.ComposeProject != "demo" || m.ComposeService != "api" {
+		t.Errorf("container before a stray line = %+v", *m)
+	}
+	if m := got[2]; m.ID != "c3" || m.Name != "db" || m.Ports != "5432/tcp" {
+		t.Errorf("container after them = %+v", *m)
+	}
+}
+
+// Labels come as listFormat asks for them, JSON, in each runtime's shape, or
+// in the plain forms a runtime prints without it (Podman 4's Go map).
+func TestParseLabels(t *testing.T) {
+	const project, dir = "com.docker.compose.project", "com.docker.compose.project.working_dir"
+	tests := []struct {
+		name, in      string
+		wantProj, dir string
+	}{
+		{"podman/nerdctl JSON map", `{"com.docker.compose.project":"app","com.docker.compose.project.working_dir":"/srv/my app"}`, "app", "/srv/my app"},
+		{"docker JSON string", `"com.docker.compose.project=app,com.docker.compose.project.working_dir=/srv/app"`, "app", "/srv/app"},
+		{"plain k=v", "com.docker.compose.project=app", "app", ""},
+		{"Go map with a space in a value", "map[com.docker.compose.project:app com.docker.compose.project.working_dir:/srv/my app io.podman.compose.version:1.0.6]", "app", "/srv/my app"},
+		{"no labels", "null", "", ""},
+		{"empty map", "map[]", "", ""},
+	}
+	for _, tt := range tests {
+		got := parseLabels(tt.in)
+		if got[project] != tt.wantProj || got[dir] != tt.dir {
+			t.Errorf("%s: project %q, dir %q; want %q, %q", tt.name, got[project], got[dir], tt.wantProj, tt.dir)
+		}
+	}
+}
+
+// nerdctl lists no state, so it's read from the status; its template leaves
+// out the fields nerdctl doesn't have.
+func TestNerdctlListing(t *testing.T) {
+	format := listFormat("nerdctl")
+	for _, missing := range []string{".State", ".Networks", ".Mounts"} {
+		if strings.Contains(format, missing) {
+			t.Errorf("nerdctl's template asks for %s, which nerdctl's ps fails on", missing)
+		}
+	}
+	if !strings.Contains(listFormat("podman"), "{{.State}}") {
+		t.Error("podman's template should ask for the state")
+	}
+	for status, want := range map[string]string{
+		"Up 2 minutes":            "running",
+		"Up 5 seconds (Paused)":   "paused",
+		"Exited (0) 1 hour ago":   "exited",
+		"Created":                 "created",
+		"Restarting (1) 1 second": "restarting",
+		"":                        "",
+	} {
+		if got := stateFromStatus(status); got != want {
+			t.Errorf("stateFromStatus(%q) = %q, want %q", status, got, want)
+		}
+	}
+	line := strings.Join([]string{strings.Repeat("c", 64), "witre2e-nerd", "nginx:alpine", "nginx", "", "Up 3 minutes", "2026-12-02 11:43:11.5 +0000 UTC", "", "", "0.0.0.0:18104->80/tcp", `{"nerdctl/name":"witre2e-nerd"}`}, listFieldSep)
+	got := parseDockerLikeList(line, "containerd")
+	if len(got) != 1 || got[0].State != "running" || got[0].Ports != "0.0.0.0:18104->80/tcp" || got[0].CreatedAt.IsZero() {
+		t.Errorf("nerdctl row parsed as %+v", got)
 	}
 }

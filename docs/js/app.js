@@ -8,15 +8,22 @@ import { Incident, INCIDENTS } from './tutorial.js';
 import { TUI } from './tui.js';
 import { parse, tokenize } from './parser.js';
 import { track } from './analytics.js';
+import { t, bidi, LANGS, lang, isRTL, localeMeta, pickLanguage, loadLanguage, storedLanguage, rememberLanguage, translatePage } from './i18n.js';
 
 const VERSION_URL = 'https://raw.githubusercontent.com/pranshuparmar/witr/main/internal/version/VERSION';
 
 const WORLD_IDS = ['webbox', 'devbox'];
 const COMPLETIONS = ['witr', 'ls', 'cat', 'ps', 'top', 'kill', 'pwd', 'cd', 'whoami', 'hostname', 'uname', 'neofetch', 'clear', 'help', 'scenario'];
 const WITR_FLAGS = ['--pid', '--port', '--file', '--container', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--interactive', '--help', '--version'];
+const WITR_ALL_FLAGS = ['--pid', '--port', '--file', '--container', '--user', '--source', '--since', '--listening', '--parent', '--summary', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--help'];
+const WITR_COMMANDS = ['all', 'help', 'completion'];
+const WITR_SOURCE_TYPES = ['container', 'ssh', 'shell', 'systemd', 'launchd', 'bsdrc', 'supervisor', 'cron', 'windows_service', 'init', 'unknown'];
 const INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash';
 // Shown (middle trimmed so it fits without a scrollbar); the full command is copied.
 const INSTALL_CMD_SHORT = 'curl -fsSL …/install.sh | bash';
+const README_URL = 'https://github.com/pranshuparmar/witr';
+// forward is the "go on" arrow, which points left in a right-to-left language.
+const forward = () => (isRTL() ? '←' : '→');
 
 class App {
   constructor() {
@@ -24,10 +31,12 @@ class App {
     this.worldId = 'webbox';
     this.live = null;     // the mutable working copy
     this._skipCold = false;
+    this._coldRun = 0;    // which cold open is current (see playColdOpen)
     this._autoTimers = {};
   }
 
   async boot() {
+    await this.setupLanguage();
     for (const id of WORLD_IDS) {
       const res = await fetch(`./worlds/${id}.json`);
       this.pristine[id] = await res.json();
@@ -48,6 +57,10 @@ class App {
     this.tree.onSelect = (pid) => this.launchFromPid(pid);
     this.tui.onClose = () => this.term.focus();
     this.tui.onKill = (pid) => this.killFromTui(pid);
+    // The TUI acts as the visitor: it won't touch their own shell, and other
+    // users' processes refuse its signals (shell.selfPids, shell.signalError).
+    this.tui.shell = this.shell;
+    this.tui.onChange = () => this.tree.setWorld(this.currentWorld());
 
     this.incident.onChange = () => this.renderIncident();
     this.incident.onResolve = (issue) => { track(`task-resolved-${issue.id}`); this.onIssueResolved(issue); };
@@ -56,7 +69,8 @@ class App {
 
     this.viewSetWorld(this.live);
     this.map.start();
-    window.addEventListener('resize', () => this.map.resize());
+    window.addEventListener('resize', () => { this.map.resize(); this.fitTopbar(); });
+    if (document.fonts) document.fonts.ready.then(() => this.fitTopbar());
 
     this.wireChrome();
     this.setupView();
@@ -66,6 +80,39 @@ class App {
     this.enterScenario(true);
     this.fetchVersion();
     this.term.focus();
+  }
+
+  // ---- language ---------------------------------------------------------
+
+  // setupLanguage loads the visitor's language (i18n.pickLanguage) before
+  // anything is drawn, translates the static page and fills the picker.
+  // Picking another language reloads the page in it, keeping ?lang= in the
+  // address so the link can be shared.
+  async setupLanguage() {
+    const code = pickLanguage(location.search, storedLanguage(), navigator.languages || [navigator.language]);
+    await loadLanguage(code);
+    const root = document.documentElement;
+    root.lang = lang();
+    root.dir = isRTL() ? 'rtl' : 'ltr';
+    translatePage(document);
+    // The install popup's "more methods" goes to the README in this language.
+    const readme = localeMeta().readme;
+    const more = document.querySelector('.install-more');
+    if (more && readme) more.href = `${README_URL}/blob/main/${readme}`;
+    const sel = document.getElementById('lang-select');
+    if (!sel) return;
+    // The button shows the code (the menu on phones the name); the native
+    // list it opens shows every language under its own name.
+    document.getElementById('lang-code').textContent = lang().toUpperCase();
+    document.getElementById('lang-name').textContent = LANGS.find(([c]) => c === lang())[1];
+    sel.innerHTML = LANGS.map(([c, name]) => `<option value="${c}"${c === lang() ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('');
+    sel.addEventListener('change', () => {
+      rememberLanguage(sel.value);
+      track(`language-picked-${sel.value}`);
+      const url = new URL(location.href);
+      url.searchParams.set('lang', sel.value);
+      location.assign(url.toString());
+    });
   }
 
   // ---- process views (tree + constellation kept in sync) ----------------
@@ -111,7 +158,7 @@ class App {
     this.view = v === 'map' ? 'map' : 'tree';
     document.getElementById('view-panel').classList.toggle('show-map', this.view === 'map');
     document.querySelectorAll('.vt').forEach((b) => b.classList.toggle('active', b.dataset.view === this.view));
-    document.getElementById('view-hint').textContent = this.view === 'map' ? 'click a node to inspect · empty space to reset' : 'click a row to inspect it';
+    document.getElementById('view-hint').textContent = this.view === 'map' ? t('click a node to inspect · empty space to reset') : t('click a row to inspect it');
     try { localStorage.setItem('witr-view', this.view); } catch (_) {}
     if (this.view === 'map') requestAnimationFrame(() => this.map.resize());
   }
@@ -157,22 +204,27 @@ class App {
 
   // ---- cold open (plays itself) -----------------------------------------
 
+  // A Reset or a scenario switch starts a new cold open, and Free play bumps
+  // _coldRun too: a run that's been replaced stops at its next step.
   async playColdOpen(def) {
+    const run = ++this._coldRun;
     this._skipCold = false;
     this.term.locked = true;   // hides the live prompt (setter) so it isn't shown twice during the cold open
     this.renderIncident();
     for (const step of def.coldOpen) {
       await this.sleep(step.delay);
+      if (run !== this._coldRun) return;
       if (step.type === 'line') this.term.printHtml(`<div class="co-line">${step.html}</div>`);
-      else if (step.type === 'note') this.term.printHtml(`<div class="co-note">${step.html}</div>`);
+      else if (step.type === 'note') this.term.printHtml(`<div class="co-note">${t(step.html)}</div>`);
       else if (step.type === 'run') {
         this.term.locked = false;
         await this.term.typeAndRun(step.cmd, { speed: this._skipCold ? 6 : 34 });
+        if (run !== this._coldRun) return;
       }
     }
     this.term.locked = false;
     this.incident.beginInvestigation();
-    this.term.printHtml(`<div class="co-brief"><span class="co-brief-tag">🚨 Incident</span> ${def.briefing}</div>`);
+    this.term.printHtml(`<div class="co-brief"><span class="co-brief-tag">🚨 ${t('Incident')}</span> ${t(def.briefing)}</div>`);
     this.renderIncident();
     this.term.focus();
     // The whole cold-open story is now on screen. Rewind to the top so the
@@ -200,52 +252,59 @@ class App {
     if (res.output) this.term.print(res.output);
 
     if (res.action === 'tui') {
-      this.term.print(dimNote('opening interactive dashboard… (press q or Esc to return)'));
-      setTimeout(() => this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version), 260);
+      this.term.print(dimNote(bidi(t('opening interactive dashboard… (press q or Esc to return)'))));
+      // witr -i [targets] opens on them (tui.withTargets).
+      setTimeout(() => this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version, res.tui), 260);
     }
     if (res.action === 'scenario') this.openScenario();
-    if (res.action === 'killed' && res.killed) {
-      for (const pid of res.killed) this.map.removeProcess(pid);
-      this.tree.setWorld(this.currentWorld());
-      this.refreshHostChip();
-    }
+    if (res.action === 'killed' && res.killed) this.syncAfterKill(res.killed, res.adopted);
 
     const ctx = this.analyze(line, res);
     this.updateMap(ctx);
     this.incident.observe(ctx);
     this.maybeScheduleAutoResolve();
     if (this.incident.phase === 'done') this.refreshQuests();
-    this.term.setPrompt(this.shell.prompt());
+    this.syncPrompt();
   }
 
   // Keep the finale's side-quest checklist in sync as they're tried afterwards.
   refreshQuests() {
     const el = document.getElementById('finale-quests');
     if (!el) return;
-    el.innerHTML = `<span class="fq-h">Keep poking:</span>${this.questsHtml()}`;
+    el.innerHTML = `<span class="fq-h">${t('Keep poking:')}</span>${this.questsHtml()}`;
     el.querySelectorAll('[data-cmd]').forEach((b) =>
       b.addEventListener('click', () => { if (!this.term.locked) this.term.typeAndRun(b.dataset.cmd); }));
   }
 
   analyze(line, res) {
-    const tokens = tokenize(line.trim());
+    const tokens = tokenize(line.trim(), `/home/${this.shell.world.promptUser}`);
     const isWitr = tokens[0] === 'witr';
-    const { targets, flags } = isWitr ? parse(tokens.slice(1)) : { targets: [], flags: {} };
-    return { line, isWitr, targets, flags, exit: res.exit, action: res.action, world: this.currentWorld() };
+    const parsed = isWitr ? parse(tokens.slice(1)) : { command: '', targets: [], flags: {} };
+    // help and completion take a command's name, not a target.
+    const targets = parsed.command === 'witr' || parsed.command === 'all' ? parsed.targets : [];
+    return { line, isWitr, command: parsed.command, targets, flags: parsed.flags, exit: res.exit, action: res.action, matched: res.pids, world: this.currentWorld() };
   }
 
   updateMap(ctx) {
     if (!ctx.isWitr || ctx.targets.length === 0) return;
     const eng = this.shell.engine;
+    // A target is highlighted when it names exactly one process, as witr
+    // explains only then.
+    const one = (pids) => (pids.length === 1 ? pids[0] : null);
     for (const t of ctx.targets) {
       let pid = null;
       if (t.type === 'pid') pid = eng.procByPid.has(+t.value) ? +t.value : null;
-      else if (t.type === 'port') pid = eng.resolvePort(+t.value);
-      else if (t.type === 'file') pid = eng.resolveFile(t.value);
-      else if (t.type === 'name') { const m = eng.resolveName(t.value, ctx.flags.exact); if (m.length === 1) pid = m[0]; }
+      else if (t.type === 'port') pid = one(eng.resolvePorts(parseInt(t.value, 10)));
+      else if (t.type === 'file') pid = one(eng.resolveFile(t.value, this.shell.cwd).pids);
+      else if (t.type === 'name') pid = one(eng.resolveName(t.value, ctx.flags.exact));
       else if (t.type === 'container') {
-        const runtime = this.currentWorld().processes.find((p) => /docker|containerd/.test(p.command));
-        if (runtime) pid = runtime.pid;
+        // The container's main process when it's visible, else its runtime.
+        const m = eng.resolveContainer(t.value, ctx.flags.exact);
+        pid = m.length === 1 ? eng.containerMainPID(m[0]) || null : null;
+        if (!pid && m.length === 1) {
+          const runtime = this.currentWorld().processes.find((p) => /docker|containerd/.test(p.command));
+          if (runtime) pid = runtime.pid;
+        }
       }
       if (pid) {
         const proc = eng.procByPid.get(pid);
@@ -274,7 +333,7 @@ class App {
       if (this._autoTimers[issue.id] || this.incident.resolved.has(issue.id)) continue;
       if (!this.incident.found.has(issue.id)) continue;
       if (cfg.waiting) {
-        this.term.printHtml(`<div class="learned"><span class="learned-badge a-dimyellow">…</span> ${cfg.waiting}</div>`);
+        this.term.printHtml(`<div class="learned"><span class="learned-badge a-dimyellow">…</span> ${t(cfg.waiting)}</div>`);
       }
       this._autoTimers[issue.id] = setTimeout(() => {
         const w = this.currentWorld();
@@ -293,21 +352,22 @@ class App {
   // ---- incident outcomes ------------------------------------------------
 
   onIssueResolved(issue) {
-    this.term.printHtml(`<div class="learned"><span class="learned-badge">✓ Resolved</span> ${issue.done || (issue.autoResolve && issue.autoResolve.done) || ''}</div>`);
+    const done = issue.done || (issue.autoResolve && issue.autoResolve.done) || '';
+    this.term.printHtml(`<div class="learned"><span class="learned-badge">✓ ${t('Resolved')}</span> ${done ? t(done) : ''}</div>`);
   }
 
   onIncidentComplete() {
     const w = this.currentWorld();
     this.term.printHtml(`<div class="finale-card">
-      <div class="finale-badge">✓ ${escapeHtml(w.hostname)} is green</div>
-      <div class="finale-title">You just worked an incident with witr — every question traced to its <i>why</i> in one command.</div>
-      <div class="finale-sub">It does exactly this on a real machine, against live processes:</div>
+      <div class="finale-badge">✓ ${t('{host} is green', { host: escapeHtml(w.hostname) })}</div>
+      <div class="finale-title">${t('You just worked an incident with witr — every question traced to its <i>why</i> in one command.')}</div>
+      <div class="finale-sub">${t('It does exactly this on a real machine, against live processes:')}</div>
       <div class="tut-install-row">
         <pre class="tut-install" title="${escapeAttr(INSTALL_CMD)}">${INSTALL_CMD_SHORT}</pre>
-        <button class="tut-copy" data-copy="${escapeAttr(INSTALL_CMD)}" title="Copy install command"><span class="copy-icon">⧉</span> Copy</button>
+        <button class="tut-copy" data-copy="${escapeAttr(INSTALL_CMD)}" title="${escapeAttr(t('Copy install command'))}"><span class="copy-icon">⧉</span> ${t('Copy')}</button>
       </div>
-      <div class="finale-tip">Lost, or want the full reference? Run <button class="tip-cmd" data-cmd="witr --help"><code>witr --help</code></button> anytime.</div>
-      <div class="finale-quests" id="finale-quests"><span class="fq-h">Keep poking:</span>${this.questsHtml()}</div>
+      <div class="finale-tip">${t('Lost, or want the full reference? Run {cmd} anytime.', { cmd: '<button class="tip-cmd" data-cmd="witr --help"><code>witr --help</code></button>' })}</div>
+      <div class="finale-quests" id="finale-quests"><span class="fq-h">${t('Keep poking:')}</span>${this.questsHtml()}</div>
     </div>`);
     // Wire every command button in the finale card (the tip + the quests).
     const card = this.term.output.lastElementChild;
@@ -323,7 +383,7 @@ class App {
   questsHtml() {
     return this.incident.sideQuests().map((q) => {
       const done = this.incident.tried.has(q.id);
-      return `<button class="sq${done ? ' done' : ''}" data-cmd="${escapeAttr(q.cmd)}"><span class="sq-ic">${done ? '✓' : '○'}</span><code>${escapeHtml(q.cmd)}</code> — ${q.label}</button>`;
+      return `<button class="sq${done ? ' done' : ''}" data-cmd="${escapeAttr(q.cmd)}"><span class="sq-ic">${done ? '✓' : '○'}</span><code>${escapeHtml(q.cmd)}</code> — ${t(q.label)}</button>`;
     }).join('');
   }
 
@@ -339,17 +399,17 @@ class App {
     // Both modes (guided tutorial and free play) are "active" states — keep the
     // button highlighted throughout; only the label changes.
     btnT.classList.add('active');
-    btnT.textContent = this.incident.active ? 'Tutorial' : 'Free play';
-    btnT.title = this.incident.active ? 'Exit the tutorial and explore freely' : 'Restart the guided tutorial';
+    btnT.textContent = this.incident.active ? t('Tutorial') : t('Free play');
+    btnT.title = this.incident.active ? t('Exit the tutorial and explore freely') : t('Restart the guided tutorial');
     if (!this.incident.active) { panel.classList.add('hidden'); return; }
     panel.classList.remove('hidden');
 
     if (this.incident.phase === 'coldopen') {
       panel.innerHTML = `
-        <div class="tut-head"><span class="tut-kicker alert">● Incident detected</span>
-          <button class="tut-skip" data-skip>Skip intro ⏭</button></div>
+        <div class="tut-head"><span class="tut-kicker alert">● ${t('Incident detected')}</span>
+          <button class="tut-skip" data-skip>${t('Skip intro')} ⏭</button></div>
         <h2 class="tut-title">${escapeHtml(this.currentWorld().hostname)}</h2>
-        <p class="tut-story">Something just broke. Watching witr trace the cause…</p>`;
+        <p class="tut-story">${t('Something just broke. Watching witr trace the cause…')}</p>`;
       const sk = panel.querySelector('[data-skip]');
       if (sk) sk.addEventListener('click', () => this.skipColdOpen());
       return;
@@ -372,21 +432,21 @@ class App {
       const flash = issue.id === nextId ? ' flash' : '';
       let action = '';
       if (st === 'open') {
-        action = `<button class="btn btn-sm${flash}" data-cmd="${escapeAttr(issue.find)}">Investigate</button>`;
+        action = `<button class="btn btn-sm${flash}" data-cmd="${escapeAttr(issue.find)}">${t('Investigate')}</button>`;
       } else if (st === 'found' && issue.fixHint) {
-        const label = issue.fixLabel ? escapeHtml(issue.fixLabel) : `Fix · <code>${escapeHtml(issue.fixHint)}</code>`;
+        const label = issue.fixLabel ? escapeHtml(t(issue.fixLabel)) : `${t('Fix')} · <code>${escapeHtml(issue.fixHint)}</code>`;
         action = `<button class="btn btn-sm btn-primary${flash}" data-cmd="${escapeAttr(issue.fixHint)}">${label}</button>`;
       } else if (st === 'found') {
-        action = `<span class="issue-wait">clearing on its own…</span>`;
+        action = `<span class="issue-wait">${t('clearing on its own…')}</span>`;
       }
       // Once investigated, swap the curiosity blurb for the "here's what witr
       // found — now do X" message, so the card doesn't read stale next to a
       // freshly-appeared fix button.
-      const bodyMsg = st === 'resolved'
+      const bodyMsg = t(st === 'resolved'
         ? (issue.done || (issue.autoResolve && issue.autoResolve.done) || '')
-        : (st === 'found' && issue.foundBlurb ? issue.foundBlurb : issue.blurb);
+        : (st === 'found' && issue.foundBlurb ? issue.foundBlurb : issue.blurb));
       return `<div class="issue ${st} sev-${issue.severity}">
-        <div class="issue-top"><span class="issue-ic">${icon}</span><span class="issue-title">${issue.title}</span></div>
+        <div class="issue-top"><span class="issue-ic">${icon}</span><span class="issue-title">${t(issue.title)}</span></div>
         <div class="issue-blurb${st === 'resolved' ? ' done' : ''}">${bodyMsg}</div>
         ${action ? `<div class="issue-act">${action}</div>` : ''}
       </div>`;
@@ -394,14 +454,14 @@ class App {
 
     panel.innerHTML = `
       <div class="tut-head">
-        <span class="tut-kicker ${done ? 'ok' : 'alert'}">${done ? '● All clear' : '● Incident · ' + escapeHtml(this.currentWorld().hostname)}</span>
-        <button class="tut-skip" data-freeplay>Free play →</button>
+        <span class="tut-kicker ${done ? 'ok' : 'alert'}">● ${done ? t('All clear') : t('Incident · {host}', { host: escapeHtml(this.currentWorld().hostname) })}</span>
+        <button class="tut-skip" data-freeplay>${t('Free play')} ${forward()}</button>
       </div>
       <div class="health"><div class="health-bar"><span style="width:${(resolved / total) * 100}%"></span></div>
-        <span class="health-n">${resolved} / ${total} resolved</span></div>
+        <span class="health-n">${t('{resolved} / {total} resolved', { resolved, total })}</span></div>
       <div class="issues">${rows}</div>
       ${this.toolkitHtml()}
-      ${done ? `<div class="tut-actions"><button class="btn btn-primary" data-freeplay>Explore freely →</button><button class="btn" data-replay>Replay incident</button></div>` : ''}`;
+      ${done ? `<div class="tut-actions"><button class="btn btn-primary" data-freeplay>${t('Explore freely')} ${forward()}</button><button class="btn" data-replay>${t('Replay incident')}</button></div>` : ''}`;
 
     panel.querySelectorAll('[data-cmd]').forEach((b) =>
       b.addEventListener('click', () => { if (!this.term.locked) this.term.typeAndRun(b.dataset.cmd); }));
@@ -447,12 +507,13 @@ class App {
   exitToFreePlay() {
     track('free-play-entered');
     if (this._autoTimers) { for (const id of Object.keys(this._autoTimers)) clearTimeout(this._autoTimers[id]); this._autoTimers = {}; }
+    this._coldRun++;   // a cold open still playing stops here
     this.incident.stop();
     this.term.clear();
     this.welcome();
     // Reset the process views to their initial, unfiltered state.
     this.viewClear();
-    this.term.setPrompt(this.shell.prompt());
+    this.syncPrompt();
     this.term.focus();
   }
 
@@ -466,27 +527,27 @@ class App {
       return `<button class="tk-row${on ? ' done' : ''}" data-cmd="${escapeAttr(q.cmd)}" title="${escapeAttr(q.cmd)}">` +
         `<span class="tk-ic">${on ? '✓' : '○'}</span>` +
         `<span class="tk-cmd"><code>${escapeHtml(q.cmd)}</code></span>` +
-        `<span class="tk-label">${q.label}</span></button>`;
+        `<span class="tk-label">${t(q.label)}</span></button>`;
     }).join('');
     return `<div class="toolkit">
-      <div class="tk-head"><span>Explore witr’s modes</span><span class="tk-count">${this.incident.tried.size} / ${quests.length}</span></div>
+      <div class="tk-head"><span>${t('Explore witr’s modes')}</span><span class="tk-count">${this.incident.tried.size} / ${quests.length}</span></div>
       <div class="tk-list">${rows}</div>
     </div>`;
   }
 
   onQuestTried(q) {
-    if (q && q.note) this.term.printHtml(`<div class="learned"><span class="learned-badge">witr</span> ${q.note}</div>`);
+    if (q && q.note) this.term.printHtml(`<div class="learned"><span class="learned-badge">witr</span> ${t(q.note)}</div>`);
   }
 
   welcome() {
     const w = this.currentWorld();
     const hints = this.worldId === 'devbox'
-      ? 'Try <code>witr code</code>, inspect the <code>witr --port 5173</code> dev server, reap the <code>witr --pid 6120</code> zombie, or open the <code>witr</code> dashboard.'
-      : 'Try <code>witr node</code>, see what’s on <code>witr --port 5000</code>, trace <code>witr nginx</code>, or open the <code>witr</code> dashboard.';
+      ? t('Try <code>witr code</code>, inspect the <code>witr --port 5173</code> dev server, trace the <code>witr --pid 6120</code> zombie, see the whole box with <code>witr all --summary</code>, or open the <code>witr</code> dashboard.')
+      : t('Try <code>witr node</code>, see what’s on <code>witr --port 5000</code>, trace <code>witr nginx</code>, see the whole box with <code>witr all --summary</code>, or open the <code>witr</code> dashboard.');
     this.term.printHtml(`<div class="welcome">
-      <div class="welcome-logo">witr <span>· why is this running?</span></div>
-      <div class="welcome-sub">Free play on <b>${escapeHtml(w.promptUser)}@${escapeHtml(w.hostname)}</b> — a <span class="sim-badge">simulated</span> ${escapeHtml(w.distro)}. Nothing here touches your real computer; it’s a recreation, so the real witr may look and behave slightly differently.</div>
-      <div class="welcome-hint">${hints} Explore with <code>ls</code> / <code>ps</code>, and type <code>help</code> anytime.</div>
+      <div class="welcome-logo">witr <span>· ${t('why is this running?')}</span></div>
+      <div class="welcome-sub">${t('Free play on {machine} — a <span class="sim-badge">simulated</span> {distro}. Nothing here touches your real computer; it’s a recreation, so the real witr may look and behave slightly differently.', { machine: `<b>${escapeHtml(w.promptUser)}@${escapeHtml(w.hostname)}</b>`, distro: escapeHtml(w.distro) })}</div>
+      <div class="welcome-hint">${hints} ${t('Explore with <code>ls</code> / <code>ps</code>, and type <code>help</code> anytime.')}</div>
     </div>`);
   }
 
@@ -501,9 +562,17 @@ class App {
       return { value, hints: hits };
     }
     if (tokens[0] === 'witr') {
+      const all = tokens.slice(1, -1).includes('all');
+      const words = tokens.slice(1, -1).filter((t) => t !== '' && !t.startsWith('-'));
       let pool;
-      if (last.startsWith('-')) pool = WITR_FLAGS.filter((f) => f.startsWith(last));
-      else pool = this.currentWorld().processes.map((p) => p.command).filter((c, i, a) => a.indexOf(c) === i).filter((c) => c.startsWith(last));
+      if (all && tokens[tokens.length - 2] === '--source') pool = WITR_SOURCE_TYPES.filter((t) => t.startsWith(last));
+      else if (last.startsWith('-')) pool = (all ? WITR_ALL_FLAGS : WITR_FLAGS).filter((f) => f.startsWith(last));
+      else {
+        pool = this.currentWorld().processes.map((p) => p.command).filter((c, i, a) => a.indexOf(c) === i);
+        // The first word may name a subcommand.
+        if (words.length === 0) pool = [...WITR_COMMANDS, ...pool];
+        pool = pool.filter((c) => c.startsWith(last));
+      }
       if (pool.length === 1) { tokens[tokens.length - 1] = pool[0]; return tokens.join(' ') + ' '; }
       if (pool.length > 1) {
         const pre = commonPrefix(pool);
@@ -539,7 +608,10 @@ class App {
       const open = menu.classList.toggle('open');
       menuBtn.setAttribute('aria-expanded', String(open));
     });
-    menu.querySelectorAll('.btn').forEach((b) =>
+    // A menu button closes the menu, except the language picker: closing the
+    // menu would hide the list it just opened. Picking a language reloads the
+    // page anyway.
+    menu.querySelectorAll('.btn:not(.lang-pick)').forEach((b) =>
       b.addEventListener('click', () => { menu.classList.remove('open'); menuBtn.setAttribute('aria-expanded', 'false'); }));
     document.addEventListener('click', (e) => {
       if (!e.target.closest('#top-menu') && !e.target.closest('#btn-menu')) {
@@ -624,20 +696,29 @@ class App {
 
   openTui() {
     track('tui-opened');
-    this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version);
+    this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version, { targets: [], exact: false });
     this.incident.observe({ targets: [], flags: {}, action: 'tui', world: this.currentWorld() });
     if (this.incident.phase === 'done') this.refreshQuests();
   }
 
-  // A kill issued from inside the TUI removes the process (and its subtree) from
-  // the shared world, then syncs every other view and the incident tracker.
-  killFromTui(pid) {
-    const killed = this.shell.killProcesses([pid]);
-    for (const p of killed) this.map.removeProcess(p.pid);
+  // syncAfterKill updates the views after processes exited: the map drops
+  // them, and lays itself out again when others changed parent.
+  syncAfterKill(killed, adopted) {
+    if (adopted && adopted.length) this.map.setWorld(this.currentWorld());
+    else for (const pid of killed) this.map.removeProcess(pid);
     this.tree.setWorld(this.currentWorld());
     this.refreshHostChip();
+  }
+
+  // A kill issued from inside the TUI makes the process exit in the shared
+  // world (shell.killProcesses), then syncs every other view and the incident
+  // tracker.
+  killFromTui(pid) {
+    const { removed, adopted } = this.shell.killProcesses([pid]);
+    this.syncAfterKill(removed.map((p) => p.pid), adopted.map((p) => p.pid));
     this.incident.observe({ targets: [{ type: 'pid', value: String(pid) }], flags: {}, action: 'kill', world: this.currentWorld() });
     if (this.incident.phase === 'done') this.refreshQuests();
+    return { removed, adopted };
   }
 
   openScenario() { document.getElementById('scenario-modal').classList.add('open'); }
@@ -659,7 +740,7 @@ class App {
     this.restoreWorld();
     this.term.clear();
     this.enterScenario(false);
-    this.term.setPrompt(this.shell.prompt());
+    this.syncPrompt();
     this.term.focus();
   }
 
@@ -680,20 +761,52 @@ class App {
 
   currentWorld() { return this.live; }
 
+  // The prompt and the terminal's title follow the shell's folder.
+  syncPrompt() {
+    const p = this.shell.prompt();
+    this.term.setPrompt(p);
+    const w = this.currentWorld();
+    document.getElementById('term-title').textContent = `${w.promptUser}@${w.hostname}: ${p.dir}`;
+  }
+
   refreshHostChip() {
     const w = this.currentWorld();
-    document.getElementById('host-distro').textContent = `${w.distro} · ${w.processes.length} procs`;
+    // The distro's name shortens (…) before the count when the top bar is full.
+    document.getElementById('host-distro').innerHTML = `<span class="host-os">${escapeHtml(w.distro)}</span> · <span class="host-procs">${escapeHtml(t('{n} procs', { n: w.processes.length }))}</span>`;
+    this.fitTopbar();
+  }
+
+  // fitTopbar keeps the top bar on one line by dropping its least important
+  // parts, one at a time, until it fits: the distro (once its name would be
+  // cut to under half), the "playground" tag, the buttons' roomy padding,
+  // then the host chip. The labels' length depends on the language, so this
+  // measures rather than guessing a width per language. On phones the bar
+  // folds into the ☰ menu instead (styles.css).
+  fitTopbar() {
+    const bar = document.querySelector('.topbar');
+    if (!bar) return;
+    const steps = ['fit-1', 'fit-2', 'fit-3', 'fit-4'];
+    bar.classList.remove(...steps);
+    const chip = bar.querySelector('.host-chip');
+    const distro = bar.querySelector('.host-distro');
+    const os = bar.querySelector('.host-os');
+    const cut = (el) => el && el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1;
+    const tight = () => bar.scrollWidth > bar.clientWidth + 1 || cut(chip) || cut(distro)
+      || (cut(os) && os.clientWidth < os.scrollWidth / 2);
+    for (const step of steps) {
+      if (!tight()) break;
+      bar.classList.add(step);
+    }
   }
 
   applyWorld() {
     const w = this.currentWorld();
     document.getElementById('host-name').textContent = `${w.promptUser}@${w.hostname}`;
-    document.getElementById('term-title').textContent = `${w.promptUser}@${w.hostname}: ~`;
     this.refreshHostChip();
-    this.term.setPrompt(this.shell.prompt());
+    this.syncPrompt();
     this.renderIncident();
     const chips = this.worldId === 'webbox'
-      ? ['witr --port 8000', 'witr --file /var/lib/dpkg/lock', 'witr node --verbose', 'witr ng', 'witr']
+      ? ['witr --port 8000', 'witr all --summary --tree', 'witr --file /var/lib/dpkg/lock', 'witr ng', 'witr']
       : ['witr --file /home/pranshu/projects/shop/.git/index.lock', 'witr --pid 6120', 'top', 'witr --pid 6001', 'witr'];
     document.getElementById('chips').innerHTML = chips.map((c) => `<button class="chip" data-cmd="${escapeAttr(c)}">${escapeHtml(c)}</button>`).join('');
   }
@@ -713,7 +826,7 @@ function escapeHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '
 function escapeAttr(s) { return escapeHtml(s).replace(/"/g, '&quot;'); }
 
 new App().boot().catch((e) => {
-  document.getElementById('terminal').textContent = 'Failed to load playground: ' + e.message;
+  document.getElementById('terminal').textContent = bidi(t('Failed to load playground: {error}', { error: e.message }));
   // eslint-disable-next-line no-console
   console.error(e);
 });

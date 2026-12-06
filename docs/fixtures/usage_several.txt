@@ -1,0 +1,9 @@
+----- [pid: abc] -----
+Error: invalid pid
+
+For usage and options, run: witr --help
+
+----- [port: 0] -----
+Error: invalid port: must be between 1 and 65535
+
+For usage and options, run: witr --help

@@ -4,8 +4,12 @@ package proc
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 func TestBuildCommand(t *testing.T) {
@@ -278,5 +282,68 @@ func TestAppleContainerListJSONParsing(t *testing.T) {
 	}
 	if len(e.Status.Networks) != 1 || e.Status.Networks[0].IPv4Address != "172.17.0.2" {
 		t.Errorf("Networks = %+v", e.Status.Networks)
+	}
+}
+
+// Apple's container names itself when it doesn't answer in time, instead of
+// reading as no containers.
+func TestAppleContainerListingTimeout(t *testing.T) {
+	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
+	runtimeQueryTimeout = time.Second
+	fakeRuntime(t, "container", "exec sleep 30\n")
+	got, err := appleContainerRuntime{}.listChecked()
+	var te *RuntimeTimeoutError
+	if !errors.As(err, &te) || len(got) != 0 || te.Runtimes[0] != "Apple's container" {
+		t.Errorf("hanging: %v, %v; want a container timeout", got, err)
+	}
+	runtimeQueryTimeout = 5 * time.Second
+	fakeRuntime(t, "container", "echo 'not running' >&2; exit 1\n")
+	if got, err := (appleContainerRuntime{}).listChecked(); err != nil || len(got) != 0 {
+		t.Errorf("failing at once: %v, %v; want no containers and no error", got, err)
+	}
+}
+
+// Apple's container is listed with --all, stopped containers included. Only
+// the running ones are found, as docker's are (a container being stopped is
+// still up); a stopped one is what a lookup that found nothing running names,
+// with its state.
+func TestAppleContainerStoppedIsNotFound(t *testing.T) {
+	fakeRuntime(t, "container", `cat <<'JSON'
+[{"configuration":{"id":"witre2e-up"},"status":{"state":"running"}},
+ {"configuration":{"id":"witre2e-stopping"},"status":{"state":"stopping"}},
+ {"configuration":{"id":"witre2e-down"},"status":{"state":"stopped"}},
+ {"configuration":{"id":"witre2e-old"},"status":"stopped"}]
+JSON
+`)
+	ids := func(ms []*model.ContainerMatch) string {
+		var out []string
+		for _, c := range ms {
+			out = append(out, c.ID)
+		}
+		return strings.Join(out, " ")
+	}
+	r := appleContainerRuntime{}
+	if got, want := ids(r.List()), "witre2e-up witre2e-stopping"; got != want {
+		t.Errorf("List = %q, want %q", got, want)
+	}
+	if ms, err := r.listChecked(); err != nil || ids(ms) != "witre2e-up witre2e-stopping" {
+		t.Errorf("listChecked = %q, %v; want the running ones", ids(ms), err)
+	}
+	if got, want := ids(r.listStopped()), "witre2e-down witre2e-old"; got != want {
+		t.Errorf("listStopped = %q, want %q", got, want)
+	}
+
+	origAll, origRuntimes := listAllRuntimeContainers, registeredRuntimes
+	t.Cleanup(func() { listAllRuntimeContainers, registeredRuntimes = origAll, origRuntimes })
+	listAllRuntimeContainers = func(string) []*model.ContainerMatch { return nil }
+	registeredRuntimes = []ContainerRuntime{r}
+	if ms, err := ResolveContainer("witre2e-down", true); err != nil || len(ms) != 0 {
+		t.Errorf("ResolveContainer(witre2e-down) = %q, %v; want nothing running", ids(ms), err)
+	}
+	if ms := StoppedContainers("witre2e-down", true); len(ms) != 1 || ms[0].State != "stopped" {
+		t.Errorf("StoppedContainers(witre2e-down) = %v, want the stopped container", ms)
+	}
+	if ms, _ := ResolveContainer("witre2e-up", true); ids(ms) != "witre2e-up" {
+		t.Errorf("ResolveContainer(witre2e-up) = %q", ids(ms))
 	}
 }

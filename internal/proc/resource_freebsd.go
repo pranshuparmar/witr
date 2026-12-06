@@ -4,10 +4,11 @@ package proc
 
 import (
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -20,21 +21,12 @@ func GetResourceContext(pid int) *model.ResourceContext {
 
 	ctx := &model.ResourceContext{}
 
-	cmd := exec.Command("ps", "-p", fmt.Sprintf("%d", pid), "-o", "%cpu,rss")
-	cmd.Env = buildEnvForPS()
-	out, err := cmd.Output()
-	if err == nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		if len(lines) > 0 {
-			fields := strings.Fields(lines[len(lines)-1])
-			if len(fields) >= 2 {
-				if cpu, err := strconv.ParseFloat(fields[0], 64); err == nil {
-					ctx.CPUUsage = cpu
-				}
-				if rssKB, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
-					ctx.MemoryUsage = rssKB * 1024
-				}
-			}
+	if fields := cpuAndRSS(pid); len(fields) >= 2 {
+		if cpu, err := strconv.ParseFloat(fields[0], 64); err == nil {
+			ctx.CPUUsage = cpu
+		}
+		if rssKB, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+			ctx.MemoryUsage = rssKB * 1024
 		}
 	}
 
@@ -43,4 +35,21 @@ func GetResourceContext(pid int) *model.ResourceContext {
 	}
 
 	return nil
+}
+
+// cpuAndRSS returns pid's CPU percentage and resident size (KB) as ps prints
+// them, or nil.
+func cpuAndRSS(pid int) []string {
+	if batch.Active() {
+		row, _ := psRow(pid, "%cpu=,rss=")
+		return row
+	}
+	cmd := sysbin.Command("ps", "-p", fmt.Sprintf("%d", pid), "-o", "%cpu,rss")
+	cmd.Env = buildEnvForPS()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.Fields(lines[len(lines)-1])
 }

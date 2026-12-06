@@ -1,6 +1,6 @@
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
   };
   outputs =
     {
@@ -15,7 +15,14 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          version = if self ? rev then "git-${builtins.substring 0 7 self.rev}" else "dirty";
+          # The release this tree is on and its commit, such as 0.4.0-git-4d80410
+          # (witr prints it with a v, as the release builds do).
+          release = lib.trim (builtins.readFile ./VERSION);
+          version =
+            if self ? rev then
+              "${release}-git-${builtins.substring 0 7 self.rev}"
+            else
+              "${release}-dirty";
           commit = self.rev or "dirty";
           buildDate = pkgs.lib.concatStringsSep "-" [
             (builtins.substring 0 4 self.lastModifiedDate)
@@ -45,8 +52,14 @@
             };
 
             vendorHash = null;
-            # The man page generator is a build tool, not something to install.
-            excludedPackages = [ "internal/tools/docgen" ];
+            # Static, as the release binaries are built.
+            env.CGO_ENABLED = 0;
+            # Build tools, not something to install: the man page generator and
+            # the playground's fixture generator (built only with -tags fixtures).
+            excludedPackages = [
+              "internal/tools/docgen"
+              "docs/fixtures/gen"
+            ];
             ldflags = [
               "-X github.com/pranshuparmar/witr/internal/version.Version=v${version}"
               "-X github.com/pranshuparmar/witr/internal/version.Commit=${commit}"
@@ -55,7 +68,7 @@
 
             nativeBuildInputs = [ pkgs.installShellFiles ];
             postInstall = ''
-              installManPage ./docs/cli/witr.1
+              installManPage ./docs/cli/*.1
             ''
             # Completions come from running the built binary, which a cross build can't do.
             + lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
@@ -75,7 +88,7 @@
       );
 
       formatter = lib.genAttrs [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ] (
-        system: nixpkgs.legacyPackages.${system}.nixpkgs-fmt
+        system: nixpkgs.legacyPackages.${system}.nixfmt-tree
       );
 
       apps = lib.genAttrs [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ] (system: {

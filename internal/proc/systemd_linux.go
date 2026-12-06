@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // ResolveSystemdService attempts to find the systemd service name associated with a port.
@@ -17,7 +19,7 @@ func ResolveSystemdService(port int) (string, error) {
 		return "", fmt.Errorf("systemctl not found")
 	}
 
-	cmd := exec.Command("systemctl", "list-sockets", "--no-legend", "--full")
+	cmd := sysbin.Command("systemctl", "list-sockets", "--no-legend", "--full")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {

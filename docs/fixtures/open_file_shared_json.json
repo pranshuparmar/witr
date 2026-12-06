@@ -1,0 +1,24 @@
+{
+  "Target": {
+    "Type": "file",
+    "Value": "/var/log/nginx/access.log"
+  },
+  "Error": "multiple processes matched (3 results)",
+  "Matches": [
+    {
+      "PID": 1201,
+      "Command": "nginx",
+      "Cmdline": "nginx: master process /usr/sbin/nginx -g daemon off;"
+    },
+    {
+      "PID": 1202,
+      "Command": "nginx",
+      "Cmdline": "nginx: worker process"
+    },
+    {
+      "PID": 1203,
+      "Command": "nginx",
+      "Cmdline": "nginx: worker process"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -28,12 +29,27 @@ func addressOwnerPIDs(addressToPIDs map[string][]int) []int {
 	return pids
 }
 
+// untruncated is a process's name when the system keeps only max characters
+// of it: the program name from argv0, when that begins with what was kept.
+func untruncated(comm, argv0 string, max int) string {
+	if len(comm) < max {
+		return comm
+	}
+	if base := argv0[strings.LastIndex(argv0, "/")+1:]; strings.HasPrefix(base, comm) {
+		return base
+	}
+	return comm
+}
+
 // matchesExactToken checks whether name matches any token in the cmdline,
 // including path components. For example, "core24" matches the argument
 // "/snap/core24/1349" because "core24" is a complete path segment.
 // Handles both forward slashes and backslashes as path separators.
 func matchesExactToken(cmdline, name string) bool {
-	for _, part := range strings.Fields(cmdline) {
+	if name == "" {
+		return false
+	}
+	for _, part := range splitCmdlineTokens(cmdline) {
 		if part == name {
 			return true
 		}
@@ -48,37 +64,59 @@ func matchesExactToken(cmdline, name string) bool {
 	return false
 }
 
+// splitCmdlineTokens splits a command line into argv tokens, as the process's
+// own OS does (proc.SplitCommandLine).
+func splitCmdlineTokens(cmdline string) []string {
+	return procpkg.SplitCommandLine(cmdline)
+}
+
 func Resolve(t model.Target, exact bool) ([]int, error) {
+	if err := Validate(t); err != nil {
+		return nil, err
+	}
 	val := strings.TrimSpace(t.Value)
 
 	switch t.Type {
 	case model.TargetPID:
-		pid, err := strconv.Atoi(val)
-		if err != nil {
-			return nil, fmt.Errorf("invalid pid")
-		}
-		if pid <= 0 {
-			return nil, fmt.Errorf("invalid pid: must be a positive integer")
-		}
+		pid, _ := strconv.Atoi(val)
 		return []int{pid}, nil
-
 	case model.TargetPort:
-		port, err := strconv.Atoi(val)
-		if err != nil {
-			return nil, fmt.Errorf("invalid port")
-		}
-		if port < 1 || port > 65535 {
-			return nil, fmt.Errorf("invalid port: must be between 1 and 65535")
-		}
+		port, _ := strconv.Atoi(val)
 		return ResolvePort(port)
-
 	case model.TargetName:
 		return ResolveName(val, exact)
-
 	case model.TargetFile:
-		return ResolveFile(val)
-
+		return ResolveFile(t.Value) // a path as given, spaces and all
 	default:
 		return nil, fmt.Errorf("unknown target")
 	}
+}
+
+// Validate checks a target's value as Resolve does, without looking anything
+// up: a value that isn't empty or only spaces, a positive PID, a port from 1
+// to 65535. A file's path is otherwise taken as given.
+func Validate(t model.Target) error {
+	val := strings.TrimSpace(t.Value)
+	if val == "" {
+		return fmt.Errorf("invalid %s: must not be empty", t.Type)
+	}
+	switch t.Type {
+	case model.TargetPID:
+		pid, err := strconv.Atoi(val)
+		if err != nil {
+			return fmt.Errorf("invalid pid")
+		}
+		if pid <= 0 {
+			return fmt.Errorf("invalid pid: must be a positive integer")
+		}
+	case model.TargetPort:
+		port, err := strconv.Atoi(val)
+		if err != nil {
+			return fmt.Errorf("invalid port")
+		}
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("invalid port: must be between 1 and 65535")
+		}
+	}
+	return nil
 }

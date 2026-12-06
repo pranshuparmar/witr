@@ -10,7 +10,7 @@ lock is authored data; the terminal simulates witr, not a real shell.
 **Live:** this folder *is* the site — GitHub Pages serves it directly (see
 [Deployment](#deployment)) at <https://pranshuparmar.github.io/witr/>.
 
-> This directory also holds `cli/` — the generated `witr` man page and markdown
+> This directory also holds `cli/` — the generated witr man pages and markdown
 > reference (produced by `make docs`). That's unrelated to the playground; it
 > just shares the Pages folder.
 
@@ -23,10 +23,10 @@ lock is authored data; the terminal simulates witr, not a real shell.
   commands (`ls`, `cat`, `ps`, `top`, `neofetch`, …) make the box feel real to
   poke at.
 - **The incident (tutorial).** Each scenario opens with a cold open that plays
-  itself, then hands the visitor a briefing and a left-side tracker that counts
+  itself, then hands the visitor a briefing and a tracker that counts
   down as each task is resolved. On **webbox** the tasks are *informational* — a
   deploy dies with `EADDRINUSE`, and the visitor traces what's holding `:8000`,
-  who owns the `dpkg` lock, and how heavy the Node app really is. witr supplies
+  what else is running on the box, and who owns the `dpkg` lock. witr supplies
   the **why**; the fix stays the operator's call (nothing is forced — the
   squatter is a teammate's `http.server`, the lock is a scheduled
   `unattended-upgrade`). On **devbox** the tasks are *fix-by-kill* — a
@@ -34,12 +34,17 @@ lock is authored data; the terminal simulates witr, not a real shell.
   its parent, and a stray `ffmpeg` is pinning the CPU; here `kill` actually
   removes the process and the tracker, constellation and TUI all reflect it live.
   Clearing all three is the finale, with the install command. Feature coverage
-  (`--port`, `--file`, `--pid`, `--verbose`, the causal chain) falls out of the
-  investigation; `--json`, `--tree`, `--env`, `--container`, and the TUI are
-  optional side quests that tick off as they're tried.
-- **Reactive world.** The loaded world is a mutable clone: `kill`/`pkill` remove
-  processes (and their subtrees), which the engine, the constellation, the TUI,
-  and the incident tracker all reflect live. **Reset** restores the pristine box.
+  (`--port`, `witr all --summary --tree`, `--file`, `--pid`, the causal chain)
+  falls out of the investigation; `--tree`, `--short`, `--json`, `--verbose`,
+  `--env`, `--container`, `witr all --warnings` (webbox) or `witr all --summary`
+  (devbox) and the TUI are optional side quests that tick off as they're tried.
+- **Reactive world.** The loaded world is a mutable clone: `kill`/`pkill` make a
+  process exit as on Linux, closing its files and dropping its locks. Its
+  zombie children are reaped and the others are adopted by the nearest
+  `systemd` above it. The visitor isn't root, so other users' processes refuse
+  the signal, and their own shell is off limits. The engine, the
+  constellation, the TUI and the incident tracker all reflect this live.
+  **Reset** restores the pristine box.
 - **Playground mode.** Free rein to type any witr command against the box, or
   switch scenarios (a production web box, a messy dev laptop).
 - **Process constellation.** A three.js view of the machine. When a query
@@ -47,20 +52,30 @@ lock is authored data; the terminal simulates witr, not a real shell.
   else dims — the text says the chain, the map shows it. Nodes and the legend
   (pid 1 / listener / process / warning) are both clickable.
 - **Interactive TUI.** `witr` with no arguments opens a live dashboard
-  (Processes / Ports / Containers / Locks) with an ancestry side-panel — the
-  same shape as witr's real bubbletea TUI.
+  (Processes / Ports / Containers / Locks, where `a` adds open files) with an
+  ancestry side-panel — the same shape as witr's real bubbletea TUI.
+- **In 17 languages.** The playground's own text (the page, the tutorial, the
+  help list and its notes) follows the browser's language, with a picker in
+  the top bar. What a real machine prints stays in English. See
+  [Translations](#translations).
 
 ## Fidelity
 
 The whole point is that the playground never lies about what witr prints.
 
 - `js/engine.js` is a faithful port of witr's output layer
-  (`internal/output/*.go`) and app routing (`internal/app/app.go`).
-- `fixtures/gen/` is a small Go program that renders **golden fixtures using
-  witr's actual output package**. `scripts/check-fixtures.mjs` replays the JS
-  engine over the same world (with a pinned clock) and asserts byte-for-byte
-  equality. CI runs this on every change — if the engine drifts from witr, the
-  build fails.
+  (`internal/output/*.go`), its app routing (`internal/app/app.go`, and
+  `internal/app/all.go` for `witr all`), and its lookups as they answer on
+  Linux for a user who isn't root, with one deliberate exception: every
+  process's ports and open files are visible, as root would see them, so each
+  story can be traced to its owner.
+- `fixtures/gen/` is a small Go program that renders **golden fixtures with
+  witr's own code** for both worlds: text, colour and `--json` for every view,
+  `witr all`, and exit codes. Help texts and usage errors come from running
+  witr itself. `scripts/check-fixtures.mjs` types each fixture's command line
+  into the playground's shell, on the same world with a pinned clock, and
+  asserts the same bytes and the same exit code. CI runs this on every change:
+  if the playground drifts from witr, the build fails.
 
 ## Run it locally
 
@@ -80,6 +95,7 @@ docs/
   css/styles.css        terminal-first theme (dark + light)
   js/
     analytics.js        optional GoatCounter wrapper (no-ops when blocked)
+    i18n.js             the playground's own text in the visitor's language
     ansi.js             ANSI escape → HTML
     engine.js           faithful witr output engine  ← fidelity-critical
     parser.js           witr command-line parser
@@ -89,16 +105,18 @@ docs/
     tui.js              interactive TUI dashboard
     tutorial.js         mission definitions + progression
     app.js              wires it all together
+  locales/              translations, one <code>.json per language
   worlds/               the simulated machines (single source of truth)
     webbox.json         production box (tutorial)
     devbox.json         dev laptop (sandbox)
-  fixtures/             golden output from witr's real output package
+  fixtures/             golden output rendered with witr's own code
     gen/main.go         generator (build-tagged: `-tags fixtures`)
   scripts/
-    check-fixtures.mjs  engine ⇄ golden fixture diff
+    check-fixtures.mjs  playground ⇄ golden fixture diff
+    check-i18n.mjs      translations ⇄ the English in the source
   vendor/
     three.module.min.js three.js r160 (vendored, MIT)
-  cli/                  generated witr man page + markdown (from `make docs`)
+  cli/                  generated witr man pages + markdown (from `make docs`)
   llms.txt              copy of the root llms.txt, made on push to main by update-docs.yml (edit the root one)
   .nojekyll             serve files as-is (no Jekyll processing)
 ```
@@ -121,7 +139,9 @@ clock, so it stays deterministic.
 ## Analytics
 
 The site counts visits and a handful of anonymous events (tutorial started /
-completed, tasks resolved, TUI opened, install command copied) via
+completed, tasks resolved, side quests tried, free play entered, scenario
+switched, TUI opened, install dialog opened, install command copied, GitHub
+star and repo links clicked, language picked) via
 [GoatCounter](https://www.goatcounter.com/) — cookieless, no identifier stored
 in the browser, and the dashboard is public:
 <https://witr.goatcounter.com>. `js/analytics.js` is a thin wrapper that
@@ -135,6 +155,51 @@ visitors.
 2. Add the id to `WORLD_IDS` in `js/app.js` and a card in `index.html`.
 3. Optionally add fixtures for it in `fixtures/gen/main.go`.
 
+## Translations
+
+The playground's own words are translated: the page, the tutorial (briefings,
+tasks, side quests), the welcome and finale, the `help` list and the `[sim]`
+notes the shell prints. What a real machine would print stays in English, as
+it does there: witr's output, help and errors, the TUI, and the simulated
+programs (`ls`, `ps`, `git`, `deploy.sh`). Languages are listed in `LANGS` in
+`js/i18n.js`, in the order of the README's language bar.
+
+- **Which language:** `?lang=<code>` in the address, then the visitor's last
+  pick (`localStorage`, like the theme), then the browser's languages in order,
+  then English. Picking a language reloads the page with `?lang=` set, so the
+  link can be shared.
+- **The English is the key** (gettext style). Scripts wrap text in
+  `t('…')`; `index.html` marks elements `data-i18n` (their text),
+  `data-i18n-html` (their HTML) or `data-i18n-attr="title aria-label"`. There's
+  no English file: a string with no translation shows in English, so editing
+  the English never breaks a language. It just shows in English until it's
+  translated again. Placeholders are `{name}`, filled by the caller, which
+  escapes HTML.
+- **A language** is `locales/<code>.json`:
+  `{ "language", "readme", "strings": { "<English>": "<translation>" } }`.
+  `readme` is the translated README's install section, where the install
+  dialog's "more methods" link goes.
+- **Hebrew and Arabic** lay the page out right to left (`<html dir="rtl">`).
+  The terminal, the process views, the TUI and every command stay left to
+  right. Translated text printed into the terminal goes through `bidi()`,
+  which wraps it in a right-to-left isolate so that it reads in order there.
+- **Lengths differ by language.** The top bar keeps every button on one line
+  and drops its least important parts when it's full (`fitTopbar` in
+  `js/app.js`).
+
+Check the translations after changing any text:
+
+```bash
+node docs/scripts/check-i18n.mjs                 # errors fail; missing text warns
+node docs/scripts/check-i18n.mjs --missing ja    # ja's untranslated English, as JSON
+```
+
+It fails on a translation whose `{placeholders}`, HTML tags or `<code>`
+commands differ from the English, and on a `readme` link to a missing heading.
+English with no translation is a warning, so an English edit never blocks CI.
+To translate new text, give a translator the `--missing` list and merge the
+result into the language's file, keyed by the exact English.
+
 ## Deployment
 
 The playground is served straight from this folder by GitHub Pages. Enable it
@@ -145,7 +210,8 @@ Branch: `main` / `/docs`.**
 
 Every push to `main` then publishes automatically — no build step, no workflow.
 `.nojekyll` is present so files (including `fixtures/_meta.json`) are served
-verbatim. CI (`.github/workflows/playground.yml`) only runs the fidelity check.
+verbatim. CI (`.github/workflows/playground.yml`) only runs the fidelity and
+translation checks.
 
 ## Credits
 

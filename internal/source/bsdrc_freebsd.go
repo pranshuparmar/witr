@@ -57,6 +57,7 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 			src := &model.Source{
 				Type: model.SourceBsdRc,
 				Name: p.Service,
+				Logs: bsdRcLogs,
 				Details: map[string]string{
 					"service": p.Service,
 				},
@@ -71,8 +72,10 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 		}
 	}
 
-	// Priority 2: Check if target process is a direct child of init
-	// without any shell in the ancestry (likely an rc.d service)
+	// Priority 2: a direct child of init with no shell above it, whose name
+	// is an rc.d script's. Anything else adopted by init (a nohup'd job, a
+	// daemon whose starter exited) is left to detectInit: without a script
+	// there's no service to name.
 	if len(ancestry) >= 2 {
 		target := ancestry[len(ancestry)-1]
 		shells := getShells()
@@ -86,21 +89,15 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 		}
 
 		if target.PPID == 1 && !hasShell {
-			// Try to guess service name from command if not explicitly set
-			name := target.Command
-			path := resolveRcScript(name)
-
-			src := &model.Source{
-				Type: model.SourceBsdRc,
-				Name: name,
+			if path := resolveRcScript(target.Command); path != "" {
+				return &model.Source{
+					Type:        model.SourceBsdRc,
+					Name:        filepath.Base(path),
+					Logs:        bsdRcLogs,
+					UnitFile:    path,
+					Description: readRcDescription(path),
+				}
 			}
-
-			if path != "" {
-				src.UnitFile = path
-				src.Description = readRcDescription(path)
-			}
-
-			return src
 		}
 	}
 
@@ -138,15 +135,27 @@ func readRcDescription(path string) string {
 	return ""
 }
 
-func resolveRcScript(serviceName string) string {
-	paths := []string{
-		"/etc/rc.d/" + serviceName,
-		"/usr/local/etc/rc.d/" + serviceName,
-	}
+// rcDirs are where the base system and ports keep rc.d scripts.
+var rcDirs = []string{"/etc/rc.d", "/usr/local/etc/rc.d"}
 
-	for _, path := range paths {
-		if _, err := os.Stat(path); err == nil {
-			return path
+// resolveRcScript returns the rc.d script for serviceName, or "". Script
+// names are shell variable names (${name}_enable), so a program named with
+// "-" runs from a script named with "_" (local-unbound from local_unbound,
+// php-fpm from php_fpm).
+func resolveRcScript(serviceName string) string {
+	if serviceName == "" || strings.ContainsAny(serviceName, "/\x00") {
+		return ""
+	}
+	names := []string{serviceName}
+	if u := strings.ReplaceAll(serviceName, "-", "_"); u != serviceName {
+		names = append(names, u)
+	}
+	for _, n := range names {
+		for _, dir := range rcDirs {
+			path := dir + "/" + n
+			if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
+				return path
+			}
 		}
 	}
 	return ""
