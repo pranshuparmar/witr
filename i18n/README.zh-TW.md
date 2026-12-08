@@ -12,7 +12,7 @@
 將任何行程、連接埠、容器或檔案，追溯到啟動它的確切鏈條。<br>
 只需一個指令，也可輸出機器可讀的 JSON，或使用[互動式 TUI](#5-互動模式tui)。
 
-[![最新版本](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![支援平台](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-平台支援) <br> [![套件管理器](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
+[![最新版本](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![setup-witr Action](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr) [![支援平台](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-平台支援) <br> [![套件管理器](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift 上的 pranshuparmar/witr" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift Go 儲存庫月度第一名" width="250" height="55" /></a><br>
@@ -76,7 +76,7 @@ witr                      # 在互動式 TUI 中瀏覽所有內容
 
 ## 2. 安裝
 
-witr 以單一靜態執行檔的形式發布，支援 Linux、macOS、FreeBSD 與 Windows。
+witr 以單一靜態執行檔的形式發布，支援 Linux、macOS、FreeBSD 與 Windows。 自 0.4.0 起，每個版本在其 `SHA256SUMS` 中列出的每個檔案都附有[建置證明](https://github.com/pranshuparmar/witr/attestations)：一份簽署的紀錄，證明它由 witr 自己的發布工作流程建置。[手動安裝](#23-從原始碼安裝與手動安裝)說明如何檢查。
 
 許多發行版與套件管理器也提供 witr 套件（狀態請見 [Repology](https://repology.org/project/witr/versions)）；社群維護的套件可能比 GitHub 上發布的版本晚更新。
 
@@ -409,6 +409,8 @@ curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA25
 
 # 3. 驗證校驗碼（選用；若未顯示 OK，請就此停止）
 grep " witr-${OS}-${ARCH}\$" SHA256SUMS | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+# 使用 GitHub CLI，還可以檢查它是否由 witr 的發布工作流程建置（witr 0.4.0 及更新版本）
+gh attestation verify "witr-${OS}-${ARCH}" --repo pranshuparmar/witr
 
 # 4. 重新命名並安裝
 mv "witr-${OS}-${ARCH}" witr
@@ -448,6 +450,8 @@ Invoke-WebRequest -Uri "https://github.com/pranshuparmar/witr/releases/latest/do
 $hash = Get-FileHash -Algorithm SHA256 .\witr.zip
 $expected = Select-String -Path .\SHA256SUMS -Pattern $ZipName -SimpleMatch
 if ($expected -and $hash.Hash.ToLower() -eq $expected.Line.Split(' ')[0]) { Write-Host "Checksum OK" } else { throw "Checksum mismatch: don't install this download" }
+# 使用 GitHub CLI，還可以檢查它是否由 witr 的發布工作流程建置（witr 0.4.0 及更新版本）
+gh attestation verify .\witr.zip --repo pranshuparmar/witr
 
 # 4. 將 zip 解壓縮到專屬的資料夾
 Expand-Archive -Path "witr.zip" -DestinationPath ".\witr-zip" -Force
@@ -622,7 +626,7 @@ options.
 
 ---
 
-## 4. 在 GitHub Actions 中使用 witr
+## 4. 在 GitHub Actions 中使用 witr&nbsp;[![setup-witr Action](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
 CI 工作常常因為一些 witr 用一個指令就能解釋的原因而失敗：連接埠已被服務容器或先前步驟留下的伺服器佔用、行程在自架 runner 上越積越多，或是建置過程啟動了意料之外的東西。
 

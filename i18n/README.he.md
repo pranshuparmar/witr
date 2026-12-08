@@ -12,7 +12,7 @@
 התחקו אחר כל תהליך, פורט, קונטיינר או קובץ, עד לשרשרת המדויקת שהפעילה אותו.<br>
 פקודה אחת, פלט JSON קריא למכונה, או [ממשק TUI אינטראקטיבי](#5-מצב-אינטראקטיבי-tui).
 
-[![הגרסה האחרונה](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![פלטפורמות](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-תמיכה-בפלטפורמות) <br> [![מנהלי חבילות](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
+[![הגרסה האחרונה](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![פעולת setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr) [![פלטפורמות](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-תמיכה-בפלטפורמות) <br> [![מנהלי חבילות](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr ב-Trendshift" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="מקום ראשון בין מאגרי Go של החודש ב-Trendshift" width="250" height="55" /></a><br>
@@ -76,7 +76,7 @@ witr                      # browse everything in the interactive TUI
 
 ## 2. התקנה
 
-הכלי witr מופץ כקובץ בינארי סטטי יחיד עבור Linux, macOS, FreeBSD ו-Windows.
+הכלי witr מופץ כקובץ בינארי סטטי יחיד עבור Linux, macOS, FreeBSD ו-Windows. החל מגרסה 0.4.0, לכל קובץ שגרסה מפרטת בקובץ ה-‎`SHA256SUMS`‎ שלה יש גם [אישור בנייה](https://github.com/pranshuparmar/witr/attestations): רשומה חתומה לכך שתהליך השחרור של witr עצמו בנה אותו. החלק [התקנה ידנית](#23-התקנה-מקוד-מקור-והתקנה-ידנית) מראה כיצד לבדוק אותו.
 
 הוא ארוז גם על ידי הפצות ומנהלי חבילות רבים (המצב העדכני ב-[Repology](https://repology.org/project/witr/versions)); חבילות של הקהילה עשויות לפגר אחרי הגרסאות ב-GitHub.
 
@@ -409,6 +409,8 @@ curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA25
 
 # 3. Verify checksum (Optional; stop here if it doesn't say OK)
 grep " witr-${OS}-${ARCH}\$" SHA256SUMS | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+# With the GitHub CLI, also check that witr's release workflow built it (witr 0.4.0 and later)
+gh attestation verify "witr-${OS}-${ARCH}" --repo pranshuparmar/witr
 
 # 4. Rename and install
 mv "witr-${OS}-${ARCH}" witr
@@ -448,6 +450,8 @@ Invoke-WebRequest -Uri "https://github.com/pranshuparmar/witr/releases/latest/do
 $hash = Get-FileHash -Algorithm SHA256 .\witr.zip
 $expected = Select-String -Path .\SHA256SUMS -Pattern $ZipName -SimpleMatch
 if ($expected -and $hash.Hash.ToLower() -eq $expected.Line.Split(' ')[0]) { Write-Host "Checksum OK" } else { throw "Checksum mismatch: don't install this download" }
+# With the GitHub CLI, also check that witr's release workflow built it (witr 0.4.0 and later)
+gh attestation verify .\witr.zip --repo pranshuparmar/witr
 
 # 4. Extract the zip into a folder of its own
 Expand-Archive -Path "witr.zip" -DestinationPath ".\witr-zip" -Force
@@ -622,7 +626,7 @@ options.
 
 ---
 
-## 4. שימוש ב-witr ב-GitHub Actions
+## 4. שימוש ב-witr ב-GitHub Actions&nbsp;[![פעולת setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
 משימות CI נכשלות לעיתים קרובות מסיבות ש-witr מסביר בפקודה אחת: פורט שכבר תפוס על ידי קונטיינר שירות (service container) או על ידי שרת ששלב קודם השאיר רץ, תהליכים שמצטברים על runner באירוח עצמי, או תהליך בנייה שמפעיל משהו לא צפוי.
 

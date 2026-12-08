@@ -12,7 +12,7 @@
 ติดตามโปรเซส พอร์ต คอนเทนเนอร์ หรือไฟล์ใดก็ได้ ย้อนกลับไปจนถึงห่วงโซ่ที่เริ่มมันขึ้นมาได้อย่างแม่นยำ<br>
 ด้วยคำสั่งเดียว เป็น JSON ที่โปรแกรมอ่านได้ หรือผ่าน [TUI แบบอินเทอร์แอกทีฟ](#5-โหมดอินเทอร์แอกทีฟ-tui)
 
-[![รุ่นล่าสุด](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![แพลตฟอร์ม](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-แพลตฟอร์มที่รองรับ) <br> [![ตัวจัดการแพ็กเกจ](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
+[![รุ่นล่าสุด](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![แอ็กชัน setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr) [![แพลตฟอร์ม](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-แพลตฟอร์มที่รองรับ) <br> [![ตัวจัดการแพ็กเกจ](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr บน Trendshift" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="อันดับ 1 repository Go ประจำเดือนบน Trendshift" width="250" height="55" /></a><br>
@@ -76,7 +76,7 @@ witr                      # เรียกดูทุกอย่างใน 
 
 ## 2. การติดตั้ง
 
-witr แจกจ่ายในรูปแบบไบนารีแบบ static ไฟล์เดียว สำหรับ Linux, macOS, FreeBSD และ Windows
+witr แจกจ่ายในรูปแบบไบนารีแบบ static ไฟล์เดียว สำหรับ Linux, macOS, FreeBSD และ Windows ตั้งแต่ 0.4.0 เป็นต้นไป ทุกไฟล์ที่รุ่นนั้นระบุไว้ใน `SHA256SUMS` จะมี [build attestation](https://github.com/pranshuparmar/witr/attestations) ด้วย ซึ่งเป็นบันทึกที่ลงลายมือชื่อว่า workflow สำหรับออกรุ่นของ witr เองเป็นผู้สร้างไฟล์นั้น ดูวิธีตรวจสอบได้ที่ [ติดตั้งด้วยตนเอง](#23-ติดตั้งจากซอร์สโค้ดและติดตั้งด้วยตนเอง)
 
 นอกจากนี้ยังมีแพ็กเกจให้ในหลายดิสทริบิวชันและตัวจัดการแพ็กเกจ (ดูสถานะได้ที่ [Repology](https://repology.org/project/witr/versions)) ทั้งนี้แพ็กเกจที่ชุมชนดูแลอาจออกตามหลังรุ่นที่เผยแพร่บน GitHub
 
@@ -409,6 +409,8 @@ curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA25
 
 # 3. ตรวจสอบ checksum (ไม่บังคับ; หยุดตรงนี้หากผลลัพธ์ไม่ขึ้นว่า OK)
 grep " witr-${OS}-${ARCH}\$" SHA256SUMS | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+# ด้วย GitHub CLI ตรวจสอบด้วยว่า workflow สำหรับออกรุ่นของ witr เป็นผู้สร้างไฟล์นี้ (witr 0.4.0 ขึ้นไป)
+gh attestation verify "witr-${OS}-${ARCH}" --repo pranshuparmar/witr
 
 # 4. เปลี่ยนชื่อและติดตั้ง
 mv "witr-${OS}-${ARCH}" witr
@@ -448,6 +450,8 @@ Invoke-WebRequest -Uri "https://github.com/pranshuparmar/witr/releases/latest/do
 $hash = Get-FileHash -Algorithm SHA256 .\witr.zip
 $expected = Select-String -Path .\SHA256SUMS -Pattern $ZipName -SimpleMatch
 if ($expected -and $hash.Hash.ToLower() -eq $expected.Line.Split(' ')[0]) { Write-Host "Checksum OK" } else { throw "Checksum mismatch: don't install this download" }
+# ด้วย GitHub CLI ตรวจสอบด้วยว่า workflow สำหรับออกรุ่นของ witr เป็นผู้สร้างไฟล์นี้ (witr 0.4.0 ขึ้นไป)
+gh attestation verify .\witr.zip --repo pranshuparmar/witr
 
 # 4. แตกไฟล์ zip ลงในโฟลเดอร์แยกของมันเอง
 Expand-Archive -Path "witr.zip" -DestinationPath ".\witr-zip" -Force
@@ -622,7 +626,7 @@ options.
 
 ---
 
-## 4. ใช้ witr ใน GitHub Actions
+## 4. ใช้ witr ใน GitHub Actions&nbsp;[![แอ็กชัน setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
 CI job มักล้มเหลวด้วยสาเหตุที่ witr อธิบายได้ในคำสั่งเดียว: พอร์ตถูกใช้ไปแล้วโดย service container หรือโดยเซิร์ฟเวอร์ที่ step ก่อนหน้าปล่อยทิ้งไว้ให้ทำงานอยู่ โปรเซสที่สะสมพอกพูนบน self-hosted runner หรือการบิลด์ที่ไปเริ่มบางอย่างที่ไม่คาดคิด
 

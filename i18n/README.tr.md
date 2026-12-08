@@ -12,7 +12,7 @@
 Herhangi bir süreci, portu, konteyneri veya dosyayı geriye doğru izleyip onu başlatan zinciri tam olarak bulun.<br>
 Tek komut, makine tarafından okunabilir JSON ya da [etkileşimli bir TUI](#5-etkileşimli-mod-tui).
 
-[![Son Sürüm](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Platformlar](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-platform-desteği) <br> [![Paket Yöneticileri](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
+[![Son Sürüm](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![setup-witr action](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr) [![Platformlar](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-platform-desteği) <br> [![Paket Yöneticileri](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift'te pranshuparmar/witr" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift'te ayın #1 Go deposu" width="250" height="55" /></a><br>
@@ -76,7 +76,7 @@ witr                      # her şeye etkileşimli TUI'de göz atın
 
 ## 2. Kurulum
 
-witr; Linux, macOS, FreeBSD ve Windows için tek bir statik ikili dosya olarak dağıtılır.
+witr; Linux, macOS, FreeBSD ve Windows için tek bir statik ikili dosya olarak dağıtılır. 0.4.0'dan itibaren, bir sürümün `SHA256SUMS` dosyasında listelenen her dosya ayrıca bir [derleme kanıtı](https://github.com/pranshuparmar/witr/attestations) (build attestation) taşır: dosyayı witr'ın kendi sürüm iş akışının derlediğine dair imzalı bir kayıt. Nasıl kontrol edileceği [Elle Kurulum](#23-kaynak-koddan-ve-elle-kurulum) bölümünde gösterilir.
 
 Ayrıca birçok dağıtım ve paket yöneticisi tarafından paketlenir (güncel durumu [Repology](https://repology.org/project/witr/versions) üzerinde görebilirsiniz); topluluk paketleri GitHub sürümlerinin gerisinde kalabilir.
 
@@ -409,6 +409,8 @@ curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA25
 
 # 3. Sağlama toplamını doğrulayın (isteğe bağlı; çıktıda OK yazmıyorsa burada durun)
 grep " witr-${OS}-${ARCH}\$" SHA256SUMS | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+# GitHub CLI ile, dosyayı witr'ın sürüm iş akışının derlediğini de doğrulayın (witr 0.4.0 ve sonrası)
+gh attestation verify "witr-${OS}-${ARCH}" --repo pranshuparmar/witr
 
 # 4. Yeniden adlandırın ve kurun
 mv "witr-${OS}-${ARCH}" witr
@@ -448,6 +450,8 @@ Invoke-WebRequest -Uri "https://github.com/pranshuparmar/witr/releases/latest/do
 $hash = Get-FileHash -Algorithm SHA256 .\witr.zip
 $expected = Select-String -Path .\SHA256SUMS -Pattern $ZipName -SimpleMatch
 if ($expected -and $hash.Hash.ToLower() -eq $expected.Line.Split(' ')[0]) { Write-Host "Checksum OK" } else { throw "Checksum mismatch: don't install this download" }
+# GitHub CLI ile, dosyayı witr'ın sürüm iş akışının derlediğini de doğrulayın (witr 0.4.0 ve sonrası)
+gh attestation verify .\witr.zip --repo pranshuparmar/witr
 
 # 4. Zip dosyasını ayrı bir klasöre çıkarın
 Expand-Archive -Path "witr.zip" -DestinationPath ".\witr-zip" -Force
@@ -622,7 +626,7 @@ Daha kapsamlı yönlendirme için resmî beceriyi (skill) kurun: bu beceri ajana
 
 ---
 
-## 4. witr'ı GitHub Actions'ta Kullanma
+## 4. witr'ı GitHub Actions'ta Kullanma&nbsp;[![setup-witr action](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
 CI işleri çoğu zaman witr'ın tek komutla açıklayabildiği nedenlerle başarısız olur: bir servis konteynerinin ya da önceki bir adımın çalışır hâlde bıraktığı bir sunucunun zaten tuttuğu bir port, kendi barındırdığınız bir runner'da birikip duran süreçler veya beklenmedik bir şey başlatan bir derleme.
 

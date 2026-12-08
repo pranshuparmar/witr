@@ -12,7 +12,7 @@
 Lacak proses, port, container, atau file apa pun hingga ke rantai yang sebenarnya memulainya.<br>
 Satu perintah, JSON yang dapat dibaca mesin, atau [TUI interaktif](#5-mode-interaktif-tui).
 
-[![Rilis Terbaru](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Platform](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-dukungan-platform) <br> [![Manajer Paket](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
+[![Rilis Terbaru](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Action setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr) [![Platform](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-dukungan-platform) <br> [![Manajer Paket](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr di Trendshift" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 Repositori Go Bulanan di Trendshift" width="250" height="55" /></a><br>
@@ -76,7 +76,7 @@ witr                      # jelajahi semuanya di TUI interaktif
 
 ## 2. Instalasi
 
-witr didistribusikan sebagai satu biner statis untuk Linux, macOS, FreeBSD, dan Windows.
+witr didistribusikan sebagai satu biner statis untuk Linux, macOS, FreeBSD, dan Windows. Mulai 0.4.0, setiap file yang tercantum dalam `SHA256SUMS` sebuah rilis juga disertai [atestasi build](https://github.com/pranshuparmar/witr/attestations): catatan bertanda tangan bahwa workflow rilis witr sendiri yang membangunnya. [Instalasi Manual](#23-instalasi-dari-kode-sumber--manual) menunjukkan cara memeriksanya.
 
 witr juga dikemas oleh banyak distribusi dan manajer paket (lihat statusnya di [Repology](https://repology.org/project/witr/versions)); paket komunitas mungkin tertinggal dari rilis GitHub.
 
@@ -409,6 +409,8 @@ curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA25
 
 # 3. Verifikasi checksum (opsional; berhenti di sini jika hasilnya bukan OK)
 grep " witr-${OS}-${ARCH}\$" SHA256SUMS | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+# Dengan GitHub CLI, periksa juga bahwa workflow rilis witr yang membangunnya (witr 0.4.0 ke atas)
+gh attestation verify "witr-${OS}-${ARCH}" --repo pranshuparmar/witr
 
 # 4. Ganti nama dan instal
 mv "witr-${OS}-${ARCH}" witr
@@ -448,6 +450,8 @@ Invoke-WebRequest -Uri "https://github.com/pranshuparmar/witr/releases/latest/do
 $hash = Get-FileHash -Algorithm SHA256 .\witr.zip
 $expected = Select-String -Path .\SHA256SUMS -Pattern $ZipName -SimpleMatch
 if ($expected -and $hash.Hash.ToLower() -eq $expected.Line.Split(' ')[0]) { Write-Host "Checksum OK" } else { throw "Checksum mismatch: don't install this download" }
+# Dengan GitHub CLI, periksa juga bahwa workflow rilis witr yang membangunnya (witr 0.4.0 ke atas)
+gh attestation verify .\witr.zip --repo pranshuparmar/witr
 
 # 4. Ekstrak zip ke folder tersendiri
 Expand-Archive -Path "witr.zip" -DestinationPath ".\witr-zip" -Force
@@ -622,7 +626,7 @@ Untuk panduan yang lebih lengkap, instal skill resminya: skill ini memberi tahu 
 
 ---
 
-## 4. Menggunakan witr di GitHub Actions
+## 4. Menggunakan witr di GitHub Actions&nbsp;[![Action setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
 Job CI sering gagal karena hal-hal yang dapat dijelaskan witr dalam satu perintah: port yang sudah dipakai oleh service container atau oleh server yang dibiarkan berjalan oleh step sebelumnya, proses yang menumpuk di self-hosted runner, atau build yang menjalankan sesuatu yang tidak terduga.
 

@@ -12,7 +12,7 @@
 어떤 프로세스, 포트, 컨테이너, 파일이든 그것을 시작한 정확한 체인까지 거슬러 올라가 추적합니다.<br>
 명령 하나로, 기계가 읽을 수 있는 JSON으로, 또는 [대화형 TUI](#5-대화형-모드-tui)로 확인할 수 있습니다.
 
-[![최신 릴리스](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![지원 플랫폼](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-플랫폼-지원) <br> [![패키지 관리자](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
+[![최신 릴리스](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![setup-witr 액션](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr) [![지원 플랫폼](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-플랫폼-지원) <br> [![패키지 관리자](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift의 pranshuparmar/witr" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift 이달의 Go 저장소 1위" width="250" height="55" /></a><br>
@@ -76,7 +76,7 @@ witr                      # 대화형 TUI에서 전체 둘러보기
 
 ## 2. 설치
 
-witr는 Linux, macOS, FreeBSD, Windows용 단일 정적 바이너리로 배포됩니다.
+witr는 Linux, macOS, FreeBSD, Windows용 단일 정적 바이너리로 배포됩니다. 0.4.0부터는 릴리스의 `SHA256SUMS`에 나열된 모든 파일에 [빌드 증명](https://github.com/pranshuparmar/witr/attestations)도 함께 제공됩니다. 이는 witr 자체 릴리스 워크플로가 해당 파일을 빌드했다는 서명된 기록입니다. 확인 방법은 [수동 설치](#23-소스-빌드-및-수동-설치)에서 볼 수 있습니다.
 
 여러 배포판과 패키지 관리자에서도 패키지로 제공됩니다(현황은 [Repology](https://repology.org/project/witr/versions)에서 확인할 수 있습니다). 커뮤니티 패키지는 GitHub 릴리스보다 늦게 업데이트될 수 있습니다.
 
@@ -409,6 +409,8 @@ curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA25
 
 # 3. 체크섬 검증 (선택 사항, OK가 표시되지 않으면 여기서 중단)
 grep " witr-${OS}-${ARCH}\$" SHA256SUMS | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+# GitHub CLI로 witr 릴리스 워크플로가 빌드했는지도 확인 (witr 0.4.0 이상)
+gh attestation verify "witr-${OS}-${ARCH}" --repo pranshuparmar/witr
 
 # 4. 이름 변경 및 설치
 mv "witr-${OS}-${ARCH}" witr
@@ -448,6 +450,8 @@ Invoke-WebRequest -Uri "https://github.com/pranshuparmar/witr/releases/latest/do
 $hash = Get-FileHash -Algorithm SHA256 .\witr.zip
 $expected = Select-String -Path .\SHA256SUMS -Pattern $ZipName -SimpleMatch
 if ($expected -and $hash.Hash.ToLower() -eq $expected.Line.Split(' ')[0]) { Write-Host "Checksum OK" } else { throw "Checksum mismatch: don't install this download" }
+# GitHub CLI로 witr 릴리스 워크플로가 빌드했는지도 확인 (witr 0.4.0 이상)
+gh attestation verify .\witr.zip --repo pranshuparmar/witr
 
 # 4. zip을 전용 폴더에 압축 해제
 Expand-Archive -Path "witr.zip" -DestinationPath ".\witr-zip" -Force
@@ -622,7 +626,7 @@ options.
 
 ---
 
-## 4. GitHub Actions에서 witr 사용하기
+## 4. GitHub Actions에서 witr 사용하기&nbsp;[![setup-witr 액션](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
 CI 작업은 witr가 명령 하나로 설명할 수 있는 이유로 실패하는 경우가 많습니다. 서비스 컨테이너나 이전 단계에서 실행된 채 남은 서버가 이미 포트를 차지하고 있거나, 셀프 호스티드 러너에 프로세스가 쌓이거나, 빌드가 예상치 못한 무언가를 실행하는 경우입니다.
 

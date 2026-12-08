@@ -12,7 +12,7 @@
 Rastreie qualquer processo, porta, contêiner ou arquivo até a cadeia exata que o iniciou.<br>
 Um só comando, JSON legível por máquina ou uma [TUI interativa](#5-modo-interativo-tui).
 
-[![Última versão](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Plataformas](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-suporte-a-plataformas) <br> [![Gerenciadores de pacotes](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
+[![Última versão](https://img.shields.io/github/v/release/pranshuparmar/witr?label=Latest%20Release&style=flat-square)](https://github.com/pranshuparmar/witr/releases/latest) [![Action setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr) [![Plataformas](https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20freebsd-blue?style=flat-square)](#9-suporte-a-plataformas) <br> [![Gerenciadores de pacotes](https://img.shields.io/badge/Package%20Managers-brew%20|%20conda%20|%20aur%20|%20winget%20|%20npm%20|%20ports%20|%20...%20-blue?style=flat-square)](https://repology.org/project/witr/versions)
 
 <a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr no Trendshift" width="250" height="55" /></a>
 <a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 repositório Go do mês no Trendshift" width="250" height="55" /></a><br>
@@ -76,7 +76,7 @@ witr                      # navegue por tudo na TUI interativa
 
 ## 2. Instalação
 
-O witr é distribuído como um único binário estático para Linux, macOS, FreeBSD e Windows.
+O witr é distribuído como um único binário estático para Linux, macOS, FreeBSD e Windows. A partir da 0.4.0, todo arquivo listado no `SHA256SUMS` de uma release também tem um [atestado de build](https://github.com/pranshuparmar/witr/attestations): um registro assinado de que o próprio workflow de release do witr o gerou. A [Instalação manual](#23-código-fonte-e-instalação-manual) mostra como conferi-lo.
 
 Ele também é empacotado por muitas distribuições e gerenciadores de pacotes (situação no [Repology](https://repology.org/project/witr/versions)); os pacotes da comunidade podem estar defasados em relação às releases do GitHub.
 
@@ -409,6 +409,8 @@ curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA25
 
 # 3. Verifique o checksum (opcional; pare aqui se não aparecer OK)
 grep " witr-${OS}-${ARCH}\$" SHA256SUMS | if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+# Com a CLI do GitHub, confira também que o workflow de release do witr o gerou (witr 0.4.0 e posteriores)
+gh attestation verify "witr-${OS}-${ARCH}" --repo pranshuparmar/witr
 
 # 4. Renomeie e instale
 mv "witr-${OS}-${ARCH}" witr
@@ -448,6 +450,8 @@ Invoke-WebRequest -Uri "https://github.com/pranshuparmar/witr/releases/latest/do
 $hash = Get-FileHash -Algorithm SHA256 .\witr.zip
 $expected = Select-String -Path .\SHA256SUMS -Pattern $ZipName -SimpleMatch
 if ($expected -and $hash.Hash.ToLower() -eq $expected.Line.Split(' ')[0]) { Write-Host "Checksum OK" } else { throw "Checksum mismatch: don't install this download" }
+# Com a CLI do GitHub, confira também que o workflow de release do witr o gerou (witr 0.4.0 e posteriores)
+gh attestation verify .\witr.zip --repo pranshuparmar/witr
 
 # 4. Extraia o zip em uma pasta própria
 Expand-Archive -Path "witr.zip" -DestinationPath ".\witr-zip" -Force
@@ -622,7 +626,7 @@ Para uma orientação mais completa, instale a skill oficial: ela diz ao agente 
 
 ---
 
-## 4. Usando o witr no GitHub Actions
+## 4. Usando o witr no GitHub Actions&nbsp;[![Action setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
 Jobs de CI muitas vezes falham por motivos que o witr explica com um só comando: uma porta já ocupada por um contêiner de serviço ou por um servidor que uma etapa anterior deixou rodando, processos se acumulando em um runner auto-hospedado, ou um build que inicia algo inesperado.
 
