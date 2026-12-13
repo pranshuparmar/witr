@@ -333,6 +333,23 @@ func TestLeavingLocksTabDropsList(t *testing.T) {
 	}
 }
 
+// Switching between locks and open files with `a` selects the first row of
+// the new list, so Enter opens it. The cursor was set while the table was
+// still empty, which left it at -1: no row selected, and Enter did nothing.
+func TestLocksToggleSelectsFirstRow(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.activeTab = tabLocks
+	m, _ = step(t, m, lockListMsg{locks: []*model.LockedFile{{PID: 1, Path: "/a"}}})
+	m, _ = step(t, m, keyRunes("a"))
+	m, _ = step(t, m, lockListMsg{scan: m.scans[tabLocks].started, all: true, locks: []*model.LockedFile{{PID: 2, Path: "/b"}, {PID: 3, Path: "/c"}}})
+	if got := m.lockTable.Cursor(); got != 0 {
+		t.Fatalf("cursor after the toggle = %d, want 0", got)
+	}
+	if m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter}); m.state != stateDetail {
+		t.Errorf("Enter on the first open file: state = %v, want detail", m.state)
+	}
+}
+
 // openedWith opens the detail view on a read that returns msg, and delivers
 // its reply.
 func openedWith(t *testing.T, m MainModel, msg tea.Msg) MainModel {
