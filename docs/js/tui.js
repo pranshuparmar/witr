@@ -633,7 +633,7 @@ export class TUI {
   }
 
   // handleListNavKey: the focused table's keys (bubbles' table KeyMap), or
-  // the tree pane's viewport keys.
+  // the tree pane's cursor (j/k) and viewport keys.
   _navKey(k) {
     if (this.listFocus === 'main' || this.tab === CONTAINERS || this.tab === LOCKS) {
       const d = tableMove(k, this._pageRows(`list-${this.tab}`));
@@ -641,6 +641,8 @@ export class TUI {
     } else if (this.tab === PORTS) {
       const d = tableMove(k, this._pageRows('owners'));
       if (d != null) this._moveOwner(d);
+    } else if (k === 'k' || k === 'j') {
+      this._stepTree(k === 'k' ? -1 : 1);
     } else {
       this._scrollPane('tree', k);
     }
