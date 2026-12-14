@@ -124,9 +124,11 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <summary>脚本详情</summary>
 
 该脚本会：
-- 下载最新版本（zip）并验证校验和。
-- 将 `witr.exe` 解压到 `%LocalAppData%\witr\bin`。
-- 将 bin 目录添加到你的用户 `PATH`。
+- 检测你的 CPU 架构（`amd64` 或 `arm64`）
+- 下载最新版本的 zip 包
+- 根据该版本的 `SHA256SUMS` 进行校验，不匹配则停止
+- 将 `witr.exe` 解压到 `%LocalAppData%\witr\bin`
+- 将该目录添加到你的用户 `PATH`
 
 </details>
 
@@ -295,6 +297,47 @@ guix install witr
 </details>
 
 <details>
+<summary><strong>Nixpkgs（NixOS 和 Nix）</strong> <a href="https://search.nixos.org/packages?channel=unstable&show=witr&query=witr"><img src="https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?style=flat-square" alt="Nixpkgs"></a></summary>
+<br>
+
+你可以从 [nixpkgs](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) 安装 **witr**：
+
+```bash
+# 在临时 shell 中试用
+nix-shell -p witr
+
+# 或者安装到你的 profile 中
+nix profile install nixpkgs#witr
+```
+
+在 NixOS 上，将其添加到你的系统配置中：
+
+```nix
+environment.systemPackages = [ pkgs.witr ];
+```
+</details>
+
+<details>
+<summary><strong>Gentoo（gentoo-zh overlay）</strong></summary>
+<br>
+
+
+在 Gentoo 上，**witr** 收录在 [gentoo-zh](https://github.com/microcai/gentoo-zh) 社区 overlay 中（[软件包](https://github.com/microcai/gentoo-zh/tree/master/sys-process/witr)），从源码构建：
+
+```bash
+eselect repository enable gentoo-zh
+emaint sync -r gentoo-zh
+emerge --ask sys-process/witr
+```
+
+它目前标记为测试关键字；在稳定系统上，请先接受它：
+
+```bash
+echo "sys-process/witr" >> /etc/portage/package.accept_keywords/witr
+```
+</details>
+
+<details>
 <summary><strong>Uniget（Linux）</strong> <a href="https://github.com/uniget-org/tools/tree/main/tools/witr"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=uniget&style=flat-square&color=blue" alt="Uniget"></a></summary>
 <br>
 
@@ -332,13 +375,26 @@ brioche install -r witr
 </details>
 
 <details>
-<summary><strong>Mise（macOS、Linux 和 Windows）</strong> <a href="https://github.com/pranshuparmar/witr/releases/latest"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
+<summary><strong>Mise（macOS、Linux 和 Windows）</strong> <a href="https://github.com/jdx/mise/blob/main/registry/witr.toml"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
 <br>
 
 你可以使用 [mise](https://mise.jdx.dev/) 安装 **witr**：
 
 ```bash
-mise use github:pranshuparmar/witr
+mise use -g witr
+# mise 版本早于 2026.7.18 时
+mise use -g github:pranshuparmar/witr
+```
+</details>
+
+<details>
+<summary><strong>pkgx（macOS 和 Linux）</strong> <a href="https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=pkgx&style=flat-square" alt="pkgx"></a></summary>
+<br>
+
+你可以使用 [pkgx](https://pkgx.sh/) 的 `pkgm` 安装 **witr**：
+
+```bash
+pkgm install witr
 ```
 </details>
 
@@ -346,27 +402,34 @@ mise use github:pranshuparmar/witr
 <summary><strong>预构建软件包（deb、rpm、apk）</strong></summary>
 <br>
 
-**witr** 为主流 Linux 发行版提供原生软件包。你可以从 [GitHub Releases 页面](https://github.com/pranshuparmar/witr/releases/latest)下载最新的 `.deb`、`.rpm` 或 `.apk` 软件包。
+**witr** 为主流 Linux 发行版提供原生软件包：[GitHub Releases 页面](https://github.com/pranshuparmar/witr/releases/latest)上提供适用于 amd64、arm64 和 loong64 的 `.deb`、`.rpm` 和 `.apk` 文件。文件名中带有版本号，因此下面的命令会先在该版本的 `SHA256SUMS` 中查找最新的文件名，再据此校验下载的文件：
 
-- 使用 `curl` 的通用下载命令：
-  ```bash
-  # 将 <package-name> 替换为你实际需要的软件包文件名
-  curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
-  ```
+```bash
+FORMAT=deb   # deb、rpm 或 apk
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
+PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/${PKG}" -o "${PKG}"
+grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
+```
+
+然后安装它：
 
 - **Debian/Ubuntu（.deb）**：
   ```bash
-  sudo dpkg -i ./witr-*.deb
-  # 或者使用 apt，以便自动解析依赖：
-  sudo apt install ./witr-*.deb
+  sudo apt install "./${PKG}"
   ```
 - **Fedora/RHEL/CentOS（.rpm）**：
   ```bash
-  sudo rpm -i ./witr-*.rpm
+  sudo dnf install "./${PKG}"
   ```
 - **Alpine Linux（.apk）**：
   ```bash
-  sudo apk add --allow-untrusted ./witr-*.apk
+  sudo apk add --allow-untrusted "./${PKG}"
   ```
 </details>
 
@@ -480,16 +543,22 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 免安装运行
 
 <details>
-<summary><strong>Nix Flake</strong></summary>
+<summary><strong>Nix</strong></summary>
 <br>
 
-如果你使用 Nix，可以从源码构建 **witr** 并直接运行，无需安装：
+如果你使用 Nix，可以借助 nixpkgs 的预构建软件包免安装运行 **witr**：
+
+```bash
+nix run nixpkgs#witr -- --help
+```
+
+或者使用 witr 自带的 flake 从源码构建：
 
 ```bash
 nix run github:pranshuparmar/witr -- --help
 ```
 
-若要改为安装到你的 profile 中（包含 man 手册页和 shell 补全）：
+若要改为将 flake 的构建结果安装到你的 profile 中（包含 man 手册页和 shell 补全）：
 
 ```bash
 nix profile install github:pranshuparmar/witr
@@ -505,6 +574,17 @@ nix profile install github:pranshuparmar/witr
 
 ```bash
 pixi exec witr --help
+```
+</details>
+
+<details>
+<summary><strong>pkgx</strong></summary>
+<br>
+
+如果你使用 [pkgx](https://pkgx.sh/)，可以在 macOS 或 Linux 上免安装运行：
+
+```bash
+pkgx witr --help
 ```
 </details>
 
@@ -526,7 +606,7 @@ man witr    # Linux、macOS 和 FreeBSD
 <summary><strong>Shell 补全</strong></summary>
 <br>
 
-`witr` 可以补全其子命令和标志、`--pid` 与 `--parent` 的运行中 PID、`--port` 的监听端口，以及 `witr all --source` 的取值。deb、rpm 和 apk 软件包以及 Nix flake 会为 Bash、Zsh 和 Fish 安装补全脚本；否则，请为你的 shell 添加对应的那一行：
+`witr` 可以补全其子命令和标志、`--pid` 与 `--parent` 的运行中 PID、`--port` 的监听端口，以及 `witr all --source` 的取值。deb、rpm 和 apk 软件包、Homebrew 以及 Nix flake 会为 Bash、Zsh 和 Fish 安装补全脚本；否则，请为你的 shell 添加对应的那一行：
 
 **Bash**（需要 `bash-completion` 软件包；在 macOS 上，请使用 Zsh，或者使用 Homebrew 的 `bash` 并搭配 `bash-completion@2`）
 ```bash
@@ -1072,21 +1152,21 @@ witr 不保存历史记录：快照的存储和比较需要你自行处理。过
 ## 7. 标志与选项
 
 ```
-  -c, --container strings container(s) to look up (repeatable)
-      --env              show environment variables for the process
-  -x, --exact            match the whole name, or a whole command-line argument (no substring search)
-  -f, --file strings     file(s) held open by a process (repeatable)
-  -h, --help             help for witr
-  -i, --interactive      interactive mode (TUI)
-      --json             show result as JSON
-      --no-color         disable colorized output
-  -p, --pid strings      pid(s) to look up (repeatable)
-  -o, --port strings     port(s) to look up (repeatable)
-  -s, --short            show only ancestry
-  -t, --tree             show only ancestry as a tree
-      --verbose          show extended process information
-  -v, --version          version for witr
-      --warnings         show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 ```
 
 位置参数是进程名，按子串匹配。witr 会先按进程自身的名称查找，只有当没有进程叫这个名字时，才会按命令行（脚本名、参数）查找。`--exact` 匹配完整名称，或者完整的参数或路径片段（例如 `/srv/app.py` 中的 `app.py`）。

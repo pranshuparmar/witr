@@ -124,9 +124,11 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <summary>Detail Skrip</summary>
 
 Skrip ini akan:
-- Mengunduh rilis terbaru (zip) dan memverifikasi checksum-nya.
-- Mengekstrak `witr.exe` ke `%LocalAppData%\witr\bin`.
-- Menambahkan direktori bin ke `PATH` pengguna Anda.
+- Mendeteksi arsitektur CPU Anda (`amd64` atau `arm64`)
+- Mengunduh file zip rilis terbaru
+- Memverifikasinya dengan `SHA256SUMS` milik rilis tersebut, dan berhenti jika tidak cocok
+- Mengekstrak `witr.exe` ke `%LocalAppData%\witr\bin`
+- Menambahkan folder tersebut ke `PATH` pengguna Anda
 
 </details>
 
@@ -295,6 +297,47 @@ guix install witr
 </details>
 
 <details>
+<summary><strong>Nixpkgs (NixOS & Nix)</strong> <a href="https://search.nixos.org/packages?channel=unstable&show=witr&query=witr"><img src="https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?style=flat-square" alt="Nixpkgs"></a></summary>
+<br>
+
+Anda dapat menginstal **witr** dari [nixpkgs](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr):
+
+```bash
+# Coba di shell sementara
+nix-shell -p witr
+
+# Atau instal ke profil Anda
+nix profile install nixpkgs#witr
+```
+
+Di NixOS, tambahkan ke konfigurasi sistem Anda:
+
+```nix
+environment.systemPackages = [ pkgs.witr ];
+```
+</details>
+
+<details>
+<summary><strong>Gentoo (overlay gentoo-zh)</strong></summary>
+<br>
+
+
+Di Gentoo, **witr** tersedia di overlay komunitas [gentoo-zh](https://github.com/microcai/gentoo-zh) ([paket](https://github.com/microcai/gentoo-zh/tree/master/sys-process/witr)), di-build dari kode sumber:
+
+```bash
+eselect repository enable gentoo-zh
+emaint sync -r gentoo-zh
+emerge --ask sys-process/witr
+```
+
+Paket ini masih diberi keyword pengujian (testing); pada sistem stabil, terima terlebih dahulu:
+
+```bash
+echo "sys-process/witr" >> /etc/portage/package.accept_keywords/witr
+```
+</details>
+
+<details>
 <summary><strong>Uniget (Linux)</strong> <a href="https://github.com/uniget-org/tools/tree/main/tools/witr"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=uniget&style=flat-square&color=blue" alt="Uniget"></a></summary>
 <br>
 
@@ -332,13 +375,26 @@ brioche install -r witr
 </details>
 
 <details>
-<summary><strong>Mise (macOS, Linux & Windows)</strong> <a href="https://github.com/pranshuparmar/witr/releases/latest"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
+<summary><strong>Mise (macOS, Linux & Windows)</strong> <a href="https://github.com/jdx/mise/blob/main/registry/witr.toml"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
 <br>
 
 Anda dapat menginstal **witr** menggunakan [mise](https://mise.jdx.dev/):
 
 ```bash
-mise use github:pranshuparmar/witr
+mise use -g witr
+# pada mise yang lebih lama dari 2026.7.18
+mise use -g github:pranshuparmar/witr
+```
+</details>
+
+<details>
+<summary><strong>pkgx (macOS & Linux)</strong> <a href="https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=pkgx&style=flat-square" alt="pkgx"></a></summary>
+<br>
+
+Anda dapat menginstal **witr** menggunakan `pkgm` dari [pkgx](https://pkgx.sh/):
+
+```bash
+pkgm install witr
 ```
 </details>
 
@@ -346,27 +402,34 @@ mise use github:pranshuparmar/witr
 <summary><strong>Paket Siap Pakai (deb, rpm, apk)</strong></summary>
 <br>
 
-**witr** menyediakan paket native untuk distribusi Linux utama. Anda dapat mengunduh paket `.deb`, `.rpm`, atau `.apk` terbaru dari [halaman rilis GitHub](https://github.com/pranshuparmar/witr/releases/latest).
+**witr** menyediakan paket native untuk distribusi Linux utama: file `.deb`, `.rpm`, dan `.apk` untuk amd64, arm64, dan loong64 di [halaman rilis GitHub](https://github.com/pranshuparmar/witr/releases/latest). Nama file-nya memuat versi, jadi perintah berikut mencari yang terbaru di `SHA256SUMS` rilis tersebut dan memeriksa hasil unduhan dengannya:
 
-- Perintah unduh generik menggunakan `curl`:
-  ```bash
-  # Ganti <package-name> dengan paket yang Anda butuhkan
-  curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
-  ```
+```bash
+FORMAT=deb   # deb, rpm, atau apk
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
+PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/${PKG}" -o "${PKG}"
+grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
+```
+
+Lalu instal paketnya:
 
 - **Debian/Ubuntu (.deb):**
   ```bash
-  sudo dpkg -i ./witr-*.deb
-  # Atau, gunakan apt agar dependensinya ikut diselesaikan:
-  sudo apt install ./witr-*.deb
+  sudo apt install "./${PKG}"
   ```
 - **Fedora/RHEL/CentOS (.rpm):**
   ```bash
-  sudo rpm -i ./witr-*.rpm
+  sudo dnf install "./${PKG}"
   ```
 - **Alpine Linux (.apk):**
   ```bash
-  sudo apk add --allow-untrusted ./witr-*.apk
+  sudo apk add --allow-untrusted "./${PKG}"
   ```
 </details>
 
@@ -480,16 +543,22 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 Menjalankan Tanpa Instalasi
 
 <details>
-<summary><strong>Nix Flake</strong></summary>
+<summary><strong>Nix</strong></summary>
 <br>
 
-Jika Anda menggunakan Nix, Anda dapat mem-build **witr** dari kode sumber dan menjalankannya tanpa instalasi:
+Jika Anda menggunakan Nix, Anda dapat menjalankan **witr** tanpa instalasi dari paket siap pakai nixpkgs:
+
+```bash
+nix run nixpkgs#witr -- --help
+```
+
+Atau mem-build-nya dari kode sumber dengan flake milik witr sendiri:
 
 ```bash
 nix run github:pranshuparmar/witr -- --help
 ```
 
-Untuk menginstalnya ke profil Anda sebagai gantinya, lengkap dengan man page dan pelengkapan otomatis shell:
+Untuk menginstal hasil build flake tersebut ke profil Anda sebagai gantinya, lengkap dengan man page dan pelengkapan otomatis shell:
 
 ```bash
 nix profile install github:pranshuparmar/witr
@@ -505,6 +574,17 @@ Jika Anda menggunakan [pixi](https://pixi.prefix.dev/latest/), Anda dapat menjal
 
 ```bash
 pixi exec witr --help
+```
+</details>
+
+<details>
+<summary><strong>pkgx</strong></summary>
+<br>
+
+Jika Anda menggunakan [pkgx](https://pkgx.sh/), Anda dapat menjalankannya tanpa instalasi di macOS atau Linux:
+
+```bash
+pkgx witr --help
 ```
 </details>
 
@@ -526,7 +606,7 @@ man witr    # Linux, macOS, dan FreeBSD
 <summary><strong>Pelengkapan Otomatis Shell</strong></summary>
 <br>
 
-`witr` melengkapi subcommand dan flag-nya, PID yang sedang berjalan untuk `--pid` dan `--parent`, port yang sedang listening untuk `--port`, serta nilai `witr all --source`. Paket deb, rpm, dan apk serta Nix flake sudah menginstal skripnya untuk Bash, Zsh, dan Fish; jika tidak, tambahkan baris untuk shell Anda:
+`witr` melengkapi subcommand dan flag-nya, PID yang sedang berjalan untuk `--pid` dan `--parent`, port yang sedang listening untuk `--port`, serta nilai `witr all --source`. Paket deb, rpm, dan apk, Homebrew, serta Nix flake sudah menginstal skripnya untuk Bash, Zsh, dan Fish; jika tidak, tambahkan baris untuk shell Anda:
 
 **Bash** (memerlukan paket `bash-completion`; di macOS, gunakan Zsh atau `bash` dari Homebrew dengan `bash-completion@2`)
 ```bash
@@ -1072,21 +1152,21 @@ witr tidak menyimpan riwayat: menyimpan dan membandingkan snapshot sepenuhnya te
 ## 7. Flag & Opsi
 
 ```
-  -c, --container strings container(s) to look up (repeatable)
-      --env              show environment variables for the process
-  -x, --exact            match the whole name, or a whole command-line argument (no substring search)
-  -f, --file strings     file(s) held open by a process (repeatable)
-  -h, --help             help for witr
-  -i, --interactive      interactive mode (TUI)
-      --json             show result as JSON
-      --no-color         disable colorized output
-  -p, --pid strings      pid(s) to look up (repeatable)
-  -o, --port strings     port(s) to look up (repeatable)
-  -s, --short            show only ancestry
-  -t, --tree             show only ancestry as a tree
-      --verbose          show extended process information
-  -v, --version          version for witr
-      --warnings         show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 ```
 
 Argumen posisional adalah nama proses, yang dicocokkan sebagai substring. Proses dicari berdasarkan namanya sendiri terlebih dahulu, dan berdasarkan baris perintahnya (nama skrip, sebuah argumen) hanya jika tidak ada proses dengan nama tersebut. `--exact` mencocokkan nama utuh, atau argumen maupun segmen path yang utuh (`app.py` di `/srv/app.py`).

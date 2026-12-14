@@ -124,9 +124,11 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <summary>スクリプトの詳細</summary>
 
 このスクリプトは次の処理を行います。
-- 最新リリース（zip）をダウンロードし、チェックサムを検証します。
-- `witr.exe` を `%LocalAppData%\witr\bin` に展開します。
-- bin ディレクトリをユーザーの `PATH` に追加します。
+- CPU アーキテクチャ（`amd64`、`arm64`）を検出します
+- 最新リリースの zip をダウンロードします
+- リリースの `SHA256SUMS` と照合して検証し、一致しなければ中止します
+- `witr.exe` を `%LocalAppData%\witr\bin` に展開します
+- そのフォルダーをユーザーの `PATH` に追加します
 
 </details>
 
@@ -295,6 +297,47 @@ guix install witr
 </details>
 
 <details>
+<summary><strong>Nixpkgs（NixOS、Nix）</strong> <a href="https://search.nixos.org/packages?channel=unstable&show=witr&query=witr"><img src="https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?style=flat-square" alt="Nixpkgs"></a></summary>
+<br>
+
+[nixpkgs](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) から **witr** をインストールできます。
+
+```bash
+# 一時的なシェルで試す
+nix-shell -p witr
+
+# または、プロファイルにインストール
+nix profile install nixpkgs#witr
+```
+
+NixOS では、システム設定に追加します。
+
+```nix
+environment.systemPackages = [ pkgs.witr ];
+```
+</details>
+
+<details>
+<summary><strong>Gentoo（gentoo-zh オーバーレイ）</strong></summary>
+<br>
+
+
+Gentoo では、**witr** は [gentoo-zh](https://github.com/microcai/gentoo-zh) コミュニティオーバーレイ（[パッケージ](https://github.com/microcai/gentoo-zh/tree/master/sys-process/witr)）にあり、ソースからビルドされます。
+
+```bash
+eselect repository enable gentoo-zh
+emaint sync -r gentoo-zh
+emerge --ask sys-process/witr
+```
+
+テスト用のキーワードが付いているため、安定版のシステムでは先に受け入れてください。
+
+```bash
+echo "sys-process/witr" >> /etc/portage/package.accept_keywords/witr
+```
+</details>
+
+<details>
 <summary><strong>Uniget（Linux）</strong> <a href="https://github.com/uniget-org/tools/tree/main/tools/witr"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=uniget&style=flat-square&color=blue" alt="Uniget"></a></summary>
 <br>
 
@@ -332,13 +375,26 @@ brioche install -r witr
 </details>
 
 <details>
-<summary><strong>Mise（macOS、Linux、Windows）</strong> <a href="https://github.com/pranshuparmar/witr/releases/latest"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
+<summary><strong>Mise（macOS、Linux、Windows）</strong> <a href="https://github.com/jdx/mise/blob/main/registry/witr.toml"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
 <br>
 
 [mise](https://mise.jdx.dev/) を使って **witr** をインストールできます。
 
 ```bash
-mise use github:pranshuparmar/witr
+mise use -g witr
+# 2026.7.18 より古い mise の場合
+mise use -g github:pranshuparmar/witr
+```
+</details>
+
+<details>
+<summary><strong>pkgx（macOS、Linux）</strong> <a href="https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=pkgx&style=flat-square" alt="pkgx"></a></summary>
+<br>
+
+[pkgx](https://pkgx.sh/) の `pkgm` を使って **witr** をインストールできます。
+
+```bash
+pkgm install witr
 ```
 </details>
 
@@ -346,27 +402,34 @@ mise use github:pranshuparmar/witr
 <summary><strong>ビルド済みパッケージ（deb、rpm、apk）</strong></summary>
 <br>
 
-**witr** は、主要な Linux ディストリビューション向けのネイティブパッケージを提供しています。最新の `.deb`、`.rpm`、`.apk` パッケージは [GitHub のリリースページ](https://github.com/pranshuparmar/witr/releases/latest)からダウンロードできます。
+**witr** は、主要な Linux ディストリビューション向けのネイティブパッケージを提供しています。[GitHub のリリースページ](https://github.com/pranshuparmar/witr/releases/latest)に、amd64、arm64、loong64 向けの `.deb`、`.rpm`、`.apk` ファイルがあります。ファイル名にはバージョンが含まれるため、次のコマンドはリリースの `SHA256SUMS` から最新のファイル名を調べ、ダウンロードしたファイルをそれと照合して検証します。
 
-- `curl` を使った汎用的なダウンロードコマンド：
-  ```bash
-  # <package-name> を実際に必要なパッケージ名に置き換えてください
-  curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
-  ```
+```bash
+FORMAT=deb   # deb、rpm、apk のいずれか
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
+PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/${PKG}" -o "${PKG}"
+grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
+```
+
+続いてインストールします。
 
 - **Debian/Ubuntu（.deb）**：
   ```bash
-  sudo dpkg -i ./witr-*.deb
-  # または、依存関係を解決するために apt を使う場合：
-  sudo apt install ./witr-*.deb
+  sudo apt install "./${PKG}"
   ```
 - **Fedora/RHEL/CentOS（.rpm）**：
   ```bash
-  sudo rpm -i ./witr-*.rpm
+  sudo dnf install "./${PKG}"
   ```
 - **Alpine Linux（.apk）**：
   ```bash
-  sudo apk add --allow-untrusted ./witr-*.apk
+  sudo apk add --allow-untrusted "./${PKG}"
   ```
 </details>
 
@@ -480,16 +543,22 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 インストールせずに実行する
 
 <details>
-<summary><strong>Nix Flake</strong></summary>
+<summary><strong>Nix</strong></summary>
 <br>
 
-Nix を使っている場合は、**witr** をソースからビルドし、インストールせずに実行できます。
+Nix を使っている場合は、nixpkgs のビルド済みパッケージで **witr** をインストールせずに実行できます。
+
+```bash
+nix run nixpkgs#witr -- --help
+```
+
+または、witr 自身の flake を使ってソースからビルドします。
 
 ```bash
 nix run github:pranshuparmar/witr -- --help
 ```
 
-代わりにプロファイルへインストールするには、次のようにします。man ページとシェル補完もインストールされます。
+代わりに flake のビルドをプロファイルへインストールするには、次のようにします。man ページとシェル補完もインストールされます。
 
 ```bash
 nix profile install github:pranshuparmar/witr
@@ -505,6 +574,17 @@ nix profile install github:pranshuparmar/witr
 
 ```bash
 pixi exec witr --help
+```
+</details>
+
+<details>
+<summary><strong>pkgx</strong></summary>
+<br>
+
+[pkgx](https://pkgx.sh/) を使っている場合は、macOS、Linux でインストールせずに実行できます。
+
+```bash
+pkgx witr --help
 ```
 </details>
 
@@ -526,7 +606,7 @@ man witr    # Linux、macOS、FreeBSD
 <summary><strong>シェル補完</strong></summary>
 <br>
 
-`witr` は、サブコマンドとフラグ、`--pid` と `--parent` には実行中の PID、`--port` には待ち受け中のポート、そして `witr all --source` の値を補完します。deb、rpm、apk の各パッケージと Nix flake は Bash、Zsh、Fish 用のスクリプトをインストールします。それ以外の場合は、お使いのシェルに合わせて次の行を追加してください。
+`witr` は、サブコマンドとフラグ、`--pid` と `--parent` には実行中の PID、`--port` には待ち受け中のポート、そして `witr all --source` の値を補完します。deb、rpm、apk の各パッケージ、Homebrew、Nix flake は Bash、Zsh、Fish 用のスクリプトをインストールします。それ以外の場合は、お使いのシェルに合わせて次の行を追加してください。
 
 **Bash**（`bash-completion` パッケージが必要です。macOS では、Zsh を使うか、Homebrew の `bash` と `bash-completion@2` を使ってください）
 ```bash
@@ -1072,21 +1152,21 @@ witr は履歴を保持しません。スナップショットの保存や比較
 ## 7. フラグとオプション
 
 ```
-  -c, --container strings container(s) to look up (repeatable)
-      --env              show environment variables for the process
-  -x, --exact            match the whole name, or a whole command-line argument (no substring search)
-  -f, --file strings     file(s) held open by a process (repeatable)
-  -h, --help             help for witr
-  -i, --interactive      interactive mode (TUI)
-      --json             show result as JSON
-      --no-color         disable colorized output
-  -p, --pid strings      pid(s) to look up (repeatable)
-  -o, --port strings     port(s) to look up (repeatable)
-  -s, --short            show only ancestry
-  -t, --tree             show only ancestry as a tree
-      --verbose          show extended process information
-  -v, --version          version for witr
-      --warnings         show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 ```
 
 位置引数はプロセス名で、部分一致で照合されます。プロセスはまず自身の名前で検索され、その名前のプロセスが存在しない場合に限り、コマンドライン（スクリプト名や引数）で検索されます。`--exact` は、名前全体、または引数全体やパスの 1 要素（`/srv/app.py` の `app.py`）に一致します。

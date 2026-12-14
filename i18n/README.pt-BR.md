@@ -124,9 +124,11 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <summary>Detalhes do script</summary>
 
 O script vai:
-- Baixar a versão mais recente (zip) e verificar o checksum.
-- Extrair o `witr.exe` em `%LocalAppData%\witr\bin`.
-- Adicionar o diretório bin ao `PATH` do seu usuário.
+- Detectar a arquitetura da sua CPU (`amd64` ou `arm64`)
+- Baixar o zip da versão mais recente
+- Verificá-lo com o `SHA256SUMS` da release e parar se não coincidir
+- Extrair o `witr.exe` em `%LocalAppData%\witr\bin`
+- Adicionar essa pasta ao `PATH` do seu usuário
 
 </details>
 
@@ -295,6 +297,47 @@ guix install witr
 </details>
 
 <details>
+<summary><strong>Nixpkgs (NixOS e Nix)</strong> <a href="https://search.nixos.org/packages?channel=unstable&show=witr&query=witr"><img src="https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?style=flat-square" alt="Nixpkgs"></a></summary>
+<br>
+
+Você pode instalar o **witr** pelo [nixpkgs](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr):
+
+```bash
+# Experimente em um shell temporário
+nix-shell -p witr
+
+# Ou instale no seu perfil
+nix profile install nixpkgs#witr
+```
+
+No NixOS, adicione-o à configuração do sistema:
+
+```nix
+environment.systemPackages = [ pkgs.witr ];
+```
+</details>
+
+<details>
+<summary><strong>Gentoo (overlay gentoo-zh)</strong></summary>
+<br>
+
+
+No Gentoo, o **witr** está no overlay comunitário [gentoo-zh](https://github.com/microcai/gentoo-zh) ([pacote](https://github.com/microcai/gentoo-zh/tree/master/sys-process/witr)) e é compilado a partir do código-fonte:
+
+```bash
+eselect repository enable gentoo-zh
+emaint sync -r gentoo-zh
+emerge --ask sys-process/witr
+```
+
+Ele está marcado como de teste (testing); em um sistema estável, aceite-o primeiro:
+
+```bash
+echo "sys-process/witr" >> /etc/portage/package.accept_keywords/witr
+```
+</details>
+
+<details>
 <summary><strong>Uniget (Linux)</strong> <a href="https://github.com/uniget-org/tools/tree/main/tools/witr"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=uniget&style=flat-square&color=blue" alt="Uniget"></a></summary>
 <br>
 
@@ -332,13 +375,26 @@ brioche install -r witr
 </details>
 
 <details>
-<summary><strong>Mise (macOS, Linux e Windows)</strong> <a href="https://github.com/pranshuparmar/witr/releases/latest"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
+<summary><strong>Mise (macOS, Linux e Windows)</strong> <a href="https://github.com/jdx/mise/blob/main/registry/witr.toml"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
 <br>
 
 Você pode instalar o **witr** com o [mise](https://mise.jdx.dev/):
 
 ```bash
-mise use github:pranshuparmar/witr
+mise use -g witr
+# em versões do mise anteriores à 2026.7.18
+mise use -g github:pranshuparmar/witr
+```
+</details>
+
+<details>
+<summary><strong>pkgx (macOS e Linux)</strong> <a href="https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=pkgx&style=flat-square" alt="pkgx"></a></summary>
+<br>
+
+Você pode instalar o **witr** com o `pkgm` do [pkgx](https://pkgx.sh/):
+
+```bash
+pkgm install witr
 ```
 </details>
 
@@ -346,27 +402,34 @@ mise use github:pranshuparmar/witr
 <summary><strong>Pacotes pré-compilados (deb, rpm, apk)</strong></summary>
 <br>
 
-O **witr** oferece pacotes nativos para as principais distribuições Linux. Você pode baixar o pacote `.deb`, `.rpm` ou `.apk` mais recente na [página de releases do GitHub](https://github.com/pranshuparmar/witr/releases/latest).
+O **witr** oferece pacotes nativos para as principais distribuições Linux: arquivos `.deb`, `.rpm` e `.apk` para amd64, arm64 e loong64 na [página de releases do GitHub](https://github.com/pranshuparmar/witr/releases/latest). Os nomes incluem a versão, então estes comandos procuram o mais recente no `SHA256SUMS` da release e conferem o download com ele:
 
-- Comando genérico de download com `curl`:
-  ```bash
-  # Substitua <package-name> pelo pacote de que você precisa
-  curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
-  ```
+```bash
+FORMAT=deb   # deb, rpm ou apk
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
+PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/${PKG}" -o "${PKG}"
+grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
+```
+
+Depois, instale-o:
 
 - **Debian/Ubuntu (.deb):**
   ```bash
-  sudo dpkg -i ./witr-*.deb
-  # Ou, com o apt, para resolver as dependências:
-  sudo apt install ./witr-*.deb
+  sudo apt install "./${PKG}"
   ```
 - **Fedora/RHEL/CentOS (.rpm):**
   ```bash
-  sudo rpm -i ./witr-*.rpm
+  sudo dnf install "./${PKG}"
   ```
 - **Alpine Linux (.apk):**
   ```bash
-  sudo apk add --allow-untrusted ./witr-*.apk
+  sudo apk add --allow-untrusted "./${PKG}"
   ```
 </details>
 
@@ -480,16 +543,22 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 Executar sem instalar
 
 <details>
-<summary><strong>Nix Flake</strong></summary>
+<summary><strong>Nix</strong></summary>
 <br>
 
-Se você usa Nix, pode compilar o **witr** a partir do código-fonte e executá-lo sem instalar:
+Se você usa Nix, pode executar o **witr** sem instalar com o pacote pré-compilado do nixpkgs:
+
+```bash
+nix run nixpkgs#witr -- --help
+```
+
+Ou compilá-lo a partir do código-fonte com o flake do próprio witr:
 
 ```bash
 nix run github:pranshuparmar/witr -- --help
 ```
 
-Para instalá-lo no seu perfil, com as páginas de manual e o autocompletar do shell:
+Para instalar no seu perfil o build do flake, com as páginas de manual e o autocompletar do shell:
 
 ```bash
 nix profile install github:pranshuparmar/witr
@@ -505,6 +574,17 @@ Se você usa o [pixi](https://pixi.prefix.dev/latest/), pode executar sem instal
 
 ```bash
 pixi exec witr --help
+```
+</details>
+
+<details>
+<summary><strong>pkgx</strong></summary>
+<br>
+
+Se você usa o [pkgx](https://pkgx.sh/), pode executar sem instalar no macOS ou Linux:
+
+```bash
+pkgx witr --help
 ```
 </details>
 
@@ -526,7 +606,7 @@ man witr    # Linux, macOS e FreeBSD
 <summary><strong>Autocompletar do shell</strong></summary>
 <br>
 
-O `witr` completa seus subcomandos e flags, os PIDs em execução para `--pid` e `--parent`, as portas em escuta para `--port` e os valores de `witr all --source`. Os pacotes deb, rpm e apk e o flake do Nix instalam os scripts para Bash, Zsh e Fish; caso contrário, adicione a linha do seu shell:
+O `witr` completa seus subcomandos e flags, os PIDs em execução para `--pid` e `--parent`, as portas em escuta para `--port` e os valores de `witr all --source`. Os pacotes deb, rpm e apk, o Homebrew e o flake do Nix instalam os scripts para Bash, Zsh e Fish; caso contrário, adicione a linha do seu shell:
 
 **Bash** (precisa do pacote `bash-completion`; no macOS, use o Zsh ou o `bash` do Homebrew com `bash-completion@2`)
 ```bash
@@ -1072,21 +1152,21 @@ O witr não guarda histórico: armazenar e comparar snapshots fica por sua conta
 ## 7. Flags e opções
 
 ```
-  -c, --container strings container(s) to look up (repeatable)
-      --env              show environment variables for the process
-  -x, --exact            match the whole name, or a whole command-line argument (no substring search)
-  -f, --file strings     file(s) held open by a process (repeatable)
-  -h, --help             help for witr
-  -i, --interactive      interactive mode (TUI)
-      --json             show result as JSON
-      --no-color         disable colorized output
-  -p, --pid strings      pid(s) to look up (repeatable)
-  -o, --port strings     port(s) to look up (repeatable)
-  -s, --short            show only ancestry
-  -t, --tree             show only ancestry as a tree
-      --verbose          show extended process information
-  -v, --version          version for witr
-      --warnings         show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 ```
 
 Os argumentos posicionais são nomes de processos, comparados como substrings. Um processo é encontrado primeiro pelo próprio nome, e pela linha de comando (o nome de um script, um argumento) só quando nenhum processo tem esse nome. `--exact` corresponde a um nome inteiro, ou a um argumento ou segmento de caminho inteiro (`app.py` em `/srv/app.py`).

@@ -124,9 +124,11 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <summary>รายละเอียดสคริปต์</summary>
 
 สคริปต์จะ:
-- ดาวน์โหลดรุ่นล่าสุด (zip) และตรวจสอบ checksum
+- ตรวจหาสถาปัตยกรรม CPU ของคุณ (`amd64` หรือ `arm64`)
+- ดาวน์โหลดไฟล์ zip ของรุ่นล่าสุด
+- ตรวจสอบไฟล์นั้นกับ `SHA256SUMS` ของรุ่นนั้น และหยุดหากไม่ตรงกัน
 - แตกไฟล์ `witr.exe` ไปที่ `%LocalAppData%\witr\bin`
-- เพิ่มไดเรกทอรี bin ลงใน `PATH` ระดับผู้ใช้ (User) ของคุณ
+- เพิ่มโฟลเดอร์นั้นลงใน `PATH` ระดับผู้ใช้ของคุณ
 
 </details>
 
@@ -295,6 +297,47 @@ guix install witr
 </details>
 
 <details>
+<summary><strong>Nixpkgs (NixOS และ Nix)</strong> <a href="https://search.nixos.org/packages?channel=unstable&show=witr&query=witr"><img src="https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?style=flat-square" alt="Nixpkgs"></a></summary>
+<br>
+
+คุณสามารถติดตั้ง **witr** จาก [nixpkgs](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr):
+
+```bash
+# ลองใช้ในเชลล์ชั่วคราว
+nix-shell -p witr
+
+# หรือติดตั้งลงในโปรไฟล์ของคุณ
+nix profile install nixpkgs#witr
+```
+
+บน NixOS ให้เพิ่มลงในการกำหนดค่าระบบของคุณ:
+
+```nix
+environment.systemPackages = [ pkgs.witr ];
+```
+</details>
+
+<details>
+<summary><strong>Gentoo (overlay gentoo-zh)</strong></summary>
+<br>
+
+
+บน Gentoo **witr** อยู่ใน overlay ของชุมชน [gentoo-zh](https://github.com/microcai/gentoo-zh) ([แพ็กเกจ](https://github.com/microcai/gentoo-zh/tree/master/sys-process/witr)) และบิลด์จากซอร์สโค้ด:
+
+```bash
+eselect repository enable gentoo-zh
+emaint sync -r gentoo-zh
+emerge --ask sys-process/witr
+```
+
+แพ็กเกจนี้ยังมี keyword สำหรับการทดสอบ (testing) อยู่ บนระบบ stable ให้ยอมรับแพ็กเกจนี้ก่อน:
+
+```bash
+echo "sys-process/witr" >> /etc/portage/package.accept_keywords/witr
+```
+</details>
+
+<details>
 <summary><strong>Uniget (Linux)</strong> <a href="https://github.com/uniget-org/tools/tree/main/tools/witr"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=uniget&style=flat-square&color=blue" alt="Uniget"></a></summary>
 <br>
 
@@ -332,13 +375,26 @@ brioche install -r witr
 </details>
 
 <details>
-<summary><strong>Mise (macOS, Linux และ Windows)</strong> <a href="https://github.com/pranshuparmar/witr/releases/latest"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
+<summary><strong>Mise (macOS, Linux และ Windows)</strong> <a href="https://github.com/jdx/mise/blob/main/registry/witr.toml"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
 <br>
 
 คุณสามารถติดตั้ง **witr** ด้วย [mise](https://mise.jdx.dev/):
 
 ```bash
-mise use github:pranshuparmar/witr
+mise use -g witr
+# สำหรับ mise ที่เก่ากว่า 2026.7.18
+mise use -g github:pranshuparmar/witr
+```
+</details>
+
+<details>
+<summary><strong>pkgx (macOS และ Linux)</strong> <a href="https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=pkgx&style=flat-square" alt="pkgx"></a></summary>
+<br>
+
+คุณสามารถติดตั้ง **witr** ด้วย `pkgm` ของ [pkgx](https://pkgx.sh/):
+
+```bash
+pkgm install witr
 ```
 </details>
 
@@ -346,27 +402,34 @@ mise use github:pranshuparmar/witr
 <summary><strong>แพ็กเกจสำเร็จรูป (deb, rpm, apk)</strong></summary>
 <br>
 
-**witr** มีแพ็กเกจแบบเนทีฟสำหรับดิสทริบิวชัน Linux หลัก ๆ คุณสามารถดาวน์โหลดแพ็กเกจ `.deb`, `.rpm` หรือ `.apk` รุ่นล่าสุดได้จาก [หน้า GitHub releases](https://github.com/pranshuparmar/witr/releases/latest)
+**witr** มีแพ็กเกจแบบเนทีฟสำหรับดิสทริบิวชัน Linux หลัก ๆ ได้แก่ไฟล์ `.deb`, `.rpm` และ `.apk` สำหรับ amd64, arm64 และ loong64 บน [หน้า GitHub releases](https://github.com/pranshuparmar/witr/releases/latest) ชื่อไฟล์มีเวอร์ชันกำกับอยู่ คำสั่งด้านล่างจึงค้นหาไฟล์ล่าสุดจาก `SHA256SUMS` ของรุ่นนั้น แล้วตรวจสอบไฟล์ที่ดาวน์โหลดมากับ `SHA256SUMS` นั้น:
 
-- คำสั่งดาวน์โหลดทั่วไปโดยใช้ `curl`:
-  ```bash
-  # แทนที่ <package-name> ด้วยชื่อแพ็กเกจจริงที่คุณต้องการ
-  curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
-  ```
+```bash
+FORMAT=deb   # deb, rpm หรือ apk
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
+PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/${PKG}" -o "${PKG}"
+grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
+```
+
+จากนั้นติดตั้งแพ็กเกจ:
 
 - **Debian/Ubuntu (.deb):**
   ```bash
-  sudo dpkg -i ./witr-*.deb
-  # หรือใช้ apt เพื่อให้จัดการ dependency ให้:
-  sudo apt install ./witr-*.deb
+  sudo apt install "./${PKG}"
   ```
 - **Fedora/RHEL/CentOS (.rpm):**
   ```bash
-  sudo rpm -i ./witr-*.rpm
+  sudo dnf install "./${PKG}"
   ```
 - **Alpine Linux (.apk):**
   ```bash
-  sudo apk add --allow-untrusted ./witr-*.apk
+  sudo apk add --allow-untrusted "./${PKG}"
   ```
 </details>
 
@@ -480,16 +543,22 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 รันโดยไม่ต้องติดตั้ง
 
 <details>
-<summary><strong>Nix Flake</strong></summary>
+<summary><strong>Nix</strong></summary>
 <br>
 
-หากคุณใช้ Nix คุณสามารถบิลด์ **witr** จากซอร์สโค้ดและรันได้โดยไม่ต้องติดตั้ง:
+หากคุณใช้ Nix คุณสามารถรัน **witr** ได้โดยไม่ต้องติดตั้ง จากแพ็กเกจสำเร็จรูปของ nixpkgs:
+
+```bash
+nix run nixpkgs#witr -- --help
+```
+
+หรือบิลด์จากซอร์สโค้ดด้วย flake ของ witr เอง:
 
 ```bash
 nix run github:pranshuparmar/witr -- --help
 ```
 
-หากต้องการติดตั้งลงในโปรไฟล์ของคุณแทน พร้อม man page และ shell completion:
+หากต้องการติดตั้งตัวที่บิลด์จาก flake ลงในโปรไฟล์ของคุณแทน พร้อม man page และ shell completion:
 
 ```bash
 nix profile install github:pranshuparmar/witr
@@ -505,6 +574,17 @@ nix profile install github:pranshuparmar/witr
 
 ```bash
 pixi exec witr --help
+```
+</details>
+
+<details>
+<summary><strong>pkgx</strong></summary>
+<br>
+
+หากคุณใช้ [pkgx](https://pkgx.sh/) คุณสามารถรันได้โดยไม่ต้องติดตั้งบน macOS หรือ Linux:
+
+```bash
+pkgx witr --help
 ```
 </details>
 
@@ -526,7 +606,7 @@ man witr    # Linux, macOS และ FreeBSD
 <summary><strong>การเติมคำสั่งอัตโนมัติในเชลล์ (Shell Completion)</strong></summary>
 <br>
 
-`witr` เติมคำสั่งย่อยและแฟล็กให้อัตโนมัติ รวมถึง PID ที่กำลังทำงานสำหรับ `--pid` และ `--parent`, พอร์ตที่กำลัง listen สำหรับ `--port` และค่าของ `witr all --source` แพ็กเกจ deb, rpm และ apk รวมถึง Nix flake จะติดตั้งสคริปต์สำหรับ Bash, Zsh และ Fish ไว้ให้ มิฉะนั้นให้เพิ่มบรรทัดสำหรับเชลล์ของคุณ:
+`witr` เติมคำสั่งย่อยและแฟล็กให้อัตโนมัติ รวมถึง PID ที่กำลังทำงานสำหรับ `--pid` และ `--parent`, พอร์ตที่กำลัง listen สำหรับ `--port` และค่าของ `witr all --source` แพ็กเกจ deb, rpm และ apk รวมถึง Homebrew และ Nix flake จะติดตั้งสคริปต์สำหรับ Bash, Zsh และ Fish ไว้ให้ มิฉะนั้นให้เพิ่มบรรทัดสำหรับเชลล์ของคุณ:
 
 **Bash** (ต้องมีแพ็กเกจ `bash-completion`; บน macOS ให้ใช้ Zsh หรือ `bash` จาก Homebrew ร่วมกับ `bash-completion@2`)
 ```bash
@@ -1072,21 +1152,21 @@ witr ไม่เก็บประวัติ: การจัดเก็บ�
 ## 7. แฟล็กและตัวเลือก
 
 ```
-  -c, --container strings container(s) to look up (repeatable)
-      --env              show environment variables for the process
-  -x, --exact            match the whole name, or a whole command-line argument (no substring search)
-  -f, --file strings     file(s) held open by a process (repeatable)
-  -h, --help             help for witr
-  -i, --interactive      interactive mode (TUI)
-      --json             show result as JSON
-      --no-color         disable colorized output
-  -p, --pid strings      pid(s) to look up (repeatable)
-  -o, --port strings     port(s) to look up (repeatable)
-  -s, --short            show only ancestry
-  -t, --tree             show only ancestry as a tree
-      --verbose          show extended process information
-  -v, --version          version for witr
-      --warnings         show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 ```
 
 อาร์กิวเมนต์ตามตำแหน่ง (positional argument) คือชื่อโปรเซส ซึ่งจับคู่แบบ substring witr จะค้นหาโปรเซสจากชื่อของโปรเซสเองก่อน และจะค้นจากบรรทัดคำสั่ง (ชื่อสคริปต์ อาร์กิวเมนต์) ก็ต่อเมื่อไม่มีโปรเซสใดมีชื่อนั้น `--exact` จะจับคู่ทั้งชื่อ หรือทั้งอาร์กิวเมนต์ หรือทั้งส่วนของพาธ (`app.py` ใน `/srv/app.py`)

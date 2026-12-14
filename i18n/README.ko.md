@@ -124,9 +124,11 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <summary>스크립트 세부 정보</summary>
 
 스크립트는 다음 작업을 수행합니다.
-- 최신 릴리스(zip)를 다운로드하고 체크섬을 검증합니다.
-- `witr.exe`를 `%LocalAppData%\witr\bin`에 압축 해제합니다.
-- bin 디렉터리를 사용자 `PATH`에 추가합니다.
+- CPU 아키텍처 감지 (`amd64` 또는 `arm64`)
+- 최신 릴리스의 zip 다운로드
+- 릴리스의 `SHA256SUMS`로 검증하고, 일치하지 않으면 중단
+- `witr.exe`를 `%LocalAppData%\witr\bin`에 압축 해제
+- 해당 폴더를 사용자 `PATH`에 추가
 
 </details>
 
@@ -295,6 +297,47 @@ guix install witr
 </details>
 
 <details>
+<summary><strong>Nixpkgs (NixOS 및 Nix)</strong> <a href="https://search.nixos.org/packages?channel=unstable&show=witr&query=witr"><img src="https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?style=flat-square" alt="Nixpkgs"></a></summary>
+<br>
+
+[nixpkgs](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr)에서 **witr**를 설치할 수 있습니다.
+
+```bash
+# 임시 셸에서 사용해 보기
+nix-shell -p witr
+
+# 또는 프로필에 설치
+nix profile install nixpkgs#witr
+```
+
+NixOS에서는 시스템 설정에 추가하세요.
+
+```nix
+environment.systemPackages = [ pkgs.witr ];
+```
+</details>
+
+<details>
+<summary><strong>Gentoo (gentoo-zh 오버레이)</strong></summary>
+<br>
+
+
+Gentoo에서는 **witr**가 [gentoo-zh](https://github.com/microcai/gentoo-zh) 커뮤니티 오버레이([패키지](https://github.com/microcai/gentoo-zh/tree/master/sys-process/witr))에 있으며, 소스에서 빌드됩니다.
+
+```bash
+eselect repository enable gentoo-zh
+emaint sync -r gentoo-zh
+emerge --ask sys-process/witr
+```
+
+테스트용 키워드가 지정되어 있으므로, 안정 버전 시스템에서는 먼저 허용하세요.
+
+```bash
+echo "sys-process/witr" >> /etc/portage/package.accept_keywords/witr
+```
+</details>
+
+<details>
 <summary><strong>Uniget (Linux)</strong> <a href="https://github.com/uniget-org/tools/tree/main/tools/witr"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=uniget&style=flat-square&color=blue" alt="Uniget"></a></summary>
 <br>
 
@@ -332,13 +375,26 @@ brioche install -r witr
 </details>
 
 <details>
-<summary><strong>Mise (macOS, Linux 및 Windows)</strong> <a href="https://github.com/pranshuparmar/witr/releases/latest"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
+<summary><strong>Mise (macOS, Linux 및 Windows)</strong> <a href="https://github.com/jdx/mise/blob/main/registry/witr.toml"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
 <br>
 
 [mise](https://mise.jdx.dev/)로 **witr**를 설치할 수 있습니다.
 
 ```bash
-mise use github:pranshuparmar/witr
+mise use -g witr
+# 2026.7.18보다 오래된 mise의 경우
+mise use -g github:pranshuparmar/witr
+```
+</details>
+
+<details>
+<summary><strong>pkgx (macOS 및 Linux)</strong> <a href="https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=pkgx&style=flat-square" alt="pkgx"></a></summary>
+<br>
+
+[pkgx](https://pkgx.sh/)의 `pkgm`으로 **witr**를 설치할 수 있습니다.
+
+```bash
+pkgm install witr
 ```
 </details>
 
@@ -346,27 +402,34 @@ mise use github:pranshuparmar/witr
 <summary><strong>사전 빌드 패키지 (deb, rpm, apk)</strong></summary>
 <br>
 
-**witr**는 주요 Linux 배포판용 네이티브 패키지를 제공합니다. [GitHub 릴리스 페이지](https://github.com/pranshuparmar/witr/releases/latest)에서 최신 `.deb`, `.rpm`, `.apk` 패키지를 다운로드할 수 있습니다.
+**witr**는 주요 Linux 배포판용 네이티브 패키지를 제공합니다. [GitHub 릴리스 페이지](https://github.com/pranshuparmar/witr/releases/latest)에 amd64, arm64, loong64용 `.deb`, `.rpm`, `.apk` 파일이 있습니다. 파일 이름에 버전이 들어 있으므로, 아래 명령은 릴리스의 `SHA256SUMS`에서 최신 파일 이름을 찾은 다음 다운로드한 파일을 그것으로 검증합니다.
 
-- `curl`을 사용하는 일반적인 다운로드 명령:
-  ```bash
-  # <package-name>을 실제로 필요한 패키지 파일 이름으로 바꾸세요
-  curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
-  ```
+```bash
+FORMAT=deb   # deb, rpm 또는 apk
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
+PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/${PKG}" -o "${PKG}"
+grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
+```
+
+그런 다음 설치합니다.
 
 - **Debian/Ubuntu (.deb):**
   ```bash
-  sudo dpkg -i ./witr-*.deb
-  # 또는 의존성 해결을 위해 apt 사용:
-  sudo apt install ./witr-*.deb
+  sudo apt install "./${PKG}"
   ```
 - **Fedora/RHEL/CentOS (.rpm):**
   ```bash
-  sudo rpm -i ./witr-*.rpm
+  sudo dnf install "./${PKG}"
   ```
 - **Alpine Linux (.apk):**
   ```bash
-  sudo apk add --allow-untrusted ./witr-*.apk
+  sudo apk add --allow-untrusted "./${PKG}"
   ```
 </details>
 
@@ -480,16 +543,22 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 설치 없이 실행하기
 
 <details>
-<summary><strong>Nix Flake</strong></summary>
+<summary><strong>Nix</strong></summary>
 <br>
 
-Nix를 사용한다면 소스에서 **witr**를 빌드해 설치 없이 실행할 수 있습니다.
+Nix를 사용한다면 nixpkgs의 사전 빌드 패키지로 **witr**를 설치 없이 실행할 수 있습니다.
+
+```bash
+nix run nixpkgs#witr -- --help
+```
+
+또는 witr 자체 flake로 소스에서 빌드합니다.
 
 ```bash
 nix run github:pranshuparmar/witr -- --help
 ```
 
-대신 man 페이지와 셸 자동 완성까지 포함해 프로필에 설치하려면 다음을 실행합니다.
+대신 man 페이지와 셸 자동 완성까지 포함해 flake 빌드를 프로필에 설치하려면 다음을 실행합니다.
 
 ```bash
 nix profile install github:pranshuparmar/witr
@@ -505,6 +574,17 @@ nix profile install github:pranshuparmar/witr
 
 ```bash
 pixi exec witr --help
+```
+</details>
+
+<details>
+<summary><strong>pkgx</strong></summary>
+<br>
+
+[pkgx](https://pkgx.sh/)를 사용한다면 macOS, Linux에서 설치 없이 실행할 수 있습니다.
+
+```bash
+pkgx witr --help
 ```
 </details>
 
@@ -526,7 +606,7 @@ man witr    # Linux, macOS 및 FreeBSD
 <summary><strong>셸 자동 완성</strong></summary>
 <br>
 
-`witr`는 하위 명령과 플래그, `--pid`와 `--parent`에 쓸 실행 중인 PID, `--port`에 쓸 리스닝 중인 포트, `witr all --source` 값을 자동 완성합니다. deb, rpm, apk 패키지와 Nix flake는 Bash, Zsh, Fish용 스크립트를 함께 설치합니다. 그 밖의 경우에는 사용하는 셸에 맞는 줄을 추가하세요.
+`witr`는 하위 명령과 플래그, `--pid`와 `--parent`에 쓸 실행 중인 PID, `--port`에 쓸 리스닝 중인 포트, `witr all --source` 값을 자동 완성합니다. deb, rpm, apk 패키지, Homebrew, Nix flake는 Bash, Zsh, Fish용 스크립트를 함께 설치합니다. 그 밖의 경우에는 사용하는 셸에 맞는 줄을 추가하세요.
 
 **Bash** (`bash-completion` 패키지가 필요합니다. macOS에서는 Zsh를 쓰거나, Homebrew의 `bash`를 `bash-completion@2`와 함께 사용하세요)
 ```bash
@@ -1072,21 +1152,21 @@ witr는 기록을 남기지 않으므로 스냅샷을 저장하고 비교하는 
 ## 7. 플래그 및 옵션
 
 ```
-  -c, --container strings container(s) to look up (repeatable)
-      --env              show environment variables for the process
-  -x, --exact            match the whole name, or a whole command-line argument (no substring search)
-  -f, --file strings     file(s) held open by a process (repeatable)
-  -h, --help             help for witr
-  -i, --interactive      interactive mode (TUI)
-      --json             show result as JSON
-      --no-color         disable colorized output
-  -p, --pid strings      pid(s) to look up (repeatable)
-  -o, --port strings     port(s) to look up (repeatable)
-  -s, --short            show only ancestry
-  -t, --tree             show only ancestry as a tree
-      --verbose          show extended process information
-  -v, --version          version for witr
-      --warnings         show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 ```
 
 위치 인수는 프로세스 이름이며, 부분 문자열로 일치합니다. 프로세스는 먼저 자신의 이름으로 찾고, 그 이름을 가진 프로세스가 없을 때만 명령줄(스크립트 이름, 인수)로 찾습니다. `--exact`는 전체 이름, 또는 전체 인수나 경로 구성 요소(`/srv/app.py`의 `app.py`)가 일치하는 경우만 찾습니다.

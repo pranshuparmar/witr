@@ -124,9 +124,11 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <summary>تفاصيل السكربت</summary>
 
 يقوم السكربت بما يلي:
-- ينزّل أحدث إصدار (zip) ويتحقق من المجموع الاختباري (checksum).
-- يستخرج ‎`witr.exe`‎ إلى ‎`%LocalAppData%\witr\bin`‎.
-- يضيف مجلد bin إلى متغير ‎`PATH`‎ الخاص بالمستخدم.
+- يكتشف معمارية المعالج (‎`amd64`‎ أو ‎`arm64`‎)
+- ينزّل ملف zip لأحدث إصدار
+- يتحقق منه مقابل ملف ‎`SHA256SUMS`‎ الخاص بالإصدار، ويتوقف إذا لم يتطابق
+- يستخرج ‎`witr.exe`‎ إلى ‎`%LocalAppData%\witr\bin`‎
+- يضيف ذلك المجلد إلى متغير ‎`PATH`‎ الخاص بالمستخدم
 
 </details>
 
@@ -295,6 +297,47 @@ guix install witr
 </details>
 
 <details>
+<summary><strong>Nixpkgs (NixOS & Nix)</strong> <a href="https://search.nixos.org/packages?channel=unstable&show=witr&query=witr"><img src="https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?style=flat-square" alt="Nixpkgs"></a></summary>
+<br>
+
+يمكنك تثبيت **witr** من [nixpkgs](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr):
+
+```bash
+# Try it in a temporary shell
+nix-shell -p witr
+
+# Or install it into your profile
+nix profile install nixpkgs#witr
+```
+
+على NixOS، أضفه إلى إعدادات نظامك:
+
+```nix
+environment.systemPackages = [ pkgs.witr ];
+```
+</details>
+
+<details>
+<summary><strong>Gentoo (المستودع الإضافي gentoo-zh)</strong></summary>
+<br>
+
+
+على Gentoo، يتوفر **witr** في المستودع الإضافي (overlay) المجتمعي [gentoo-zh](https://github.com/microcai/gentoo-zh) ([الحزمة](https://github.com/microcai/gentoo-zh/tree/master/sys-process/witr))، ويُبنى من المصدر:
+
+```bash
+eselect repository enable gentoo-zh
+emaint sync -r gentoo-zh
+emerge --ask sys-process/witr
+```
+
+الحزمة موسومة للاختبار (testing)؛ وعلى نظام مستقر، اقبلها أولًا:
+
+```bash
+echo "sys-process/witr" >> /etc/portage/package.accept_keywords/witr
+```
+</details>
+
+<details>
 <summary><strong>Uniget (Linux)</strong> <a href="https://github.com/uniget-org/tools/tree/main/tools/witr"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=uniget&style=flat-square&color=blue" alt="Uniget"></a></summary>
 <br>
 
@@ -332,13 +375,26 @@ brioche install -r witr
 </details>
 
 <details>
-<summary><strong>Mise (macOS, Linux & Windows)</strong> <a href="https://github.com/pranshuparmar/witr/releases/latest"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
+<summary><strong>Mise (macOS, Linux & Windows)</strong> <a href="https://github.com/jdx/mise/blob/main/registry/witr.toml"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
 <br>
 
 يمكنك تثبيت **witr** باستخدام [mise](https://mise.jdx.dev/):
 
 ```bash
-mise use github:pranshuparmar/witr
+mise use -g witr
+# on mise older than 2026.7.18
+mise use -g github:pranshuparmar/witr
+```
+</details>
+
+<details>
+<summary><strong>pkgx (macOS & Linux)</strong> <a href="https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=pkgx&style=flat-square" alt="pkgx"></a></summary>
+<br>
+
+يمكنك تثبيت **witr** باستخدام ‎`pkgm`‎ من [pkgx](https://pkgx.sh/):
+
+```bash
+pkgm install witr
 ```
 </details>
 
@@ -346,27 +402,34 @@ mise use github:pranshuparmar/witr
 <summary><strong>حزم جاهزة (deb, rpm, apk)</strong></summary>
 <br>
 
-يوفّر **witr** حزمًا أصلية لتوزيعات Linux الرئيسية. يمكنك تنزيل أحدث حزمة ‎`.deb`‎ أو ‎`.rpm`‎ أو ‎`.apk`‎ من [صفحة الإصدارات على GitHub](https://github.com/pranshuparmar/witr/releases/latest).
+يوفّر **witr** حزمًا أصلية لتوزيعات Linux الرئيسية: ملفات ‎`.deb`‎ و‎`.rpm`‎ و‎`.apk`‎ لمعماريات amd64 وarm64 وloong64 على [صفحة الإصدارات على GitHub](https://github.com/pranshuparmar/witr/releases/latest). تحمل أسماؤها رقم الإصدار، لذا تبحث الأوامر التالية عن أحدثها في ملف ‎`SHA256SUMS`‎ الخاص بالإصدار وتتحقق من الملف المنزَّل مقابله:
 
-- أمر تنزيل عام باستخدام ‎`curl`‎:
-  ```bash
-  # Replace <package-name> with the package you need
-  curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
-  ```
+```bash
+FORMAT=deb   # deb, rpm or apk
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
+PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/${PKG}" -o "${PKG}"
+grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
+```
+
+ثم ثبّت الحزمة:
 
 - على **Debian/Ubuntu (.deb):**
   ```bash
-  sudo dpkg -i ./witr-*.deb
-  # Or, using apt for dependency resolution:
-  sudo apt install ./witr-*.deb
+  sudo apt install "./${PKG}"
   ```
 - على **Fedora/RHEL/CentOS (.rpm):**
   ```bash
-  sudo rpm -i ./witr-*.rpm
+  sudo dnf install "./${PKG}"
   ```
 - على **Alpine Linux (.apk):**
   ```bash
-  sudo apk add --allow-untrusted ./witr-*.apk
+  sudo apk add --allow-untrusted "./${PKG}"
   ```
 </details>
 
@@ -480,16 +543,22 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 التشغيل دون تثبيت
 
 <details>
-<summary><strong>Nix Flake</strong></summary>
+<summary><strong>Nix</strong></summary>
 <br>
 
-إذا كنت تستخدم Nix، فيمكنك بناء **witr** من المصدر وتشغيله دون تثبيت:
+إذا كنت تستخدم Nix، فيمكنك تشغيل **witr** دون تثبيت من الحزمة الجاهزة في nixpkgs:
+
+```bash
+nix run nixpkgs#witr -- --help
+```
+
+أو ابنِه من المصدر باستخدام الـ flake الخاص بـ witr نفسه:
 
 ```bash
 nix run github:pranshuparmar/witr -- --help
 ```
 
-ولتثبيته في ملفك الشخصي (profile) بدلًا من ذلك، مع صفحات الدليل وملفات الإكمال التلقائي للصدفة:
+ولتثبيت ما يبنيه الـ flake في ملفك الشخصي (profile) بدلًا من ذلك، مع صفحات الدليل وملفات الإكمال التلقائي للصدفة:
 
 ```bash
 nix profile install github:pranshuparmar/witr
@@ -505,6 +574,17 @@ nix profile install github:pranshuparmar/witr
 
 ```bash
 pixi exec witr --help
+```
+</details>
+
+<details>
+<summary><strong>pkgx</strong></summary>
+<br>
+
+إذا كنت تستخدم [pkgx](https://pkgx.sh/)، فيمكنك تشغيله دون تثبيت على macOS أو Linux:
+
+```bash
+pkgx witr --help
 ```
 </details>
 
@@ -526,7 +606,7 @@ man witr    # Linux, macOS and FreeBSD
 <summary><strong>الإكمال التلقائي في الصدفة</strong></summary>
 <br>
 
-يُكمل الأمر ‎`witr`‎ تلقائيًا أوامره الفرعية وراياته، ومعرّفات العمليات الجارية (PID) مع ‎`--pid`‎ و‎`--parent`‎، والمنافذ المُستمِعة مع ‎`--port`‎، وقيم ‎`witr all --source`‎. تثبّت حزم deb وrpm وapk وNix flake سكربتات الإكمال لصدفات Bash وZsh وFish؛ وإلا فأضف السطر الخاص بصدفتك:
+يُكمل الأمر ‎`witr`‎ تلقائيًا أوامره الفرعية وراياته، ومعرّفات العمليات الجارية (PID) مع ‎`--pid`‎ و‎`--parent`‎، والمنافذ المُستمِعة مع ‎`--port`‎، وقيم ‎`witr all --source`‎. تثبّت حزم deb وrpm وapk وHomebrew وNix flake سكربتات الإكمال لصدفات Bash وZsh وFish؛ وإلا فأضف السطر الخاص بصدفتك:
 
 صدفة **Bash** (تتطلب حزمة ‎`bash-completion`‎؛ وعلى macOS استخدم Zsh أو ‎`bash`‎ من Homebrew مع ‎`bash-completion@2`‎)
 ```bash
@@ -1072,21 +1152,21 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
 ## 7. الرايات والخيارات
 
 ```
-  -c, --container strings container(s) to look up (repeatable)
-      --env              show environment variables for the process
-  -x, --exact            match the whole name, or a whole command-line argument (no substring search)
-  -f, --file strings     file(s) held open by a process (repeatable)
-  -h, --help             help for witr
-  -i, --interactive      interactive mode (TUI)
-      --json             show result as JSON
-      --no-color         disable colorized output
-  -p, --pid strings      pid(s) to look up (repeatable)
-  -o, --port strings     port(s) to look up (repeatable)
-  -s, --short            show only ancestry
-  -t, --tree             show only ancestry as a tree
-      --verbose          show extended process information
-  -v, --version          version for witr
-      --warnings         show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 ```
 
 الوسائط الموضعية هي أسماء عمليات، وتُطابَق كسلاسل جزئية. يُبحث عن العملية باسمها أولًا، ولا يُبحث في سطر أوامرها (اسم سكربت، أو وسيط) إلا إذا لم تكن هناك عملية بذلك الاسم. وتطابق ‎`--exact`‎ اسمًا كاملًا، أو وسيطًا كاملًا أو جزءًا كاملًا من مسار (‎`app.py`‎ في ‎`/srv/app.py`‎).

@@ -124,9 +124,11 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <summary>Betik Ayrıntıları</summary>
 
 Betik şunları yapar:
-- En son sürümü (zip) indirir ve sağlama toplamını doğrular.
-- `witr.exe` dosyasını `%LocalAppData%\witr\bin` dizinine çıkarır.
-- bin dizinini kullanıcı `PATH` değişkeninize ekler.
+- CPU mimarinizi algılar (`amd64` veya `arm64`)
+- En son sürümün zip dosyasını indirir
+- Bunu sürümün `SHA256SUMS` dosyasıyla doğrular, eşleşmezse durur
+- `witr.exe` dosyasını `%LocalAppData%\witr\bin` dizinine çıkarır
+- Bu dizini kullanıcı `PATH` değişkeninize ekler
 
 </details>
 
@@ -295,6 +297,47 @@ guix install witr
 </details>
 
 <details>
+<summary><strong>Nixpkgs (NixOS ve Nix)</strong> <a href="https://search.nixos.org/packages?channel=unstable&show=witr&query=witr"><img src="https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?style=flat-square" alt="Nixpkgs"></a></summary>
+<br>
+
+**witr**'ı [nixpkgs](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) üzerinden kurabilirsiniz:
+
+```bash
+# Geçici bir kabukta deneyin
+nix-shell -p witr
+
+# Ya da profilinize kurun
+nix profile install nixpkgs#witr
+```
+
+NixOS'ta sistem yapılandırmanıza ekleyin:
+
+```nix
+environment.systemPackages = [ pkgs.witr ];
+```
+</details>
+
+<details>
+<summary><strong>Gentoo (gentoo-zh overlay)</strong></summary>
+<br>
+
+
+Gentoo'da **witr**, [gentoo-zh](https://github.com/microcai/gentoo-zh) topluluk overlay'inde ([paket](https://github.com/microcai/gentoo-zh/tree/master/sys-process/witr)) bulunur ve kaynak koddan derlenir:
+
+```bash
+eselect repository enable gentoo-zh
+emaint sync -r gentoo-zh
+emerge --ask sys-process/witr
+```
+
+Test (testing) olarak işaretlenmiştir; kararlı bir sistemde önce bunu kabul edin:
+
+```bash
+echo "sys-process/witr" >> /etc/portage/package.accept_keywords/witr
+```
+</details>
+
+<details>
 <summary><strong>Uniget (Linux)</strong> <a href="https://github.com/uniget-org/tools/tree/main/tools/witr"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=uniget&style=flat-square&color=blue" alt="Uniget"></a></summary>
 <br>
 
@@ -332,13 +375,26 @@ brioche install -r witr
 </details>
 
 <details>
-<summary><strong>Mise (macOS, Linux ve Windows)</strong> <a href="https://github.com/pranshuparmar/witr/releases/latest"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
+<summary><strong>Mise (macOS, Linux ve Windows)</strong> <a href="https://github.com/jdx/mise/blob/main/registry/witr.toml"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=mise&style=flat-square" alt="Mise"></a></summary>
 <br>
 
 **witr**'ı [mise](https://mise.jdx.dev/) ile kurabilirsiniz:
 
 ```bash
-mise use github:pranshuparmar/witr
+mise use -g witr
+# 2026.7.18'den eski mise sürümlerinde
+mise use -g github:pranshuparmar/witr
+```
+</details>
+
+<details>
+<summary><strong>pkgx (macOS ve Linux)</strong> <a href="https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr"><img src="https://img.shields.io/github/v/release/pranshuparmar/witr?label=pkgx&style=flat-square" alt="pkgx"></a></summary>
+<br>
+
+**witr**'ı [pkgx](https://pkgx.sh/) ile gelen `pkgm` aracıyla kurabilirsiniz:
+
+```bash
+pkgm install witr
 ```
 </details>
 
@@ -346,27 +402,34 @@ mise use github:pranshuparmar/witr
 <summary><strong>Hazır Paketler (deb, rpm, apk)</strong></summary>
 <br>
 
-**witr**, başlıca Linux dağıtımları için yerel paketler sunar. En son `.deb`, `.rpm` veya `.apk` paketini [GitHub sürümler sayfasından](https://github.com/pranshuparmar/witr/releases/latest) indirebilirsiniz.
+**witr**, başlıca Linux dağıtımları için yerel paketler sunar: [GitHub sürümler sayfasında](https://github.com/pranshuparmar/witr/releases/latest) amd64, arm64 ve loong64 için `.deb`, `.rpm` ve `.apk` dosyaları bulunur. Dosya adları sürümü içerdiğinden bu komutlar en son paketi sürümün `SHA256SUMS` dosyasında bulur ve indirilen dosyayı onunla doğrular:
 
-- `curl` ile genel indirme komutu:
-  ```bash
-  # <package-name> yerine ihtiyacınız olan paketin adını yazın
-  curl -LO https://github.com/pranshuparmar/witr/releases/latest/download/<package-name>
-  ```
+```bash
+FORMAT=deb   # deb, rpm veya apk
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
+PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/${PKG}" -o "${PKG}"
+grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
+```
+
+Ardından kurun:
 
 - **Debian/Ubuntu (.deb):**
   ```bash
-  sudo dpkg -i ./witr-*.deb
-  # Ya da bağımlılıkları çözmesi için apt ile:
-  sudo apt install ./witr-*.deb
+  sudo apt install "./${PKG}"
   ```
 - **Fedora/RHEL/CentOS (.rpm):**
   ```bash
-  sudo rpm -i ./witr-*.rpm
+  sudo dnf install "./${PKG}"
   ```
 - **Alpine Linux (.apk):**
   ```bash
-  sudo apk add --allow-untrusted ./witr-*.apk
+  sudo apk add --allow-untrusted "./${PKG}"
   ```
 </details>
 
@@ -480,16 +543,22 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 Kurulum Yapmadan Çalıştırma
 
 <details>
-<summary><strong>Nix Flake</strong></summary>
+<summary><strong>Nix</strong></summary>
 <br>
 
-Nix kullanıyorsanız **witr**'ı kaynak koddan derleyip kurmadan çalıştırabilirsiniz:
+Nix kullanıyorsanız **witr**'ı nixpkgs'teki hazır paketle kurmadan çalıştırabilirsiniz:
+
+```bash
+nix run nixpkgs#witr -- --help
+```
+
+Ya da witr'ın kendi flake'iyle kaynak koddan derleyebilirsiniz:
 
 ```bash
 nix run github:pranshuparmar/witr -- --help
 ```
 
-Bunun yerine man sayfaları ve kabuk tamamlamalarıyla birlikte profilinize kurmak için:
+Bunun yerine flake'in derlemesini man sayfaları ve kabuk tamamlamalarıyla birlikte profilinize kurmak için:
 
 ```bash
 nix profile install github:pranshuparmar/witr
@@ -505,6 +574,17 @@ nix profile install github:pranshuparmar/witr
 
 ```bash
 pixi exec witr --help
+```
+</details>
+
+<details>
+<summary><strong>pkgx</strong></summary>
+<br>
+
+[pkgx](https://pkgx.sh/) kullanıyorsanız witr'ı macOS veya Linux'ta kurmadan çalıştırabilirsiniz:
+
+```bash
+pkgx witr --help
 ```
 </details>
 
@@ -526,7 +606,7 @@ man witr    # Linux, macOS ve FreeBSD
 <summary><strong>Kabuk Tamamlamaları</strong></summary>
 <br>
 
-`witr`; alt komutlarını ve bayraklarını, `--pid` ile `--parent` için çalışan PID'leri, `--port` için dinleyen portları ve `witr all --source` değerlerini tamamlar. deb, rpm ve apk paketleri ile Nix flake'i Bash, Zsh ve Fish için tamamlama betiklerini kurar; aksi hâlde kabuğunuza uygun satırı ekleyin:
+`witr`; alt komutlarını ve bayraklarını, `--pid` ile `--parent` için çalışan PID'leri, `--port` için dinleyen portları ve `witr all --source` değerlerini tamamlar. deb, rpm ve apk paketleri, Homebrew ve Nix flake'i Bash, Zsh ve Fish için tamamlama betiklerini kurar; aksi hâlde kabuğunuza uygun satırı ekleyin:
 
 **Bash** (`bash-completion` paketi gerekir; macOS'ta Zsh'yi ya da Homebrew'dan kurulan `bash`'i `bash-completion@2` ile kullanın)
 ```bash
@@ -1072,21 +1152,21 @@ witr geçmiş tutmaz: anlık görüntüleri saklamak ve karşılaştırmak size 
 ## 7. Bayraklar ve Seçenekler
 
 ```
-  -c, --container strings container(s) to look up (repeatable)
-      --env              show environment variables for the process
-  -x, --exact            match the whole name, or a whole command-line argument (no substring search)
-  -f, --file strings     file(s) held open by a process (repeatable)
-  -h, --help             help for witr
-  -i, --interactive      interactive mode (TUI)
-      --json             show result as JSON
-      --no-color         disable colorized output
-  -p, --pid strings      pid(s) to look up (repeatable)
-  -o, --port strings     port(s) to look up (repeatable)
-  -s, --short            show only ancestry
-  -t, --tree             show only ancestry as a tree
-      --verbose          show extended process information
-  -v, --version          version for witr
-      --warnings         show only warnings
+  -c, --container strings   container(s) to look up (repeatable)
+      --env                 show environment variables for the process
+  -x, --exact               match the whole name, or a whole command-line argument (no substring search)
+  -f, --file strings        file(s) held open by a process (repeatable)
+  -h, --help                help for witr
+  -i, --interactive         interactive mode (TUI)
+      --json                show result as JSON
+      --no-color            disable colorized output
+  -p, --pid strings         pid(s) to look up (repeatable)
+  -o, --port strings        port(s) to look up (repeatable)
+  -s, --short               show only ancestry
+  -t, --tree                show only ancestry as a tree
+      --verbose             show extended process information
+  -v, --version             version for witr
+      --warnings            show only warnings
 ```
 
 Konumsal argümanlar süreç adlarıdır ve alt dize olarak eşleşir. Bir süreç önce kendi adıyla aranır; komut satırıyla (bir betiğin adı, bir argüman) ise yalnızca o ada sahip hiçbir süreç yoksa bulunur. `--exact` adın tamamıyla ya da bir argümanın veya yol bileşeninin tamamıyla eşleşir (`/srv/app.py` içindeki `app.py` gibi).
