@@ -1158,8 +1158,12 @@ func (m MainModel) handlePortAreaMouse(msg tea.Mouse, contentX int, isClick bool
 		detailMsg.X -= (4 + portPaneWidth)
 		detailMsg.Y -= 9
 
+		if wheel > 0 {
+			moveByWheel(&m.portDetailTable, msg.Button, wheel)
+			return m, cmd
+		}
 		hit := rowAtLine(m.portDetailTable, detailMsg.Y)
-		if (isClick || wheel > 0) && hit >= 0 {
+		if isClick && hit >= 0 {
 			moveCursorTo(&m.portDetailTable, hit)
 		}
 
