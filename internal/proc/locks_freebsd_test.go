@@ -318,7 +318,9 @@ func TestFreeBSDLockNote(t *testing.T) {
 }
 
 // On a real FreeBSD: this process's own flock and fcntl locks come back from
-// the kernel's tables, and a file it only has open doesn't.
+// the kernel's tables, and a file it only has open doesn't. In a jail,
+// kern.lockf leaves out locks on file systems the jail can't see
+// (enforce_statfs): a poudriere builder's tmpfs work directory, say.
 func TestLockedFilesOfSelf(t *testing.T) {
 	if _, err := readLockTable(); errors.Is(err, unix.ENOENT) {
 		t.Skip("no kern.lockf (FreeBSD before 13.2)")
@@ -343,6 +345,16 @@ func TestLockedFilesOfSelf(t *testing.T) {
 	if err := unix.FcntlFlock(fc.Fd(), unix.F_SETLK, &lk); err != nil {
 		t.Fatal(err)
 	}
+	inJail := jailed()
+	if inJail {
+		buf, err := readLockTable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(parseLockf(buf), func(l kernelLock) bool { return l.pid == os.Getpid() }) {
+			t.Skipf("kern.lockf leaves out the locks in %s: this jail can't see its file system", dir)
+		}
+	}
 	// The kernel names a file from its name cache, which creating the file
 	// doesn't fill, so a file may come back as its inode.
 	mounts := localMounts()
@@ -357,18 +369,20 @@ func TestLockedFilesOfSelf(t *testing.T) {
 		return slices.ContainsFunc(names, func(n string) bool { return is(n, f) })
 	}
 
-	// A flock lock's holder is named only by root, who can read every
-	// process's table: a user can't rule out other users' processes.
+	// A flock lock's holder is named only by root outside a jail, who can
+	// read every process's table: a user can't rule out other users'
+	// processes, nor root in a jail the host's.
 	root := runningAsRoot()
+	named := root && !inJail
 	got := getLockedFiles(os.Getpid())
-	for f, want := range map[*os.File]bool{fl: root, fc: true, plain: false} {
+	for f, want := range map[*os.File]bool{fl: named, fc: true, plain: false} {
 		if lists(got, f) != want {
 			t.Errorf("getLockedFiles(self) = %q: listing %s is %v, want %v", got, f.Name(), !want, want)
 		}
 	}
 
 	want := map[*os.File]string{fc: "POSIX WRITE"}
-	if root {
+	if named {
 		want[fl] = "FLOCK WRITE"
 	}
 	for _, l := range ListLockedFiles() {
@@ -384,8 +398,8 @@ func TestLockedFilesOfSelf(t *testing.T) {
 	for f, w := range want {
 		t.Errorf("ListLockedFiles has no %s row for %s", w, f.Name())
 	}
-	if !root && !strings.Contains(LockNote(), "(sudo may)") {
-		t.Errorf("a user's note should count the flock lock it can't place: %q", LockNote())
+	if hint := lockHint(root, inJail); !named && !strings.Contains(LockNote(), hint) {
+		t.Errorf("the note should count the flock lock witr can't place, saying%s: %q", hint, LockNote())
 	}
 }
 
