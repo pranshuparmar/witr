@@ -1945,18 +1945,10 @@ func (m MainModel) handleListNavKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	} else {
 		if m.activeTab == tabProcesses {
 			switch msg.String() {
-			case "up", "k":
+			case "k":
 				m.stepTree(-1)
-			case "down", "j":
+			case "j":
 				m.stepTree(1)
-			case "enter":
-				if !m.treeStale() && m.treeCursor >= 0 && m.treeCursor < len(m.treePIDs) {
-					pid := m.treePIDs[m.treeCursor]
-					if pid > 0 {
-						cmd = m.openDetail(m.fetchProcessDetail(pid))
-						return m, cmd
-					}
-				}
 			default:
 				m.treeViewport, cmd = m.treeViewport.Update(msg)
 			}
