@@ -122,7 +122,7 @@ func wantedFile(path string) (wanted, bool) {
 	if err != nil {
 		return wanted{}, false
 	}
-	defer unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
 	info, err := os.ReadFile(fmt.Sprintf("/proc/self/fdinfo/%d", fd))
 	if err != nil {
 		return wanted{}, false
