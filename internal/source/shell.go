@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -28,8 +29,8 @@ func isShell(name string) bool {
 	return false
 }
 
-var userTools = map[string]bool{
-	// Runtimes
+// runtimes run a program they're given, for a user or for a service alike.
+var runtimes = map[string]bool{
 	"python":  true,
 	"python3": true,
 	"node":    true,
@@ -42,7 +43,16 @@ var userTools = map[string]bool{
 	"npm":     true,
 	"yarn":    true,
 	"make":    true,
+}
 
+// isRuntime reports whether name (as toolName gives it) is a runtime,
+// counting interpreters named with a version (python3.12, nodejs).
+func isRuntime(name string) bool {
+	return runtimes[name] || strings.HasPrefix(name, "python") || strings.HasPrefix(name, "node")
+}
+
+// userTools are programs only a user runs: a process they start is the user's.
+var userTools = map[string]bool{
 	// Editors / IDEs
 	"code":   true,
 	"cursor": true,
@@ -70,6 +80,9 @@ func detectShell(ancestry []model.Process) *model.Source {
 		// "Explorer.EXE", "PowerShell.exe"), so match shell names
 		// case-insensitively.
 		if isShell(strings.ToLower(base)) {
+			if serviceWrapper(ancestry, i) {
+				return nil
+			}
 			src := &model.Source{
 				Type: model.SourceShell,
 				Name: base,
@@ -93,28 +106,11 @@ func detectShell(ancestry []model.Process) *model.Source {
 			continue
 		}
 
-		// Tools are matched whatever their case (macOS's framework Python runs
-		// as "Python") and, for Windows, without a common executable
-		// extension.
-		lookupName := strings.ToLower(base)
-		for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
-			if strings.HasSuffix(lookupName, ext) {
-				lookupName = strings.TrimSuffix(lookupName, ext)
-				break
-			}
+		name := toolName(base)
+		if isRuntime(name) && serviceWrapper(ancestry, i) {
+			return nil
 		}
-
-		if userTools[lookupName] {
-			src := &model.Source{
-				Type: model.SourceShell,
-				Name: base,
-			}
-			enrichMultiplexer(src, ancestry)
-			return src
-		}
-
-		// Prefix matches for interpreters with versions or paths
-		if strings.HasPrefix(lookupName, "python") || strings.HasPrefix(lookupName, "node") {
+		if isRuntime(name) || userTools[name] {
 			src := &model.Source{
 				Type: model.SourceShell,
 				Name: base,
@@ -124,6 +120,57 @@ func detectShell(ancestry []model.Process) *model.Source {
 		}
 	}
 	return nil
+}
+
+// toolName is base as tools are matched: whatever its case (macOS's framework
+// Python runs as "Python") and, for Windows, without a common executable
+// extension.
+func toolName(base string) string {
+	name := strings.ToLower(base)
+	for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
+		if trimmed, ok := strings.CutSuffix(name, ext); ok {
+			return trimmed
+		}
+	}
+	return name
+}
+
+// serviceWrapper reports whether the shell or runtime at ancestry[i] is part
+// of a service's own process: the script or interpreter a service runs its
+// program through, rather than a shell a user started. It walks up through
+// the shells and runtimes above i; the last is the walk's top, and the
+// process above that is what started it. Terminals, editors and
+// multiplexers stop the walk, so their shells stay the user's (#4), and so
+// does a chain whose starter exited: what's above only adopted it.
+func serviceWrapper(ancestry []model.Process, i int) bool {
+	top := i
+	for {
+		if ancestry[top].ParentExited {
+			return false
+		}
+		if top == 0 || !wrapperLink(ancestry[top-1]) {
+			break
+		}
+		top--
+	}
+	return top > 0 && ownService(ancestry[top], ancestry[top-1])
+}
+
+// wrapperLink reports whether p is a shell or runtime the walk in
+// serviceWrapper goes through. Linux names a #! script's process after the
+// script, so a shell script counts by its command line's first word; other
+// #! scripts don't, as a terminal can be one (Terminator is Python's). An
+// interpreter running a supervisor is the supervisor, which stops the walk.
+func wrapperLink(p model.Process) bool {
+	if runsSupervisor(p) {
+		return false
+	}
+	base := filepath.Base(p.Command)
+	if isShell(strings.ToLower(base)) || isRuntime(toolName(base)) {
+		return true
+	}
+	fields := procpkg.SplitCommandLine(p.Cmdline)
+	return len(fields) > 0 && isShell(strings.ToLower(filepath.Base(fields[0])))
 }
 
 // multiplexer returns "tmux" or "screen" when base is that multiplexer's

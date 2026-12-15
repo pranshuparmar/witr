@@ -1,0 +1,48 @@
+//go:build freebsd
+
+package source
+
+import (
+	"testing"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// An rc.d service's own wrapper leaves the source to rc.d (#280), whether its
+// pidfile names the wrapper or the daemon(8) that runs it (daemon -P).
+func TestDetectShellRcWrapper(t *testing.T) {
+	initProc := model.Process{PID: 1, Command: "init"}
+	tests := []struct {
+		name      string
+		chain     []model.Process
+		wantShell string
+	}{
+		{"pidfile names the script", []model.Process{initProc,
+			{PID: 10, PPID: 1, Command: "sh", Cmdline: "/bin/sh /usr/local/libexec/app.sh", Service: "app"},
+			{PID: 11, PPID: 10, Command: "sleep"}}, ""},
+		{"pidfile names daemon(8)", []model.Process{initProc,
+			{PID: 10, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon", Service: "app"},
+			{PID: 11, PPID: 10, Command: "sh", Cmdline: "/bin/sh /usr/local/libexec/app.sh"},
+			{PID: 12, PPID: 11, Command: "sleep"}}, ""},
+		{"daemon(8) of no service", []model.Process{initProc,
+			{PID: 10, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon"},
+			{PID: 11, PPID: 10, Command: "sh"},
+			{PID: 12, PPID: 11, Command: "sleep"}}, "sh"},
+		{"login shell", []model.Process{initProc,
+			{PID: 10, PPID: 1, Command: "login"},
+			{PID: 11, PPID: 10, Command: "sh"},
+			{PID: 12, PPID: 11, Command: "sleep"}}, "sh"},
+		{"nohup job adopted by init", []model.Process{initProc,
+			{PID: 10, PPID: 1, Command: "sh", Service: "app", ParentExited: true},
+			{PID: 11, PPID: 10, Command: "sleep"}}, "sh"},
+	}
+	for _, tt := range tests {
+		src := detectShell(tt.chain)
+		switch {
+		case tt.wantShell == "" && src != nil:
+			t.Errorf("%s: source %+v, want none (rc.d's)", tt.name, *src)
+		case tt.wantShell != "" && (src == nil || src.Name != tt.wantShell):
+			t.Errorf("%s: source %+v, want %s (shell)", tt.name, src, tt.wantShell)
+		}
+	}
+}
