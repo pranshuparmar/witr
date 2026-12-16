@@ -336,17 +336,31 @@ func TestLeavingLocksTabDropsList(t *testing.T) {
 // Switching between locks and open files with `a` selects the first row of
 // the new list, so Enter opens it. The cursor was set while the table was
 // still empty, which left it at -1: no row selected, and Enter did nothing.
+// Moving on the empty table before the list arrives did the same.
 func TestLocksToggleSelectsFirstRow(t *testing.T) {
-	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 120, Height: 40})
-	m.activeTab = tabLocks
-	m, _ = step(t, m, lockListMsg{locks: []*model.LockedFile{{PID: 1, Path: "/a"}}})
-	m, _ = step(t, m, keyRunes("a"))
-	m, _ = step(t, m, lockListMsg{scan: m.scans[tabLocks].started, all: true, locks: []*model.LockedFile{{PID: 2, Path: "/b"}, {PID: 3, Path: "/c"}}})
-	if got := m.lockTable.Cursor(); got != 0 {
-		t.Fatalf("cursor after the toggle = %d, want 0", got)
-	}
-	if m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter}); m.state != stateDetail {
-		t.Errorf("Enter on the first open file: state = %v, want detail", m.state)
+	for _, tc := range []struct {
+		name  string
+		moves []tea.Msg
+	}{
+		{"no move", nil},
+		{"down before the list", []tea.Msg{tea.KeyPressMsg{Code: tea.KeyDown}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 120, Height: 40})
+			m.activeTab = tabLocks
+			m, _ = step(t, m, lockListMsg{locks: []*model.LockedFile{{PID: 1, Path: "/a"}}})
+			m, _ = step(t, m, keyRunes("a"))
+			for _, msg := range tc.moves {
+				m, _ = step(t, m, msg)
+			}
+			m, _ = step(t, m, lockListMsg{scan: m.scans[tabLocks].started, all: true, locks: []*model.LockedFile{{PID: 2, Path: "/b"}, {PID: 3, Path: "/c"}}})
+			if got := m.lockTable.Cursor(); got != 0 {
+				t.Fatalf("cursor after the toggle = %d, want 0", got)
+			}
+			if m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter}); m.state != stateDetail {
+				t.Errorf("Enter on the first open file: state = %v, want detail", m.state)
+			}
+		})
 	}
 }
 

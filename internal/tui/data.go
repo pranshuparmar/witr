@@ -738,6 +738,9 @@ func rowKey(row table.Row) string {
 func setRowsKeepingSelection(t *table.Model, rows []table.Row, key func(table.Row) string) {
 	selected := t.SelectedRow()
 	t.SetRows(rows)
+	if t.Cursor() < 0 {
+		t.SetCursor(0)
+	}
 	if len(selected) == 0 {
 		return
 	}
