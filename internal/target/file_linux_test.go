@@ -3,6 +3,7 @@ package target
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"syscall"
@@ -53,48 +54,85 @@ func TestSameOpenFile(t *testing.T) {
 	}
 	ino := func(w wanted) string { return fmt.Sprintf("mnt_id:\t7\nino:\t%d\n", w.st.Ino) }
 	here := map[int]uint64{7: wantA.mountDev}
+	// The stat decides even where fdinfo's inode agrees: btrfs subvolumes
+	// share a filesystem and inode numbers, so a stat device that differs is
+	// another file.
+	otherSubvol := wanted{st: &syscall.Stat_t{Dev: wantA.st.Dev + 1, Ino: wantA.st.Ino}, mountDev: wantA.mountDev}
 	for _, tc := range []struct {
-		name   string
-		info   string
-		mounts map[int]uint64
-		want   wanted
-		same   bool
+		name        string
+		info        string
+		mounts      map[int]uint64
+		want        wanted
+		same, known bool
 	}{
-		{"its inode", ino(wantA), here, wantA, true},
-		{"no inode (before 5.14)", "mnt_id:\t7\n", here, wantA, true},
-		{"another file's inode", ino(wantB), here, wantA, false},
-		{"no inode, another file", "mnt_id:\t7\n", here, wantB, false},
-		{"another filesystem", ino(wantA), map[int]uint64{7: wantA.mountDev + 1}, wantA, false},
-		{"unknown mount", ino(wantA), map[int]uint64{}, wantA, false},
-		{"no fdinfo", "", here, wantA, false},
+		{"its inode", ino(wantA), here, wantA, true, true},
+		{"no inode (before 5.14)", "mnt_id:\t7\n", here, wantA, true, true},
+		{"another file's inode", ino(wantB), here, wantA, false, true},
+		{"no inode, another file", "mnt_id:\t7\n", here, wantB, false, true},
+		{"another filesystem (a container's own file)", ino(wantA), map[int]uint64{7: wantA.mountDev + 1}, wantA, false, true},
+		{"another subvolume, same inode number", ino(wantA), here, otherSubvol, false, true},
+		{"unknown mount", ino(wantA), map[int]uint64{}, wantA, false, false},
+		{"no fdinfo", "", here, wantA, false, false},
 	} {
-		if got := sameOpenFile(fdPath, []byte(tc.info), tc.mounts, tc.want); got != tc.same {
-			t.Errorf("%s: sameOpenFile = %v, want %v", tc.name, got, tc.same)
+		same, known := sameOpenFile(fdPath, []byte(tc.info), tc.mounts, tc.want)
+		if same != tc.same || known != tc.known {
+			t.Errorf("%s: sameOpenFile = %v, %v; want %v, %v", tc.name, same, known, tc.same, tc.known)
 		}
 	}
 }
 
-// A descriptor named like the file is another file when the kernel puts it on
-// another filesystem, or gives it another inode; without fdinfo, the name
-// stands.
-func TestOtherFile(t *testing.T) {
-	want := wanted{st: &syscall.Stat_t{Dev: 41, Ino: 100}, mountDev: 38}
-	for _, tc := range []struct {
-		name   string
-		info   string
-		mounts map[int]uint64
-		other  bool
-	}{
-		{"same file", "mnt_id:\t1\nino:\t100\n", map[int]uint64{1: 38}, false},
-		{"another filesystem (a container's own file)", "mnt_id:\t1\nino:\t100\n", map[int]uint64{1: 39}, true},
-		{"same filesystem, another inode", "mnt_id:\t1\nino:\t200\n", map[int]uint64{1: 38}, true},
-		{"no inode (before 5.14)", "mnt_id:\t1\n", map[int]uint64{1: 38}, false},
-		{"unknown mount", "mnt_id:\t9\nino:\t100\n", map[int]uint64{1: 39}, false},
-		{"no fdinfo", "", map[int]uint64{1: 39}, false},
-	} {
-		if got := otherFile([]byte(tc.info), tc.mounts, want); got != tc.other {
-			t.Errorf("%s: otherFile = %v, want %v", tc.name, got, tc.other)
-		}
+// A chrooted process's mountinfo lists only the mounts under its root. Read
+// first, it must not stand for the rest of its mount namespace.
+func TestProcessMountsChroot(t *testing.T) {
+	if os.Getenv("WITR_TEST_CHROOTED") == "1" {
+		_, _ = os.Stdin.Read(make([]byte, 1))
+		os.Exit(0)
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("chroot needs root")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "t"), bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stdin, release, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	defer release.Close()
+	child := &exec.Cmd{
+		Path:        "/t",
+		Args:        []string{"/t", "-test.run=^TestProcessMountsChroot$"},
+		Env:         []string{"WITR_TEST_CHROOTED=1"},
+		Stdin:       stdin,
+		SysProcAttr: &syscall.SysProcAttr{Chroot: dir},
+	}
+	if err := child.Start(); err != nil {
+		t.Skipf("can't start a chrooted process (a static test binary is needed): %v", err)
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+
+	byView := map[string]map[int]uint64{}
+	chrooted := processMounts(child.Process.Pid, byView)
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := parseMountinfo(data)
+	if len(chrooted) >= len(all) {
+		t.Skipf("the chroot sees all %d mounts here", len(all))
+	}
+	if got := processMounts(os.Getpid(), byView); len(got) != len(all) {
+		t.Errorf("processMounts(self) after a chrooted process = %d mounts, want %d", len(got), len(all))
 	}
 }
 

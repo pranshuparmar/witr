@@ -36,7 +36,10 @@ func ResolveFile(path string) ([]int, error) {
 		realPath = absPath
 	}
 	want, wantOK := wantedFile(realPath)
-	mountsByNS := map[string]map[int]uint64{}
+	mountsByView := map[string]map[int]uint64{}
+	// mnt_id and ino are in fdinfo's first lines: one buffer, reused, keeps
+	// a lookup over many descriptors cheap.
+	fdinfoBuf := make([]byte, 512)
 
 	var pids []int
 
@@ -70,20 +73,20 @@ func ResolveFile(path string) ([]int, error) {
 			pathMatch := linkPath == realPath || linkPath == absPath
 			// The link names the file as its process sees it: a container's
 			// path, or another name of the file (a bind mount, a hard link).
-			// Where the kernel says which file it is, that decides; sockets
-			// and pipes aren't paths.
-			if !wantOK || !strings.HasPrefix(linkPath, "/") {
-				if pathMatch {
-					pids = append(pids, pid)
-					break
+			// Where the kernel says which mount the file is on, the file
+			// decides; otherwise the name does. Sockets and pipes aren't
+			// paths.
+			match := pathMatch
+			if wantOK && strings.HasPrefix(linkPath, "/") {
+				if mounts == nil {
+					mounts = processMounts(pid, mountsByView)
 				}
-				continue
+				info := readFdinfo("/proc/"+d.Name()+"/fdinfo/"+fd.Name(), fdinfoBuf)
+				if same, known := sameOpenFile(fdPath, info, mounts, want); known {
+					match = same
+				}
 			}
-			if mounts == nil {
-				mounts = processMounts(pid, mountsByNS)
-			}
-			info, _ := os.ReadFile(filepath.Join("/proc", d.Name(), "fdinfo", fd.Name()))
-			if pathMatch && !otherFile(info, mounts, want) || !pathMatch && sameOpenFile(fdPath, info, mounts, want) {
+			if match {
 				pids = append(pids, pid)
 				break
 			}
@@ -137,51 +140,58 @@ func wantedFile(path string) (wanted, bool) {
 }
 
 // sameOpenFile reports whether the descriptor at fdPath, with its fdinfo
-// info, is want under another name. It stats the descriptor only when the
-// kernel's own records (fdinfo's mount, through the process's mountinfo, and
-// since Linux 5.14 its inode) put it on want's filesystem with want's inode:
-// that filesystem has just answered want's stat, so a dead network mount
-// elsewhere can't block it. The stat tells btrfs subvolumes apart, which
-// share a filesystem and their inode numbers.
-func sameOpenFile(fdPath string, info []byte, mounts map[int]uint64, want wanted) bool {
+// info, is want, and whether the kernel's records said which mount it is on
+// (known); when they don't, the caller falls back to the name. It stats the
+// descriptor only when those records (fdinfo's mount, through the process's
+// mountinfo, and since Linux 5.14 its inode) put it on want's filesystem with
+// want's inode: that filesystem has just answered want's stat, so a dead
+// network mount elsewhere can't block it. The stat tells btrfs subvolumes
+// apart, which share a filesystem and their inode numbers.
+func sameOpenFile(fdPath string, info []byte, mounts map[int]uint64, want wanted) (same, known bool) {
 	mntID, ino, hasIno, ok := parseFdinfo(info)
 	if !ok {
-		return false
+		return false, false
 	}
-	if dev, known := mounts[mntID]; !known || dev != want.mountDev {
-		return false
+	dev, known := mounts[mntID]
+	if !known {
+		return false, false
 	}
-	if hasIno && ino != uint64(want.st.Ino) {
-		return false
+	if dev != want.mountDev || hasIno && ino != uint64(want.st.Ino) {
+		return false, true
 	}
 	fi, err := os.Stat(fdPath)
 	if err != nil {
-		return false
+		return false, true
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && st.Dev == want.st.Dev && st.Ino == want.st.Ino
+	return ok && st.Dev == want.st.Dev && st.Ino == want.st.Ino, true
 }
 
-// otherFile reports whether the kernel's records show that a descriptor whose
-// link names want's path is another file of that name: one on another
-// filesystem (a container's own /var/lib/dpkg/lock), or with another inode.
-// Without the records the name stands, as before.
-func otherFile(info []byte, mounts map[int]uint64, want wanted) bool {
-	mntID, ino, hasIno, ok := parseFdinfo(info)
-	if !ok {
-		return false
+// readFdinfo reads the start of a /proc/<pid>/fdinfo/<fd> file into buf,
+// enough for its mnt_id and ino lines. It returns nil if it can't be read.
+func readFdinfo(path string, buf []byte) []byte {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil
 	}
-	if dev, known := mounts[mntID]; known && dev != want.mountDev {
-		return true
+	n, err := unix.Read(fd, buf)
+	_ = unix.Close(fd)
+	if err != nil || n <= 0 {
+		return nil
 	}
-	return hasIno && ino != uint64(want.st.Ino)
+	return buf[:n]
 }
 
-// processMounts maps pid's mount IDs to their devices, read once per mount
-// namespace: a container's processes share one.
-func processMounts(pid int, byNS map[string]map[int]uint64) map[int]uint64 {
+// processMounts maps pid's mount IDs to their devices, read once per view of
+// the mounts: a container's processes share one. mountinfo lists only the
+// mounts under the process's root, so a chrooted process sees fewer than the
+// rest of its mount namespace, and the view is the namespace and the root.
+func processMounts(pid int, byView map[string]map[int]uint64) map[int]uint64 {
 	ns, nsErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", pid))
-	if m, ok := byNS[ns]; ok && nsErr == nil {
+	root, rootErr := os.Readlink(fmt.Sprintf("/proc/%d/root", pid))
+	cache := nsErr == nil && rootErr == nil
+	view := ns + "\x00" + root
+	if m, ok := byView[view]; ok && cache {
 		return m
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
@@ -189,8 +199,8 @@ func processMounts(pid int, byNS map[string]map[int]uint64) map[int]uint64 {
 		return map[int]uint64{}
 	}
 	m := parseMountinfo(data)
-	if nsErr == nil {
-		byNS[ns] = m
+	if cache {
+		byView[view] = m
 	}
 	return m
 }
