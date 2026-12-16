@@ -354,3 +354,53 @@ func TestTreeHighlightStaysInView(t *testing.T) {
 		t.Errorf("a new tree opened at line %d, want 0", m.treeViewport.YOffset())
 	}
 }
+
+// j and k move the tree selection between parents, target and children and
+// scroll on through the command; while searching they still type into the
+// filter box.
+func TestTreeJKMovesSelection(t *testing.T) {
+	m := treeModel(t, 30, model.Result{
+		Process:  model.Process{PID: 42, Command: "x", Cmdline: "x " + strings.Repeat("--flag=value ", 200)},
+		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, {PID: 7, Command: "sh"}, {PID: 42, Command: "x"}},
+		Children: []model.Process{{PID: 100, Command: "child"}},
+	})
+	if m.treeCursor != 2 || m.treePIDs[m.treeCursor] != 42 || m.treeViewport.AtBottom() {
+		t.Fatalf("opened at cursor %d (pid %d), at the bottom %v; want 2 (pid 42) with room to scroll", m.treeCursor, m.treePIDs[m.treeCursor], m.treeViewport.AtBottom())
+	}
+	m, _ = step(t, m, keyRunes("k"))
+	if m.treeCursor != 1 || m.treePIDs[m.treeCursor] != 7 || m.treeViewport.YOffset() != 0 {
+		t.Errorf("after k: cursor %d (pid %d), line %d; want 1 (pid 7), 0", m.treeCursor, m.treePIDs[m.treeCursor], m.treeViewport.YOffset())
+	}
+	if opened, cmd := step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter}); opened.state != stateDetail || cmd == nil {
+		t.Errorf("enter on parent: state %v, cmd %v; want detail view loading", opened.state, cmd)
+	}
+	m, _ = step(t, m, keyRunes("j"))
+	m, _ = step(t, m, keyRunes("j"))
+	if m.treeCursor != 3 || m.treePIDs[m.treeCursor] != 100 || m.treeViewport.YOffset() != 0 {
+		t.Errorf("after j, j: cursor %d (pid %d), line %d; want 3 (pid 100), 0", m.treeCursor, m.treePIDs[m.treeCursor], m.treeViewport.YOffset())
+	}
+	m, _ = step(t, m, keyRunes("j"))
+	if m.treeCursor != 3 || m.treeViewport.YOffset() != 1 {
+		t.Errorf("j at the last process: cursor %d, line %d; want 3, 1", m.treeCursor, m.treeViewport.YOffset())
+	}
+	m, _ = step(t, m, keyRunes("k"))
+	if m.treeCursor != 3 || m.treeViewport.YOffset() != 0 {
+		t.Errorf("k while scrolled into the command: cursor %d, line %d; want 3, 0", m.treeCursor, m.treeViewport.YOffset())
+	}
+	m, _ = step(t, m, keyRunes("k"))
+	if m.treeCursor != 2 || m.treePIDs[m.treeCursor] != 42 {
+		t.Errorf("k once the tree is back in view: cursor %d (pid %d), want 2 (pid 42)", m.treeCursor, m.treePIDs[m.treeCursor])
+	}
+	for _, key := range []tea.KeyPressMsg{{Code: 'k', Mod: tea.ModCtrl}, {Code: 'j', Mod: tea.ModAlt}, keyRunes("K")} {
+		m, _ = step(t, m, key)
+		if m.treeCursor != 2 {
+			t.Errorf("%s moved tree cursor to %d, want 2", key, m.treeCursor)
+		}
+	}
+	m, _ = step(t, m, keyRunes("/"))
+	m, _ = step(t, m, keyRunes("j"))
+	m, _ = step(t, m, keyRunes("k"))
+	if m.input.Value() != "jk" {
+		t.Errorf("searching with j/k: input %q, want %q", m.input.Value(), "jk")
+	}
+}
