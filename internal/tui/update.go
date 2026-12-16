@@ -1360,8 +1360,7 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.activeTab == tabLocks {
 			m.showAllFiles = !m.showAllFiles
-			m.dropLocks()
-			m.lockTable.SetCursor(0)
+			m.dropLocks() // also puts the cursor back on row 0
 			cmd := m.startScan(tabLocks)
 			return m, cmd
 		}
