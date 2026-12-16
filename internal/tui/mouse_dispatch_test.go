@@ -317,6 +317,33 @@ func TestClickInAScrolledTableKeepsItsRows(t *testing.T) {
 	}
 }
 
+// The wheel over the owners pane scrolls it a row a turn, as over every other
+// pane, wherever the pointer is: it used to jump the cursor to the row under
+// the pointer and stay there, so owners below the pane couldn't be reached.
+func TestWheelScrollsPortOwners(t *testing.T) {
+	m := listWith(t)
+	for i := 1; i <= 40; i++ {
+		m.ports = append(m.ports, model.OpenPort{Port: 80, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN", PID: 1000 + i})
+	}
+	m.updatePortTable()
+	m, _ = step(t, m, keyRunes("2"))
+	x := 2 + int(float64(m.width-6)*portPaneRatio) + 5
+	turn := func(button tea.MouseButton, y int) {
+		m, _ = step(t, m, tea.MouseWheelMsg{Button: button, X: x, Y: y})
+		m, _ = step(t, m, wheelFlushMsg{})
+	}
+	for _, y := range []int{9, 15, 15, 30} { // the header, a row twice, below the rows
+		turn(tea.MouseWheelDown, y)
+	}
+	if got := m.portDetailTable.Cursor(); got != 4 {
+		t.Fatalf("after 4 turns down: cursor %d, want 4", got)
+	}
+	turn(tea.MouseWheelUp, 15)
+	if got := m.portDetailTable.Cursor(); got != 3 {
+		t.Errorf("after a turn up: cursor %d, want 3", got)
+	}
+}
+
 // In a window too short for the tables, frame cuts their last rows and draws
 // the footer there: a click on the footer selects no row, and a double click
 // opens none.
