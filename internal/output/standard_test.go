@@ -385,7 +385,7 @@ func TestRenderStandardLaunchdDetails(t *testing.T) {
 			Logs: "/tmp/worker.log",
 			Details: map[string]string{
 				"type": "Launch Agent", "plist": "/Users/a/Library/LaunchAgents/com.example.worker.plist",
-				"schedule": "StartInterval (every 1h)", "triggers": "RunAtLoad", "keepalive": "Yes (restarts if killed)",
+				"schedule": "StartInterval (every 1h)", "triggers": "RunAtLoad", "keepalive": "after a crash, launch only once",
 			},
 		},
 	}
@@ -394,7 +394,7 @@ func TestRenderStandardLaunchdDetails(t *testing.T) {
 		"Plist File  : /Users/a/Library/LaunchAgents/com.example.worker.plist\n" +
 		"              Type : Launch Agent\n" +
 		"              Trigger : RunAtLoad\n" +
-		"              KeepAlive : Yes (restarts if killed)\n" +
+		"              KeepAlive : after a crash, launch only once\n" +
 		"Logs        : /tmp/worker.log\n"
 	if !strings.Contains(got, want) {
 		t.Errorf("launchd Source group: want\n%s\nin\n%s", want, got)
@@ -424,5 +424,46 @@ func TestRenderStandardLaunchdDetails(t *testing.T) {
 	if !strings.Contains(got, "Schedule    : daily (backup.timer)\n") ||
 		!strings.Contains(got, "Unit File   : /etc/systemd/system/backup.service\nLogs        : journalctl -u backup.service\n") {
 		t.Errorf("systemd Source group:\n%s", got)
+	}
+}
+
+// A unit's Restart= goes in the Restarts line, as a container's policy does;
+// Restart=no, the default, doesn't.
+func TestRenderStandardSystemdRestartPolicy(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		policy string
+		count  int
+		want   string
+	}{
+		{"on-failure", 0, "Restarts    : 0 (policy: on-failure)\n"},
+		{"always", 2, "Restarts    : 2 (policy: always)\n"},
+		{"no", 1, "Restarts    : 1\n"},
+	} {
+		r := model.Result{
+			Ancestry:     []model.Process{{PID: 5, Command: "nginx"}},
+			RestartCount: tt.count,
+			Source:       model.Source{Type: model.SourceSystemd, Name: "nginx.service", Details: map[string]string{"Restart": tt.policy}},
+		}
+		if got := renderPlain(r); !strings.Contains(got, tt.want) {
+			t.Errorf("Restart=%s, %d restarts: want %q in\n%s", tt.policy, tt.count, tt.want, got)
+		}
+	}
+}
+
+// A Windows service's recovery actions get their own line in the Source
+// group, before Logs.
+func TestRenderStandardWindowsRecovery(t *testing.T) {
+	t.Parallel()
+	r := model.Result{
+		Ancestry: []model.Process{{PID: 5, Command: "nginx.exe"}},
+		Source: model.Source{
+			Type: model.SourceWindowsService, Name: "nginx", Logs: "Get-WinEvent",
+			Details: map[string]string{"recovery": "restart, restart, none"},
+		},
+	}
+	want := "Recovery    : restart, restart, none\nLogs        : Get-WinEvent\n"
+	if got := renderPlain(r); !strings.Contains(got, want) {
+		t.Errorf("want %q in\n%s", want, got)
 	}
 }

@@ -40,6 +40,13 @@ func detectWindowsService(ancestry []model.Process) *model.Source {
 			} else {
 				src.Description = serviceDescription(p.Service)
 				src.UnitFile = `HKLM\SYSTEM\CurrentControlSet\Services\` + p.Service
+				// The DcomLaunch host runs other services too, whose
+				// recovery actions may differ.
+				if !procpkg.ServiceHostShared(p.PID) {
+					if r := procpkg.ServiceRecoveryActions(p.Service); r != "" {
+						src.Details["recovery"] = r
+					}
+				}
 			}
 			return src
 		}

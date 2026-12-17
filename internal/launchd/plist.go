@@ -26,9 +26,10 @@ type LaunchdInfo struct {
 	Domain    string // user, system, or gui/<uid>
 
 	// Triggers
-	RunAtLoad             bool
-	KeepAlive             bool
-	KeepAliveConditional  bool   // KeepAlive is a dict of conditions, not just true
+	RunAtLoad bool
+	// KeepAlive is the loaded job's KeepAlive setting as launchctl print
+	// reports it ("true", "after a crash", …), "" when it reports none.
+	KeepAlive             string
 	StartInterval         int    // seconds
 	StartCalendarInterval string // human-readable schedule
 	WatchPaths            []string
@@ -229,11 +230,6 @@ func parsePlistXML(data []byte, info *LaunchdInfo) error {
 					// of the root dictionary is still parsed.
 					dictDepth--
 					continue
-				}
-				// KeepAlive given as conditions ({SuccessfulExit: false}, …):
-				// launchd keeps the job running while they hold.
-				if dictDepth == 2 && currentKey == "KeepAlive" {
-					info.KeepAlive, info.KeepAliveConditional = true, true
 				}
 				// Skip other nested dicts by clearing currentKey
 				if dictDepth > 1 {
@@ -455,8 +451,6 @@ func handleBoolValue(info *LaunchdInfo, key string, val bool) {
 	switch key {
 	case "RunAtLoad":
 		info.RunAtLoad = val
-	case "KeepAlive":
-		info.KeepAlive = val
 	}
 }
 
@@ -494,13 +488,14 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 }
 
 // jobInfo is a job's information from its plist, when there is one, with
-// the output files launchd knows for it.
+// the output files and KeepAlive setting launchd knows for it.
 func jobInfo(label, domain, plistPath string, files jobFiles) *LaunchdInfo {
 	if plistPath == "" {
 		// Return basic info even if we can't find the plist
 		return &LaunchdInfo{
 			Label:             label,
 			Domain:            domain,
+			KeepAlive:         files.keepAlive,
 			StandardOutPath:   files.stdout,
 			StandardErrorPath: files.stderr,
 		}
@@ -516,6 +511,7 @@ func jobInfo(label, domain, plistPath string, files jobFiles) *LaunchdInfo {
 			Label:             label,
 			Domain:            domain,
 			PlistPath:         plistPath,
+			KeepAlive:         files.keepAlive,
 			StandardOutPath:   files.stdout,
 			StandardErrorPath: files.stderr,
 		}
@@ -523,6 +519,7 @@ func jobInfo(label, domain, plistPath string, files jobFiles) *LaunchdInfo {
 
 	info := *parsed.info
 	info.Domain = domain
+	info.KeepAlive = files.keepAlive
 	if info.StandardOutPath == "" {
 		info.StandardOutPath = files.stdout
 	}
@@ -613,8 +610,9 @@ func parseDomainJobs(out string) map[int]string {
 	return jobs
 }
 
-// jobFiles are where a job's plist and output are, as launchd knows them.
-type jobFiles struct{ plist, stdout, stderr string }
+// jobFiles are where a job's plist and output are, and its KeepAlive
+// setting, as launchd knows them.
+type jobFiles struct{ plist, stdout, stderr, keepAlive string }
 
 var printedJobs = newCache[jobFiles]()
 
@@ -647,15 +645,24 @@ func jobFilesFor(pid int, label, domain string) jobFiles {
 	return jobFiles{}
 }
 
-// parseJobPrint reads a job's own path, stdout path and stderr path from
-// `launchctl print <domain>/<label>`; nested blocks (sockets, endpoints)
-// have paths of their own, so only the top level counts.
+// parseJobPrint reads a job's own path, stdout path, stderr path and
+// KeepAlive setting from `launchctl print <domain>/<label>`; nested blocks
+// (sockets, endpoints) have paths of their own, so only the top level counts.
 func parseJobPrint(out string) jobFiles {
 	var f jobFiles
+	var always, once, inSemaphores bool
+	var conditions []string
 	for line := range strings.Lines(out) {
+		if inSemaphores && strings.HasPrefix(line, "\t\t") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(line), " => "); ok {
+				conditions = append(conditions, keepAliveCondition(k, v))
+			}
+			continue
+		}
 		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
 			continue
 		}
+		inSemaphores = false
 		k, v, ok := strings.Cut(strings.TrimSpace(line), " = ")
 		if !ok {
 			continue
@@ -667,9 +674,52 @@ func parseJobPrint(out string) jobFiles {
 			f.stdout = v
 		case "stderr path":
 			f.stderr = v
+		case "semaphores":
+			inSemaphores = v == "{"
+		case "properties": // "keepalive | runatload | launch only once | inferred program"
+			for _, p := range strings.Split(v, "|") {
+				switch strings.TrimSpace(p) {
+				case "keepalive":
+					always = true
+				case "launch only once":
+					once = true
+				}
+			}
 		}
 	}
+	if always {
+		conditions = []string{"true"}
+	}
+	// launchd keeps the job alive when any of its conditions holds.
+	f.keepAlive = strings.Join(conditions, " or ")
+	if f.keepAlive != "" && once {
+		f.keepAlive += ", launch only once"
+	}
 	return f
+}
+
+// keepAliveCondition is how a KeepAlive condition of `launchctl print`'s
+// semaphores block ("successful exit => 0") reads, launchd's own words for
+// one witr doesn't know.
+func keepAliveCondition(name, value string) string {
+	set := value == "1"
+	switch {
+	case name == "successful exit" && set:
+		return "after a successful exit"
+	case name == "successful exit":
+		return "after an unsuccessful exit"
+	case name == "after crash" && set:
+		return "after a crash"
+	case name == "after crash":
+		return "after an exit that isn't a crash"
+	}
+	if job, ok := strings.CutPrefix(name, "other service enabled: "); ok {
+		if set {
+			return "while " + job + " is loaded"
+		}
+		return "while " + job + " isn't loaded"
+	}
+	return name + " => " + value
 }
 
 // CleanLabel is how a job's label reads to a person: an app's launchd label

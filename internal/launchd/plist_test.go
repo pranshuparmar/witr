@@ -64,9 +64,6 @@ func TestParsePlistXML(t *testing.T) {
 	if !info.RunAtLoad {
 		t.Error("RunAtLoad = false, want true")
 	}
-	if !info.KeepAlive {
-		t.Error("KeepAlive = false, want true")
-	}
 	if info.StartInterval != 300 {
 		t.Errorf("StartInterval = %d, want 300", info.StartInterval)
 	}
@@ -351,6 +348,30 @@ func TestParseJobPrint(t *testing.T) {
 	}
 }
 
+// KeepAlive as launchctl print reports it: true in properties (a plist's
+// <true/>, launchctl submit), conditions in semaphores, which launchd ORs.
+func TestParseJobPrintKeepAlive(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ print, want string }{
+		{"\tproperties = keepalive | runatload | inferred program\n", "true"},
+		{"\tproperties = keepalive | inferred program\n", "true"},
+		{"\tproperties = keepalive | runatload | launch only once | inferred program\n", "true, launch only once"},
+		{"\tproperties = runatload | inferred program\n", ""},
+		{"\tproperties = runatload | launch only once\n", ""},
+		{"\tsemaphores = {\n\t\tafter crash => 1\n\t}\n\tproperties = runatload\n", "after a crash"},
+		{"\tsemaphores = {\n\t\tsuccessful exit => 0\n\t}\n", "after an unsuccessful exit"},
+		{"\tsemaphores = {\n\t\tsuccessful exit => 0\n\t\tafter crash => 1\n\t}\n", "after an unsuccessful exit or after a crash"},
+		{"\tsemaphores = {\n\t\tother service enabled: com.example.db => 1\n\t}\n", "while com.example.db is loaded"},
+		{"\tsemaphores = {\n\t\tsomething new => 1\n\t}\n", "something new => 1"},
+		// A nested block's "=>" lines aren't semaphores.
+		{"\tenvironment = {\n\t\tafter crash => 1\n\t}\n", ""},
+	} {
+		if got := parseJobPrint("gui/501/x = {\n" + tt.print + "}\n").keepAlive; got != tt.want {
+			t.Errorf("parseJobPrint(%q).keepAlive = %q, want %q", tt.print, got, tt.want)
+		}
+	}
+}
+
 func TestCleanLabel(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
@@ -365,24 +386,6 @@ func TestCleanLabel(t *testing.T) {
 		if got := CleanLabel(in); got != want {
 			t.Errorf("CleanLabel(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-// KeepAlive given as conditions keeps the job alive while they hold.
-func TestKeepAliveConditions(t *testing.T) {
-	t.Parallel()
-	data := []byte(`<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-	<key>Label</key><string>com.witre2e.keepalive</string>
-	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-	<key>RunAtLoad</key><true/>
-</dict></plist>`)
-	var info LaunchdInfo
-	if err := parsePlistXML(data, &info); err != nil {
-		t.Fatal(err)
-	}
-	if !info.KeepAlive || !info.KeepAliveConditional || !info.RunAtLoad || info.Label != "com.witre2e.keepalive" {
-		t.Errorf("parsed %+v", info)
 	}
 }
 
@@ -453,8 +456,8 @@ func TestGetLaunchdInfoPrefersLaunchdsPlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.PlistPath != daemonPlist || info.StandardOutPath != "/var/log/daemon.log" || info.KeepAlive {
-		t.Errorf("got plist %q, stdout %q, KeepAlive %v; want %q, /var/log/daemon.log, false", info.PlistPath, info.StandardOutPath, info.KeepAlive, daemonPlist)
+	if info.PlistPath != daemonPlist || info.StandardOutPath != "/var/log/daemon.log" {
+		t.Errorf("got plist %q, stdout %q; want %q, /var/log/daemon.log", info.PlistPath, info.StandardOutPath, daemonPlist)
 	}
 }
 

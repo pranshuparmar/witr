@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -50,6 +51,7 @@ type enumServiceStatusProcessW struct {
 type serviceTable struct {
 	byPID   map[int]string    // running service PID → its serviceLabel
 	display map[string]string // lower-cased service name → display name
+	shared  map[int]bool      // PIDs that run more than one service
 }
 
 var (
@@ -109,7 +111,7 @@ func scanServices() (*serviceTable, error) {
 		0,
 	)
 	if bytesNeeded == 0 {
-		serviceMapCache = &serviceTable{byPID: map[int]string{}, display: map[string]string{}}
+		serviceMapCache = &serviceTable{byPID: map[int]string{}, display: map[string]string{}, shared: map[int]bool{}}
 		serviceMapCacheTime = time.Now()
 		return serviceMapCache, nil
 	}
@@ -133,7 +135,7 @@ func scanServices() (*serviceTable, error) {
 		return nil, fmt.Errorf("EnumServicesStatusEx: %w", callErr)
 	}
 
-	t := &serviceTable{byPID: make(map[int]string, count), display: make(map[string]string, count)}
+	t := &serviceTable{byPID: make(map[int]string, count), display: make(map[string]string, count), shared: map[int]bool{}}
 	hosted := make(map[int][]string)
 	entrySize := unsafe.Sizeof(enumServiceStatusProcessW{})
 	base := unsafe.Pointer(&buf[0])
@@ -153,6 +155,7 @@ func scanServices() (*serviceTable, error) {
 	}
 	for pid, names := range hosted {
 		t.byPID[pid] = serviceLabel(names)
+		t.shared[pid] = len(names) > 1
 	}
 
 	serviceMapCache = t
@@ -182,4 +185,64 @@ func utf16PtrToString(p *uint16) string {
 		return ""
 	}
 	return syscall.UTF16ToString((*[1 << 20]uint16)(unsafe.Pointer(p))[:])
+}
+
+// ServiceHostShared reports whether the process pid runs more than one
+// service, as a shared svchost.exe does.
+func ServiceHostShared(pid int) bool {
+	t, err := scanServices()
+	return err == nil && t.shared[pid]
+}
+
+// recoveryActionNames are the words the Services console uses for each
+// recovery action.
+var recoveryActionNames = map[uint32]string{
+	windows.SC_ACTION_NONE:        "none",
+	windows.SC_ACTION_RESTART:     "restart",
+	windows.SC_ACTION_REBOOT:      "reboot",
+	windows.SC_ACTION_RUN_COMMAND: "run a program",
+}
+
+// ServiceRecoveryActions lists the recovery actions stored for a service,
+// one for each failure in turn (the last repeats for any later one), as
+// "restart, restart, none"; "" when none are stored or they can't be read.
+func ServiceRecoveryActions(name string) string {
+	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = windows.CloseServiceHandle(scm) }()
+	namePtr, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return ""
+	}
+	svc, err := windows.OpenService(scm, namePtr, windows.SERVICE_QUERY_CONFIG)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = windows.CloseServiceHandle(svc) }()
+
+	var needed uint32
+	err = windows.QueryServiceConfig2(svc, windows.SERVICE_CONFIG_FAILURE_ACTIONS, nil, 0, &needed)
+	if err != windows.ERROR_INSUFFICIENT_BUFFER || needed < uint32(unsafe.Sizeof(windows.SERVICE_FAILURE_ACTIONS{})) {
+		return ""
+	}
+	// A []uint64 keeps the buffer aligned for the struct and its pointers.
+	buf := make([]uint64, (needed+7)/8)
+	if err := windows.QueryServiceConfig2(svc, windows.SERVICE_CONFIG_FAILURE_ACTIONS, (*byte)(unsafe.Pointer(&buf[0])), uint32(len(buf)*8), &needed); err != nil {
+		return ""
+	}
+	fa := (*windows.SERVICE_FAILURE_ACTIONS)(unsafe.Pointer(&buf[0]))
+	if fa.ActionsCount == 0 || fa.Actions == nil {
+		return ""
+	}
+	actions := unsafe.Slice(fa.Actions, fa.ActionsCount)
+	names := make([]string, len(actions))
+	for i, a := range actions {
+		names[i] = recoveryActionNames[a.Type]
+		if names[i] == "" {
+			names[i] = fmt.Sprintf("action %d", a.Type)
+		}
+	}
+	return strings.Join(names, ", ")
 }

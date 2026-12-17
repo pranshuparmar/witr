@@ -135,6 +135,9 @@ func readUnit(unitName string, manager int) model.Source {
 	if strings.HasSuffix(unitName, ".service") {
 		if svc, err := conn.GetUnitTypePropertiesContext(ctx, unitName, "Service"); err == nil {
 			unit.Details["NRestarts"] = restartCount(svc)
+			if policy := stringProp(svc, "Restart"); policy != "" {
+				unit.Details["Restart"] = policy
+			}
 		}
 		timerUnit := strings.TrimSuffix(unitName, ".service") + ".timer"
 		if sched := timerSchedule(ctx, conn, timerUnit); sched != "" {
