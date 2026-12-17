@@ -32,8 +32,11 @@ func TestDetectShellRcWrapper(t *testing.T) {
 			{PID: 10, PPID: 1, Command: "login"},
 			{PID: 11, PPID: 10, Command: "sh"},
 			{PID: 12, PPID: 11, Command: "sleep"}}, "sh"},
+		{"script rc.d ran with &", []model.Process{initProc,
+			{PID: 10, PPID: 1, Command: "sh", Cmdline: "sh /usr/local/libexec/app.sh", Service: "app", ParentExited: true},
+			{PID: 11, PPID: 10, Command: "sleep"}}, ""},
 		{"nohup job adopted by init", []model.Process{initProc,
-			{PID: 10, PPID: 1, Command: "sh", Service: "app", ParentExited: true},
+			{PID: 10, PPID: 1, Command: "sh", ParentExited: true},
 			{PID: 11, PPID: 10, Command: "sleep"}}, "sh"},
 	}
 	for _, tt := range tests {

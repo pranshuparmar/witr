@@ -10,3 +10,7 @@ import "github.com/pranshuparmar/witr/pkg/model"
 func ownService(top, starter model.Process) bool {
 	return top.Service != "" && starter.Service != top.Service
 }
+
+// adoptedService is false: a nohup job typed in a service's terminal is in
+// the service's .service too, so a starter that exited leaves p a shell.
+func adoptedService(model.Process) bool { return false }

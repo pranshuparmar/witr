@@ -140,16 +140,25 @@ func toolName(base string) string {
 // program through, rather than a shell a user started. It walks up through
 // the shells and runtimes above i; the last is the walk's top, and the
 // process above that is what started it. Terminals, editors and
-// multiplexers stop the walk, so their shells stay the user's (#4), and so
-// does a chain whose starter exited: what's above only adopted it.
+// multiplexers stop the walk, so their shells stay the user's (#4), as does
+// a shell in a session of its own under a runtime (a terminal that runtime
+// hosts). A chain whose starter exited stops there too: what's above only
+// adopted it, so it is the service's only when adoptedService says so.
 func serviceWrapper(ancestry []model.Process, i int) bool {
 	top := i
 	for {
 		if ancestry[top].ParentExited {
-			return false
+			return adoptedService(ancestry[top])
 		}
 		if top == 0 || !wrapperLink(ancestry[top-1]) {
 			break
+		}
+		// A shell in a session of its own was opened in a terminal, such as
+		// code-server's, whatever runs that terminal.
+		p, starter := ancestry[top], ancestry[top-1]
+		if isShell(strings.ToLower(filepath.Base(p.Command))) &&
+			p.Session != 0 && starter.Session != 0 && p.Session != starter.Session {
+			return false
 		}
 		top--
 	}

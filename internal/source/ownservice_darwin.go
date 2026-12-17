@@ -20,3 +20,6 @@ var launchdJob = func(pid int) bool {
 func ownService(top, starter model.Process) bool {
 	return starter.PID == 1 && top.PPID == 1 && launchdJob(top.PID)
 }
+
+// adoptedService is false: a process launchd adopted is an orphan, not a job.
+func adoptedService(model.Process) bool { return false }
