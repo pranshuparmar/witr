@@ -1256,7 +1256,7 @@ What the user asked about.
 
 #### Process
 
-Executable, PID, user, command, start time and restart count (from systemd or the container runtime, with the container's restart policy), and for a process in a container its container, image, published ports and Compose project. On Windows the user shows the integrity level when it isn't the normal Medium (`(elevated)` for administrator); on Linux, a `Security` line shows the AppArmor profile or SELinux context of a confined process.
+Executable, PID, user, command, start time and restart count (from systemd or the container runtime, with the unit's `Restart=` or the container's restart policy, as in `Restarts : 0 (policy: on-failure)`), and for a process in a container its container, image, published ports and Compose project. On Windows the user shows the integrity level when it isn't the normal Medium (`(elevated)` for administrator); on Linux, a `Security` line shows the AppArmor profile or SELinux context of a confined process.
 
 Times are in the local time zone; `TZ` picks another (`Europe/Berlin`, or a POSIX rule such as `UTC+3`), except on Windows.
 
@@ -1283,6 +1283,8 @@ Examples:
 - Snap/Flatpak sandbox (Linux)
 
 A cron job, or a program a process manager keeps running, is credited to cron or that manager; the description says what runs the manager (for example `which systemd runs as cron.service`).
+
+A launchd job's **KeepAlive** detail is its setting as launchd reports it for the loaded job (`launchctl print`): `true`, or its conditions, such as `after a crash` or `after an unsuccessful exit`, plus `launch only once` when set. For a process the job's process started, it names that process, as the setting is for it. A Windows service's **Recovery** line lists its stored recovery actions, one for each failure in turn, such as `restart, restart, none`; it's left out when none are stored or when the process runs other services too. These are the settings, not a promise that a killed process comes back: exit codes, start limits and failure counts decide that. In JSON they are the Source's `Details` (`Restart` for systemd, `keepalive`, `recovery`).
 
 A **Logs** line says where to read the source's logs: `journalctl` for systemd, the runtime's `logs` command for a container, a launchd job's output files or the unified log, Event Viewer for Windows services, `/var/log/messages` for rc.d, cron's log, `pm2 logs <app>` or `supervisorctl tail <program>`.
 
@@ -1383,7 +1385,7 @@ Non‑blocking observations:
 | SSH session detection | ✅ | ✅ | ✅ | ✅ | Detects remote IP and terminal. |
 | tmux/screen detection | ✅ | ✅ | ❌ | ✅ | Shows the session name in the source. |
 | Schedule detection | ✅ | ✅ | ❌ | ❌ | Linux: systemd timers, macOS: launchd intervals/calendar. |
-| Restart count | ✅ | ⚠️ | ⚠️ | ⚠️ | systemd services on Linux; containers wherever Docker, Podman, nerdctl or Kubernetes runs. On FreeBSD, only root's Podman containers looked up with `--container`. |
+| Restart count | ✅ | ⚠️ | ⚠️ | ⚠️ | systemd services on Linux, with their `Restart=`; containers wherever Docker, Podman, nerdctl or Kubernetes runs, with their restart policy. On FreeBSD, only root's Podman containers looked up with `--container`. |
 | Exited parent detection | ✅ | ✅ | ⚠️ | ✅ | Windows marks the break but doesn't warn, as its launchers routinely exit. |
 | Snap/Flatpak detection | ✅ | ❌ | ❌ | ❌ | |
 | **Health & Diagnostics** |
