@@ -194,6 +194,10 @@ func ServiceHostShared(pid int) bool {
 	return err == nil && t.shared[pid]
 }
 
+// scActionOwnRestart is SC_ACTION_OWN_RESTART from the Windows SDK, which
+// x/sys doesn't define: the service restarts itself, as Task Scheduler does.
+const scActionOwnRestart = 4
+
 // recoveryActionNames are the words the Services console uses for each
 // recovery action.
 var recoveryActionNames = map[uint32]string{
@@ -201,17 +205,49 @@ var recoveryActionNames = map[uint32]string{
 	windows.SC_ACTION_RESTART:     "restart",
 	windows.SC_ACTION_REBOOT:      "reboot",
 	windows.SC_ACTION_RUN_COMMAND: "run a program",
+	scActionOwnRestart:            "own restart",
 }
+
+// recoveryMemo keeps each service's recovery actions for a batch run, where
+// every process a service started would otherwise ask again.
+var recoveryMemo batch.Memo[string, string]
 
 // ServiceRecoveryActions lists the recovery actions stored for a service,
 // one for each failure in turn (the last repeats for any later one), as
 // "restart, restart, none"; "" when none are stored or they can't be read.
 func ServiceRecoveryActions(name string) string {
-	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
-	if err != nil {
+	return recoveryMemo.Get(strings.ToLower(name), func() string { return readRecoveryActions(name) })
+}
+
+var scmMemo batch.Memo[struct{}, windows.Handle]
+
+// scmHandle connects to the service control manager for one lookup. A batch
+// run shares one handle, closed when the run ends.
+func scmHandle() (scm windows.Handle, release func()) {
+	if !batch.Active() {
+		scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+		if err != nil {
+			return 0, nil
+		}
+		return scm, func() { _ = windows.CloseServiceHandle(scm) }
+	}
+	scm = scmMemo.Get(struct{}{}, func() windows.Handle {
+		scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+		if err != nil {
+			return 0
+		}
+		batch.OnEnd(func() { _ = windows.CloseServiceHandle(scm) })
+		return scm
+	})
+	return scm, func() {}
+}
+
+func readRecoveryActions(name string) string {
+	scm, release := scmHandle()
+	if scm == 0 {
 		return ""
 	}
-	defer func() { _ = windows.CloseServiceHandle(scm) }()
+	defer release()
 	namePtr, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return ""
