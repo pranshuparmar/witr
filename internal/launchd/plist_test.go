@@ -362,7 +362,16 @@ func TestParseJobPrintKeepAlive(t *testing.T) {
 		{"\tsemaphores = {\n\t\tsuccessful exit => 0\n\t}\n", "after an unsuccessful exit"},
 		{"\tsemaphores = {\n\t\tsuccessful exit => 0\n\t\tafter crash => 1\n\t}\n", "after an unsuccessful exit or after a crash"},
 		{"\tsemaphores = {\n\t\tother service enabled: com.example.db => 1\n\t}\n", "while com.example.db is loaded"},
-		{"\tsemaphores = {\n\t\tsomething new => 1\n\t}\n", "something new => 1"},
+		// Only the conditions witr knows; PublishesEvents restarts nothing.
+		{"\tsemaphores = {\n\t\tsomething new => 1\n\t}\n", ""},
+		{"\tsemaphores = {\n\t\tprovides events => 1\n\t}\n", ""},
+		{"\tsemaphores = {\n\t\tprovides events => 1\n\t\tsuccessful exit => 0\n\t}\n", "after an unsuccessful exit"},
+		// PathState is an event trigger; its paths say the condition, its
+		// keepalive only whether it holds now.
+		{"\tevent triggers = {\n\t\tcom.apple.launchd.PathState => {\n\t\t\tkeepalive = 0\n\t\t\tstream = com.apple.fsevents.matching\n\t\t\tdescriptor = {\n\t\t\t\t\"PathState\" => {\n\t\t\t\t\t\"/tmp/a b\" => true\n\t\t\t\t\t\"/tmp/c\" => false\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n", "while /tmp/a b exists or while /tmp/c doesn't exist"},
+		{"\tsemaphores = {\n\t\tafter crash => 1\n\t}\n\tevent triggers = {\n\t\tcom.apple.launchd.PathState => {\n\t\t\tkeepalive = 1\n\t\t\tdescriptor = {\n\t\t\t\t\"PathState\" => {\n\t\t\t\t\t\"/tmp/up\" => true\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n", "after a crash or while /tmp/up exists"},
+		// Other event triggers (WatchPaths, LaunchEvents) aren't KeepAlive.
+		{"\tevent triggers = {\n\t\tcom.apple.launchd.WatchPaths => {\n\t\t\tkeepalive = 0\n\t\t\tdescriptor = {\n\t\t\t\t\"WatchPaths\" => [\n\t\t\t\t\t0 = \"/tmp/w\"\n\t\t\t\t]\n\t\t\t}\n\t\t}\n\t\tsome.event => {\n\t\t\tdescriptor = {\n\t\t\t\t\"/tmp/x\" => true\n\t\t\t}\n\t\t}\n\t}\n", ""},
 		// A nested block's "=>" lines aren't semaphores.
 		{"\tenvironment = {\n\t\tafter crash => 1\n\t}\n", ""},
 	} {

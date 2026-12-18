@@ -650,22 +650,39 @@ func jobFilesFor(pid int, label, domain string) jobFiles {
 // (sockets, endpoints) have paths of their own, so only the top level counts.
 func parseJobPrint(out string) jobFiles {
 	var f jobFiles
-	var always, once, inSemaphores bool
+	var always, once bool
 	var conditions []string
+	var block, trigger string // the top-level block, and its event trigger
 	for line := range strings.Lines(out) {
-		if inSemaphores && strings.HasPrefix(line, "\t\t") {
-			if k, v, ok := strings.Cut(strings.TrimSpace(line), " => "); ok {
-				conditions = append(conditions, keepAliveCondition(k, v))
+		if strings.HasPrefix(line, "\t\t") {
+			text := strings.TrimSpace(line)
+			var c string
+			switch {
+			case block == "semaphores":
+				if k, v, ok := strings.Cut(text, " => "); ok {
+					c = keepAliveCondition(k, v)
+				}
+			case block != "event triggers":
+			case !strings.HasPrefix(line, "\t\t\t"):
+				trigger, _, _ = strings.Cut(text, " => ")
+			case trigger == "com.apple.launchd.PathState":
+				c = pathStateCondition(text)
+			}
+			if c != "" {
+				conditions = append(conditions, c)
 			}
 			continue
 		}
-		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
+		if !strings.HasPrefix(line, "\t") {
 			continue
 		}
-		inSemaphores = false
+		block = ""
 		k, v, ok := strings.Cut(strings.TrimSpace(line), " = ")
 		if !ok {
 			continue
+		}
+		if v == "{" {
+			block = k
 		}
 		switch k {
 		case "path":
@@ -674,8 +691,6 @@ func parseJobPrint(out string) jobFiles {
 			f.stdout = v
 		case "stderr path":
 			f.stderr = v
-		case "semaphores":
-			inSemaphores = v == "{"
 		case "properties": // "keepalive | runatload | launch only once | inferred program"
 			for _, p := range strings.Split(v, "|") {
 				switch strings.TrimSpace(p) {
@@ -699,8 +714,9 @@ func parseJobPrint(out string) jobFiles {
 }
 
 // keepAliveCondition is how a KeepAlive condition of `launchctl print`'s
-// semaphores block ("successful exit => 0") reads, launchd's own words for
-// one witr doesn't know.
+// semaphores block ("successful exit => 0") reads, or "" for any other
+// entry there, such as "provides events" (the plist's PublishesEvents), which
+// restarts nothing.
 func keepAliveCondition(name, value string) string {
 	set := value == "1"
 	switch {
@@ -719,7 +735,26 @@ func keepAliveCondition(name, value string) string {
 		}
 		return "while " + job + " isn't loaded"
 	}
-	return name + " => " + value
+	return ""
+}
+
+// pathStateCondition is how a KeepAlive PathState entry of `launchctl
+// print`'s com.apple.launchd.PathState event trigger (`"/path" => true`)
+// reads, or "" for any other line there. The trigger's own "keepalive = 0/1"
+// only says whether a condition holds right now, so it isn't used.
+func pathStateCondition(text string) string {
+	path, state, ok := strings.Cut(text, `" => `)
+	path, isPath := strings.CutPrefix(path, `"/`)
+	if !ok || !isPath {
+		return ""
+	}
+	switch state {
+	case "true":
+		return "while /" + path + " exists"
+	case "false":
+		return "while /" + path + " doesn't exist"
+	}
+	return ""
 }
 
 // CleanLabel is how a job's label reads to a person: an app's launchd label
