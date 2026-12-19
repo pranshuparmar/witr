@@ -370,6 +370,8 @@ func TestParseJobPrintKeepAlive(t *testing.T) {
 		// keepalive only whether it holds now.
 		{"\tevent triggers = {\n\t\tcom.apple.launchd.PathState => {\n\t\t\tkeepalive = 0\n\t\t\tstream = com.apple.fsevents.matching\n\t\t\tdescriptor = {\n\t\t\t\t\"PathState\" => {\n\t\t\t\t\t\"/tmp/a b\" => true\n\t\t\t\t\t\"/tmp/c\" => false\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n", "while /tmp/a b exists or while /tmp/c doesn't exist"},
 		{"\tsemaphores = {\n\t\tafter crash => 1\n\t}\n\tevent triggers = {\n\t\tcom.apple.launchd.PathState => {\n\t\t\tkeepalive = 1\n\t\t\tdescriptor = {\n\t\t\t\t\"PathState\" => {\n\t\t\t\t\t\"/tmp/up\" => true\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n", "after a crash or while /tmp/up exists"},
+		// A path launchd gives with "~/" is shown as it is.
+		{"\tevent triggers = {\n\t\tcom.apple.launchd.PathState => {\n\t\t\tkeepalive = 1\n\t\t\tdescriptor = {\n\t\t\t\t\"PathState\" => {\n\t\t\t\t\t\"~/Library/x\" => true\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n", "while ~/Library/x exists"},
 		// Other event triggers (WatchPaths, LaunchEvents) aren't KeepAlive.
 		{"\tevent triggers = {\n\t\tcom.apple.launchd.WatchPaths => {\n\t\t\tkeepalive = 0\n\t\t\tdescriptor = {\n\t\t\t\t\"WatchPaths\" => [\n\t\t\t\t\t0 = \"/tmp/w\"\n\t\t\t\t]\n\t\t\t}\n\t\t}\n\t\tsome.event => {\n\t\t\tdescriptor = {\n\t\t\t\t\"/tmp/x\" => true\n\t\t\t}\n\t\t}\n\t}\n", ""},
 		// A nested block's "=>" lines aren't semaphores.

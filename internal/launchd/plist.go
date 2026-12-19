@@ -740,19 +740,21 @@ func keepAliveCondition(name, value string) string {
 
 // pathStateCondition is how a KeepAlive PathState entry of `launchctl
 // print`'s com.apple.launchd.PathState event trigger (`"/path" => true`)
-// reads, or "" for any other line there. The trigger's own "keepalive = 0/1"
-// only says whether a condition holds right now, so it isn't used.
+// reads, or "" for any other line there. The path is shown as launchd gives
+// it, which may start with "~/" (launchd reads that as the home folder). The
+// trigger's own "keepalive = 0/1" only says whether a condition holds right
+// now, so it isn't used.
 func pathStateCondition(text string) string {
 	path, state, ok := strings.Cut(text, `" => `)
-	path, isPath := strings.CutPrefix(path, `"/`)
+	path, isPath := strings.CutPrefix(path, `"`)
 	if !ok || !isPath {
 		return ""
 	}
 	switch state {
 	case "true":
-		return "while /" + path + " exists"
+		return "while " + path + " exists"
 	case "false":
-		return "while /" + path + " doesn't exist"
+		return "while " + path + " doesn't exist"
 	}
 	return ""
 }
