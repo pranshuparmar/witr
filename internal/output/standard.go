@@ -219,9 +219,13 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 
 	// Restarts by the managing system (systemd's NRestarts, or the container
-	// runtime's count), with the container's restart policy.
+	// runtime's count), with the unit's Restart= or the container's restart
+	// policy.
 	policy := ""
-	if r.Container != nil {
+	switch {
+	case r.Source.Type == model.SourceSystemd:
+		policy = r.Source.Details["Restart"]
+	case r.Container != nil:
 		policy = r.Container.RestartPolicy
 	}
 	if v := restartsValue(r.RestartCount, policy); v != "" {
@@ -344,6 +348,15 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			} else {
 				out.Printf("%s : %s\n", label, SanitizeTerminal(val))
 			}
+		}
+	}
+
+	// A Windows service's stored recovery actions, one for each failure.
+	if recovery := r.Source.Details["recovery"]; recovery != "" {
+		if colorEnabled {
+			out.Printf("%sRecovery%s    : %s\n", ColorCyan, ColorReset, SanitizeTerminal(recovery))
+		} else {
+			out.Printf("Recovery    : %s\n", SanitizeTerminal(recovery))
 		}
 	}
 

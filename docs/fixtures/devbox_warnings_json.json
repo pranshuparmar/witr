@@ -1,8 +1,8 @@
 {
-  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "CapturedAt": "2026-12-17T09:18:50.326Z",
   "Hostname": "devbox",
   "Version": "v0.4.0",
-  "BootedAt": "2026-12-02T13:59:32.436Z",
+  "BootedAt": "2026-12-14T09:18:50.326Z",
   "Total": 20,
   "Filters": {
     "Warnings": true

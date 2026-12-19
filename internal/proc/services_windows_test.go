@@ -5,6 +5,8 @@ package proc
 import (
 	"testing"
 	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 func TestServiceMapCacheRespectsTTL(t *testing.T) {
@@ -82,5 +84,22 @@ func TestServiceMapInvariants(t *testing.T) {
 		if name == "" {
 			t.Errorf("service map contains empty name for PID %d", pid)
 		}
+	}
+}
+
+// A batch run reads each service's recovery actions once, over one shared
+// SCM handle, and gets what a lone lookup does.
+func TestServiceRecoveryActionsInBatch(t *testing.T) {
+	alone := ServiceRecoveryActions("EventLog")
+	end := batch.Begin()
+	defer end()
+	if got := ServiceRecoveryActions("EventLog"); got != alone {
+		t.Errorf("in a run: %q, alone: %q", got, alone)
+	}
+	if got := ServiceRecoveryActions("eventlog"); got != alone {
+		t.Errorf("in a run, lower case: %q, alone: %q", got, alone)
+	}
+	if got := ServiceRecoveryActions("witr-no-such-service"); got != "" {
+		t.Errorf("missing service: %q, want empty", got)
 	}
 }

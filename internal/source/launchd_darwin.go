@@ -51,6 +51,10 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 	source := jobSource(info, target.Command)
 	if via.PID != 0 {
 		source.Details["job process"] = fmt.Sprintf("%s (pid %d)", via.Command, via.PID)
+		// The setting is for the job's own process, not what that started.
+		if k := source.Details["keepalive"]; k != "" {
+			source.Details["keepalive"] = fmt.Sprintf("%s, for its job's process %s (pid %d)", k, via.Command, via.PID)
+		}
 	}
 	return source
 }
@@ -116,12 +120,8 @@ func jobSource(info *launchd.LaunchdInfo, process string) *model.Source {
 		source.Details["triggers"] = strings.Join(triggerParts, "; ")
 	}
 
-	// Add KeepAlive status
-	switch {
-	case info.KeepAliveConditional:
-		source.Details["keepalive"] = "While its KeepAlive conditions hold"
-	case info.KeepAlive:
-		source.Details["keepalive"] = "Yes (restarts if killed)"
+	if info.KeepAlive != "" {
+		source.Details["keepalive"] = info.KeepAlive
 	}
 
 	return source

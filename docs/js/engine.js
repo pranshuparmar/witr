@@ -543,7 +543,11 @@ export class Engine {
     const startVal = abs ? `${rel} (${abs})` : rel;
     o += color ? `${ESC.magenta}Started${ESC.reset}     : ${startVal}\n` : `Started     : ${startVal}\n`;
 
-    const restarts = restartsValue(r.restartCount, r.container ? r.container.restartPolicy : '');
+    // With the unit's Restart= or the container's restart policy.
+    let policy = '';
+    if (r.source.type === 'systemd') policy = (r.source.details && r.source.details.Restart) || '';
+    else if (r.container) policy = r.container.restartPolicy;
+    const restarts = restartsValue(r.restartCount, policy);
     if (restarts) {
       o += color ? `${ESC.magenta}Restarts${ESC.reset}    : ${restarts}\n` : `Restarts    : ${restarts}\n`;
     }
@@ -597,6 +601,10 @@ export class Engine {
       if (val === undefined || (key === 'plist' && val === r.source.unitFile)) continue;
       const lbl = ' '.repeat(14) + dl;
       o += color ? `${ESC.dim}${lbl}${ESC.reset} : ${val}\n` : `${lbl} : ${val}\n`;
+    }
+    // A Windows service's stored recovery actions, one for each failure.
+    if (details.recovery) {
+      o += color ? `${ESC.cyan}Recovery${ESC.reset}    : ${details.recovery}\n` : `Recovery    : ${details.recovery}\n`;
     }
     o += logsLine(sourceLogs(r), color);
 
