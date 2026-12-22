@@ -145,7 +145,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		RestartCount:    restartCount,
 		Ancestry:        ancestry,
 		Source:          src,
-		Warnings:        source.Warnings(ancestry, restartCount, src.Type),
+		Warnings:        source.WarningsFor(ancestry, restartCount, src),
 		Container:       container,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,

@@ -31,22 +31,3 @@ func TestJailedProcessIsContainer(t *testing.T) {
 		t.Errorf("detectContainer = %+v, want container jail", src)
 	}
 }
-
-// B5 in the FreeBSD regression: an rc.d service runs its program under a name
-// with "_" for the program's "-".
-func TestServiceNameUnderscoreDash(t *testing.T) {
-	chain := []model.Process{{PID: 1, Command: "init"}, {PID: 70, PPID: 1, Command: "local-unbound", Service: "local_unbound"}}
-	for _, w := range Warnings(chain, 0, model.SourceBsdRc) {
-		if w == "Service name and process name do not match" {
-			t.Errorf("warning %q for local_unbound running local-unbound", w)
-		}
-	}
-	chain[1].Service = "sshd"
-	found := false
-	for _, w := range Warnings(chain, 0, model.SourceBsdRc) {
-		found = found || w == "Service name and process name do not match"
-	}
-	if !found {
-		t.Error("no warning for service sshd running local-unbound")
-	}
-}

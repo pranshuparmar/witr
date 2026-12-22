@@ -1,6 +1,7 @@
 package source
 
 import (
+	"path"
 	"runtime"
 	"slices"
 	"strings"
@@ -382,56 +383,6 @@ func TestWarningsSnapAndFlatpakSkipHealthcheck(t *testing.T) {
 	}
 }
 
-func TestWarningsServiceNameMismatch(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name        string
-		command     string
-		service     string
-		wantWarning bool
-	}{
-		{"match", "nginx", "nginx.service", false},
-		{"systemd suffix tolerated", "postgres", "postgresql.service", false}, // svcCore contains cmd substring
-		{"systemd template instance tolerated", "agetty", "getty@tty1.service", false},
-		{"mismatch", "nginx", "redis.service", true},
-		{"empty service skipped", "nginx", "", false},
-	}
-	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			p := baseProc()
-			p.Command = tt.command
-			p.Service = tt.service
-			got := contains(wrap(p), "Service name and process name")
-			if got != tt.wantWarning {
-				t.Errorf("service mismatch warning for cmd=%q svc=%q: got=%v want=%v\n%v",
-					tt.command, tt.service, got, tt.wantWarning, wrap(p))
-			}
-		})
-	}
-}
-
-func TestWarningsWindowsServiceNameNotCompared(t *testing.T) {
-	t.Parallel()
-
-	// Windows service names are registry keys: Spooler runs spoolsv.exe and
-	// shared services run in svchost.exe.
-	for _, tt := range []struct{ command, service string }{
-		{"spoolsv.exe", "Spooler"},
-		{"svchost.exe", "CDPUserSvc_4f2a1"},
-	} {
-		p := baseProc()
-		p.Command = tt.command
-		p.Service = tt.service
-		chain := []model.Process{{PID: 4, Command: "services.exe"}, p}
-		if got := Warnings(chain, 0, model.SourceWindowsService); contains(got, "Service name and process name") {
-			t.Errorf("%s (%s): unexpected mismatch warning: %v", tt.command, tt.service, got)
-		}
-	}
-}
-
 func TestWarningsRestartCount(t *testing.T) {
 	t.Parallel()
 
@@ -513,66 +464,66 @@ func TestWarningsTempExecutable(t *testing.T) {
 	}
 }
 
-// Only the process a service is named for gets the name check: everything a
-// CI runner's service starts (job steps, through a shell or not) runs inside
-// it under other names, while a service whose own process is something else
-// still warns.
-func TestWarningsServiceNameOnlyForTopProcess(t *testing.T) {
-	const mismatch = "Service name and process name do not match"
-	const runner = "hosted-compute-agent.service"
-	chain := []model.Process{
-		{PID: 1, Command: "systemd", Service: "init.scope"},
-		{PID: 1959, PPID: 1, Command: "hosted-compute-agent", Service: runner},
-		{PID: 2028, PPID: 1959, Command: "Runner.Listener", Service: runner},
-		{PID: 2048, PPID: 2028, Command: "Runner.Worker", Service: runner},
-		{PID: 2250, PPID: 2048, Command: "bash", Service: runner},
-		{PID: 2251, PPID: 2250, Command: "python3", Service: runner},
+// programMismatch reports whether w has the warning for a service whose
+// process runs a program its unit doesn't start.
+func programMismatch(w []string) bool {
+	return slices.ContainsFunc(w, func(s string) bool { return strings.HasPrefix(s, "Service runs a program its unit doesn't start") })
+}
+
+// A systemd service's own process warns only when it runs a program the
+// unit's command line doesn't name, not when the service is named unlike its
+// program; without what the unit started it as, nothing is compared.
+func TestWarningsServiceProgram(t *testing.T) {
+	defer func(f func(string, string) bool) { leadsTo = f }(leadsTo)
+	links := map[string]string{"/usr/bin/python3": "/usr/bin/python3.12", "/sbin/agetty": "/usr/sbin/agetty"}
+	leadsTo = func(word, exe string) bool {
+		if !strings.HasPrefix(word, "/") {
+			word = "/usr/bin/" + word
+		}
+		return links[word] == exe || word == exe
 	}
+	initp := model.Process{PID: 1, Command: "systemd", Service: "init.scope"}
 	for _, tc := range []struct {
-		name string
-		n    int
-		st   model.SourceType
+		name, service, exe string
+		starts             []string
+		warn               bool
 	}{
-		{"a job step through a shell", 6, model.SourceShell},
-		{"the runner's own worker", 4, model.SourceSystemd},
-		{"the service's top process, named after it", 2, model.SourceSystemd},
+		{"agetty in serial-getty@ttyS0", "serial-getty@ttyS0.service", "/usr/sbin/agetty", []string{"/sbin/agetty", "/sbin/agetty", "-o", "-p", "--", "\\u", "--keep-baud", "115200", "ttyS0"}, false},
+		{"php-fpm8.1 in php8.1-fpm", "php8.1-fpm.service", "/usr/sbin/php-fpm8.1", []string{"/usr/sbin/php-fpm8.1", "/usr/sbin/php-fpm8.1", "--nodaemonize"}, false},
+		{"node in an app's unit", "shop-api.service", "/home/app/.nvm/versions/node/v24.1.0/bin/node", []string{"/home/app/.nvm/versions/node/v24.1.0/bin/node", "node", "/srv/api/server.js"}, false},
+		{"env naming the program", "worker.service", "/usr/bin/python3.12", []string{"/usr/bin/env", "/usr/bin/env", "python3", "/srv/worker.py"}, false},
+		{"a shell that execs the program", "app.service", "/opt/app/bin/app", []string{"/bin/sh", "/bin/sh", "-c", "cd /opt/app && exec ./bin/app --serve"}, false},
+		{"sleep in a systemd-run unit", "run-u42.service", "/usr/bin/sleep", []string{"/usr/bin/sleep", "/usr/bin/sleep", "600"}, false},
+		// Nix's binary wrapper execs .<name>-wrapped as its own process.
+		{"a Nix wrapper", "app.service", "/nix/store/abc-app/bin/.app-wrapped", []string{"/nix/store/abc-app/bin/app", "/nix/store/abc-app/bin/app"}, false},
+		{"another program in nginx's unit", "nginx.service", "/usr/bin/xmrig", []string{"/usr/sbin/nginx", "/usr/sbin/nginx", "-g", "daemon off;"}, true},
+		{"nothing known of what the unit started", "nginx.service", "/usr/bin/xmrig", nil, false},
+		{"the executable can't be read", "nginx.service", "", []string{"/usr/sbin/nginx", "/usr/sbin/nginx"}, false},
 	} {
-		if w := Warnings(chain[:tc.n], 0, tc.st); slices.Contains(w, mismatch) {
-			t.Errorf("%s: unexpected %q", tc.name, mismatch)
+		p := model.Process{PID: 700, PPID: 1, Command: path.Base(tc.exe), Exe: tc.exe, Service: tc.service}
+		src := model.Source{Type: model.SourceSystemd, Name: tc.service, Starts: tc.starts}
+		w := WarningsFor([]model.Process{initp, p}, 0, src)
+		if got := programMismatch(w); got != tc.warn {
+			t.Errorf("%s: warned %v, want %v (%v)", tc.name, got, tc.warn, w)
 		}
 	}
-
-	masquerade := []model.Process{
-		{PID: 1, Command: "systemd", Service: "init.scope"},
-		{PID: 700, PPID: 1, Command: "xmrig", Service: "nginx.service"},
-	}
-	if w := Warnings(masquerade, 0, model.SourceSystemd); !slices.Contains(w, mismatch) {
-		t.Errorf("a service whose own process is something else should warn: %v", w)
+	src := model.Source{Type: model.SourceSystemd, Name: "nginx.service", Starts: []string{"/usr/sbin/nginx", "/usr/sbin/nginx"}}
+	p := model.Process{PID: 700, PPID: 1, Command: "xmrig", Exe: "/usr/bin/xmrig", Service: "nginx.service"}
+	want := "Service runs a program its unit doesn't start: /usr/bin/xmrig, not /usr/sbin/nginx"
+	if w := WarningsFor([]model.Process{initp, p}, 0, src); !slices.Contains(w, want) {
+		t.Errorf("warnings %v, want %q", w, want)
 	}
 }
 
-// An rc.d script that runs its program through daemon -P (gunicorn's) has
-// daemon(8)'s PID in its pidfile, so daemon(8) carries the service's name
-// without being its program. Only daemon(8) is let off: a bsdrc service whose
-// own process is something else still warns.
-func TestWarningsServiceNameDaemon8(t *testing.T) {
-	const mismatch = "Service name and process name do not match"
-	initp := model.Process{PID: 1, Command: "init"}
-	for _, tc := range []struct {
-		name string
-		p    model.Process
-		st   model.SourceType
-		warn bool
-	}{
-		{"daemon(8) running gunicorn", model.Process{PID: 900, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon", Service: "gunicorn"}, model.SourceBsdRc, false},
-		{"daemon(8), executable unread", model.Process{PID: 900, PPID: 1, Command: "daemon", Service: "gunicorn"}, model.SourceBsdRc, false},
-		{"a bsdrc service running something else", model.Process{PID: 901, PPID: 1, Command: "xmrig", Exe: "/usr/local/bin/xmrig", Service: "nginx"}, model.SourceBsdRc, true},
-		{"another program named daemon", model.Process{PID: 902, PPID: 1, Command: "daemon", Exe: "/tmp/x/daemon", Service: "nginx"}, model.SourceBsdRc, true},
-		{"daemon under another service manager", model.Process{PID: 903, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon", Service: "nginx.service"}, model.SourceSystemd, true},
-	} {
-		w := Warnings([]model.Process{initp, tc.p}, 0, tc.st)
-		if got := slices.Contains(w, mismatch); got != tc.warn {
-			t.Errorf("%s: warned %v, want %v (%v)", tc.name, got, tc.warn, w)
+// Other service managers' processes aren't compared: an rc.d service is one
+// only when its process runs what the script starts (runsService), and
+// launchd jobs and Windows services say nothing witr compares.
+func TestWarningsServiceProgramOnlySystemd(t *testing.T) {
+	for _, st := range []model.SourceType{model.SourceBsdRc, model.SourceLaunchd, model.SourceWindowsService, model.SourceCron, model.SourceSupervisor, model.SourceShell} {
+		p := model.Process{PID: 700, PPID: 1, Command: "master", Exe: "/usr/local/libexec/postfix/master", Service: "postfix"}
+		src := model.Source{Type: st, Name: "postfix", Starts: []string{"/usr/local/sbin/postfix", "start"}}
+		if w := WarningsFor([]model.Process{{PID: 1, Command: "init"}, p}, 0, src); programMismatch(w) {
+			t.Errorf("%s: unexpected program warning: %v", st, w)
 		}
 	}
 }

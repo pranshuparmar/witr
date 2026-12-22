@@ -1,7 +1,6 @@
 package source
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -256,24 +255,21 @@ func TestRunBy(t *testing.T) {
 }
 
 // A cron job is credited to cron before its shell, the SSH session check or
-// the init system, and doesn't warn that it isn't named after cron's service.
+// the init system, and doesn't warn that cron.service runs another program.
 func TestDetectCronJob(t *testing.T) {
 	chain := []model.Process{
 		{PID: 1, Command: "systemd"},
 		{PID: cronPID, Command: "cron", Cmdline: "/usr/sbin/cron -f"},
 		{PID: childPID, Command: "cron", Cmdline: "/usr/sbin/CRON -f"},
-		{PID: jobPID, Command: "backup.sh", Cmdline: "/bin/bash /opt/backup.sh", Service: "cron.service", WorkingDir: "/root"},
+		{PID: jobPID, Command: "backup.sh", Cmdline: "/bin/bash /opt/backup.sh", Exe: "/usr/bin/bash", Service: "cron.service", WorkingDir: "/root"},
 	}
 	src := Detect(chain)
 	if src.Type != model.SourceCron || !strings.HasPrefix(src.Description, "Started by cron (pid 5000001)") {
 		t.Fatalf("Detect = %+v, want cron", src)
 	}
-	const mismatch = "Service name and process name do not match"
-	if w := Warnings(chain, 0, src.Type); slices.Contains(w, mismatch) {
-		t.Errorf("a cron job shouldn't warn %q: %v", mismatch, w)
-	}
-	if w := Warnings(chain, 0, model.SourceSystemd); !slices.Contains(w, mismatch) {
-		t.Errorf("a systemd service named unlike its process should still warn: %v", w)
+	src.Starts = []string{"/usr/sbin/cron", "/usr/sbin/cron", "-f"}
+	if w := WarningsFor(chain, 0, src); programMismatch(w) {
+		t.Errorf("a cron job shouldn't get the program warning: %v", w)
 	}
 }
 
