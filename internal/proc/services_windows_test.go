@@ -3,10 +3,12 @@
 package proc
 
 import (
+	"encoding/binary"
 	"testing"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"golang.org/x/sys/windows"
 )
 
 func TestServiceMapCacheRespectsTTL(t *testing.T) {
@@ -102,4 +104,80 @@ func TestServiceRecoveryActionsInBatch(t *testing.T) {
 	if got := ServiceRecoveryActions("witr-no-such-service"); got != "" {
 		t.Errorf("missing service: %q, want empty", got)
 	}
+}
+
+// The FailureActions value as the service manager writes it: a header with
+// the action count at byte 12, then a (type, delay) pair per action.
+func TestParseFailureActions(t *testing.T) {
+	value := func(count uint32, types ...uint32) []byte {
+		b := make([]byte, 20+8*len(types))
+		binary.LittleEndian.PutUint32(b[0:], 86400)
+		binary.LittleEndian.PutUint32(b[12:], count)
+		binary.LittleEndian.PutUint32(b[16:], 20)
+		for i, typ := range types {
+			binary.LittleEndian.PutUint32(b[20+8*i:], typ)
+			binary.LittleEndian.PutUint32(b[24+8*i:], 60000)
+		}
+		return b
+	}
+	for _, tc := range []struct {
+		data []byte
+		want string
+		ok   bool
+	}{
+		{value(3, 1, 1, 0), "restart, restart, none", true},
+		{value(2, 4, 2), "own restart, reboot", true},
+		{value(1, 3), "run a program", true},
+		{value(1, 9), "action 9", true},
+		{value(0), "", true},
+		{value(3, 1), "", false}, // shorter than its count says
+		{make([]byte, 12), "", false},
+	} {
+		got, ok := parseFailureActions(tc.data)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("parseFailureActions(% x) = %q, %v; want %q, %v", tc.data, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+// The registry gives what the service manager does, for every service on
+// this machine the manager answers about (some refuse a user who isn't an
+// administrator, whose registry keys are still readable).
+func TestRegistryRecoveryActionsMatchManager(t *testing.T) {
+	services, err := scanServices()
+	if err != nil || len(services.display) == 0 {
+		t.Skip("no services listed")
+	}
+	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		t.Skipf("OpenSCManager: %v", err)
+	}
+	defer func() { _ = windows.CloseServiceHandle(scm) }()
+	answers := func(name string) bool {
+		p, err := windows.UTF16PtrFromString(name)
+		if err != nil {
+			return false
+		}
+		svc, err := windows.OpenService(scm, p, windows.SERVICE_QUERY_CONFIG)
+		if err != nil {
+			return false
+		}
+		_ = windows.CloseServiceHandle(svc)
+		return true
+	}
+	compared := 0
+	for name := range services.display {
+		fromRegistry, ok := registryRecoveryActions(name)
+		if !ok || !answers(name) {
+			continue
+		}
+		if fromManager := queryRecoveryActions(name); fromRegistry != fromManager {
+			t.Errorf("%s: registry %q, service manager %q", name, fromRegistry, fromManager)
+		}
+		compared++
+	}
+	if compared == 0 {
+		t.Skip("no service's key could be read")
+	}
+	t.Logf("compared %d services", compared)
 }
