@@ -23,3 +23,20 @@ func TestShortContainerID(t *testing.T) {
 		t.Errorf("Apple's container logs command = %q", got)
 	}
 }
+
+// No logs command for a container whose runtime keeps no logs.
+func TestLogsCommand(t *testing.T) {
+	for driver, want := range map[string]string{
+		"":                "docker logs web",
+		"json-file":       "docker logs web",
+		"journald":        "docker logs web",
+		"none":            "",
+		"passthrough":     "",
+		"passthrough-tty": "",
+	} {
+		c := ContainerMatch{Runtime: "docker", Name: "web", ID: "a1b2c3d4e5f6a1b2", LogDriver: driver}
+		if got := c.LogsCommand(); got != want {
+			t.Errorf("log driver %q: LogsCommand() = %q, want %q", driver, got, want)
+		}
+	}
+}

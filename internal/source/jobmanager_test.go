@@ -283,9 +283,9 @@ func TestDetectCronJob(t *testing.T) {
 }
 
 // A cron job on FreeBSD points to /var/log/cron, where syslog sends cron's
-// messages, not rc.d's /var/log/messages.
+// messages; rc.d itself names no logs.
 func TestCronLogsOnRcD(t *testing.T) {
-	runner := model.Source{Type: model.SourceBsdRc, Name: "cron", Logs: bsdRcLogs}
+	runner := model.Source{Type: model.SourceBsdRc, Name: "cron"}
 	got := cronLogs(runner)
 	if got != "/var/log/cron" {
 		t.Errorf("cron job logs under rc.d = %q, want /var/log/cron", got)

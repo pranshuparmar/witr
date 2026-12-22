@@ -5,20 +5,19 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/safefile"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// windowsServiceLogs is where Windows records a service's starts, stops and
-// crashes.
-const windowsServiceLogs = "Event Viewer → Windows Logs → System (Service Control Manager)"
-
-// bsdRcLogs is where syslog writes on FreeBSD by default, including what rc.d
-// services log; a service with a log file of its own may say so in its rc.conf.
-const bsdRcLogs = "/var/log/messages"
+// windowsServiceLogs is where Windows records what happens to a service:
+// crashes and changes to its settings (installs, start types). Its starts and
+// stops, and what the program itself prints, aren't there.
+const windowsServiceLogs = "Event Viewer → Windows Logs → System (Service Control Manager: crashes and setting changes only)"
 
 // bsdCronLogs is where FreeBSD's default syslog.conf sends cron's messages
 // (cron.*), including the line cron logs for each job it runs, which
@@ -237,7 +236,7 @@ func launchdLogs(stdout, stderr, process string) string {
 	}
 	switch {
 	case stdout != "" && stdout == stderr:
-		return stdout
+		return stdout + " (stdout, stderr)"
 	case stdout != "" && stderr != "":
 		return stdout + " (stdout), " + stderr + " (stderr)"
 	case stdout != "":
@@ -255,3 +254,111 @@ func launchdLogs(stdout, stderr, process string) string {
 func predicateString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
+
+// OutputLogs is the Logs line for src once it's known where the process's
+// stdout and stderr go: the files they write to, each labelled with its
+// stream (a file on stdout may be data, not a log), and the manager's line
+// for a stream that goes where the manager keeps it (systemd's journal,
+// supervisord's pipes). With no file the manager's line stays as it was:
+// output sent to /dev/null or a terminal doesn't mean the program keeps no
+// logs, as daemons log through syslog.
+func OutputLogs(src model.Source, s proc.Streams) string {
+	// pm2 takes an app's output itself (pipes in fork mode, its own messages
+	// in cluster mode, whose workers keep the daemon's pm2.log descriptors
+	// unused): its line is the app's logs whatever the descriptors say.
+	if src.Type == model.SourceSupervisor && src.Name == "pm2" {
+		return src.Logs
+	}
+	type part struct {
+		key, where, note string
+		file             bool
+		streams          []string
+	}
+	var parts []part
+	labelled := false
+	for _, st := range []struct {
+		name string
+		s    proc.Stream
+	}{{"stdout", s.Stdout}, {"stderr", s.Stderr}} {
+		where, note, file := streamPlace(src, s, st.name, st.s)
+		if where == "" {
+			continue
+		}
+		key := where
+		if st.s.Kind == proc.StreamFile {
+			key = "file " + st.s.ID
+		}
+		labelled = labelled || file
+		if i := slices.IndexFunc(parts, func(p part) bool { return p.key == key }); i >= 0 {
+			parts[i].streams = append(parts[i].streams, st.name)
+			continue
+		}
+		parts = append(parts, part{key: key, where: where, note: note, file: file, streams: []string{st.name}})
+	}
+	switch {
+	case len(parts) == 0:
+		return src.Logs
+	case len(parts) == 1 && !labelled:
+		return parts[0].where
+	}
+	lines := make([]string, len(parts))
+	for i, p := range parts {
+		label := strings.Join(p.streams, ", ")
+		if p.note != "" {
+			label += "; " + p.note
+		}
+		lines[i] = p.where + " (" + label + ")"
+	}
+	return strings.Join(lines, ", ")
+}
+
+// streamPlace is where one of the process's streams (named stream) can be
+// read: a file, with a note when its path doesn't reach it here, or the
+// manager's line. file is set for a file, which is always labelled. "" for a
+// stream that goes nowhere to read later: a terminal, /dev/null, a pipe to
+// something other than the manager.
+func streamPlace(src model.Source, s proc.Streams, stream string, st proc.Stream) (where, note string, file bool) {
+	switch st.Kind {
+	case proc.StreamFile:
+		switch {
+		case st.Deleted && st.Via == "" && st.Path == "":
+			return "a deleted file", "", true
+		case st.Deleted && st.Via == "":
+			// No path reaches a deleted file here (macOS and FreeBSD have
+			// no /proc/PID/fd): its old name, said to be gone.
+			return st.Path, "deleted", true
+		case st.Deleted:
+			return st.Via, st.Path + ", deleted", true
+		case st.Via != "":
+			return st.Via, "its own " + st.Path, true
+		}
+		return st.Path, "", true
+	case proc.StreamJournal:
+		if src.Type == model.SourceSystemd {
+			return src.Logs, "", false
+		}
+	case proc.StreamPipe:
+		if src.Type == model.SourceSupervisor {
+			if stream == "stderr" && src.StderrLogs != "" && s.Stdout.ID != s.Stderr.ID {
+				return src.StderrLogs, "", false
+			}
+			return src.Logs, "", false
+		}
+	case proc.StreamUnknown:
+		if src.Type == model.SourceSystemd {
+			setting, key := src.StdoutTo, "StandardOutput="
+			if stream == "stderr" && src.StderrTo != "inherit" {
+				setting, key = src.StderrTo, "StandardError="
+			}
+			if fileOutput[setting] {
+				return "the file set by " + key, "", true
+			}
+		}
+		return src.Logs, "", false
+	}
+	return "", "", false
+}
+
+// fileOutput are systemd's StandardOutput and StandardError values for a
+// file; it doesn't say which.
+var fileOutput = map[string]bool{"file": true, "append": true, "truncate": true}

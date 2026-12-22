@@ -50,6 +50,11 @@ func getShells() map[string]bool {
 	return shellCache
 }
 
+// detectBsdRc credits the process to an rc.d service. Its source names no
+// logs: services log through syslog to a file of its configuration's
+// (postfix to maillog, dnsmasq to daemon.log) or to their own, rarely to
+// /var/log/messages; the Logs line names the file their stdout or stderr
+// writes to, when one does (OutputLogs).
 func detectBsdRc(ancestry []model.Process) *model.Source {
 	// Priority 1: Check for explicit service detection via /var/run/*.pid
 	for _, p := range ancestry {
@@ -57,7 +62,6 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 			src := &model.Source{
 				Type: model.SourceBsdRc,
 				Name: p.Service,
-				Logs: bsdRcLogs,
 				Details: map[string]string{
 					"service": p.Service,
 				},
@@ -93,7 +97,6 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 				return &model.Source{
 					Type:        model.SourceBsdRc,
 					Name:        filepath.Base(path),
-					Logs:        bsdRcLogs,
 					UnitFile:    path,
 					Description: readRcDescription(path),
 				}

@@ -7,7 +7,7 @@ import "github.com/pranshuparmar/witr/pkg/model"
 // container by the ID read from the process.
 func containerLogs(c *model.ContainerMatch, p model.Process) string {
 	if c != nil {
-		return model.ContainerLogsCommand(c.Runtime, c.Name, c.ID)
+		return c.LogsCommand()
 	}
 	return model.ContainerLogsCommand(p.ContainerRuntime, "", p.ContainerID)
 }

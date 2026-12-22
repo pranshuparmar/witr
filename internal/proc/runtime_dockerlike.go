@@ -522,6 +522,9 @@ type containerInspect struct {
 			Name              string
 			MaximumRetryCount int
 		}
+		LogConfig struct {
+			Type string
+		}
 	}
 	Config struct {
 		Labels      map[string]string
@@ -748,6 +751,7 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 		match.StartedAt = t
 	}
 	match.RestartCount = c.RestartCount
+	match.LogDriver = c.HostConfig.LogConfig.Type
 	// Docker lists labels as one "k=v,k=v" string, which can't be split
 	// where a value holds a comma, as Compose's file list does with an
 	// override file ("compose.yml,compose.override.yml"); here they're whole.

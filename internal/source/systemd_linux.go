@@ -114,15 +114,27 @@ func enrichFromSystemd(src *model.Source, unitName string, manager int) *execRun
 	for k, v := range unit.Details {
 		src.Details[k] = v
 	}
+	src.StdoutTo, src.StderrTo = unit.StdoutTo, unit.StderrTo
+	src.Logs = inNamespace(src.Logs, info.logNamespace)
 	return info.exec
+}
+
+// inNamespace is journalctl's command logs for a unit whose journal is the
+// namespace ns (LogNamespace=), which plain journalctl doesn't read.
+func inNamespace(logs, ns string) string {
+	if rest, ok := strings.CutPrefix(logs, "journalctl "); ok && ns != "" {
+		return "journalctl --namespace=" + shellWord(ns) + " " + rest
+	}
+	return logs
 }
 
 // unitInfo is what readUnit reads of a unit: what witr shows, what its
 // ExecStart ran, and the PID systemd tracks as its main process.
 type unitInfo struct {
-	src     model.Source
-	exec    *execRun
-	mainPID int
+	src          model.Source
+	exec         *execRun
+	mainPID      int
+	logNamespace string
 }
 
 var unitMemo batch.Memo[string, unitInfo]
@@ -264,7 +276,7 @@ func execStart(svc map[string]interface{}) *execRun {
 func readUnit(unitName string, manager int) unitInfo {
 	unit := model.Source{Details: map[string]string{}}
 	var exec *execRun
-	mainPID := 0
+	mainPID, logNamespace := 0, ""
 
 	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
 	defer cancel()
@@ -289,12 +301,14 @@ func readUnit(unitName string, manager int) unitInfo {
 			}
 			exec = execStart(svc)
 			mainPID = int(uint32Prop(svc, "MainPID"))
+			unit.StdoutTo, unit.StderrTo = stringProp(svc, "StandardOutput"), stringProp(svc, "StandardError")
+			logNamespace = stringProp(svc, "LogNamespace")
 		}
 		if sched := timerSchedules(ctx, conn, triggeredBy); sched != "" {
 			unit.Details["schedule"] = sched
 		}
 	}
-	return unitInfo{src: unit, exec: exec, mainPID: mainPID}
+	return unitInfo{src: unit, exec: exec, mainPID: mainPID, logNamespace: logNamespace}
 }
 
 // systemdConn connects to a service manager for one lookup: the system's, or

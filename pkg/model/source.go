@@ -34,4 +34,13 @@ type Source struct {
 	// process is the one ExecStart started and still runs as. Left empty for
 	// a script, which may run any program. Only for the warnings.
 	Starts []string `json:"-"`
+	// StdoutTo and StderrTo are where the managing system sends the
+	// process's output, in its own words (systemd's StandardOutput and
+	// StandardError: journal, inherit, file, append, ...), when it says.
+	StdoutTo string `json:"-"`
+	StderrTo string `json:"-"`
+	// StderrLogs is the manager's command for the process's stderr when it
+	// keeps stderr apart from stdout (supervisord's stderr log), and the two
+	// go to it separately.
+	StderrLogs string `json:"-"`
 }

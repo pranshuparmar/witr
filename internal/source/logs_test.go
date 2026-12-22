@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -26,7 +27,7 @@ func TestLaunchdLogs(t *testing.T) {
 		stdout, stderr, process, want string
 	}{
 		{"/var/log/backup.log", "/var/log/backup.err", "backup", "/var/log/backup.log (stdout), /var/log/backup.err (stderr)"},
-		{"/var/log/backup.log", "/var/log/backup.log", "backup", "/var/log/backup.log"},
+		{"/var/log/backup.log", "/var/log/backup.log", "backup", "/var/log/backup.log (stdout, stderr)"},
 		{"/var/log/backup.log", "", "backup", "/var/log/backup.log (stdout)"},
 		{"", "/var/log/backup.err", "backup", "/var/log/backup.err (stderr)"},
 		{"", "", "backup", `/usr/bin/log show --last 1h --predicate 'process == "backup"'`},
@@ -46,12 +47,6 @@ func TestLaunchdLogs(t *testing.T) {
 		if got := launchdLogs(tt.stdout, tt.stderr, tt.process); got != tt.want {
 			t.Errorf("launchdLogs(%q, %q, %q) = %q, want %q", tt.stdout, tt.stderr, tt.process, got, tt.want)
 		}
-	}
-}
-
-func TestBsdRcLogs(t *testing.T) {
-	if bsdRcLogs != "/var/log/messages" {
-		t.Errorf("bsdRcLogs = %q, want /var/log/messages", bsdRcLogs)
 	}
 }
 
@@ -168,6 +163,66 @@ func TestSupervisordLogs(t *testing.T) {
 	} {
 		if got := supervisordLogs(tc.below); got != tc.want {
 			t.Errorf("supervisordLogs(%+v) = %q, want %q", tc.below, got, tc.want)
+		}
+	}
+}
+
+func TestOutputLogs(t *testing.T) {
+	file := func(path, id string) proc.Stream { return proc.Stream{Kind: proc.StreamFile, Path: path, ID: id} }
+	journal := proc.Stream{Kind: proc.StreamJournal, ID: "8:100"}
+	devNull := proc.Stream{Kind: proc.StreamOther, ID: "5:4"}
+	pipe := func(id string) proc.Stream { return proc.Stream{Kind: proc.StreamPipe, ID: id} }
+	unit := model.Source{Type: model.SourceSystemd, Name: "app.service", Logs: "journalctl -u app.service", StdoutTo: "journal", StderrTo: "inherit"}
+	withOutput := func(stdout, stderr string) model.Source {
+		s := unit
+		s.StdoutTo, s.StderrTo = stdout, stderr
+		return s
+	}
+	shell := model.Source{Type: model.SourceShell, Name: "bash"}
+	cron := model.Source{Type: model.SourceCron, Name: "cron", Logs: "journalctl -u cron.service"}
+	supervisord := model.Source{Type: model.SourceSupervisor, Name: "supervisord", Logs: "supervisorctl tail web", StderrLogs: "supervisorctl tail web stderr"}
+	tests := []struct {
+		name string
+		src  model.Source
+		s    proc.Streams
+		want string
+	}{
+		{"journal", unit, proc.Streams{Stdout: journal, Stderr: journal}, "journalctl -u app.service"},
+		{"unreadable", unit, proc.Streams{}, "journalctl -u app.service"},
+		{"both to one file", unit, proc.Streams{Stdout: file("/var/log/app.log", "1:2"), Stderr: file("/var/log/app.log", "1:2")}, "/var/log/app.log (stdout, stderr)"},
+		{"stdout to a file", unit, proc.Streams{Stdout: file("/var/log/app.log", "1:2"), Stderr: journal}, "/var/log/app.log (stdout), journalctl -u app.service (stderr)"},
+		{"two files", unit, proc.Streams{Stdout: file("/var/log/a.log", "1:2"), Stderr: file("/var/log/a.err", "1:3")}, "/var/log/a.log (stdout), /var/log/a.err (stderr)"},
+		// nginx: stdout discarded, stderr its error.log.
+		{"stderr to a file", unit, proc.Streams{Stdout: devNull, Stderr: file("/var/log/nginx/error.log", "1:4")}, "/var/log/nginx/error.log (stderr)"},
+		// Discarded output doesn't mean no logs: daemons use syslog.
+		{"discarded", unit, proc.Streams{Stdout: devNull, Stderr: devNull}, "journalctl -u app.service"},
+		{"deleted", unit, proc.Streams{Stdout: proc.Stream{Kind: proc.StreamFile, Path: "/var/log/app.log", Via: "/proc/42/fd/1", Deleted: true, ID: "1:2"}, Stderr: journal},
+			"/proc/42/fd/1 (stdout; /var/log/app.log, deleted), journalctl -u app.service (stderr)"},
+		{"deleted, no path to it", shell, proc.Streams{Stdout: proc.Stream{Kind: proc.StreamFile, Path: "/var/log/app.log", Deleted: true, ID: "1:2"}}, "/var/log/app.log (stdout; deleted)"},
+		{"deleted, no name left", shell, proc.Streams{Stdout: proc.Stream{Kind: proc.StreamFile, Deleted: true, ID: "1:2"}, Stderr: proc.Stream{Kind: proc.StreamFile, Deleted: true, ID: "1:2"}}, "a deleted file (stdout, stderr)"},
+		{"two deleted, no names left", shell, proc.Streams{Stdout: proc.Stream{Kind: proc.StreamFile, Deleted: true, ID: "1:2"}, Stderr: proc.Stream{Kind: proc.StreamFile, Deleted: true, ID: "1:3"}}, "a deleted file (stdout), a deleted file (stderr)"},
+		{"private /tmp", unit, proc.Streams{Stdout: proc.Stream{Kind: proc.StreamFile, Path: "/tmp/app.log", Via: "/proc/42/fd/1", ID: "1:2"}, Stderr: proc.Stream{Kind: proc.StreamFile, Path: "/tmp/app.log", Via: "/proc/42/fd/2", ID: "1:2"}},
+			"/proc/42/fd/1 (stdout, stderr; its own /tmp/app.log)"},
+		// Another user's service: systemd says a file, not which.
+		{"unit's file", withOutput("append", "inherit"), proc.Streams{}, "the file set by StandardOutput= (stdout, stderr)"},
+		{"unit's file, stderr to the journal", withOutput("file", "journal"), proc.Streams{}, "the file set by StandardOutput= (stdout), journalctl -u app.service (stderr)"},
+		{"unit's stderr file", withOutput("journal", "truncate"), proc.Streams{}, "journalctl -u app.service (stdout), the file set by StandardError= (stderr)"},
+		{"nohup", shell, proc.Streams{Stdout: file("/home/u/nohup.out", "1:5"), Stderr: file("/home/u/nohup.out", "1:5")}, "/home/u/nohup.out (stdout, stderr)"},
+		{"terminal", shell, proc.Streams{Stdout: proc.Stream{Kind: proc.StreamOther}, Stderr: proc.Stream{Kind: proc.StreamOther}}, ""},
+		// The journal stream of a service the process isn't credited to.
+		{"journal, not systemd's", shell, proc.Streams{Stdout: journal, Stderr: journal}, ""},
+		{"cron job's file", cron, proc.Streams{Stdout: file("/var/log/job.log", "1:6"), Stderr: file("/var/log/job.log", "1:6")}, "/var/log/job.log (stdout, stderr)"},
+		// Output cron mails isn't in its log.
+		{"cron job's stdout", cron, proc.Streams{Stdout: file("/var/log/job.log", "1:6"), Stderr: pipe("12:1")}, "/var/log/job.log (stdout)"},
+		{"cron job, mailed", cron, proc.Streams{Stdout: pipe("12:1"), Stderr: pipe("12:1")}, "journalctl -u cron.service"},
+		// supervisord: one pipe is redirect_stderr, two keep stderr apart.
+		{"supervisord, one pipe", supervisord, proc.Streams{Stdout: pipe("12:7"), Stderr: pipe("12:7")}, "supervisorctl tail web"},
+		{"supervisord, two pipes", supervisord, proc.Streams{Stdout: pipe("12:7"), Stderr: pipe("12:8")}, "supervisorctl tail web (stdout), supervisorctl tail web stderr (stderr)"},
+		{"supervisord, unreadable", supervisord, proc.Streams{}, "supervisorctl tail web"},
+	}
+	for _, tt := range tests {
+		if got := OutputLogs(tt.src, tt.s); got != tt.want {
+			t.Errorf("%s: OutputLogs() = %q, want %q", tt.name, got, tt.want)
 		}
 	}
 }

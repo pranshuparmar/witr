@@ -63,16 +63,20 @@ func detectJobManager(ancestry []model.Process) *model.Source {
 		}
 		for _, name := range managerNames(p) {
 			if label, ok := jobSupervisors[name]; ok {
-				logs := supervisorLogs(label)
+				logs, stderrLogs := supervisorLogs(label), ""
 				switch label {
 				case "pm2":
 					logs = pm2Logs(p, ancestry[i+1:])
 				case "supervisord":
-					logs = supervisordLogs(ancestry[i+1:])
+					if logs = supervisordLogs(ancestry[i+1:]); logs != "" {
+						stderrLogs = logs + " stderr"
+					}
 				}
 				// Started, not kept running: whether the manager restarts
 				// the program is its own setting, which witr doesn't read.
-				return jobManagerSource(model.SourceSupervisor, label, "Started by", ancestry[:i+1], logs)
+				src := jobManagerSource(model.SourceSupervisor, label, "Started by", ancestry[:i+1], logs)
+				src.StderrLogs = stderrLogs
+				return src
 			}
 		}
 	}

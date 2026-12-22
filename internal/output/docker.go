@@ -223,7 +223,7 @@ func renderContainerView(w io.Writer, targetLabel string, match *model.Container
 	} else {
 		out.Printf("\nSource      : %s\n", sourceLabel)
 	}
-	printLogs(out, model.ContainerLogsCommand(match.Runtime, match.Name, match.ID), colorEnabled)
+	printLogs(out, match.LogsCommand(), colorEnabled)
 
 	if ports != "" {
 		printContainerSockets(out, match.Ports, colorEnabled)
@@ -444,7 +444,7 @@ func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, wa
 		ComposeConfigFile: match.ComposeConfigFile,
 		ComposeWorkingDir: match.ComposeWorkingDir,
 		Source:            containerSourceLabel(match),
-		Logs:              model.ContainerLogsCommand(match.Runtime, match.Name, match.ID),
+		Logs:              match.LogsCommand(),
 		Chain:             containerChain(match),
 		Warnings:          warnings,
 		Note:              "The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).",

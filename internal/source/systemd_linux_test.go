@@ -330,6 +330,19 @@ func TestUnitLogs(t *testing.T) {
 	}
 }
 
+func TestInNamespace(t *testing.T) {
+	for _, tt := range []struct{ logs, ns, want string }{
+		{"journalctl -u app.service", "", "journalctl -u app.service"},
+		{"journalctl -u app.service", "audit", "journalctl --namespace=audit -u app.service"},
+		{"journalctl -u app.service", "a b", "journalctl --namespace='a b' -u app.service"},
+		{"", "audit", ""},
+	} {
+		if got := inNamespace(tt.logs, tt.ns); got != tt.want {
+			t.Errorf("inNamespace(%q, %q) = %q, want %q", tt.logs, tt.ns, got, tt.want)
+		}
+	}
+}
+
 // The user manager's private socket is used only when it is a socket the user
 // owns: not a link, another user's socket or a plain file put in its place.
 func TestOwnSocket(t *testing.T) {
