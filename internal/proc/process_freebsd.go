@@ -194,6 +194,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		EnvUnreadable:    envErr != nil,
 		Exe:              binPath,
 		ExeDeleted:       exeDeleted,
+		SecurityLabel:    securityLabel(pid),
 	}, nil
 }
 

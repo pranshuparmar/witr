@@ -708,8 +708,10 @@ func integrityNote(level string) string {
 	return " (" + strings.ToLower(SanitizeTerminalLine(level)) + " integrity)"
 }
 
-// securityLabel renders the Linux security module confining a process, or ""
-// when the process is unconfined (most are) or no module is active.
+// securityLabel renders what confines a process: the Linux security module
+// and its label, macOS's App Sandbox and hardened runtime, FreeBSD's Capsicum
+// and MAC label; "" when the process is unconfined (most are on Linux) or no
+// module is active.
 func securityLabel(p model.Process) string {
 	if p.SecurityLabel == "" || strings.Contains(p.SecurityLabel, "unconfined") {
 		return ""

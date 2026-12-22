@@ -173,6 +173,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		EnvHidden:     envHidden,
 		Exe:           binPath,
 		ExeDeleted:    exeDeleted,
+		SecurityLabel: codeSigningLabel(pid),
 	}, nil
 }
 

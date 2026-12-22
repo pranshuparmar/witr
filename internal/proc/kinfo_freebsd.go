@@ -25,6 +25,9 @@ const (
 	kiCommOff  = 447
 	kiCommLen  = 20 // COMMLEN + 1
 	kiJIDOff   = 592
+
+	kiCrFlagsOff        = 588 // ki_cr_flags, just before ki_jid
+	kiCrfCapabilityMode = 0x1 // KI_CRF_CAPABILITY_MODE: in Capsicum's capability mode
 )
 
 // struct kinfo_file's descriptor number, and the numbers it gives the entries
@@ -114,11 +117,27 @@ func kernelName(pid int) string {
 // kern.proc.pid, and whether it could be read. As ps's jid column, it is 0 for
 // a process in witr's own jail, the host included.
 func kernelJID(pid int) (int, bool) {
-	buf, err := unix.SysctlRaw("kern.proc.pid", pid)
-	if err != nil || len(buf) < kiProcSize || readInt32(buf, 0) != kiProcSize || readInt32(buf, kiPIDOff) != pid {
+	buf := kernelRecord(pid)
+	if buf == nil {
 		return 0, false
 	}
 	return readInt32(buf, kiJIDOff), true
+}
+
+// kernelRecord returns pid's kinfo_proc from kern.proc.pid, or nil.
+func kernelRecord(pid int) []byte {
+	buf, err := unix.SysctlRaw("kern.proc.pid", pid)
+	if err != nil || len(buf) < kiProcSize || readInt32(buf, 0) != kiProcSize || readInt32(buf, kiPIDOff) != pid {
+		return nil
+	}
+	return buf[:kiProcSize]
+}
+
+// inCapabilityMode reports whether a kinfo_proc record's process has entered
+// Capsicum's capability mode, the sandbox where it can reach only the
+// descriptors it holds.
+func inCapabilityMode(record []byte) bool {
+	return len(record) >= kiProcSize && binary.NativeEndian.Uint32(record[kiCrFlagsOff:])&kiCrfCapabilityMode != 0
 }
 
 // kernelArgs returns pid's arguments from kern.proc.args, all of them.

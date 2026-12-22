@@ -71,9 +71,12 @@ type Process struct {
 	// Linux capabilities (e.g., CAP_NET_BIND_SERVICE, CAP_SYS_ADMIN)
 	Capabilities []string `json:",omitempty"`
 
-	// The Linux security module confining the process (AppArmor or SELinux)
-	// and its label: a profile such as "/usr/sbin/cupsd (enforce)", or a
-	// context such as "system_u:system_r:httpd_t:s0".
+	// What confines the process. On Linux, the security module (AppArmor or
+	// SELinux) and its label: a profile such as "/usr/sbin/cupsd (enforce)",
+	// or a context such as "system_u:system_r:httpd_t:s0". On macOS
+	// (SecurityModule empty), "App Sandbox" and "hardened runtime" from its
+	// code signing; on FreeBSD, "Capsicum capability mode" and "MAC <label>"
+	// when a MAC policy labels processes, joined with "; ".
 	SecurityModule string `json:",omitempty"`
 	SecurityLabel  string `json:",omitempty"`
 
