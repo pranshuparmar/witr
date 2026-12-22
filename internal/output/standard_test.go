@@ -289,14 +289,14 @@ func TestRenderStandardStarted(t *testing.T) {
 	}
 }
 
-// The Process line carries the health and fork tags; the source's file gets
-// the label its manager uses.
+// The Process line carries the health tag, not Forked, which only says the
+// parent isn't PID 1; the source's file gets the label its manager uses.
 func TestRenderStandardTagsAndSourceFile(t *testing.T) {
 	t.Parallel()
 
 	got := renderPlain(model.Result{Ancestry: []model.Process{{PID: 5, Command: "worker", Health: "zombie", Forked: "forked"}}})
-	if !strings.Contains(got, "Process     : worker (pid 5) [zombie] {forked}\n") {
-		t.Errorf("health and fork tags:\n%s", got)
+	if !strings.Contains(got, "Process     : worker (pid 5) [zombie]\n") {
+		t.Errorf("health tag, no fork tag:\n%s", got)
 	}
 	got = renderPlain(model.Result{Ancestry: []model.Process{{PID: 5, Command: "worker", Health: "healthy", Forked: "not-forked"}}})
 	if !strings.Contains(got, "Process     : worker (pid 5)\n") {

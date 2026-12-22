@@ -70,7 +70,7 @@ func _genExamples() string {
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, public bind, restarts, ...)
+  # Show only warnings (running as root, listening on all interfaces, restarts, ...)
   witr dockerd --warnings
 
   # Display only environment variables of the process

@@ -135,15 +135,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			out.Printf(" [%s]", health)
 		}
 	}
-	// Forked status: only display if forked
-	if proc.Forked == "forked" {
-		forkColor := ColorDimYellow
-		if colorEnabled {
-			out.Printf(" %s{forked}%s", forkColor, ColorReset)
-		} else {
-			out.Printf(" {forked}")
-		}
-	}
+	// Forked isn't shown: it only says the parent isn't PID 1, which the
+	// ancestry already shows (JSON keeps it).
 	out.Println("")
 	if proc.User != "" && proc.User != "unknown" {
 		user := proc.User + integrityNote(proc.IntegrityLevel)

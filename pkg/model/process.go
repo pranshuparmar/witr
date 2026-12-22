@@ -36,7 +36,10 @@ type Process struct {
 	// Health status ("healthy", "zombie", "stopped", "high-cpu", "high-mem")
 	Health string
 
-	// Forked status ("forked", "not-forked", "unknown")
+	// Forked is "forked" when the parent isn't PID 1, "not-forked" when it
+	// is, "unknown" when the parent couldn't be read. It doesn't say whether
+	// the process forked itself into the background: a service systemd
+	// started reads "not-forked". Not shown in text.
 	Forked string
 
 	// Session is the process's session ID, or 0 when unknown.

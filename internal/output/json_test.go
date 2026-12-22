@@ -22,7 +22,7 @@ func jsonFixture() model.Result {
 		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, target},
 		Children: []model.Process{{PID: 5678, Command: "worker"}},
 		Source:   model.Source{Type: model.SourceSystemd, Name: "nginx.service"},
-		Warnings: []string{"Process is listening on a public interface"},
+		Warnings: []string{"Process is listening on all interfaces"},
 	}
 }
 
@@ -145,7 +145,7 @@ func TestToWarningsJSON(t *testing.T) {
 	if got.PID != 1234 || got.Process != "nginx" {
 		t.Errorf("ToWarningsJSON identity wrong: %+v", got)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "public interface") {
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "all interfaces") {
 		t.Errorf("ToWarningsJSON warnings = %v", got.Warnings)
 	}
 }

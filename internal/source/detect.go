@@ -101,7 +101,8 @@ var tempDirs = []string{"/tmp/", "/var/tmp/", "/dev/shm/"}
 // ones are under /private, and each user's is /var/folders/xx/yyyy/T. An
 // AppImage's program runs from the image's mount under /tmp/.mount_*, which
 // is how those apps ship, so it doesn't count; a plain folder with that name
-// does.
+// does. Likewise an app opened from Downloads, which Gatekeeper's App
+// Translocation runs from a read-only mount at T/AppTranslocation/<UUID>.
 func inTempDir(exe string) bool {
 	exe = strings.TrimPrefix(exe, "/private")
 	if rest, ok := strings.CutPrefix(exe, "/tmp/.mount_"); ok {
@@ -118,10 +119,27 @@ func inTempDir(exe string) bool {
 	// /var/folders/<2>/<random>/T/...
 	if rest, ok := strings.CutPrefix(exe, "/var/folders/"); ok {
 		if parts := strings.SplitN(rest, "/", 4); len(parts) == 4 && parts[2] == "T" {
-			return true
+			return !translocated("/private/var/folders/"+parts[0]+"/"+parts[1]+"/T", parts[3])
 		}
 	}
 	return false
+}
+
+// translocated reports whether rest, a path in the temporary folder tmp, is
+// in an app Gatekeeper translocated: AppTranslocation/<UUID>/d/<App>.app,
+// with a mount at <UUID> (or its d folder); a plain folder so named doesn't
+// count.
+func translocated(tmp, rest string) bool {
+	inner, ok := strings.CutPrefix(rest, "AppTranslocation/")
+	if !ok {
+		return false
+	}
+	id, _, _ := strings.Cut(inner, "/")
+	if id == "" {
+		return false
+	}
+	dir := tmp + "/AppTranslocation/" + id
+	return isMountPoint(dir) || isMountPoint(dir+"/d")
 }
 
 var dangerousCapabilities = map[string]bool{
@@ -441,13 +459,16 @@ func WarningsFor(p []model.Process, restartCount int, src model.Source) []string
 			w = append(w, "Process is stopped (T state)")
 		}
 	case "high-cpu":
-		w = append(w, "Process is using high CPU (>2h total)")
+		// Its CPU time since it started, not what it uses now.
+		w = append(w, "Process has used over 2h of CPU time")
 	case "high-mem":
 		w = append(w, "Process is using high memory (>1GB RSS)")
 	}
 
 	if IsPublicBind(last.Sockets) {
-		w = append(w, "Process is listening on a public interface")
+		// All interfaces, not public: on a machine with only private
+		// addresses, binding them all exposes nothing to the internet.
+		w = append(w, "Process is listening on all interfaces")
 	}
 
 	if last.User == "root" {

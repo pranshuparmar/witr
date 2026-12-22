@@ -55,7 +55,7 @@ func TestWarningsHealthStates(t *testing.T) {
 	}{
 		{"zombie", "zombie"},
 		{"stopped", stopped},
-		{"high-cpu", "high CPU"},
+		{"high-cpu", "Process has used over 2h of CPU time"},
 		{"high-mem", "high memory"},
 	}
 	for _, tt := range tests {
@@ -77,7 +77,7 @@ func TestWarningsPublicBind(t *testing.T) {
 
 	p := baseProc()
 	p.Sockets = []model.Socket{{Address: "0.0.0.0", Port: 443, State: "LISTEN"}}
-	if !contains(wrap(p), "public interface") {
+	if !contains(wrap(p), "Process is listening on all interfaces") {
 		t.Errorf("expected public-interface warning, got: %v", wrap(p))
 	}
 }
@@ -434,7 +434,8 @@ func TestWarningsContainerRestarts(t *testing.T) {
 func TestWarningsTempExecutable(t *testing.T) {
 	const want = "Process is running an executable from a temporary directory: "
 	defer func(f func(string) bool) { isMountPoint = f }(isMountPoint)
-	isMountPoint = func(dir string) bool { return dir == "/tmp/.mount_CursorAbc" }
+	const translocation = "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/AppTranslocation/0B4D3F1C-77A2-4F43-9B0D-3E1A2C5D6F70"
+	isMountPoint = func(dir string) bool { return dir == "/tmp/.mount_CursorAbc" || dir == translocation }
 	for _, tc := range []struct {
 		p    model.Process
 		warn bool
@@ -448,6 +449,10 @@ func TestWarningsTempExecutable(t *testing.T) {
 		// macOS's per-user temporary folder, not its caches beside it.
 		{model.Process{PID: 9, Exe: "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/go-build1/exe/main", WorkingDir: "/Users/u"}, true},
 		{model.Process{PID: 9, Exe: "/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/C/com.apple.x/tool", WorkingDir: "/Users/u"}, false},
+		// An app opened from Downloads runs from Gatekeeper's translocation
+		// mount; a plain folder so named is just a folder.
+		{model.Process{PID: 9, Exe: translocation + "/d/Tool.app/Contents/MacOS/Tool", WorkingDir: "/"}, false},
+		{model.Process{PID: 9, Exe: "/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/T/AppTranslocation/FAKE/d/x.app/Contents/MacOS/x", WorkingDir: "/Users/u"}, true},
 		{model.Process{PID: 9, Exe: "/usr/bin/tmp/x", WorkingDir: "/home/u"}, false},
 		{model.Process{PID: 9, Exe: "/tmp/app", WorkingDir: "/srv", ContainerID: "abc"}, false},
 		{model.Process{PID: 9, WorkingDir: "/home/u"}, false},
