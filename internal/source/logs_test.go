@@ -25,27 +25,35 @@ func TestSupervisorLogs(t *testing.T) {
 func TestLaunchdLogs(t *testing.T) {
 	tests := []struct {
 		stdout, stderr, process, want string
+		pid                           int
+		whose                         string
 	}{
-		{"/var/log/backup.log", "/var/log/backup.err", "backup", "/var/log/backup.log (stdout), /var/log/backup.err (stderr)"},
-		{"/var/log/backup.log", "/var/log/backup.log", "backup", "/var/log/backup.log (stdout, stderr)"},
-		{"/var/log/backup.log", "", "backup", "/var/log/backup.log (stdout)"},
-		{"", "/var/log/backup.err", "backup", "/var/log/backup.err (stderr)"},
-		{"", "", "backup", `/usr/bin/log show --last 1h --predicate 'process == "backup"'`},
+		{"/var/log/backup.log", "/var/log/backup.err", "backup", "/var/log/backup.log (stdout), /var/log/backup.err (stderr)", 0, ""},
+		{"/var/log/backup.log", "/var/log/backup.log", "backup", "/var/log/backup.log (stdout, stderr)", 0, ""},
+		{"/var/log/backup.log", "", "backup", "/var/log/backup.log (stdout)", 0, ""},
+		{"", "/var/log/backup.err", "backup", "/var/log/backup.err (stderr)", 0, ""},
+		{"", "", "backup", `/usr/bin/log show --last 1h --predicate 'process == "backup"'`, 0, ""},
 		// The name is a predicate string in one shell word, whatever it holds.
-		{"", "", "it's", `/usr/bin/log show --last 1h --predicate 'process == "it'\''s"'`},
-		{"", "", `x'; touch ~/p; '`, `/usr/bin/log show --last 1h --predicate 'process == "x'\''; touch ~/p; '\''"'`},
-		{"", "", `a"b\c`, `/usr/bin/log show --last 1h --predicate 'process == "a\"b\\c"'`},
-		{"", "", "Caf\u00e9", "/usr/bin/log show --last 1h --predicate 'process == \"Caf\u00e9\"'"},
-		{"", "", "", ""},
+		{"", "", "it's", `/usr/bin/log show --last 1h --predicate 'process == "it'\''s"'`, 0, ""},
+		{"", "", `x'; touch ~/p; '`, `/usr/bin/log show --last 1h --predicate 'process == "x'\''; touch ~/p; '\''"'`, 0, ""},
+		{"", "", `a"b\c`, `/usr/bin/log show --last 1h --predicate 'process == "a\"b\\c"'`, 0, ""},
+		{"", "", "Caf\u00e9", "/usr/bin/log show --last 1h --predicate 'process == \"Caf\u00e9\"'", 0, ""},
+		{"", "", "", "", 0, ""},
 		// Output to /dev/null is discarded and the console isn't a file:
 		// the unified log is where to look.
-		{"/dev/null", "/dev/null", "sshd", `/usr/bin/log show --last 1h --predicate 'process == "sshd"'`},
-		{"/dev/console", "/dev/console", "kernelmanagerd", `/usr/bin/log show --last 1h --predicate 'process == "kernelmanagerd"'`},
-		{"/var/log/x.log", "/dev/null", "x", "/var/log/x.log (stdout)"},
+		{"/dev/null", "/dev/null", "sshd", `/usr/bin/log show --last 1h --predicate 'process == "sshd"'`, 0, ""},
+		{"/dev/console", "/dev/console", "kernelmanagerd", `/usr/bin/log show --last 1h --predicate 'process == "kernelmanagerd"'`, 0, ""},
+		{"/var/log/x.log", "/dev/null", "x", "/var/log/x.log (stdout)", 0, ""},
+		// A running process's own messages, by its PID: a name is shared.
+		{"", "", "Python", `/usr/bin/log show --last 1h --predicate 'processIdentifier == 4242'`, 4242, ""},
+		{"/var/log/x.log", "", "x", "/var/log/x.log (stdout)", 4242, ""},
+		// A process the job's own started: the files are the job's.
+		{"/var/log/x.log", "/var/log/x.err", "worker", "/var/log/x.log (its job's stdout), /var/log/x.err (its job's stderr)", 4243, "its job's "},
+		{"/var/log/x.log", "/var/log/x.log", "worker", "/var/log/x.log (its job's stdout, stderr)", 4243, "its job's "},
 	}
 	for _, tt := range tests {
-		if got := launchdLogs(tt.stdout, tt.stderr, tt.process); got != tt.want {
-			t.Errorf("launchdLogs(%q, %q, %q) = %q, want %q", tt.stdout, tt.stderr, tt.process, got, tt.want)
+		if got := launchdLogs(tt.stdout, tt.stderr, tt.whose, tt.process, tt.pid); got != tt.want {
+			t.Errorf("launchdLogs(%q, %q, %q, %d) = %q, want %q", tt.stdout, tt.stderr, tt.process, tt.pid, got, tt.want)
 		}
 	}
 }

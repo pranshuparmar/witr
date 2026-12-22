@@ -91,10 +91,8 @@ func (c socketPlist) loadedJob(port int) *SocketJob {
 				}
 				files := parseJobPrint(string(out))
 				plist := c.path // launchd's own path wins: the label may be loaded from another copy
-				if files.plist != "" {
-					if _, err := os.Stat(files.plist); err == nil {
-						plist = files.plist
-					}
+				if isPlistFile(files.plist) {
+					plist = files.plist
 				}
 				return &SocketJob{Info: jobInfo(labels[i], domain, plist, files), Program: program}
 			}

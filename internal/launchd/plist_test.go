@@ -149,15 +149,22 @@ func TestFormatCalendarInterval(t *testing.T) {
 		cal  map[string]int
 		want string
 	}{
-		{"empty", map[string]int{}, ""},
+		{"empty runs every minute", map[string]int{}, "every minute"},
 		{"hour and minute", map[string]int{"Hour": 9, "Minute": 30}, "at 09:30"},
 		{"hour only", map[string]int{"Hour": 14}, "at 14:00"},
 		{"minute only", map[string]int{"Minute": 5}, "at *:05"},
-		{"weekday only", map[string]int{"Weekday": 1}, "Mon"},
+		{"weekday only", map[string]int{"Weekday": 1}, "Mon at 00:00"},
+		{"day only", map[string]int{"Day": 1}, "day 1 at 00:00"},
+		{"month only", map[string]int{"Month": 3}, "month 3, day 1 at 00:00"},
+		{"month and weekday", map[string]int{"Month": 3, "Weekday": 0}, "Sun in month 3 at 00:00"},
+		{"month and hour", map[string]int{"Month": 3, "Hour": 9}, "month 3 at 09:00"},
+		{"weekday and minute", map[string]int{"Weekday": 0, "Minute": 15}, "Sun at *:15"},
 		{"weekday with time", map[string]int{"Weekday": 0, "Hour": 8, "Minute": 0}, "Sun at 08:00"},
 		{"weekday 7 is Sunday", map[string]int{"Weekday": 7, "Hour": 8, "Minute": 0}, "Sun at 08:00"},
 		{"weekday out of range", map[string]int{"Weekday": 8, "Hour": 8}, "at 08:00"},
-		{"month and day", map[string]int{"Month": 6, "Day": 15}, "month 6 day 15"},
+		{"only keys launchd doesn't know", map[string]int{"Weekday": 8}, ""},
+		{"month and day", map[string]int{"Month": 6, "Day": 15}, "month 6, day 15 at 00:00"},
+		{"weekday and day", map[string]int{"Weekday": 1, "Day": 15, "Hour": 6}, "Mon, day 15 at 06:00"},
 	}
 
 	for _, tc := range tests {
@@ -179,11 +186,15 @@ func TestFormatDuration(t *testing.T) {
 		want    string
 	}{
 		{30, "30s"},
-		{90, "1m"},
+		{90, "1m 30s"},
 		{300, "5m"},
 		{3600, "1h"},
+		{5400, "1h 30m"},
 		{7200, "2h"},
+		{86399, "23h 59m 59s"},
 		{86400, "1d"},
+		{129600, "1d 12h"},
+		{0, "0s"},
 	}
 
 	for _, tc := range tests {
@@ -204,7 +215,7 @@ func TestFormatTriggers(t *testing.T) {
 		QueueDirectories:      []string{"/var/q"},
 	}
 	want := []string{
-		"RunAtLoad (starts at login/boot)",
+		"RunAtLoad (starts when loaded)",
 		"StartInterval (every 5m)",
 		"StartCalendarInterval (Mon at 09:30)",
 		"WatchPaths: /etc/foo",
@@ -244,6 +255,65 @@ func TestDomainDescription(t *testing.T) {
 		info := &LaunchdInfo{Domain: tc.domain, PlistPath: tc.plist}
 		if got := info.DomainDescription(); got != tc.want {
 			t.Errorf("DomainDescription(%q, %q) = %q, want %q", tc.domain, tc.plist, got, tc.want)
+		}
+	}
+
+	// launchd's own type wins over the domain: apps (Terminal, VS Code) and
+	// XPC services run in gui/ and user/ without being Launch Agents.
+	for _, tc := range []struct {
+		info LaunchdInfo
+		want string
+	}{
+		{LaunchdInfo{Domain: "gui/501", JobType: "Submitted", App: true}, "App"},
+		{LaunchdInfo{Domain: "gui/501", JobType: "Submitted"}, "Submitted job"},
+		{LaunchdInfo{Domain: "user/501", JobType: "XPCService"}, "XPC service"},
+		{LaunchdInfo{Domain: "system", JobType: "XPCService"}, "XPC service"},
+		{LaunchdInfo{Domain: "gui/501", JobType: "LaunchAngel"}, "Launch Angel"},
+		{LaunchdInfo{Domain: "gui/501", JobType: "LaunchAgent"}, "Launch Agent"},
+		{LaunchdInfo{Domain: "system", JobType: "LaunchDaemon"}, "Launch Daemon"},
+		{LaunchdInfo{Domain: "system", JobType: "SomethingNew"}, "SomethingNew"},
+	} {
+		if got := tc.info.DomainDescription(); got != tc.want {
+			t.Errorf("DomainDescription(%+v) = %q, want %q", tc.info, got, tc.want)
+		}
+	}
+}
+
+// The job's type and spawn type, as launchctl print gives them for an app
+// (Terminal, macOS 27.2).
+func TestParseJobPrintType(t *testing.T) {
+	t.Parallel()
+	out := "gui/501/application.com.apple.Terminal.1152921500311915999.1152921500311916004 = {\n" +
+		"\tpath = (submitted by runningboardd.462)\n" +
+		"\ttype = Submitted\n" +
+		"\tmanaged_by = com.apple.runningboard\n" +
+		"\tspawn type = app (1)\n" +
+		"\tproperties = dataless file mode | wait for debugger | app | abandon process group | disable pointer auth\n" +
+		"}\n"
+	if got := parseJobPrint(out); got.kind != "Submitted" || !got.app || got.keepAlive != "" {
+		t.Errorf("parseJobPrint = %+v, want type Submitted, an app, no KeepAlive", got)
+	}
+	if got := parseJobPrint("x = {\n\ttype = LaunchAgent\n\tspawn type = daemon (3)\n}\n"); got.kind != "LaunchAgent" || got.app {
+		t.Errorf("parseJobPrint = %+v, want a LaunchAgent, not an app", got)
+	}
+}
+
+// launchd's path is the Plist File only when it's a file: an XPC service's is
+// its bundle, a submitted job's a note.
+func TestIsPlistFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	plist := filepath.Join(dir, "com.example.plist")
+	if err := os.WriteFile(plist, []byte("<plist/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(dir, "CursorUIViewService.xpc")
+	if err := os.Mkdir(bundle, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{plist: true, bundle: false, "(submitted by runningboardd.462)": false, "": false} {
+		if got := isPlistFile(path); got != want {
+			t.Errorf("isPlistFile(%q) = %v, want %v", path, got, want)
 		}
 	}
 }
@@ -308,6 +378,7 @@ func TestParseDomainJobs(t *testing.T) {
 		         0      -     com.apple.idle
 		         -     78     com.apple.never
 		     12668      0     application.com.microsoft.VSCode.1152921500311915999.1152921500311916004
+		       735      0     witre2e label with spaces
 	}
 	endpoints = {
 		"com.apple.x" = {
@@ -317,9 +388,22 @@ func TestParseDomainJobs(t *testing.T) {
 }
 `
 	got := parseDomainJobs(out)
-	want := map[int]string{1109: "com.apple.Finder", 12668: "application.com.microsoft.VSCode.1152921500311915999.1152921500311916004"}
+	want := map[int]string{1109: "com.apple.Finder", 12668: "application.com.microsoft.VSCode.1152921500311915999.1152921500311916004", 735: "witre2e label with spaces"}
 	if !maps.Equal(got, want) {
 		t.Errorf("parseDomainJobs = %v, want %v", got, want)
+	}
+}
+
+// launchctl list separates its columns with tabs; a label keeps its spaces.
+func TestListedJob(t *testing.T) {
+	out := "PID\tStatus\tLabel\n" +
+		"735\t0\twitre2e label with spaces\n" +
+		"1109\t-\tcom.apple.Finder\n" +
+		"-\t0\tcom.apple.idle\n"
+	for pid, want := range map[int]string{735: "witre2e label with spaces", 1109: "com.apple.Finder", 999: ""} {
+		if got := listedJob(out, pid); got != want {
+			t.Errorf("listedJob(%d) = %q, want %q", pid, got, want)
+		}
 	}
 }
 
@@ -393,6 +477,8 @@ func TestCleanLabel(t *testing.T) {
 		"com.apple.Finder":     "com.apple.Finder",
 		"com.apple.Dock.agent": "com.apple.Dock.agent",
 		"application.123":      "123",
+		"com.apple.mdworker.shared.0E000000-0700-0000-0000-000000000000": "com.apple.mdworker.shared",
+		"com.example.job.2024": "com.example.job.2024",
 	} {
 		if got := CleanLabel(in); got != want {
 			t.Errorf("CleanLabel(%q) = %q, want %q", in, got, want)
@@ -470,6 +556,15 @@ func TestGetLaunchdInfoPrefersLaunchdsPlist(t *testing.T) {
 	if info.PlistPath != daemonPlist || info.StandardOutPath != "/var/log/daemon.log" {
 		t.Errorf("got plist %q, stdout %q; want %q, /var/log/daemon.log", info.PlistPath, info.StandardOutPath, daemonPlist)
 	}
+
+	// A path that is no plist file (an XPC service's bundle, a deleted plist):
+	// another job's plist of the same label isn't this one's.
+	printedJobs.mu.Lock()
+	printedJobs.entries["system/"+label] = cacheEntry[jobFiles]{jobFiles{plist: filepath.Join(dir, "gone.plist")}, time.Now()}
+	printedJobs.mu.Unlock()
+	if info, err = GetLaunchdInfo(4242); err != nil || info.PlistPath != "" || info.StandardOutPath != "" {
+		t.Errorf("no plist file at launchd's path: plist %q, stdout %q, %v; want none", info.PlistPath, info.StandardOutPath, err)
+	}
 }
 
 // A plist that can't be parsed still leaves the output files launchd knows.
@@ -482,5 +577,113 @@ func TestJobInfoKeepsOutputFilesOnParseError(t *testing.T) {
 	info := jobInfo("com.example.broken", "system", path, files)
 	if info.PlistPath != path || info.StandardOutPath != files.stdout || info.StandardErrorPath != files.stderr {
 		t.Errorf("got plist %q, output %q, %q; want %q, %q, %q", info.PlistPath, info.StandardOutPath, info.StandardErrorPath, path, files.stdout, files.stderr)
+	}
+}
+
+// What starts a loaded job, as launchd has it: RunAtLoad in properties, the
+// run interval, and the calendar entries as event triggers, in the plist's
+// order though launchd prints them last first (taken from macOS 27.2).
+func TestParseJobPrintSchedule(t *testing.T) {
+	t.Parallel()
+	out := "gui/501/witraudit.trig = {\n" +
+		"\tpath = /Users/me/plists/witraudit.trig.plist\n" +
+		"\tevent triggers = {\n" +
+		"\t\twitraudit.trig.268435482 => {\n" +
+		"\t\t\tkeepalive = 0\n" +
+		"\t\t\tservice = witraudit.trig\n" +
+		"\t\t\tstream = com.apple.launchd.calendarinterval\n" +
+		"\t\t\tmonitor = com.apple.UserEventAgent-Aqua\n" +
+		"\t\t\tdescriptor = {\n" +
+		"\t\t\t\t\"Minute\" => 45\n" +
+		"\t\t\t\t\"Hour\" => 4\n" +
+		"\t\t\t\t\"Day\" => 2\n" +
+		"\t\t\t}\n" +
+		"\t\t}\n" +
+		"\t\twitraudit.trig.268435481 => {\n" +
+		"\t\t\tkeepalive = 0\n" +
+		"\t\t\tstream = com.apple.launchd.calendarinterval\n" +
+		"\t\t\tdescriptor = {\n" +
+		"\t\t\t\t\"Minute\" => 15\n" +
+		"\t\t\t\t\"Hour\" => 3\n" +
+		"\t\t\t\t\"Weekday\" => 1\n" +
+		"\t\t\t}\n" +
+		"\t\t}\n" +
+		"\t\tcom.apple.notifyd.matching.x => {\n" +
+		"\t\t\tstream = com.apple.notifyd.matching\n" +
+		"\t\t\tdescriptor = {\n" +
+		"\t\t\t\t\"Notification\" => \"x\"\n" +
+		"\t\t\t}\n" +
+		"\t\t}\n" +
+		"\t}\n" +
+		"\tevent channels = {\n" +
+		"\t\t\"com.apple.launchd.calendarinterval\" = {\n" +
+		"\t\t\tport = 0x10b87b\n" +
+		"\t\t}\n" +
+		"\t}\n" +
+		"\trun interval = 5400 seconds\n" +
+		"\tproperties = runatload | inferred program\n" +
+		"}\n"
+	got := parseJobPrint(out)
+	if !got.loaded || !got.runAtLoad || got.runInterval != 5400 || got.calendar != "Mon at 03:15; day 2 at 04:45" {
+		t.Errorf("parseJobPrint = %+v; want loaded, RunAtLoad, 5400 s, Mon at 03:15; day 2 at 04:45", got)
+	}
+	paths := parseJobPrint("gui/501/w = {\n\tevent triggers = {\n" +
+		"\t\tcom.apple.launchd.WatchPaths => {\n\t\t\tkeepalive = 0\n\t\t\tdescriptor = {\n" +
+		"\t\t\t\t\"WatchPaths\" => [\n\t\t\t\t\t0 = \"/etc/loaded.conf\"\n\t\t\t\t\t1 = \"/tmp/a = b\"\n\t\t\t\t]\n\t\t\t}\n\t\t}\n" +
+		"\t\tcom.apple.launchd.QueueDirectories => {\n\t\t\tdescriptor = {\n" +
+		"\t\t\t\t\"QueueDirectories\" => [\n\t\t\t\t\t0 = \"/var/spool/q\"\n\t\t\t\t]\n\t\t\t}\n\t\t}\n" +
+		"\t}\n\tproperties = inferred program\n}\n")
+	if paths.watchPaths != "/etc/loaded.conf\n/tmp/a = b" || paths.queueDirectories != "/var/spool/q" || paths.keepAlive != "" {
+		t.Errorf("watched paths = %+v; want /etc/loaded.conf, /tmp/a = b and /var/spool/q", paths)
+	}
+	if got := parseJobPrint("gui/501/x = {\n\tpath = /x.plist\n}\n"); got.loaded || got.runAtLoad || got.runInterval != 0 || got.calendar != "" {
+		t.Errorf("no properties: %+v, want nothing loaded", got)
+	}
+}
+
+// A plist edited after the job was loaded: launchd's settings win, as they
+// are what it runs the job with, and so do its output files. Without the
+// properties line, launchd said nothing, and the plist's settings stay.
+func TestJobInfoLoadedSettingsWin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "witraudit.trig.plist")
+	plist := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+	<key>Label</key><string>witraudit.trig</string>
+	<key>StartInterval</key><integer>600</integer>
+	<key>StartCalendarInterval</key><dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>21</integer><key>Minute</key><integer>30</integer></dict>
+	<key>StandardOutPath</key><string>/tmp/plist.out</string>
+</dict></plist>`
+	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded := jobFiles{plist: path, stdout: "/tmp/launchd.out", loaded: true, runAtLoad: true, runInterval: 5400, calendar: "Mon at 03:15"}
+	info := jobInfo("witraudit.trig", "gui/501", path, loaded)
+	if !info.RunAtLoad || info.StartInterval != 5400 || info.StartCalendarInterval != "Mon at 03:15" || info.StandardOutPath != "/tmp/launchd.out" {
+		t.Errorf("loaded job: %+v", info)
+	}
+	info = jobInfo("witraudit.trig", "gui/501", path, jobFiles{plist: path})
+	if info.RunAtLoad || info.StartInterval != 600 || info.StartCalendarInterval != "Fri at 21:30" || info.StandardOutPath != "/tmp/plist.out" {
+		t.Errorf("launchd said nothing: %+v", info)
+	}
+}
+
+// The job's name is launchd's, not the Label its plist file has now: the
+// file can have been edited since, and launchd adds a UUID to the label of
+// each instance of a job it runs several times.
+func TestJobInfoKeepsLoadedLabel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "com.example.job.plist")
+	plist := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+	<key>Label</key><string>com.example.edited</string>
+	<key>Comment</key><string>nightly</string>
+</dict></plist>`
+	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"com.example.job", "com.example.job.0E000000-0700-0000-0000-000000000000"} {
+		info := jobInfo(label, "gui/501", path, jobFiles{plist: path})
+		if info.Label != label || info.Comment != "nightly" {
+			t.Errorf("jobInfo(%q) = label %q, comment %q, want launchd's label and the plist's comment", label, info.Label, info.Comment)
+		}
 	}
 }

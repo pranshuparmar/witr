@@ -221,11 +221,15 @@ func shellWord(s string) string {
 }
 
 // launchdLogs names the files a job's output goes to. Without them, launchd
-// discards the output, and what the job logs is in the unified log. The log
-// tool is named by its path: in zsh, macOS's default shell, "log" is a
-// builtin. The process's name is a string in the predicate, which is one word
-// for the shell, so any name pastes as it is.
-func launchdLogs(stdout, stderr, process string) string {
+// discards the output, and what the job logs is in the unified log: the
+// running process's own messages by its PID, since a name is shared by every
+// program of its kind (every Python script logs as "Python"), else, for a
+// job with no process, its program's. The log tool is named by its path: in
+// zsh, macOS's default shell, "log" is a builtin. A name is a string in the
+// predicate, which is one word for the shell, so any name pastes as it is.
+// whose goes before each stream's name: "its job's " for a process the job's
+// own started, whose streams they needn't be.
+func launchdLogs(stdout, stderr, whose, process string, pid int) string {
 	// Output sent to /dev/null is discarded, and the console isn't a file
 	// to read: neither says where to look.
 	if stdout == "/dev/null" || stdout == "/dev/console" {
@@ -236,13 +240,15 @@ func launchdLogs(stdout, stderr, process string) string {
 	}
 	switch {
 	case stdout != "" && stdout == stderr:
-		return stdout + " (stdout, stderr)"
+		return stdout + " (" + whose + "stdout, stderr)"
 	case stdout != "" && stderr != "":
-		return stdout + " (stdout), " + stderr + " (stderr)"
+		return stdout + " (" + whose + "stdout), " + stderr + " (" + whose + "stderr)"
 	case stdout != "":
-		return stdout + " (stdout)"
+		return stdout + " (" + whose + "stdout)"
 	case stderr != "":
-		return stderr + " (stderr)"
+		return stderr + " (" + whose + "stderr)"
+	case pid > 0:
+		return "/usr/bin/log show --last 1h --predicate " + shellWord("processIdentifier == "+strconv.Itoa(pid))
 	case process != "":
 		return "/usr/bin/log show --last 1h --predicate " + shellWord("process == "+predicateString(process))
 	}
