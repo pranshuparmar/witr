@@ -8,12 +8,15 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 var (
 	shellCache     map[string]bool
 	shellCacheOnce sync.Once
+	// rcPidfileDisowns is proc.RcPidfileDisowns; a variable for tests.
+	rcPidfileDisowns = proc.RcPidfileDisowns
 )
 
 // loadShellsFromEtc reads /etc/shells and returns a map of valid shells
@@ -76,24 +79,23 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 		}
 	}
 
-	// Priority 2: a direct child of init with no shell above it, whose name
-	// is an rc.d script's. Anything else adopted by init (a nohup'd job, a
-	// daemon whose starter exited) is left to detectInit: without a script
-	// there's no service to name.
+	// Priority 2: a direct child of init with no shell above the target, whose
+	// name is an rc.d script's, unless the service's pidfile says it isn't its
+	// process (a server started by hand under the service's name). What it
+	// started (nginx's workers, inetd's programs) is the service's too, as
+	// with a pidfile. Anything else adopted by init (a nohup'd job, a daemon
+	// whose starter exited) is left to detectInit: without a script there's
+	// no service to name.
 	if len(ancestry) >= 2 {
-		target := ancestry[len(ancestry)-1]
 		shells := getShells()
-
-		hasShell := false
-		for i := 0; i < len(ancestry)-1; i++ {
-			if shells[filepath.Base(ancestry[i].Command)] {
-				hasShell = true
-				break
+		for _, p := range ancestry[:len(ancestry)-1] {
+			if shells[filepath.Base(p.Command)] {
+				return nil
 			}
 		}
 
-		if target.PPID == 1 && !hasShell {
-			if path := resolveRcScript(target.Command); path != "" {
+		if top := ancestry[1]; top.PPID == 1 {
+			if path := resolveRcScript(top.Command); path != "" && !rcPidfileDisowns(filepath.Base(path), top.PID) {
 				return &model.Source{
 					Type:        model.SourceBsdRc,
 					Name:        filepath.Base(path),

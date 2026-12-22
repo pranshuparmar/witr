@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,7 @@ var rcScriptDirs = []string{"/etc/rc.d", "/usr/local/etc/rc.d"}
 // rcService is what an rc.d script says about its service.
 type rcService struct {
 	name    string // the script's, which is the service's
+	rcName  string // what the script calls itself (name=), which names its jail
 	program string // what its process runs: procname, else command ("" when the script doesn't say)
 	interp  string // command_interpreter, when the program is a script
 }
@@ -49,6 +51,7 @@ var loadRcScripts = sync.OnceValue(func() rcScripts {
 			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 			if err == nil && len(data) <= 1<<20 {
 				pidfile, svc.program, svc.interp = scriptService(string(data))
+				svc.rcName = scriptName(string(data))
 			}
 			if _, seen := s.byName[svc.name]; !seen {
 				s.byName[svc.name] = svc
@@ -64,7 +67,40 @@ var loadRcScripts = sync.OnceValue(func() rcScripts {
 var (
 	rcAssign  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=("([^"]*)"|'([^']*)'|(\S*))\s*(#.*)?$`)
 	rcDefault = regexp.MustCompile(`^:\s+"?\$\{([A-Za-z_][A-Za-z0-9_]*):?=([^}]*)\}"?\s*$`)
+	rcFunc    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*\(\)`)
 )
+
+// scriptName is the name an rc.d script gives itself (name=), which can
+// differ from its file's: mysql-server's is mysql. "" when it has none, or one
+// the shell works out (${0##*/}).
+func scriptName(script string) string {
+	for line := range strings.Lines(script) {
+		if m := rcAssign.FindStringSubmatch(strings.TrimRight(line, "\r\n")); m != nil && m[1] == "name" {
+			if name := m[3] + m[4] + m[5]; !strings.ContainsAny(name, "$`") {
+				return name
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// jailName is the service jail rc.subr runs svc in: svcj-${name}.
+func (svc rcService) jailName() string {
+	if svc.rcName != "" {
+		return "svcj-" + svc.rcName
+	}
+	return "svcj-" + svc.name
+}
+
+// ServiceJail is the name of the jail the rc.d service runs in when
+// <name>_svcj is set.
+func ServiceJail(service string) string {
+	if svc, ok := loadRcScripts().byName[service]; ok {
+		return svc.jailName()
+	}
+	return "svcj-" + service
+}
 
 // scriptPidfile returns the pidfile an rc.d script declares; see
 // scriptService.
@@ -82,8 +118,18 @@ func scriptPidfile(script string) string {
 func scriptService(script string) (pidfile, program, interp string) {
 	vars := map[string]string{}
 	raw := map[string]string{}
+	// branch holds what if/else branches outside functions assign, for the
+	// pidfile only: MariaDB's script sets its pidfile's folder in one.
+	branch := map[string][]string{}
+	inFunc := false
 	for line := range strings.Lines(script) {
-		line = strings.TrimRight(line, "\r\n")
+		line = fillHostname(strings.TrimRight(line, "\r\n"))
+		switch {
+		case rcFunc.MatchString(line):
+			inFunc = true
+		case line == "}":
+			inFunc = false
+		}
 		if m := rcDefault.FindStringSubmatch(line); m != nil {
 			if _, set := vars[m[1]]; !set {
 				vars[m[1]] = strings.Trim(m[2], `"'`)
@@ -92,6 +138,9 @@ func scriptService(script string) (pidfile, program, interp string) {
 		}
 		m := rcAssign.FindStringSubmatch(line)
 		if m == nil {
+			if m := rcAssign.FindStringSubmatch(strings.TrimLeft(line, " \t")); m != nil && !inFunc {
+				branch[m[1]] = append(branch[m[1]], m[3]+m[4]+m[5])
+			}
 			continue
 		}
 		val := m[3] + m[4] + m[5]
@@ -115,14 +164,70 @@ func scriptService(script string) (pidfile, program, interp string) {
 		}
 		return out
 	}
-	if p := expand(raw["pidfile"]); filepath.IsAbs(p) {
-		pidfile = filepath.Clean(p)
+	pvars := maps.Clone(vars)
+	if p := branchValues(raw, pvars, branch); p != "" {
+		if p, ok := expandRc(p, pvars, 0); ok && filepath.IsAbs(p) {
+			pidfile = filepath.Clean(p)
+		}
 	}
 	program = expand(vars["procname"])
 	if program == "" {
 		program = expand(vars["command"])
 	}
 	return pidfile, program, expand(vars["command_interpreter"])
+}
+
+// branchValues returns the script's pidfile setting, from its top level or
+// else the one value its branches all give it, and fills vars with what the
+// branches alone give a variable, when they agree, read with the variable
+// itself unset (MariaDB's mysql_pidfile=${mysql_pidfile:-/var/run/mysql/mysqld.pid}).
+func branchValues(raw, vars map[string]string, branch map[string][]string) string {
+	agreed := func(vals []string) (string, bool) {
+		for _, v := range vals[1:] {
+			if v != vals[0] {
+				return "", false
+			}
+		}
+		return vals[0], true
+	}
+	names := slices.Sorted(maps.Keys(branch))
+	for _, name := range names {
+		if _, set := vars[name]; set || name == "pidfile" {
+			continue
+		}
+		if v, ok := agreed(branch[name]); ok {
+			if out, ok := expandRc(v, vars, 0); ok {
+				vars[name] = out
+			}
+		}
+	}
+	if p, set := raw["pidfile"]; set {
+		return p
+	}
+	if vals := branch["pidfile"]; len(vals) > 0 {
+		if v, ok := agreed(vals); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// hostname is the host's name, for scripts that ask hostname(1); a variable
+// for tests.
+var hostname = os.Hostname
+
+// fillHostname puts the host's name where a script line asks hostname(1) for
+// it, as mysql-server does for its pidfile.
+func fillHostname(line string) string {
+	if !strings.Contains(line, "hostname") {
+		return line
+	}
+	host, err := hostname()
+	if err != nil || host == "" {
+		return line
+	}
+	return strings.NewReplacer("`/bin/hostname`", host, "`hostname`", host,
+		"$(/bin/hostname)", host, "$(hostname)", host).Replace(line)
 }
 
 // expandRc fills in ${v}, $v, ${v:-default} and ${v:=default} (defaults may
@@ -283,6 +388,41 @@ func RcServicePID(name string) int {
 	return 0
 }
 
+// RcPidfileDisowns reports whether the rc.d service name's pidfiles say pid
+// isn't its process: none names pid, and one names another process that runs
+// what the script starts (runsService), so the service runs as that one. A
+// pidfile that is missing or that witr can't read says nothing: a service
+// can keep its pidfile elsewhere (rc.conf's <name>_pidfile, a profile, an
+// instance such as moused's per device).
+func RcPidfileDisowns(name string, pid int) bool {
+	s := loadRcScripts()
+	var paths []string
+	for p, ps := range s.byPidfile {
+		if ps.name == name {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		paths = []string{"/var/run/" + name + ".pid"}
+	}
+	svc, ok := s.byName[name]
+	if !ok {
+		svc = rcService{name: name}
+	}
+	disowned := false
+	for _, p := range paths {
+		owner, err := pidfileOwner(p)
+		switch {
+		case err != nil || owner <= 0:
+		case owner == pid:
+			return false
+		case runsService(owner, svc):
+			disowned = true
+		}
+	}
+	return disowned
+}
+
 // processNames is a process's kernel name and arguments; a variable for
 // tests.
 var processNames = func(pid int) (comm string, argv []string) {
@@ -330,12 +470,12 @@ var (
 // inServiceJail reports whether pid runs where svc's script looks for it.
 // check_pidfile counts only a process that ps shows with JID 0, in rc.subr's
 // own jail, or, for a service run in a jail of its own (<name>_svcj), one in
-// that jail, svcj-<name>. So a jailed process whose PID is in the host's
-// pidfile isn't the host's service. A JID that can't be read rules nothing
-// out.
+// that jail, svcj-<name> by the script's own name. So a jailed process whose
+// PID is in the host's pidfile isn't the host's service. A JID that can't be
+// read rules nothing out.
 func inServiceJail(pid int, svc rcService) bool {
 	jid, ok := processJail(pid)
-	return !ok || jid == 0 || jailName(jid) == "svcj-"+svc.name
+	return !ok || jid == 0 || jailName(jid) == svc.jailName()
 }
 
 // isProgram reports whether a process whose first argument is arg0 and whose
@@ -356,16 +496,22 @@ func isProgram(arg0, comm, program string) bool {
 
 // readPidfile reads the PID on a pidfile's first line; 0 when it can't.
 func readPidfile(path string) int {
+	pid, _ := pidfileOwner(path)
+	return pid
+}
+
+// pidfileOwner reads the PID in a pidfile: 0 for one that holds none.
+func pidfileOwner(path string) (int, error) {
 	// The folder may be the service user's (/var/run/redis), who could
 	// swap in a FIFO or a link between a check and a plain read.
 	data, err := safefile.Read(path, 4096)
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	line, _, _ := strings.Cut(string(data), "\n")
 	pid, err := strconv.Atoi(strings.TrimSpace(line))
 	if err != nil || pid <= 0 {
-		return 0
+		return 0, nil
 	}
-	return pid
+	return pid, nil
 }

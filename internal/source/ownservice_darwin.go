@@ -17,7 +17,8 @@ var launchdJob = func(pid int) bool {
 // launchd job's own process: launchd started it and has a job for it. An
 // orphan launchd adopted has none. launchd is asked only then, so a shell in
 // a terminal costs no launchctl call.
-func ownService(top, starter model.Process) bool {
+func ownService(ancestry []model.Process, i int) bool {
+	top, starter := ancestry[i], ancestry[i-1]
 	return starter.PID == 1 && top.PPID == 1 && launchdJob(top.PID)
 }
 

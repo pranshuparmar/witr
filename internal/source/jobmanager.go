@@ -192,7 +192,13 @@ func runBy(src model.Source) (how, service string) {
 		}
 	case model.SourceBsdRc:
 		if src.Name != "" {
-			return "rc.d runs as " + src.Name, src.Name
+			how := "rc.d runs as " + src.Name
+			// Only a pidfile (Details.service) shows that the service's own
+			// process is meant; one started by hand has the same name.
+			if src.Details["service"] == "" {
+				how += ", going by the name"
+			}
+			return how, src.Name
 		}
 	case model.SourceWindowsService:
 		if src.Name != "" {

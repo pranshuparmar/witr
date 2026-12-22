@@ -32,6 +32,26 @@ func TestJailedProcessIsContainer(t *testing.T) {
 	}
 }
 
+// A service jail (svcj-<name>) is where the rc.d service <name> runs its
+// program: the service is the source, the jail stays on the Container line.
+func TestServiceJailIsTheService(t *testing.T) {
+	redis := model.Process{PID: 90, PPID: 1, Command: "redis-server", Service: "redis", ContainerRuntime: "jail", ContainerID: "4", Container: "jail: svcj-redis"}
+	chain := []model.Process{{PID: 1, Command: "init"}, redis}
+	if src := detectContainer(chain); src != nil {
+		t.Errorf("detectContainer = %+v, want none for a service jail", src)
+	}
+	child := model.Process{PID: 91, PPID: 90, Command: "sh", ContainerRuntime: "jail", ContainerID: "4", Container: "jail: svcj-redis"}
+	if src := detectContainer(append(chain, child)); src != nil {
+		t.Errorf("detectContainer = %+v, want none for the service's child", src)
+	}
+	// Another service's jail, or no service: the jail is the source.
+	other := redis
+	other.Service = "memcached"
+	if src := detectContainer([]model.Process{chain[0], other}); src == nil || src.Name != "jail" {
+		t.Errorf("detectContainer = %+v, want the jail", src)
+	}
+}
+
 // A supervisor is named by a process's program (its command line's first
 // word, or an interpreter's script), not by any word of its command line: a
 // file or folder named after one isn't it.

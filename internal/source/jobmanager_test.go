@@ -245,7 +245,9 @@ func TestRunBy(t *testing.T) {
 		{model.Source{Type: model.SourceSystemd, Name: "init.scope"}, "", ""},
 		{model.Source{Type: model.SourceLaunchd, Name: "com.vix.cron"}, "launchd runs as com.vix.cron", "com.vix.cron"},
 		{model.Source{Type: model.SourceLaunchd, Name: "launchd"}, "", ""},
-		{model.Source{Type: model.SourceBsdRc, Name: "cron"}, "rc.d runs as cron", "cron"},
+		{model.Source{Type: model.SourceBsdRc, Name: "cron", Details: map[string]string{"service": "cron"}}, "rc.d runs as cron", "cron"},
+		// Matched by its name alone: it may have been started by hand.
+		{model.Source{Type: model.SourceBsdRc, Name: "monit"}, "rc.d runs as monit, going by the name", "monit"},
 		{model.Source{Type: model.SourceWindowsService, Name: "MyApp"}, "runs as the Windows service MyApp", "MyApp"},
 		{model.Source{Type: model.SourceSupervisor, Name: "supervisord", Details: map[string]string{"pid": "900"}}, "supervisord (pid 900) started", ""},
 		{model.Source{Type: model.SourceShell, Name: "bash", Description: "tmux session 'work'"}, "was started from bash (tmux session 'work')", ""},

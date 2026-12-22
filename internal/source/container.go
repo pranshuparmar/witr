@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -63,8 +65,10 @@ func detectContainer(ancestry []model.Process) *model.Source {
 	// the Container line still names the snap.
 	if len(ancestry) > 0 {
 		target := ancestry[len(ancestry)-1]
-		// A jailed process: the kernel records its jail (FreeBSD).
-		if target.ContainerRuntime == "jail" {
+		// A jailed process: the kernel records its jail (FreeBSD). A
+		// service jail (svcj-<name>) is only where the rc.d service <name>
+		// runs its program: the service started it.
+		if target.ContainerRuntime == "jail" && !inServiceJail(ancestry) {
 			return &model.Source{
 				Type: model.SourceContainer,
 				Name: "jail",
@@ -86,6 +90,16 @@ func detectContainer(ancestry []model.Process) *model.Source {
 	}
 
 	return nil
+}
+
+// inServiceJail reports whether the target runs in the service jail of an
+// rc.d service the chain holds, which FreeBSD names svcj-<name>.
+func inServiceJail(ancestry []model.Process) bool {
+	jail, ok := strings.CutPrefix(ancestry[len(ancestry)-1].Container, "jail: ")
+	if !ok || !strings.HasPrefix(jail, "svcj-") {
+		return false
+	}
+	return slices.ContainsFunc(ancestry, func(p model.Process) bool { return p.Service != "" && proc.ServiceJail(p.Service) == jail })
 }
 
 var containerIDPattern = regexp.MustCompile("[0-9a-f]{64}")

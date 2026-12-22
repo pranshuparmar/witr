@@ -35,6 +35,15 @@ func TestDetectShellRcWrapper(t *testing.T) {
 		{"script rc.d ran with &", []model.Process{initProc,
 			{PID: 10, PPID: 1, Command: "sh", Cmdline: "sh /usr/local/libexec/app.sh", Service: "app", ParentExited: true},
 			{PID: 11, PPID: 10, Command: "sleep"}}, ""},
+		// mysql-server: daemon -c -f became mysqld_safe; the pidfile names
+		// mysqld below it.
+		{"pidfile names the program below", []model.Process{initProc,
+			{PID: 10, PPID: 1, Command: "sh", Cmdline: "/bin/sh /usr/local/bin/mysqld_safe --basedir=/usr/local"},
+			{PID: 11, PPID: 10, Command: "mysqld", Service: "mysql-server"}}, ""},
+		{"wrapper run from a terminal", []model.Process{initProc,
+			{PID: 9, PPID: 1, Command: "sshd"},
+			{PID: 10, PPID: 9, Command: "sh", Cmdline: "/bin/sh /usr/local/bin/mysqld_safe"},
+			{PID: 11, PPID: 10, Command: "mysqld", Service: "mysql-server"}}, "sh"},
 		{"nohup job adopted by init", []model.Process{initProc,
 			{PID: 10, PPID: 1, Command: "sh", ParentExited: true},
 			{PID: 11, PPID: 10, Command: "sleep"}}, "sh"},

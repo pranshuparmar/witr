@@ -185,7 +185,7 @@ func serviceWrapper(ancestry []model.Process, i int) bool {
 		}
 		top--
 	}
-	return top > 0 && ownService(ancestry[top], ancestry[top-1])
+	return top > 0 && ownService(ancestry, top)
 }
 
 // wrapperLink reports whether p is a shell or runtime the walk in

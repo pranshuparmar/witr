@@ -50,3 +50,57 @@ func TestResolveRcScriptRejectsPaths(t *testing.T) {
 		}
 	}
 }
+
+// B4 (bughunt 0.4.1): nginx started by hand (parent init) isn't the nginx
+// service when the service's pidfile says it isn't running or names
+// another PID.
+func TestBsdRcHandStartedServer(t *testing.T) {
+	withRcDirs(t, "nginx")
+	old := rcPidfileDisowns
+	t.Cleanup(func() { rcPidfileDisowns = old })
+	chain := []model.Process{{PID: 1, Command: "init"}, {PID: 900, PPID: 1, Command: "nginx"}}
+	rcPidfileDisowns = func(string, int) bool { return true }
+	if src := detectBsdRc(chain); src != nil {
+		t.Errorf("detectBsdRc = %+v, want none: the pidfile disowns it", src)
+	}
+	rcPidfileDisowns = func(string, int) bool { return false }
+	if src := detectBsdRc(chain); src == nil || src.Name != "nginx" {
+		t.Errorf("detectBsdRc = %+v, want nginx", src)
+	}
+}
+
+// A service credited by name covers what it started, as one found by its
+// pidfile does: nginx's workers aren't init's when their master is nginx's.
+func TestBsdRcByNameCoversChildren(t *testing.T) {
+	withRcDirs(t, "nginx", "worker")
+	old := rcPidfileDisowns
+	t.Cleanup(func() { rcPidfileDisowns = old })
+	disowned := false
+	rcPidfileDisowns = func(_ string, pid int) bool {
+		if pid != 900 {
+			t.Errorf("asked about pid %d, want the master's, 900", pid)
+		}
+		return disowned
+	}
+	master := model.Process{PID: 900, PPID: 1, Command: "nginx"}
+	chain := []model.Process{{PID: 1, Command: "init"}, master, {PID: 901, PPID: 900, Command: "nginx"}}
+	if src := detect(chain); src.Type != model.SourceBsdRc || src.Name != "nginx" || src.UnitFile == "" {
+		t.Errorf("worker: %+v, want nginx (bsdrc) as its master", src)
+	}
+	disowned = true
+	if src := detect(chain); src.Type != model.SourceInit {
+		t.Errorf("worker of a disowned master: %+v, want init", src)
+	}
+	// Only the process init holds can be the service's: a child of
+	// something else doesn't become one by its name.
+	disowned = false
+	other := []model.Process{{PID: 1, Command: "init"}, {PID: 900, PPID: 1, Command: "launcher"}, {PID: 901, PPID: 900, Command: "worker"}}
+	if src := detect(other); src.Type != model.SourceInit {
+		t.Errorf("a child named as a script: %+v, want init", src)
+	}
+	// A shell in between is what started the target.
+	shell := []model.Process{{PID: 1, Command: "init"}, master, {PID: 901, PPID: 900, Command: "sh"}, {PID: 902, PPID: 901, Command: "logger"}}
+	if src := detectBsdRc(shell); src != nil {
+		t.Errorf("below a shell: %+v, want none", src)
+	}
+}
