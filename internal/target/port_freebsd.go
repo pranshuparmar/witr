@@ -74,6 +74,9 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 	return addressToPIDs, nil
 }
 
+// vnetHidden is procpkg.VnetSocketsHidden; a variable for tests.
+var vnetHidden = procpkg.VnetSocketsHidden
+
 // parentPID is procpkg.ParentPID; a variable for tests.
 var parentPID = procpkg.ParentPID
 
@@ -94,12 +97,16 @@ func resolvePortNetstat(port int) ([]int, error) {
 // portNotFound is the error for a port no socket witr can see is on. Where
 // the system hides other users' sockets, or those of processes in jails, from
 // this user, the kernel leaves them out of sockstat and netstat alike, so the
-// port may only look free: the message says so, and that sudo can check.
+// port may only look free: the message says so, and that sudo can check. A
+// jail with a network stack of its own (VNET) keeps its sockets out of the
+// host's list, and only root can read them.
 func portNotFound(port int) error {
-	switch setting := othersHidden(); setting {
-	case "":
+	switch setting := othersHidden(); {
+	case setting == "" && vnetHidden():
+		return NotFound("no process listening on port %d that you can see: jails with a network stack of their own (VNET) keep their sockets apart (sudo can check them)", port)
+	case setting == "":
 		return NotFound("no process listening on port %d", port)
-	case "security.bsd.see_jail_proc":
+	case setting == "security.bsd.see_jail_proc":
 		return NotFound("no process listening on port %d that you can see: %s=0 hides the sockets of processes in jails (sudo can check them)", port, setting)
 	default:
 		return NotFound("no process listening on port %d that you can see: %s=0 hides other users' sockets (sudo can check them)", port, setting)

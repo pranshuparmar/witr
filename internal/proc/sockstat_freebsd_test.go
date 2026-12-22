@@ -133,3 +133,19 @@ func TestListOpenPortsOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestParseVnetJails(t *testing.T) {
+	out := "jid=1 vnet=inherit\njid=3 vnet=new\njid=4 vnet=1\njid=5\n"
+	if got := parseVnetJails(out); !slices.Equal(got, []string{"3", "4"}) {
+		t.Errorf("parseVnetJails = %v, want [3 4]", got)
+	}
+}
+
+// Socket IDs count per network stack: a VNET jail's are kept apart from the
+// host's.
+func TestInJailStack(t *testing.T) {
+	rows := inJailStack("3", []SockstatRow{{PID: 9, ID: "77"}, {PID: 10}})
+	if rows[0].ID != "jail 3 77" || rows[1].ID != "jail 3 " {
+		t.Errorf("inJailStack = %+v", rows)
+	}
+}

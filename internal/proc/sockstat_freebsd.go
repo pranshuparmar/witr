@@ -5,6 +5,7 @@ package proc
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,11 +29,74 @@ type SockstatRow struct {
 // Sockstat lists IPv4 and IPv6 sockets (sockstat -46 with args, such as -l,
 // -P tcp or -p 80), with each socket's ID and TCP state. It reads sockstat's
 // JSON where it has one (FreeBSD 15), so a command with a blank can't shift
-// the columns, else its text from the newest form this sockstat takes.
+// the columns, else its text from the newest form this sockstat takes. The
+// host's list leaves out the sockets of jails with a network stack of their
+// own (VNET); root reads those too, as sockstat -j <jail> attaches to it.
 func Sockstat(args ...string) ([]SockstatRow, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	base := append([]string{"-46"}, args...)
+	rows, err := sockstatRows(ctx, append([]string{"-46"}, args...))
+	if err != nil || os.Geteuid() != 0 {
+		return rows, err
+	}
+	for _, jid := range vnetJails() {
+		jailed, err := sockstatRows(ctx, append([]string{"-j", jid, "-46"}, args...))
+		if err != nil {
+			continue
+		}
+		rows = append(rows, inJailStack(jid, jailed)...)
+	}
+	return rows, nil
+}
+
+// VnetSocketsHidden reports whether a jail with its own network stack runs
+// while witr isn't root: only root can read that jail's sockets.
+func VnetSocketsHidden() bool {
+	return os.Geteuid() != 0 && len(vnetJails()) > 0
+}
+
+// inJailStack marks rows read from jail jid's own network stack, whose socket
+// IDs are counted apart from the host's: one is grouped only with its own.
+func inJailStack(jid string, rows []SockstatRow) []SockstatRow {
+	for i := range rows {
+		rows[i].ID = "jail " + jid + " " + rows[i].ID
+	}
+	return rows
+}
+
+// vnetJails lists the JIDs of the running jails with a network stack of
+// their own (vnet=new in jls -n). A variable for tests.
+var vnetJails = func() []string {
+	out, err := sysbin.Command("jls", "-n", "jid", "vnet").Output()
+	if err != nil {
+		return nil
+	}
+	return parseVnetJails(string(out))
+}
+
+func parseVnetJails(out string) []string {
+	var jids []string
+	for line := range strings.Lines(out) {
+		var jid string
+		vnet := false
+		for _, f := range strings.Fields(line) {
+			k, v, _ := strings.Cut(f, "=")
+			switch k {
+			case "jid":
+				jid = v
+			case "vnet":
+				vnet = v == "new" || v == "1"
+			}
+		}
+		if jid != "" && vnet {
+			jids = append(jids, jid)
+		}
+	}
+	return jids
+}
+
+// sockstatRows runs sockstat with args.
+func sockstatRows(ctx context.Context, base []string) ([]SockstatRow, error) {
 	if out, err := sysbin.CommandContext(ctx, "sockstat", append([]string{"--libxo=json", "-s", "-i"}, base...)...).Output(); err == nil {
 		if rows, err := parseSockstatJSON(out); err == nil {
 			return rows, nil

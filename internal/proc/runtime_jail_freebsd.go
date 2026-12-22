@@ -29,11 +29,13 @@ func (jailRuntime) List() []*model.ContainerMatch {
 }
 
 // jailListJSON uses libxo's JSON encoder (available on modern FreeBSD) so
-// values containing whitespace are parsed unambiguously.
+// values containing whitespace are parsed unambiguously. A jail has no image
+// or command: its hostname (a service jail keeps the host's) and its root
+// path aren't either, so they're left out.
 func jailListJSON() ([]*model.ContainerMatch, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := sysbin.CommandContext(ctx, "jls", "--libxo=json", "jid", "name", "host.hostname", "path", "dying").Output()
+	out, err := sysbin.CommandContext(ctx, "jls", "--libxo=json", "jid", "name", "dying").Output()
 	if err != nil {
 		return nil, false
 	}
@@ -57,8 +59,6 @@ func jailListJSON() ([]*model.ContainerMatch, bool) {
 			Runtime: "jail",
 			ID:      j["jid"],
 			Name:    j["name"],
-			Image:   j["host.hostname"],
-			Command: j["path"],
 			State:   state,
 			Status:  state,
 		})
@@ -71,7 +71,7 @@ func jailListJSON() ([]*model.ContainerMatch, bool) {
 func jailListText() []*model.ContainerMatch {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := sysbin.CommandContext(ctx, "jls", "-h", "jid", "name", "host.hostname", "path", "dying").Output()
+	out, err := sysbin.CommandContext(ctx, "jls", "-h", "jid", "name", "dying").Output()
 	if err != nil {
 		return nil
 	}
@@ -83,19 +83,17 @@ func jailListText() []*model.ContainerMatch {
 	var matches []*model.ContainerMatch
 	for _, line := range lines[1:] {
 		fields := strings.Fields(line)
-		if len(fields) < 4 {
+		if len(fields) < 2 {
 			continue
 		}
 		state := "running"
-		if len(fields) >= 5 && jailDying(fields[4]) {
+		if len(fields) >= 3 && jailDying(fields[2]) {
 			state = "dying"
 		}
 		matches = append(matches, &model.ContainerMatch{
 			Runtime: "jail",
 			ID:      fields[0],
 			Name:    fields[1],
-			Image:   fields[2],
-			Command: fields[3],
 			State:   state,
 			Status:  state,
 		})

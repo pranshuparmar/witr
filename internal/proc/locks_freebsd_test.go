@@ -103,11 +103,15 @@ func TestParseFiledesc(t *testing.T) {
 func stubFreeBSDLocks(t *testing.T) (filedescReads *int) {
 	t.Helper()
 	origLock, origFD, origNames, origRoot, origMounts, origNull, origJailed := readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts, readNullMounts, jailed
+	origLevel, origSeen := statfsLevel, readJailMounts
 	t.Cleanup(func() {
 		readLockTable, readFiledesc, listPIDNames, runningAsRoot, readMounts, readNullMounts, jailed = origLock, origFD, origNames, origRoot, origMounts, origNull, origJailed
+		statfsLevel, readJailMounts = origLevel, origSeen
 		setLockNote("")
 	})
 	jailed = func() bool { return false }
+	statfsLevel = func() int { return 0 }
+	readJailMounts = func() (map[uint64]bool, bool) { return map[uint64]bool{1: true}, true }
 	readMounts = func() map[uint64]string { return map[uint64]string{1: "/"} }
 	readNullMounts = func() map[uint64]uint64 { return nil }
 	readLockTable = func() ([]byte, error) {
@@ -308,19 +312,245 @@ func TestFreeBSDLockNote(t *testing.T) {
 		{true, true, 2, "2 flock locks not shown: witr couldn't tell who holds them (root outside the jail may).",
 			"2 flock locks not shown: witr couldn't tell whether this process holds them (root outside the jail may)."},
 	} {
-		if got := freebsdLockNote(c.root, c.inJail, c.unclear); got != c.want {
+		if got := freebsdLockNote(c.root, c.inJail, c.unclear, false); got != c.want {
 			t.Errorf("freebsdLockNote(%v, %v, %d) = %q, want %q", c.root, c.inJail, c.unclear, got, c.want)
 		}
-		if got := pidLockNote(c.root, c.inJail, c.unclear); got != c.pid {
+		if got := pidLockNote(c.root, c.inJail, c.unclear, 0); got != c.pid {
 			t.Errorf("pidLockNote(%v, %v, %d) = %q, want %q", c.root, c.inJail, c.unclear, got, c.pid)
 		}
+	}
+	const hides = "Locks on file systems this jail can't see aren't listed (root outside the jail may see them)."
+	if got := freebsdLockNote(true, true, 0, true); got != hides {
+		t.Errorf("a jail that hides locks: %q, want %q", got, hides)
+	}
+	if got, want := freebsdLockNote(true, true, 1, true), "1 flock lock not shown: witr couldn't tell who holds it (root outside the jail may). "+hides; got != want {
+		t.Errorf("both: %q, want %q", got, want)
+	}
+	if got, want := pidLockNote(true, true, 1, 2), "1 flock lock not shown: witr couldn't tell whether this process holds it (root outside the jail may). Locks on 2 of its open files may be missing: this jail can't see every file system."; got != want {
+		t.Errorf("both, one process: %q, want %q", got, want)
+	}
+}
+
+// In a jail that sees only its root (device 1), kern.lockf lists no lock on
+// any other file system. The lock list says so, and a process's own view
+// only when it has regular files open there: not for /dev/null, its folder
+// or its program.
+func TestLocksHiddenByJail(t *testing.T) {
+	stubFreeBSDLocks(t)
+	tables := map[int][]byte{
+		100: slices.Concat(
+			streamRecord(kfFDTypeText, kfTypeVnode, kfVTypeReg, kfFlagRead, 5, 1, "/usr/local/bin/app"),
+			streamRecord(kfFDTypeCWD, kfTypeVnode, 2, kfFlagRead, 5, 2, "/work"),
+			streamRecord(0, kfTypeVnode, 4, kfFlagRead, 6, 3, "/dev/null"),
+			streamRecord(1, kfTypeVnode, kfVTypeReg, kfFlagWrite, 1, 4, "/var/log/app.log"),
+		),
+		200: slices.Concat(
+			streamRecord(3, kfTypeVnode, kfVTypeReg, kfFlagWrite, 5, 10, "/work/a.db"),
+			streamRecord(4, kfTypeVnode, kfVTypeReg, kfFlagRead, 5, 10, "/work/a.db"),
+			streamRecord(5, kfTypeVnode, kfVTypeReg, kfFlagWrite, 77, 11, "/data/b.db"),
+		),
+	}
+	readFiledesc = func(pid int) ([]byte, error) { return tables[pid], nil }
+	listPIDNames = func() map[int]string { return map[int]string{100: "app", 200: "db"} }
+	runningAsRoot = func() bool { return true }
+	const hides = "Locks on file systems this jail can't see aren't listed (root outside the jail may see them)."
+	const one = "Locks on 1 of its open files may be missing: this jail can't see every file system."
+	const two = "Locks on 2 of its open files may be missing: this jail can't see every file system."
+	// Device 77 is a nullfs mount of a folder on device 1, which this jail
+	// sees: found by its path, or by a lock listed under the folder's device.
+	onSeen := map[uint64]uint64{77: 1}
+	listed := lockfRecord(klockfTypePID, rwWrite, 200, 1, 11, "")
+	for _, c := range []struct {
+		name       string
+		inJail     bool
+		level      int
+		known      bool
+		lower      map[uint64]uint64
+		locks      []byte
+		list, note string
+	}{
+		{"on the host", false, 2, true, nil, nil, "", ""},
+		{"a jail that sees every file system", true, 0, true, nil, nil, "", ""},
+		{"a jail that sees only its root", true, 2, true, nil, nil, hides, two},
+		{"a jail with a mount witr can't tell", true, 1, false, nil, nil, hides, ""},
+		{"a nullfs mount of a folder the jail sees", true, 1, true, onSeen, nil, hides, one},
+		{"a nullfs mount whose file's lock is listed", true, 2, true, nil, listed, hides, one},
+		{"another process's lock on the same inode", true, 2, true, nil, lockfRecord(klockfTypePID, rwWrite, 100, 1, 11, ""), hides, two},
+	} {
+		readNullMounts = func() map[uint64]uint64 { return c.lower }
+		readLockTable = func() ([]byte, error) { return c.locks, nil }
+		jailed = func() bool { return c.inJail }
+		statfsLevel = func() int { return c.level }
+		readJailMounts = func() (map[uint64]bool, bool) { return map[uint64]bool{1: true}, c.known }
+		ListLockedFiles()
+		if got := LockNote(); got != c.list {
+			t.Errorf("%s: list note %q, want %q", c.name, got, c.list)
+		}
+		note := ""
+		if ctx := GetFileContext(200); ctx != nil {
+			note = ctx.LockNote
+		}
+		if note != c.note {
+			t.Errorf("%s: note %q, want %q", c.name, note, c.note)
+		}
+		if ctx := GetFileContext(100); ctx != nil && ctx.LockNote != "" {
+			t.Errorf("%s: %q for a process with no file out of sight", c.name, ctx.LockNote)
+		}
+	}
+}
+
+// A nullfs mount is tied to the folder it shows by the folder's inode and
+// birth time, not by its path alone, which in a jail is the host's.
+func TestShownDev(t *testing.T) {
+	st := func(dev, ino uint64, born int64) unix.Stat_t {
+		return unix.Stat_t{Dev: dev, Ino: ino, Btim: unix.Timespec{Sec: born}}
+	}
+	files := map[string]unix.Stat_t{
+		"/srv/data": st(5, 40, 100), // the folder on the host, or another in the jail
+		"/data":     st(1, 40, 100), // the folder as the jail sees it
+		"/self":     st(77, 40, 100),
+		"/new":      st(5, 40, 200),
+	}
+	stat := func(path string, out *unix.Stat_t) error {
+		s, ok := files[path]
+		if !ok {
+			return unix.ENOENT
+		}
+		*out = s
+		return nil
+	}
+	up := st(77, 40, 100)
+	for _, c := range []struct {
+		from   string
+		search bool
+		dev    uint64
+	}{
+		{"/srv/data", false, 5},
+		{"/usr/jails/web/data", true, 1},
+		{"/usr/jails/web/data", false, 0}, // the host's own path, now gone
+		{"/usr/jails/web/self", true, 0},  // the mount itself
+		{"/usr/jails/web/new", true, 0},   // another folder that took the inode
+		{"/usr/jails/web/none", true, 0},
+		{"/", true, 0},
+		{"", true, 0},
+	} {
+		if dev, ok := shownDev(up, c.from, c.search, stat); dev != c.dev || ok != (c.dev != 0) {
+			t.Errorf("shownDev(%q, search %v) = %d, %v; want %d", c.from, c.search, dev, ok, c.dev)
+		}
+	}
+	files["/"] = st(1, 2, 50)
+	if dev, ok := shownDev(st(78, 2, 50), "/usr/jails/web", true, stat); dev != 1 || !ok {
+		t.Errorf("the jail's root mounted inside it: %d, %v; want its device, 1", dev, ok)
+	}
+}
+
+// The mounts a jail sees give the devices whose locks it's shown, unless one
+// can't be told: then no file is said to be out of sight.
+func TestSeenDevs(t *testing.T) {
+	mount := func(on, typ string, local bool) (m unix.Statfs_t) {
+		copy(m.Mntonname[:], on)
+		copy(m.Fstypename[:], typ)
+		if local {
+			m.Flags = unix.MNT_LOCAL
+		}
+		return m
+	}
+	devices := map[string]uint64{"/": 1, "/dev": 9, "/in": 77, "/net": 99}
+	stat := func(path string, st *unix.Stat_t) error {
+		dev, ok := devices[path]
+		if !ok {
+			return unix.EACCES
+		}
+		st.Dev = dev
+		return nil
+	}
+	root, dev, in := mount("/", "ufs", true), mount("/dev", "devfs", false), mount("/in", "nullfs", true)
+	for _, c := range []struct {
+		name string
+		fss  []unix.Statfs_t
+		want map[uint64]bool // nil: can't be told
+	}{
+		{"devfs isn't marked local, nullfs shows another", []unix.Statfs_t{root, dev, in}, map[uint64]bool{1: true, 9: true}},
+		{"a network file system", []unix.Statfs_t{root, mount("/net", "nfs", false)}, nil},
+		{"a nullfs mount of a network one", []unix.Statfs_t{root, mount("/net", "nullfs", false)}, map[uint64]bool{1: true}},
+		{"a mount the user can't reach", []unix.Statfs_t{root, mount("/private/t", "tmpfs", true)}, nil},
+		{"a nullfs mount the user can't reach", []unix.Statfs_t{root, mount("/private/n", "nullfs", true)}, nil},
+		{"no mount table", nil, nil},
+	} {
+		if devs, ok := seenDevs(c.fss, stat); ok != (c.want != nil) || !reflect.DeepEqual(devs, c.want) {
+			t.Errorf("%s: %v, %v; want %v", c.name, devs, ok, c.want)
+		}
+	}
+}
+
+// A listed fcntl lock ties its nullfs mount to the file system below, so a
+// flock lock on the same mount is counted, not passed over; a second file
+// with the same inode leaves it open which one the lock is on.
+func TestTieByLocks(t *testing.T) {
+	stubFreeBSDLocks(t)
+	jailed = func() bool { return true }
+	statfsLevel = func() int { return 2 }
+	runningAsRoot = func() bool { return true }
+	listPIDNames = func() map[int]string { return map[int]string{500: "db"} }
+	db := streamRecord(3, kfTypeVnode, kfVTypeReg, kfFlagWrite, 77, 11, "/shared/g.db")
+	lock := streamRecord(4, kfTypeVnode, kfVTypeReg, kfFlagWrite|kfFlagHasLock, 77, 12, "/shared/g.lock")
+	readLockTable = func() ([]byte, error) {
+		return slices.Concat(
+			lockfRecord(klockfTypePID, rwWrite, 500, 1, 11, ""),
+			lockfRecord(klockfTypeFlock, rwWrite, -1, 1, 12, ""),
+		), nil
+	}
+	const flock = "1 flock lock not shown: witr couldn't tell whether this process holds it (root outside the jail may)."
+	for _, c := range []struct {
+		name, note string
+		table      []byte
+	}{
+		{"both locks on the mount", flock, slices.Concat(db, lock)},
+		{"a file of a hidden file system with the inode", "Locks on 3 of its open files may be missing: this jail can't see every file system.",
+			slices.Concat(db, lock, streamRecord(5, kfTypeVnode, kfVTypeReg, kfFlagWrite, 5, 11, "/tmp/x"))},
+		{"a file of the jail's own with the inode", flock,
+			slices.Concat(db, lock, streamRecord(5, kfTypeVnode, kfVTypeReg, kfFlagWrite, 2, 11, "/data/x"))},
+	} {
+		readJailMounts = func() (map[uint64]bool, bool) { return map[uint64]bool{1: true, 2: true}, true }
+		readFiledesc = func(int) ([]byte, error) { return c.table, nil }
+		ctx := GetFileContext(500)
+		if ctx == nil || ctx.LockNote != c.note {
+			t.Errorf("%s: %+v, want the note %q", c.name, ctx, c.note)
+		}
+	}
+	readFiledesc = func(int) ([]byte, error) { return slices.Concat(db, lock), nil }
+	if ctx := GetFileContext(500); ctx == nil || !slices.Equal(ctx.LockedFiles, []string{"/shared/g.db"}) {
+		t.Errorf("locked files %+v, want /shared/g.db", ctx)
+	}
+}
+
+// What this system says of its mounts can be read, in a jail and outside.
+func TestJailMountsLive(t *testing.T) {
+	var root unix.Stat_t
+	if err := unix.Stat("/", &root); err != nil {
+		t.Fatal(err)
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs("/", &fs); err != nil {
+		t.Fatal(err)
+	}
+	devs, ok := jailMounts()
+	if !ok {
+		t.Skip("a mount here can't be told (a network file system, or a folder this user can't enter)")
+	}
+	if nullfs := unix.ByteSliceToString(fs.Fstypename[:]) == "nullfs"; devs[root.Dev] == nullfs {
+		t.Errorf("jailMounts() = %v, root on device %d (nullfs: %v)", devs, root.Dev, nullfs)
+	}
+	if level := statfsLevel(); level < 0 || level > 2 {
+		t.Errorf("statfsLevel() = %d, want 0 to 2", level)
 	}
 }
 
 // On a real FreeBSD: this process's own flock and fcntl locks come back from
 // the kernel's tables, and a file it only has open doesn't. In a jail,
 // kern.lockf leaves out locks on file systems the jail can't see
-// (enforce_statfs): a poudriere builder's tmpfs work directory, say.
+// (enforce_statfs), a poudriere builder's tmpfs work directory, say: the
+// notes say so then.
 func TestLockedFilesOfSelf(t *testing.T) {
 	if _, err := readLockTable(); errors.Is(err, unix.ENOENT) {
 		t.Skip("no kern.lockf (FreeBSD before 13.2)")
@@ -352,7 +582,20 @@ func TestLockedFilesOfSelf(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !slices.ContainsFunc(parseLockf(buf), func(l kernelLock) bool { return l.pid == os.Getpid() }) {
-			t.Skipf("kern.lockf leaves out the locks in %s: this jail can't see its file system", dir)
+			// This jail can't see dir's file system: no lock of ours is
+			// listed, and witr says so.
+			if ListLockedFiles(); !strings.Contains(LockNote(), "this jail can't see") {
+				t.Errorf("list note %q, want that this jail hides locks", LockNote())
+			}
+			if _, known := jailMounts(); known {
+				if n := filesOutOfSight(os.Getpid()); n < 3 {
+					t.Errorf("%d of our open files out of the jail's sight, want the 3 in %s at least", n, dir)
+				}
+				if ctx := GetFileContext(os.Getpid()); ctx == nil || !strings.Contains(ctx.LockNote, "may be missing") {
+					t.Errorf("GetFileContext(self) = %+v, want a note that locks may be missing", ctx)
+				}
+			}
+			return
 		}
 	}
 	// The kernel names a file from its name cache, which creating the file

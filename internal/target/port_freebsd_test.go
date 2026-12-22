@@ -47,8 +47,9 @@ udp4       0      0 *.514                  *.*
 // sudo can check. Otherwise, and as root, it's the plain message. Both are
 // not-found errors (exit 2).
 func TestPortNotFoundHiddenSockets(t *testing.T) {
-	orig := othersHidden
-	t.Cleanup(func() { othersHidden = orig })
+	orig, origVnet := othersHidden, vnetHidden
+	t.Cleanup(func() { othersHidden, vnetHidden = orig, origVnet })
+	vnetHidden = func() bool { return false }
 	for setting, want := range map[string]string{
 		"":                            "no process listening on port 18098",
 		"security.bsd.see_other_uids": "no process listening on port 18098 that you can see: security.bsd.see_other_uids=0 hides other users' sockets (sudo can check them)",
@@ -60,5 +61,18 @@ func TestPortNotFoundHiddenSockets(t *testing.T) {
 		if err == nil || err.Error() != want || !errors.Is(err, ErrNotFound) {
 			t.Errorf("setting %q: %v, want %q (not found)", setting, err, want)
 		}
+	}
+}
+
+// A VNET jail's sockets aren't in the host's list, and only root can read
+// them: a user's miss says so.
+func TestPortNotFoundVnetJail(t *testing.T) {
+	orig, origVnet := othersHidden, vnetHidden
+	t.Cleanup(func() { othersHidden, vnetHidden = orig, origVnet })
+	othersHidden = func() string { return "" }
+	vnetHidden = func() bool { return true }
+	want := "no process listening on port 18442 that you can see: jails with a network stack of their own (VNET) keep their sockets apart (sudo can check them)"
+	if err := portNotFound(18442); err == nil || err.Error() != want || !errors.Is(err, ErrNotFound) {
+		t.Errorf("portNotFound = %v, want %q", err, want)
 	}
 }
