@@ -3,6 +3,8 @@ package target
 import (
 	"errors"
 	"fmt"
+
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
 // Sentinel errors that resolvers return (directly or wrapped with %w) so callers
@@ -53,3 +55,25 @@ type notFoundError struct{ msg string }
 
 func (e *notFoundError) Error() string { return e.msg }
 func (e *notFoundError) Unwrap() error { return ErrNotFound }
+
+// othersHidden names what hides other users' processes and sockets from this
+// user (FreeBSD's see_other_uids=0, Linux's hidepid), or "" when nothing does
+// (and always as root). A variable for tests.
+var othersHidden = procpkg.OthersHiddenSetting
+
+// nameNotFound is the error for a name no process witr can see has. Where
+// the system hides other users' processes, or those in jails, from this
+// user, the process may only look absent: the message says so, and that
+// sudo can check.
+func nameNotFound(name string) error {
+	switch setting := othersHidden(); setting {
+	case "":
+		return NotFound("no running process or service named %q", name)
+	case "hidepid":
+		return NotFound("no running process or service named %q that you can see: /proc's hidepid hides other users' processes (sudo can check them)", name)
+	case "security.bsd.see_jail_proc":
+		return NotFound("no running process or service named %q that you can see: %s=0 hides processes in jails (sudo can check them)", name, setting)
+	default:
+		return NotFound("no running process or service named %q that you can see: %s=0 hides other users' processes (sudo can check them)", name, setting)
+	}
+}

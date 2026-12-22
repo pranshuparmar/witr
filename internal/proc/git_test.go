@@ -98,6 +98,28 @@ func TestDetectGitInfoIgnoresPlaceholders(t *testing.T) {
 	}
 }
 
+// A deleted working folder may have been a repository of its own: the
+// repository above it isn't named, whether Linux adds " (deleted)" or not.
+func TestDetectGitInfoDeletedFolder(t *testing.T) {
+	top := t.TempDir()
+	mustMkdir(t, filepath.Join(top, ".git"))
+	mustWrite(t, filepath.Join(top, ".git", "HEAD"), "ref: refs/heads/outer\n")
+	inner := filepath.Join(top, "inner")
+	mustMkdir(t, filepath.Join(inner, ".git"))
+	mustWrite(t, filepath.Join(inner, ".git", "HEAD"), "ref: refs/heads/inner\n")
+	if name, branch, _ := detectGitInfo(inner); name != "inner" || branch != "inner" {
+		t.Fatalf("before: (%q, %q), want (inner, inner)", name, branch)
+	}
+	if err := os.RemoveAll(inner); err != nil {
+		t.Fatal(err)
+	}
+	for _, cwd := range []string{inner, inner + " (deleted)"} {
+		if name, branch, commit := detectGitInfo(cwd); name != "" || branch != "" || commit != "" {
+			t.Errorf("detectGitInfo(%q) = (%q, %q, %q), want nothing", cwd, name, branch, commit)
+		}
+	}
+}
+
 func TestGitDirFromFile(t *testing.T) {
 	dir := t.TempDir()
 

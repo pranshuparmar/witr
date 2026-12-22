@@ -113,11 +113,6 @@ func portNotFound(port int) error {
 	}
 }
 
-// othersHidden names the setting that hides other users' processes and
-// sockets from this user, or "" when none does (and always as root). A
-// variable for tests.
-var othersHidden = procpkg.OthersHiddenSetting
-
 // ownedTCPStates are the TCP states of a socket some process still holds
 // open. After the process closes it, a connection lingers (TIME_WAIT,
 // FIN_WAIT_2, LAST_ACK) with no owner at all: a port with only those has no

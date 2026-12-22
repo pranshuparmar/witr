@@ -716,7 +716,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 	for _, pid := range spec.pids {
 		t := model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}
 		if gonePID(pid) {
-			fail(t, fmt.Sprintf("process %d does not exist", pid), ExitNotFound)
+			fail(t, procpkg.NoSuchProcess(pid), ExitNotFound)
 			continue
 		}
 		// A process the run leaves out (a kernel thread), or can't list, would
@@ -803,7 +803,7 @@ func unlistedPID(pid int) (string, int) {
 		return fmt.Sprintf("%d is a thread of process %d, which witr all explains as a whole: witr all --pid %d", pid, tgid, tgid), ExitNotFound
 	}
 	if gonePID(pid) { // exited since
-		return fmt.Sprintf("process %d does not exist", pid), ExitNotFound
+		return procpkg.NoSuchProcess(pid), ExitNotFound
 	}
 	return fmt.Sprintf("process %d exists but can't be read (insufficient permissions)", pid), ExitPermission
 }

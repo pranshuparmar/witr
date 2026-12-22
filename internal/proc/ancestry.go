@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -101,7 +102,7 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 		if pid > 0 && !gone(pid) {
 			return nil, &unreadableError{pid: pid, cause: readErr}
 		}
-		return nil, fmt.Errorf("process %d does not exist", pid)
+		return nil, errors.New(NoSuchProcess(pid))
 	}
 
 	// Reverse the chain to get root
@@ -203,6 +204,20 @@ func markParentExited(p *model.Process) {
 		return
 	}
 	p.ParentExited = true
+}
+
+// NoSuchProcess says that pid doesn't exist, and, where the system hides
+// other users' processes from witr (Linux's hidepid, FreeBSD's
+// see_other_uids=0), that it may only be hidden.
+func NoSuchProcess(pid int) string {
+	switch setting := OthersHiddenSetting(); setting {
+	case "":
+		return fmt.Sprintf("process %d does not exist", pid)
+	case "hidepid":
+		return fmt.Sprintf("process %d does not exist, or /proc's hidepid hides it (sudo can check)", pid)
+	default:
+		return fmt.Sprintf("process %d does not exist, or %s=0 hides it (sudo can check)", pid, setting)
+	}
 }
 
 // unreadableError is a process that exists but can't be read. Its cause stays

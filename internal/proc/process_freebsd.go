@@ -36,7 +36,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	line := strings.TrimSpace(string(out))
 	if (err != nil || line == "") && processGone(pid) {
 		// as the ancestry walk says it, not as "not found: exit status 1"
-		return model.Process{}, fmt.Errorf("process %d does not exist", pid)
+		return model.Process{}, errors.New(NoSuchProcess(pid))
 	}
 	if err != nil {
 		return model.Process{}, fmt.Errorf("process %d not found: %w", pid, err)
@@ -60,9 +60,6 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	lstartStr := strings.Join(fields[8:13], " ")
 	startedAt := parseLstart(lstartStr)
-	if startedAt.IsZero() {
-		startedAt = time.Now().UTC()
-	}
 
 	rawCmdline := ""
 	if len(fields) > 13 {

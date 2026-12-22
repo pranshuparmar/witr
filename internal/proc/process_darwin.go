@@ -39,9 +39,6 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	lstartStr := strings.Join(fields[3:8], " ")
 	startedAt, _ := time.Parse("Mon Jan 2 15:04:05 2006", lstartStr)
-	if startedAt.IsZero() {
-		startedAt = time.Now().UTC()
-	}
 
 	state := fields[8]
 

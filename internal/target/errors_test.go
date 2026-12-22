@@ -41,3 +41,22 @@ func TestNotFound(t *testing.T) {
 		t.Error("ErrNotFound must stay distinct from the other sentinels")
 	}
 }
+
+// A name no visible process has may belong to a process the system hides
+// from this user (FreeBSD's see_other_uids=0, Linux's hidepid).
+func TestNameNotFound(t *testing.T) {
+	old := othersHidden
+	t.Cleanup(func() { othersHidden = old })
+	for setting, want := range map[string]string{
+		"":                            `no running process or service named "nginx"`,
+		"hidepid":                     `no running process or service named "nginx" that you can see: /proc's hidepid hides other users' processes (sudo can check them)`,
+		"security.bsd.see_other_uids": `no running process or service named "nginx" that you can see: security.bsd.see_other_uids=0 hides other users' processes (sudo can check them)`,
+		"security.bsd.see_jail_proc":  `no running process or service named "nginx" that you can see: security.bsd.see_jail_proc=0 hides processes in jails (sudo can check them)`,
+	} {
+		othersHidden = func() string { return setting }
+		err := nameNotFound("nginx")
+		if err.Error() != want || !errors.Is(err, ErrNotFound) {
+			t.Errorf("%q: %v, want %q (not found)", setting, err, want)
+		}
+	}
+}

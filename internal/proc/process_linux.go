@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -29,7 +30,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 	// Verify process still exists before reading
 	if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); os.IsNotExist(err) {
-		return model.Process{}, fmt.Errorf("process %d does not exist", pid)
+		return model.Process{}, errors.New(NoSuchProcess(pid))
 	}
 
 	// Read all proc files in a logical order to minimize TOCTOU issues
