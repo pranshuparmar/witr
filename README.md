@@ -742,13 +742,13 @@ setup-witr's README has more recipes, such as keeping a snapshot of every proces
 
 ## 5. Interactive Mode (TUI)
 
-Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard with tabs for processes, ports, containers and file locks (no Locks tab on Windows). Add a target to open it focused: `witr -i -p 1234` selects that PID, `witr -i nginx` filters the process list, and `-o 5432`, `-c web` or `-f /path` open the Ports, Containers or Locks tab filtered to it.
+Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard with tabs for processes, ports, containers and file locks (no Locks tab on Windows). Add a target to open it focused: `witr -i -p 1234` selects that PID, `witr -i nginx` filters the process list, `-o 5432` and `-c web` open the Ports or Containers tab filtered to it (with `-o`, every socket on the port when nothing listens there, as `--port` finds them), and `-f <path>` opens the Locks tab on the processes holding that file, as `--file` finds them.
 
 ### Key Features:
 - **Processes Tab**: Live, sortable, filterable list of every process, with the highlighted one's ancestry in a side panel.
-- **Ports Tab**: Listening (or, with `a`, all) ports, with their owning processes in a side panel. Enter opens an owner, or the container the port is published for.
+- **Ports Tab**: Listening (or, with `a`, all) ports, with their owning processes in a side panel. Listening means what `witr all --listening` counts: a TCP listener or a UDP socket with no fixed peer, not a program's outgoing UDP socket. Enter opens an owner, or the container the port is published for.
 - **Containers Tab**: Running containers from every runtime witr finds (Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, FreeBSD jails, Apple's `container`) in one list, each with a detail view.
-- **Locks Tab**: File locks across the system; `a` adds every open file. A note says what the scan couldn't cover, such as other users' locks without sudo.
+- **Locks Tab**: File locks across the system; `a` adds every open file, the programs processes run included (Linux, macOS, FreeBSD). A note says what the scan couldn't cover, such as other users' locks without sudo, or in a FreeBSD jail, locks on file systems the jail can't see.
 - **Process Details**: The full ancestry tree, child processes, environment variables, working directory, sockets, open files and more.
 - **Process Actions**: Kill, terminate, pause, resume or renice from the list or the details (`a`); the confirmation names the exact process first. witr won't act on itself or on the shell, `sudo`, tmux or terminal it runs under.
 - **Adaptive Theme**: Colors follow a light or dark terminal background; `NO_COLOR` or `--no-color` turns them off.
@@ -758,7 +758,7 @@ Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard 
 
 | Where | Keys |
 |-------|------|
-| Everywhere | `1`–`4` switch tabs (`1`–`3` on Windows); `/` searches the current tab (Enter or Esc leaves the search box); `q` or Esc quits, and Ctrl+C always does |
+| Everywhere | `1`–`4` switch tabs (`1`–`3` on Windows), from a detail view too; `/` searches the current tab (Enter or Esc leaves the search box); `q` or Esc quits, and Ctrl+C always does |
 | Lists | ↑/↓ or `j`/`k` move; Enter opens the highlighted process, a port's owner or a container; Tab, Shift+Tab, ←/→ or `h`/`l` move between the list and its side panel (Processes and Ports tabs); `a` opens the actions (Processes), toggles LISTEN/ALL (Ports) or all open files (Locks) |
 | Sorting (again to reverse) | Processes: `p` PID, `n` name, `u` user, `c` CPU, `m` memory, `t` start time · Ports: `p` port, `t` protocol, `n` address, `s` state · Containers: `i` ID, `n` name, `r` runtime, `g` image, `s` status · Locks: `p` PID, `n` process, `t` type, `m` mode, `f` path |
 | Process details | ↑/↓ scroll; ←/→, `h`/`l` or Tab switch between the details and the environment variables; `a` opens the actions; Esc, `q` or Backspace go back |
@@ -790,7 +790,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -860,6 +860,8 @@ Or explain every match:
 
 Names match as substrings, so `ssh` also finds every `sshd`. `witr ssh -x` matches only the whole name (or a whole argument), and `witr all ssh` explains every match (see [6.9](#69-every-process-witr-all)).
 
+A port is one answer even when a server's workers share its listener (nginx, Apache, gunicorn, php-fpm): `witr --port 80` explains the process that opened it, not each worker. A socket a manager opens and hands to the program it starts (systemd's or launchd's socket activation, inetd, supervisord's `fcgi-program`, circus, einhorn) is that program's. Servers that each opened a socket of their own on the port (`SO_REUSEPORT`) are listed as matches.
+
 ---
 
 ### 6.5 File Based Query
@@ -883,9 +885,12 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Warnings    :
+  • Process is running as root
 ```
 
-`--file` finds the processes holding a file open: a lock file, a log, a named pipe, or the server behind a Unix socket (the server and the connections it accepted, not its clients).
+`--file` finds the processes holding a file open: a lock file, a log, a named pipe, a program that is running (what "Text file busy" is about; the file itself, so a container's program at the same path isn't counted), or the server behind a Unix socket (the server and the connections it accepted, not its clients).
 
 ---
 
@@ -968,7 +973,7 @@ witr --pid 8123 --warnings
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
 Warnings    :
-  • Process is listening on a public interface
+  • Process is listening on all interfaces
 ```
 
 <details>
@@ -1038,7 +1043,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1066,29 +1071,27 @@ Snapshot    : webbox · Sun 2026-11-29 10:15:02 +00:00
 
 systemd · 20 processes
   postgresql@16-main.service      4  postgres
-  nginx.service                   3  nginx
-  ssh.service                     3  sshd
-  containerd.service              2  containerd, containerd-shim
+  nginx.service                   3  nginx  ⚠ 1
+  ssh.service                     3  sshd  ⚠ 2
+  containerd.service              2  containerd, containerd-shim  ⚠ 2
   session-3.scope                 2  rsync, ssh
-  apt-daily-upgrade.service       1  unattended-upgr
-  cron.service                    1  cron
-  docker.service                  1  dockerd
+  apt-daily-upgrade.service       1  unattended-upgr  ⚠ 1
+  cron.service                    1  cron  ⚠ 1
+  docker.service                  1  dockerd  ⚠ 1
   pm2-deploy.service              1  PM2 v5.3.1: God
-  systemd-journald.service        1  systemd-journald
-  systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+  systemd-journald.service        1  systemd-journald  ⚠ 1
+  systemd-logind.service          1  systemd-logind  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash  ⚠ 1
 container · 1 process
   expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
 init · 1 process
-  systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
+  systemd                         1  systemd  ⚠ 1
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 13 processes with warnings (witr all --warnings)
 ```
 
 `--summary --tree` draws every process as one tree, labelled with what started each one where that changes:
@@ -1100,36 +1103,36 @@ witr all --summary --tree
 ```
 Snapshot    : webbox · Sun 2026-11-29 10:15:02 +00:00
 
-systemd (pid 1)  init: systemd
-├─ systemd-journald (pid 402)  systemd: systemd-journald.service
-├─ systemd-logind (pid 455)  systemd: systemd-logind.service
-├─ cron (pid 690)  systemd: cron.service
-├─ sshd (pid 711)  systemd: ssh.service
-│  └─ sshd (pid 40122)
+systemd (pid 1)  init: systemd  ⚠ 1
+├─ systemd-journald (pid 402)  systemd: systemd-journald.service  ⚠ 1
+├─ systemd-logind (pid 455)  systemd: systemd-logind.service  ⚠ 1
+├─ cron (pid 690)  systemd: cron.service  ⚠ 1
+├─ sshd (pid 711)  systemd: ssh.service  ⚠ 2
+│  └─ sshd (pid 40122)  ⚠ 1
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
-├─ nginx (pid 1201)  systemd: nginx.service
+│           ├─ python3 (pid 8123)  ⚠ 1
+│           └─ ngrok (pid 14290)
+├─ nginx (pid 1201)  systemd: nginx.service  ⚠ 2
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
-├─ containerd (pid 1450)  systemd: containerd.service
-├─ dockerd (pid 1480)  systemd: docker.service
+├─ containerd (pid 1450)  systemd: containerd.service  ⚠ 1
+├─ dockerd (pid 1480)  systemd: docker.service  ⚠ 2
 ├─ postgres (pid 2010)  systemd: postgresql@16-main.service
 │  ├─ postgres (pid 2011)
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
-├─ containerd-shim (pid 3120)  systemd: containerd.service
+├─ containerd-shim (pid 3120)  systemd: containerd.service  ⚠ 1
 │  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
 ├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
 │     └─ ssh (pid 27311)
-└─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
+└─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service  ⚠ 1
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 13 processes with warnings (witr all --warnings)
 ```
 
 Without `--summary`, each process gets the main command's output under a divider, as with multiple inputs: the full report, or `--short` (one line each), `--tree`, `--warnings` (only processes with warnings) or `--env`. Some uses:
@@ -1167,7 +1170,7 @@ witr keeps no history: storing and comparing snapshots is up to you. See [7.1](#
       --warnings            show only warnings
 ```
 
-Positional arguments are process names, matched as substrings. A process is found by its own name first, and by its command line (a script's name, an argument) only when no process has that name. `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`).
+Positional arguments are process names, matched as substrings. A process is found by its own name first, and by its command line (a script's name, an argument) only when no process has that name. `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`). On Linux and FreeBSD it also takes the start of a longer name as the kernel keeps it, as `ps`, `top` and `pgrep` show it: 15 characters on Linux (`systemd-resolve` for `systemd-resolved`), 19 on FreeBSD.
 
 `--pid`, `--port` and `--container` also take comma-separated lists (`--pid 1234,5678`); `--file` takes one path per flag, since a path may contain a comma.
 
@@ -1204,7 +1207,7 @@ Color is used only when the output is a terminal. `--no-color`, or a `NO_COLOR` 
 - Positional arguments are process names, matched as in the main command.
 - Repeating a filter matches any of its values (`--user root --user www-data`); different filters must all match. An empty value (`--pid "$PID"` with `PID` unset) is an error (exit `4`), never a filter that quietly matches everything.
 - Names, `--pid`, `--port`, `--file` and `--container` pick the processes up front, so `witr all nginx` costs about as much as `witr nginx`.
-- `--container` takes every process in the container. It needs them to run on this host (Linux, FreeBSD jails); for a container in a VM (Docker Desktop, macOS, Windows), use `witr --container <name>`.
+- `--container` takes every process in the container. It needs them to run on this host (Linux, FreeBSD jails); for a container in a VM (Docker Desktop, macOS, Windows), use `witr --container <name>`. On macOS and Windows, where witr ties no process to a container (process-isolated Windows containers included), the error says so.
 - `--port` finds what `witr --port` finds, including the container behind a published port.
 - `--warnings` always narrows to processes with warnings, whatever the view; `--summary --tree` draws one tree.
 - witr itself and kernel threads are left out. Processes that can't be read are listed at the end (`Not read`), and a `Note` says when a filter may miss processes for lack of access, or names a `--user` that doesn't exist or a `--parent` that isn't running.
@@ -1221,15 +1224,15 @@ witr returns meaningful exit codes for use in scripts, CI pipelines, and monitor
 |------|---------|
 | 0 | Clean: process found, no warnings |
 | 1 | Warnings: process found but has one or more warnings |
-| 2 | Not found: no matching process, service or container |
+| 2 | Not found: no matching process, service or container, or none you may see (the message then says so) |
 | 3 | Permission denied: insufficient privileges (retry with sudo; see [9.2](#92-permissions-note)) |
 | 4 | Invalid input: bad arguments or ambiguous match |
 | 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
-| 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why). Not used on Windows, where this is routine |
+| 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why) |
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).
 
-`witr all` exits `0` whenever it ran, since almost every machine has a process with warnings. It exits `2` when its names, `--pid`, `--port`, `--file` or `--container` match no process (`3` when it may be hidden from you), `4` on bad input, and `5` (or `3`) when it can't read the process list. With `--json`, stdout is always the snapshot document, with the reason in `Errors`.
+`witr all` exits `0` whenever it ran, since almost every machine has a process with warnings. It exits `2` when its names, `--pid`, `--port`, `--file` or `--container` match no process (`3` when a port's owner or a file's holder is hidden from you, or a process can't be read), `4` on bad input, and `5` (or `3`) when it can't read the process list. With `--json`, stdout is always the snapshot document, with the reason in `Errors`.
 
 #### Example Usage:
 
@@ -1256,7 +1259,7 @@ What the user asked about.
 
 #### Process
 
-Executable, PID, user, command, start time and restart count (from systemd or the container runtime, with the unit's `Restart=` or the container's restart policy, as in `Restarts : 0 (policy: on-failure)`), and for a process in a container its container, image, published ports and Compose project. On Windows the user shows the integrity level when it isn't the normal Medium (`(elevated)` for administrator); on Linux, a `Security` line shows the AppArmor profile or SELinux context of a confined process.
+Executable, PID, user, command, start time and restart count (from systemd or the container runtime, with the unit's `Restart=` or the container's restart policy, as in `Restarts : 0 (policy: on-failure)`), and for a process in a container its container, image, published ports and Compose project. On Windows the user shows the integrity level when it isn't the normal Medium (`(elevated)` for administrator); on Linux, a `Security` line shows the AppArmor profile or SELinux context of a confined process; on macOS, the App Sandbox and the hardened runtime from the program's code signing; on FreeBSD, Capsicum's capability mode and a MAC label when a MAC policy labels processes.
 
 Times are in the local time zone; `TZ` picks another (`Europe/Berlin`, or a POSIX rule such as `UTC+3`), except on Windows.
 
@@ -1273,37 +1276,38 @@ The primary system responsible for starting or supervising the process (best eff
 
 Examples:
 
-- systemd unit with schedule info for timer-triggered services (Linux)
-- launchd service with schedule/trigger details (macOS)
+- systemd unit with the schedule of the timers that start it, each setting as systemd writes it (`OnBootSec=15min; OnUnitActiveSec=1d`), and when they last and next start it (Linux)
+- launchd service with schedule/trigger details and its kind as launchd gives it: Launch Agent, Launch Daemon, Launch Angel, XPC service, Submitted job or App (macOS)
 - SSH session (with remote IP and terminal)
 - docker container
 - process manager (pm2, supervisord, runit, s6, circus, monit, god, nssm)
 - cron job
-- interactive shell (detects tmux/screen sessions)
+- interactive shell (detects tmux/screen sessions); a program started from an interpreter, build tool, editor or terminal names what that is, as in `python3 (script)`, `java (runtime)`, `make (tool)` or `code (editor)`, while its JSON `Type` stays `shell`
 - Snap/Flatpak sandbox (Linux)
 
-A cron job, or a program a process manager keeps running, is credited to cron or that manager; the description says what runs the manager (for example `which systemd runs as cron.service`).
+A cron job, or a program a process manager started, is credited to cron or that manager (whether the manager restarts it is its own setting, which witr doesn't read); the description says what runs the manager (for example `which systemd runs as cron.service`).
 
 A launchd job's **KeepAlive** detail is its setting as launchd reports it for the loaded job (`launchctl print`): `true`, or its conditions, such as `after a crash`, `after an unsuccessful exit` or `while <path> exists`, plus `launch only once` when set. A Windows service's **Recovery** line lists its stored recovery actions, one for each failure in turn, such as `restart, restart, none` (`own restart` where the service restarts itself, as Task Scheduler does); it's left out when none are stored or when the process runs other services too. For a process the job's or service's process started, either names that process, as the setting is for it. These are the settings, not a promise that a killed process comes back: exit codes, start limits and failure counts decide that. In JSON they are the Source's `Details` (`Restart` for systemd, `keepalive`, `recovery`).
 
-A **Logs** line says where to read the source's logs: `journalctl` for systemd, the runtime's `logs` command for a container, a launchd job's output files or the unified log, Event Viewer for Windows services, `/var/log/messages` for rc.d, cron's log, `pm2 logs <app>` or `supervisorctl tail <program>`.
+A **Logs** line says where to read the process's logs. When its stdout or stderr writes to a file, it names that file with the stream, such as `/var/log/app.log (stdout, stderr)`, since a file on stdout may be data rather than a log; a deleted (rotated) file, or one in the process's own mount namespace such as a service's private `/tmp`, is named by `/proc/<pid>/fd/<n>`, where it can still be read on Linux; macOS and FreeBSD, which have no such path, name a deleted file by its old path, marked `deleted`, or say only `a deleted file` when FreeBSD's kernel no longer has its name. On FreeBSD a program whose output `daemon -o` writes to a file gets that file. Otherwise it's the source's: `journalctl` for systemd (with `--namespace` for a unit that logs to its own journal namespace; for another user's service whose output goes to a file, which file its unit sets is all systemd says), the runtime's `logs` command for a container (none when the container keeps no logs: the `none` and `passthrough` log drivers), a launchd job's output files (marked `its job's` for a process the job started) or its process's messages in the unified log, Event Viewer for Windows services (where Windows records their crashes and setting changes only, not their output), cron's log, `pm2 logs <app>` (for every pm2 app, whatever its descriptors say, as pm2 takes the output itself) or `supervisorctl tail <program>` (and `supervisorctl tail <program> stderr` when supervisord keeps stderr apart). An rc.d service gets no line of its own: services log through syslog to a file its configuration picks (postfix to `/var/log/maillog`), or to their own.
 
 Only **one primary source** is selected. If the original parent has exited and nothing about the process itself (its container, service unit, session or launchd job) explains it, the source is `unknown` rather than a guess; where init is the source, it stays `init`, noting that init only adopted it.
 
 #### Context (best effort)
 
 - Working directory
-- Git repository name and branch
-- Sockets: listeners first, each with the number of connections it accepted, then other sockets; a connection shows `local → remote`
-- Public vs private bind
+- Git repository name and branch (none for a working folder that was deleted, which may have been a repository of its own)
+- Sockets: listeners first, each with the number of connections it accepted, then other sockets; a connection shows `local → remote`. Each socket is listed as the system lists it: an IPv6 listener on `::` is one entry, whether or not it also takes IPv4
+- Socket state, for a port with `--verbose`: its listener's, or without one, a closed connection's still holding the port (`TIME_WAIT`, `CLOSE_WAIT`), with what the state means
+- Whether a socket listens on all interfaces (`0.0.0.0` or `::`)
 
 #### Warnings
 
 Non‑blocking observations:
 
 - Process is a zombie (defunct) or stopped (T state; suspended on Windows)
-- Process is using high CPU (more than 2 hours of CPU time in total) or high memory (>1GB RSS)
-- Process is listening on a public interface (0.0.0.0 or ::)
+- Process has used over 2 hours of CPU time since it started, or is using high memory (>1GB RSS)
+- Process is listening on all interfaces (0.0.0.0 or ::), whether or not any of them is public
 - Process is running as root
 - Dangerous Linux capabilities on a non-root process (CAP_SYS_ADMIN, CAP_SYS_PTRACE, etc.)
 - Service or container has restarted more than 5 times
@@ -1311,9 +1315,9 @@ Non‑blocking observations:
 - Original parent process has exited, so what started the process can't be traced (shown instead of the one above)
 - Process has been running for over 90 days
 - Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started)
-- Process is running an executable from a temporary directory (`/tmp`, `/var/tmp` or `/dev/shm`)
+- Process is running an executable from a temporary directory (`/tmp`, `/var/tmp`, `/dev/shm` or macOS's per-user `/var/folders/…/T`; not an AppImage's own mount, or an app macOS runs from its App Translocation mount after it was opened from Downloads)
 - Container has no healthcheck configured
-- Service name and process name do not match (not for Windows services, whose names aren't program names)
+- A systemd service runs a program its unit doesn't start (Linux; a program the unit's own command line names, through `env`, a shell's `exec` or a link, is its own, and a unit that runs a script, a shell, an interpreter, an AppImage or `snap run` gets no such warning, since what those start can be anything)
 - Process is running from a deleted binary
 - Library injection indicators (`LD_PRELOAD` on Linux and FreeBSD, `DYLD_*` on macOS)
 
@@ -1326,6 +1330,7 @@ Non‑blocking observations:
 - **Stable:** field names, what they mean, and their types. Releases may add fields, so ignore any you don't recognise.
 - **Not part of the contract:** field order, whitespace, and the wording of human-readable text (`Error`, `Note`, `Description` and warning messages). Match on fields and exit codes, not on sentences.
 - **Empty values** may be `null`, an empty list, or left out.
+- **`Forked`** (on each process) is `forked` when its parent isn't PID 1, `not-forked` when it is (or the process is itself the init system: `systemd`, `launchd`, `init`), and always `unknown` on Windows. It doesn't say whether the process put itself in the background: a service systemd started reads `not-forked`.
 - **Breaking changes** (renaming, removing or retyping a field) only ship in a release whose notes call them out. A test pins every field of every shape, so an accidental rename fails the build.
 
 | Command | Output |
@@ -1338,7 +1343,7 @@ Non‑blocking observations:
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`; here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}` |
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous |
 | Several targets | A list of the above, one entry per target, in the order given |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes` has one entry per process, in PID order, in the shape of the mode used (the `--short`, `--tree`, `--warnings` and `--env` ones without `Target`; the full report's `Target` is the PID). `Total` counts every process before filtering; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start; `Notes` says what the results may miss for lack of access |
+| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes` has one entry per process, in PID order, in the shape of the mode used (the `--short`, `--tree`, `--warnings` and `--env` ones without `Target`; the full report's `Target` is the PID, or the `--port` that launchd holds for a job, on macOS). `Total` counts every process before filtering; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start; `Notes` says what the results may miss for lack of access |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |
 | `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Children}`, with `PPID` and `ParentExited` where the parent exited, and `Context` on ancestors shown only to connect the processes that matched |
 
@@ -1379,24 +1384,24 @@ Non‑blocking observations:
 | Service Manager | ✅ | ✅ | ✅ | ✅ | Linux: systemd, macOS: launchd, Windows: Services, FreeBSD: rc.d |
 | Service Description | ✅ | ✅ | ✅ | ✅ | Linux: `Description`, macOS: `Comment`, Windows: `Display Name`, FreeBSD: `rc` header |
 | Configuration Source | ✅ | ✅ | ✅ | ✅ | Linux: Unit File, macOS: Plist, Windows: Registry Key, FreeBSD: Rc Script |
-| Log location | ✅ | ✅ | ✅ | ✅ | Linux: journalctl, macOS: launchd output files or the unified log, Windows: Event Viewer, FreeBSD: `/var/log/messages`; containers and PM2 everywhere. |
+| Log location | ✅ | ✅ | ✅ | ✅ | Linux, macOS, FreeBSD: the files a process's output goes to; else journalctl on Linux, launchd output files or the unified log on macOS; Windows: Event Viewer (crashes and setting changes); containers and PM2 everywhere. |
 | Supervisor | ✅ | ✅ | ✅ | ✅ | |
 | Containers | ✅ | ✅ | ✅ | ✅ | Docker (with Compose), Podman, nerdctl, Kubernetes (crictl), containerd; Colima on macOS and Linux; Incus, LXC and LXD on Linux; jails on FreeBSD; Apple's `container` on macOS. |
 | SSH session detection | ✅ | ✅ | ✅ | ✅ | Detects remote IP and terminal. |
 | tmux/screen detection | ✅ | ✅ | ❌ | ✅ | Shows the session name in the source. |
 | Schedule detection | ✅ | ✅ | ❌ | ❌ | Linux: systemd timers, macOS: launchd intervals/calendar. |
 | Restart count | ✅ | ⚠️ | ⚠️ | ⚠️ | systemd services on Linux, with their `Restart=`; containers wherever Docker, Podman, nerdctl or Kubernetes runs, with their restart policy. On FreeBSD, only root's Podman containers looked up with `--container`. |
-| Exited parent detection | ✅ | ✅ | ⚠️ | ✅ | Windows marks the break but doesn't warn, as its launchers routinely exit. |
+| Exited parent detection | ✅ | ✅ | ✅ | ✅ | Windows' own session processes (csrss, wininit, winlogon, explorer, from the Windows folder), whose launchers exit by design, are credited to Windows' startup. |
 | Snap/Flatpak detection | ✅ | ❌ | ❌ | ❌ | |
 | **Health & Diagnostics** |
 | CPU usage detection | ✅ | ✅ | ✅ | ✅ | |
 | Memory usage detection | ✅ | ✅ | ✅ | ✅ | |
 | Health status detection | ✅ | ✅ | ✅ | ✅ | |
-| Open Files / Handles | ✅ | ⚠️ | ⚠️ | ✅ | macOS and Windows: count only. |
-| File Locks | ✅ | ✅ | ❌ | ✅ | macOS: without Full Disk Access, files in privacy-protected folders (Desktop, Documents, Downloads, iCloud), on other volumes or on network file systems aren't checked; a note counts them. FreeBSD: 13.2 and later. |
+| Open Files / Handles | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS: the count and the first ten. Windows and FreeBSD: count only. |
+| File Locks | ✅ | ✅ | ❌ | ✅ | macOS: without Full Disk Access, files in privacy-protected folders (Desktop, Documents, Downloads, iCloud), on other volumes or on network file systems aren't checked; a note counts them. FreeBSD: 13.2 and later; a jail isn't shown locks on file systems it can't see, and a note says so. |
 | Deleted binary detection | ✅ | ✅ | ✅ | ✅ | Warns if executable is missing. |
 | Capability warnings | ✅ | ❌ | ❌ | ❌ | Warns about dangerous capabilities on non-root processes. |
-| Security context | ✅ | ❌ | ✅ | ❌ | Linux: AppArmor profile or SELinux context; Windows: integrity level (elevated, system, low). |
+| Security context | ✅ | ✅ | ✅ | ✅ | Linux: AppArmor profile or SELinux context; macOS: App Sandbox, hardened runtime; Windows: integrity level (elevated, system, low); FreeBSD: Capsicum capability mode, MAC label. |
 | **Context** |
 | Git repo/branch detection | ✅ | ✅ | ✅ | ✅ | |
 | **Interactive Mode (TUI)** |
@@ -1423,7 +1428,7 @@ If you are not seeing the expected information, try running witr with sudo:
 sudo witr [your arguments]
 ```
 
-On Linux without root, a port held by another user's process shows which user it belongs to, but not the process, and when no process you can see holds a file you don't own, witr says another user's process may hold it (exit `3`). FreeBSD shows every user's sockets without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0, or `see_jail_proc` is 0 while a jail runs: then witr says which sockets it can't see and exits `2` (sudo can check). With root, a port no process holds is reported as not found (exit `2`): on WSL, that's usually a process in another distro, since all distros share one network. Rootless Podman and nerdctl containers belong to the user who runs them: under `sudo` witr asks that user's runtime as well as root's, and as root without `sudo`, the runtime of every user with rootless containers running. On FreeBSD, where Podman has no rootless mode, witr runs Podman only as root.
+On Linux without root, a port held by another user's process shows which user it belongs to, but not the process, and when no process you can see holds a file you don't own, witr says another user's process may hold it (exit `3`). FreeBSD shows every user's sockets without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0, or `see_jail_proc` is 0 while a jail runs: then witr says which sockets it can't see and exits `2` (sudo can check), and a name or PID it can't find may be hidden, as on Linux when `/proc` is mounted with `hidepid`. A jail with a network stack of its own (VNET) keeps its sockets out of the host's list: witr reads them as root, and without root a port it can't find says so. With root, a port no process holds is reported as not found (exit `2`): on WSL, that's usually a process in another distro, since all distros share one network. Rootless Podman and nerdctl containers belong to the user who runs them: under `sudo` witr asks that user's runtime as well as root's, and as root without `sudo`, the runtime of every user with rootless containers running. On FreeBSD, where Podman has no rootless mode, witr runs Podman only as root.
 
 In a container, root usually runs without `CAP_SYS_PTRACE`, so Linux hides other users' processes' details from it as from anyone else; witr then names that capability instead of sudo (exit `3`). Start the container with `--cap-add SYS_PTRACE` to let witr see every process.
 
@@ -1454,7 +1459,7 @@ To see details of other users' processes and of system services, run the termina
 .\witr.exe [your arguments]
 ```
 
-Windows doesn't say whether a UDP socket is connected, so a UDP socket on port 49152 or above, the range Windows gives clients, isn't counted as listening (no public-interface warning, no `witr all --listening` match).
+Windows doesn't say whether a UDP socket is connected, so a UDP socket on port 49152 or above, the range Windows gives clients, isn't counted as listening (no all-interfaces warning, no `witr all --listening` match).
 
 ---
 

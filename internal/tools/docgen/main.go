@@ -87,7 +87,7 @@ var exitCodes = [][2]string{
 	{"3", "Permission denied: insufficient privileges (retry with sudo)"},
 	{"4", "Invalid input: bad arguments or ambiguous match"},
 	{"5", "Internal error: an unexpected failure occurred, or a container runtime didn't answer in time"},
-	{"6", "Cause unknown: process found, but what started it can't be traced (not used on Windows)"},
+	{"6", "Cause unknown: process found, but what started it can't be traced"},
 }
 
 const severityNote = "With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5)."

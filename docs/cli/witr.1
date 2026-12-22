@@ -95,7 +95,7 @@ Invalid input: bad arguments or ambiguous match
 Internal error: an unexpected failure occurred, or a container runtime didn't answer in time
 .TP
 \fB6\fP
-Cause unknown: process found, but what started it can't be traced (not used on Windows)
+Cause unknown: process found, but what started it can't be traced
 .PP
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).
 
@@ -124,7 +124,7 @@ With several targets, the most severe result wins. Cause unknown ranks above war
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, public bind, restarts, ...)
+  # Show only warnings (running as root, listening on all interfaces, restarts, ...)
   witr dockerd --warnings
 
   # Display only environment variables of the process
