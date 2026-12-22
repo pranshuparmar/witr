@@ -32,11 +32,15 @@ func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, erro
 		go func() {
 			defer wg.Done()
 			ms, err := listRuntimeContainers(bin)
+			var publishers []*model.ContainerMatch
 			for _, m := range ms {
 				if publishesPort(m.Ports, port, proto) {
-					found[i] = m
-					return
+					publishers = append(publishers, m)
 				}
+			}
+			if len(publishers) > 0 {
+				found[i] = podMember(bin, publishers)
+				return
 			}
 			errs[i] = err
 		}()
@@ -48,6 +52,27 @@ func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, erro
 		}
 	}
 	return nil, timeoutOf(errs...)
+}
+
+// podMember is the container that answers for a port several containers
+// publish: a Podman pod's members all list its ports, and the first listed is
+// the pod's placeholder (infra) container, so the first that isn't one.
+func podMember(bin string, publishers []*model.ContainerMatch) *model.ContainerMatch {
+	if len(publishers) > 1 && bin == "podman" {
+		for _, m := range publishers {
+			if !isInfra(bin, m.ID) {
+				return m
+			}
+		}
+	}
+	return publishers[0]
+}
+
+// isInfra reports whether a container is a Podman pod's placeholder, from its
+// inspect document. A variable for tests.
+var isInfra = func(bin, id string) bool {
+	doc, ok := inspectContainer(bin, id)
+	return ok && doc.IsInfra
 }
 
 // listRuntimeContainers lists the running containers of a docker-compatible

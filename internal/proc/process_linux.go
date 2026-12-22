@@ -72,7 +72,9 @@ func ReadProcess(pid int) (model.Process, error) {
 		// helpers (dockerd, docker-proxy, containerd-shim), not containers. Only
 		// a container ID marks a process as inside a container.
 		switch {
-		case strings.Contains(cgroupStr, "docker"):
+		// A Podman container's unit can be named after docker too (Quadlet's
+		// docker-registry.service): then no docker ID follows the name.
+		case strings.Contains(cgroupStr, "docker") && (podmanCgroupID(cgroupStr) == "" || fullContainerID(cgroupStr, "docker-", "docker/") != ""):
 			containerID = fullContainerID(cgroupStr, "docker-", "docker/")
 			if containerID != "" {
 				containerRuntime = "docker"
@@ -84,7 +86,7 @@ func ReadProcess(pid int) (model.Process, error) {
 			}
 
 		case strings.Contains(cgroupStr, "podman"), strings.Contains(cgroupStr, "libpod"):
-			containerID = fullContainerID(cgroupStr, "libpod-", "libpod/")
+			containerID = podmanCgroupID(cgroupStr)
 			if containerID != "" {
 				containerRuntime = "podman"
 				if name := resolveContainerName(containerID, "podman"); name != "" {
@@ -140,6 +142,15 @@ func ReadProcess(pid int) (model.Process, error) {
 			} else {
 				container = "lxc-based"
 				containerID = "lxc"
+			}
+		}
+		// Rootless Podman under the cgroupfs manager (no systemd: Alpine,
+		// WSL without it) names a container's cgroup by its ID alone.
+		if container == "" {
+			if id := bareCgroupID(cgroupStr); id != "" {
+				if name := resolveContainerName(id, "podman"); name != "" {
+					container, containerID, containerRuntime = name, id, "podman"
+				}
 			}
 		}
 	}
@@ -404,6 +415,32 @@ func containerdCgroupID(cgroup string) string {
 		return m[1]
 	}
 	return m[2]
+}
+
+// podmanCgroupPattern matches a Podman container's cgroup: libpod-<id>.scope
+// (systemd manager), <unit>/libpod-payload-<id> (--cgroups=split, Quadlet's
+// default) or /libpod_parent/libpod-<id> (cgroupfs manager). Its conmon
+// monitor's libpod-conmon-<id>.scope isn't one.
+var podmanCgroupPattern = regexp.MustCompile(`libpod-(?:payload-)?([0-9a-f]{64})(?:\.scope)?(?:/|\n|$)`)
+
+// bareCgroupPattern matches a cgroup named by a container ID and nothing
+// else, below any parent.
+var bareCgroupPattern = regexp.MustCompile(`(?m)/([0-9a-f]{64})$`)
+
+// bareCgroupID returns the ID a cgroup is named by, or "".
+func bareCgroupID(cgroup string) string {
+	if m := bareCgroupPattern.FindStringSubmatch(strings.TrimSpace(cgroup)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// podmanCgroupID returns the container ID from a Podman cgroup, or "".
+func podmanCgroupID(cgroup string) string {
+	if m := podmanCgroupPattern.FindStringSubmatch(cgroup); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // fullContainerID extracts a container ID and accepts it only when it is a

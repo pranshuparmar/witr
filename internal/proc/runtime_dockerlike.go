@@ -194,9 +194,7 @@ func listStore(limit time.Duration, s containerStore, args []string, runtime str
 	if cmd == nil {
 		return nil, errNoCommand
 	}
-	// A wrapper's child that outlives it would keep the output open.
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
+	out, err := runtimeOutput(cmd)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, errTimedOut
@@ -241,12 +239,17 @@ func commandAsOwner(ctx context.Context, uid int, bin string, args ...string) *e
 // may be a wrapper whose program runs as its child (Rancher Desktop's
 // nerdctl, a Lima or WSL shim): when the context's deadline kills the
 // wrapper, the child keeps the output open, and without a WaitDelay the read
-// would wait for the child however long it hangs.
+// would wait for the child however long it hangs. A runtime that succeeded has
+// answered, even when something it started still holds the output open.
 func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
 	if cmd.WaitDelay == 0 {
 		cmd.WaitDelay = time.Second
 	}
-	return cmd.Output()
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) { // only after exit status 0
+		err = nil
+	}
+	return out, err
 }
 
 // runtimeOutputForID runs bin with args about container id: as the owner of
@@ -297,9 +300,13 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 			continue
 		}
 		labels := parseLabels(parts[10])
+		// nerdctl lists no state, and Podman 3 a sentence ("Up 3 minutes
+		// ago") where later releases print one word.
 		state := parts[4]
-		if state == "" {
-			state = stateFromStatus(parts[5])
+		if !stateWord(state) {
+			if s := stateFromStatus(parts[5]); s != "" {
+				state = s
+			}
 		}
 		matches = append(matches, &model.ContainerMatch{
 			Runtime:           runtime,
@@ -312,7 +319,7 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 			Health:            healthFromStatus(parts[5]),
 			CreatedAt:         parseDockerTime(parts[6]),
 			Networks:          parts[7],
-			Mounts:            parts[8],
+			Mounts:            goList(parts[8]),
 			Ports:             parts[9],
 			ComposeProject:    labels["com.docker.compose.project"],
 			ComposeService:    labels["com.docker.compose.service"],
@@ -321,6 +328,17 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 		})
 	}
 	return matches
+}
+
+// goList is a field Podman prints as a Go list ("[/data /data2]", "[]" for
+// none) written as Docker writes it, "/data,/data2"; other values are kept.
+func goList(s string) string {
+	if inner, ok := strings.CutPrefix(s, "["); ok {
+		if inner, ok := strings.CutSuffix(inner, "]"); ok {
+			return strings.Join(strings.Fields(inner), ",")
+		}
+	}
+	return s
 }
 
 // listRows joins the lines of a `ps --format` listing back into one row per
@@ -358,9 +376,15 @@ func unquoteCommand(s string) string {
 	return strings.Trim(s, "\"")
 }
 
+// stateWord reports whether s is a state as runtimes name it: one lowercase
+// word (running, paused, exited).
+func stateWord(s string) bool {
+	return s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz") == ""
+}
+
 // stateFromStatus reads a container's state from its status, for nerdctl,
-// which lists no state: "Up 2 minutes" is running, "Exited (0) 1 hour ago"
-// exited, "Created" created.
+// which lists no state, and Podman 3, which lists a sentence: "Up 2 minutes"
+// is running, "Exited (0) 1 hour ago" exited, "Created" created.
 func stateFromStatus(status string) string {
 	s := strings.ToLower(strings.TrimSpace(status))
 	switch {
@@ -490,7 +514,10 @@ type containerInspect struct {
 		Healthcheck *inspectHealth
 	}
 	RestartCount int
-	HostConfig   struct {
+	// Podman's: the pod's placeholder container, which holds its namespaces
+	// and published ports for the containers in the pod.
+	IsInfra    bool
+	HostConfig struct {
 		RestartPolicy struct {
 			Name              string
 			MaximumRetryCount int
@@ -704,8 +731,8 @@ func dockerLikeEnrich(bin string, match *model.ContainerMatch) {
 	}
 }
 
-// applyDockerInspect copies the start time, restart count and restart policy
-// from a container's inspect document. `ps` shows a health state only for a
+// applyDockerInspect copies the start time, restart count, restart policy and
+// Compose labels from a container's inspect document. `ps` shows a health state only for a
 // running container that isn't paused, so a paused or restarting one with a
 // healthcheck takes its last state from here, not read as having none.
 func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
@@ -721,6 +748,15 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 		match.StartedAt = t
 	}
 	match.RestartCount = c.RestartCount
+	// Docker lists labels as one "k=v,k=v" string, which can't be split
+	// where a value holds a comma, as Compose's file list does with an
+	// override file ("compose.yml,compose.override.yml"); here they're whole.
+	if v, ok := c.Config.Labels["com.docker.compose.project.config_files"]; ok {
+		match.ComposeConfigFile = v
+	}
+	if v, ok := c.Config.Labels["com.docker.compose.project.working_dir"]; ok {
+		match.ComposeWorkingDir = v
+	}
 	policy := c.HostConfig.RestartPolicy
 	match.RestartPolicy = policy.Name
 	if policy.Name == "on-failure" && policy.MaximumRetryCount > 0 {

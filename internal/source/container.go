@@ -19,12 +19,16 @@ func detectContainer(ancestry []model.Process) *model.Source {
 		content := string(data)
 
 		switch {
-		case isContainerCgroup(content, "docker"):
+		// A Podman container's unit can be named after docker too (Quadlet's
+		// docker-registry.service): then no docker ID follows the name.
+		case isContainerCgroup(content, "docker") && (!strings.Contains(content, "libpod-") || dockerIDPattern.MatchString(content)):
 			return &model.Source{
 				Type: model.SourceContainer,
 				Name: "docker",
 			}
-		case isContainerCgroup(content, "podman", "libpod"):
+		// Rootless Podman under cgroupfs names a container's cgroup by its
+		// ID alone; the process reader asked Podman about it.
+		case isContainerCgroup(content, "podman", "libpod"), p.ContainerRuntime == "podman":
 			return &model.Source{
 				Type: model.SourceContainer,
 				Name: "podman",
@@ -103,6 +107,10 @@ func isContainerCgroup(content string, markers ...string) bool {
 	}
 	return false
 }
+
+// dockerIDPattern matches a Docker container's cgroup, docker/<id> or
+// docker-<id>.scope.
+var dockerIDPattern = regexp.MustCompile(`docker[-/][0-9a-f]{64}`)
 
 func itoa(n int) string {
 	return strconv.Itoa(n)

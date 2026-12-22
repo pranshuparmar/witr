@@ -76,6 +76,22 @@ func TestApplyDockerInspect(t *testing.T) {
 	if _, ok := parseContainerInspect([]byte("not json")); ok {
 		t.Error("an unreadable document parsed")
 	}
+
+	// Compose's labels come whole from the document, where the listing's
+	// "k=v,k=v" string cut a file list at its first comma.
+	listed := parseLabelString("com.docker.compose.project.config_files=/srv/app/compose.yml,/srv/app/compose.override.yml,com.docker.compose.project.working_dir=/srv/app")
+	m := &model.ContainerMatch{ComposeConfigFile: listed["com.docker.compose.project.config_files"], ComposeWorkingDir: listed["com.docker.compose.project.working_dir"]}
+	d, _ := parseContainerInspect([]byte(`{"Config":{"Labels":{"com.docker.compose.project.config_files":"/srv/app/compose.yml,/srv/app/compose.override.yml","com.docker.compose.project.working_dir":"/srv/app"}}}`))
+	applyDockerInspect(m, d)
+	if m.ComposeConfigFile != "/srv/app/compose.yml,/srv/app/compose.override.yml" || m.ComposeWorkingDir != "/srv/app" {
+		t.Errorf("compose labels: file %q, dir %q", m.ComposeConfigFile, m.ComposeWorkingDir)
+	}
+	// A document without them keeps what the listing gave.
+	m = &model.ContainerMatch{ComposeConfigFile: "/srv/a.yml"}
+	d, _ = parseContainerInspect([]byte(`{"Config":{"Labels":{}}}`))
+	if applyDockerInspect(m, d); m.ComposeConfigFile != "/srv/a.yml" {
+		t.Errorf("no labels: file %q", m.ComposeConfigFile)
+	}
 }
 
 // A paused or restarting container's `ps` status has no health, so its
@@ -162,6 +178,42 @@ func TestParseDockerLikeListMultilineFields(t *testing.T) {
 	}
 	if m := got[2]; m.ID != "c3" || m.Name != "db" || m.Ports != "5432/tcp" {
 		t.Errorf("container after them = %+v", *m)
+	}
+}
+
+// Podman prints mounts as a Go list; they read as Docker's: comma-separated,
+// none for "[]".
+func TestGoList(t *testing.T) {
+	for in, want := range map[string]string{
+		"[/data /data2]": "/data,/data2",
+		"[]":             "",
+		"[/data]":        "/data",
+		"/data,/srv":     "/data,/srv",
+		"":               "",
+	} {
+		if got := goList(in); got != want {
+			t.Errorf("goList(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Podman 3 lists a sentence where later releases print the state's word;
+// the state then comes from the status.
+func TestPodman3State(t *testing.T) {
+	row := func(state, status string) string {
+		return strings.Join([]string{"a1", "web", "alpine", "sleep 1", state, status, "", "", "[]", "", "null"}, listFieldSep)
+	}
+	for _, tt := range []struct{ state, status, want string }{
+		{"Up 3 minutes ago", "Up 3 minutes ago", "running"},
+		{"Exited (0) 2 seconds ago", "Exited (0) 2 seconds ago", "exited"},
+		{"running", "Up 3 minutes", "running"},
+		{"paused", "Up 3 minutes (Paused)", "paused"},
+		{"configured", "", "configured"},
+	} {
+		got := parseDockerLikeList(row(tt.state, tt.status), "podman")
+		if len(got) != 1 || got[0].State != tt.want {
+			t.Errorf("state %q, status %q: parsed %+v, want state %q", tt.state, tt.status, got, tt.want)
+		}
 	}
 }
 

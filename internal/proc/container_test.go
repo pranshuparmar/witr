@@ -259,6 +259,31 @@ func TestResolveContainerByPort(t *testing.T) {
 	}
 }
 
+// A Podman pod's members all list its published ports, its placeholder
+// (infra) container first: the port is the first member that isn't it.
+func TestResolveContainerByPortPod(t *testing.T) {
+	origList, origInfra := listRuntimeContainers, isInfra
+	defer func() { listRuntimeContainers, isInfra = origList, origInfra }()
+	pod := []*model.ContainerMatch{
+		{ID: "i1", Name: "e802d5a9e492-infra", Ports: "0.0.0.0:28093->80/tcp"},
+		{ID: "n1", Name: "web", Ports: "0.0.0.0:28093->80/tcp"},
+		{ID: "a1", Name: "sidecar", Ports: "0.0.0.0:28093->80/tcp"},
+		{ID: "i2", Name: "lonely-infra", Ports: "0.0.0.0:28094->80/tcp"},
+	}
+	listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
+		if bin == "podman" {
+			return pod, nil
+		}
+		return nil, nil
+	}
+	isInfra = func(_, id string) bool { return id == "i1" || id == "i2" }
+	for port, want := range map[int]string{28093: "web", 28094: "lonely-infra"} {
+		if m, err := ResolveContainerByPort(port, "tcp"); m == nil || m.Name != want || err != nil {
+			t.Errorf("ResolveContainerByPort(%d) = %+v, %v; want %s", port, m, err, want)
+		}
+	}
+}
+
 // One container listed by two runtimes (docker's command talking to Podman)
 // is one entry, from the engine's own runtime, where it was first seen.
 func TestDedupeContainers(t *testing.T) {

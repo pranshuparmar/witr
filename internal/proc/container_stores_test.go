@@ -211,6 +211,20 @@ func TestRuntimeOutputWrapperBounded(t *testing.T) {
 	}
 }
 
+// A runtime that answered and succeeded isn't taken for one that failed
+// because something it started still holds its output open.
+func TestRuntimeOutputChildHoldsOutput(t *testing.T) {
+	id := strings.Repeat("ce", 32)
+	fakeRuntime(t, "podman", "sleep 4 &\necho '{\"Id\":\""+id+"\",\"Name\":\"/web\"}'\n")
+	if got := resolveContainerName(id, "podman"); got != "podman: web" {
+		t.Errorf("name = %q, want podman: web", got)
+	}
+	fakeRuntime(t, "podman", "sleep 4 &\necho half\nexit 1\n")
+	if out, err := runtimeOutputForID(context.Background(), "podman", id, "inspect", id); err == nil {
+		t.Errorf("a runtime that failed counts as answering: %q", out)
+	}
+}
+
 // crictl, classic LXC, LXD and Incus name themselves when they don't answer
 // in time, as Docker, Podman and nerdctl do, instead of reading as no
 // containers; one that fails at once still has none. LXD's command is lxc,
