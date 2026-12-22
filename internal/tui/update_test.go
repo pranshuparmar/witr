@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"image/color"
 	"maps"
+	"net"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -982,6 +984,223 @@ func TestResizeKeepsSelection(t *testing.T) {
 	}
 }
 
+// A resize lays out an open detail view again: shrinking the window doesn't
+// cut its lines, and a container's detail keeps the full width.
+func TestResizeRewrapsDetail(t *testing.T) {
+	long := "/usr/bin/server " + strings.Repeat("--option=value ", 12) + "END-OF-COMMAND"
+	res := model.Result{Process: model.Process{PID: 42, Command: "server", Cmdline: long}, Ancestry: []model.Process{{PID: 42, Command: "server", Cmdline: long}}}
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 200, Height: 40})
+	m.state = stateDetail
+	m, _ = step(t, m, detailReply{req: m.detailReq, msg: res})
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 100, Height: 40})
+	if got := ansi.Strip(m.viewport.View()); !strings.Contains(got, "END-OF-COMMAND") {
+		t.Errorf("after shrinking, the process detail lost the command's end:\n%s", got)
+	}
+
+	c := &model.ContainerMatch{Runtime: "docker", ID: "a1b2c3d4e5f6a1b2", Name: "web", Image: "nginx", Command: long, State: "running"}
+	m, _ = step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 120, Height: 40})
+	m.state = stateDetail
+	m, _ = step(t, m, detailReply{req: m.detailReq, msg: c})
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 201, Height: 40})
+	if got, want := m.viewport.Width(), 201-6; got != want {
+		t.Errorf("after resizing, the container detail is %d columns wide, want %d", got, want)
+	}
+	if got := ansi.Strip(m.viewport.View()); !strings.Contains(got, "END-OF-COMMAND") {
+		t.Errorf("after resizing, the container detail lost the command's end:\n%s", got)
+	}
+}
+
+// A container's detail has one pane: Tab or → doesn't move the arrow keys to
+// the hidden environment pane, and a process detail left with the
+// environment focused doesn't carry that focus into the next one opened.
+func TestContainerDetailArrowsScroll(t *testing.T) {
+	c := &model.ContainerMatch{Runtime: "docker", ID: "a1b2c3d4e5f6a1b2", Name: "web", Image: "nginx", Command: "nginx", State: "running",
+		Ports: strings.Repeat("0.0.0.0:8080->80/tcp, ", 30), Mounts: strings.Repeat("/data/x,", 40), Networks: "bridge"}
+	open := func(m MainModel) MainModel {
+		cmd := m.openDetail(func() tea.Msg { return nil })
+		_ = cmd
+		m, _ = step(t, m, detailReply{req: m.detailReq, msg: c})
+		return m
+	}
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 80, Height: 16})
+	m = open(m)
+	for _, k := range []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyRight}, keyRunes("l")} {
+		m, _ = step(t, m, k)
+	}
+	m = pressArrow(t, m, tea.KeyDown, 2)
+	if m.viewport.YOffset() == 0 {
+		t.Errorf("after Tab and →, the arrows didn't scroll the container detail")
+	}
+
+	// A process detail left with its environment focused.
+	m, _ = step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 80, Height: 16})
+	m.detailFocus = focusEnv
+	m = open(m)
+	m = pressArrow(t, m, tea.KeyDown, 2)
+	if m.viewport.YOffset() == 0 {
+		t.Errorf("a container detail opened after the environment had focus doesn't scroll")
+	}
+}
+
+// 1–4 in a detail view switch tabs from it, as the title click does, rather
+// than switching the tab behind it.
+func TestDigitInDetailSwitchesTab(t *testing.T) {
+	m := listWith(t, model.Process{PID: 7, Command: "app"})
+	_ = m.openDetail(func() tea.Msg { return nil })
+	m, _ = step(t, m, detailReply{req: m.detailReq, msg: model.Result{Process: model.Process{PID: 7, Command: "app"}}})
+	m, _ = step(t, m, keyRunes("3"))
+	if m.state != stateList || m.activeTab != tabContainers || m.selectedDetail != nil {
+		t.Errorf("after 3 in a detail view: state %v, tab %v, detail open %v; want the Containers list", m.state, m.activeTab, m.selectedDetail != nil)
+	}
+}
+
+// Moving the cursor in a search box opened on an exact port or name keeps it
+// exact: only a change to the text widens it.
+func TestSearchCursorMoveKeepsExact(t *testing.T) {
+	m := InitialModel("test").withTargets([]model.Target{{Type: model.TargetPort, Value: "80"}, {Type: model.TargetName, Value: "nginx"}}, true)
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 160, Height: 40})
+	for _, tb := range []tab{tabPorts, tabProcesses} {
+		m.activeTab = tb
+		m.searchInput().Focus()
+		for _, k := range []tea.KeyPressMsg{{Code: tea.KeyLeft}, {Code: tea.KeyHome}, {Code: tea.KeyEnd}} {
+			m, _ = step(t, m, k)
+		}
+		if !m.exactPort || !m.exactName {
+			t.Fatalf("tab %v: after moving the cursor, exact port %v, exact name %v; want both", tb, m.exactPort, m.exactName)
+		}
+		m.searchInput().Blur()
+	}
+	m.activeTab = tabPorts
+	m.portInput.Focus()
+	m, _ = step(t, m, keyRunes("8"))
+	if m.exactPort || m.portInput.Value() != "808" && m.portInput.Value() != "880" {
+		t.Errorf("typing into the port search: exact %v, value %q; want a partial search", m.exactPort, m.portInput.Value())
+	}
+}
+
+// The wheel over the port list moves it while the owners pane has the
+// keyboard, as the wheel over any pane scrolls that pane.
+func TestWheelOverPortListWithOwnersFocused(t *testing.T) {
+	m := listWith(t)
+	for i := 1; i <= 30; i++ {
+		m.ports = append(m.ports, model.OpenPort{Port: 1000 + i, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN", PID: 1000 + i})
+	}
+	m.updatePortTable()
+	m, _ = step(t, m, keyRunes("2"))
+	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab}) // the owners
+	if m.portTable.Focused() {
+		t.Fatal("Tab didn't focus the owners pane")
+	}
+	before := m.portTable.Cursor()
+	m, _ = step(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown, X: 10, Y: 12})
+	m, _ = step(t, m, wheelFlushMsg{})
+	if got := m.portTable.Cursor(); got == before {
+		t.Errorf("the wheel over the port list didn't move it (cursor %d)", got)
+	}
+}
+
+// witr -i -f opens the Locks tab on the file as --file finds it: a relative
+// path or a link reaches the file the systems list, matched whole, among
+// every open file.
+func TestFileTargetResolved(t *testing.T) {
+	if !locksTabEnabled {
+		t.Skip("no Locks tab here")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(dir, "data.db")
+	if err := os.WriteFile(real, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(dir, "link.db")); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	t.Chdir(dir)
+	oldResolve, oldSnapshot := resolveFile, processSnapshot
+	t.Cleanup(func() { resolveFile, processSnapshot = oldResolve, oldSnapshot })
+	holders := []int{1, 4}
+	var holdersErr error
+	resolveFile = func(string) ([]int, error) { return holders, holdersErr }
+	processSnapshot = func() ([]model.Process, error) { return []model.Process{{PID: 4, Command: "backup"}}, nil }
+	locks := []*model.LockedFile{
+		{PID: 1, Process: "db", Path: real, Type: "OPEN", Mode: "RW"},
+		{PID: 2, Process: "db-in-a-container", Path: real, Type: "OPEN", Mode: "RW"}, // its own file of that path
+		{PID: 3, Process: "other", Path: "/var/lib/other", Type: "POSIX", Mode: "W"},
+	}
+	for _, arg := range []string{"./data.db", "data.db", "link.db", real} {
+		m := InitialModel("test").withTargets([]model.Target{{Type: model.TargetFile, Value: arg}}, false)
+		m, _ = step(t, m, tea.WindowSizeMsg{Width: 160, Height: 40})
+		if !m.showAllFiles || m.activeTab != tabLocks || m.lockInput.Value() != real || m.fileTarget() != (fileTarget{arg, real}) {
+			t.Fatalf("-f %s: all files %v, tab %v, search %q, file %v; want every open file and %s", arg, m.showAllFiles, m.activeTab, m.lockInput.Value(), m.fileTarget(), real)
+		}
+		rows, err := fileHolders(m.fileTarget(), locks, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _ = step(t, m, lockListMsg{all: true, locks: locks, holders: rows})
+		// PID 1 with how it holds the file; PID 4, which holds it by another
+		// name (a hard link), plainly; not PID 2.
+		var got []string
+		for _, r := range m.lockTable.Rows() {
+			got = append(got, strings.Join([]string{strings.TrimSpace(r[0]), r[1], r[3]}, " "))
+		}
+		if want := []string{"1 db RW", "4 backup "}; !slices.Equal(got, want) {
+			t.Errorf("-f %s: rows %q, want %q", arg, got, want)
+		}
+	}
+	// Without open files, only a holder's locks.
+	if rows, _ := fileHolders(fileTarget{real, real}, nil, false); len(rows) != 0 {
+		t.Errorf("locks only: %v, want none", rows)
+	}
+
+	// Editing the search widens it to every open file, listed again.
+	m := InitialModel("test").withTargets([]model.Target{{Type: model.TargetFile, Value: "data.db"}}, false)
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 160, Height: 40})
+	m, _ = step(t, m, lockListMsg{all: true, locks: locks, note: "no process found holding file: " + real})
+	if len(m.lockTable.Rows()) != 0 || !strings.Contains(m.View().Content, "no process found holding file") {
+		t.Errorf("no holder: %d rows, want none and a note saying so", len(m.lockTable.Rows()))
+	}
+	m.lockInput.Focus()
+	started := m.scans[tabLocks].started
+	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if m.exactFile || m.lockNote != "" || m.scans[tabLocks].started != started+1 || len(m.lockTable.Rows()) != 2 {
+		t.Errorf("editing the search: exact %v, note %q, %d rows; want the open files matching it", m.exactFile, m.lockNote, len(m.lockTable.Rows()))
+	}
+}
+
+// When the selected process exits, the cursor stays where it was (on the
+// process that took its place) rather than jumping to the top row.
+func TestGoneSelectionKeepsPlace(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 120, Height: 40})
+	procs := manyProcesses(60)
+	m, _ = step(t, m, procs)
+	m = pressArrow(t, m, tea.KeyDown, 2)
+	m = pressArrow(t, m, tea.KeyDown, 2)
+	m = pressArrow(t, m, tea.KeyDown, 1)
+	at := m.table.Cursor()
+	gone, _ := m.selectedPID()
+	var rest []model.Process
+	for _, p := range procs {
+		if p.PID != gone {
+			rest = append(rest, p)
+		}
+	}
+	m, _ = step(t, m, rest)
+	if got := m.table.Cursor(); got != at {
+		t.Errorf("after PID %d exited the cursor is on row %d, want %d", gone, got, at)
+	}
+	// The last row's process exiting leaves the cursor on the new last row.
+	m = pressArrow(t, m, tea.KeyEnd, 1)
+	last, _ := m.selectedPID()
+	rest = slices.DeleteFunc(rest, func(p model.Process) bool { return p.PID == last })
+	m, _ = step(t, m, rest)
+	if got := m.table.Cursor(); got != len(rest)-1 {
+		t.Errorf("after the last row's process exited the cursor is on row %d, want %d", got, len(rest)-1)
+	}
+}
+
 // L19: a sort keeps the selected process selected wherever it moves to,
 // whether it comes from a key or a header click, rather than keeping the row
 // number and selecting whatever process lands there.
@@ -1530,5 +1749,68 @@ func TestPortOwnerNamedWhenProcessListArrives(t *testing.T) {
 	m, _ = step(t, m, []model.Process{{PID: 4406, User: "alice", Command: "web", Cmdline: "web --port 8080"}})
 	if got := owner(); got[1] != "alice" || got[2] != "web" {
 		t.Errorf("after the process list the owner should be alice's web, got %v", got)
+	}
+}
+
+// A path longer than the search box holds still finds its file, and so does
+// one the open files don't list: a Unix socket.
+func TestFileTargetHoldersByPath(t *testing.T) {
+	if !locksTabEnabled {
+		t.Skip("no Locks tab here")
+	}
+	long := filepath.Join(t.TempDir(), strings.Repeat("d", 120), strings.Repeat("e", 120), "data.db")
+	m := InitialModel("test").withTargets([]model.Target{{Type: model.TargetFile, Value: long}}, false)
+	if got := m.fileTarget(); got.arg != long || !strings.HasSuffix(got.path, "data.db") {
+		t.Errorf("a %d-character path is kept as %v", len(long), got)
+	}
+
+	sock := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("no Unix sockets: %v", err)
+	}
+	defer l.Close()
+	m = InitialModel("test").withTargets([]model.Target{{Type: model.TargetFile, Value: sock}}, false)
+	msg := refreshLocks(1, true, m.fileTarget())().(lockListMsg)
+	if len(msg.holders) != 1 || msg.holders[0].PID != os.Getpid() || msg.holders[0].Process == "" {
+		t.Errorf("a socket this test listens on: holders %v, note %q; want this test", msg.holders, msg.note)
+	}
+}
+
+// witr -i -x takes a command line's whole argument when no process has the
+// name, as witr -x does.
+func TestExactNameFallsBackToCommandLine(t *testing.T) {
+	procs := []model.Process{
+		{PID: 10, Command: "python3", Cmdline: "python3 /srv/manage.py runserver"},
+		{PID: 11, Command: "vim", Cmdline: "vim manage.py.bak"},
+	}
+	for name, want := range map[string][]int{"manage.py": {10}, "MANAGE.PY": {10}, "vim": {11}, "manage": nil} {
+		m := InitialModel("test").withTargets([]model.Target{{Type: model.TargetName, Value: name}}, true)
+		m.processes = procs
+		m.filterProcesses()
+		var got []int
+		for _, p := range m.filtered {
+			got = append(got, p.PID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("-x %s: %v, want %v", name, got, want)
+		}
+	}
+}
+
+// A list that couldn't be read isn't an empty one: its footer keeps loading.
+func TestFailedPortScanKeepsLoading(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	if v := m.View().Content; !strings.Contains(v, "Loading...") {
+		t.Error("Processes: no Loading... before the first list")
+	}
+	m.showTab(tabPorts)
+	m, _ = step(t, m, portListMsg{scan: 1, err: errors.New("sockstat failed")})
+	if got := m.listCount(tabPorts, 0); got != "Loading..." {
+		t.Errorf("after a failed scan: %q, want Loading...", got)
+	}
+	m, _ = step(t, m, portListMsg{scan: 2, ports: []model.OpenPort{}})
+	if got := m.listCount(tabPorts, 0); got != "Total: 0" {
+		t.Errorf("after an empty list: %q, want Total: 0", got)
 	}
 }

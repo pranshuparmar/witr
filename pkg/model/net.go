@@ -13,3 +13,9 @@ type OpenPort struct {
 	// records it even for other users' sockets.
 	User string
 }
+
+// Listening reports whether the socket accepts connections or datagrams, by
+// Socket.Listening's rule: a program's outgoing UDP socket isn't an open port.
+func (p OpenPort) Listening() bool {
+	return Socket{Port: p.Port, State: p.State, RemotePort: p.RemotePort}.Listening()
+}

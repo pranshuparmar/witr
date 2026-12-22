@@ -209,20 +209,20 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	if actionsSupported {
 		actionsHint = "a: Actions | "
 	}
-	helpText := fmt.Sprintf("Total: %d | Enter: Detail | %sp/n/u/c/m/t: Sort | Esc/q: Quit | Tab: Focus", len(m.filtered), actionsHint)
+	helpText := fmt.Sprintf("%s | Enter: Detail | %sp/n/u/c/m/t: Sort | Esc/q: Quit | Tab: Focus", m.listCount(tabProcesses, len(m.filtered)), actionsHint)
 	switch m.activeTab {
 	case tabPorts:
 		filterStatus := "LISTEN"
-		if m.showAllPorts {
+		if m.showsAllSockets() {
 			filterStatus = "ALL"
 		}
 		hint := ""
 		if ownersHidden() {
 			hint = fmt.Sprintf(" (%s may show more owners)", moreAccess())
 		}
-		helpText = fmt.Sprintf("Total: %d [%s]%s | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll", len(m.portTable.Rows()), filterStatus, hint)
+		helpText = fmt.Sprintf("%s [%s]%s | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll", m.listCount(tabPorts, len(m.portTable.Rows())), filterStatus, hint)
 	case tabContainers:
-		helpText = fmt.Sprintf("Total: %d | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", len(m.containerTable.Rows()))
+		helpText = fmt.Sprintf("%s | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", m.listCount(tabContainers, len(m.containerTable.Rows())))
 	case tabLocks:
 		hint := ""
 		if (os.Geteuid() != 0 || rootLacksPtrace()) && m.lockNote == "" {
@@ -234,7 +234,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 		shown := len(m.lockTable.Rows())
 		total := len(m.filteredLocks)
-		countText := fmt.Sprintf("Total: %d", total)
+		countText := m.listCount(tabLocks, total)
 		if shown < total {
 			countText = fmt.Sprintf("%d of %d", shown, total)
 		}
@@ -586,4 +586,33 @@ func moreAccess() string {
 		return "CAP_SYS_PTRACE"
 	}
 	return "sudo"
+}
+
+// listCount is the footer's count of tab t's list: n entries, or that the
+// list is still loading, which an empty list would otherwise read as none
+// (the first container listing can take seconds).
+func (m MainModel) listCount(t tab, n int) string {
+	loading := m.scans[t].shown == 0
+	switch t {
+	case tabProcesses:
+		loading = m.processes == nil
+	case tabLocks:
+		loading = m.locks == nil // dropped on leaving the tab and on a mode change
+	}
+	if loading {
+		return "Loading..."
+	}
+	return fmt.Sprintf("Total: %d", n)
+}
+
+// maxNoteLines is how many lines the note above the footer may take.
+const maxNoteLines = 3
+
+// noteLines is how many lines the Locks note takes at the window's width.
+func (m MainModel) noteLines() int {
+	if m.lockNote == "" || m.width <= 4 {
+		return 1
+	}
+	note := noteStyle.UnsetMaxHeight().Width(m.width - 4).Render(output.SanitizeTerminalLine(m.lockNote))
+	return min(lipgloss.Height(note), maxNoteLines)
 }

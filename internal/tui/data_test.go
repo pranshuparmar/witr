@@ -282,3 +282,59 @@ func TestNamedExactly(t *testing.T) {
 		}
 	}
 }
+
+// The Ports tab's default view lists what accepts connections or datagrams,
+// as witr all --listening does: not a program's outgoing UDP socket.
+func TestPortListListeningOnly(t *testing.T) {
+	m := listWith(t)
+	m.ports = []model.OpenPort{
+		{PID: 1, Port: 80, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"},
+		{PID: 2, Port: 53, Protocol: "udp", Address: "0.0.0.0", State: "OPEN"},
+		{PID: 3, Port: 5353, Protocol: "udp", Address: "192.168.1.5", State: "OPEN", RemoteAddress: "192.168.1.1", RemotePort: 53},
+		{PID: 4, Port: 40000, Protocol: "tcp", Address: "192.168.1.5", State: "ESTABLISHED", RemoteAddress: "1.1.1.1", RemotePort: 443},
+	}
+	m.updatePortTable()
+	var got []string
+	for _, r := range m.portTable.Rows() {
+		got = append(got, strings.TrimSpace(r[0]))
+	}
+	if want := []string{"53", "80"}; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+		t.Errorf("default view lists ports %v, want %v", got, want)
+	}
+	m.showAllPorts = true
+	m.updatePortTable()
+	if n := len(m.portTable.Rows()); n != 4 {
+		t.Errorf("the all view lists %d rows, want 4", n)
+	}
+}
+
+// An exact port (-i --port) with no listener shows its sockets, as --port
+// finds them: a connected UDP socket, or one Windows doesn't count. With a
+// listener, the default view stays the listeners, owners included.
+func TestExactPortWithoutListener(t *testing.T) {
+	m := listWith(t)
+	m.ports = []model.OpenPort{
+		{PID: 1, Port: 80, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"},
+		{PID: 5, Port: 80, Protocol: "tcp", Address: "10.0.0.2", State: "ESTABLISHED", RemoteAddress: "10.0.0.9", RemotePort: 5000},
+		{PID: 3, Port: 5353, Protocol: "udp", Address: "192.168.1.5", State: "OPEN", RemoteAddress: "192.168.1.1", RemotePort: 53},
+	}
+	m.exactPort = true
+	m.portInput.SetValue("5353")
+	m.updatePortTable()
+	if rows := m.portTable.Rows(); len(rows) != 1 || strings.TrimSpace(rows[0][0]) != "5353" {
+		t.Fatalf("exact port 5353 rows = %v, want its socket", rows)
+	}
+	m.updatePortDetails()
+	if rows := m.portDetailTable.Rows(); len(rows) != 1 || strings.TrimSpace(rows[0][0]) != "3" {
+		t.Errorf("exact port 5353 owners = %v, want pid 3", rows)
+	}
+	m.activeTab = tabPorts
+	if v := m.View().Content; !strings.Contains(v, "[ALL]") {
+		t.Error("the footer doesn't say the list has sockets that aren't listening")
+	}
+	m.portInput.SetValue("80")
+	m.updatePortTable()
+	if rows := m.portTable.Rows(); len(rows) != 1 || rows[0][3] != "LISTEN" {
+		t.Errorf("exact port 80 rows = %v, want its listener only", rows)
+	}
+}

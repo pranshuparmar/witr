@@ -289,3 +289,76 @@ func TestColumnsFitTheirTables(t *testing.T) {
 		}
 	}
 }
+
+// Until a tab's first list arrives its footer says it's loading, not that
+// it has none.
+func TestFooterLoadingUntilFirstList(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 200, Height: 30})
+	footer := func(m MainModel) string { return ansi.Strip(m.render()) }
+
+	_ = m.showTab(tabContainers)
+	if got := footer(m); !strings.Contains(got, "Loading...") || strings.Contains(got, "Total: 0") {
+		t.Errorf("Containers before its list: footer doesn't say it's loading:\n%s", got)
+	}
+	m, _ = step(t, m, containerListMsg{scan: m.scans[tabContainers].started})
+	if got := footer(m); !strings.Contains(got, "Total: 0") {
+		t.Errorf("Containers after an empty list: want Total: 0:\n%s", got)
+	}
+
+	_ = m.showTab(tabPorts)
+	if got := footer(m); !strings.Contains(got, "Loading... [LISTEN]") {
+		t.Errorf("Ports before its list: footer doesn't say it's loading:\n%s", got)
+	}
+	m, _ = step(t, m, portListMsg{scan: m.scans[tabPorts].started})
+	if got := footer(m); !strings.Contains(got, "Total: 0 [LISTEN]") {
+		t.Errorf("Ports after an empty list: want Total: 0:\n%s", got)
+	}
+
+	if locksTabEnabled {
+		_ = m.showTab(tabLocks)
+		if got := footer(m); !strings.Contains(got, "Loading... [LOCKED]") {
+			t.Errorf("Locks before its list: footer doesn't say it's loading:\n%s", got)
+		}
+		m, _ = step(t, m, lockListMsg{scan: m.scans[tabLocks].started})
+		if got := footer(m); !strings.Contains(got, "Total: 0 [LOCKED]") {
+			t.Errorf("Locks after an empty list: want Total: 0:\n%s", got)
+		}
+	}
+}
+
+// A Locks note too long for one line wraps onto up to three, and the table
+// gives up the rows it takes, so neither the note's end nor a row is cut.
+func TestLockNoteWraps(t *testing.T) {
+	if !locksTabEnabled {
+		t.Skip("no Locks tab here")
+	}
+	note := "Your processes only; sudo shows every user's locks. 832 files not checked for fcntl locks (privacy-guarded folders, other volumes). 34 flock locks on unchecked files may be released."
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 80, Height: 30})
+	_ = m.showTab(tabLocks)
+	var locks []*model.LockedFile
+	for i := range 60 {
+		locks = append(locks, &model.LockedFile{PID: 100 + i, Process: "p", Path: fmt.Sprintf("/var/lib/f%02d", i), Type: "POSIX", Mode: "W"})
+	}
+	full := m.lockTable.Height()
+	m, _ = step(t, m, lockListMsg{scan: m.scans[tabLocks].started, locks: locks, note: note})
+	screen := ansi.Strip(m.render())
+	if flat := strings.Join(strings.Fields(screen), " "); !strings.Contains(flat, "may be released.") {
+		t.Errorf("the note's end isn't on the screen:\n%s", screen)
+	}
+	if got := m.lockTable.Height(); got != full-2 {
+		t.Errorf("with a three-line note the table is %d rows, want %d", got, full-2)
+	}
+	if got := strings.Count(screen, "\n") + 1; got != m.height {
+		t.Errorf("the screen is %d lines, want %d", got, m.height)
+	}
+	m.lockTable.GotoBottom()
+	if screen := ansi.Strip(m.render()); !strings.Contains(screen, strings.TrimSpace(m.lockTable.SelectedRow()[4])) {
+		t.Errorf("the table's last row is cut:\n%s", screen)
+	}
+
+	// Without a note, the table has its rows back.
+	m.dropLocks()
+	if got := m.lockTable.Height(); got != full {
+		t.Errorf("without a note the table is %d rows, want %d", got, full)
+	}
+}

@@ -380,7 +380,8 @@ func darwinLockNote(root bool, unchecked, unsure, shared int) string {
 	if !root {
 		parts = append(parts, "Your processes only; sudo shows every user's locks.")
 	}
-	// The TUI shows this on one line, cut to fit: keep it short.
+	// The TUI wraps this onto up to three lines and cuts the rest: the sudo
+	// hint goes first.
 	switch unchecked {
 	case 0:
 	case 1:

@@ -3,6 +3,8 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -64,8 +66,9 @@ func buildStyles() {
 
 	placeholderStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
 
-	// noteStyle is a one-line note above the footer, cut to fit.
-	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors).PaddingLeft(1).MaxHeight(1)
+	// noteStyle is a note above the footer, wrapped onto up to maxNoteLines
+	// lines (the Locks table gives up the rows it takes) and cut past them.
+	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors).PaddingLeft(1).MaxHeight(maxNoteLines)
 
 	// The layout reserves one line for the footer: text that doesn't fit is
 	// cut rather than wrapped onto a second line.
@@ -203,6 +206,8 @@ type MainModel struct {
 	locks              []*model.LockedFile
 	filteredLocks      []*model.LockedFile
 	lockNote           string // what the lock scan couldn't cover (macOS, FreeBSD)
+	lockRows           int    // the Locks table's height without a note's extra lines
+	lockHeight         int    // the height the Locks table was last given
 	statusMsg          string // transient status/error message shown in status line
 	width              int
 	height             int
@@ -285,10 +290,16 @@ type MainModel struct {
 	// may only mention it in its command line.
 	initialName string
 
-	// exactName and exactPort make filters seeded from CLI targets match
-	// exactly (names with -x, ports always) until the user edits them.
+	// exactName, exactPort and exactFile make filters seeded from CLI
+	// targets match exactly (names with -x, ports and files always) until
+	// the user edits them.
 	exactName bool
 	exactPort bool
+	exactFile bool
+	// file is the file exactFile means, which the search box only shows (cut
+	// at its length limit), and fileLocks its holders' rows.
+	file      fileTarget
+	fileLocks []*model.LockedFile
 }
 
 func InitialModel(version string) MainModel {
@@ -494,8 +505,12 @@ func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
 				used = true
 			}
 		case model.TargetFile:
+			// The file's holders, as --file finds them (fileHolders).
 			if locksTabEnabled && m.lockInput.Value() == "" {
-				m.lockInput.SetValue(t.Value)
+				m.file = fileTarget{arg: t.Value, path: resolvedPath(t.Value)}
+				m.lockInput.SetValue(m.file.path)
+				m.exactFile = true
+				m.showAllFiles = true
 				m.activeTab = tabLocks
 				used = true
 			}
@@ -521,4 +536,26 @@ func (m MainModel) Init() tea.Cmd {
 		return tick
 	}
 	return tea.Batch(tick, tea.RequestBackgroundColor)
+}
+
+// resolvedPath is path made absolute with its links followed, as the
+// systems list an open file; path as it is when it can't be.
+func resolvedPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	return abs
+}
+
+// samePath reports whether two paths are the same, case ignored where the
+// usual file systems ignore it (Windows, macOS).
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
