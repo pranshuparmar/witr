@@ -16,25 +16,28 @@ func SplitCommandLine(cmdline string) []string {
 
 // splitQuoted splits a Windows command line on spaces outside double quotes,
 // the quotes removed. It's the fallback when Windows can't decompose a
-// command line; backslashes stay as they are.
+// command line; backslashes stay as they are. A pair of quotes with nothing
+// between them is an empty argument (`cmd.exe "" /c`), as Windows reads it.
 func splitQuoted(cmdline string) []string {
 	var tokens []string
 	var current strings.Builder
-	inQuotes := false
+	inQuotes, quoted := false, false
 	for _, r := range cmdline {
 		switch {
 		case r == '"':
 			inQuotes = !inQuotes
+			quoted = true
 		case (r == ' ' || r == '\t') && !inQuotes:
-			if current.Len() > 0 {
+			if current.Len() > 0 || quoted {
 				tokens = append(tokens, current.String())
 				current.Reset()
 			}
+			quoted = false
 		default:
 			current.WriteRune(r)
 		}
 	}
-	if current.Len() > 0 {
+	if current.Len() > 0 || quoted {
 		tokens = append(tokens, current.String())
 	}
 	return tokens

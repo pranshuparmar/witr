@@ -4,10 +4,15 @@ package proc
 
 import (
 	"os"
+	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -95,4 +100,67 @@ func TestEnvOfMinimalAndProtectedProcesses(t *testing.T) {
 		t.Skip("no minimal or protected process this user can open")
 	}
 	t.Logf("%d minimal and %d protected processes checked", minimal, protected)
+}
+
+// A block that ends close to the end of its memory region is read whole: a
+// 4 KiB read from its start would run past the region and fail.
+func TestReadEnvironmentBlockAtRegionEnd(t *testing.T) {
+	const page = 4096
+	base, err := windows.VirtualAlloc(0, page, windows.MEM_COMMIT|windows.MEM_RESERVE, windows.PAGE_READWRITE)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer func() { _ = windows.VirtualFree(base, 0, windows.MEM_RELEASE) }()
+	var block []uint16
+	for _, e := range []string{"A=1", "WITR=region end"} {
+		block = append(block, utf16.Encode([]rune(e))...)
+		block = append(block, 0)
+	}
+	block = append(block, 0)
+	at := base + page - uintptr(len(block)*2)
+	if err := windows.WriteProcessMemory(windows.CurrentProcess(), at, (*byte)(unsafe.Pointer(&block[0])), uintptr(len(block)*2), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	env, ok := readEnvironmentBlock(syscall.Handle(windows.CurrentProcess()), at)
+	if want := []string{"A=1", "WITR=region end"}; !ok || !reflect.DeepEqual(env, want) {
+		t.Errorf("readEnvironmentBlock = %v, %v; want %v", env, ok, want)
+	}
+}
+
+// A 32-bit program keeps its working folder and environment in its own PEB:
+// what it changed after starting shows, not what it started with.
+func TestWoW64ProcessCwdAndEnv(t *testing.T) {
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		t.Skip("witr runs as a 32-bit program")
+	}
+	cmd32 := os.ExpandEnv(`${SystemRoot}\SysWOW64\cmd.exe`)
+	temp := os.ExpandEnv(`${SystemRoot}\Temp`)
+	if _, err := os.Stat(cmd32); err != nil {
+		t.Skip("no 32-bit cmd.exe here")
+	}
+	c := exec.Command(cmd32)
+	c.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /d /c cd /d ` + temp + `&& set WITR_WOW64_PROBE=yes&& set /p x=`}
+	c.Dir = os.Getenv("SystemDrive") + `\`
+	stdin, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = c.Process.Kill(); _ = stdin.Close(); _ = c.Wait() })
+
+	var info Win32ProcessInfo
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if info, err = GetProcessDetailedInfo(c.Process.Pid); err == nil && slices.Contains(info.Env, "WITR_WOW64_PROBE=yes") {
+			break
+		}
+	}
+	if !slices.Contains(info.Env, "WITR_WOW64_PROBE=yes") {
+		t.Errorf("environment of the 32-bit cmd lacks the variable it set: %d entries", len(info.Env))
+	}
+	if !strings.EqualFold(strings.TrimRight(info.Cwd, `\`), temp) {
+		t.Errorf("working folder = %q, want %s, where the 32-bit cmd went", info.Cwd, temp)
+	}
 }
