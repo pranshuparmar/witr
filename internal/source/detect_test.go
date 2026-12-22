@@ -423,6 +423,23 @@ func TestSnapServiceKeepsSystemd(t *testing.T) {
 	}
 }
 
+// A snap's or Flatpak app's environment variables, which every program it
+// starts inherits, don't make a process the app's: only the sandbox the
+// process reader found (its Container) does.
+func TestInheritedSandboxVariables(t *testing.T) {
+	shell := model.Process{PID: 300, PPID: 1, Command: "bash"}
+	for _, env := range [][]string{{"SNAP_NAME=firefox"}, {"FLATPAK_ID=org.gimp.GIMP"}} {
+		chain := []model.Process{{PID: 1, Command: "systemd"}, shell, {PID: 301, PPID: 300, Command: "sleep", Env: env}}
+		if src := detectContainer(chain); src != nil {
+			t.Errorf("%v alone: source %+v, want none", env, src)
+		}
+	}
+	chain := []model.Process{{PID: 1, Command: "systemd"}, {PID: 301, PPID: 1, Command: "gimp", Container: "flatpak: org.gimp.GIMP"}}
+	if src := detectContainer(chain); src == nil || src.Name != "flatpak" {
+		t.Errorf("a Flatpak app: source %+v, want flatpak", src)
+	}
+}
+
 // Unix shells count with or without ".exe" (Git Bash's bash.exe), Windows'
 // own only with it, so a program named cmd or explorer elsewhere isn't one.
 func TestIsShellExe(t *testing.T) {

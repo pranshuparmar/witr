@@ -144,20 +144,6 @@ func ReadProcess(pid int) (model.Process, error) {
 		}
 	}
 
-	// Snap/Flatpak sandbox detection via environment variables
-	if container == "" {
-		for _, e := range env {
-			if strings.HasPrefix(e, "SNAP_NAME=") {
-				container = "snap: " + e[len("SNAP_NAME="):]
-				break
-			}
-			if strings.HasPrefix(e, "FLATPAK_ID=") {
-				container = "flatpak: " + e[len("FLATPAK_ID="):]
-				break
-			}
-		}
-	}
-
 	// Resolve the owning systemd .service from the process cgroup — a cheap file
 	// read with no subprocess. (This replaced a per-ancestor `systemctl status`
 	// probe whose parser never matched, so the field used to be empty.)
@@ -277,13 +263,23 @@ func ReadProcess(pid int) (model.Process, error) {
 		cmdline = strings.TrimSpace(cmd)
 	}
 
-	// Only root reads other users' environments; what anyone can read
-	// still tells a snap.
+	// A snap or Flatpak app is told by its sandbox, which anyone can read; its
+	// SNAP_NAME or FLATPAK_ID only names it, since every program it starts
+	// inherits them, inside the sandbox or not (a terminal in a classic snap).
 	if container == "" {
-		if name, ok := snapOf(pid, cmdline); ok && name != "" {
-			container = "snap: " + name
-		} else if ok {
+		if name, ok := snapOf(pid, cmdline); ok {
+			if name == "" {
+				name = envValue(env, "SNAP_NAME")
+			}
 			container = "snap"
+			if name != "" {
+				container = "snap: " + name
+			}
+		} else if app, ok := flatpakOf(pid, env); ok {
+			container = "flatpak"
+			if app != "" {
+				container = "flatpak: " + app
+			}
 		}
 	}
 
