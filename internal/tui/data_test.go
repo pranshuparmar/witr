@@ -23,6 +23,9 @@ func TestFormatBytes(t *testing.T) {
 		{1536, "1.5 KB"},
 		{1048576, "1.0 MB"},
 		{1073741824, "1.0 GB"},
+		{1048524, "1023.9 KB"},
+		{1048575, "1.0 MB"},
+		{1073741823, "1.0 GB"},
 	}
 	for _, tt := range tests {
 		if got := formatBytes(tt.in); got != tt.want {

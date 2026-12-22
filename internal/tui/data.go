@@ -508,7 +508,14 @@ func formatBytes(bytes uint64) string {
 			break
 		}
 	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+	v := float64(bytes) / float64(div)
+	// A value just under the next unit would round to "1024.0"; show it in
+	// the next unit instead.
+	if v >= 1023.95 && exp < len("KMGTPE")-1 {
+		v /= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", v, "KMGTPE"[exp])
 }
 
 // processMatches reports whether p matches the already-lowercased filter on any

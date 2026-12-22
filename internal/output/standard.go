@@ -673,7 +673,14 @@ func formatBytes(n uint64) string {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+	v := float64(n) / float64(div)
+	// A value just under the next unit would round to "1024.0"; show it in
+	// the next unit instead.
+	if v >= 1023.95 && exp < len("KMGTPE")-1 {
+		v /= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", v, "KMGTPE"[exp])
 }
 
 // fdSummary labels and counts a process's open descriptors: file descriptors

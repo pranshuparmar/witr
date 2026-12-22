@@ -1686,7 +1686,14 @@ function formatBytes(n) {
     div *= unit;
     exp++;
   }
-  return `${(n / div).toFixed(1)} ${'KMGTPE'[exp]}B`;
+  let v = n / div;
+  // A value just under the next unit would round to "1024.0"; show it in
+  // the next unit instead.
+  if (v >= 1023.95 && exp < 'KMGTPE'.length - 1) {
+    v /= unit;
+    exp++;
+  }
+  return `${v.toFixed(1)} ${'KMGTPE'[exp]}B`;
 }
 
 // ---- started (started.go) --------------------------------------------
