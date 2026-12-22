@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"encoding/json"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -20,16 +19,13 @@ func sampleResult() model.Result {
 	}
 }
 
-// An untraceable cause gets its own exit code in every output mode; Windows
-// excluded, where an unknown source is routine.
+// An untraceable cause gets its own exit code in every output mode, on
+// Windows too.
 func TestRenderResultExitCodes(t *testing.T) {
 	t.Parallel()
 	untraced := sampleResult()
 	untraced.Source = model.Source{Type: model.SourceUnknown}
 	wantUntraced := ExitCauseUnknown
-	if runtime.GOOS == "windows" {
-		wantUntraced = ExitWarnings
-	}
 	clean := sampleResult()
 	clean.Warnings = nil
 

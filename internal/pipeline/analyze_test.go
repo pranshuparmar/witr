@@ -2,7 +2,11 @@ package pipeline
 
 import (
 	"os"
+	"slices"
 	"testing"
+	"time"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // TestAnalyzePID_Self drives the full pipeline (ancestry walk → source
@@ -53,5 +57,25 @@ func TestAnalyzePID_Verbose(t *testing.T) {
 func TestAnalyzePID_Nonexistent(t *testing.T) {
 	if _, err := AnalyzePID(AnalyzeConfig{PID: 2147483646}); err == nil {
 		t.Error("expected an error for a nonexistent PID")
+	}
+}
+
+// A process older than the one whose PID it names as parent was started by an
+// earlier process with that PID, so it isn't listed as a child.
+func TestDirectChildren(t *testing.T) {
+	at := func(min int) time.Time { return time.Date(2026, 12, 19, 10, min, 0, 0, time.UTC) }
+	proc := model.Process{PID: 500, Command: "app.exe", StartedAt: at(30)}
+	snapshot := []model.Process{
+		{PID: 900, PPID: 500, Command: "worker.exe", StartedAt: at(31)},
+		{PID: 700, PPID: 500, Command: "old-child.exe", StartedAt: at(5)}, // the previous PID 500's
+		{PID: 600, PPID: 500, Command: "unknown-start.exe"},
+		{PID: 800, PPID: 1, Command: "other.exe", StartedAt: at(40)},
+	}
+	var got []int
+	for _, p := range directChildren(snapshot, proc) {
+		got = append(got, p.PID)
+	}
+	if !slices.Equal(got, []int{600, 900}) {
+		t.Errorf("directChildren = %v, want [600 900]", got)
 	}
 }

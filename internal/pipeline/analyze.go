@@ -85,16 +85,10 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	if (cfg.Verbose || cfg.Tree) && proc.PID > 0 {
 		snapshot, err := procpkg.SharedProcessSnapshot()
 		if err == nil {
-			for _, p := range snapshot {
-				if p.PPID == proc.PID {
-					childPIDs = append(childPIDs, p.PID)
-					childProcesses = append(childProcesses, p)
-				}
+			childProcesses = directChildren(snapshot, proc)
+			for _, p := range childProcesses {
+				childPIDs = append(childPIDs, p.PID)
 			}
-			sort.Slice(childProcesses, func(i, j int) bool {
-				return childProcesses[i].PID < childProcesses[j].PID
-			})
-			sort.Ints(childPIDs)
 		}
 	}
 
@@ -154,4 +148,18 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	}
 
 	return res, nil
+}
+
+// directChildren lists, by PID, the processes in snapshot that proc started.
+// One older than proc that names its PID as parent was started by an earlier
+// process with that PID: Windows keeps an exited parent's PID.
+func directChildren(snapshot []model.Process, proc model.Process) []model.Process {
+	var out []model.Process
+	for _, p := range snapshot {
+		if p.PPID == proc.PID && !procpkg.ReusedParent(p, proc) {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
 }

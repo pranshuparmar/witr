@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -37,7 +38,8 @@ func detectInit(ancestry []model.Process) *model.Source {
 		}
 	}
 	isWindowsKernel := root.PID == 4 && strings.EqualFold(root.Command, "System")
-	if root.PID != 1 && !isWindowsKernel {
+	session := runtime.GOOS == "windows" && procpkg.WindowsSessionProcess(root)
+	if root.PID != 1 && !isWindowsKernel && !session {
 		return nil
 	}
 
@@ -68,11 +70,23 @@ func detectInit(ancestry []model.Process) *model.Source {
 				"comm": root.Command,
 			},
 		}
-		if isWindowsKernel {
+		switch {
+		case isWindowsKernel:
 			src.Description = "Windows kernel (System process)"
+		case session:
+			src.Description = windowsSessionDescription(root.Command)
 		}
 		return src
 	}
 
 	return nil
+}
+
+// windowsSessionDescription says how Windows starts a session process whose
+// launcher, by design, is gone.
+func windowsSessionDescription(name string) string {
+	if strings.EqualFold(name, "explorer.exe") {
+		return "Windows sign-in shell; userinit.exe normally starts it at sign-in, then exits"
+	}
+	return "Windows session process; the Session Manager's session instance (smss.exe), which starts it, exits"
 }

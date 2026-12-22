@@ -143,23 +143,14 @@ func TestWarningsUnknownSupervisor(t *testing.T) {
 
 	p := baseProc()
 	got := Warnings([]model.Process{p}, 0, model.SourceUnknown)
-	hasWarning := contains(got, "No known supervisor")
-	if runtime.GOOS == "windows" {
-		// Suppressed on Windows: ancestry truncates at orphaned processes, so
-		// "unknown source" is normal rather than a sign of no supervision.
-		if hasWarning {
-			t.Errorf("unknown-supervisor warning should be suppressed on Windows, got: %v", got)
-		}
-		return
-	}
-	if !hasWarning {
+	if !contains(got, "No known supervisor") {
 		t.Errorf("expected unknown-supervisor warning, got: %v", got)
 	}
 }
 
 func TestUntraced(t *testing.T) {
 	t.Parallel()
-	if Untraced(model.SourceUnknown) != (runtime.GOOS != "windows") {
+	if !Untraced(model.SourceUnknown) {
 		t.Errorf("Untraced(unknown) = %v on %s", Untraced(model.SourceUnknown), runtime.GOOS)
 	}
 	if Untraced(model.SourceSystemd) {

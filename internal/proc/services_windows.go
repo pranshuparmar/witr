@@ -166,16 +166,12 @@ func scanServices() (*serviceTable, error) {
 	return t, nil
 }
 
-// serviceLabel names the service a host process stands for: its only
-// service; DcomLaunch when a shared host runs it, since that service starts
-// COM servers and packaged apps, the host's usual children; otherwise every
-// service the host runs, as no single one can be credited.
+// serviceLabel names the services a host process runs: its only one, or for
+// a shared host all of them, sorted. (What a shared host starts may still be
+// one service's: source.detectWindowsService credits DcomLaunch.)
 func serviceLabel(names []string) string {
 	if len(names) == 1 {
 		return names[0]
-	}
-	if slices.Contains(names, "DcomLaunch") {
-		return "DcomLaunch"
 	}
 	sorted := slices.Clone(names)
 	slices.Sort(sorted)

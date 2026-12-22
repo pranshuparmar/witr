@@ -141,6 +141,28 @@ func TestResolveAncestryWindowsSessionProcesses(t *testing.T) {
 	}
 }
 
+// Only Windows' own copies of the session processes are vouched for; a bare
+// name (a process witr may not open) isn't held against one.
+func TestWindowsSessionProcessPath(t *testing.T) {
+	t.Setenv("SystemRoot", `C:\WINDOWS`)
+	for _, tc := range []struct {
+		p    model.Process
+		want bool
+	}{
+		{model.Process{Command: "csrss.exe", Exe: `C:\Windows\System32\csrss.exe`}, true},
+		{model.Process{Command: "Explorer.EXE", Exe: `C:\WINDOWS\Explorer.EXE`}, true},
+		{model.Process{Command: "winlogon.exe", Exe: "winlogon.exe"}, true},
+		{model.Process{Command: "wininit.exe"}, true},
+		{model.Process{Command: "csrss.exe", Exe: `C:\Users\me\AppData\Local\Temp\csrss.exe`}, false},
+		{model.Process{Command: "explorer.exe", Exe: `C:\Windows\System32\explorer.exe`}, false},
+		{model.Process{Command: "svchost.exe", Exe: `C:\Windows\System32\svchost.exe`}, false},
+	} {
+		if got := WindowsSessionProcess(tc.p); got != tc.want {
+			t.Errorf("WindowsSessionProcess(%s, %s) = %v, want %v", tc.p.Command, tc.p.Exe, got, tc.want)
+		}
+	}
+}
+
 func TestResolveAncestryWindowsKernelChildren(t *testing.T) {
 	// Windows records System's start a few seconds after Registry's.
 	now := time.Now()

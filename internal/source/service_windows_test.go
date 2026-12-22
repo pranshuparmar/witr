@@ -22,6 +22,25 @@ func TestDetectWindowsServiceSharedHost(t *testing.T) {
 	}
 }
 
+// The DcomLaunch host is credited with what it starts, but is itself every
+// service it runs.
+func TestDetectWindowsServiceDcomLaunchHost(t *testing.T) {
+	all := "BrokerInfrastructure, DcomLaunch, PlugPlay, Power"
+	ancestry := []model.Process{
+		{PID: 1372, Command: "services.exe"},
+		{PID: 900, PPID: 1372, Command: "svchost.exe", Service: all},
+		{PID: 4000, PPID: 900, Command: "app.exe"},
+	}
+	child := detectWindowsService(ancestry)
+	if child == nil || child.Name != "DcomLaunch" || child.Details["service"] != "DcomLaunch" || child.UnitFile == "" {
+		t.Errorf("what it started: %+v", child)
+	}
+	host := detectWindowsService(ancestry[:2])
+	if host == nil || host.Name != all || host.Details["service"] != all || host.UnitFile != "" || !strings.Contains(host.Description, "Shared service host (svchost.exe, pid 900)") {
+		t.Errorf("the host itself: %+v", host)
+	}
+}
+
 // A process the service started shows the service's recovery actions as the
 // service process's, not its own.
 func TestDetectWindowsServiceRecoveryNamesItsProcess(t *testing.T) {

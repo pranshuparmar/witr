@@ -2,6 +2,7 @@ package proc
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 
@@ -155,20 +156,50 @@ var windowsSessionProcesses = map[string]bool{
 	"explorer.exe": true,
 }
 
+// WindowsSessionProcess reports whether p is one of the processes Windows
+// starts for each session through a launcher that exits: the Session
+// Manager's session instance (smss.exe) starts csrss, wininit and winlogon,
+// and userinit.exe starts explorer at sign-in. When its path is known it
+// must be Windows' own copy (System32, or the Windows folder for explorer),
+// so a program that only takes one of the names isn't vouched for.
+func WindowsSessionProcess(p model.Process) bool {
+	name := strings.ToLower(p.Command)
+	return windowsSessionProcesses[name] && inWindowsFolder(p.Exe, name)
+}
+
+// inWindowsFolder reports whether exe, a process's executable, is the copy of
+// name Windows keeps: in System32, or for explorer.exe the Windows folder
+// itself. A bare name (a process witr may not open) says nothing either way.
+func inWindowsFolder(exe, name string) bool {
+	i := strings.LastIndexAny(exe, `\/`)
+	if i < 0 {
+		return true
+	}
+	root := strings.TrimRight(os.Getenv("SystemRoot"), `\`)
+	if root == "" {
+		root = `C:\Windows`
+	}
+	want := root + `\System32`
+	if name == "explorer.exe" {
+		want = root
+	}
+	return strings.EqualFold(exe[:i], want)
+}
+
 // unverifiedSessionParent reports whether child is a Windows session process
 // whose recorded parent can't be checked against it. Their launchers always
 // exit, so when either start time is unreadable (protected processes, without
 // elevation), whatever holds the parent PID now is most likely a process that
 // reused it.
 func unverifiedSessionParent(child, parent model.Process) bool {
-	return runtime.GOOS == "windows" && windowsSessionProcesses[strings.ToLower(child.Command)] &&
+	return runtime.GOOS == "windows" && WindowsSessionProcess(child) &&
 		(child.StartedAt.IsZero() || parent.StartedAt.IsZero())
 }
 
 // markParentExited records that the process that started p has exited,
 // except where the OS launches p that way by design.
 func markParentExited(p *model.Process) {
-	if runtime.GOOS == "windows" && windowsSessionProcesses[strings.ToLower(p.Command)] {
+	if runtime.GOOS == "windows" && WindowsSessionProcess(*p) {
 		return
 	}
 	p.ParentExited = true

@@ -4,6 +4,7 @@ package source
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -24,26 +25,32 @@ func detectWindowsService(ancestry []model.Process) *model.Source {
 	for i := len(ancestry) - 1; i >= 0; i-- {
 		p := ancestry[i]
 		if p.Service != "" {
+			service := p.Service
+			// What the DcomLaunch host starts (COM servers, packaged apps) is
+			// that service's; the host itself is every service it runs.
+			if i != len(ancestry)-1 && slices.Contains(strings.Split(service, ", "), "DcomLaunch") {
+				service = "DcomLaunch"
+			}
 			src := &model.Source{
 				Type: model.SourceWindowsService,
-				Name: p.Service,
+				Name: service,
 				Logs: windowsServiceLogs,
 				Details: map[string]string{
 					"manager": "services.exe",
-					"service": p.Service,
+					"service": service,
 				},
 			}
-			if strings.Contains(p.Service, ", ") {
+			if strings.Contains(service, ", ") {
 				// A shared host runs several services; no one of them alone
 				// started what runs under it.
 				src.Description = fmt.Sprintf("Shared service host (%s, pid %d)", p.Command, p.PID)
 			} else {
-				src.Description = serviceDescription(p.Service)
-				src.UnitFile = `HKLM\SYSTEM\CurrentControlSet\Services\` + p.Service
+				src.Description = serviceDescription(service)
+				src.UnitFile = `HKLM\SYSTEM\CurrentControlSet\Services\` + service
 				// The DcomLaunch host runs other services too, whose
 				// recovery actions may differ.
 				if !procpkg.ServiceHostShared(p.PID) {
-					if r := procpkg.ServiceRecoveryActions(p.Service); r != "" {
+					if r := procpkg.ServiceRecoveryActions(service); r != "" {
 						// The actions are for the service's own process, not
 						// what that started.
 						if i != len(ancestry)-1 {

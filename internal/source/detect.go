@@ -270,11 +270,10 @@ func parentExitedAt(ancestry []model.Process) int {
 }
 
 // Untraced reports whether a source of type st leaves what started the
-// process unknown. Not on Windows: its ancestry routinely stops at a process
-// whose parent exited (Windows leaves a stale PPID instead of reparenting to
-// an init process), so an unknown source there is normal, not a finding.
+// process unknown. On Windows too: the session processes, whose launchers
+// exit by design, are init's, so an unknown source there is a real cut.
 func Untraced(st model.SourceType) bool {
-	return st == model.SourceUnknown && runtime.GOOS != "windows"
+	return st == model.SourceUnknown
 }
 
 // explainsOrphan reports whether src still names a real cause once the chain
