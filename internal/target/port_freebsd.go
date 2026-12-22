@@ -13,21 +13,25 @@ import (
 
 func ResolvePort(port int) ([]int, error) {
 	addressToPIDs, err := sockstatPortLookup(port, true)
-	if err == nil && len(addressToPIDs) == 0 {
-		err = fmt.Errorf("empty")
-	}
-	if err != nil {
-		if fallback, fbErr := sockstatPortLookup(port, false); fbErr == nil && len(fallback) > 0 {
+	if err != nil || len(addressToPIDs) == 0 {
+		fallback, fbErr := sockstatPortLookup(port, false)
+		if err != nil && fbErr != nil {
+			// sockstat never answered: a socket netstat lists would have an
+			// owner nobody asked about, not one the kernel holds.
+			return nil, fmt.Errorf("can't tell which process holds port %d: sockstat failed: %w", port, fbErr)
+		}
+		if fbErr == nil {
 			addressToPIDs = fallback
 		}
 	}
 
 	if len(addressToPIDs) == 0 {
-		// Try netstat as fallback
+		// netstat names no process, but says whether a socket is there.
 		return resolvePortNetstat(port)
 	}
 
-	result := addressOwnerPIDs(addressToPIDs)
+	dropPassers(addressToPIDs, passesSocket)
+	result := socketOwners(addressToPIDs, parentPID)
 	if len(result) == 0 {
 		return nil, ErrSocketOwnerUnknown
 	}
@@ -41,7 +45,7 @@ func ResolvePort(port int) ([]int, error) {
 // processes with established connections become discoverable.
 //
 // The PIDs are grouped by socket: a master and the workers it shares its
-// socket with are one owner (addressOwnerPIDs keeps the master), but two
+// socket with are one owner (socketOwners keeps the master), but two
 // processes with sockets of their own on one address (SO_REUSEPORT) are
 // two. Where sockstat can't show socket IDs (before -i), the address groups.
 func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) {
@@ -69,6 +73,9 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 	}
 	return addressToPIDs, nil
 }
+
+// parentPID is procpkg.ParentPID; a variable for tests.
+var parentPID = procpkg.ParentPID
 
 // resolvePortNetstat looks for the port in netstat's tables when sockstat
 // showed no process for it. netstat names no processes (nor does fstat, which

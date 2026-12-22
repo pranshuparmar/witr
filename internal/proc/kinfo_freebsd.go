@@ -22,6 +22,7 @@ import (
 const (
 	kiProcSize = 1088
 	kiPIDOff   = 72
+	kiPPIDOff  = 76
 	kiCommOff  = 447
 	kiCommLen  = 20 // COMMLEN + 1
 	kiJIDOff   = 592
@@ -131,6 +132,15 @@ func kernelRecord(pid int) []byte {
 		return nil
 	}
 	return buf[:kiProcSize]
+}
+
+// ParentPID returns pid's parent from the kernel (ki_ppid), or 0 when it
+// can't be read.
+func ParentPID(pid int) int {
+	if buf := kernelRecord(pid); buf != nil {
+		return readInt32(buf, kiPPIDOff)
+	}
+	return 0
 }
 
 // inCapabilityMode reports whether a kinfo_proc record's process has entered

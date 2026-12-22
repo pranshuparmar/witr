@@ -68,7 +68,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			continue
 		}
 		if exact {
-			match = matchesExactToken(args, lowerName)
+			match = MatchesExactToken(args, lowerName)
 		} else {
 			match = strings.Contains(args, lowerName)
 		}

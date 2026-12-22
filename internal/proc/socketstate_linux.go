@@ -12,8 +12,8 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// GetSocketStateForPort returns the socket state for a port
-// Linux implementation using /proc/net/tcp and /proc/net/tcp6
+// GetSocketStateForPort returns the state PickSocketState reports of the
+// TCP sockets on port, or nil when there are none.
 func GetSocketStateForPort(port int) *model.SocketInfo {
 	// Check both IPv4 and IPv6
 	files := []string{"/proc/net/tcp", "/proc/net/tcp6"}
@@ -60,7 +60,7 @@ func GetSocketStateForPort(port int) *model.SocketInfo {
 					RemoteAddr: remoteIP,
 				}
 
-				addStateExplanation(&info)
+				ExplainSocketState(&info)
 				states = append(states, info)
 			}
 		}()
@@ -70,22 +70,7 @@ func GetSocketStateForPort(port int) *model.SocketInfo {
 		return nil
 	}
 
-	// Prioritize problematic states just like the Darwin implementation
-	for _, s := range states {
-		if isProblematicState(s.State) {
-			return &s
-		}
-	}
-
-	// Then prioritize LISTEN
-	for _, s := range states {
-		if s.State == "LISTEN" {
-			return &s
-		}
-	}
-
-	// Default to first found
-	return &states[0]
+	return PickSocketState(states)
 }
 
 // mapTCPState maps Linux kernel TCP states (from include/net/tcp_states.h) to strings
@@ -115,42 +100,5 @@ func mapTCPState(state int) string {
 		return "CLOSING"
 	default:
 		return fmt.Sprintf("UNKNOWN (%02X)", state)
-	}
-}
-
-func isProblematicState(state string) bool {
-	switch state {
-	case "TIME_WAIT", "CLOSE_WAIT", "FIN_WAIT_1", "FIN_WAIT_2":
-		return true
-	}
-	return false
-}
-
-func addStateExplanation(info *model.SocketInfo) {
-	switch info.State {
-	case "LISTEN":
-		info.Explanation = "Actively listening for connections"
-	case "TIME_WAIT":
-		info.Explanation = "Connection closed, waiting for delayed packets"
-		info.Workaround = "Wait for timeout (usually 60s) or use SO_REUSEADDR"
-	case "CLOSE_WAIT":
-		info.Explanation = "Remote side closed connection, local side has not closed yet"
-		info.Workaround = "The application should call close() on the socket"
-	case "FIN_WAIT_1":
-		info.Explanation = "Local side initiated close, waiting for acknowledgment"
-	case "FIN_WAIT_2":
-		info.Explanation = "Local close acknowledged, waiting for remote close"
-	case "ESTABLISHED":
-		info.Explanation = "Active connection"
-	case "SYN_SENT":
-		info.Explanation = "Connection request sent, waiting for response"
-	case "SYN_RECEIVED":
-		info.Explanation = "Connection request received, sending acknowledgment"
-	case "CLOSING":
-		info.Explanation = "Both sides initiated close simultaneously"
-	case "LAST_ACK":
-		info.Explanation = "Waiting for final acknowledgment of close"
-	default:
-		info.Explanation = "Socket in " + info.State + " state"
 	}
 }

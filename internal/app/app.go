@@ -1217,6 +1217,11 @@ var onWSL = func() bool {
 
 // heldOutsideHint explains a socket that no process on this system holds.
 func heldOutsideHint() string {
+	if runtime.GOOS == "freebsd" {
+		// FreeBSD has no PID namespaces, and root sees jailed processes.
+		return "No process on this system holds the socket, so the kernel holds it: kernel\n" +
+			"modules such as WireGuard (if_wg) and the NFS client open sockets of their own."
+	}
 	if onWSL() {
 		return "No process in this WSL distro holds the socket. WSL distros share one network,\n" +
 			"so it is most likely held by a process in another distro (Docker Desktop runs\n" +
@@ -1260,7 +1265,6 @@ func addSocketInfo(res *model.Result, t model.Target) {
 	fmt.Sscanf(t.Value, "%d", &port)
 	if port > 0 {
 		res.SocketInfo = procpkg.GetSocketStateForPort(port)
-		source.EnrichSocketInfo(res.SocketInfo)
 	}
 }
 

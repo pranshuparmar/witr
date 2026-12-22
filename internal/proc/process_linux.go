@@ -223,36 +223,13 @@ func ReadProcess(pid int) (model.Process, error) {
 	sockets, _ := readSocketsCached()
 	inodes := socketsForPID(pid)
 
+	// The sockets as the kernel lists them: a :: listener that also accepts
+	// IPv4 is one socket, and one with IPV6_V6ONLY (nginx's) accepts no IPv4,
+	// whatever the system's default (bindv6only).
 	var procSockets []model.Socket
-
-	// Check for IPv4 listeners first to avoid duplicates when synthesizing
-	ipv4Listeners := make(map[int]bool)
-	for _, inode := range inodes {
-		if s, ok := sockets[inode]; ok {
-			if s.State != "LISTEN" {
-				continue
-			}
-			if s.Address == "0.0.0.0" {
-				ipv4Listeners[s.Port] = true
-			}
-		}
-	}
-
-	dualStackAllowed := isDualStackEnabled()
-
 	for _, inode := range inodes {
 		if s, ok := sockets[inode]; ok {
 			procSockets = append(procSockets, s)
-
-			// Heuristic: If system allows dual-stack, we see a `::` listener,
-			// and there is NO explicit 0.0.0.0 listener, synthesize the implicit
-			// IPv4 mapping so users see what the kernel actually accepts.
-			if dualStackAllowed && s.State == "LISTEN" && s.Address == "::" && !ipv4Listeners[s.Port] {
-				v4 := s
-				v4.Address = "0.0.0.0"
-				v4.Protocol = strings.TrimSuffix(s.Protocol, "6")
-				procSockets = append(procSockets, v4)
-			}
 		}
 	}
 	// Full command line
@@ -390,16 +367,6 @@ func processState(fields []string) string {
 		return ""
 	}
 	return state[:1]
-}
-
-// isDualStackEnabled checks if /proc/sys/net/ipv6/bindv6only is 0 (or missing),
-// which implies that IPv6 sockets can handle IPv4 traffic by default.
-func isDualStackEnabled() bool {
-	data, err := os.ReadFile("/proc/sys/net/ipv6/bindv6only")
-	if err != nil {
-		return true
-	}
-	return strings.TrimSpace(string(data)) == "0"
 }
 
 func extractContainerID(cgroup, dashPrefix, slashPrefix string) string {

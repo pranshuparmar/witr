@@ -60,7 +60,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			cmdLower := strings.ToLower(cmd)
 			var match bool
 			if exact {
-				match = matchesExactToken(cmdLower, lowerName)
+				match = MatchesExactToken(cmdLower, lowerName)
 			} else {
 				match = strings.Contains(cmdLower, lowerName)
 			}

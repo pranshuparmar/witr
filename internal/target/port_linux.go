@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -89,8 +88,7 @@ func ResolvePort(port int) ([]int, error) {
 		inodes = fallbackInodes
 	}
 
-	// collect all owning pids so callers can handle multi-owner sockets.
-	pidSet := make(map[int]bool)
+	holders := map[string][]int{}
 	procEntries, _ := os.ReadDir("/proc")
 	for _, entry := range procEntries {
 		pid, err := strconv.Atoi(entry.Name())
@@ -112,28 +110,49 @@ func ResolvePort(port int) ([]int, error) {
 
 			if rest, ok := strings.CutPrefix(link, "socket:["); ok {
 				inode, ok := strings.CutSuffix(rest, "]")
-				if _, hit := inodes[inode]; ok && hit {
-					pidSet[pid] = true
-					break
+				if _, hit := inodes[inode]; ok && hit && !slices.Contains(holders[inode], pid) {
+					holders[inode] = append(holders[inode], pid)
 				}
 			}
 		}
 	}
 
-	result := make([]int, 0, len(pidSet))
-	for pid := range pidSet {
-		if len(pidSet) > 1 && pid == 1 {
-			continue
-		}
-		result = append(result, pid)
-	}
-	sort.Ints(result)
+	// systemd (the system's or a user's manager) holds the sockets it
+	// activates services with: the service is the socket's owner once it
+	// runs. A container's PID 1 is its own program, often a server whose
+	// workers share its listener.
+	dropPassers(holders, socketActivator)
+	result := socketOwners(holders, statPPID)
 
 	if len(result) == 0 {
 		return nil, ownerUnknownError(inodes)
 	}
 
 	return result, nil
+}
+
+// socketActivator reports whether pid is a service manager holding a socket
+// for a service: systemd, as PID 1 or a user's manager, PID 1 named init, or
+// one of socketPassers.
+var socketActivator = func(pid int) bool {
+	comm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	name := strings.TrimSpace(string(comm))
+	return err == nil && (name == "systemd" || pid == 1 && name == "init") || passesSocket(pid)
+}
+
+// statPPID is pid's parent from /proc/<pid>/stat, or 0 when unreadable.
+func statPPID(pid int) int {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	s := string(data)
+	fields := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
+	if len(fields) < 2 {
+		return 0
+	}
+	ppid, _ := strconv.Atoi(fields[1])
+	return ppid
 }
 
 // ownerUnknownError is ErrSocketOwnerUnknown naming the users the port's

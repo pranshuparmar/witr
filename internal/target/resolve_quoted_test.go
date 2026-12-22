@@ -8,10 +8,10 @@ import (
 // earlier argument is just another character and must not hide later tokens.
 func TestMatchesExactTokenUnixApostrophe(t *testing.T) {
 	cmdline := `sh -c 'echo it works' /usr/bin/python3`
-	if !matchesExactToken(cmdline, "python3") {
-		t.Errorf("matchesExactToken(%q, %q) = false, want true", cmdline, "python3")
+	if !MatchesExactToken(cmdline, "python3") {
+		t.Errorf("MatchesExactToken(%q, %q) = false, want true", cmdline, "python3")
 	}
-	if matchesExactToken(cmdline, "works") {
-		t.Errorf("matchesExactToken(%q, %q) = true, want false (quoted prose is not a token)", cmdline, "works")
+	if MatchesExactToken(cmdline, "works") {
+		t.Errorf("MatchesExactToken(%q, %q) = true, want false (quoted prose is not a token)", cmdline, "works")
 	}
 }

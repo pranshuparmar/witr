@@ -145,8 +145,8 @@ func TestMatchesExactToken(t *testing.T) {
 		tt := tt
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := matchesExactToken(tt.cmdline, tt.needle); got != tt.want {
-				t.Errorf("matchesExactToken(%q, %q) = %v, want %v", tt.cmdline, tt.needle, got, tt.want)
+			if got := MatchesExactToken(tt.cmdline, tt.needle); got != tt.want {
+				t.Errorf("MatchesExactToken(%q, %q) = %v, want %v", tt.cmdline, tt.needle, got, tt.want)
 			}
 		})
 	}
@@ -209,21 +209,64 @@ func TestResolvePortWithExactFlag(t *testing.T) {
 	}
 }
 
-func TestAddressOwnerPIDs(t *testing.T) {
+// A socket's owner is the holder no other holder started: a forking server's
+// master, not the workers that inherit its listener, whatever their PIDs.
+// Sockets of their own (SO_REUSEPORT) stay separate owners.
+func TestSocketOwners(t *testing.T) {
+	parents := map[int]int{100: 1, 101: 100, 102: 100, 23: 22251, 24: 22251, 22251: 1, 300: 1, 301: 300, 302: 301, 400: 1, 401: 1}
+	parentOf := func(pid int) int { return parents[pid] }
 	tests := []struct {
 		name string
 		in   map[string][]int
 		want []int
 	}{
-		{"one process on IPv4 and IPv6", map[string][]int{"127.0.0.1:8080": {100}, "[::1]:8080": {100}}, []int{100}},
-		{"master and workers share the listener", map[string][]int{"*:80": {102, 100, 101}}, []int{100}},
-		{"master on both families, workers on one", map[string][]int{"*:80": {101, 100}, "*6:80": {100}}, []int{100}},
-		{"two services", map[string][]int{"127.0.0.1:53": {300}, "10.0.0.1:53": {200}}, []int{200, 300}},
-		{"nothing", map[string][]int{"*:80": {}}, nil},
+		{"one process on IPv4 and IPv6", map[string][]int{"a": {100}, "b": {100}}, []int{100}},
+		{"master and workers share the listener", map[string][]int{"a": {102, 100, 101}}, []int{100}},
+		{"workers with lower PIDs after a wrap", map[string][]int{"a": {23, 24, 22251}}, []int{22251}},
+		{"a worker's worker", map[string][]int{"a": {302, 300}}, []int{300}},
+		{"workers alone, the master closed it", map[string][]int{"a": {101, 102}}, []int{101, 102}},
+		{"SO_REUSEPORT: a socket each", map[string][]int{"a": {400}, "b": {401}}, []int{400, 401}},
+		{"nothing", map[string][]int{"a": {}}, nil},
 	}
 	for _, tt := range tests {
-		if got := addressOwnerPIDs(tt.in); !slices.Equal(got, tt.want) {
-			t.Errorf("%s: addressOwnerPIDs = %v, want %v", tt.name, got, tt.want)
+		if got := socketOwners(tt.in, parentOf); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: socketOwners = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+	loop := func(pid int) int { return map[int]int{5: 6, 6: 5}[pid] }
+	if got := socketOwners(map[string][]int{"a": {5, 7}}, loop); !slices.Equal(got, []int{5, 7}) {
+		t.Errorf("a parent loop: socketOwners = %v", got)
+	}
+}
+
+// A manager that hands its socket to the program it starts (inetd,
+// supervisord's fcgi-program) leaves the answer to that program; alone on
+// the socket, it stays.
+func TestDropPassers(t *testing.T) {
+	passes := func(pid int) bool { return pid == 10 }
+	holders := map[string][]int{"tcp *:9000": {10, 11}, "tcp *:9001": {10}}
+	dropPassers(holders, passes)
+	if got := holders["tcp *:9000"]; len(got) != 1 || got[0] != 11 {
+		t.Errorf("shared socket holders = %v, want [11]", got)
+	}
+	if got := holders["tcp *:9001"]; len(got) != 1 || got[0] != 10 {
+		t.Errorf("manager's own socket holders = %v, want [10]", got)
+	}
+}
+
+func TestCommandProgram(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"/usr/sbin/inetd -wW -C 60":                               "inetd",
+		"/usr/bin/python3 /usr/bin/supervisord -n -c /etc/s.conf": "supervisord",
+		"python3 -u /usr/local/bin/circusd circus.ini":            "circusd",
+		"/usr/sbin/nginx -g daemon off;":                          "nginx",
+		"python3":                                                 "python3",
+		"python3 -m supervisor.supervisord -n":                    "supervisord",
+		"/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /opt/homebrew/bin/supervisord -n": "supervisord",
+		"": "",
+	} {
+		if got := commandProgram(cmd); got != want {
+			t.Errorf("commandProgram(%q) = %q, want %q", cmd, got, want)
 		}
 	}
 }

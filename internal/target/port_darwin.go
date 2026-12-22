@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,57 +16,51 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
+// ResolvePort finds the processes behind port from lsof's sockets, grouped by
+// socket (lsof's DEVICE field is the socket's kernel address, shared by the
+// processes that inherited it), so a forking server is its master and not
+// its workers (socketOwners).
 func ResolvePort(port int) ([]int, error) {
-	pidSet := make(map[int]bool)
-
-	// Query TCP listeners: lsof -i TCP:<port> -s TCP:LISTEN -n -P -t
-	if out, err := sysbin.Command("lsof", "-i", fmt.Sprintf("TCP:%d", port), "-s", "TCP:LISTEN", "-n", "-P", "-t").Output(); err == nil {
-		for _, pidStr := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if pid, err := strconv.Atoi(strings.TrimSpace(pidStr)); err == nil && pid > 0 {
-				pidSet[pid] = true
-			}
+	holders := make(map[string][]int)
+	lsof := func(args ...string) {
+		args = append(args, "-n", "-P", "-F", "pdn")
+		if out, err := sysbin.Command("lsof", args...).Output(); err == nil {
+			addLocalHolders(holders, args[1], string(out), port)
 		}
 	}
 
+	lsof("-i", fmt.Sprintf("TCP:%d", port), "-s", "TCP:LISTEN")
 	// UDP sockets bound to the port. lsof -i UDP:<port> also matches a socket
 	// connected *to* the port, such as a browser's QUIC connection to 443, so
 	// only sockets whose local end is the port count.
-	if out, err := sysbin.Command("lsof", "-i", fmt.Sprintf("UDP:%d", port), "-n", "-P", "-F", "pn").Output(); err == nil {
-		for _, pid := range localPIDs(string(out), port) {
-			pidSet[pid] = true
-		}
-	}
+	lsof("-i", fmt.Sprintf("UDP:%d", port))
 
-	if len(pidSet) == 0 {
+	if len(holders) == 0 {
 		// Fallback: processes with a TCP connection from this port. A
 		// connection to the port on another machine doesn't count.
-		if out, err := sysbin.Command("lsof", "-i", fmt.Sprintf("TCP:%d", port), "-n", "-P", "-F", "pn").Output(); err == nil {
-			for _, pid := range localPIDs(string(out), port) {
-				pidSet[pid] = true
-			}
-		}
-		if len(pidSet) == 0 {
+		lsof("-i", fmt.Sprintf("TCP:%d", port))
+		if len(holders) == 0 {
 			// Other users' sockets, which lsof doesn't show without root.
 			return resolvePortSocketTable(port)
 		}
 	}
 
-	dropLaunchd(pidSet)
-	// collect all owning pids so callers can handle multi-owner sockets
-	result := make([]int, 0, len(pidSet))
-	for pid := range pidSet {
-		result = append(result, pid)
-	}
-	sort.Ints(result)
-
-	return result, nil
+	dropLaunchdHolder(holders)
+	dropPassers(holders, passesSocket)
+	return socketOwners(holders, parentPID), nil
 }
 
-// localPIDs returns the processes in `lsof -F pn` output with a socket whose
-// local end is port: "*:5353" or "[::1]:5353", alone or before "->".
-func localPIDs(out string, port int) []int {
-	var pids []int
+// parentPID is procpkg.ParentPID; a variable for tests.
+var parentPID = procpkg.ParentPID
+
+// addLocalHolders adds the processes in `lsof -F pdn` output with a socket
+// whose local end is port ("*:5353" or "[::1]:5353", alone or before "->")
+// to holders, keyed by the socket's kernel address (lsof's DEVICE), or by
+// its local address where lsof gives none. which, the lsof query, keeps a
+// TCP socket and a UDP one apart.
+func addLocalHolders(holders map[string][]int, which, out string, port int) {
 	pid := 0
+	device := ""
 	for line := range strings.Lines(out) {
 		line = strings.TrimSpace(line)
 		if len(line) < 2 {
@@ -74,24 +69,46 @@ func localPIDs(out string, port int) []int {
 		switch line[0] {
 		case 'p':
 			pid, _ = strconv.Atoi(line[1:])
+		case 'f':
+			device = ""
+		case 'd':
+			device = line[1:]
 		case 'n':
 			local, _, _ := strings.Cut(line[1:], "->")
 			i := strings.LastIndex(local, ":")
 			if i < 0 || pid <= 0 || local[i+1:] != strconv.Itoa(port) {
 				continue
 			}
-			if len(pids) == 0 || pids[len(pids)-1] != pid {
-				pids = append(pids, pid)
+			key := which + " " + device
+			if device == "" {
+				key = which + " " + local
+			}
+			if !slices.Contains(holders[key], pid) {
+				holders[key] = append(holders[key], pid)
 			}
 		}
 	}
-	return pids
 }
 
-// dropLaunchd leaves launchd (PID 1) out of a port's holders when a job holds
-// the socket too: launchd opens a socket-activated job's socket and keeps it
-// while the job runs, so the job is the answer. Alone, launchd stays: the job
-// isn't running, and launchd is what answers on the port.
+// dropLaunchdHolder leaves launchd (PID 1) out of a port's holders when a job
+// holds a socket on it too: launchd opens a socket-activated job's socket and
+// keeps it while the job runs, so the job is the answer. Alone, launchd
+// stays: the job isn't running, and launchd is what answers on the port.
+func dropLaunchdHolder(holders map[string][]int) {
+	others := false
+	for _, group := range holders {
+		others = others || slices.ContainsFunc(group, func(pid int) bool { return pid != 1 })
+	}
+	if !others {
+		return
+	}
+	for key, group := range holders {
+		holders[key] = slices.DeleteFunc(group, func(pid int) bool { return pid == 1 })
+	}
+}
+
+// dropLaunchd is dropLaunchdHolder for a set of holders without sockets
+// (the socket table names one owner per socket).
 func dropLaunchd(pids map[int]bool) {
 	if pids[1] && len(pids) > 1 {
 		delete(pids, 1)
