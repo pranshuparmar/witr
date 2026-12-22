@@ -1,0 +1,12 @@
+[94mTarget[0m      : node
+
+[94mProcess[0m     : [92mnode[0m ([90mpid 3560[0m)
+[94mUser[0m        : pranshu
+[94mCommand[0m     : node /home/pranshu/.vscode/extensions/typescript/tsserver.js
+[95mStarted[0m     : 22 hours ago (Mon 2026-12-21 12:44:20 +00:00)
+
+[95mWhy It Exists[0m :
+  systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m code[0m ([90mpid 3400[0m) [95m→[0m code[0m ([90mpid 3520[0m) [95m→[0m [92mnode[0m ([90mpid 3560[0m)
+
+[96mSource[0m      : code (editor)
+[96mDescription[0m : TypeScript language server spawned by a VS Code extension host (pid 3520)

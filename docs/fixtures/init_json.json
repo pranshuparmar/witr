@@ -10,7 +10,7 @@
     "Command": "systemd",
     "Cmdline": "/sbin/init",
     "Exe": "",
-    "StartedAt": "2026-11-26T09:18:50.326Z",
+    "StartedAt": "2026-12-01T10:44:20.899Z",
     "User": "root",
     "CPUPercent": 0.1,
     "MemoryRSS": 13631488,
@@ -50,7 +50,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-11-26T09:18:50.326Z",
+      "StartedAt": "2026-12-01T10:44:20.899Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -91,7 +91,9 @@
     "Logs": "",
     "Details": null
   },
-  "Warnings": null,
+  "Warnings": [
+    "Process is running as root"
+  ],
   "SocketInfo": null,
   "ResourceContext": null,
   "FileContext": null

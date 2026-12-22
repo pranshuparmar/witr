@@ -88,8 +88,9 @@ export class Engine {
   }
 
   // resolveName mirrors target.ResolveName: processes by name, and by command
-  // line only when none has the name; --exact matches the whole name, or a
-  // whole command-line argument or path segment of one. witr's own shell
+  // line only when none has the name; --exact matches the whole name (or the
+  // 15 characters ps shows of a longer one), or a whole command-line argument
+  // or path segment of one. witr's own shell
   // isn't matched, nor the rest of its ancestry by command line. With no
   // process, a systemd unit of that name gives its main process.
   resolveName(name, exact) {
@@ -100,7 +101,7 @@ export class Engine {
     for (const p of this.world.processes) {
       if (lower === String(p.pid) || skip.has(p.pid)) continue;
       const comm = (p.command || '').toLowerCase();
-      if (exact ? comm === lower : comm.includes(lower)) { byName.push(p.pid); continue; }
+      if (exact ? comm === lower || cutName(comm) === lower : comm.includes(lower)) { byName.push(p.pid); continue; }
       if (byName.length > 0 || nameOnly.has(p.pid)) continue;
       const cmd = (p.cmdline || '').toLowerCase();
       if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
@@ -114,29 +115,52 @@ export class Engine {
     return [...out].sort((a, b) => a - b);
   }
 
-  // resolvePorts mirrors target.ResolvePort on Linux: every process listening
-  // on the port, else every one with any socket on it; PID 1 drops out when
-  // others hold it too.
+  // resolvePorts mirrors target.ResolvePort on Linux: the sockets listening
+  // on the port, else every socket on it, each with the processes holding
+  // it (the world names a socket by its addresses and state). A manager that
+  // hands a socket on (systemd, PID 1 named init, socketPassers) drops out
+  // when another holder remains (dropPassers), and of the rest, the holders
+  // no other holder of the socket started (socketOwners): a forking
+  // server's master, not its workers.
   resolvePorts(port) {
-    const pick = (listenersOnly) => {
-      const set = new Set();
+    const sockets = (listenersOnly) => {
+      const groups = new Map();
       for (const p of this.world.processes) {
         for (const s of p.sockets || []) {
-          if (s.port !== port) continue;
-          if (!listenersOnly || listeningSocket(s)) set.add(p.pid);
+          if (s.port !== port || (listenersOnly && !listeningSocket(s))) continue;
+          const key = [s.protocol, s.address, s.state, s.remoteAddress || '', s.remotePort || ''].join('|');
+          if (!groups.has(key)) groups.set(key, []);
+          if (!groups.get(key).includes(p.pid)) groups.get(key).push(p.pid);
         }
       }
-      return set;
+      return groups;
     };
-    let set = pick(true);
-    if (set.size === 0) set = pick(false);
-    const out = [...set].filter((pid) => !(set.size > 1 && pid === 1));
-    return out.sort((a, b) => a - b);
+    let groups = sockets(true);
+    if (groups.size === 0) groups = sockets(false);
+    const passes = (pid) => {
+      const p = this.procByPid.get(pid) || {};
+      return p.command === 'systemd' || (pid === 1 && p.command === 'init') || SOCKET_PASSERS.has(commandProgram(p.cmdline || ''));
+    };
+    const startedBy = (pid, group) => {
+      const seen = new Set([pid]);
+      for (let p = (this.procByPid.get(pid) || {}).ppid; p > 0 && !seen.has(p); p = (this.procByPid.get(p) || {}).ppid) {
+        if (group.includes(p)) return true;
+        seen.add(p);
+      }
+      return false;
+    };
+    const out = new Set();
+    for (let group of groups.values()) {
+      if (group.some((pid) => !passes(pid))) group = group.filter((pid) => !passes(pid));
+      for (const pid of group) if (!startedBy(pid, group)) out.add(pid);
+    }
+    return [...out].sort((a, b) => a - b);
   }
 
   // resolveFile mirrors target.ResolveFile: the path made absolute against
-  // the working directory, every process holding it (a lock or any open
-  // descriptor, as /proc/*/fd shows), and why none does.
+  // the working directory, every process holding it (a lock, any open
+  // descriptor, as /proc/*/fd shows, or running it as its program), and why
+  // none does.
   // Returns { pids, abs, error }.
   resolveFile(path, cwd) {
     const abs = cleanPath(path.startsWith('/') ? path : `${cwd || `/home/${this.world.promptUser}`}/${path}`);
@@ -144,6 +168,7 @@ export class Engine {
     for (const l of this.world.locks || []) if (l.path === abs) set.add(l.pid);
     for (const o of this.world.openFiles || []) if (o.path === abs) set.add(o.pid);
     for (const p of this.world.processes) {
+      if (p.exe && p.exe === abs) set.add(p.pid);
       for (const lf of p.lockedFiles || []) {
         if (lf.replace(/\s*\([^)]*\)\s*$/, '') === abs) set.add(p.pid);
       }
@@ -283,9 +308,11 @@ export class Engine {
       }
     }
     if (states.length === 0) return null;
-    const info = states.find((s) => ['TIME_WAIT', 'CLOSE_WAIT', 'FIN_WAIT_1', 'FIN_WAIT_2'].includes(s.state))
-      || states.find((s) => s.state === 'LISTEN') || states[0];
-    return { ...info, ...SOCKET_STATES[info.state] };
+    // proc.PickSocketState: the listener, else a closed connection still
+    // holding the port, else the first.
+    const info = states.find((s) => s.state === 'LISTEN')
+      || states.find((s) => ['TIME_WAIT', 'CLOSE_WAIT', 'FIN_WAIT_1', 'FIN_WAIT_2'].includes(s.state)) || states[0];
+    return { ...info, ...explainSocketState(info.state) };
   }
 
   // ---- time (started.go) ------------------------------------------------
@@ -505,15 +532,12 @@ export class Engine {
       ? `${ESC.blue}Target${ESC.reset}      : ${targetName}\n\n`
       : `Target      : ${targetName}\n\n`;
 
-    // Process line + health/forked tags.
+    // Process line + health tag (Forked is JSON only).
     o += color
       ? `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})`
       : `Process     : ${proc.command} (pid ${proc.pid})`;
     if (proc.health && proc.health !== 'healthy') {
       o += color ? ` ${ESC.red}[${proc.health}]${ESC.reset}` : ` [${proc.health}]`;
-    }
-    if (proc.forked === 'forked') {
-      o += color ? ` ${ESC.dimYellow}{forked}${ESC.reset}` : ` {forked}`;
     }
     o += '\n';
 
@@ -574,11 +598,13 @@ export class Engine {
     });
     o += '\n\n';
 
-    // Source.
+    // Source; a shell source's program that isn't a shell says what it is
+    // (source.ShellLabel).
     const label = r.source.type;
     const name = r.source.name;
+    const kind = (label === 'shell' && shellLabel(name)) || label;
     if (name && name !== label) {
-      o += color ? `${ESC.cyan}Source${ESC.reset}      : ${name} (${label})\n` : `Source      : ${name} (${label})\n`;
+      o += color ? `${ESC.cyan}Source${ESC.reset}      : ${name} (${kind})\n` : `Source      : ${name} (${kind})\n`;
     } else {
       o += color ? `${ESC.cyan}Source${ESC.reset}      : ${label}\n` : `Source      : ${label}\n`;
     }
@@ -1051,11 +1077,18 @@ function containerLogsCommand(runtime, name, id) {
   return '';
 }
 
+// containerLogs mirrors ContainerMatch.LogsCommand: none for a container
+// whose runtime keeps no logs (logDriver none, passthrough).
+function containerLogs(m) {
+  if (['none', 'passthrough', 'passthrough-tty'].includes(m.logDriver)) return '';
+  return containerLogsCommand(m.runtime, m.name, m.id);
+}
+
 // sourceLogs is Source.Logs: a container's comes from its runtime, as in
 // pipeline.AnalyzePID; other sources carry it.
 function sourceLogs(r) {
   if (r.source.type === 'container') {
-    return r.container ? containerLogsCommand(r.container.runtime, r.container.name, r.container.id) : '';
+    return r.container ? containerLogs(r.container) : '';
   }
   return r.source.logs || '';
 }
@@ -1134,7 +1167,7 @@ function renderContainerFallback(label, m, color, verbose, engine) {
   o += chainInline(containerChain(m), color) + '\n';
 
   o += color ? `\n${ESC.cyan}Source${ESC.reset}      : ${containerSourceLabel(m)}\n` : `\nSource      : ${containerSourceLabel(m)}\n`;
-  o += logsLine(containerLogsCommand(m.runtime, m.name, m.id), color);
+  o += logsLine(containerLogs(m), color);
 
   if (m.ports) o += containerSockets(m.ports, color);
 
@@ -1358,7 +1391,7 @@ function socketJSON(s) {
 function processJSON(p, engine, extended = null) {
   const mem = p.memory || {};
   const memTotal = engine.world.memTotalBytes || 0;
-  const o = { PID: p.pid, PPID: p.ppid, Command: p.command, Cmdline: p.cmdline || '', Exe: '' };
+  const o = { PID: p.pid, PPID: p.ppid, Command: p.command, Cmdline: p.cmdline || '', Exe: p.exe || '' };
   if (p.startedAgo) o.StartedAt = rfc3339(engine.now() - p.startedAgo * 1000);
   Object.assign(o, {
     User: p.user || '',
@@ -1375,7 +1408,7 @@ function processJSON(p, engine, extended = null) {
   if (p.containerId) o.ContainerID = p.containerId;
   o.Sockets = (p.sockets || []).length ? p.sockets.map(socketJSON) : null;
   o.Health = p.health || 'healthy';
-  o.Forked = p.forked || 'not-forked';
+  o.Forked = p.forked || (p.ppid !== 1 && p.command !== 'systemd' ? 'forked' : 'not-forked');
   if (p.parentExited) o.ParentExited = true;
   o.ExeDeleted = false;
   if ((p.capabilities || []).length) o.Capabilities = p.capabilities;
@@ -1525,7 +1558,7 @@ function containerToJSON(label, m, engine) {
     Networks: m.networks, Mounts: m.mounts, Ports: m.ports,
     ComposeProject: m.composeProject, ComposeService: m.composeService,
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
-    Source: containerSourceLabel(m), Logs: containerLogsCommand(m.runtime, m.name, m.id), Chain: containerChain(m),
+    Source: containerSourceLabel(m), Logs: containerLogs(m), Chain: containerChain(m),
     Warnings: containerWarnings(m).length ? containerWarnings(m) : null,
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
@@ -1746,8 +1779,8 @@ function programName(command) {
   return name.endsWith('.exe') ? name.slice(0, -4) : name;
 }
 
-function matchesExactToken(cmdLower, nameLower) {
-  // target.matchesExactToken: a whole argument (strings.Fields, as Unix
+export function matchesExactToken(cmdLower, nameLower) {
+  // target.MatchesExactToken: a whole argument (strings.Fields, as Unix
   // splits a command line), or any path segment of one.
   if (nameLower === '') return false;
   return cmdLower.split(/\s+/).filter(Boolean).some((tok) =>
@@ -1776,22 +1809,36 @@ function energyImpact(cpu) {
   return '';
 }
 
-// SOCKET_STATES mirrors source.EnrichSocketInfo: what a TCP state means, and
-// what to do about it.
+// cutName is a name longer than Linux keeps of it, cut as ps shows it, or ''.
+export function cutName(comm) {
+  return comm.length > 15 ? comm.slice(0, 15) : '';
+}
+
+// SOCKET_STATES mirrors proc.socketStateText: what a TCP state means.
 const SOCKET_STATES = {
-  TIME_WAIT: {
-    explanation: 'The local OS is holding the port in a protocol-wait state to ensure all packets are received.',
-    workaround: 'Wait ~60s for the OS to release it, or enable SO_REUSEADDR in your code.',
-  },
-  CLOSE_WAIT: {
-    explanation: "The remote end has closed the connection, but the local application hasn't responded.",
-    workaround: 'This usually indicates a resource leak in the application. Restart the process.',
-  },
-  FIN_WAIT_1: { explanation: 'The connection is in the process of being closed.', workaround: '' },
-  FIN_WAIT_2: { explanation: 'The connection is in the process of being closed.', workaround: '' },
-  ESTABLISHED: { explanation: 'The connection is active and data can be transferred.', workaround: '' },
-  LISTEN: { explanation: 'The process is actively waiting for incoming connections.', workaround: '' },
+  LISTEN: 'Listening for connections',
+  ESTABLISHED: 'Active connection',
+  SYN_SENT: 'Connection request sent, waiting for an answer',
+  SYN_RECV: 'Connection request received and answered, waiting for its acknowledgment',
+  SYN_RCVD: 'Connection request received and answered, waiting for its acknowledgment',
+  SYN_RECEIVED: 'Connection request received and answered, waiting for its acknowledgment',
+  FIN_WAIT_1: 'This side has closed the connection, waiting for the other end to acknowledge',
+  FIN_WAIT_2: 'This side has closed the connection, waiting for the other end to finish sending',
+  CLOSE_WAIT: 'The other end has finished sending; this process still has its side open',
+  CLOSING: 'Both ends closed the connection at once, waiting for the acknowledgment',
+  LAST_ACK: 'Both ends have closed the connection, waiting for the final acknowledgment',
+  TIME_WAIT: "Connection closed; the system holds the port for a while so its late packets aren't taken for a new connection's",
+  CLOSE: 'Closed',
+  CLOSED: 'Closed',
 };
+
+// explainSocketState mirrors proc.ExplainSocketState on Linux.
+function explainSocketState(state) {
+  return {
+    explanation: SOCKET_STATES[state] || `Socket in ${state} state`,
+    workaround: state === 'TIME_WAIT' ? 'The system releases the port when the wait ends; a server can bind it sooner with SO_REUSEADDR' : '',
+  };
+}
 
 // ---- witr all (internal/app/all.go, internal/output/all.go, internal/snapshot)
 
@@ -1948,8 +1995,49 @@ function parseGoDuration(s, withDays = false) {
   return sign * total;
 }
 
-// listeningSocket mirrors snapshot.Listening for one socket.
-function listeningSocket(s) {
+// shellLabel mirrors source.ShellLabel: what a shell source's program is when
+// it isn't a shell.
+const BUILD_TOOLS = new Set(['go', 'cargo', 'npm', 'yarn', 'make']);
+const RUNTIMES = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'go', 'java', 'cargo', 'npm', 'yarn', 'make']);
+const USER_TOOLS = {
+  code: 'editor', cursor: 'editor', vim: 'editor', nvim: 'editor', emacs: 'editor', nano: 'editor',
+  'gnome-terminal-': 'terminal', kitty: 'terminal', alacritty: 'terminal', wezterm: 'terminal', konsole: 'terminal',
+};
+function shellLabel(base) {
+  let name = String(base || '').toLowerCase();
+  for (const ext of ['.exe', '.cmd', '.bat', '.com']) {
+    if (name.endsWith(ext)) { name = name.slice(0, -ext.length); break; }
+  }
+  if (['bash', 'zsh', 'sh', 'fish', 'csh', 'tcsh', 'ksh', 'dash', 'ash'].includes(name)) return '';
+  if (base === 'tmux' || String(base).startsWith('tmux:') || base === 'screen' || String(base).startsWith('SCREEN')) return '';
+  if (BUILD_TOOLS.has(name)) return 'tool';
+  if (name === 'java') return 'runtime';
+  if (RUNTIMES.has(name) || name.startsWith('python') || name.startsWith('node')) return 'script';
+  return USER_TOOLS[name] || '';
+}
+
+// SOCKET_PASSERS mirrors target.socketPassers: managers that hand a socket
+// to the program they start.
+const SOCKET_PASSERS = new Set(['inetd', 'xinetd', 'supervisord', 'circusd', 'einhorn']);
+
+// commandProgram mirrors target.commandProgram: a command line's program, or
+// an interpreter's script or module.
+function commandProgram(cmdline) {
+  const words = cmdline.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '';
+  const base = (w) => w.slice(w.lastIndexOf('/') + 1);
+  const name = base(words[0]);
+  if (!/^(python|ruby|perl)/i.test(name)) return name;
+  for (let i = 1; i < words.length; i++) {
+    if (words[i] === '-m' && i + 1 < words.length) return words[i + 1].slice(words[i + 1].lastIndexOf('.') + 1);
+    if (!words[i].startsWith('-')) return base(words[i]);
+  }
+  return name;
+}
+
+// listeningSocket mirrors model.Socket.Listening (snapshot.Listening for one
+// socket, the TUI's OpenPort.Listening).
+export function listeningSocket(s) {
   return s.port > 0 && (s.state === 'LISTEN' || (s.state === 'OPEN' && !s.remotePort));
 }
 

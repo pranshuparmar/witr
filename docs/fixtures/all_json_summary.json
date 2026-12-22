@@ -1,8 +1,8 @@
 {
-  "CapturedAt": "2026-12-17T09:18:50.326Z",
+  "CapturedAt": "2026-12-22T10:44:20.899Z",
   "Hostname": "webbox",
   "Version": "v0.4.0",
-  "BootedAt": "2026-11-26T09:18:50.326Z",
+  "BootedAt": "2026-12-01T10:44:20.899Z",
   "Total": 26,
   "Sources": [
     {
@@ -29,7 +29,9 @@
         1202,
         1203
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        1201
+      ],
       "Commands": [
         "nginx"
       ]
@@ -43,7 +45,10 @@
         40122,
         40140
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        711,
+        40122
+      ],
       "Commands": [
         "sshd"
       ]
@@ -56,7 +61,10 @@
         1450,
         3120
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        1450,
+        3120
+      ],
       "Commands": [
         "containerd",
         "containerd-shim"
@@ -83,7 +91,9 @@
       "PIDs": [
         33871
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        33871
+      ],
       "Commands": [
         "unattended-upgr"
       ]
@@ -95,7 +105,9 @@
       "PIDs": [
         690
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        690
+      ],
       "Commands": [
         "cron"
       ]
@@ -107,7 +119,9 @@
       "PIDs": [
         1480
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        1480
+      ],
       "Commands": [
         "dockerd"
       ]
@@ -131,7 +145,9 @@
       "PIDs": [
         402
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        402
+      ],
       "Commands": [
         "systemd-journald"
       ]
@@ -143,25 +159,29 @@
       "PIDs": [
         455
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        455
+      ],
       "Commands": [
         "systemd-logind"
       ]
     },
     {
-      "Type": "shell",
-      "Name": "bash",
-      "Count": 2,
+      "Type": "ssh",
+      "Name": "sshd",
+      "Count": 3,
       "PIDs": [
         8123,
-        14290
+        14290,
+        40141
       ],
       "WarningPIDs": [
         8123
       ],
       "Commands": [
         "python3",
-        "ngrok"
+        "ngrok",
+        "bash"
       ]
     },
     {
@@ -185,21 +205,11 @@
       "PIDs": [
         1
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        1
+      ],
       "Commands": [
         "systemd"
-      ]
-    },
-    {
-      "Type": "ssh",
-      "Name": "sshd",
-      "Count": 1,
-      "PIDs": [
-        40141
-      ],
-      "WarningPIDs": [],
-      "Commands": [
-        "bash"
       ]
     },
     {

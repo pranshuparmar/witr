@@ -1,4 +1,4 @@
-[94mSnapshot[0m    : webbox · Thu 2026-12-17 09:18:50 +00:00
+[94mSnapshot[0m    : webbox · Tue 2026-12-22 10:44:20 +00:00
 
 [96m----- [pid: 2010] -----[0m
 [94mTarget[0m      : postgres
@@ -6,7 +6,7 @@
 [94mProcess[0m     : [92mpostgres[0m ([90mpid 2010[0m)
 [94mUser[0m        : postgres
 [94mCommand[0m     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
-[95mStarted[0m     : 6 days ago (Fri 2026-12-11 09:18:50 +00:00)
+[95mStarted[0m     : 6 days ago (Wed 2026-12-16 10:44:20 +00:00)
 
 [95mWhy It Exists[0m :
   systemd[0m ([90mpid 1[0m) [95m→[0m [92mpostgres[0m ([90mpid 2010[0m)
@@ -20,21 +20,21 @@
 [96m----- [pid: 8123] -----[0m
 [94mTarget[0m      : python3
 
-[94mProcess[0m     : [92mpython3[0m ([90mpid 8123[0m) [93m{forked}[0m
+[94mProcess[0m     : [92mpython3[0m ([90mpid 8123[0m)
 [94mUser[0m        : deploy
 [94mCommand[0m     : python3 -m http.server 8000
-[95mStarted[0m     : 40 min ago (Thu 2026-12-17 08:38:50 +00:00)
+[95mStarted[0m     : 40 min ago (Tue 2026-12-22 10:04:20 +00:00)
 
 [95mWhy It Exists[0m :
   systemd[0m ([90mpid 1[0m) [95m→[0m sshd[0m ([90mpid 711[0m) [95m→[0m sshd[0m ([90mpid 40122[0m) [95m→[0m sshd[0m ([90mpid 40140[0m) [95m→[0m bash[0m ([90mpid 40141[0m) [95m→[0m [92mpython3[0m ([90mpid 8123[0m)
 
-[96mSource[0m      : bash (shell)
-[96mDescription[0m : Backgrounded from an interactive shell (pid 40141)
+[96mSource[0m      : sshd (ssh)
+[96mDescription[0m : SSH session from 203.0.113.24 (deploy@pts/0)
 
 [96mWorking Dir[0m : /home/deploy/share
 [92mSockets[0m     : 0.0.0.0:8000 (TCP | LISTENING)
 
 [91mWarnings[0m    :
-  • Process is listening on a public interface
+  • Process is listening on all interfaces
 
 [94mProcesses[0m   : 2 of 26 match

@@ -165,6 +165,17 @@
         ".ansi"
       ],
       "kind": "cmd",
+      "line": "witr --pid 3560",
+      "name": "editor_child",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
       "line": "witr --pid 27310 --short",
       "name": "rsync_short",
       "world": "webbox"
@@ -181,7 +192,7 @@
       "world": "webbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".json"
       ],
@@ -265,7 +276,7 @@
       "world": "webbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".txt",
         ".ansi"
@@ -276,7 +287,7 @@
       "world": "webbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".txt",
         ".ansi"
@@ -287,7 +298,7 @@
       "world": "webbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".json"
       ],
@@ -336,6 +347,27 @@
       "line": "witr --file .pm2/logs/expense-manager-out.log --short",
       "name": "open_file_relative",
       "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /usr/bin/python3.12 --short",
+      "name": "program_file",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /usr/share/code/code --json",
+      "name": "program_file_shared_json",
+      "world": "devbox"
     },
     {
       "exit": 2,
@@ -388,6 +420,17 @@
       "kind": "cmd",
       "line": "witr expense --json --exact",
       "name": "exact_none_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr systemd-journal --exact --short",
+      "name": "exact_cut_name",
       "world": "webbox"
     },
     {
@@ -546,7 +589,7 @@
       "world": "devbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".txt",
         ".ansi"
@@ -557,7 +600,7 @@
       "world": "devbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".json"
       ],
@@ -811,7 +854,7 @@
         ".ansi"
       ],
       "kind": "all",
-      "line": "witr all --port 5432 --pid 8123 --source systemd,shell",
+      "line": "witr all --port 5432 --pid 8123 --source systemd,ssh",
       "name": "all_port_pid",
       "world": "webbox"
     },
@@ -1424,5 +1467,5 @@
       "world": "webbox"
     }
   ],
-  "generatedAtMs": 1797499130326
+  "generatedAtMs": 1797936260899
 }

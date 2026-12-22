@@ -620,6 +620,7 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui-body-scroll { flex: 1 1 auto; overflow: auto; padding-right: 6px; }
 .tui-body-scroll pre { margin: 0; font: inherit; white-space: pre-wrap; word-break: break-all; }
 /* footer */
+.tui-note { flex: 0 0 auto; margin-top: 6px; padding: 0 2px; color: var(--t-dim); }
 .tui-foot { flex: 0 0 auto; border-top: 1px solid var(--t-border); margin-top: 8px; padding: 6px 2px 0;
   color: var(--t-dim); display: flex; justify-content: space-between; gap: 12px; white-space: pre; overflow: hidden; }
 .tui-foot.actions { color: var(--t-amber); font-weight: 700; }

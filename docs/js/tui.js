@@ -11,6 +11,7 @@
 
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
+import { cutName, listeningSocket, matchesExactToken } from './engine.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
 const PROCS = 0;
@@ -73,7 +74,7 @@ const MENU_KEYS = { k: 'kill', t: 'term', p: 'pause', r: 'resume', n: 'nice' };
 // isPortForwarder / DockerProxyProto: processes that only publish a container's port.
 const PORT_FORWARDERS = new Set(['docker-proxy', 'com.docker.backend', 'vpnkit', 'gvproxy', 'rootlessport', 'slirp4netns']);
 // source.Warnings' health warnings, which a stopped process's replaces.
-const HEALTH_WARNINGS = ['Process is a zombie (defunct)', 'Process is stopped (T state)', 'Process is using high CPU (>2h total)', 'Process is using high memory (>1GB RSS)'];
+const HEALTH_WARNINGS = ['Process is a zombie (defunct)', 'Process is stopped (T state)', 'Process has used over 2h of CPU time', 'Process is using high memory (>1GB RSS)'];
 const STOPPED_WARNING = 'Process is stopped (T state)';
 
 export class TUI {
@@ -120,6 +121,9 @@ export class TUI {
     this.showAllFiles = false;
     this.exactName = false;
     this.exactPort = false;
+    this.exactFile = false;
+    this.fileArg = '';            // the file exactFile means, as given
+    this.procIdx = 0;             // the process list's cursor row, kept when its process goes
     this.statusMsg = '';
     this.detail = null;
     this.actionMenuOpen = false;
@@ -137,7 +141,7 @@ export class TUI {
     this.engine = engine;
     if (version) this.version = version;
     this._reset();
-    this._withTargets(opts.targets || [], !!opts.exact);
+    this._withTargets(opts.targets || [], !!opts.exact, opts.cwd);
     this.open = true;
     this._cw = 0;
     this.root.classList.add('tui-open');
@@ -168,7 +172,7 @@ export class TUI {
 
   // withTargets: the first target of each type picks the tab, the search and
   // the selection the TUI opens on; any others are named in the status line.
-  _withTargets(targets, exact) {
+  _withTargets(targets, exact, cwd) {
     const skipped = [];
     let initialPid = 0;
     let initialName = '';
@@ -212,8 +216,12 @@ export class TUI {
           }
           break;
         case 'file':
+          // The file's holders, as --file finds them (fileHolders).
           if (this.inputs[LOCKS].value === '') {
-            setInputValue(this.inputs[LOCKS], value);
+            this.fileArg = this.engine.resolveFile(value, cwd).abs;
+            setInputValue(this.inputs[LOCKS], this.fileArg);
+            this.exactFile = true;
+            this.showAllFiles = true;
             this.tab = LOCKS;
             used = true;
           }
@@ -261,8 +269,18 @@ export class TUI {
     });
     const filter = this.inputs[PROCS].value.toLowerCase();
     if (!filter) return list;
-    if (this.exactName) return list.filter((p) => (p.command || '').toLowerCase() === filter);
+    if (this.exactName) return list.filter(this._exactMatch(filter));
     return list.filter((p) => processMatches(p, filter));
+  }
+
+  // exactMatch: witr -x's choice, by name (whole, or as ps shows it cut), or
+  // when no process has the name, by a whole command-line argument, witr's
+  // own ancestors left out.
+  _exactMatch(name) {
+    const named = (p) => { const c = (p.command || '').toLowerCase(); return c === name || cutName(c) === name; };
+    if (this.world.processes.some(named)) return named;
+    const { skip, nameOnly } = this.engine.callerChain();
+    return (p) => !skip.has(p.pid) && !nameOnly.has(p.pid) && matchesExactToken((p.cmdline || '').toLowerCase(), name);
   }
 
   // ListOpenPorts, sorted (sortPorts): one entry per socket.
@@ -270,7 +288,7 @@ export class TUI {
     const out = [];
     for (const p of this.world.processes) {
       for (const s of p.sockets || []) {
-        out.push({ pid: p.pid, port: s.port, protocol: protocolOf(s), address: s.address || '', state: s.state || '' });
+        out.push({ pid: p.pid, port: s.port, protocol: protocolOf(s), address: s.address || '', state: s.state || '', remotePort: s.remotePort || 0 });
       }
     }
     const { col, desc } = this.sort[PORTS];
@@ -280,10 +298,20 @@ export class TUI {
     });
   }
 
+  // showsAllSockets: every socket when `a` is on, or for an exact port with
+  // no listener, as --port finds it; otherwise the listeners only.
+  _showsAllSockets() {
+    if (this.showAllPorts) return true;
+    if (!this.exactPort) return false;
+    const want = this.inputs[PORTS].value.trim();
+    return !this._sortedPorts().some((p) => String(p.port) === want && listeningSocket(p));
+  }
+
   // updatePortTable: listening (or open UDP) ports unless `a` shows all,
   // one row per port, protocol, address and state.
   _portRows() {
     const filter = this.inputs[PORTS].value.toLowerCase();
+    const showAll = this._showsAllSockets();
     const seen = new Set();
     const rows = [];
     for (const p of this._sortedPorts()) {
@@ -294,7 +322,7 @@ export class TUI {
             p.address.toLowerCase().includes(filter) || p.state.toLowerCase().includes(filter);
         if (!match) continue;
       }
-      if (!this.showAllPorts && p.state !== 'LISTEN' && p.state !== 'OPEN') continue;
+      if (!showAll && !listeningSocket(p)) continue;
       const key = `${p.port}|${p.protocol}|${p.address}|${p.state}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -309,7 +337,9 @@ export class TUI {
     if (!row) { this.ownerKey = ''; return []; }
     const owners = [];
     const seen = new Set();
+    const showAll = this._showsAllSockets();
     for (const p of this._sortedPorts()) {
+      if (!showAll && !listeningSocket(p)) continue;
       if (p.port !== row.port || p.protocol !== row.protocol || p.address !== row.address || p.state !== row.state) continue;
       if (seen.has(p.pid)) continue;
       seen.add(p.pid);
@@ -350,9 +380,12 @@ export class TUI {
 
   // refreshLocks + sortLocks + updateLockTable. With `a` the locks are joined
   // by every open file (ListAllOpenFiles), shown up to a cap until searched.
+  // The Locks tab's rows, how many there are in all, and the note under them.
   _lockData() {
     let locks = [...(this.world.locks || [])];
-    if (this.showAllFiles) locks = mergeLocksAndOpenFiles(locks, this.world.openFiles || []);
+    if (this.showAllFiles) locks = mergeLocksAndOpenFiles(locks, [...programFiles(this.world.processes || []), ...(this.world.openFiles || [])]);
+    let note = '';
+    if (this.exactFile) [locks, note] = this._fileHolders(locks);
     const { col, desc } = this.sort[LOCKS];
     locks.sort((a, b) => {
       let n = 0;
@@ -363,8 +396,8 @@ export class TUI {
       n = n || cmp(a.pid, b.pid) || cmp(a.path || '', b.path || '') || cmp(a.type || '', b.type || '') || cmp(a.mode || '', b.mode || '');
       return desc ? -n : n;
     });
-    const filter = this.inputs[LOCKS].value.trim().toLowerCase();
-    const limit = this.showAllFiles && !filter ? OPEN_FILES_CAP : 0;
+    const filter = this.exactFile ? '' : this.inputs[LOCKS].value.trim().toLowerCase();
+    const limit = this.showAllFiles && !filter && !this.exactFile ? OPEN_FILES_CAP : 0;
     const rows = [];
     let total = 0;
     for (const l of locks) {
@@ -373,7 +406,20 @@ export class TUI {
       if (limit && rows.length >= limit) continue;
       rows.push({ l, key: `${l.pid}|${l.process}|${l.type}|${l.mode}|${l.path}` });
     }
-    return { rows, total };
+    return { rows, total, note };
+  }
+
+  // fileHolders: the processes holding the file witr -i -f was given, as
+  // --file finds them, each with its own rows for the file, or a plain one,
+  // and why there are none.
+  _fileHolders(locks) {
+    const { pids, error } = this.engine.resolveFile(this.fileArg);
+    const rows = pids.flatMap((pid) => {
+      const own = locks.filter((l) => l.pid === pid && l.path === this.fileArg);
+      if (own.length || !this.showAllFiles) return own;
+      return [{ pid, process: this._proc(pid)?.command || '', type: 'OPEN', mode: '', path: this.fileArg }];
+    });
+    return [rows, error];
   }
 
   _rows(t) {
@@ -386,9 +432,9 @@ export class TUI {
   }
 
   // The selected row of tab t. The process list keeps its process selected
-  // across refreshes and re-sorts, and one that's gone selects the first row
-  // (handleProcessList); the other tables keep their row by its cells, or the
-  // cursor stays where it was (setRowsKeepingSelection).
+  // across refreshes and re-sorts, and when it's gone the cursor stays where
+  // it was (handleProcessList); the other tables keep their row by its
+  // cells, or the cursor stays where it was (setRowsKeepingSelection).
   _cursorOf(t, rows) {
     if (!rows.length) {
       if (t === PROCS) this.selPid = null;
@@ -397,8 +443,9 @@ export class TUI {
     }
     if (t === PROCS) {
       let i = rows.findIndex((p) => p.pid === this.selPid);
-      if (i < 0) i = 0;
+      if (i < 0) i = this.selPid == null ? 0 : clamp(this.procIdx, 0, rows.length - 1);
       this.selPid = rows[i].pid;
+      this.procIdx = i;
       return i;
     }
     let i = this.selKey[t] == null ? -1 : rows.findIndex((r) => r.key === this.selKey[t]);
@@ -410,7 +457,7 @@ export class TUI {
 
   _setCursor(t, rows, i) {
     if (!rows[i]) return;
-    if (t === PROCS) this.selPid = rows[i].pid;
+    if (t === PROCS) { this.selPid = rows[i].pid; this.procIdx = i; }
     else { this.cursor[t] = i; this.selKey[t] = rows[i].key; }
   }
 
@@ -465,7 +512,7 @@ export class TUI {
     if (k === 'ctrl+c') { this.close(); return; }
     if (this._acting()) this._actionKey(k);
     else if (k === 'up' || k === 'down') this._pressArrows(k === 'up' ? -1 : 1);
-    else if (/^[1-4]$/.test(k) && !this._searchFocused()) this._showTab(+k - 1);
+    else if (/^[1-4]$/.test(k) && !this._searchFocused()) this._switchTab(+k - 1);
     else if (this.state === 'list') this._listKey(k);
     else this._detailKey(k);
     if (this.open) this.render();
@@ -482,8 +529,9 @@ export class TUI {
     if (this._acting()) {
       if (this.pendingAction === 'nice') insertText(this.reniceInput, text);
     } else if (this.state === 'list' && this.inputs[this.tab].focus) {
+      const before = this.inputs[this.tab].value;
       insertText(this.inputs[this.tab], text);
-      this._searchEdited();
+      if (this.inputs[this.tab].value !== before) this._searchEdited();
     }
     this.render();
   }
@@ -564,7 +612,12 @@ export class TUI {
     const inp = this.inputs[this.tab];
     if (inp.focus) {
       if (k === 'enter' || k === 'esc') inp.focus = false;
-      else { applyInputKey(inp, k); this._searchEdited(); }
+      else {
+        // A key that only moves the box's cursor leaves the search as it is.
+        const before = inp.value;
+        applyInputKey(inp, k);
+        if (inp.value !== before) this._searchEdited();
+      }
       return;
     }
     if (k === '/') { inp.focus = true; return; }
@@ -657,6 +710,7 @@ export class TUI {
       return;
     }
     if (this.tab === PORTS) this.exactPort = false;
+    if (this.tab === LOCKS) this.exactFile = false;
     this.cursor[this.tab] = 0;
     this.selKey[this.tab] = null;
   }
@@ -727,6 +781,16 @@ export class TUI {
 
   _searchFocused() { return this.inputs.some((i) => i.focus); }
   _blurSearch() { for (const i of this.inputs) i.focus = false; }
+
+  // switchTab: 1-4 show a tab from a detail view too, closing it.
+  _switchTab(t) {
+    if (this.state === 'detail') {
+      this.state = 'list';
+      this.detail = null;
+      this.detailFocus = 'detail';
+    }
+    this._showTab(t);
+  }
 
   // showTab: the tab's main list takes the focus. The lock list is dropped
   // on leaving its tab and read again on coming back, from its first row.
@@ -1045,7 +1109,6 @@ export class TUI {
     const pane = e.target.closest('[data-wheel]');
     if (!pane || this.state !== 'list') return;
     e.preventDefault();
-    if (this.tab === PORTS && this.listFocus !== 'main') return; // the port table is blurred
     this._wheelAcc += e.deltaMode === 1 ? e.deltaY * 19 : e.deltaY;
     const steps = Math.trunc(this._wheelAcc / WHEEL_ROW_PX);
     if (!steps) return;
@@ -1158,17 +1221,19 @@ export class TUI {
 
     let main;
     let footer;
+    let above = '';
     if (t === PORTS) {
       const rows = this._portRows();
       main = this._portsView(rows);
-      footer = this._listFooter(`Total: ${rows.length} [${this.showAllPorts ? 'ALL' : 'LISTEN'}] | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll`);
+      footer = this._listFooter(`Total: ${rows.length} [${this._showsAllSockets() ? 'ALL' : 'LISTEN'}] | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll`);
     } else if (t === CONTAINERS) {
       const rows = this._containerRows();
       main = this._containersView(rows);
       footer = this._listFooter(`Total: ${rows.length} | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
     } else if (t === LOCKS) {
-      const { rows, total } = this._lockData();
+      const { rows, total, note } = this._lockData();
       main = this._locksView(rows);
+      if (note) above = `<div class="tui-note">${esc(note)}</div>`;
       const count = rows.length < total ? `${rows.length} of ${total}` : `Total: ${total}`;
       footer = this._listFooter(`${count} [${this.showAllFiles ? 'OPEN' : 'LOCKED'}] | Enter: Detail | a: Toggle Open Files | p/n/t/m/f: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
     } else {
@@ -1177,7 +1242,6 @@ export class TUI {
       footer = this._listFooter(`Total: ${rows.length} | Enter: Detail | a: Actions | p/n/u/c/m/t: Sort | Esc/q: Quit | Tab: Focus`);
     }
 
-    let above = '';
     let footClass = '';
     if (this._acting() && this.actionTarget) {
       [footClass, footer] = this._actionFooter();
@@ -1544,6 +1608,12 @@ function comparePorts(a, b, col) {
 function protocolOf(s) {
   const p = (s.protocol || 'TCP').toUpperCase();
   return (s.address || '').includes(':') && !p.endsWith('6') ? p + '6' : p;
+}
+
+// programFiles: each process's program among its open files, as Linux lists
+// /proc/PID/exe (for the processes whose program the user can read).
+function programFiles(processes) {
+  return processes.filter((p) => p.exe).map((p) => ({ pid: p.pid, process: p.command, path: p.exe, type: 'OPEN', mode: '' }));
 }
 
 // mergeLocksAndOpenFiles: a lock wins over an open file of the same PID and path.

@@ -1,4 +1,61 @@
-Snapshot    : webbox · Thu 2026-12-17 09:18:50 +00:00
+Snapshot    : webbox · Tue 2026-12-22 10:44:20 +00:00
+
+----- [pid: 1] -----
+Process     : systemd (pid 1)
+Command     : /sbin/init
+Warnings    :
+  • Process is running as root
+
+----- [pid: 402] -----
+Process     : systemd-journald (pid 402)
+Command     : /lib/systemd/systemd-journald
+Warnings    :
+  • Process is running as root
+
+----- [pid: 455] -----
+Process     : systemd-logind (pid 455)
+Command     : /lib/systemd/systemd-logind
+Warnings    :
+  • Process is running as root
+
+----- [pid: 690] -----
+Process     : cron (pid 690)
+Command     : /usr/sbin/cron -f -P
+Warnings    :
+  • Process is running as root
+
+----- [pid: 711] -----
+Process     : sshd (pid 711)
+Command     : sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+Warnings    :
+  • Process is listening on all interfaces
+  • Process is running as root
+
+----- [pid: 1201] -----
+Process     : nginx (pid 1201)
+Command     : nginx: master process /usr/sbin/nginx -g daemon off;
+Warnings    :
+  • Process is listening on all interfaces
+  • Process is running as root
+
+----- [pid: 1450] -----
+Process     : containerd (pid 1450)
+Command     : /usr/bin/containerd
+Warnings    :
+  • Process is running as root
+
+----- [pid: 1480] -----
+Process     : dockerd (pid 1480)
+Command     : /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
+Warnings    :
+  • Process is listening on all interfaces
+  • Process is running as root
+
+----- [pid: 3120] -----
+Process     : containerd-shim (pid 3120)
+Command     : /usr/bin/containerd-shim-runc-v2 -namespace moby -id 7c41e0b9a2d3f4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9 -address /run/containerd/containerd.sock
+Warnings    :
+  • Process is running as root
 
 ----- [pid: 3141] -----
 Process     : gunicorn (pid 3141)
@@ -11,6 +68,18 @@ Warnings    :
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
 Warnings    :
-  • Process is listening on a public interface
+  • Process is listening on all interfaces
 
-Processes   : 2 of 26 match
+----- [pid: 33871] -----
+Process     : unattended-upgr (pid 33871)
+Command     : /usr/bin/python3 /usr/bin/unattended-upgrade --download-only
+Warnings    :
+  • Process is running as root
+
+----- [pid: 40122] -----
+Process     : sshd (pid 40122)
+Command     : sshd: deploy [priv]
+Warnings    :
+  • Process is running as root
+
+Processes   : 13 of 26 match

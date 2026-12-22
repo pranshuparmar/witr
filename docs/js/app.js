@@ -252,6 +252,7 @@ class App {
     if (res.output) this.term.print(res.output);
 
     if (res.action === 'tui') {
+      track('tui-opened');
       this.term.print(dimNote(bidi(t('opening interactive dashboard… (press q or Esc to return)'))));
       // witr -i [targets] opens on them (tui.withTargets).
       setTimeout(() => this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version, res.tui), 260);

@@ -1,8 +1,8 @@
 {
-  "CapturedAt": "2026-12-17T09:18:50.326Z",
+  "CapturedAt": "2026-12-22T10:44:20.899Z",
   "Hostname": "webbox",
   "Version": "v0.4.0",
-  "BootedAt": "2026-11-26T09:18:50.326Z",
+  "BootedAt": "2026-12-01T10:44:20.899Z",
   "Total": 26,
   "Filters": {
     "Names": [
@@ -22,8 +22,8 @@
         "PPID": 5034,
         "Command": "node",
         "Cmdline": "node /srv/expense-manager/index.js",
-        "Exe": "",
-        "StartedAt": "2026-12-15T09:18:50.326Z",
+        "Exe": "/usr/bin/node",
+        "StartedAt": "2026-12-20T10:44:20.899Z",
         "User": "deploy",
         "CPUPercent": 2.3,
         "MemoryRSS": 187650048,
@@ -70,7 +70,7 @@
           }
         ],
         "Health": "healthy",
-        "Forked": "not-forked",
+        "Forked": "forked",
         "ExeDeleted": false,
         "Memory": {
           "VMS": 1198765568,
@@ -101,7 +101,7 @@
           "Command": "systemd",
           "Cmdline": "/sbin/init",
           "Exe": "",
-          "StartedAt": "2026-11-26T09:18:50.326Z",
+          "StartedAt": "2026-12-01T10:44:20.899Z",
           "User": "root",
           "CPUPercent": 0.1,
           "MemoryRSS": 13631488,
@@ -138,8 +138,8 @@
           "PPID": 1,
           "Command": "PM2 v5.3.1: God",
           "Cmdline": "PM2 v5.3.1: God Daemon (/home/deploy/.pm2)",
-          "Exe": "",
-          "StartedAt": "2026-12-12T09:18:50.326Z",
+          "Exe": "/usr/bin/node",
+          "StartedAt": "2026-12-17T10:44:20.899Z",
           "User": "deploy",
           "CPUPercent": 0.4,
           "MemoryRSS": 65011712,
@@ -176,8 +176,8 @@
           "PPID": 5034,
           "Command": "node",
           "Cmdline": "node /srv/expense-manager/index.js",
-          "Exe": "",
-          "StartedAt": "2026-12-15T09:18:50.326Z",
+          "Exe": "/usr/bin/node",
+          "StartedAt": "2026-12-20T10:44:20.899Z",
           "User": "deploy",
           "CPUPercent": 2.3,
           "MemoryRSS": 187650048,
@@ -224,7 +224,7 @@
             }
           ],
           "Health": "healthy",
-          "Forked": "not-forked",
+          "Forked": "forked",
           "ExeDeleted": false,
           "Memory": {
             "VMS": 1198765568,
@@ -251,7 +251,7 @@
       "Source": {
         "Type": "supervisor",
         "Name": "pm2",
-        "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+        "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
         "UnitFile": "",
         "Logs": "pm2 logs",
         "Details": {

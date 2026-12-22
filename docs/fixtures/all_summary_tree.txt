@@ -1,32 +1,32 @@
-Snapshot    : webbox · Thu 2026-12-17 09:18:50 +00:00
+Snapshot    : webbox · Tue 2026-12-22 10:44:20 +00:00
 
-systemd (pid 1)  init: systemd
-├─ systemd-journald (pid 402)  systemd: systemd-journald.service
-├─ systemd-logind (pid 455)  systemd: systemd-logind.service
-├─ cron (pid 690)  systemd: cron.service
-├─ sshd (pid 711)  systemd: ssh.service
-│  └─ sshd (pid 40122)
+systemd (pid 1)  init: systemd  ⚠ 1
+├─ systemd-journald (pid 402)  systemd: systemd-journald.service  ⚠ 1
+├─ systemd-logind (pid 455)  systemd: systemd-logind.service  ⚠ 1
+├─ cron (pid 690)  systemd: cron.service  ⚠ 1
+├─ sshd (pid 711)  systemd: ssh.service  ⚠ 2
+│  └─ sshd (pid 40122)  ⚠ 1
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
-├─ nginx (pid 1201)  systemd: nginx.service
+│           ├─ python3 (pid 8123)  ⚠ 1
+│           └─ ngrok (pid 14290)
+├─ nginx (pid 1201)  systemd: nginx.service  ⚠ 2
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
-├─ containerd (pid 1450)  systemd: containerd.service
-├─ dockerd (pid 1480)  systemd: docker.service
+├─ containerd (pid 1450)  systemd: containerd.service  ⚠ 1
+├─ dockerd (pid 1480)  systemd: docker.service  ⚠ 2
 ├─ postgres (pid 2010)  systemd: postgresql@16-main.service
 │  ├─ postgres (pid 2011)
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
-├─ containerd-shim (pid 3120)  systemd: containerd.service
+├─ containerd-shim (pid 3120)  systemd: containerd.service  ⚠ 1
 │  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
 ├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
 │     └─ ssh (pid 27311)
-└─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
+└─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service  ⚠ 1
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 13 processes with warnings (witr all --warnings)

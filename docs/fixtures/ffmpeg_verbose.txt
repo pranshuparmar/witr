@@ -3,7 +3,7 @@ Target      : ffmpeg
 Process     : ffmpeg (pid 6001) [high-cpu]
 User        : pranshu
 Command     : ffmpeg -i input.mov -c:v libx264 -preset veryslow out.mp4
-Started     : 15 min ago (Thu 2026-12-17 09:03:50 +00:00)
+Started     : 2 hours ago (Tue 2026-12-22 08:14:20 +00:00)
 
 Why It Exists :
   systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → ffmpeg (pid 6001)
@@ -14,7 +14,7 @@ Description : Started from an interactive shell (pid 2281)
 Working Dir : /home/pranshu/videos
 
 Warnings    :
-  • Process is using high CPU (>2h total)
+  • Process has used over 2h of CPU time
 
 CPU (avg)   : 98.4%
 

@@ -10,7 +10,7 @@
     "Command": "unattended-upgr",
     "Cmdline": "/usr/bin/python3 /usr/bin/unattended-upgrade --download-only",
     "Exe": "",
-    "StartedAt": "2026-12-17T09:14:50.326Z",
+    "StartedAt": "2026-12-22T10:40:20.899Z",
     "User": "root",
     "CPUPercent": 3.8,
     "MemoryRSS": 60817408,
@@ -50,7 +50,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-11-26T09:18:50.326Z",
+      "StartedAt": "2026-12-01T10:44:20.899Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -88,7 +88,7 @@
       "Command": "unattended-upgr",
       "Cmdline": "/usr/bin/python3 /usr/bin/unattended-upgrade --download-only",
       "Exe": "",
-      "StartedAt": "2026-12-17T09:14:50.326Z",
+      "StartedAt": "2026-12-22T10:40:20.899Z",
       "User": "root",
       "CPUPercent": 3.8,
       "MemoryRSS": 60817408,
@@ -131,7 +131,9 @@
       "Restart": "no"
     }
   },
-  "Warnings": null,
+  "Warnings": [
+    "Process is running as root"
+  ],
   "SocketInfo": null,
   "ResourceContext": {
     "EnergyImpact": "Low",

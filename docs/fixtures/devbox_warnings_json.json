@@ -1,8 +1,8 @@
 {
-  "CapturedAt": "2026-12-17T09:18:50.326Z",
+  "CapturedAt": "2026-12-22T10:44:20.899Z",
   "Hostname": "devbox",
   "Version": "v0.4.0",
-  "BootedAt": "2026-12-14T09:18:50.326Z",
+  "BootedAt": "2026-12-19T10:44:20.899Z",
   "Total": 20,
   "Filters": {
     "Warnings": true
@@ -11,8 +11,48 @@
     {
       "PID": 1,
       "Command": "systemd",
-      "Context": true,
+      "Source": {
+        "Type": "init",
+        "Name": "systemd"
+      },
+      "Warnings": [
+        "Process is running as root"
+      ],
       "Children": [
+        {
+          "PID": 700,
+          "Command": "sshd",
+          "Source": {
+            "Type": "systemd",
+            "Name": "sshd.service"
+          },
+          "Warnings": [
+            "Process is listening on all interfaces",
+            "Process is running as root"
+          ]
+        },
+        {
+          "PID": 900,
+          "Command": "containerd",
+          "Source": {
+            "Type": "systemd",
+            "Name": "containerd.service"
+          },
+          "Warnings": [
+            "Process is running as root"
+          ]
+        },
+        {
+          "PID": 950,
+          "Command": "dockerd",
+          "Source": {
+            "Type": "systemd",
+            "Name": "docker.service"
+          },
+          "Warnings": [
+            "Process is running as root"
+          ]
+        },
         {
           "PID": 2200,
           "Command": "systemd",
@@ -29,6 +69,17 @@
                   "Context": true,
                   "Children": [
                     {
+                      "PID": 2400,
+                      "Command": "node",
+                      "Source": {
+                        "Type": "shell",
+                        "Name": "bash"
+                      },
+                      "Warnings": [
+                        "Process is listening on all interfaces"
+                      ]
+                    },
+                    {
                       "PID": 6001,
                       "Command": "ffmpeg",
                       "Source": {
@@ -36,7 +87,7 @@
                         "Name": "bash"
                       },
                       "Warnings": [
-                        "Process is using high CPU (>2h total)"
+                        "Process has used over 2h of CPU time"
                       ]
                     },
                     {

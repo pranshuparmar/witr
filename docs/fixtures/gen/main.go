@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -44,6 +45,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/pranshuparmar/witr/internal/app"
 	"github.com/pranshuparmar/witr/internal/output"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
 	witrsource "github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/internal/target"
@@ -67,6 +69,7 @@ type proc struct {
 	PID, PPID                      int
 	ParentExited                   bool
 	Command, Cmdline, User         string
+	Exe                            string // the program, where the prompt user can read it
 	Container, ContainerID         string
 	StartedAgo                     int64
 	WorkingDir, GitRepo, GitBranch string
@@ -107,6 +110,7 @@ type container struct {
 	CreatedAgo, StartedAgo                                   int64
 	RestartCount                                             int
 	RestartPolicy                                            string
+	LogDriver                                                string
 	PID                                                      int // main process, when visible
 }
 type lock struct {
@@ -162,33 +166,92 @@ func (m *machine) resolve(t model.Target, exact bool) ([]int, error) {
 // listener on the port, else every one with any socket on it; PID 1 drops
 // out when others hold it too.
 func (m *machine) resolvePort(port int) ([]int, error) {
-	pick := func(listenersOnly bool) map[int]bool {
-		set := map[int]bool{}
+	// The sockets listening on the port, else every socket on it, each with
+	// its holders (the world names a socket by its addresses and state).
+	sockets := func(listenersOnly bool) map[string][]int {
+		groups := map[string][]int{}
 		for _, p := range m.w.Processes {
 			for _, s := range p.Sockets {
-				if s.Port == port && (!listenersOnly || listening(s)) {
-					set[p.PID] = true
+				if s.Port != port || listenersOnly && !listening(s) {
+					continue
+				}
+				key := fmt.Sprintf("%s|%s|%s|%s|%d", s.Protocol, s.Address, s.State, s.RemoteAddress, s.RemotePort)
+				if !slices.Contains(groups[key], p.PID) {
+					groups[key] = append(groups[key], p.PID)
 				}
 			}
 		}
-		return set
+		return groups
 	}
-	set := pick(true)
-	if len(set) == 0 {
-		set = pick(false)
+	groups := sockets(true)
+	if len(groups) == 0 {
+		groups = sockets(false)
 	}
-	if len(set) == 0 {
+	if len(groups) == 0 {
 		return nil, notFound("no process listening on port %d", port)
 	}
-	var out []int
-	for pid := range set {
-		if len(set) > 1 && pid == 1 {
-			continue
-		}
-		out = append(out, pid)
+	byPID := map[int]proc{}
+	for _, p := range m.w.Processes {
+		byPID[p.PID] = p
 	}
-	sort.Ints(out)
+	// target.socketActivator and socketPassers: a manager that hands the
+	// socket on drops out while another holder remains (dropPassers).
+	passes := func(pid int) bool {
+		p := byPID[pid]
+		return p.Command == "systemd" || pid == 1 && p.Command == "init" || socketPasser(p.Cmdline)
+	}
+	// target.socketOwners: the holders no other holder of the socket started.
+	startedBy := func(pid int, group []int) bool {
+		seen := map[int]bool{pid: true}
+		for p := byPID[pid].PPID; p > 0 && !seen[p]; p = byPID[p].PPID {
+			if slices.Contains(group, p) {
+				return true
+			}
+			seen[p] = true
+		}
+		return false
+	}
+	set := map[int]bool{}
+	for _, group := range groups {
+		if slices.ContainsFunc(group, func(pid int) bool { return !passes(pid) }) {
+			group = slices.DeleteFunc(slices.Clone(group), passes)
+		}
+		for _, pid := range group {
+			if !startedBy(pid, group) {
+				set[pid] = true
+			}
+		}
+	}
+	out := slices.Sorted(maps.Keys(set))
 	return out, nil
+}
+
+// socketPasser mirrors target.socketPassers through commandProgram: the
+// program a command line runs, or an interpreter's script or module.
+func socketPasser(cmdline string) bool {
+	words := strings.Fields(cmdline)
+	if len(words) == 0 {
+		return false
+	}
+	name := path.Base(words[0])
+	interp := strings.ToLower(name)
+	if strings.HasPrefix(interp, "python") || strings.HasPrefix(interp, "ruby") || strings.HasPrefix(interp, "perl") {
+		for i, w := range words[1:] {
+			if w == "-m" && i+2 < len(words) {
+				name = words[i+2][strings.LastIndex(words[i+2], ".")+1:]
+				break
+			}
+			if !strings.HasPrefix(w, "-") {
+				name = path.Base(w)
+				break
+			}
+		}
+	}
+	switch name {
+	case "inetd", "xinetd", "supervisord", "circusd", "einhorn":
+		return true
+	}
+	return false
 }
 
 func listening(s socket) bool {
@@ -226,7 +289,8 @@ func (m *machine) resolveName(name string, exact bool) ([]int, error) {
 			continue
 		}
 		comm := strings.ToLower(p.Command)
-		if (exact && comm == lower) || (!exact && strings.Contains(comm, lower)) {
+		cut := len(comm) > 15 && comm[:15] == lower
+		if (exact && (comm == lower || cut)) || (!exact && strings.Contains(comm, lower)) {
 			byName = append(byName, p.PID)
 			continue
 		}
@@ -278,8 +342,9 @@ func exactToken(cmdline, name string) bool {
 }
 
 // resolveFile mirrors target.ResolveFile on Linux: the path made absolute
-// against the working directory, every process holding it (a lock or any
-// open descriptor, as /proc/*/fd shows), and why none does.
+// against the working directory, every process holding it (a lock, any open
+// descriptor, as /proc/*/fd shows, or running it as its program), and why
+// none does.
 func (m *machine) resolveFile(p string) ([]int, error) {
 	abs := p
 	if !path.IsAbs(abs) {
@@ -293,6 +358,9 @@ func (m *machine) resolveFile(p string) ([]int, error) {
 		}
 	}
 	for _, pr := range m.w.Processes {
+		if pr.Exe == abs {
+			set[pr.PID] = true // it runs the file
+		}
 		for _, lf := range pr.LockedFiles {
 			if strings.TrimSpace(strings.Split(lf, "(")[0]) == abs {
 				set[pr.PID] = true
@@ -395,8 +463,8 @@ func (m *machine) containerMainPID(match *model.ContainerMatch) int {
 	return 0
 }
 
-// socketState mirrors proc.GetSocketStateForPort on Linux: the port's TCP
-// socket in a problem state, else its listener, else the first.
+// socketState mirrors proc.GetSocketStateForPort: the state
+// proc.PickSocketState reports of the port's TCP sockets, explained.
 func (m *machine) socketState(port int) *model.SocketInfo {
 	var states []model.SocketInfo
 	for _, p := range m.w.Processes {
@@ -417,18 +485,9 @@ func (m *machine) socketState(port int) *model.SocketInfo {
 	if len(states) == 0 {
 		return nil
 	}
-	for _, s := range states {
-		switch s.State {
-		case "TIME_WAIT", "CLOSE_WAIT", "FIN_WAIT_1", "FIN_WAIT_2":
-			return &s
-		}
-	}
-	for _, s := range states {
-		if s.State == "LISTEN" {
-			return &s
-		}
-	}
-	return &states[0]
+	info := procpkg.PickSocketState(states)
+	procpkg.ExplainSocketState(info)
+	return info
 }
 
 func (m *machine) toMatch(c container) *model.ContainerMatch {
@@ -438,7 +497,7 @@ func (m *machine) toMatch(c container) *model.ContainerMatch {
 		Networks: c.Networks, Mounts: c.Mounts, Ports: c.Ports,
 		ComposeProject: c.ComposeProject, ComposeService: c.ComposeService,
 		ComposeConfigFile: c.ComposeConfigFile, ComposeWorkingDir: c.ComposeWorkingDir,
-		RestartCount: c.RestartCount, RestartPolicy: c.RestartPolicy,
+		RestartCount: c.RestartCount, RestartPolicy: c.RestartPolicy, LogDriver: c.LogDriver,
 	}
 	if c.StartedAgo != 0 {
 		cm.StartedAt = m.now.Add(-time.Duration(c.StartedAgo) * time.Second)
@@ -453,19 +512,22 @@ func (m *machine) toMatch(c container) *model.ContainerMatch {
 // isn't root: only their own processes' environments can be read.
 func (m *machine) readProcess(p proc) model.Process {
 	mp := model.Process{
-		PID: p.PID, PPID: p.PPID, ParentExited: p.ParentExited, Command: p.Command, Cmdline: p.Cmdline,
+		PID: p.PID, PPID: p.PPID, ParentExited: p.ParentExited, Command: p.Command, Cmdline: p.Cmdline, Exe: p.Exe,
 		Container: p.Container, ContainerID: p.ContainerID, Service: p.Service,
 		User: p.User, WorkingDir: p.WorkingDir, GitRepo: p.GitRepo, GitBranch: p.GitBranch, GitCommit: p.GitCommit,
 		Forked: p.Forked, Health: p.Health, CPUPercent: p.CPUPercent, Capabilities: p.Capabilities,
 		Env: p.Env, EnvUnreadable: p.User != m.w.PromptUser,
 	}
-	// Healthy unless something is wrong; forked unless init started it (the
-	// world says which are).
+	// Healthy unless something is wrong; forked unless its parent is PID 1,
+	// as Linux reads it, where the world doesn't say.
 	if mp.Health == "" {
 		mp.Health = "healthy"
 	}
 	if mp.Forked == "" {
 		mp.Forked = "not-forked"
+		if p.PPID != 1 && p.Command != "systemd" {
+			mp.Forked = "forked"
+		}
 	}
 	if p.Memory != nil {
 		mp.MemoryRSS = p.Memory.RSS
@@ -556,7 +618,7 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 	if src.Type == model.SourceContainer {
 		src.Logs = ""
 		if match != nil {
-			src.Logs = model.ContainerLogsCommand(match.Runtime, match.Name, match.ID)
+			src.Logs = match.LogsCommand()
 		}
 	}
 	restart := 0
@@ -583,6 +645,30 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 	}
 }
 
+// wrongWarnings lists the processes whose warnings in the world aren't the
+// ones witr gives such a process, and those credited to a shell that an SSH
+// session runs, which witr credits to the session (source.detect).
+func (m *machine) wrongWarnings() []string {
+	var wrong []string
+	for _, p := range m.w.Processes {
+		res := m.analyze(p.PID, false, false, model.Target{}, nil)
+		last := &res.Ancestry[len(res.Ancestry)-1]
+		if c := res.Container; c != nil && c.Health == "" && (c.Runtime == "docker" || c.Runtime == "podman") {
+			last.ContainerHealthcheck = "absent"
+		}
+		want := witrsource.WarningsFor(res.Ancestry, res.RestartCount, res.Source)
+		if !slices.Equal(p.Warnings, want) {
+			js, _ := json.Marshal(want)
+			wrong = append(wrong, fmt.Sprintf("%s %d %s: warnings %s", m.w.Hostname, p.PID, p.Command, js))
+		}
+		inSSH := slices.ContainsFunc(res.Ancestry, func(a model.Process) bool { return a.Command == "sshd" }) && last.Command != "sshd"
+		if inSSH && res.Source.Type == model.SourceShell {
+			wrong = append(wrong, fmt.Sprintf("%s %d %s: source %s, in an SSH session", m.w.Hostname, p.PID, p.Command, res.Source.Name))
+		}
+	}
+	return wrong
+}
+
 // energyImpact mirrors proc.energyImpactLabel on Linux.
 func energyImpact(cpu float64) string {
 	switch {
@@ -606,7 +692,11 @@ func (m *machine) resolveSource(target proc) model.Source {
 	for {
 		if p.Source != nil {
 			s := p.Source
-			return model.Source{Type: model.SourceType(s.Type), Name: s.Name, Description: s.Description, UnitFile: s.UnitFile, Logs: s.Logs, Details: s.Details}
+			src := model.Source{Type: model.SourceType(s.Type), Name: s.Name, Description: s.Description, UnitFile: s.UnitFile, Logs: s.Logs, Details: s.Details}
+			if src.Type == model.SourceShell {
+				src.Label = witrsource.ShellLabel(s.Name)
+			}
+			return src
 		}
 		parent, ok := m.byPID[p.PPID]
 		if !ok || p.PPID == 0 {
@@ -768,7 +858,6 @@ func (m *machine) addSocketInfo(res *model.Result, t model.Target) {
 	}
 	port, _ := strconv.Atoi(strings.TrimSpace(t.Value))
 	res.SocketInfo = m.socketState(port)
-	witrsource.EnrichSocketInfo(res.SocketInfo)
 }
 
 // renderEnv mirrors app.renderEnv.
@@ -882,6 +971,8 @@ func cmdCases() []cmdCase {
 		{"python_json_warnings", "webbox", pid("8123"), []string{j, "--warnings"}},
 		{"pm2_standard", "webbox", pid("5034"), nil},
 		{"rsync_standard", "webbox", pid("27310"), nil},
+		// A program an editor started: the Source line says what code is.
+		{"editor_child", "devbox", pid("3560"), nil},
 		{"rsync_short", "webbox", pid("27310"), []string{"--short"}},
 		{"rsync_tree", "webbox", pid("27310"), []string{"--tree"}},
 		{"init_json", "webbox", pid("1"), []string{j}},
@@ -904,6 +995,10 @@ func cmdCases() []cmdCase {
 		// Any open descriptor holds a file, not only a lock.
 		{"open_file_shared_json", "webbox", file("/var/log/nginx/access.log"), []string{j}},
 		{"open_file_relative", "webbox", file(".pm2/logs/expense-manager-out.log"), []string{"--short"}},
+		// A running program holds its file; the user's own programs are the
+		// ones witr can read without root.
+		{"program_file", "webbox", file("/usr/bin/python3.12"), []string{"--short"}},
+		{"program_file_shared_json", "devbox", file("/usr/share/code/code"), []string{j}},
 		// The caller's own chain: its shell and the launchers right above it
 		// are skipped, and the rest of its ancestry matches by name only.
 		{"caller_shell_skipped_json", "webbox", named("bash"), []string{j}},
@@ -913,6 +1008,8 @@ func cmdCases() []cmdCase {
 		// Compose project or ID.
 		{"exact_segment", "webbox", named("expense-manager"), []string{"--exact"}},
 		{"exact_none_json", "webbox", named("expense"), []string{j, "--exact"}},
+		// --exact: the 15 characters ps shows of a longer name.
+		{"exact_cut_name", "webbox", named("systemd-journal"), []string{"--exact", "--short"}},
 		{"container_exact_image", "webbox", cont("redis:7-alpine"), []string{"--exact"}},
 		{"container_exact_project_json", "webbox", cont("expense-manager"), []string{j, "--exact"}},
 		{"container_id_prefix", "webbox", cont("7c41"), []string{"--short"}},
@@ -978,6 +1075,14 @@ func main() {
 	machines := map[string]*machine{
 		"webbox": loadMachine(root, "webbox", now),
 		"devbox": loadMachine(root, "devbox", now),
+	}
+	var wrong []string
+	for _, name := range slices.Sorted(maps.Keys(machines)) {
+		wrong = append(wrong, machines[name].wrongWarnings()...)
+	}
+	if len(wrong) > 0 {
+		fmt.Fprintf(os.Stderr, "docs/worlds: these aren't what witr says:\n%s\n", strings.Join(wrong, "\n"))
+		os.Exit(1)
 	}
 	outDir := filepath.Join(root, "docs/fixtures")
 	write := func(name string, b []byte) {
@@ -1222,8 +1327,8 @@ func allCases() []allCase {
 		{name: "all_listening_tree", world: "webbox", args: "--listening --summary --tree", view: output.AllSummaryTree, filter: snapshot.Filter{Listening: true}},
 		{name: "all_since_short", world: "webbox", args: "--since 1h --short", view: output.AllShort, since: time.Hour},
 		{name: "all_containers", world: "webbox", args: "--container expense-manager --summary", view: output.AllSummary, containers: []string{"expense-manager"}},
-		{name: "all_port_pid", world: "webbox", args: "--port 5432 --pid 8123 --source systemd,shell", view: output.AllStandard, ports: []int{5432}, pids: []int{8123},
-			filter: snapshot.Filter{Sources: []model.SourceType{model.SourceSystemd, model.SourceShell}}},
+		{name: "all_port_pid", world: "webbox", args: "--port 5432 --pid 8123 --source systemd,ssh", view: output.AllStandard, ports: []int{5432}, pids: []int{8123},
+			filter: snapshot.Filter{Sources: []model.SourceType{model.SourceSystemd, model.SourceSSH}}},
 		{name: "all_verbose", world: "webbox", args: "node --exact --verbose", view: output.AllStandard, verbose: true, names: []string{"node"}, exact: true},
 		{name: "all_nomatch", world: "webbox", args: "nosuchthing --summary", view: output.AllSummary, names: []string{"nosuchthing"}},
 		{name: "all_port_container", world: "webbox", args: "--port 8081 --port 6379 --short", view: output.AllShort, ports: []int{8081, 6379}},

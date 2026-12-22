@@ -69,7 +69,7 @@ Examples:
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, public bind, restarts, ...)
+  # Show only warnings (running as root, listening on all interfaces, restarts, ...)
   witr dockerd --warnings
 
   # Display only environment variables of the process
@@ -521,7 +521,7 @@ export class Shell {
       const bad = targets.map(targetValueError).find(Boolean);
       if (bad) return { output: withHint(bad, EXIT.INVALID_INPUT) + '\n', exit: EXIT.INVALID_INPUT };
       // The TUI opens on the targets, as tui.Start does.
-      return { output: '', exit: 0, action: 'tui', tui: { targets, exact: flags.exact } };
+      return { output: '', exit: 0, action: 'tui', tui: { targets, exact: flags.exact, cwd: this.cwd } };
     }
     // No targets opens the TUI, unless an output mode needs something to
     // explain.
