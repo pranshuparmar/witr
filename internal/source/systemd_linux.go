@@ -275,8 +275,10 @@ func readUnit(unitName string, manager int) unitInfo {
 	}
 	defer release()
 
+	var triggeredBy []string
 	if props, err := conn.GetUnitPropertiesContext(ctx, unitName); err == nil {
 		applyUnitProperties(&unit, unitName, props)
+		triggeredBy, _ = props["TriggeredBy"].([]string)
 	}
 
 	if strings.HasSuffix(unitName, ".service") {
@@ -288,8 +290,7 @@ func readUnit(unitName string, manager int) unitInfo {
 			exec = execStart(svc)
 			mainPID = int(uint32Prop(svc, "MainPID"))
 		}
-		timerUnit := strings.TrimSuffix(unitName, ".service") + ".timer"
-		if sched := timerSchedule(ctx, conn, timerUnit); sched != "" {
+		if sched := timerSchedules(ctx, conn, triggeredBy); sched != "" {
 			unit.Details["schedule"] = sched
 		}
 	}
@@ -490,68 +491,109 @@ func restartCount(svc map[string]interface{}) string {
 	return strconv.FormatUint(uint64(uint32Prop(svc, "NRestarts")), 10)
 }
 
-// timerSchedule renders a "<spec>, last: …, next: …" line for a .timer unit,
-// or "" when the timer isn't loaded.
-func timerSchedule(ctx context.Context, conn *sd.Conn, timerUnit string) string {
-	tp, err := conn.GetUnitTypePropertiesContext(ctx, timerUnit, "Timer")
-	if err != nil {
+// timerSchedules is the schedule of the timers that start a service: the
+// active ones among its TriggeredBy (a timer's Unit= may name any service,
+// and a stopped one starts nothing), each named when there are several.
+func timerSchedules(ctx context.Context, conn *sd.Conn, triggeredBy []string) string {
+	var schedules []string
+	var timers []string
+	for _, u := range triggeredBy {
+		if !strings.HasSuffix(u, ".timer") {
+			continue
+		}
+		state, err := conn.GetUnitPropertyContext(ctx, u, "ActiveState")
+		if err != nil || state.Value.Value() != "active" {
+			continue
+		}
+		tp, err := conn.GetUnitTypePropertiesContext(ctx, u, "Timer")
+		if err != nil {
+			continue
+		}
+		if sched := timerSchedule(tp, time.Now(), monotonicNow()); sched != "" {
+			schedules = append(schedules, sched)
+			timers = append(timers, u)
+		}
+	}
+	if len(schedules) > 1 {
+		for i := range schedules {
+			schedules[i] = timers[i] + ": " + schedules[i]
+		}
+	}
+	return strings.Join(schedules, "; ")
+}
+
+// timerSchedule is a timer's settings in systemd's own words (OnBootSec=15min,
+// OnCalendar=*-*-* 06:00:00), with when it last started its unit and when it
+// next will. now and mono are the time and CLOCK_MONOTONIC's reading, which
+// a monotonic timer's next elapse counts on.
+func timerSchedule(tp map[string]interface{}, now time.Time, mono time.Duration) string {
+	specs := timerSpecs(tp)
+	if len(specs) == 0 {
 		return ""
 	}
-
-	spec := calendarSpec(tp["TimersCalendar"])
-	if spec == "" {
-		spec = monotonicSpec(tp["TimersMonotonic"])
-	}
-	if spec == "" {
-		return ""
-	}
-
-	parts := []string{spec}
+	parts := []string{strings.Join(specs, "; ")}
 	if last := usecToTime(uint64Prop(tp, "LastTriggerUSec")); !last.IsZero() {
-		parts = append(parts, "last: "+formatRelativeTime(last))
+		parts = append(parts, "last: "+formatRelativeTime(last, now))
 	}
-	if next := usecToTime(uint64Prop(tp, "NextElapseUSecRealtime")); !next.IsZero() {
-		parts = append(parts, "next: "+formatRelativeTime(next))
+	if next := nextElapse(tp, now, mono); !next.IsZero() {
+		parts = append(parts, "next: "+formatRelativeTime(next, now))
 	}
 	return strings.Join(parts, ", ")
 }
 
-// calendarSpec extracts the calendar expression from a TimersCalendar value,
-// which D-Bus delivers as an array of (base, spec, next): e.g. "*-*-* 06,18:00:00".
-func calendarSpec(v interface{}) string {
-	for _, e := range timerEntries(v) {
-		if len(e) >= 2 {
-			if spec, ok := e[1].(string); ok && spec != "" {
-				return spec
-			}
-		}
-	}
-	return ""
-}
-
-// monotonicSpec renders a TimersMonotonic value (base, usec, next) as a human
-// phrase like "every 1d" or "every boot + 15min".
-func monotonicSpec(v interface{}) string {
-	for _, e := range timerEntries(v) {
+// timerSpecs are a timer's settings as its unit file writes them. D-Bus
+// gives TimersMonotonic as (base, usec, next), base being the setting with
+// USec for Sec (OnUnitActiveUSec), and TimersCalendar as (base, spec, next),
+// each list last setting first.
+func timerSpecs(tp map[string]interface{}) []string {
+	var specs []string
+	for _, e := range slices.Backward(timerEntries(tp["TimersMonotonic"])) {
 		if len(e) < 2 {
 			continue
 		}
 		base, _ := e[0].(string)
-		usec, _ := e[1].(uint64)
-		if usec == 0 {
-			continue
-		}
-		human := humanDuration(time.Duration(usec) * time.Microsecond)
-		switch {
-		case strings.HasPrefix(base, "OnBoot"):
-			return "every boot + " + human
-		case strings.HasPrefix(base, "OnUnitInactive"):
-			return "every " + human + " after idle"
-		default: // OnUnitActive, OnActive, OnStartup
-			return "every " + human
+		usec, ok := e[1].(uint64)
+		if name, cut := strings.CutSuffix(base, "USec"); cut && ok {
+			span := "infinity"
+			if usec != math.MaxUint64 {
+				span = timeSpan(time.Duration(usec) * time.Microsecond)
+			}
+			specs = append(specs, name+"Sec="+span)
 		}
 	}
-	return ""
+	for _, e := range slices.Backward(timerEntries(tp["TimersCalendar"])) {
+		if len(e) < 2 {
+			continue
+		}
+		base, _ := e[0].(string)
+		if spec, ok := e[1].(string); ok && base != "" && spec != "" {
+			specs = append(specs, base+"="+spec)
+		}
+	}
+	return specs
+}
+
+// nextElapse is when a timer next starts its unit: the sooner of its next
+// calendar time and its next monotonic one, which counts on CLOCK_MONOTONIC
+// (mono now), as systemctl list-timers reads it.
+func nextElapse(tp map[string]interface{}, now time.Time, mono time.Duration) time.Time {
+	next := usecToTime(uint64Prop(tp, "NextElapseUSecRealtime"))
+	if m := uint64Prop(tp, "NextElapseUSecMonotonic"); m != 0 && m != math.MaxUint64 && mono > 0 {
+		at := now.Add(time.Duration(m)*time.Microsecond - mono)
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return next
+}
+
+// monotonicNow is CLOCK_MONOTONIC's reading, 0 when it can't be read.
+func monotonicNow() time.Duration {
+	var ts unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
+		return 0
+	}
+	return time.Duration(ts.Nano())
 }
 
 // timerEntries normalizes a TimersCalendar/TimersMonotonic D-Bus value into a
@@ -561,29 +603,29 @@ func timerEntries(v interface{}) [][]interface{} {
 	return entries
 }
 
-func humanDuration(d time.Duration) string {
-	switch {
-	case d >= 24*time.Hour:
-		days := int(d / (24 * time.Hour))
-		if hrs := int(d % (24 * time.Hour) / time.Hour); hrs > 0 {
-			return fmt.Sprintf("%dd %dh", days, hrs)
-		}
-		return fmt.Sprintf("%dd", days)
-	case d >= time.Hour:
-		hrs := int(d / time.Hour)
-		if mins := int(d % time.Hour / time.Minute); mins > 0 {
-			return fmt.Sprintf("%dh %dmin", hrs, mins)
-		}
-		return fmt.Sprintf("%dh", hrs)
-	case d >= time.Minute:
-		mins := int(d / time.Minute)
-		if secs := int(d % time.Minute / time.Second); secs > 0 {
-			return fmt.Sprintf("%dmin %ds", mins, secs)
-		}
-		return fmt.Sprintf("%dmin", mins)
-	default:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
+// timeSpan writes d as systemd writes a time span (systemctl show, and the
+// units a unit file takes): every unit from years down to microseconds, so
+// the value is exact, e.g. "1d 2h 30min", "1w", "1s 500ms".
+func timeSpan(d time.Duration) string {
+	if d <= 0 {
+		return "0"
 	}
+	units := []struct {
+		name string
+		size time.Duration
+	}{
+		{"y", 31557600 * time.Second}, {"month", 2629800 * time.Second}, {"w", 7 * 24 * time.Hour},
+		{"d", 24 * time.Hour}, {"h", time.Hour}, {"min", time.Minute}, {"s", time.Second},
+		{"ms", time.Millisecond}, {"us", time.Microsecond},
+	}
+	var parts []string
+	for _, u := range units {
+		if n := d / u.size; n > 0 {
+			parts = append(parts, strconv.FormatInt(int64(n), 10)+u.name)
+			d -= n * u.size
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // usecToTime converts a systemd microseconds-since-epoch value to a time,
@@ -611,8 +653,8 @@ func uint64Prop(m map[string]interface{}, key string) uint64 {
 }
 
 // formatRelativeTime returns a human-friendly relative time string.
-func formatRelativeTime(t time.Time) string {
-	d := time.Since(t)
+func formatRelativeTime(t, now time.Time) string {
+	d := now.Sub(t)
 	if d < 0 {
 		d = -d
 		switch {

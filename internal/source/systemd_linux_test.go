@@ -21,49 +21,84 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-func TestCalendarSpec(t *testing.T) {
-	// D-Bus delivers TimersCalendar as [][]interface{}{{base, spec, next}}.
-	v := [][]interface{}{{"OnCalendar", "*-*-* 06,18:00:00", uint64(123)}}
-	if got := calendarSpec(v); got != "*-*-* 06,18:00:00" {
-		t.Errorf("calendarSpec = %q, want the calendar expression", got)
-	}
-	if got := calendarSpec(nil); got != "" {
-		t.Errorf("calendarSpec(nil) = %q, want empty", got)
-	}
-}
-
-func TestMonotonicSpec(t *testing.T) {
-	day := uint64((24 * time.Hour) / time.Microsecond)
+func TestTimerSchedule(t *testing.T) {
+	usec := func(d time.Duration) uint64 { return uint64(d / time.Microsecond) }
+	now := time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC)
+	mono := 5 * time.Hour
 	tests := []struct {
-		base string
+		name string
+		tp   map[string]interface{}
 		want string
 	}{
-		{"OnUnitActiveUSec", "every 1d"},
-		{"OnBootUSec", "every boot + 1d"},
-		{"OnUnitInactiveUSec", "every 1d after idle"},
+		// systemd-tmpfiles-clean.timer: D-Bus lists the settings last first.
+		{"boot and unit", map[string]interface{}{
+			"TimersMonotonic":         [][]interface{}{{"OnUnitActiveUSec", usec(24 * time.Hour), uint64(0)}, {"OnBootUSec", usec(15 * time.Minute), uint64(0)}},
+			"LastTriggerUSec":         uint64(now.Add(-3 * time.Hour).UnixMicro()),
+			"NextElapseUSecMonotonic": usec(mono + 21*time.Hour),
+		}, "OnBootSec=15min; OnUnitActiveSec=1d, last: 3h ago, next: in 21h"},
+		// A one-shot timer isn't "every" anything.
+		{"once", map[string]interface{}{
+			"TimersMonotonic":         [][]interface{}{{"OnActiveUSec", usec(time.Second), uint64(0)}},
+			"LastTriggerUSec":         uint64(now.Add(-time.Minute).UnixMicro()),
+			"NextElapseUSecMonotonic": uint64(math.MaxUint64),
+		}, "OnActiveSec=1s, last: 1 min ago"},
+		{"switched off", map[string]interface{}{
+			"TimersMonotonic": [][]interface{}{{"OnActiveUSec", uint64(math.MaxUint64), uint64(0)}},
+		}, "OnActiveSec=infinity"},
+		{"calendars", map[string]interface{}{
+			"TimersCalendar":         [][]interface{}{{"OnCalendar", "*-*-* 18:00:00", uint64(0)}, {"OnCalendar", "*-*-* 06:00:00", uint64(0)}},
+			"NextElapseUSecRealtime": uint64(now.Add(3 * time.Hour).UnixMicro()),
+		}, "OnCalendar=*-*-* 06:00:00; OnCalendar=*-*-* 18:00:00, next: in 3h"},
+		// The sooner of the two next times.
+		{"both clocks", map[string]interface{}{
+			"TimersMonotonic":         [][]interface{}{{"OnUnitActiveUSec", usec(time.Hour), uint64(0)}},
+			"TimersCalendar":          [][]interface{}{{"OnCalendar", "*-*-* 16:00:00", uint64(0)}},
+			"NextElapseUSecRealtime":  uint64(now.Add(time.Hour).UnixMicro()),
+			"NextElapseUSecMonotonic": usec(mono + 30*time.Minute),
+		}, "OnUnitActiveSec=1h; OnCalendar=*-*-* 16:00:00, next: in 30 min"},
+		{"no settings", map[string]interface{}{}, ""},
 	}
 	for _, tt := range tests {
-		v := [][]interface{}{{tt.base, day, uint64(0)}}
-		if got := monotonicSpec(v); got != tt.want {
-			t.Errorf("monotonicSpec(%s) = %q, want %q", tt.base, got, tt.want)
+		if got := timerSchedule(tt.tp, now, mono); got != tt.want {
+			t.Errorf("%s: timerSchedule = %q, want %q", tt.name, got, tt.want)
 		}
-	}
-	if got := monotonicSpec(nil); got != "" {
-		t.Errorf("monotonicSpec(nil) = %q, want empty", got)
 	}
 }
 
-func TestHumanDuration(t *testing.T) {
+func TestNextElapse(t *testing.T) {
+	now := time.Date(2026, 12, 19, 15, 0, 0, 0, time.UTC)
+	mono := 5 * time.Hour
+	at := func(m time.Duration) map[string]interface{} {
+		return map[string]interface{}{"NextElapseUSecMonotonic": uint64(m / time.Microsecond)}
+	}
+	if got, want := nextElapse(at(mono+21*time.Hour), now, mono), now.Add(21*time.Hour); !got.Equal(want) {
+		t.Errorf("monotonic next = %v, want %v", got, want)
+	}
+	if got := nextElapse(at(mono), now, 0); !got.IsZero() {
+		t.Errorf("unknown clock: next = %v, want none", got)
+	}
+	if got := nextElapse(map[string]interface{}{"NextElapseUSecMonotonic": uint64(math.MaxUint64)}, now, mono); !got.IsZero() {
+		t.Errorf("infinity: next = %v, want none", got)
+	}
+}
+
+func TestTimeSpan(t *testing.T) {
 	cases := map[time.Duration]string{
-		25 * time.Hour:   "1d 1h",
-		24 * time.Hour:   "1d",
-		90 * time.Minute: "1h 30min",
-		90 * time.Second: "1min 30s",
-		5 * time.Second:  "5s",
+		25 * time.Hour:                "1d 1h",
+		24 * time.Hour:                "1d",
+		26*time.Hour + 30*time.Minute: "1d 2h 30min",
+		7 * 24 * time.Hour:            "1w",
+		90 * time.Minute:              "1h 30min",
+		90 * time.Second:              "1min 30s",
+		5 * time.Second:               "5s",
+		1500 * time.Millisecond:       "1s 500ms",
+		time.Microsecond:              "1us",
+		0:                             "0",
+		31557600*time.Second + 2629800*time.Second: "1y 1month",
 	}
 	for d, want := range cases {
-		if got := humanDuration(d); got != want {
-			t.Errorf("humanDuration(%v) = %q, want %q", d, got, want)
+		if got := timeSpan(d); got != want {
+			t.Errorf("timeSpan(%v) = %q, want %q", d, got, want)
 		}
 	}
 }
@@ -100,7 +135,7 @@ func TestFormatRelativeTime(t *testing.T) {
 		{50 * time.Hour, "in 2d"},
 	}
 	for _, tc := range cases {
-		if got := formatRelativeTime(now.Add(tc.d)); got != tc.want {
+		if got := formatRelativeTime(now.Add(tc.d), now); got != tc.want {
 			t.Errorf("formatRelativeTime(now%+v) = %q, want %q", tc.d, got, tc.want)
 		}
 	}
