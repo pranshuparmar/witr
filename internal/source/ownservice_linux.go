@@ -11,6 +11,11 @@ func ownService(top, starter model.Process) bool {
 	return top.Service != "" && starter.Service != top.Service
 }
 
-// adoptedService is false: a nohup job typed in a service's terminal is in
-// the service's .service too, so a starter that exited leaves p a shell.
-func adoptedService(model.Process) bool { return false }
+// adoptedService reports whether p, whose starter exited, is its service's
+// main process, as systemd tracks it: a script a Type=forking service's start
+// command ran with & and named in its PIDFile. A nohup job typed in a
+// terminal the service hosts is in the service's .service too, but isn't its
+// main process.
+func adoptedService(p model.Process) bool {
+	return p.Service != "" && unitMainPID(p) == p.PID
+}

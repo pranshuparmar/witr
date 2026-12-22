@@ -466,8 +466,24 @@ func TestDetectInterpreterRunningSupervisor(t *testing.T) {
 	}
 	// A script that isn't a server's is still the user's tool.
 	ancestry[0].Cmdline = "/usr/local/bin/python3.12 ./build.py"
-	if src := detectShell(ancestry); src == nil || src.Name != "python3.12" {
-		t.Errorf("a script's child: got %+v, want shell python3.12", src)
+	if src := detectShell(ancestry); src == nil || src.Name != "python3.12" || src.Label != "script" {
+		t.Errorf("a script's child: got %+v, want shell python3.12, a script", src)
+	}
+}
+
+// A shell source's program that isn't a shell says what it is, for the
+// Source line; its type stays shell.
+func TestShellLabel(t *testing.T) {
+	for base, want := range map[string]string{
+		"bash": "", "zsh": "", "pwsh.exe": "", "tmux: server": "", "build.sh": "",
+		"python3": "script", "Python": "script", "python3.12": "script", "node": "script", "nodejs": "script", "ruby": "script", "java.exe": "runtime",
+		"make": "tool", "npm": "tool", "cargo": "tool", "go": "tool",
+		"code": "editor", "nvim": "editor", "Code.exe": "editor",
+		"kitty": "terminal", "gnome-terminal-": "terminal",
+	} {
+		if got := ShellLabel(base); got != want {
+			t.Errorf("ShellLabel(%q) = %q, want %q", base, got, want)
+		}
 	}
 }
 
@@ -529,5 +545,31 @@ func TestDetectOrphanAncestorAtTopOfChain(t *testing.T) {
 	})
 	if want := "The process that started app (pid 28220) has exited"; src.Description != want {
 		t.Errorf("description without a parent pid = %q, want %q", src.Description, want)
+	}
+}
+
+// A kernel thread is the kernel's own: its source is the kernel's process at
+// the root of its chain, not unknown, and nothing warns that no supervisor
+// started it.
+func TestKernelThreadSource(t *testing.T) {
+	chains := [][]model.Process{
+		{{PID: 2, Command: "kthreadd", User: "root", Kernel: true}},
+		{{PID: 2, Command: "kthreadd", User: "root", Kernel: true}, {PID: 93, PPID: 2, Command: "kswapd0", User: "root", WorkingDir: "/", Kernel: true}},
+	}
+	for _, chain := range chains {
+		src := Detect(chain)
+		if src.Type != model.SourceInit || src.Name != "kthreadd" || Untraced(src.Type) {
+			t.Errorf("Detect(%s) = %+v, want init kthreadd", chain[len(chain)-1].Command, src)
+		}
+		for _, w := range Warnings(chain, 0) {
+			if strings.Contains(w, "supervisor") || strings.Contains(w, "working directory") {
+				t.Errorf("%s: unexpected warning %q", chain[len(chain)-1].Command, w)
+			}
+		}
+	}
+	// A chain from PID 2 that isn't the kernel's (inside a PID namespace,
+	// PID 2 is an ordinary process) gets no kernel source.
+	if src := Detect([]model.Process{{PID: 2, Command: "sh"}, {PID: 9, PPID: 2, Command: "sleep"}}); src.Type == model.SourceInit {
+		t.Errorf("an ordinary PID 2 chain got %+v", src)
 	}
 }

@@ -137,10 +137,13 @@ func windowsKernel(p model.Process) bool {
 // subreaper) after the process that started it exited. A forked process
 // inherits its parent's session, so a parent from another session means the
 // original parent is gone, unless the child started a session of its own (a
-// session leader, such as a service or a deliberately detached daemon).
+// session leader, such as a service or a deliberately detached daemon), or
+// the parent isn't one that adopts orphans: a parent that starts a child and
+// then a session of its own (setsid) leaves the two in different sessions
+// too.
 func adopted(child, parent model.Process) bool {
 	return child.Session > 0 && child.Session != child.PID &&
-		parent.Session > 0 && parent.Session != child.Session
+		parent.Session > 0 && parent.Session != child.Session && adopts(parent)
 }
 
 // windowsSessionProcesses are started through launchers that always exit

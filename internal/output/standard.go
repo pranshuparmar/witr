@@ -281,15 +281,19 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	// Source
 	sourceLabel := string(r.Source.Type)
 	sourceName := SanitizeTerminal(r.Source.Name)
+	kind := sourceLabel
+	if r.Source.Label != "" {
+		kind = SanitizeTerminal(r.Source.Label)
+	}
 	if colorEnabled {
 		if r.Source.Name != "" && r.Source.Name != sourceLabel {
-			out.Printf("%sSource%s      : %s (%s)\n", ColorCyan, ColorReset, sourceName, sourceLabel)
+			out.Printf("%sSource%s      : %s (%s)\n", ColorCyan, ColorReset, sourceName, kind)
 		} else {
 			out.Printf("%sSource%s      : %s\n", ColorCyan, ColorReset, sourceLabel)
 		}
 	} else {
 		if r.Source.Name != "" && r.Source.Name != sourceLabel {
-			out.Printf("Source      : %s (%s)\n", sourceName, sourceLabel)
+			out.Printf("Source      : %s (%s)\n", sourceName, kind)
 		} else {
 			out.Printf("Source      : %s\n", sourceLabel)
 		}

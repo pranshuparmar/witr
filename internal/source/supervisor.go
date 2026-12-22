@@ -4,7 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -73,8 +72,7 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 				Logs: supervisorLogs(label),
 			}
 		}
-		// Match individual tokens from the cmdline against supervisor keys
-		if label := matchCmdlineTokens(p.Cmdline, hasShell); label != "" {
+		if label := supervisorByCommand(p, hasShell); label != "" {
 			return &model.Source{
 				Type: model.SourceSupervisor,
 				Name: label,
@@ -85,18 +83,15 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 	return nil
 }
 
-// matchCmdlineTokens extracts the executable basename and each argument token
-// from a command line, then looks up each against knownSupervisors by exact match.
-func matchCmdlineTokens(cmdline string, hasShell bool) string {
-	for _, token := range procpkg.SplitCommandLine(strings.ToLower(cmdline)) {
-		// Skip flags and env assignments
-		if strings.HasPrefix(token, "-") || strings.Contains(token, "=") {
-			continue
-		}
-		// A server that retitles itself ("gunicorn: master [app]", after
-		// FreeBSD's "python3.12: ") ends its name with a colon.
-		base := strings.TrimSuffix(filepath.Base(strings.TrimSuffix(token, ":")), ".exe")
-		if label, ok := knownSupervisors[base]; ok {
+// supervisorByCommand looks p's program up in knownSupervisors by its command
+// line: the first word, or an interpreter's script (python3
+// /usr/bin/supervisord), as managerNames reads them. A server that retitles
+// itself ("gunicorn: master [app]", after FreeBSD's "python3.12: ") ends its
+// name with a colon. Other arguments don't count: a file named after a
+// supervisor (tail -f /var/log/supervisor) isn't one.
+func supervisorByCommand(p model.Process, hasShell bool) string {
+	for _, name := range managerNames(p)[1:] {
+		if label, ok := knownSupervisors[name]; ok {
 			if label == "init" && hasShell {
 				continue
 			}

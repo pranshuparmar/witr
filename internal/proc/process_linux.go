@@ -203,13 +203,15 @@ func ReadProcess(pid int) (model.Process, error) {
 		health = "stopped"
 	}
 
-	// Flag high CPU (>2h total) and high memory (>1GB RSS).
+	// Flag high CPU (>2h total) and high memory (>1GB RSS). A kernel
+	// thread's CPU time is the kernel's own work, not a program's.
+	kernel := kernelThreadStat(raw)
 	utime, _ := strconv.ParseFloat(fields[11], 64)
 	stime, _ := strconv.ParseFloat(fields[12], 64)
 	rssPages, _ := strconv.ParseFloat(fields[21], 64)
 	clkTck := float64(ticksPerSecond())
 	totalCPU := (utime + stime) / clkTck
-	if health == "healthy" && totalCPU > 60*60*2 { // >2h CPU time
+	if health == "healthy" && !kernel && totalCPU > 60*60*2 { // >2h CPU time
 		health = "high-cpu"
 	}
 	pageSize := float64(os.Getpagesize())
@@ -320,6 +322,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:           health,
 		Forked:           forked,
 		Session:          session,
+		Kernel:           kernel,
 		Env:              env,
 		EnvUnreadable:    errEnv != nil,
 		Exe:              exe,

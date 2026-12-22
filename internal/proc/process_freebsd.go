@@ -97,8 +97,10 @@ func ReadProcess(pid int) (model.Process, error) {
 		env, envErr = nil, nil
 	}
 
-	// Flag high CPU (>2h total), as on Linux.
-	if health == "healthy" && cpuSeconds > 60*60*2 {
+	// Flag high CPU (>2h total), as on Linux; not for a kernel process,
+	// whose CPU time is the kernel's own (idle's is time nothing ran).
+	kernel := kernelProcess(model.Process{PID: pid, PPID: ppid})
+	if health == "healthy" && !kernel && cpuSeconds > 60*60*2 {
 		health = "high-cpu"
 	}
 	rssMB := rssKB / 1024
@@ -187,6 +189,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:           health,
 		Forked:           forked,
 		Session:          sessionID(pid),
+		Kernel:           kernel,
 		Env:              env,
 		EnvUnreadable:    envErr != nil,
 		Exe:              binPath,

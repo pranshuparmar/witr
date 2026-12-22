@@ -37,7 +37,7 @@ func TestDetectNssmService(t *testing.T) {
 		t.Errorf("nssm.exe: Detect = %+v, want the Windows service app-svc", src)
 	}
 	src := Detect(chain)
-	want := "Kept running by nssm (pid 5000001), which runs as the Windows service app-svc"
+	want := "Started by nssm (pid 5000001), which runs as the Windows service app-svc"
 	if src.Type != model.SourceSupervisor || src.Name != "nssm" || src.Description != want || src.Details["service"] != "app-svc" {
 		t.Errorf("app.exe: Detect = %+v, want %q with service app-svc", src, want)
 	}

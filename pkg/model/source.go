@@ -24,6 +24,11 @@ type Source struct {
 	Logs        string // where to read its logs, e.g. a journalctl command
 	Details     map[string]string
 
+	// Label says what Name is when the type doesn't: a shell source started
+	// from an interpreter or editor reads "python3 (script)", "code
+	// (editor)", while its Type stays shell. Text only.
+	Label string `json:"-"`
+
 	// Starts is the command line the managing system started the process
 	// with, the program's path first: a systemd unit's ExecStart, when the
 	// process is the one ExecStart started and still runs as. Left empty for

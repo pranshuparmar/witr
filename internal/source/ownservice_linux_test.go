@@ -12,6 +12,15 @@ import (
 // (#280); a shell a user runs in a terminal, tmux or a login session stays
 // the shell's, wherever they run (#4).
 func TestDetectShellServiceWrapper(t *testing.T) {
+	defer func(f func(model.Process) int) { unitMainPID = f }(unitMainPID)
+	// The services' main processes, as systemd tracks them: the forking
+	// service's script, and code-server's node for the nohup job.
+	unitMainPID = func(p model.Process) int {
+		if p.Service == "forking.service" {
+			return 20
+		}
+		return 10
+	}
 	systemd := model.Process{PID: 1, Command: "systemd"}
 	user := model.Process{PID: 900, PPID: 1, Command: "systemd", Cmdline: "/usr/lib/systemd/systemd --user"}
 	const app = "app.service"
@@ -57,8 +66,11 @@ func TestDetectShellServiceWrapper(t *testing.T) {
 			{PID: 10, PPID: 1, Command: "bash"},
 			{PID: 11, PPID: 10, Command: "sleep"}}, "bash"},
 		{"nohup job adopted by systemd", []model.Process{systemd,
-			{PID: 10, PPID: 1, Command: "sh", Service: app, ParentExited: true},
-			{PID: 11, PPID: 10, Command: "sleep", Service: app}}, "sh"},
+			{PID: 15, PPID: 1, Command: "sh", Service: app, ParentExited: true},
+			{PID: 16, PPID: 15, Command: "sleep", Service: app}}, "sh"},
+		{"a Type=forking service's script, run with &", []model.Process{systemd,
+			{PID: 20, PPID: 1, Command: "sh", Cmdline: "sh /srv/wrap.sh", Service: "forking.service", ParentExited: true},
+			{PID: 21, PPID: 20, Command: "sleep", Service: "forking.service"}}, ""},
 		{"terminal in code-server", []model.Process{systemd,
 			{PID: 10, PPID: 1, Command: "node", Cmdline: "node /usr/lib/code-server", Service: app, Session: 10},
 			{PID: 11, PPID: 10, Command: "bash", Service: app, Session: 11},

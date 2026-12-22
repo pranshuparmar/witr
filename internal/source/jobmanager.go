@@ -70,7 +70,9 @@ func detectJobManager(ancestry []model.Process) *model.Source {
 				case "supervisord":
 					logs = supervisordLogs(ancestry[i+1:])
 				}
-				return jobManagerSource(model.SourceSupervisor, label, "Kept running by", ancestry[:i+1], logs)
+				// Started, not kept running: whether the manager restarts
+				// the program is its own setting, which witr doesn't read.
+				return jobManagerSource(model.SourceSupervisor, label, "Started by", ancestry[:i+1], logs)
 			}
 		}
 	}
@@ -104,7 +106,8 @@ func cronName(p model.Process) string {
 
 // managerNames returns the names p may run under as a manager, lowercased: its
 // executable, the first word of its command line (pm2's daemon retitles
-// itself "PM2 v5.3.0: God Daemon"), and the script an interpreter runs.
+// itself "PM2 v5.3.0: God Daemon"), and the script or module an interpreter
+// runs.
 func managerNames(p model.Process) []string {
 	clean := func(s string) string {
 		s = strings.ToLower(filepath.Base(strings.TrimSuffix(s, ":")))
@@ -117,7 +120,11 @@ func managerNames(p model.Process) []string {
 	}
 	names = append(names, clean(fields[0]))
 	if interpreter.MatchString(clean(fields[0])) || interpreter.MatchString(names[0]) {
-		for _, arg := range fields[1:] {
+		for i, arg := range fields[1:] {
+			if arg == "-m" && i+2 < len(fields) { // python3 -m supervisor.supervisord
+				module := fields[i+2]
+				return append(names, clean(module[strings.LastIndex(module, ".")+1:]))
+			}
 			if !strings.HasPrefix(arg, "-") {
 				names = append(names, clean(arg))
 				script := strings.ToLower(strings.ReplaceAll(arg, `\`, "/"))
@@ -189,13 +196,9 @@ func runBy(src model.Source) (how, service string) {
 		}
 	// A cron daemon or manager with no pid is the manager itself, found by
 	// the generic detectors where no service manager runs it.
-	case model.SourceCron:
+	case model.SourceCron, model.SourceSupervisor:
 		if pid := src.Details["pid"]; pid != "" {
 			return fmt.Sprintf("%s (pid %s) started", src.Name, pid), ""
-		}
-	case model.SourceSupervisor:
-		if pid := src.Details["pid"]; pid != "" {
-			return fmt.Sprintf("%s (pid %s) keeps running", src.Name, pid), ""
 		}
 	case model.SourceShell:
 		if src.Description != "" {

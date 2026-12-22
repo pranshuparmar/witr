@@ -2,22 +2,40 @@ package source
 
 import (
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
+// kernelDescription describes the kernel's own processes, which it starts
+// itself.
+var kernelDescription = map[string]string{
+	"linux":   "Linux kernel (kernel thread)",
+	"freebsd": "FreeBSD kernel (kernel process)",
+}
+
 // detectInit checks if the process is a direct descendant of the system's root
-// process: PID 1 (init/systemd/OpenRC/... on Unix) or PID 4 "System" (the kernel
-// on Windows). It acts as a catch-all so kernel/system processes resolve to an
-// init source rather than appearing unsupervised.
+// process: PID 1 (init/systemd/OpenRC/... on Unix), PID 4 "System" (the kernel
+// on Windows), or one of the kernel's own processes (Linux's kthreadd and its
+// kernel threads, FreeBSD's kernel processes). It acts as a catch-all so
+// kernel/system processes resolve to an init source rather than appearing
+// unsupervised.
 func detectInit(ancestry []model.Process) *model.Source {
 	if len(ancestry) == 0 {
 		return nil
 	}
 
 	root := ancestry[0]
+	if root.Kernel {
+		return &model.Source{
+			Type:        model.SourceInit,
+			Name:        root.Command,
+			Description: kernelDescription[runtime.GOOS],
+			Details:     map[string]string{"pid": strconv.Itoa(root.PID), "comm": root.Command},
+		}
+	}
 	isWindowsKernel := root.PID == 4 && strings.EqualFold(root.Command, "System")
 	if root.PID != 1 && !isWindowsKernel {
 		return nil

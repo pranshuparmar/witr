@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,11 +103,7 @@ func enrichFromSystemd(src *model.Source, unitName string, manager int) *execRun
 	if unitName == "" {
 		return nil
 	}
-	key := unitName
-	if manager >= 0 {
-		key = strconv.Itoa(manager) + "/" + unitName
-	}
-	info := unitMemo.Get(key, func() unitInfo { return readUnit(unitName, manager) })
+	info := unitInfoOf(unitName, manager)
 	unit := info.src
 	if unit.Description != "" {
 		src.Description = unit.Description
@@ -120,14 +117,39 @@ func enrichFromSystemd(src *model.Source, unitName string, manager int) *execRun
 	return info.exec
 }
 
-// unitInfo is what readUnit reads of a unit: what witr shows, and what its
-// ExecStart ran.
+// unitInfo is what readUnit reads of a unit: what witr shows, what its
+// ExecStart ran, and the PID systemd tracks as its main process.
 type unitInfo struct {
-	src  model.Source
-	exec *execRun
+	src     model.Source
+	exec    *execRun
+	mainPID int
 }
 
 var unitMemo batch.Memo[string, unitInfo]
+
+// unitInfoOf reads a unit of manager (-1 for the system's, else a user's
+// uid) once per run.
+func unitInfoOf(unitName string, manager int) unitInfo {
+	key := unitName
+	if manager >= 0 {
+		key = strconv.Itoa(manager) + "/" + unitName
+	}
+	return unitMemo.Get(key, func() unitInfo { return readUnit(unitName, manager) })
+}
+
+// unitMainPID is the main PID systemd tracks for the unit that p's cgroup
+// places it in, when that is p's service; 0 otherwise. A variable for tests.
+var unitMainPID = func(p model.Process) int {
+	data, err := readCgroup(p.PID)
+	if err != nil {
+		return 0
+	}
+	unit, manager := unitFromCgroup(data)
+	if unit == "" || unit != p.Service {
+		return 0
+	}
+	return unitInfoOf(unit, manager).mainPID
+}
 
 // execRun is a service's ExecStart command and the process it started.
 type execRun struct {
@@ -242,6 +264,7 @@ func execStart(svc map[string]interface{}) *execRun {
 func readUnit(unitName string, manager int) unitInfo {
 	unit := model.Source{Details: map[string]string{}}
 	var exec *execRun
+	mainPID := 0
 
 	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
 	defer cancel()
@@ -263,13 +286,14 @@ func readUnit(unitName string, manager int) unitInfo {
 				unit.Details["Restart"] = policy
 			}
 			exec = execStart(svc)
+			mainPID = int(uint32Prop(svc, "MainPID"))
 		}
 		timerUnit := strings.TrimSuffix(unitName, ".service") + ".timer"
 		if sched := timerSchedule(ctx, conn, timerUnit); sched != "" {
 			unit.Details["schedule"] = sched
 		}
 	}
-	return unitInfo{src: unit, exec: exec}
+	return unitInfo{src: unit, exec: exec, mainPID: mainPID}
 }
 
 // systemdConn connects to a service manager for one lookup: the system's, or
@@ -687,6 +711,13 @@ var trackedUnit = func(pid int) string {
 
 var trackedMemo batch.Memo[int, string]
 
+// processUnits are the unit types whose cgroup holds the processes they run:
+// a mount's helper (snapfuse, sshfs from fstab) runs in its .mount, swapon in
+// its .swap, a socket's ExecStartPre in its .socket.
+var processUnits = []string{".service", ".scope", ".mount", ".swap", ".socket"}
+
+// unitFromCgroup returns the nearest unit a process's cgroup places it in,
+// and the uid of the user manager running it (-1 for the system's).
 func unitFromCgroup(data string) (string, int) {
 	lines := strings.Split(data, "\n")
 	for _, line := range lines {
@@ -703,7 +734,7 @@ func unitFromCgroup(data string) (string, int) {
 
 			for i := len(pathParts) - 1; i >= 0; i-- {
 				part := pathParts[i]
-				if strings.HasSuffix(part, ".service") || strings.HasSuffix(part, ".scope") {
+				if slices.ContainsFunc(processUnits, func(suffix string) bool { return strings.HasSuffix(part, suffix) }) {
 					return part, userManager(pathParts[:i])
 				}
 			}

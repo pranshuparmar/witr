@@ -467,3 +467,18 @@ func TestRenderStandardWindowsRecovery(t *testing.T) {
 		t.Errorf("want %q in\n%s", want, got)
 	}
 }
+
+// A shell source's label, when it has one, says what its program is in place
+// of the type.
+func TestRenderStandardSourceLabel(t *testing.T) {
+	t.Parallel()
+	r := model.Result{Ancestry: []model.Process{{PID: 5, Command: "worker"}}}
+	r.Source = model.Source{Type: model.SourceShell, Name: "python3", Label: "script"}
+	if got := renderPlain(r); !strings.Contains(got, "Source      : python3 (script)\n") {
+		t.Errorf("labelled source:\n%s", got)
+	}
+	r.Source = model.Source{Type: model.SourceShell, Name: "bash"}
+	if got := renderPlain(r); !strings.Contains(got, "Source      : bash (shell)\n") {
+		t.Errorf("a shell:\n%s", got)
+	}
+}

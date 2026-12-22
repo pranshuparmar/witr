@@ -45,28 +45,50 @@ var runtimes = map[string]bool{
 	"make":    true,
 }
 
+// buildTools are the runtimes that run a project's commands rather than a
+// script.
+var buildTools = map[string]bool{"go": true, "cargo": true, "npm": true, "yarn": true, "make": true}
+
 // isRuntime reports whether name (as toolName gives it) is a runtime,
 // counting interpreters named with a version (python3.12, nodejs).
 func isRuntime(name string) bool {
 	return runtimes[name] || strings.HasPrefix(name, "python") || strings.HasPrefix(name, "node")
 }
 
-// userTools are programs only a user runs: a process they start is the user's.
-var userTools = map[string]bool{
-	// Editors / IDEs
-	"code":   true,
-	"cursor": true,
-	"vim":    true,
-	"nvim":   true,
-	"emacs":  true,
-	"nano":   true,
+// userTools are programs only a user runs: a process they start is the
+// user's. Each is an editor or a terminal.
+var userTools = map[string]string{
+	"code":   "editor",
+	"cursor": "editor",
+	"vim":    "editor",
+	"nvim":   "editor",
+	"emacs":  "editor",
+	"nano":   "editor",
 
-	// Terminals
-	"gnome-terminal-": true,
-	"kitty":           true,
-	"alacritty":       true,
-	"wezterm":         true,
-	"konsole":         true,
+	"gnome-terminal-": "terminal",
+	"kitty":           "terminal",
+	"alacritty":       "terminal",
+	"wezterm":         "terminal",
+	"konsole":         "terminal",
+}
+
+// ShellLabel says what a shell source's program is when it isn't a shell
+// ("script" for python3, "editor" for code), for the Source line; "" for a
+// shell, a multiplexer or anything else. Source.Type stays shell, as the
+// JSON contract has it.
+func ShellLabel(base string) string {
+	name := toolName(base)
+	switch {
+	case isShell(name), multiplexer(base) != "":
+		return ""
+	case buildTools[name]:
+		return "tool"
+	case name == "java":
+		return "runtime" // it runs a jar or a class, not a script
+	case isRuntime(name):
+		return "script"
+	}
+	return userTools[name]
 }
 
 func detectShell(ancestry []model.Process) *model.Source {
@@ -110,10 +132,11 @@ func detectShell(ancestry []model.Process) *model.Source {
 		if isRuntime(name) && serviceWrapper(ancestry, i) {
 			return nil
 		}
-		if isRuntime(name) || userTools[name] {
+		if isRuntime(name) || userTools[name] != "" {
 			src := &model.Source{
-				Type: model.SourceShell,
-				Name: base,
+				Type:  model.SourceShell,
+				Name:  base,
+				Label: ShellLabel(base),
 			}
 			enrichMultiplexer(src, ancestry)
 			return src

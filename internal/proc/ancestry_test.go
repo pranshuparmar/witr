@@ -271,6 +271,25 @@ func TestResolveAncestryDetectsAdoption(t *testing.T) {
 	}
 }
 
+// A parent that starts a child and then a session of its own (setsid) is
+// in another session than its child, as an adopter is, but it's alive and the
+// child's real parent: only a parent that adopts orphans counts as adopting.
+func TestResolveAncestrySetsidParentDidNotAdopt(t *testing.T) {
+	now := time.Now()
+	processes := map[int]model.Process{
+		1:   {PID: 1, Command: "init", Session: 1, StartedAt: now.Add(-3 * time.Hour)},
+		400: {PID: 400, PPID: 1, Command: "python3", Session: 400, StartedAt: now.Add(-2 * time.Hour)},
+		401: {PID: 401, PPID: 400, Command: "sleep", Session: 350, StartedAt: now.Add(-time.Hour)},
+	}
+	chain, err := resolveAncestry(401, processMapReader(processes), allGone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chain) != 3 || chain[2].ParentExited {
+		t.Errorf("chain = %+v; want init, python3, sleep with no exited parent", chain)
+	}
+}
+
 func TestResolveAncestryKeepsParentsWithUnknownStartTimes(t *testing.T) {
 	processes := map[int]model.Process{
 		1:   {PID: 1, Command: "init"},

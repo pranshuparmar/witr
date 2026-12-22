@@ -31,3 +31,30 @@ func TestJailedProcessIsContainer(t *testing.T) {
 		t.Errorf("detectContainer = %+v, want container jail", src)
 	}
 }
+
+// A supervisor is named by a process's program (its command line's first
+// word, or an interpreter's script), not by any word of its command line: a
+// file or folder named after one isn't it.
+func TestSupervisorByCommand(t *testing.T) {
+	for _, tc := range []struct {
+		cmdline, command, want string
+	}{
+		{"/usr/bin/python3 /usr/bin/supervisord -n -c /etc/supervisord.conf", "python3", "supervisord"},
+		{"gunicorn: master [app:app]", "gunicorn", "gunicorn"},
+		{"python3.12: gunicorn: master [app:app] (python3.12)", "python3.12", "gunicorn"},
+		{"/usr/bin/runsv sshd", "runsv", "runit"},
+		{"tail -f /var/log/supervisor", "tail", ""},
+		{"daemon -f tail -F /tmp/witraudit/supervisor", "daemon", ""},
+		{"vim /etc/god/forever", "vim", ""},
+		{"/usr/bin/python3 /srv/app.py --supervisor monit", "python3", ""},
+	} {
+		p := model.Process{PID: 50, Command: tc.command, Cmdline: tc.cmdline}
+		if got := supervisorByCommand(p, false); got != tc.want {
+			t.Errorf("supervisorByCommand(%q) = %q, want %q", tc.cmdline, got, tc.want)
+		}
+	}
+	chain := []model.Process{{PID: 1, Command: "init"}, {PID: 50, PPID: 1, Command: "tail", Cmdline: "tail -f /var/log/supervisor"}}
+	if src := detectSupervisor(chain); src != nil {
+		t.Errorf("detectSupervisor(tail -f /var/log/supervisor) = %+v, want none", src)
+	}
+}

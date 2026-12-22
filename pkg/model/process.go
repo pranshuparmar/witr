@@ -42,6 +42,10 @@ type Process struct {
 	// Session is the process's session ID, or 0 when unknown.
 	Session int `json:"-"`
 
+	// Kernel is set for the kernel's own processes, which no program started:
+	// Linux's kernel threads, FreeBSD's kernel processes.
+	Kernel bool `json:"-"`
+
 	// ParentExited is set when the process that started this one has exited.
 	// Either it was adopted by the process above it in the chain, or, at the
 	// top of a chain, its parent PID now names nothing or a newer process.

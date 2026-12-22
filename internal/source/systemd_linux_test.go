@@ -188,6 +188,10 @@ func TestUnitFromCgroupAndJournalLogs(t *testing.T) {
 		{"0::/user.slice/user-1000.slice/user@1000.service\n", "user@1000.service", -1, "journalctl -u user@1000.service"},
 		{"0::/user.slice/user-1000.slice/session-3.scope\n", "session-3.scope", -1, "journalctl -u session-3.scope"},
 		{"0::/init.scope\n", "init.scope", -1, ""},
+		{"0::/system.slice/snap-core22-2955.mount\n", "snap-core22-2955.mount", -1, "journalctl -u snap-core22-2955.mount"},
+		{"0::/system.slice/dev-zram0.swap\n", "dev-zram0.swap", -1, "journalctl -u dev-zram0.swap"},
+		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/home-u-remote.mount\n", "home-u-remote.mount", 1000, "journalctl --user -u home-u-remote.mount"},
+		{"0::/system.slice/system-getty.slice\n", "", -1, ""},
 		{"12:pids:/\n0::/\n", "", -1, ""},
 	}
 	for _, tt := range tests {

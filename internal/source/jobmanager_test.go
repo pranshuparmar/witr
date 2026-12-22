@@ -48,6 +48,15 @@ func TestDetectJobManager(t *testing.T) {
 			wantType: model.SourceCron, wantName: "cron", wantPID: "5000001",
 		},
 		{
+			name: "supervisord run as a module by macOS's framework Python",
+			chain: []model.Process{
+				{PID: 1, Command: "launchd"},
+				{PID: cronPID, Command: "Python", Cmdline: "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python -m supervisor.supervisord -n"},
+				{PID: jobPID, Command: "node", Cmdline: "node app.js"},
+			},
+			wantType: model.SourceSupervisor, wantName: "supervisord", wantPID: "5000001",
+		},
+		{
 			name: "macOS cron job run directly",
 			chain: []model.Process{
 				{PID: 1, Command: "launchd"},
@@ -238,7 +247,7 @@ func TestRunBy(t *testing.T) {
 		{model.Source{Type: model.SourceLaunchd, Name: "launchd"}, "", ""},
 		{model.Source{Type: model.SourceBsdRc, Name: "cron"}, "rc.d runs as cron", "cron"},
 		{model.Source{Type: model.SourceWindowsService, Name: "MyApp"}, "runs as the Windows service MyApp", "MyApp"},
-		{model.Source{Type: model.SourceSupervisor, Name: "supervisord", Details: map[string]string{"pid": "900"}}, "supervisord (pid 900) keeps running", ""},
+		{model.Source{Type: model.SourceSupervisor, Name: "supervisord", Details: map[string]string{"pid": "900"}}, "supervisord (pid 900) started", ""},
 		{model.Source{Type: model.SourceShell, Name: "bash", Description: "tmux session 'work'"}, "was started from bash (tmux session 'work')", ""},
 		{model.Source{Type: model.SourceInit, Name: "init"}, "", ""},
 		// The generic detectors find the manager itself, with no pid, where
