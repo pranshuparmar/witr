@@ -24,3 +24,23 @@ func ownPSListed(t *testing.T, _ int) int {
 	}
 	return 0
 }
+
+// --exact finds a long name by the 19 characters ps, top and pgrep show, as
+// well as by the whole name; a shorter name only by itself.
+func TestNameRowNamedExactly(t *testing.T) {
+	long := nameRow{comm: "sleep-for-a-very-long-while", raw: "sleep-for-a-very-lo"}
+	for name, want := range map[string]bool{
+		"sleep-for-a-very-long-while": true,
+		"sleep-for-a-very-lo":         true,
+		"sleep-for-a-very-l":          false,
+		"sleep":                       false,
+	} {
+		if got := long.namedExactly(name); got != want {
+			t.Errorf("namedExactly(%q) = %v, want %v", name, got, want)
+		}
+	}
+	short := nameRow{comm: "sshd", raw: "sshd"}
+	if !short.namedExactly("sshd") || short.namedExactly("ssh") {
+		t.Error("a short name matches only itself")
+	}
+}

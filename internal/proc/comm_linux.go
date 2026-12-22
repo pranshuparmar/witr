@@ -27,17 +27,47 @@ func ProgramComm(comm, argv0 string) string {
 	return comm
 }
 
-// commOf is ProgramComm for pid, reading its command line only when comm
+// CommLen is the longest name the kernel keeps for a process
+// (TASK_COMM_LEN - 1).
+const CommLen = 15
+
+// FullComm is a Linux process's whole name: ProgramComm, or when the kernel
+// cut comm at CommLen characters, the name it begins in the process's
+// command line (a /proc/PID/cmdline): argv[0]'s program, or the script an
+// interpreter runs (`python3 /usr/bin/networkd-dispatcher`). Daemons that
+// set their title write "name: what it does" over argv, so an argument's
+// first word counts too, without its colon.
+func FullComm(comm string, cmdline []byte) string {
+	name := ProgramComm(comm, argv0Of(cmdline))
+	if len(name) < CommLen {
+		return name
+	}
+	for arg := range strings.SplitSeq(string(cmdline), "\x00") {
+		word, _, _ := strings.Cut(arg, " ")
+		for _, s := range []string{word, arg} {
+			base := strings.TrimSuffix(s[strings.LastIndex(s, "/")+1:], ":")
+			if base == name {
+				return name // the name is just this long: a later argument is its config or pidfile
+			}
+			if len(base) > len(name) && strings.HasPrefix(base, name) {
+				return base
+			}
+		}
+	}
+	return name
+}
+
+// commOf is FullComm for pid, reading its command line only when comm
 // needs it.
 func commOf(pid int, comm string) string {
-	if !MainThreadNamed(comm) {
+	if !MainThreadNamed(comm) && len(comm) < CommLen {
 		return comm
 	}
 	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
 		return comm
 	}
-	return ProgramComm(comm, argv0Of(cmdline))
+	return FullComm(comm, cmdline)
 }
 
 // argv0Of is argv[0] from a /proc/PID/cmdline.

@@ -522,12 +522,19 @@ func processMatches(p model.Process, filter string) bool {
 
 // namedExactly reports whether command, a process's name, matches name the
 // way `witr -x <name>` matches names (internal/target's ResolveName): ignoring
-// case, and on Windows also with ".exe" added, as typing "notepad" at a prompt
-// runs notepad.exe.
+// case; on Linux also cut at the 15 characters ps and top show of a longer
+// name; and on Windows also with ".exe" added, as typing "notepad" at a
+// prompt runs notepad.exe.
 func namedExactly(command, name string) bool {
+	cut := commLen[runtime.GOOS]
 	return strings.EqualFold(command, name) ||
+		cut > 0 && len(command) > cut && strings.EqualFold(command[:cut], name) ||
 		runtime.GOOS == "windows" && strings.EqualFold(command, name+".exe")
 }
+
+// commLen is the longest name the system keeps of a process, where ps, top
+// and pgrep show it cut: Linux's TASK_COMM_LEN - 1, FreeBSD's MAXCOMLEN.
+var commLen = map[string]int{"linux": 15, "freebsd": 19}
 
 // nameMatch returns the index of the first process named name (ignoring
 // case), or else of the first whose name contains it, or -1.

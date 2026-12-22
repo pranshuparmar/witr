@@ -56,7 +56,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		// Match against command name
 		var match bool
 		if exact {
-			match = comm == lowerName
+			match = r.namedExactly(lowerName)
 		} else {
 			match = strings.Contains(comm, lowerName)
 		}
@@ -113,6 +113,13 @@ func ResolveName(name string, exact bool) ([]int, error) {
 type nameRow struct {
 	pid        int
 	comm, args string
+	raw        string // the kernel's name, cut at maxComLen, as ps shows it
+}
+
+// namedExactly reports whether r is named name (lowercase) for --exact: its
+// whole name, or the name cut at maxComLen, as ps, top and pgrep show it.
+func (r nameRow) namedExactly(name string) bool {
+	return strings.ToLower(r.comm) == name || len(r.raw) == maxComLen && strings.ToLower(r.raw) == name
 }
 
 // nameRows lists every process's name and command line from the kernel,
@@ -125,7 +132,7 @@ func nameRows() ([]nameRow, error) {
 	}
 	rows := make([]nameRow, 0, len(procs))
 	for _, p := range procs {
-		r := nameRow{pid: p.PID, comm: p.Comm}
+		r := nameRow{pid: p.PID, comm: p.Comm, raw: p.Comm}
 		if len(p.Args) > 0 {
 			r.comm = untruncated(p.Comm, p.Args[0], maxComLen)
 			r.args = strings.Join(p.Args, " ")
@@ -155,7 +162,7 @@ func psNameRows() ([]nameRow, error) {
 		if err != nil || pid == cmd.Process.Pid {
 			continue
 		}
-		r := nameRow{pid: pid, comm: fields[1]}
+		r := nameRow{pid: pid, comm: fields[1], raw: fields[1]}
 		if len(fields) > 2 {
 			r.comm = untruncated(fields[1], fields[2], maxComLen)
 			r.args = strings.Join(fields[2:], " ")

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -260,4 +261,24 @@ func equalInts(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+// -i -x names a process as `witr -x` does: case ignored, on Linux also by
+// the 15 characters ps shows of a longer name, on Windows also without .exe.
+func TestNamedExactly(t *testing.T) {
+	tests := []struct {
+		command, name string
+		want          bool
+	}{
+		{"nginx", "NGINX", true},
+		{"nginx", "ngin", false},
+		{"systemd-resolved", "systemd-resolve", runtime.GOOS == "linux"},
+		{"systemd-resolved", "systemd-resolv", false},
+		{"notepad.exe", "notepad", runtime.GOOS == "windows"},
+	}
+	for _, tt := range tests {
+		if got := namedExactly(tt.command, tt.name); got != tt.want {
+			t.Errorf("namedExactly(%q, %q) = %v, want %v", tt.command, tt.name, got, tt.want)
+		}
+	}
 }

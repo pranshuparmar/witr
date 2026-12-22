@@ -261,7 +261,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	// Recover full process name when kernel comm field is truncated
-	displayName := deriveDisplayCommand(ProgramComm(comm, argv0Of(cmdlineBytes)), cmdline)
+	displayName := deriveDisplayCommand(FullComm(comm, cmdlineBytes), cmdline)
 	if displayName == "" {
 		displayName = comm
 	}
