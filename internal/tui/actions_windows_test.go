@@ -111,21 +111,49 @@ func TestWindowsPauseResume(t *testing.T) {
 		t.Fatal("one resume after two pauses left the process suspended")
 	}
 
-	// Suspensions stacked by another tool are undone by one Resume too.
+	// Suspensions stacked by another tool are undone by one Resume too. The
+	// stack starts with a Pause, which suspends the threads ping starts
+	// meanwhile; a bare NtSuspendProcess can miss one.
+	if err := pauseProcess(pid); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if !waitSuspended(pid, true) {
+		t.Fatal("pause didn't suspend the process")
+	}
 	h := openHandle(t, pid, windows.PROCESS_SUSPEND_RESUME)
-	for range 3 {
+	for range 2 {
 		if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
 			t.Fatalf("NtSuspendProcess: %v", err)
 		}
-	}
-	if !waitSuspended(pid, true) {
-		t.Fatal("NtSuspendProcess didn't suspend the process")
 	}
 	if err := resumeProcess(pid); err != nil {
 		t.Fatalf("resume after three suspensions: %v", err)
 	}
 	if !waitSuspended(pid, false) {
 		t.Error("resume left a process suspended three times still suspended")
+	}
+}
+
+// Resume undoes every suspension Pause issued, even when no thread shows the
+// suspended state after the first (a thread waiting in the kernel).
+func TestWindowsResumeUndoesEveryPauseRound(t *testing.T) {
+	c := startPing(t)
+	pid := c.Process.Pid
+	h := openHandle(t, pid, windows.PROCESS_SUSPEND_RESUME)
+	for range 3 {
+		if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
+			t.Fatalf("NtSuspendProcess: %v", err)
+		}
+	}
+	addSuspends(pid, 3)
+	if err := resumeProcess(pid); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if !waitSuspended(pid, false) {
+		t.Fatal("resume left the process suspended")
+	}
+	if n := takeSuspends(pid); n != 0 {
+		t.Errorf("%d suspensions still counted after Resume", n)
 	}
 }
 
@@ -159,9 +187,8 @@ func TestWindowsResumeUndoesUnevenSuspensions(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = windows.CloseHandle(th) })
 
-	h := openHandle(t, pid, windows.PROCESS_SUSPEND_RESUME)
-	if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
-		t.Fatalf("NtSuspendProcess: %v", err)
+	if err := pauseProcess(pid); err != nil {
+		t.Fatalf("pause: %v", err)
 	}
 	suspendThread := windows.NewLazySystemDLL("kernel32.dll").NewProc("SuspendThread")
 	if r, _, err := suspendThread.Call(uintptr(th)); r == 0xFFFFFFFF {

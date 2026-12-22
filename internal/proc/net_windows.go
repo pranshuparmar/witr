@@ -206,6 +206,9 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 	var ports []model.OpenPort
 	seen := make(map[string]bool)
 	for _, s := range socks {
+		if s.PID == 0 && s.State == "TIME_WAIT" {
+			continue // its process has closed it: none holds it, as on the other systems
+		}
 		key := fmt.Sprintf("%d|%s|%s|%d|%s", s.PID, s.Protocol, s.LocalIP, s.LocalPort, s.State)
 		if seen[key] {
 			continue
