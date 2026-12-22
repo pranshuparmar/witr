@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
@@ -256,7 +257,7 @@ func TestResolveAllTargetsLeftOutPID(t *testing.T) {
 		return 0
 	}
 
-	only, _, errs, code, err := resolveAllTargets(allSpec{pids: []int{1, 2, 99, 301, 5, 7}}, false)
+	only, _, _, errs, code, err := resolveAllTargets(allSpec{pids: []int{1, 2, 99, 301, 5, 7}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +279,26 @@ func TestResolveAllTargetsLeftOutPID(t *testing.T) {
 	}
 
 	// Without the hidden one, nothing matched is "not found".
-	if _, _, _, code, _ := resolveAllTargets(allSpec{pids: []int{2, 301}}, false); code != ExitNotFound {
+	if _, _, _, _, code, _ := resolveAllTargets(allSpec{pids: []int{2, 301}}, false); code != ExitNotFound {
 		t.Errorf("kernel process and thread: code %d, want %d", code, ExitNotFound)
+	}
+}
+
+// A port launchd holds for a job is explained by the job, so it's kept apart
+// from the processes; another holder of the port is still one of them.
+func TestResolveAllTargetsJobPort(t *testing.T) {
+	oldResolve, oldHeld := portHolders, heldForJob
+	t.Cleanup(func() { portHolders, heldForJob = oldResolve, oldHeld })
+	holders := map[string][]int{"22": {1}, "80": {1, math.MaxInt32}, "111": {1}}
+	portHolders = func(t model.Target, _ bool) ([]int, error) { return holders[t.Value], nil }
+	heldForJob = func(port int) bool { return port != 111 }
+
+	only, jobPorts, _, errs, _, err := resolveAllTargets(allSpec{ports: []int{22, 80}}, false)
+	if err != nil || len(errs) != 0 || !slices.Equal(jobPorts, []int{22, 80}) || !reflect.DeepEqual(only, map[int]bool{math.MaxInt32: true}) {
+		t.Errorf("ports 22 and 80: only %v, job ports %v, errors %v, %v; want the other holder of 80 and both ports", only, jobPorts, errs, err)
+	}
+	only, jobPorts, _, _, _, _ = resolveAllTargets(allSpec{ports: []int{111}}, false)
+	if len(jobPorts) != 0 || !reflect.DeepEqual(only, map[int]bool{1: true}) {
+		t.Errorf("a port of PID 1's own: only %v, job ports %v; want just pid 1", only, jobPorts)
 	}
 }

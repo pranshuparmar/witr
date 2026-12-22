@@ -20,6 +20,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -150,7 +151,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 	// finding them listed, such as each container runtime's containers.
 	end := batch.Begin()
 	defer end()
-	only, matches, targetErrs, targetCode, err := resolveAllTargets(spec, flags.exact)
+	only, jobPorts, matches, targetErrs, targetCode, err := resolveAllTargets(spec, flags.exact)
 	if err != nil {
 		return allFailed(cmd, flags, view, ExitInvalidInput, err)
 	}
@@ -160,6 +161,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 		Tree:       view == output.AllTree,
 		Env:        view == output.AllEnv,
 		Only:       only,
+		JobPorts:   jobPorts,
 		Containers: matches,
 		Filter:     spec.filter,
 	}
@@ -669,12 +671,13 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 }
 
 // resolveAllTargets finds the processes the name, PID, port and file filters
-// match, and the containers the container filter names. A filter that finds
-// nothing becomes an error entry; code is the exit code for when none of them
-// finds anything. err is a usage error, such as a filter this OS can't do.
-func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers []pipeline.ContainerTarget, errs []model.SnapshotError, code int, err error) {
+// match, the ports launchd holds for jobs, and the containers the container
+// filter names. A filter that finds nothing becomes an error entry; code is
+// the exit code for when none of them finds anything. err is a usage error,
+// such as a filter this OS can't do.
+func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []int, containers []pipeline.ContainerTarget, errs []model.SnapshotError, code int, err error) {
 	if !spec.hasTargets() {
-		return nil, nil, nil, ExitNotFound, nil
+		return nil, nil, nil, nil, ExitNotFound, nil
 	}
 	only = map[int]bool{}
 	code = ExitNotFound
@@ -706,7 +709,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 
 	for _, name := range spec.names {
 		if err := resolve(model.Target{Type: model.TargetName, Value: name}); err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, nil, nil, 0, err
 		}
 	}
 	var listed map[int]bool
@@ -733,7 +736,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 		// As with witr --port, a port published for a container stands for
 		// the container: its forwarders (docker-proxy, Docker Desktop,
 		// rootlessport) and a port no visible process holds are explained by it.
-		pids, rerr := target.Resolve(t, exact)
+		pids, rerr := portHolders(t, exact)
 		if rerr == nil && len(pids) > 0 {
 			match, names, perr := procpkg.PublishedContainer(port, pids)
 			if match != nil {
@@ -756,13 +759,19 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 				continue
 			}
 		}
+		if slices.Contains(pids, 1) && heldForJob(port) {
+			jobPorts = append(jobPorts, port)
+			if pids = slices.DeleteFunc(pids, func(pid int) bool { return pid == 1 }); len(pids) == 0 {
+				continue
+			}
+		}
 		if err := record(t, pids, rerr); err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, nil, nil, 0, err
 		}
 	}
 	for _, file := range spec.files {
 		if err := resolve(model.Target{Type: model.TargetFile, Value: file}); err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, nil, nil, 0, err
 		}
 	}
 	for _, name := range spec.containers {
@@ -777,7 +786,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 			containers = append(containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})
 		}
 	}
-	return only, containers, errs, code, nil
+	return only, jobPorts, containers, errs, code, nil
 }
 
 // unlistedPID explains a --pid that exists but isn't among the processes the
@@ -799,9 +808,15 @@ func unlistedPID(pid int) (string, int) {
 	return fmt.Sprintf("process %d exists but can't be read (insufficient permissions)", pid), ExitPermission
 }
 
-// gonePID, listedPIDs, kernelPID and threadGroup read the system for
+// gonePID, listedPIDs, kernelPID, threadGroup, portHolders and heldForJob
+// (whether launchd holds a port for a job) read the system for
 // resolveAllTargets; variables so tests needn't.
 var (
+	portHolders = target.Resolve
+	heldForJob  = func(port int) bool {
+		job, _ := source.SocketJobSource(port)
+		return job != nil
+	}
 	kernelPID   = procpkg.KernelPID
 	threadGroup = procpkg.ThreadGroup
 	gonePID     = procpkg.Gone

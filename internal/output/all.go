@@ -80,7 +80,11 @@ func RenderAllEntry(w io.Writer, r model.Result, i int, opts AllOptions) {
 		RenderShort(w, r, opts.Color)
 		return
 	}
-	PrintDivider(w, "pid: "+strconv.Itoa(r.Process.PID), opts.Color, i > 0)
+	label := "pid: " + strconv.Itoa(r.Process.PID)
+	if r.Target.Type == model.TargetPort { // a port launchd holds for a job
+		label = "port: " + r.Target.Value
+	}
+	PrintDivider(w, label, opts.Color, i > 0)
 	switch opts.View {
 	case AllTree:
 		PrintTree(w, r.Ancestry, r.Children, opts.Color)

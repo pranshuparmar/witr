@@ -194,7 +194,8 @@ func TestHandleResolveErrorHeldOutside(t *testing.T) {
 		if code != ExitNotFound || strings.Contains(errOut, "sudo") || !strings.Contains(errOut, "it belongs to root") || !strings.Contains(errOut, "No process") {
 			t.Errorf("wsl=%v: exit %d, stderr %q", wsl, code, errOut)
 		}
-		if wsl != strings.Contains(errOut, "another distro") {
+		// FreeBSD has no WSL, and its own hint: the kernel holds the socket.
+		if (wsl && runtime.GOOS != "freebsd") != strings.Contains(errOut, "another distro") {
 			t.Errorf("wsl=%v: stderr %q", wsl, errOut)
 		}
 	}

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,11 +59,18 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 
 	// A port launchd holds is a socket-activated job's until a connection
 	// starts the job: the job explains it, as a socket unit's service does
-	// on Linux.
+	// on Linux. launchd holds other jobs' sockets too, and runs as root for
+	// all of them, so only the port's own sockets describe it.
+	heldForJob := false
 	if cfg.Target.Type == model.TargetPort && cfg.PID == 1 {
 		if port, err := strconv.Atoi(cfg.Target.Value); err == nil {
 			if job, label := source.SocketJobSource(port); job != nil {
 				src, resolvedTarget = *job, label
+				proc.Sockets = socketsOnPort(proc.Sockets, port)
+				if len(ancestry) > 0 {
+					ancestry[len(ancestry)-1].Sockets = proc.Sockets
+				}
+				heldForJob = true
 			}
 		}
 	}
@@ -140,7 +148,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		RestartCount:    restartCount,
 		Ancestry:        ancestry,
 		Source:          src,
-		Warnings:        source.WarningsFor(ancestry, restartCount, src),
+		Warnings:        jobWarnings(source.WarningsFor(ancestry, restartCount, src), heldForJob),
 		Container:       container,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
@@ -162,4 +170,25 @@ func directChildren(snapshot []model.Process, proc model.Process) []model.Proces
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
 	return out
+}
+
+// socketsOnPort keeps the sockets on port.
+func socketsOnPort(socks []model.Socket, port int) []model.Socket {
+	var on []model.Socket
+	for _, s := range socks {
+		if s.Port == port {
+			on = append(on, s)
+		}
+	}
+	return on
+}
+
+// jobWarnings keeps, for a port launchd holds for a job that isn't running,
+// only the warning about the job's socket: the rest are about launchd itself
+// (root for every job, its CPU time, how long it has run), not the job.
+func jobWarnings(w []string, heldForJob bool) []string {
+	if !heldForJob {
+		return w
+	}
+	return slices.DeleteFunc(w, func(s string) bool { return s != source.AllInterfacesWarning })
 }

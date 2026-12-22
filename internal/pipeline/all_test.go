@@ -570,3 +570,29 @@ func TestAnalyzeAllNotesNoSuchUserOnlyWhenTheLookupSaysSo(t *testing.T) {
 		t.Errorf("notes = %q, want %q", snap.Notes, want)
 	}
 }
+
+// A port launchd holds for a job is explained as witr --port explains it, not
+// as launchd, which is listed itself only when something else asked for it.
+func TestAnalyzeAllJobPorts(t *testing.T) {
+	f := newFake()
+	f.install(t)
+	run := func(cfg AllConfig) []model.Target {
+		snap, _, err := AnalyzeAll(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []model.Target
+		for _, r := range snap.Results {
+			got = append(got, r.Target)
+		}
+		return got
+	}
+	ssh, vnc := model.Target{Type: model.TargetPort, Value: "22"}, model.Target{Type: model.TargetPort, Value: "5900"}
+	pid := func(n string) model.Target { return model.Target{Type: model.TargetPID, Value: n} }
+	if got, want := run(AllConfig{Only: map[int]bool{100: true}, JobPorts: []int{22, 5900}}), []model.Target{ssh, vnc, pid("100")}; !slices.Equal(got, want) {
+		t.Errorf("ports: %v, want %v", got, want)
+	}
+	if got, want := run(AllConfig{Only: map[int]bool{1: true}, JobPorts: []int{22}}), []model.Target{pid("1"), ssh}; !slices.Equal(got, want) {
+		t.Errorf("--pid 1 --port 22: %v, want %v", got, want)
+	}
+}

@@ -269,6 +269,13 @@ func parentExitedAt(ancestry []model.Process) int {
 	return -1
 }
 
+// RootWarning is the warning for a process running as root.
+const RootWarning = "Process is running as root"
+
+// AllInterfacesWarning is the warning for a socket listening on every
+// interface.
+const AllInterfacesWarning = "Process is listening on all interfaces"
+
 // Untraced reports whether a source of type st leaves what started the
 // process unknown. On Windows too: the session processes, whose launchers
 // exit by design, are init's, so an unknown source there is a real cut.
@@ -467,11 +474,11 @@ func WarningsFor(p []model.Process, restartCount int, src model.Source) []string
 	if IsPublicBind(last.Sockets) {
 		// All interfaces, not public: on a machine with only private
 		// addresses, binding them all exposes nothing to the internet.
-		w = append(w, "Process is listening on all interfaces")
+		w = append(w, AllInterfacesWarning)
 	}
 
 	if last.User == "root" {
-		w = append(w, "Process is running as root")
+		w = append(w, RootWarning)
 	} else if len(last.Capabilities) > 0 {
 		var dangerous []string
 		for _, cap := range last.Capabilities {

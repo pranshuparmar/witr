@@ -29,6 +29,9 @@ type AllConfig struct {
 	// Only, when set, limits the run to these PIDs: what the name, PID, port
 	// and file filters found.
 	Only map[int]bool
+	// JobPorts are the target ports whose socket launchd (PID 1) holds for a
+	// job: each is explained by its job, as witr --port explains it.
+	JobPorts []int
 	// Containers adds the processes running in these containers to Only.
 	Containers []ContainerTarget
 	Filter     snapshot.Filter
@@ -98,7 +101,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 	}
 	allowed := cfg.Only
-	if len(cfg.Containers) > 0 {
+	if len(cfg.Containers) > 0 || len(cfg.JobPorts) > 0 {
 		allowed = maps.Clone(cfg.Only)
 		if allowed == nil {
 			allowed = map[int]bool{}
@@ -113,6 +116,22 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			}
 		}
 	}
+	// The targets each process is analysed for: itself, and for launchd the
+	// ports it holds for jobs, alone when nothing else asked for launchd.
+	targetsOf := func(pid int) []model.Target {
+		self := model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}
+		if pid != 1 || len(cfg.JobPorts) == 0 {
+			return []model.Target{self}
+		}
+		var out []model.Target
+		if allowed[1] {
+			out = append(out, self)
+		}
+		for _, port := range cfg.JobPorts {
+			out = append(out, model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)})
+		}
+		return out
+	}
 
 	snap.Total = len(pids)
 	if cfg.OnStart != nil {
@@ -123,7 +142,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		if ours[p.PID] {
 			continue
 		}
-		if allowed != nil && !allowed[p.PID] {
+		if allowed != nil && !allowed[p.PID] && (p.PID != 1 || len(cfg.JobPorts) == 0) {
 			continue
 		}
 		targeted++
@@ -140,12 +159,22 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 
 	unknownOwners := 0
 	var owners []string // the users the analysed processes run as
+	type entry struct {
+		model.Process
+		target model.Target
+	}
+	var entries []entry
 	for _, p := range todo {
+		for _, t := range targetsOf(p.PID) {
+			entries = append(entries, entry{p, t})
+		}
+	}
+	for _, p := range entries {
 		res, err := analyze(AnalyzeConfig{
 			PID:     p.PID,
 			Verbose: cfg.Verbose,
 			Tree:    cfg.Tree,
-			Target:  model.Target{Type: model.TargetPID, Value: strconv.Itoa(p.PID)},
+			Target:  p.target,
 		})
 		if err != nil {
 			if !gone(p.PID) {
