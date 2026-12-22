@@ -259,24 +259,47 @@ func elevateHint() string {
 	return "run witr with sudo"
 }
 
+// hostOS is the system witr runs on, which says why a container's processes
+// can't be listed. A variable for tests.
+var hostOS = runtime.GOOS
+
 // hiddenContainer is the error for a container whose processes this host
 // can't see, such as one in Docker Desktop's VM. It points to the main
-// command, which shows such a container from what its runtime reports.
+// command, which shows such a container from what its runtime reports. On
+// macOS and Windows, which tie no process to a container, it says why.
 func hiddenContainer(c ContainerTarget) model.SnapshotError {
 	name := c.Match.Name
 	if name == "" {
 		name = model.ShortContainerID(c.Match.ID)
 	}
-	if c.Target.Type == model.TargetPort {
+	byPort := c.Target.Type == model.TargetPort
+	var why string
+	switch hostOS {
+	case "darwin":
+		why = "runs in a virtual machine, as containers do on macOS"
+		if !byPort {
+			why += ", so its processes aren't visible from here"
+		}
+	case "windows":
+		why = "has no process witr can tie to it on Windows (Linux containers run in a virtual machine there)"
+	}
+	if byPort {
+		which := "whose processes aren't visible from here"
+		if why != "" {
+			which = "which " + why
+		}
 		return model.SnapshotError{
 			Target: &model.Target{Type: model.TargetPort, Value: c.Target.Value},
-			Error: fmt.Sprintf("port %s is published by container %s, whose processes aren't visible from here; witr --port %s shows the container",
-				c.Target.Value, name, c.Target.Value),
+			Error: fmt.Sprintf("port %s is published by container %s, %s; witr --port %s shows the container",
+				c.Target.Value, name, which, c.Target.Value),
 		}
+	}
+	if why == "" {
+		why = "has no process visible from here"
 	}
 	return model.SnapshotError{
 		Target: &model.Target{Type: model.TargetContainer, Value: name},
-		Error:  fmt.Sprintf("container %s has no process visible from here; witr --container %s shows the container", name, name),
+		Error:  fmt.Sprintf("container %s %s; witr --container %s shows the container", name, why, name),
 	}
 }
 

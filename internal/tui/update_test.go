@@ -871,7 +871,7 @@ func TestPortsTabHiddenOwnerRow(t *testing.T) {
 		row := m.portDetailTable.SelectedRow()
 		want := "owning process not visible"
 		if hidden {
-			want = "run witr with sudo to see it"
+			want = "sudo may show it"
 		}
 		if len(row) != 4 || strings.TrimSpace(row[0]) != "-" || row[1] != "postgres" || row[3] != want {
 			t.Errorf("hidden=%v: row %q, want user postgres and %q", hidden, row, want)
@@ -897,10 +897,10 @@ func TestHintsNameTheCapabilityForRootWithoutPtrace(t *testing.T) {
 		m.ports = []model.OpenPort{{Port: 5432, Protocol: "TCP", Address: "127.0.0.1", State: "LISTEN", User: "postgres"}}
 		m.updatePortTable()
 		m.updatePortDetails()
-		if row := m.portDetailTable.SelectedRow(); len(row) != 4 || row[3] != "run witr with "+access+" to see it" {
+		if row := m.portDetailTable.SelectedRow(); len(row) != 4 || row[3] != access+" may show it" {
 			t.Errorf("lacks=%v: owner row %q, want it to name %s", lacks, row, access)
 		}
-		if view := ansi.Strip(m.render()); !strings.Contains(view, "(use "+access+" to see all owners)") {
+		if view := ansi.Strip(m.render()); !strings.Contains(view, "("+access+" may show more owners)") {
 			t.Errorf("lacks=%v: the Ports footer doesn't name %s:\n%s", lacks, access, view)
 		}
 		if lacks {

@@ -391,10 +391,12 @@ func hiddenListenersNote(n int, users []string) string {
 	if n == 1 {
 		what = "1 listening socket belongs to a process"
 	}
+	// May, not will: a socket held from outside this system (another WSL
+	// distro, a VM, the kernel) has no owner here even for root.
 	if rootLacksPtrace() {
-		return what + " witr can't see" + owners + "; run witr with CAP_SYS_PTRACE to include them"
+		return what + " witr can't see" + owners + "; running witr with CAP_SYS_PTRACE may include them"
 	}
-	return what + " witr can't see" + owners + "; run witr with sudo to include them"
+	return what + " witr can't see" + owners + "; running witr with sudo may include them"
 }
 
 // allView picks the view with the main command's precedence: --env first,
@@ -517,10 +519,24 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 // variable (--pid "$PID") must not quietly lose the filter and match every
 // process.
 func stringsFlag(cmd *cobra.Command, name string) []string {
-	if p, ok := cmd.Flags().Lookup(name).Value.(*pathsValue); ok {
+	flag := cmd.Flags().Lookup(name)
+	if p, ok := flag.Value.(*pathsValue); ok {
 		return slices.Clone(*p) // paths as given, empty ones included
 	}
-	values, _ := cmd.Flags().GetStringSlice(name)
+	// The values as parsed: GetStringSlice reads them back through the
+	// flag's CSV text, where a value of only empty fields ("" as typed, as jq
+	// prints an empty string) comes back as no value at all.
+	var values []string
+	switch v := flag.Value.(type) {
+	case *emptyAware:
+		if s, ok := v.Value.(pflag.SliceValue); ok {
+			values = s.GetSlice()
+		}
+	case pflag.SliceValue:
+		values = v.GetSlice()
+	default:
+		values, _ = cmd.Flags().GetStringSlice(name)
+	}
 	out := make([]string, 0, len(values)+1)
 	for _, v := range values {
 		out = append(out, strings.TrimSpace(v))

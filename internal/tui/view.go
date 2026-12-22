@@ -218,7 +218,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 		hint := ""
 		if ownersHidden() {
-			hint = fmt.Sprintf(" (use %s to see all owners)", moreAccess())
+			hint = fmt.Sprintf(" (%s may show more owners)", moreAccess())
 		}
 		helpText = fmt.Sprintf("Total: %d [%s]%s | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll", len(m.portTable.Rows()), filterStatus, hint)
 	case tabContainers:

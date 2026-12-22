@@ -442,3 +442,21 @@ func TestEnvPublishedPort(t *testing.T) {
 		}
 	}
 }
+
+// The sudo hint's command can be pasted: each argument stays one word, and
+// nothing in it runs.
+func TestSudoCommand(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"witr", "--port", "5432"}, "sudo witr --port 5432"},
+		{[]string{"/usr/local/bin/witr", "--file", "/tmp/MinGW Makefiles.rst"}, "sudo /usr/local/bin/witr --file '/tmp/MinGW Makefiles.rst'"},
+		{[]string{"witr", "$(rm -rf ~)"}, `sudo witr '$(rm -rf ~)'`},
+		{[]string{"witr", "it's"}, `sudo witr 'it'\''s'`},
+	} {
+		if got := sudoCommand(tc.args); got != tc.want {
+			t.Errorf("sudoCommand(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}

@@ -150,6 +150,14 @@ func TestParseAllSpec(t *testing.T) {
 		{[]string{"--user", "", "--pid", "1"}, nil, "invalid user: must not be empty"},
 		{[]string{"--source="}, nil, `invalid source "": use one of ` + strings.Join(sourceTypes(), ", ")},
 		{[]string{"--since", ""}, nil, `invalid --since "": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`},
+		// "" as typed (jq prints an empty string so) is a list of one empty
+		// value, as pflag parses it, not an empty list.
+		{[]string{"--pid", `""`}, &model.Target{Type: model.TargetPID}, `invalid pid "": must be a positive integer`},
+		{[]string{"--port", `""`}, &model.Target{Type: model.TargetPort}, `invalid port "": must be between 1 and 65535`},
+		{[]string{"--container", `""`}, &model.Target{Type: model.TargetContainer}, "invalid container: must not be empty"},
+		{[]string{"--parent", `""`}, nil, `invalid parent "": must be a positive integer`},
+		{[]string{"--user", `""`, "--pid", "1"}, nil, "invalid user: must not be empty"},
+		{[]string{"--source", `""`}, nil, `invalid source "": use one of ` + strings.Join(sourceTypes(), ", ")},
 	} {
 		_, err := parseAllSpec(allFlagsCmd(t, tc.args...), nil, appFlags{}, now)
 		var bad *filterError
@@ -204,11 +212,11 @@ func TestSourceTypesCoverDetection(t *testing.T) {
 
 func TestHiddenListenersNote(t *testing.T) {
 	got := hiddenListenersNote(3, []string{"postgres", "root"})
-	want := "3 listening sockets belong to processes witr can't see (owned by postgres, root); run witr with sudo to include them"
+	want := "3 listening sockets belong to processes witr can't see (owned by postgres, root); running witr with sudo may include them"
 	if got != want {
 		t.Errorf("got %q", got)
 	}
-	if got := hiddenListenersNote(1, nil); got != "1 listening socket belongs to a process witr can't see; run witr with sudo to include them" {
+	if got := hiddenListenersNote(1, nil); got != "1 listening socket belongs to a process witr can't see; running witr with sudo may include them" {
 		t.Errorf("one socket, no owners known: %q", got)
 	}
 	// Root without CAP_SYS_PTRACE (a container's, by default): sudo can't
@@ -216,7 +224,7 @@ func TestHiddenListenersNote(t *testing.T) {
 	orig := rootLacksPtrace
 	defer func() { rootLacksPtrace = orig }()
 	rootLacksPtrace = func() bool { return true }
-	if got := hiddenListenersNote(1, []string{"postgres"}); got != "1 listening socket belongs to a process witr can't see (owned by postgres); run witr with CAP_SYS_PTRACE to include them" {
+	if got := hiddenListenersNote(1, []string{"postgres"}); got != "1 listening socket belongs to a process witr can't see (owned by postgres); running witr with CAP_SYS_PTRACE may include them" {
 		t.Errorf("root without CAP_SYS_PTRACE: %q", got)
 	}
 }

@@ -299,6 +299,8 @@ func TestAnalyzeAllFilters(t *testing.T) {
 
 func TestAnalyzeAllContainerWithNothingVisible(t *testing.T) {
 	newFake().install(t)
+	defer func(os string) { hostOS = os }(hostOS)
+	hostOS = "linux"
 	snap, targeted, _ := AnalyzeAll(AllConfig{Containers: inContainer(&model.ContainerMatch{ID: "gone", Name: "db"})})
 	db := model.Target{Type: model.TargetContainer, Value: "db"}
 	want := model.SnapshotError{Target: &db, Error: "container db has no process visible from here; witr --container db shows the container"}
@@ -319,6 +321,34 @@ func TestAnalyzeAllContainerWithNothingVisible(t *testing.T) {
 	snap, _, _ = AnalyzeAll(AllConfig{Containers: inContainer(&model.ContainerMatch{ID: id})})
 	if len(snap.Errors) != 1 || snap.Errors[0].Error != "container abababababab has no process visible from here; witr --container abababababab shows the container" {
 		t.Errorf("unnamed container: %+v", snap.Errors)
+	}
+}
+
+// macOS and Windows tie no process to a container: the error says why.
+func TestHiddenContainerSaysWhy(t *testing.T) {
+	defer func(os string) { hostOS = os }(hostOS)
+	db := ContainerTarget{Match: &model.ContainerMatch{ID: "x", Name: "db"}, Target: model.Target{Type: model.TargetContainer, Value: "db"}}
+	redis := ContainerTarget{Match: &model.ContainerMatch{ID: "y", Name: "redis"}, Target: model.Target{Type: model.TargetPort, Value: "6379"}}
+	for _, tc := range []struct {
+		os, container, port string
+	}{
+		{"darwin",
+			"container db runs in a virtual machine, as containers do on macOS, so its processes aren't visible from here; witr --container db shows the container",
+			"port 6379 is published by container redis, which runs in a virtual machine, as containers do on macOS; witr --port 6379 shows the container"},
+		{"windows",
+			"container db has no process witr can tie to it on Windows (Linux containers run in a virtual machine there); witr --container db shows the container",
+			"port 6379 is published by container redis, which has no process witr can tie to it on Windows (Linux containers run in a virtual machine there); witr --port 6379 shows the container"},
+		{"freebsd",
+			"container db has no process visible from here; witr --container db shows the container",
+			"port 6379 is published by container redis, whose processes aren't visible from here; witr --port 6379 shows the container"},
+	} {
+		hostOS = tc.os
+		if got := hiddenContainer(db).Error; got != tc.container {
+			t.Errorf("%s container:\n got %q\nwant %q", tc.os, got, tc.container)
+		}
+		if got := hiddenContainer(redis).Error; got != tc.port {
+			t.Errorf("%s port:\n got %q\nwant %q", tc.os, got, tc.port)
+		}
 	}
 }
 

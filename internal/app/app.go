@@ -766,6 +766,18 @@ func portUnheld(err error, t model.Target) bool {
 		classifyLookupError(err, t) == ExitNotFound
 }
 
+// sudoCommand is the command line args ran, under sudo, quoted so that it can
+// be pasted: a path with spaces stays one argument, and $(…) in a name isn't
+// run.
+func sudoCommand(args []string) string {
+	words := make([]string, 0, len(args)+1)
+	words = append(words, "sudo")
+	for _, a := range args {
+		words = append(words, shellQuote(a))
+	}
+	return strings.Join(words, " ")
+}
+
 // resolveFailure explains a failed lookup of t, for witr and witr all alike:
 // brief is the message for JSON and witr all's errors, full adds the next step
 // for text, and code is the exit code.
@@ -775,7 +787,7 @@ func resolveFailure(t model.Target, err error) (brief, full string, code int) {
 		if rootLacksPtrace() {
 			return msg + " (needs CAP_SYS_PTRACE)", msg + "\n\n" + ptraceHint, ExitPermission
 		}
-		return msg + " (try sudo)", fmt.Sprintf("%s\n\n%s Try running with sudo:\n  sudo %s", msg, why, strings.Join(os.Args, " ")), ExitPermission
+		return msg + " (try sudo)", fmt.Sprintf("%s\n\n%s Try running with sudo:\n  %s", msg, why, sudoCommand(os.Args)), ExitPermission
 	}
 	switch {
 	case errors.Is(err, target.ErrUnsupported):
