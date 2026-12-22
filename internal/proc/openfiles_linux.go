@@ -18,7 +18,9 @@ import (
 // searching for and dominate the raw count.
 //
 // Type is set to "OPEN" and Mode is derived from /proc/<pid>/fdinfo flags
-// when readable; missing fdinfo just leaves Mode empty.
+// when readable; missing fdinfo just leaves Mode empty. The program a process
+// runs is listed too, with no mode, as lsof lists it on macOS: it's the
+// file a "Text file busy" error is about.
 func ListAllOpenFiles() []*model.LockedFile {
 	procDirs, err := os.ReadDir("/proc")
 	if err != nil {
@@ -35,6 +37,10 @@ func ListAllOpenFiles() []*model.LockedFile {
 		pid, err := strconv.Atoi(d.Name())
 		if err != nil || pid <= 0 {
 			continue
+		}
+
+		if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); err == nil && isInterestingFile(exe) {
+			out = append(out, &model.LockedFile{PID: pid, Process: lockProcessName(pid, commCache), Path: exe, Type: "OPEN"})
 		}
 
 		fdDir := fmt.Sprintf("/proc/%d/fd", pid)

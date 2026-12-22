@@ -27,7 +27,7 @@ func TestParseOpenDescriptors(t *testing.T) {
 		descriptorRecord(4, kfTypeVnode, kfFlagWrite, "/var/log/x.log"),
 		descriptorRecord(5, 2, kfFlagRead|kfFlagWrite, ""), // a socket
 	)
-	want := []openDescriptor{{"/dev/null", "RW"}, {"/var/db/my file.db", "R"}, {"/var/log/x.log", "W"}}
+	want := []openDescriptor{{"/usr/sbin/x", ""}, {"/dev/null", "RW"}, {"/var/db/my file.db", "R"}, {"/var/log/x.log", "W"}}
 	if got := parseOpenDescriptors(buf); !slices.Equal(got, want) {
 		t.Errorf("parseOpenDescriptors = %+v, want %+v", got, want)
 	}
@@ -50,5 +50,19 @@ func TestListAllOpenFilesLive(t *testing.T) {
 		return l.PID == os.Getpid() && l.Path == path && l.Mode == "RW"
 	}) {
 		t.Errorf("ListAllOpenFiles has no RW entry for %q under PID %d", path, os.Getpid())
+	}
+}
+
+// The test's own program is among its open files, as Linux lists
+// /proc/PID/exe, so the Locks tab finds a running program.
+func TestListAllOpenFilesProgram(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	if !slices.ContainsFunc(ListAllOpenFiles(), func(l *model.LockedFile) bool {
+		return l.PID == os.Getpid() && l.Path == exe
+	}) {
+		t.Errorf("ListAllOpenFiles has no entry for the test's program %q", exe)
 	}
 }

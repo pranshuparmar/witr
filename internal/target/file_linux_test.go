@@ -31,6 +31,26 @@ func TestResolveFileByHardLink(t *testing.T) {
 	}
 }
 
+// A process running the file as its program holds it (the "Text file busy"
+// case) without a descriptor: found by the executable's name, or by its
+// inode under another name.
+func TestResolveFileRunningProgram(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	if pids, err := ResolveFile(exe); err != nil || !slices.Contains(pids, os.Getpid()) {
+		t.Errorf("ResolveFile(%s) = %v, %v; want this process (%d), which runs it", exe, pids, err, os.Getpid())
+	}
+	link := filepath.Join(t.TempDir(), "linked")
+	if err := os.Link(exe, link); err != nil {
+		t.Skipf("can't hard-link the test binary here: %v", err)
+	}
+	if pids, err := ResolveFile(link); err != nil || !slices.Contains(pids, os.Getpid()) {
+		t.Errorf("ResolveFile(%s) = %v, %v; want this process (%d), which runs it as %s", link, pids, err, os.Getpid(), exe)
+	}
+}
+
 // A descriptor on want's filesystem with want's inode, or no inode before
 // Linux 5.14, is stat'ed to confirm it; one elsewhere is never stat'ed.
 func TestSameOpenFile(t *testing.T) {

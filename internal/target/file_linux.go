@@ -14,9 +14,10 @@ import (
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
-// ResolveFile finds the processes that have the file open. A Unix socket's
-// are the processes with a socket bound to it: a socket's descriptor links
-// to "socket:[inode]", not to its file.
+// ResolveFile finds the processes that have the file open or run it as their
+// program (what "Text file busy" is about). A Unix socket's are the processes
+// with a socket bound to it: a socket's descriptor links to "socket:[inode]",
+// not to its file.
 func ResolveFile(path string) ([]int, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
@@ -54,6 +55,10 @@ func ResolveFile(path string) ([]int, error) {
 		}
 		pid, err := strconv.Atoi(d.Name())
 		if err != nil {
+			continue
+		}
+		if runsFile(pid, realPath, absPath, want, wantOK) {
+			pids = append(pids, pid)
 			continue
 		}
 
@@ -98,6 +103,27 @@ func ResolveFile(path string) ([]int, error) {
 	}
 
 	return pids, nil
+}
+
+// runsFile reports whether pid's executable is the file. The link names it as
+// its process sees it, so a container's program can share the path of
+// another file here: where the file's device and inode can be read, they
+// decide, which also finds it under another name (a hard link, a bind
+// mount); otherwise the name does. The stat takes the attributes the kernel
+// holds (AT_STATX_DONT_SYNC), so a dead network mount can't block it.
+func runsFile(pid int, realPath, absPath string, want wanted, wantOK bool) bool {
+	exe := "/proc/" + strconv.Itoa(pid) + "/exe"
+	link, err := os.Readlink(exe)
+	if err != nil {
+		return false
+	}
+	if wantOK {
+		var stx unix.Statx_t
+		if unix.Statx(unix.AT_FDCWD, exe, unix.AT_STATX_DONT_SYNC, unix.STATX_INO, &stx) == nil {
+			return unix.Mkdev(stx.Dev_major, stx.Dev_minor) == uint64(want.st.Dev) && stx.Ino == uint64(want.st.Ino)
+		}
+	}
+	return link == realPath || link == absPath
 }
 
 // wanted is the file ResolveFile looks for: its stat, and the device of the
