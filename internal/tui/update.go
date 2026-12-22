@@ -231,7 +231,7 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 
 	isDoubleClick := false
 	if isClick {
-		clickDuration := time.Since(m.lastClickTime)
+		clickDuration := clickNow().Sub(m.lastClickTime)
 		if clickDuration < doubleClickThreshold {
 			distX := m.lastClickX - msg.X
 			distY := m.lastClickY - msg.Y
@@ -245,7 +245,7 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 				isDoubleClick = true
 			}
 		}
-		m.lastClickTime = time.Now()
+		m.lastClickTime = clickNow()
 		m.lastClickX = msg.X
 		m.lastClickY = msg.Y
 	}

@@ -15,7 +15,7 @@ name: Playground
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
     paths: ['docs/**', 'i18n/**', 'internal/**', 'cmd/**', 'pkg/**', 'go.mod', 'go.sum', 'vendor/**', '.github/workflows/playground.yml']
   pull_request:
     paths: ['docs/**', 'i18n/**', 'internal/**', 'cmd/**', 'pkg/**', 'go.mod', 'go.sum', 'vendor/**', '.github/workflows/playground.yml']

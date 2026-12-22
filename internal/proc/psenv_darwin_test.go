@@ -35,14 +35,14 @@ ko_KR.UTF-8)
 esac
 case "$*" in
 *comm=*)
-	printf '%s\n' " 4242 /usr/local/bin/witrtest"
+	printf '%s\n' " 999999 /usr/local/bin/witrtest"
 	;;
 *'%cpu=,rss='*)
 	printf '%s\n' "  $cpu 20480"
 	;;
 *)
 	printf '%s\n' "  PID  PPID USER     STARTED  %CPU   RSS %MEM ARGS"
-	printf '%s\n' " 4242     1 testuser $lstart $cpu 20480 $mem /usr/local/bin/witrtest --serve"
+	printf '%s\n' " 999999     1 testuser $lstart $cpu 20480 $mem /usr/local/bin/witrtest --serve"
 	;;
 esac
 `
@@ -112,7 +112,7 @@ func TestGetCPUAndMemoryUsageIgnoresCallerLocale(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			installFakePS(t, locale)
 
-			cpu, mem, err := getCPUAndMemoryUsage(4242)
+			cpu, mem, err := getCPUAndMemoryUsage(999999)
 			if err != nil {
 				t.Fatalf("getCPUAndMemoryUsage() error = %v", err)
 			}

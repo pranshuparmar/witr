@@ -52,3 +52,7 @@ const (
 	slowFraction       = 0.6              // refresh over this fraction of interval => slow
 	fastFraction       = 0.3              // refresh under this fraction => fast
 )
+
+// clickNow reads the clock that times double clicks. The tests stop it, so
+// two clicks they send back to back are a double click on a busy machine too.
+var clickNow = time.Now
