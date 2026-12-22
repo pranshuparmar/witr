@@ -19,21 +19,14 @@ func GetResourceContext(pid int) *model.ResourceContext {
 	// Could potentially check CPU temperature via sysctl dev.cpu.*.temperature
 	// but this is not process-specific
 
-	ctx := &model.ResourceContext{}
-
+	// MemoryUsage, shown as Private memory, stays unset: ps gives only the
+	// resident size, already the Resident line, and private memory is
+	// several times smaller.
 	if fields := cpuAndRSS(pid); len(fields) >= 2 {
 		if cpu, err := strconv.ParseFloat(fields[0], 64); err == nil {
-			ctx.CPUUsage = cpu
-		}
-		if rssKB, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
-			ctx.MemoryUsage = rssKB * 1024
+			return &model.ResourceContext{CPUUsage: cpu}
 		}
 	}
-
-	if ctx.CPUUsage > 0 || ctx.MemoryUsage > 0 {
-		return ctx
-	}
-
 	return nil
 }
 

@@ -38,7 +38,7 @@ func richVerboseResult() model.Result {
 		Ancestry:        []model.Process{{PID: 1, Command: "systemd"}, proc},
 		Source:          model.Source{Type: model.SourceSystemd, Name: "nginx.service"},
 		Warnings:        []string{"Process is running as root"},
-		ResourceContext: &model.ResourceContext{CPUUsage: 85.0, MemoryUsage: 40 * 1024 * 1024, PreventsSleep: true, ThermalState: "Heavy"},
+		ResourceContext: &model.ResourceContext{CPUUsage: 85.0, MemoryUsage: 40 * 1024 * 1024, PreventsSleep: true, SleepHeld: "idle sleep", ThermalState: "Heavy"},
 		FileContext:     &model.FileContext{OpenFiles: 90, FileLimit: 100, LockedFiles: []string{"/var/run/a.lock", "/var/run/b.lock"}},
 		SocketInfo:      &model.SocketInfo{State: "TIME_WAIT", Explanation: "waiting for delayed packets", Workaround: "use SO_REUSEADDR"},
 		Children:        []model.Process{{PID: 2000, Command: "worker"}},
@@ -68,7 +68,7 @@ func TestRenderStandardPlainVerbose(t *testing.T) {
 	out := buf.String()
 
 	for _, want := range []string{
-		"CPU (avg)   :", "Memory:", "I/O Statistics", "Open Files  :",
+		"CPU (avg)   :", "Energy      : Preventing idle sleep\n", "Memory:", "I/O Statistics", "Open Files  :",
 		fdLabel() + ":", "Socket      :", "Threads: 4", "Children of nginx",
 	} {
 		if !strings.Contains(out, want) {

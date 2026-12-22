@@ -442,10 +442,14 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			}
 
 			if r.ResourceContext.PreventsSleep {
+				held := r.ResourceContext.SleepHeld
+				if held == "" {
+					held = "sleep"
+				}
 				if colorEnabled {
-					out.Printf("%sEnergy%s      : %sPreventing system sleep%s\n", ColorRed, ColorReset, ColorDimYellow, ColorReset)
+					out.Printf("%sEnergy%s      : %sPreventing %s%s\n", ColorRed, ColorReset, ColorDimYellow, held, ColorReset)
 				} else {
-					out.Printf("Energy      : Preventing system sleep\n")
+					out.Printf("Energy      : Preventing %s\n", held)
 				}
 			}
 

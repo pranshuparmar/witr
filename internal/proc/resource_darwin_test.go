@@ -32,6 +32,9 @@ Listed by owning process:
    pid 85279(caffeinate): [0x000178490001961b] 00:00:01 PreventUserIdleSystemSleep named: "caffeinate command-line tool"
 	Details: caffeinate asserting on behalf of '/bin/sleep' (pid 85277)
 	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 85279(caffeinate): [0x000178490001961d] 00:00:01 PreventSystemSleep named: "caffeinate command-line tool"
+	Details: caffeinate asserting on behalf of '/bin/sleep' (pid 85277)
+   pid 86000(caffeinate): [0x000178490001961e] 00:00:01 PreventUserIdleDisplaySleep named: "caffeinate command-line tool"
 Kernel Assertions: 0x104=USB,MAGICWAKE
    id=593  level=255 0x4=USB creat= description=com.apple.usb.externaldevice.10320000 owner=Barcode Reader
    pid 9999(fake): [0x0000000000000001] 00:00:01 PreventSystemSleep named: "after the section"
@@ -45,13 +48,24 @@ Kernel Assertions: 0x104=USB,MAGICWAKE
 // requester don't count.
 func TestSleepPreventers(t *testing.T) {
 	got := slices.Sorted(maps.Keys(sleepPreventers(samplePmsetAssertions)))
-	want := []int{427, 638, 58299, 59103, 85277, 85279, 85294, 85295}
+	want := []int{427, 638, 58299, 59103, 85277, 85279, 85294, 85295, 86000}
 	if !slices.Equal(got, want) {
 		t.Errorf("sleepPreventers = %v, want %v", got, want)
 	}
 	for _, pid := range []int{0, 1, 12, 30, 37, 51, 484, 7777, 9999} {
-		if sleepPreventers(samplePmsetAssertions)[pid] {
+		if sleepPreventers(samplePmsetAssertions)[pid] != 0 {
 			t.Errorf("pid %d counted as preventing sleep", pid)
+		}
+	}
+	// What each holds off: caffeinate -i is idle sleep only, -s adds system
+	// sleep on AC power, -d the display.
+	for pid, want := range map[int]string{
+		85295: "idle sleep", 85294: "idle sleep", 59103: "idle sleep",
+		85279: "idle sleep, system sleep on AC power", 85277: "idle sleep, system sleep on AC power",
+		86000: "display and idle sleep",
+	} {
+		if got := sleepPreventers(samplePmsetAssertions)[pid].String(); got != want {
+			t.Errorf("pid %d holds off %q, want %q", pid, got, want)
 		}
 	}
 	if len(sleepPreventers("")) != 0 || len(sleepPreventers("Assertion status system-wide:\n   PreventSystemSleep 1\n")) != 0 {
@@ -60,10 +74,10 @@ func TestSleepPreventers(t *testing.T) {
 }
 
 func TestSleepAssertion(t *testing.T) {
-	for kind, want := range map[string]bool{
-		"PreventUserIdleSystemSleep": true, "PreventUserIdleDisplaySleep": true, "PreventSystemSleep": true,
-		"NoIdleSleepAssertion": true, "NoDisplaySleepAssertion": true, "InternalPreventSleep": true,
-		"UserIsActive": false, "BackgroundTask": false, "ApplePushServiceTask": false,
+	for kind, want := range map[string]sleepHold{
+		"PreventUserIdleSystemSleep": holdIdle, "PreventUserIdleDisplaySleep": holdDisplay, "PreventSystemSleep": holdSystemOnAC,
+		"NoIdleSleepAssertion": holdIdle, "NoDisplaySleepAssertion": holdDisplay, "InternalPreventSleep": holdIdle,
+		"UserIsActive": 0, "BackgroundTask": 0, "ApplePushServiceTask": 0,
 	} {
 		if got := sleepAssertion(kind); got != want {
 			t.Errorf("sleepAssertion(%q) = %v, want %v", kind, got, want)
