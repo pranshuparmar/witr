@@ -293,6 +293,32 @@ func TestResolveAncestryDetectsAdoption(t *testing.T) {
 	}
 }
 
+// PID 1 of a small VM or container can be in session 0, which on Linux is a
+// session like any other; elsewhere 0 means it couldn't be read.
+func TestResolveAncestryAdoptedByInitInSessionZero(t *testing.T) {
+	now := time.Now()
+	for _, tt := range []struct {
+		name    string
+		session int
+		want    bool
+	}{
+		{"launching shell exited", 250, runtime.GOOS == "linux"},
+		{"session leader", 300, false},
+		{"started by init itself", 0, false},
+	} {
+		chain, err := resolveAncestry(300, processMapReader(map[int]model.Process{
+			1:   {PID: 1, Command: "init", StartedAt: now.Add(-3 * time.Hour)},
+			300: {PID: 300, PPID: 1, Session: tt.session, StartedAt: now.Add(-time.Hour)},
+		}), allGone)
+		if err != nil || len(chain) != 2 {
+			t.Fatalf("%s: chain = %+v, %v", tt.name, chain, err)
+		}
+		if got := chain[1].ParentExited; got != tt.want {
+			t.Errorf("%s: ParentExited = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
 // A parent that starts a child and then a session of its own (setsid) is
 // in another session than its child, as an adopter is, but it's alive and the
 // child's real parent: only a parent that adopts orphans counts as adopting.

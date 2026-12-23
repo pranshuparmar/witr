@@ -10,7 +10,7 @@
     "Command": "node",
     "Cmdline": "node /home/pranshu/projects/shop/node_modules/.bin/vite",
     "Exe": "/usr/bin/node",
-    "StartedAt": "2026-12-23T09:07:47.242Z",
+    "StartedAt": "2026-12-23T09:22:49.13Z",
     "User": "pranshu",
     "CPUPercent": 3.1,
     "MemoryRSS": 268435456,
@@ -44,17 +44,7 @@
       "RSS": 268435456,
       "VMSMB": 941.900559425354,
       "RSSMB": 256,
-      "Shared": 33554432,
-      "Text": 0,
-      "Lib": 0,
-      "Data": 0,
-      "Dirty": 0
-    },
-    "IO": {
-      "ReadBytes": 0,
-      "WriteBytes": 0,
-      "ReadOps": 0,
-      "WriteOps": 0
+      "Shared": 33554432
     },
     "FDCount": 61,
     "FDLimit": 1024,
@@ -71,7 +61,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-12-20T10:37:47.242Z",
+      "StartedAt": "2026-12-20T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -84,24 +74,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2200,
@@ -109,7 +82,7 @@
       "Command": "systemd",
       "Cmdline": "/lib/systemd/systemd --user",
       "Exe": "/usr/lib/systemd/systemd",
-      "StartedAt": "2026-12-22T10:37:47.242Z",
+      "StartedAt": "2026-12-22T10:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 11534336,
@@ -122,24 +95,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2280,
@@ -147,7 +103,7 @@
       "Command": "gnome-terminal-",
       "Cmdline": "/usr/lib/gnome-terminal-server",
       "Exe": "/usr/libexec/gnome-terminal-server",
-      "StartedAt": "2026-12-22T11:37:47.242Z",
+      "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0.5,
       "MemoryRSS": 71303168,
@@ -160,24 +116,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2281,
@@ -185,7 +124,7 @@
       "Command": "bash",
       "Cmdline": "bash",
       "Exe": "/usr/bin/bash",
-      "StartedAt": "2026-12-22T11:37:47.242Z",
+      "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 6291456,
@@ -198,24 +137,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2400,
@@ -223,7 +145,7 @@
       "Command": "node",
       "Cmdline": "node /home/pranshu/projects/shop/node_modules/.bin/vite",
       "Exe": "/usr/bin/node",
-      "StartedAt": "2026-12-23T09:07:47.242Z",
+      "StartedAt": "2026-12-23T09:22:49.13Z",
       "User": "pranshu",
       "CPUPercent": 3.1,
       "MemoryRSS": 268435456,
@@ -257,17 +179,7 @@
         "RSS": 268435456,
         "VMSMB": 941.900559425354,
         "RSSMB": 256,
-        "Shared": 33554432,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
+        "Shared": 33554432
       },
       "FDCount": 61,
       "FDLimit": 1024,
@@ -284,7 +196,7 @@
       "Command": "esbuild",
       "Cmdline": "/home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.23.0 --ping",
       "Exe": "/home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild",
-      "StartedAt": "2026-12-23T09:07:47.242Z",
+      "StartedAt": "2026-12-23T09:22:49.13Z",
       "User": "pranshu",
       "CPUPercent": 1.4,
       "MemoryRSS": 35651584,
@@ -297,24 +209,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     }
   ],
   "Source": {
@@ -342,8 +237,7 @@
     "PreventsSleep": false,
     "ThermalState": "",
     "AppNapped": false,
-    "CPUUsage": 3.1,
-    "MemoryUsage": 0
+    "CPUUsage": 3.1
   },
   "FileContext": null
 }

@@ -1524,17 +1524,21 @@ function processJSON(p, engine, extended = null) {
   if (p.securityModule) o.SecurityModule = p.securityModule;
   if (p.securityLabel) o.SecurityLabel = p.securityLabel;
   if (p.integrityLevel) o.IntegrityLevel = p.integrityLevel;
-  const m = extended ? mem : {};
-  const vms = m.vms || 0;
-  const rss = m.rss || 0;
-  o.Memory = {
-    VMS: vms, RSS: rss,
-    VMSMB: vms / (1024 * 1024), RSSMB: rss / (1024 * 1024),
-    Shared: m.shared || 0, Text: m.text || 0, Lib: 0, Data: m.data || 0, Dirty: m.dirty || 0,
-  };
-  const io = (extended && p.io) || {};
-  o.IO = { ReadBytes: io.readBytes || 0, WriteBytes: io.writeBytes || 0, ReadOps: io.readOps || 0, WriteOps: io.writeOps || 0 };
   if (extended) {
+    // What wasn't read is left out (Go's omitzero and omitempty).
+    const given = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v));
+    if (Object.values(mem).some(Boolean)) {
+      const vms = mem.vms || 0;
+      const rss = mem.rss || 0;
+      o.Memory = {
+        VMS: vms, RSS: rss, VMSMB: vms / (1024 * 1024), RSSMB: rss / (1024 * 1024),
+        ...given({ Shared: mem.shared, Text: mem.text, Data: mem.data, Dirty: mem.dirty }),
+      };
+    }
+    const io = p.io || {};
+    if (Object.values(io).some(Boolean)) {
+      o.IO = { ReadBytes: io.readBytes || 0, WriteBytes: io.writeBytes || 0, ...given({ ReadOps: io.readOps, WriteOps: io.writeOps }) };
+    }
     if (p.fdCount) o.FDCount = p.fdCount;
     if (p.fdLimit) o.FDLimit = p.fdLimit;
     if (extended.children.length) o.Children = extended.children.map((c) => c.pid);
@@ -1585,7 +1589,7 @@ function resultObject(r, engine) {
   const si = r.socketInfo;
   o.SocketInfo = si ? { Port: si.port, State: si.state, LocalAddr: si.localAddr || '', RemoteAddr: si.remoteAddr || '', Explanation: si.explanation || '', Workaround: si.workaround || '' } : null;
   const rc = r.resourceContext;
-  o.ResourceContext = rc ? { EnergyImpact: rc.energyImpact, PreventsSleep: false, ThermalState: '', AppNapped: false, CPUUsage: rc.cpuUsage, MemoryUsage: 0 } : null;
+  o.ResourceContext = rc ? { EnergyImpact: rc.energyImpact, PreventsSleep: false, ThermalState: '', AppNapped: false, CPUUsage: rc.cpuUsage } : null;
   const fc = r.fileContext;
   if (fc) {
     o.FileContext = { OpenFiles: 0, FileLimit: 0, LockedFiles: fc.lockedFiles };

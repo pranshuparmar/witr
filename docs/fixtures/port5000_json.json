@@ -10,7 +10,7 @@
     "Command": "node",
     "Cmdline": "node /srv/expense-manager/index.js",
     "Exe": "/usr/bin/node",
-    "StartedAt": "2026-12-21T10:37:47.242Z",
+    "StartedAt": "2026-12-21T10:52:49.13Z",
     "User": "deploy",
     "CPUPercent": 2.3,
     "MemoryRSS": 187650048,
@@ -58,24 +58,7 @@
     ],
     "Health": "healthy",
     "Forked": "forked",
-    "ExeDeleted": false,
-    "Memory": {
-      "VMS": 0,
-      "RSS": 0,
-      "VMSMB": 0,
-      "RSSMB": 0,
-      "Shared": 0,
-      "Text": 0,
-      "Lib": 0,
-      "Data": 0,
-      "Dirty": 0
-    },
-    "IO": {
-      "ReadBytes": 0,
-      "WriteBytes": 0,
-      "ReadOps": 0,
-      "WriteOps": 0
-    }
+    "ExeDeleted": false
   },
   "RestartCount": 0,
   "Ancestry": [
@@ -85,7 +68,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-12-02T10:37:47.242Z",
+      "StartedAt": "2026-12-02T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -98,24 +81,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 5034,
@@ -123,7 +89,7 @@
       "Command": "PM2 v5.3.1: God",
       "Cmdline": "PM2 v5.3.1: God Daemon (/home/deploy/.pm2)",
       "Exe": "/usr/bin/node",
-      "StartedAt": "2026-12-18T10:37:47.242Z",
+      "StartedAt": "2026-12-18T10:52:49.13Z",
       "User": "deploy",
       "CPUPercent": 0.4,
       "MemoryRSS": 65011712,
@@ -136,24 +102,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": true,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": true
     },
     {
       "PID": 14233,
@@ -161,7 +110,7 @@
       "Command": "node",
       "Cmdline": "node /srv/expense-manager/index.js",
       "Exe": "/usr/bin/node",
-      "StartedAt": "2026-12-21T10:37:47.242Z",
+      "StartedAt": "2026-12-21T10:52:49.13Z",
       "User": "deploy",
       "CPUPercent": 2.3,
       "MemoryRSS": 187650048,
@@ -209,24 +158,7 @@
       ],
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     }
   ],
   "Source": {

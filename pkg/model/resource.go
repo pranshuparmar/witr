@@ -23,7 +23,7 @@ type ResourceContext struct {
 	// CPU usage percentage (0-100)
 	CPUUsage float64
 
-	// Private memory in bytes, shown as Private: Windows' private usage; 0
+	// Private memory in bytes, shown as Private: Windows' private usage; unset
 	// where the system doesn't give it (Linux, macOS, FreeBSD)
-	MemoryUsage uint64
+	MemoryUsage uint64 `json:",omitempty"`
 }

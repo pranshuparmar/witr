@@ -1344,7 +1344,7 @@ Facts worth knowing that are normal for many processes, on one line. They don't 
 
 - **Stable:** field names, what they mean, and their types. Releases may add fields, so ignore any you don't recognise.
 - **Not part of the contract:** field order, whitespace, and the wording of human-readable text (`Error`, `Note`, `Notes`, `Description` and warning messages). Match on fields and exit codes, not on sentences.
-- **Empty values** may be `null`, an empty list, or left out.
+- **Empty values** may be `null`, an empty list, or left out. `Memory` and `IO` come only with `--verbose`, and only on the process itself; `MemoryRSS` is always there.
 - **`Forked`** (on each process) is `forked` when its parent isn't PID 1, `not-forked` when it is (or the process is itself the init system: `systemd`, `launchd`, `init`), and always `unknown` on Windows. It doesn't say whether the process put itself in the background: a service systemd started reads `not-forked`.
 - **Breaking changes** (renaming, removing or retyping a field) only ship in a release whose notes call them out. A test pins every field of every shape, so an accidental rename fails the build.
 

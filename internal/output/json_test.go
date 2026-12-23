@@ -262,3 +262,43 @@ func TestToJSONLeavesOutUnknownStartTimes(t *testing.T) {
 		t.Errorf("the zero time is printed:\n%s", out)
 	}
 }
+
+// What wasn't read is left out, never 0: a report without --verbose has no
+// memory breakdown, and only Linux gives some of its fields.
+func TestJSONLeavesOutUnreadMemory(t *testing.T) {
+	t.Parallel()
+
+	r := jsonFixture()
+	r.Process.Memory, r.Process.IO = model.MemoryInfo{}, model.IOStats{}
+	r.Process.MemoryRSS = 4096
+	r.ResourceContext = &model.ResourceContext{CPUUsage: 1}
+	process := func() map[string]any {
+		s, err := ToJSON(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(s, "MemoryUsage") {
+			t.Errorf("private memory the system doesn't give is in the JSON:\n%s", s)
+		}
+		var d struct{ Process map[string]any }
+		if err := json.Unmarshal([]byte(s), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.Process
+	}
+	p := process()
+	if p["Memory"] != nil || p["IO"] != nil || p["MemoryRSS"] != 4096.0 {
+		t.Errorf("without --verbose: Memory = %v, IO = %v, MemoryRSS = %v", p["Memory"], p["IO"], p["MemoryRSS"])
+	}
+	r.Process.Memory = model.MemoryInfo{VMS: 8192, RSS: 4096}
+	r.Process.IO = model.IOStats{ReadBytes: 512}
+	p = process()
+	mem, _ := p["Memory"].(map[string]any)
+	io, _ := p["IO"].(map[string]any)
+	if _, shared := mem["Shared"]; shared || mem["RSS"] != 4096.0 || mem["VMS"] != 8192.0 {
+		t.Errorf("Memory = %v, want what was read alone", mem)
+	}
+	if _, ops := io["ReadOps"]; ops || io["ReadBytes"] != 512.0 || io["WriteBytes"] != 0.0 {
+		t.Errorf("IO = %v, want the bytes without operations", io)
+	}
+}

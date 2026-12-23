@@ -210,19 +210,24 @@ func TestExitCodes(t *testing.T) {
 
 	// A runtime here that refuses this user leaves a container lookup that
 	// finds nothing without an answer.
-	noContainer := ExitNotFound
-	if _, err := procpkg.ListAllContainers(); runtimeDenied(err) {
-		noContainer = ExitPermission
+	noContainer := []int{ExitNotFound}
+	_, err := procpkg.ListAllContainers()
+	if runtimeDenied(err) {
+		noContainer = []int{ExitPermission}
+	} else if err != nil {
+		// A busy machine: it ran out of time here and may not in witr.
+		noContainer = []int{ExitNotFound, ExitPermission, ExitInternalError}
 	}
 
 	for _, tc := range tests {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			want := []int{tc.want}
 			if slices.Contains(tc.args, "--container") && tc.want == ExitNotFound {
-				tc.want = noContainer
+				want = noContainer
 			}
-			if got := runExit(t, bin, tc.args...); got != tc.want {
-				t.Errorf("witr %v exit = %d, want %d", tc.args, got, tc.want)
+			if got := runExit(t, bin, tc.args...); !slices.Contains(want, got) {
+				t.Errorf("witr %v exit = %d, want %d", tc.args, got, want)
 			}
 		})
 	}

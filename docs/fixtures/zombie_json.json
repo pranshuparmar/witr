@@ -10,7 +10,7 @@
     "Command": "python3",
     "Cmdline": "<defunct>",
     "Exe": "",
-    "StartedAt": "2026-12-23T10:29:47.242Z",
+    "StartedAt": "2026-12-23T10:44:49.13Z",
     "User": "pranshu",
     "CPUPercent": 0,
     "MemoryRSS": 0,
@@ -23,24 +23,7 @@
     "Sockets": null,
     "Health": "zombie",
     "Forked": "forked",
-    "ExeDeleted": false,
-    "Memory": {
-      "VMS": 0,
-      "RSS": 0,
-      "VMSMB": 0,
-      "RSSMB": 0,
-      "Shared": 0,
-      "Text": 0,
-      "Lib": 0,
-      "Data": 0,
-      "Dirty": 0
-    },
-    "IO": {
-      "ReadBytes": 0,
-      "WriteBytes": 0,
-      "ReadOps": 0,
-      "WriteOps": 0
-    }
+    "ExeDeleted": false
   },
   "RestartCount": 0,
   "Ancestry": [
@@ -50,7 +33,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-12-20T10:37:47.242Z",
+      "StartedAt": "2026-12-20T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -63,24 +46,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2200,
@@ -88,7 +54,7 @@
       "Command": "systemd",
       "Cmdline": "/lib/systemd/systemd --user",
       "Exe": "/usr/lib/systemd/systemd",
-      "StartedAt": "2026-12-22T10:37:47.242Z",
+      "StartedAt": "2026-12-22T10:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 11534336,
@@ -101,24 +67,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2280,
@@ -126,7 +75,7 @@
       "Command": "gnome-terminal-",
       "Cmdline": "/usr/lib/gnome-terminal-server",
       "Exe": "/usr/libexec/gnome-terminal-server",
-      "StartedAt": "2026-12-22T11:37:47.242Z",
+      "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0.5,
       "MemoryRSS": 71303168,
@@ -139,24 +88,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2281,
@@ -164,7 +96,7 @@
       "Command": "bash",
       "Cmdline": "bash",
       "Exe": "/usr/bin/bash",
-      "StartedAt": "2026-12-22T11:37:47.242Z",
+      "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 6291456,
@@ -177,24 +109,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 6100,
@@ -202,7 +117,7 @@
       "Command": "build.sh",
       "Cmdline": "/bin/bash ./build.sh",
       "Exe": "/usr/bin/bash",
-      "StartedAt": "2026-12-23T10:27:47.242Z",
+      "StartedAt": "2026-12-23T10:42:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 4194304,
@@ -215,24 +130,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 6120,
@@ -240,7 +138,7 @@
       "Command": "python3",
       "Cmdline": "<defunct>",
       "Exe": "",
-      "StartedAt": "2026-12-23T10:29:47.242Z",
+      "StartedAt": "2026-12-23T10:44:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 0,
@@ -253,24 +151,7 @@
       "Sockets": null,
       "Health": "zombie",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     }
   ],
   "Source": {

@@ -10,7 +10,7 @@
     "Command": "gunicorn",
     "Cmdline": "/usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2",
     "Exe": "",
-    "StartedAt": "2026-12-18T10:37:47.242Z",
+    "StartedAt": "2026-12-18T10:52:49.13Z",
     "User": "root",
     "CPUPercent": 0.4,
     "MemoryRSS": 88080384,
@@ -24,24 +24,7 @@
     "Sockets": null,
     "Health": "healthy",
     "Forked": "forked",
-    "ExeDeleted": false,
-    "Memory": {
-      "VMS": 0,
-      "RSS": 0,
-      "VMSMB": 0,
-      "RSSMB": 0,
-      "Shared": 0,
-      "Text": 0,
-      "Lib": 0,
-      "Data": 0,
-      "Dirty": 0
-    },
-    "IO": {
-      "ReadBytes": 0,
-      "WriteBytes": 0,
-      "ReadOps": 0,
-      "WriteOps": 0
-    }
+    "ExeDeleted": false
   },
   "RestartCount": 1,
   "Ancestry": [
@@ -51,7 +34,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-12-02T10:37:47.242Z",
+      "StartedAt": "2026-12-02T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -64,24 +47,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 3120,
@@ -89,7 +55,7 @@
       "Command": "containerd-shim",
       "Cmdline": "/usr/bin/containerd-shim-runc-v2 -namespace moby -id 7c41e0b9a2d3f4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9 -address /run/containerd/containerd.sock",
       "Exe": "",
-      "StartedAt": "2026-12-18T10:37:47.242Z",
+      "StartedAt": "2026-12-18T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0,
       "MemoryRSS": 12582912,
@@ -102,24 +68,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 3141,
@@ -127,7 +76,7 @@
       "Command": "gunicorn",
       "Cmdline": "/usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2",
       "Exe": "",
-      "StartedAt": "2026-12-18T10:37:47.242Z",
+      "StartedAt": "2026-12-18T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.4,
       "MemoryRSS": 88080384,
@@ -141,24 +90,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     }
   ],
   "Source": {
@@ -185,8 +117,8 @@
     "Health": "",
     "RestartCount": 1,
     "RestartPolicy": "unless-stopped",
-    "CreatedAt": "2026-12-18T10:36:47.242Z",
-    "StartedAt": "2026-12-18T10:37:47.242Z",
+    "CreatedAt": "2026-12-18T10:51:49.13Z",
+    "StartedAt": "2026-12-18T10:52:49.13Z",
     "Networks": "expense-manager_default",
     "Mounts": "",
     "Ports": "0.0.0.0:8081->8080/tcp",

@@ -1,5 +1,5 @@
 {
-  "CapturedAt": "2026-12-23T10:37:47.242Z",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "webbox",
   "Version": "v0.4.0",
   "Total": 0,

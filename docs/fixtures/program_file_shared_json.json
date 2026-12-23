@@ -10,7 +10,7 @@
     "Command": "code",
     "Cmdline": "/usr/share/code/code --unity-launch",
     "Exe": "/usr/share/code/code",
-    "StartedAt": "2026-12-22T12:37:47.242Z",
+    "StartedAt": "2026-12-22T12:52:49.13Z",
     "User": "pranshu",
     "CPUPercent": 1.8,
     "MemoryRSS": 199229440,
@@ -23,24 +23,7 @@
     "Sockets": null,
     "Health": "healthy",
     "Forked": "forked",
-    "ExeDeleted": false,
-    "Memory": {
-      "VMS": 0,
-      "RSS": 0,
-      "VMSMB": 0,
-      "RSSMB": 0,
-      "Shared": 0,
-      "Text": 0,
-      "Lib": 0,
-      "Data": 0,
-      "Dirty": 0
-    },
-    "IO": {
-      "ReadBytes": 0,
-      "WriteBytes": 0,
-      "ReadOps": 0,
-      "WriteOps": 0
-    }
+    "ExeDeleted": false
   },
   "RestartCount": 0,
   "Ancestry": [
@@ -50,7 +33,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-12-20T10:37:47.242Z",
+      "StartedAt": "2026-12-20T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -63,24 +46,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2200,
@@ -88,7 +54,7 @@
       "Command": "systemd",
       "Cmdline": "/lib/systemd/systemd --user",
       "Exe": "/usr/lib/systemd/systemd",
-      "StartedAt": "2026-12-22T10:37:47.242Z",
+      "StartedAt": "2026-12-22T10:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 11534336,
@@ -101,24 +67,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 3400,
@@ -126,7 +75,7 @@
       "Command": "code",
       "Cmdline": "/usr/share/code/code --unity-launch",
       "Exe": "/usr/share/code/code",
-      "StartedAt": "2026-12-22T12:37:47.242Z",
+      "StartedAt": "2026-12-22T12:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 1.8,
       "MemoryRSS": 199229440,
@@ -139,24 +88,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     }
   ],
   "Source": {

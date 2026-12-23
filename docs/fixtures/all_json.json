@@ -1,11 +1,11 @@
 {
-  "CapturedAt": "2026-12-23T10:37:47.242Z",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "webbox",
   "Version": "v0.4.0",
-  "BootedAt": "2026-12-02T10:37:47.242Z",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
   "Total": 26,
   "Filters": {
-    "Since": "2026-12-23T09:37:47.242Z"
+    "Since": "2026-12-23T09:52:49.13Z"
   },
   "Processes": [
     {
@@ -20,7 +20,7 @@
         "Command": "python3",
         "Cmdline": "python3 -m http.server 8000",
         "Exe": "/usr/bin/python3.12",
-        "StartedAt": "2026-12-23T09:57:47.242Z",
+        "StartedAt": "2026-12-23T10:12:49.13Z",
         "User": "deploy",
         "CPUPercent": 0.1,
         "MemoryRSS": 23068672,
@@ -41,24 +41,7 @@
         ],
         "Health": "healthy",
         "Forked": "forked",
-        "ExeDeleted": false,
-        "Memory": {
-          "VMS": 0,
-          "RSS": 0,
-          "VMSMB": 0,
-          "RSSMB": 0,
-          "Shared": 0,
-          "Text": 0,
-          "Lib": 0,
-          "Data": 0,
-          "Dirty": 0
-        },
-        "IO": {
-          "ReadBytes": 0,
-          "WriteBytes": 0,
-          "ReadOps": 0,
-          "WriteOps": 0
-        }
+        "ExeDeleted": false
       },
       "RestartCount": 0,
       "Ancestry": [
@@ -68,7 +51,7 @@
           "Command": "systemd",
           "Cmdline": "/sbin/init",
           "Exe": "",
-          "StartedAt": "2026-12-02T10:37:47.242Z",
+          "StartedAt": "2026-12-02T10:52:49.13Z",
           "User": "root",
           "CPUPercent": 0.1,
           "MemoryRSS": 13631488,
@@ -81,24 +64,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "not-forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 711,
@@ -106,7 +72,7 @@
           "Command": "sshd",
           "Cmdline": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
           "Exe": "",
-          "StartedAt": "2026-12-02T10:37:47.242Z",
+          "StartedAt": "2026-12-02T10:52:49.13Z",
           "User": "root",
           "CPUPercent": 0,
           "MemoryRSS": 8388608,
@@ -138,24 +104,7 @@
           "Capabilities": [
             "CAP_NET_BIND_SERVICE",
             "CAP_SYS_CHROOT"
-          ],
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          ]
         },
         {
           "PID": 40122,
@@ -163,7 +112,7 @@
           "Command": "sshd",
           "Cmdline": "sshd: deploy [priv]",
           "Exe": "",
-          "StartedAt": "2026-12-23T07:37:47.242Z",
+          "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "root",
           "CPUPercent": 0,
           "MemoryRSS": 10485760,
@@ -176,24 +125,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 40140,
@@ -201,7 +133,7 @@
           "Command": "sshd",
           "Cmdline": "sshd: deploy@pts/0",
           "Exe": "",
-          "StartedAt": "2026-12-23T07:37:47.242Z",
+          "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "deploy",
           "CPUPercent": 0.1,
           "MemoryRSS": 7340032,
@@ -214,24 +146,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 40141,
@@ -239,7 +154,7 @@
           "Command": "bash",
           "Cmdline": "-bash",
           "Exe": "/usr/bin/bash",
-          "StartedAt": "2026-12-23T07:37:47.242Z",
+          "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "deploy",
           "CPUPercent": 0,
           "MemoryRSS": 5242880,
@@ -252,24 +167,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 8123,
@@ -277,7 +175,7 @@
           "Command": "python3",
           "Cmdline": "python3 -m http.server 8000",
           "Exe": "/usr/bin/python3.12",
-          "StartedAt": "2026-12-23T09:57:47.242Z",
+          "StartedAt": "2026-12-23T10:12:49.13Z",
           "User": "deploy",
           "CPUPercent": 0.1,
           "MemoryRSS": 23068672,
@@ -298,24 +196,7 @@
           ],
           "Health": "healthy",
           "Forked": "forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         }
       ],
       "Source": {
@@ -346,7 +227,7 @@
         "Command": "ngrok",
         "Cmdline": "ngrok http 5000",
         "Exe": "/usr/local/bin/ngrok",
-        "StartedAt": "2026-12-23T09:47:47.242Z",
+        "StartedAt": "2026-12-23T10:02:49.13Z",
         "User": "deploy",
         "CPUPercent": 0.6,
         "MemoryRSS": 37748736,
@@ -367,24 +248,7 @@
         ],
         "Health": "healthy",
         "Forked": "forked",
-        "ExeDeleted": false,
-        "Memory": {
-          "VMS": 0,
-          "RSS": 0,
-          "VMSMB": 0,
-          "RSSMB": 0,
-          "Shared": 0,
-          "Text": 0,
-          "Lib": 0,
-          "Data": 0,
-          "Dirty": 0
-        },
-        "IO": {
-          "ReadBytes": 0,
-          "WriteBytes": 0,
-          "ReadOps": 0,
-          "WriteOps": 0
-        }
+        "ExeDeleted": false
       },
       "RestartCount": 0,
       "Ancestry": [
@@ -394,7 +258,7 @@
           "Command": "systemd",
           "Cmdline": "/sbin/init",
           "Exe": "",
-          "StartedAt": "2026-12-02T10:37:47.242Z",
+          "StartedAt": "2026-12-02T10:52:49.13Z",
           "User": "root",
           "CPUPercent": 0.1,
           "MemoryRSS": 13631488,
@@ -407,24 +271,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "not-forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 711,
@@ -432,7 +279,7 @@
           "Command": "sshd",
           "Cmdline": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
           "Exe": "",
-          "StartedAt": "2026-12-02T10:37:47.242Z",
+          "StartedAt": "2026-12-02T10:52:49.13Z",
           "User": "root",
           "CPUPercent": 0,
           "MemoryRSS": 8388608,
@@ -464,24 +311,7 @@
           "Capabilities": [
             "CAP_NET_BIND_SERVICE",
             "CAP_SYS_CHROOT"
-          ],
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          ]
         },
         {
           "PID": 40122,
@@ -489,7 +319,7 @@
           "Command": "sshd",
           "Cmdline": "sshd: deploy [priv]",
           "Exe": "",
-          "StartedAt": "2026-12-23T07:37:47.242Z",
+          "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "root",
           "CPUPercent": 0,
           "MemoryRSS": 10485760,
@@ -502,24 +332,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 40140,
@@ -527,7 +340,7 @@
           "Command": "sshd",
           "Cmdline": "sshd: deploy@pts/0",
           "Exe": "",
-          "StartedAt": "2026-12-23T07:37:47.242Z",
+          "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "deploy",
           "CPUPercent": 0.1,
           "MemoryRSS": 7340032,
@@ -540,24 +353,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 40141,
@@ -565,7 +361,7 @@
           "Command": "bash",
           "Cmdline": "-bash",
           "Exe": "/usr/bin/bash",
-          "StartedAt": "2026-12-23T07:37:47.242Z",
+          "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "deploy",
           "CPUPercent": 0,
           "MemoryRSS": 5242880,
@@ -578,24 +374,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 14290,
@@ -603,7 +382,7 @@
           "Command": "ngrok",
           "Cmdline": "ngrok http 5000",
           "Exe": "/usr/local/bin/ngrok",
-          "StartedAt": "2026-12-23T09:47:47.242Z",
+          "StartedAt": "2026-12-23T10:02:49.13Z",
           "User": "deploy",
           "CPUPercent": 0.6,
           "MemoryRSS": 37748736,
@@ -624,24 +403,7 @@
           ],
           "Health": "healthy",
           "Forked": "forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         }
       ],
       "Source": {
@@ -669,7 +431,7 @@
         "Command": "unattended-upgr",
         "Cmdline": "/usr/bin/python3 /usr/bin/unattended-upgrade --download-only",
         "Exe": "",
-        "StartedAt": "2026-12-23T10:33:47.242Z",
+        "StartedAt": "2026-12-23T10:48:49.13Z",
         "User": "root",
         "CPUPercent": 3.8,
         "MemoryRSS": 60817408,
@@ -682,24 +444,7 @@
         "Sockets": null,
         "Health": "healthy",
         "Forked": "not-forked",
-        "ExeDeleted": false,
-        "Memory": {
-          "VMS": 0,
-          "RSS": 0,
-          "VMSMB": 0,
-          "RSSMB": 0,
-          "Shared": 0,
-          "Text": 0,
-          "Lib": 0,
-          "Data": 0,
-          "Dirty": 0
-        },
-        "IO": {
-          "ReadBytes": 0,
-          "WriteBytes": 0,
-          "ReadOps": 0,
-          "WriteOps": 0
-        }
+        "ExeDeleted": false
       },
       "RestartCount": 0,
       "Ancestry": [
@@ -709,7 +454,7 @@
           "Command": "systemd",
           "Cmdline": "/sbin/init",
           "Exe": "",
-          "StartedAt": "2026-12-02T10:37:47.242Z",
+          "StartedAt": "2026-12-02T10:52:49.13Z",
           "User": "root",
           "CPUPercent": 0.1,
           "MemoryRSS": 13631488,
@@ -722,24 +467,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "not-forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         },
         {
           "PID": 33871,
@@ -747,7 +475,7 @@
           "Command": "unattended-upgr",
           "Cmdline": "/usr/bin/python3 /usr/bin/unattended-upgrade --download-only",
           "Exe": "",
-          "StartedAt": "2026-12-23T10:33:47.242Z",
+          "StartedAt": "2026-12-23T10:48:49.13Z",
           "User": "root",
           "CPUPercent": 3.8,
           "MemoryRSS": 60817408,
@@ -760,24 +488,7 @@
           "Sockets": null,
           "Health": "healthy",
           "Forked": "not-forked",
-          "ExeDeleted": false,
-          "Memory": {
-            "VMS": 0,
-            "RSS": 0,
-            "VMSMB": 0,
-            "RSSMB": 0,
-            "Shared": 0,
-            "Text": 0,
-            "Lib": 0,
-            "Data": 0,
-            "Dirty": 0
-          },
-          "IO": {
-            "ReadBytes": 0,
-            "WriteBytes": 0,
-            "ReadOps": 0,
-            "WriteOps": 0
-          }
+          "ExeDeleted": false
         }
       ],
       "Source": {

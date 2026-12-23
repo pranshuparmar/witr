@@ -3,7 +3,7 @@ Target      : node
 Process     : node (pid 3560)
 User        : pranshu
 Command     : node /home/pranshu/.vscode/extensions/typescript/tsserver.js
-Started     : 22 hours ago (Tue 2026-12-22 12:37:47 +00:00)
+Started     : 22 hours ago (Tue 2026-12-22 12:52:49 +00:00)
 
 Why It Exists :
   systemd (pid 1) → systemd (pid 2200) → code (pid 3400) → code (pid 3520) → node (pid 3560)

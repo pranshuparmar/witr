@@ -144,9 +144,15 @@ func windowsKernel(p model.Process) bool {
 // the parent isn't one that adopts orphans: a parent that starts a child and
 // then a session of its own (setsid) leaves the two in different sessions
 // too.
+//
+// On Linux a parent's session is always known, and 0 is a real one: that of a
+// PID 1 that never started its own (a small init in a VM or a container). It
+// can't be the session of a child that has another. A child in session 0 is
+// left alone, since PID 1 can have started it before its own session.
 func adopted(child, parent model.Process) bool {
+	known := parent.Session > 0 || runtime.GOOS == "linux"
 	return child.Session > 0 && child.Session != child.PID &&
-		parent.Session > 0 && parent.Session != child.Session && adopts(parent)
+		known && parent.Session != child.Session && adopts(parent)
 }
 
 // windowsSessionProcesses are started through launchers that always exit
