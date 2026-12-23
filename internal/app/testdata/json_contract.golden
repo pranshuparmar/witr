@@ -42,6 +42,7 @@ Ancestry[].SecurityModule string
 Ancestry[].Service string
 Ancestry[].Sockets[].Address string
 Ancestry[].Sockets[].Inode string
+Ancestry[].Sockets[].OwnNetwork bool
 Ancestry[].Sockets[].Port number
 Ancestry[].Sockets[].Protocol string
 Ancestry[].Sockets[].RemoteAddress string
@@ -94,6 +95,7 @@ Children[].SecurityModule string
 Children[].Service string
 Children[].Sockets[].Address string
 Children[].Sockets[].Inode string
+Children[].Sockets[].OwnNetwork bool
 Children[].Sockets[].Port number
 Children[].Sockets[].Protocol string
 Children[].Sockets[].RemoteAddress string
@@ -169,6 +171,7 @@ Process.SecurityModule string
 Process.Service string
 Process.Sockets[].Address string
 Process.Sockets[].Inode string
+Process.Sockets[].OwnNetwork bool
 Process.Sockets[].Port number
 Process.Sockets[].Protocol string
 Process.Sockets[].RemoteAddress string
@@ -367,6 +370,7 @@ Processes[].Ancestry[].SecurityModule string
 Processes[].Ancestry[].Service string
 Processes[].Ancestry[].Sockets[].Address string
 Processes[].Ancestry[].Sockets[].Inode string
+Processes[].Ancestry[].Sockets[].OwnNetwork bool
 Processes[].Ancestry[].Sockets[].Port number
 Processes[].Ancestry[].Sockets[].Protocol string
 Processes[].Ancestry[].Sockets[].RemoteAddress string
@@ -419,6 +423,7 @@ Processes[].Children[].SecurityModule string
 Processes[].Children[].Service string
 Processes[].Children[].Sockets[].Address string
 Processes[].Children[].Sockets[].Inode string
+Processes[].Children[].Sockets[].OwnNetwork bool
 Processes[].Children[].Sockets[].Port number
 Processes[].Children[].Sockets[].Protocol string
 Processes[].Children[].Sockets[].RemoteAddress string
@@ -494,6 +499,7 @@ Processes[].Process.SecurityModule string
 Processes[].Process.Service string
 Processes[].Process.Sockets[].Address string
 Processes[].Process.Sockets[].Inode string
+Processes[].Process.Sockets[].OwnNetwork bool
 Processes[].Process.Sockets[].Port number
 Processes[].Process.Sockets[].Protocol string
 Processes[].Process.Sockets[].RemoteAddress string

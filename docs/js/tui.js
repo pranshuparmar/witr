@@ -304,6 +304,7 @@ export class TUI {
     const out = [];
     for (const p of this.world.processes) {
       for (const s of p.sockets || []) {
+        if (s.ownNetwork) continue; // another network's port, not this machine's
         out.push({ pid: p.pid, port: s.port, protocol: protocolOf(s), address: s.address || '', state: s.state || '', remotePort: s.remotePort || 0 });
       }
     }

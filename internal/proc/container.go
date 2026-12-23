@@ -19,8 +19,8 @@ import (
 // since Podman has no publish filter, and lists the runtimes at once, since a
 // rootless runtime takes most of a second to answer.
 //
-// When none does and a runtime didn't answer in time, the error is a
-// RuntimeTimeoutError: the port may be that runtime's.
+// When none does and a runtime didn't answer in time or refused, the error is
+// a RuntimeTimeoutError or RuntimeDeniedError: the port may be that runtime's.
 func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, error) {
 	// In runtimeRank's order: the first that publishes the port is the
 	// engine's own view of the container.
@@ -52,7 +52,7 @@ func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, erro
 			return m, nil
 		}
 	}
-	return nil, timeoutOf(errs...)
+	return nil, unanswered(errs...)
 }
 
 // podMember is the container that answers for a port several containers
@@ -82,10 +82,13 @@ var isInfra = func(bin string, m *model.ContainerMatch) bool {
 var infraName = regexp.MustCompile(`^[0-9a-f]{12}-infra$`)
 
 // listRuntimeContainers lists the running containers of a docker-compatible
-// runtime, or nothing when witr can't ask it (runtimeAvailable). A variable
-// for tests.
+// runtime, or nothing when it isn't installed, or needs root witr doesn't have
+// (a RuntimeDeniedError). A variable for tests.
 var listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
 	if !runtimeAvailable(bin) {
+		if needsRoot(bin) {
+			return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
+		}
 		return nil, nil
 	}
 	return runtimeContainers(bin)

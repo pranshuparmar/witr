@@ -83,6 +83,16 @@ func TestFormatSocket(t *testing.T) {
 			want: "127.0.0.1:9999 (? | LISTENING)",
 		},
 		{
+			name: "a listener in a network of its own",
+			s:    model.Socket{Address: "0.0.0.0", Port: 80, Protocol: "TCP", State: "LISTEN", OwnNetwork: true},
+			want: "0.0.0.0:80 (TCP | LISTENING, own network)",
+		},
+		{
+			name: "a connection from a network of its own",
+			s:    model.Socket{Address: "172.17.0.2", Port: 40000, Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "10.0.4.20", RemotePort: 443, OwnNetwork: true},
+			want: "172.17.0.2:40000 → 10.0.4.20:443 (TCP | ESTABLISHED)",
+		},
+		{
 			name: "blank state renders as ?",
 			s:    model.Socket{Address: "127.0.0.1", Port: 9999, Protocol: "TCP", State: ""},
 			want: "127.0.0.1:9999 (TCP | ?)",

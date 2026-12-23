@@ -22,6 +22,9 @@ func ownService(ancestry []model.Process, i int) bool {
 	return starter.PID == 1 && slices.ContainsFunc(ancestry[i+1:], func(p model.Process) bool { return p.Service != "" })
 }
 
+// sameService is true: what a service's process started belongs to it.
+func sameService(_, _ model.Process) bool { return true }
+
 // adoptedService reports whether p, whose starter exited, is an rc.d
 // service's own process: a script its rc.d script ran with & and named in
 // its pidfile. A nohup'd job has no pidfile naming it.

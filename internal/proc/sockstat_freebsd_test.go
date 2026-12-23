@@ -148,4 +148,7 @@ func TestInJailStack(t *testing.T) {
 	if rows[0].ID != "jail 3 77" || rows[1].ID != "jail 3 " {
 		t.Errorf("inJailStack = %+v", rows)
 	}
+	if !rows[0].Jailed || !rows[1].Jailed {
+		t.Errorf("inJailStack doesn't mark the jail's own sockets: %+v", rows)
+	}
 }

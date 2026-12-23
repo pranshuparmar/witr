@@ -186,6 +186,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:           health,
 		Forked:           forked,
 		Session:          sessionID(pid),
+		NoTerminal:       noTerminal(kernelRecord(pid)),
 		Kernel:           kernel,
 		Env:              env,
 		EnvUnreadable:    envErr != nil,

@@ -9,6 +9,7 @@ type OpenPort struct {
 	// The other end of a connected socket; empty for listeners.
 	RemoteAddress string
 	RemotePort    int
+	OwnNetwork    bool // as Socket's
 	// User owns the socket when its process isn't visible (PID 0); Linux
 	// records it even for other users' sockets.
 	User string

@@ -60,6 +60,7 @@ type socket struct {
 	Port                     int
 	RemoteAddress            string
 	RemotePort               int
+	OwnNetwork               bool // in a network of the process's own, such as a container's
 }
 type source struct {
 	Type, Name, Description, UnitFile, Logs string
@@ -172,7 +173,7 @@ func (m *machine) resolvePort(port int) ([]int, error) {
 		groups := map[string][]int{}
 		for _, p := range m.w.Processes {
 			for _, s := range p.Sockets {
-				if s.Port != port || listenersOnly && !listening(s) {
+				if s.OwnNetwork || s.Port != port || listenersOnly && !listening(s) {
 					continue
 				}
 				key := fmt.Sprintf("%s|%s|%s|%s|%d", s.Protocol, s.Address, s.State, s.RemoteAddress, s.RemotePort)
@@ -467,7 +468,7 @@ func (m *machine) socketState(port int) *model.SocketInfo {
 	var states []model.SocketInfo
 	for _, p := range m.w.Processes {
 		for _, s := range p.Sockets {
-			if s.Port != port || !strings.HasPrefix(strings.ToUpper(s.Protocol), "TCP") {
+			if s.OwnNetwork || s.Port != port || !strings.HasPrefix(strings.ToUpper(s.Protocol), "TCP") {
 				continue
 			}
 			remote := s.RemoteAddress
@@ -537,7 +538,7 @@ func (m *machine) readProcess(p proc) model.Process {
 		mp.StartedAt = m.now.Add(-time.Duration(p.StartedAgo) * time.Second)
 	}
 	for _, s := range p.Sockets {
-		mp.Sockets = append(mp.Sockets, model.Socket{Address: s.Address, Port: s.Port, Protocol: s.Protocol, State: s.State, RemoteAddress: s.RemoteAddress, RemotePort: s.RemotePort})
+		mp.Sockets = append(mp.Sockets, model.Socket{Address: s.Address, Port: s.Port, Protocol: s.Protocol, State: s.State, RemoteAddress: s.RemoteAddress, RemotePort: s.RemotePort, OwnNetwork: s.OwnNetwork})
 	}
 	return mp
 }

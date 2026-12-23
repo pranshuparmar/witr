@@ -22,5 +22,8 @@ func ownService(ancestry []model.Process, i int) bool {
 	return starter.PID == 1 && top.PPID == 1 && launchdJob(top.PID)
 }
 
+// sameService is true: what a launchd job's process started belongs to it.
+func sameService(_, _ model.Process) bool { return true }
+
 // adoptedService is false: a process launchd adopted is an orphan, not a job.
 func adoptedService(model.Process) bool { return false }

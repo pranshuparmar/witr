@@ -144,7 +144,7 @@ func Resolve(t model.Target, exact bool) ([]int, error) {
 	case model.TargetPort:
 		port, _ := strconv.Atoi(val)
 		pids, err := ResolvePort(port)
-		return pids, heldByClosed(port, err)
+		return pids, inOwnNetworks(port, heldByClosed(port, err))
 	case model.TargetName:
 		return ResolveName(val, exact)
 	case model.TargetFile:

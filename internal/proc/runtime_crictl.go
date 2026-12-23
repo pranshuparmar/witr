@@ -24,12 +24,12 @@ func (crictlRuntime) List() []*model.ContainerMatch {
 
 func (crictlRuntime) listChecked() ([]*model.ContainerMatch, error) { return crictlList() }
 
-// crictlList lists the containers crictl knows; the error is a
-// RuntimeTimeoutError when it didn't answer in time.
+// crictlList lists the containers crictl knows; the error is as
+// ResolveContainer's.
 func crictlList() ([]*model.ContainerMatch, error) {
 	out, err := toolListing("crictl", "crictl", "ps", "-o", "json")
 	if err != nil {
-		return nil, timeoutOf(err)
+		return nil, unanswered(err)
 	}
 
 	var payload struct {

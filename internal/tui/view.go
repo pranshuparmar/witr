@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -222,7 +223,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 		helpText = fmt.Sprintf("%s [%s]%s | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll", m.listCount(tabPorts, len(m.portTable.Rows())), filterStatus, hint)
 	case tabContainers:
-		helpText = fmt.Sprintf("%s | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", m.listCount(tabContainers, len(m.containerTable.Rows())))
+		helpText = fmt.Sprintf("%s%s | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", m.listCount(tabContainers, len(m.containerTable.Rows())), missingHint(m.containersMissing))
 	case tabLocks:
 		hint := ""
 		if (os.Geteuid() != 0 || rootLacksPtrace()) && m.lockNote == "" {
@@ -587,6 +588,26 @@ func moreAccess() string {
 	}
 	return "sudo"
 }
+
+// missingHint says in the Containers footer which runtimes' containers aren't
+// listed, and what may show those of a runtime that refused witr.
+func missingHint(missing error) string {
+	var denied *proc.RuntimeDeniedError
+	switch {
+	case missing == nil:
+		return ""
+	case errors.As(missing, &denied) && !elevated():
+		more := "sudo"
+		if runtime.GOOS == "windows" {
+			more = "an administrator terminal"
+		}
+		return fmt.Sprintf(" (%s; %s may show more)", missing, more)
+	}
+	return fmt.Sprintf(" (%s)", missing)
+}
+
+// elevated is proc.Elevated; a variable for tests.
+var elevated = proc.Elevated
 
 // listCount is the footer's count of tab t's list: n entries, or that the
 // list is still loading, which an empty list would otherwise read as none

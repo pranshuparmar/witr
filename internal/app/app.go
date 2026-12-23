@@ -750,13 +750,41 @@ func handleResolveError(cmd *cobra.Command, outw io.Writer, outp output.Printer,
 	// by a runtime in another namespace (Docker Desktop), or through firewall
 	// rules (rootful Podman and nerdctl, Docker without its userland proxy).
 	if t.Type == model.TargetPort && portUnheld(err, t) {
-		if code, ok := portContainer(cmd, outw, outp, t, flags, multiMode, jsonResults); ok {
+		code, ok, cerr := portContainer(cmd, outw, outp, t, flags, multiMode, jsonResults)
+		if ok {
 			return code
 		}
+		err = maybePublished(err, cerr)
 	}
 	brief, full, code := resolveFailure(t, err)
 	reportFailure(cmd, outp, t, brief, full, flags, multiMode, jsonResults)
 	return code
+}
+
+// maybePublished adds to err, a port lookup that found no process, that a
+// container of a runtime witr has no access to may publish the port: through
+// firewall rules, no process holds it. denied is containerByPort's error.
+func maybePublished(err, denied error) error {
+	var de *procpkg.RuntimeDeniedError
+	if !errors.As(denied, &de) || !errors.Is(err, target.ErrNotFound) {
+		return err
+	}
+	check := ""
+	if !elevated() {
+		check = " (" + moreRights() + " can check)"
+	}
+	return target.NotFound("%s; a container may publish it, but witr has %s%s", err, de, check)
+}
+
+// elevated is procpkg.Elevated; a variable for tests.
+var elevated = procpkg.Elevated
+
+// moreRights names what gives witr full access on this system.
+func moreRights() string {
+	if runtime.GOOS == "windows" {
+		return "an administrator terminal"
+	}
+	return "sudo"
 }
 
 // portUnheld reports whether a port lookup failed because no process witr
@@ -806,6 +834,12 @@ func resolveFailure(t model.Target, err error) (brief, full string, code int) {
 		return trySudo(socketsHiddenExplanation(runsUnderRosetta()))
 	case errors.Is(err, target.ErrFileHolderHidden):
 		return trySudo("Another user's process may hold it: their open files are hidden without root.")
+	case runtimeDenied(err) && !elevated():
+		if runtime.GOOS == "windows" {
+			brief = msg + " (try " + moreRights() + ")"
+			return brief, withHint(brief, ExitPermission), ExitPermission
+		}
+		return trySudo("Listing those containers needs rights your user doesn't have.")
 	}
 	code = classifyLookupError(err, t)
 	return msg, withHint(msg, code), code
@@ -1046,6 +1080,8 @@ func classify(err error, msg string) int {
 	switch {
 	case errors.As(err, &timeout):
 		return ExitInternalError
+	case runtimeDenied(err):
+		return ExitPermission
 	case errors.Is(err, target.ErrFileUncheckable),
 		errors.Is(err, target.ErrFileHolderHidden),
 		errors.Is(err, target.ErrSocketsHidden):
@@ -1093,10 +1129,7 @@ func processContainerTarget(cmd *cobra.Command, outw io.Writer, outp output.Prin
 
 	matches, rerr := procpkg.ResolveContainer(t.Value, flags.exact)
 	if len(matches) == 0 {
-		if rerr != nil {
-			return handleResolveError(cmd, outw, outp, t, containerTimeoutError(t.Value, rerr), flags, multiMode, jsonResults)
-		}
-		return handleResolveError(cmd, outw, outp, t, noContainerError(t.Value, flags.exact), flags, multiMode, jsonResults)
+		return handleResolveError(cmd, outw, outp, t, noContainerError(t.Value, flags.exact, rerr), flags, multiMode, jsonResults)
 	}
 
 	if len(matches) > 1 {
@@ -1112,16 +1145,35 @@ func processContainerTarget(cmd *cobra.Command, outw io.Writer, outp output.Prin
 	return explainContainer(cmd, outw, outp, t, "container "+match.Name, match, flags, multiMode, jsonResults, "")
 }
 
-// containerTimeoutError explains a container lookup that found nothing while a
-// runtime didn't answer in time: the container may be that runtime's.
-func containerTimeoutError(query string, err error) error {
+// unansweredError explains a container lookup that found nothing while a
+// runtime didn't answer in time, or refused: the container may be that
+// runtime's.
+func unansweredError(query string, err error) error {
 	return fmt.Errorf("can't tell whether a container matches %q: %w", query, err)
 }
 
+// runtimeDenied reports whether err says a container runtime refused witr.
+func runtimeDenied(err error) bool {
+	var de *procpkg.RuntimeDeniedError
+	return errors.As(err, &de)
+}
+
+// stoppedContainers is procpkg.StoppedContainers; a variable for tests.
+var stoppedContainers = procpkg.StoppedContainers
+
 // noContainerError explains a container lookup that found nothing running: the
-// stopped containers that match, or that none exists.
-func noContainerError(query string, exact bool) error {
-	stopped := procpkg.StoppedContainers(query, exact)
+// stopped containers that match, or that none exists. missing is the
+// lookup's error for the runtimes whose containers weren't listed, whose
+// container it may be: one that didn't answer in time isn't asked again, and
+// one that refused leaves the others' stopped containers to name.
+func noContainerError(query string, exact bool, missing error) error {
+	if missing != nil && !runtimeDenied(missing) {
+		return unansweredError(query, missing)
+	}
+	stopped := stoppedContainers(query, exact)
+	if len(stopped) == 0 && missing != nil {
+		return unansweredError(query, missing)
+	}
 	state := func(c *model.ContainerMatch) string {
 		if c.Status != "" {
 			return c.Status
@@ -1250,22 +1302,23 @@ var containerByPort = procpkg.ResolveContainerByPort
 
 // portContainer explains a port target by the container that publishes it,
 // if any: its main process when that is visible here, otherwise the
-// runtime's view of the container.
-func portContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, flags appFlags, multiMode bool, jsonResults *[]string) (int, bool) {
+// runtime's view of the container. When none is found because a runtime
+// refused witr, err says so.
+func portContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, flags appFlags, multiMode bool, jsonResults *[]string) (code int, ok bool, err error) {
 	port, err := strconv.Atoi(t.Value)
 	if err != nil {
-		return 0, false
+		return 0, false, nil
 	}
 	match, err := containerByPort(port, "")
 	if match == nil {
-		if err == nil {
-			return 0, false
+		if err == nil || runtimeDenied(err) {
+			return 0, false, err
 		}
 		// A runtime that didn't answer may publish the port, so neither "no
 		// process" nor "try sudo" would be right.
-		return handleResolveError(cmd, outw, outp, t, fmt.Errorf("can't tell which container publishes port %d: %w", port, err), flags, multiMode, jsonResults), true
+		return handleResolveError(cmd, outw, outp, t, fmt.Errorf("can't tell which container publishes port %d: %w", port, err), flags, multiMode, jsonResults), true, nil
 	}
-	return explainContainer(cmd, outw, outp, t, "port "+t.Value, match, flags, multiMode, jsonResults, ""), true
+	return explainContainer(cmd, outw, outp, t, "port "+t.Value, match, flags, multiMode, jsonResults, ""), true, nil
 }
 
 // addSocketInfo explains the socket state of a port target.

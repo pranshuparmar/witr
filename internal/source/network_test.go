@@ -87,6 +87,13 @@ func TestIsPublicBind(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "every interface of a network of its own isn't this machine's",
+			sockets: []model.Socket{
+				{Address: "0.0.0.0", Port: 80, Protocol: "TCP", State: "LISTEN", OwnNetwork: true},
+			},
+			want: false,
+		},
+		{
 			name:    "empty",
 			sockets: nil,
 			want:    false,

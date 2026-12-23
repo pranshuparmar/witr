@@ -149,12 +149,12 @@ type appleNetwork struct {
 // List implementation
 // ---------------------------------------------------------------------------
 
-// appleContainerList lists Apple container's containers; the error is a
-// RuntimeTimeoutError when it didn't answer in time.
+// appleContainerList lists Apple container's containers; the error is as
+// ResolveContainer's.
 func appleContainerList() ([]*model.ContainerMatch, error) {
 	out, err := toolListing("Apple's container", "container", "ls", "--format", "json", "--all")
 	if err != nil {
-		return nil, timeoutOf(err)
+		return nil, unanswered(err)
 	}
 
 	entries, err := parseAppleContainerEntries(out)

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -134,11 +135,13 @@ func refreshPorts(n int) tea.Cmd {
 type containerListMsg struct {
 	scan       int
 	containers []*model.ContainerMatch
+	missing    error // the runtimes whose containers aren't listed, and why
 }
 
 func refreshContainers(n int) tea.Cmd {
 	return func() tea.Msg {
-		return containerListMsg{scan: n, containers: proc.ListAllContainers()}
+		containers, missing := proc.ListAllContainers()
+		return containerListMsg{scan: n, containers: containers, missing: missing}
 	}
 }
 
@@ -328,7 +331,8 @@ func (m MainModel) fetchPublishingContainer(port int, proto string) tea.Cmd {
 		if match != nil {
 			return m.fetchContainerDetail(match)()
 		}
-		if err != nil {
+		var denied *proc.RuntimeDeniedError
+		if err != nil && !errors.As(err, &denied) {
 			return fmt.Errorf("port %d: can't tell which container publishes it: %w", port, err)
 		}
 		if ownersHidden() {

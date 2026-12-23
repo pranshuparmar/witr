@@ -46,6 +46,11 @@ type Process struct {
 	// Session is the process's session ID, or 0 when unknown.
 	Session int `json:"-"`
 
+	// NoTerminal is set when the process is known to have no controlling
+	// terminal, so nobody types into it; unset on Windows, or when witr can't
+	// tell.
+	NoTerminal bool `json:"-"`
+
 	// Kernel is set for the kernel's own processes, which no program started:
 	// Linux's kernel threads, FreeBSD's kernel processes.
 	Kernel bool `json:"-"`

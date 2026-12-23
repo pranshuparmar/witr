@@ -166,7 +166,9 @@ func toolName(base string) string {
 // multiplexers stop the walk, so their shells stay the user's (#4), as does
 // a shell in a session of its own under a runtime (a terminal that runtime
 // hosts). A chain whose starter exited stops there too: what's above only
-// adopted it, so it is the service's only when adoptedService says so.
+// adopted it, so it is the service's only when adoptedService says so. A
+// shell or runtime that another program of the service started is the
+// service's when serviceCommand says so.
 func serviceWrapper(ancestry []model.Process, i int) bool {
 	top := i
 	for {
@@ -177,15 +179,44 @@ func serviceWrapper(ancestry []model.Process, i int) bool {
 			break
 		}
 		// A shell in a session of its own was opened in a terminal, such as
-		// code-server's, whatever runs that terminal.
+		// code-server's, whatever runs that terminal, unless it has none.
 		p, starter := ancestry[top], ancestry[top-1]
-		if isShell(strings.ToLower(filepath.Base(p.Command))) &&
+		if isShell(strings.ToLower(filepath.Base(p.Command))) && !p.NoTerminal &&
 			p.Session != 0 && starter.Session != 0 && p.Session != starter.Session {
 			return false
 		}
 		top--
 	}
-	return top > 0 && ownService(ancestry, top)
+	return top > 0 && (ownService(ancestry, top) || serviceCommand(ancestry, top, i))
+}
+
+// serviceCommand reports whether the shells and runtimes from ancestry[top]
+// down to ancestry[i] run a command for a service's program above them:
+// PostgreSQL's archive_command, an at job, a CI runner's step. A shell a user
+// types into has a terminal, even one a service hosts (a web terminal), so
+// none of the processes from the service's own down to i may have one, and
+// none may be a multiplexer, an editor or a terminal, whose commands are the
+// user's.
+func serviceCommand(ancestry []model.Process, top, i int) bool {
+	for _, p := range ancestry[top : i+1] {
+		if !p.NoTerminal {
+			return false
+		}
+	}
+	for j := top - 1; j > 0; j-- {
+		p := ancestry[j]
+		base := filepath.Base(p.Command)
+		if !p.NoTerminal || multiplexer(base) != "" || userTools[toolName(base)] != "" {
+			return false
+		}
+		if p.ParentExited {
+			return adoptedService(p) && sameService(p, ancestry[top])
+		}
+		if ownService(ancestry, j) {
+			return sameService(p, ancestry[top])
+		}
+	}
+	return false
 }
 
 // wrapperLink reports whether p is a shell or runtime the walk in

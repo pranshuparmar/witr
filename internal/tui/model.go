@@ -203,6 +203,7 @@ type MainModel struct {
 	containerTable     table.Model
 	containerInput     textInput
 	containers         []*model.ContainerMatch
+	containersMissing  error // proc.ListAllContainers' error
 	filteredContainers []*model.ContainerMatch
 	selectedContainer  *model.ContainerMatch
 	lockTable          table.Model

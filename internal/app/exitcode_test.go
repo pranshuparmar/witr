@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -207,9 +208,19 @@ func TestExitCodes(t *testing.T) {
 		{"help on witr all", []string{"help", "all"}, ExitOK},
 	}
 
+	// A runtime here that refuses this user leaves a container lookup that
+	// finds nothing without an answer.
+	noContainer := ExitNotFound
+	if _, err := procpkg.ListAllContainers(); runtimeDenied(err) {
+		noContainer = ExitPermission
+	}
+
 	for _, tc := range tests {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
+			if slices.Contains(tc.args, "--container") && tc.want == ExitNotFound {
+				tc.want = noContainer
+			}
 			if got := runExit(t, bin, tc.args...); got != tc.want {
 				t.Errorf("witr %v exit = %d, want %d", tc.args, got, tc.want)
 			}

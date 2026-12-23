@@ -9,3 +9,6 @@ func ownService([]model.Process, int) bool { return false }
 
 // adoptedService is false, as ownService is.
 func adoptedService(model.Process) bool { return false }
+
+// sameService is false, as ownService is.
+func sameService(_, _ model.Process) bool { return false }

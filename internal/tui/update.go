@@ -880,6 +880,7 @@ func (m MainModel) handleContainerList(msg containerListMsg) (tea.Model, tea.Cmd
 		return m, nil // a newer list is shown
 	}
 	m.containers = msg.containers
+	m.containersMissing = msg.missing
 	m.updateContainerTable()
 	return m, nil
 }

@@ -28,6 +28,10 @@ func runtimeAvailable(bin string) bool {
 	return binAvailable(bin) && (!rootOnlyBins[bin] || asRoot())
 }
 
+// needsRoot reports whether bin is installed but witr can't ask it for want
+// of root.
+func needsRoot(bin string) bool { return rootOnlyBins[bin] && !asRoot() && binAvailable(bin) }
+
 // rootOnlyCommand runs a root-only runtime as root itself (rootCommand). For
 // any other user, or a copy someone other than root could have changed, it is
 // a command that fails without running.

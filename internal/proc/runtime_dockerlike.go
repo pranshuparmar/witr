@@ -74,6 +74,67 @@ func timeoutOf(errs ...error) error {
 	return &RuntimeTimeoutError{Runtimes: names}
 }
 
+// RuntimeDeniedError names the container runtimes that don't let witr ask
+// them, such as Docker for a user outside the docker group: a lookup that
+// found nothing can't say that nothing matches.
+type RuntimeDeniedError struct {
+	Runtimes []string
+}
+
+func (e *RuntimeDeniedError) Error() string {
+	return "no access to " + strings.Join(e.Runtimes, " and ")
+}
+
+// deniedOf is timeoutOf for RuntimeDeniedErrors.
+func deniedOf(errs ...error) error {
+	var names []string
+	for _, err := range errs {
+		if de, ok := errors.AsType[*RuntimeDeniedError](err); ok {
+			for _, n := range de.Runtimes {
+				if !slices.Contains(names, n) {
+					names = append(names, n)
+				}
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return &RuntimeDeniedError{Runtimes: names}
+}
+
+// unanswered is what errs say of runtimes whose containers are missing: that
+// some didn't answer in time, else that some refused, or nil.
+func unanswered(errs ...error) error {
+	if err := timeoutOf(errs...); err != nil {
+		return err
+	}
+	return deniedOf(errs...)
+}
+
+// refused reports whether a runtime's command failed because witr's user may
+// not use it, by what it printed: "permission denied while trying to connect
+// to the Docker daemon socket", crictl's "connect: permission denied",
+// Incus's "You don't have the needed permissions". Docker's warning about a
+// config file it can't read isn't about the daemon.
+func refused(err error) bool {
+	ee, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return false
+	}
+	for line := range strings.Lines(strings.ToLower(string(ee.Stderr))) {
+		if strings.HasPrefix(line, "warning:") {
+			continue
+		}
+		for _, words := range []string{"permission denied", "access is denied", "needed permissions"} {
+			if strings.Contains(line, words) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var (
 	errTimedOut  = errors.New("timed out")
 	errNoCommand = errors.New("can't run it as that user")
@@ -81,8 +142,9 @@ var (
 
 // dockerLikeList lists containers via a docker-compatible CLI, narrowed by
 // any extra `ps` arguments (e.g. "--filter", "id=<id>"). The error is a
-// RuntimeTimeoutError when the runtime didn't answer in time; the containers
-// of the stores that did answer are still returned.
+// RuntimeTimeoutError when the runtime didn't answer in time, and a
+// RuntimeDeniedError when it refused; the containers of the stores that did
+// answer are still returned.
 func dockerLikeList(bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
 	return dockerLikeListWithin(runtimeQueryTimeout, bin, runtime, filters...)
 }
@@ -180,6 +242,8 @@ func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...s
 	switch {
 	case timedOut:
 		return matches, &RuntimeTimeoutError{Runtimes: []string{bin}}
+	case slices.ContainsFunc(errs, refused) && !answered:
+		return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
 	case !answered:
 		return nil, errs[0]
 	}
@@ -602,8 +666,9 @@ type listing struct {
 
 // listedContainers is bin's running containers, listed once per batch run.
 // Every container of the run depends on this one listing, so a runtime that
-// fails gets a second try, unless it didn't answer in time: then it counts as
-// stalled for the run (runtimeStalled), and nothing more is asked of it.
+// fails gets a second try, unless it refused, or didn't answer in time: then
+// it counts as stalled for the run (runtimeStalled), and nothing more is
+// asked of it.
 func listedContainers(bin string) ([]*model.ContainerMatch, error) {
 	l := runtimeListings.Get(bin, func() listing {
 		label, ok := dockerLikeRuntimeLabels[bin]
@@ -617,6 +682,9 @@ func listedContainers(bin string) ([]*model.ContainerMatch, error) {
 			}
 			if _, timedOut := errors.AsType[*RuntimeTimeoutError](l.err); timedOut {
 				runtimeStalled(bin).Store(true)
+				break
+			}
+			if deniedOf(l.err) != nil {
 				break
 			}
 		}

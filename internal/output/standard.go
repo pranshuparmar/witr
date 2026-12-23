@@ -746,6 +746,10 @@ func formatSocket(r socketRow) string {
 	case r.accepted > 1:
 		state += fmt.Sprintf(", %d connections", r.accepted)
 	}
+	// A container's port 80 isn't this machine's.
+	if r.OwnNetwork && r.Listening() {
+		state += ", own network"
+	}
 	return fmt.Sprintf("%s (%s | %s)", hostPort, proto, state)
 }
 

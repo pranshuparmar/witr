@@ -180,6 +180,7 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	ppid, _ := strconv.Atoi(fields[1])
 	session, _ := strconv.Atoi(fields[3])
+	noTerminal := fields[4] == "0" // tty_nr
 	state := processState(fields)
 	startTicks, _ := strconv.ParseInt(fields[19], 10, 64)
 
@@ -232,18 +233,8 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	user := readUser(pid)
 
-	sockets, _ := readSocketsCached()
-	inodes := socketsForPID(pid)
+	procSockets := processSockets(pid)
 
-	// The sockets as the kernel lists them: a :: listener that also accepts
-	// IPv4 is one socket, and one with IPV6_V6ONLY (nginx's) accepts no IPv4,
-	// whatever the system's default (bindv6only).
-	var procSockets []model.Socket
-	for _, inode := range inodes {
-		if s, ok := sockets[inode]; ok {
-			procSockets = append(procSockets, s)
-		}
-	}
 	// Full command line
 	cmdline := ""
 	cmdlineBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
@@ -307,6 +298,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:           health,
 		Forked:           forked,
 		Session:          session,
+		NoTerminal:       noTerminal,
 		Kernel:           kernel,
 		Env:              env,
 		EnvUnreadable:    errEnv != nil,

@@ -27,6 +27,9 @@ const (
 	kiCommLen  = 20 // COMMLEN + 1
 	kiJIDOff   = 592
 
+	kiTdevOff = 560       // ki_tdev, the controlling terminal
+	kiNoDev   = 1<<64 - 1 // NODEV
+
 	kiCrFlagsOff        = 588 // ki_cr_flags, just before ki_jid
 	kiCrfCapabilityMode = 0x1 // KI_CRF_CAPABILITY_MODE: in Capsicum's capability mode
 )
@@ -141,6 +144,12 @@ func ParentPID(pid int) int {
 		return readInt32(buf, kiPPIDOff)
 	}
 	return 0
+}
+
+// noTerminal reports whether a kinfo_proc record's process has no controlling
+// terminal; false when there is no record.
+func noTerminal(record []byte) bool {
+	return len(record) >= kiProcSize && binary.NativeEndian.Uint64(record[kiTdevOff:]) == kiNoDev
 }
 
 // inCapabilityMode reports whether a kinfo_proc record's process has entered

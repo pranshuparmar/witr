@@ -13,3 +13,10 @@ func ParentPID(pid int) int {
 	}
 	return int(k.Eproc.Ppid)
 }
+
+// noTerminal reports whether pid has no controlling terminal (e_tdev is
+// NODEV, -1), or false when that can't be read.
+func noTerminal(pid int) bool {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err == nil && int(k.Proc.P_pid) == pid && k.Eproc.Tdev == -1
+}

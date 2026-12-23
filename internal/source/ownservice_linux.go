@@ -12,6 +12,12 @@ func ownService(ancestry []model.Process, i int) bool {
 	return top.Service != "" && starter.Service != top.Service
 }
 
+// sameService reports whether p, which main started, is still in main's
+// service: a login or an app launch moves a process to a scope of its own.
+func sameService(main, p model.Process) bool {
+	return p.Service != "" && p.Service == main.Service
+}
+
 // adoptedService reports whether p, whose starter exited, is its service's
 // main process, as systemd tracks it: a script a Type=forking service's start
 // command ran with & and named in its PIDFile. A nohup job typed in a

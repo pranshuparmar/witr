@@ -165,6 +165,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:        health,
 		Forked:        forked,
 		Session:       sessionID(pid),
+		NoTerminal:    noTerminal(pid),
 		Env:           env,
 		EnvUnreadable: envUnreadable,
 		EnvHidden:     envHidden,

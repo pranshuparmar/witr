@@ -347,6 +347,8 @@ var hiddenListeners = func() (int, []string) {
 	if err != nil {
 		return 0, nil
 	}
+	// --listening explains listeners in networks of their own too.
+	ports = append(ports, procpkg.ListOwnNetworkPorts()...)
 	n, users := 0, map[string]bool{}
 	for _, p := range ports {
 		if p.PID == 0 && p.Port > 0 && (p.State == "LISTEN" || (p.State == "OPEN" && p.RemotePort == 0)) {
@@ -754,10 +756,11 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
 				continue
 			}
-			if cerr != nil {
+			if cerr != nil && !runtimeDenied(cerr) {
 				fail(t, fmt.Sprintf("can't tell which container publishes port %d: %v", port, cerr), ExitInternalError)
 				continue
 			}
+			rerr = maybePublished(rerr, cerr)
 		}
 		if slices.Contains(pids, 1) && heldForJob(port) {
 			jobPorts = append(jobPorts, port)
@@ -776,11 +779,10 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 	}
 	for _, name := range spec.containers {
 		found, rerr := procpkg.ResolveContainer(name, exact)
-		switch {
-		case len(found) == 0 && rerr != nil:
-			fail(model.Target{Type: model.TargetContainer, Value: name}, containerTimeoutError(name, rerr).Error(), ExitInternalError)
-		case len(found) == 0:
-			fail(model.Target{Type: model.TargetContainer, Value: name}, noContainerError(name, exact).Error(), ExitNotFound)
+		if len(found) == 0 {
+			t := model.Target{Type: model.TargetContainer, Value: name}
+			brief, _, code := resolveFailure(t, noContainerError(name, exact, rerr))
+			fail(t, brief, code)
 		}
 		for _, m := range found {
 			containers = append(containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})

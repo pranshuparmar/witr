@@ -24,6 +24,7 @@ type SockstatRow struct {
 	Foreign string // "*:*" for none
 	ID      string // the socket's inp_gencnt (sockstat -i); "" where sockstat can't show it
 	State   string // the TCP state (sockstat -s); "" for UDP, or where sockstat can't show it
+	Jailed  bool   // in the network of a jail with its own (VNET), not the host's
 }
 
 // Sockstat lists IPv4 and IPv6 sockets (sockstat -46 with args, such as -l,
@@ -60,6 +61,7 @@ func VnetSocketsHidden() bool {
 func inJailStack(jid string, rows []SockstatRow) []SockstatRow {
 	for i := range rows {
 		rows[i].ID = "jail " + jid + " " + rows[i].ID
+		rows[i].Jailed = true
 	}
 	return rows
 }

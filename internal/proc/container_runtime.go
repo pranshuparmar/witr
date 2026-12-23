@@ -25,7 +25,7 @@ func registerRuntime(rt ContainerRuntime) {
 }
 
 // checkedLister is a runtime whose listing can tell "no containers" from "no
-// answer in time".
+// answer in time" and "no access".
 type checkedLister interface {
 	listChecked() ([]*model.ContainerMatch, error)
 }
@@ -42,9 +42,10 @@ var listingCommand = sysbin.Tool
 // toolListing runs a runtime's listing command (sysbin.Tool) within
 // runtimeQueryTimeout. A runtime that doesn't answer in time is a
 // RuntimeTimeoutError naming it as name (LXD's command is lxc, which reads
-// as classic LXC), so its containers read as missing, not as none; any
-// other failure is its own error, which listChecked callers drop
-// (timeoutOf): a runtime that fails at once has no containers to show.
+// as classic LXC), so its containers read as missing, not as none, and one
+// that refuses witr is a RuntimeDeniedError; any other failure is its own
+// error, which listChecked callers drop (unanswered): a runtime that fails
+// at once, as one that isn't running does, has no containers to show.
 func toolListing(name, bin string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
@@ -52,22 +53,36 @@ func toolListing(name, bin string, args ...string) ([]byte, error) {
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return nil, &RuntimeTimeoutError{Runtimes: []string{name}}
 	}
+	if refused(err) {
+		return nil, &RuntimeDeniedError{Runtimes: []string{name}}
+	}
 	return out, err
 }
 
 // ResolveContainer queries every available container runtime and returns the
 // merged set of matches against the query. Match predicate is substring
 // (case-insensitive) across name, image, and command, unless exact is true in
-// which case any of those fields must equal the query. The error is a
-// RuntimeTimeoutError naming the runtimes that didn't answer in time, whose
-// containers are missing from the matches.
+// which case any of those fields must equal the query. The error names the
+// runtimes whose containers are missing from the matches: a
+// RuntimeTimeoutError for those that didn't answer in time, else a
+// RuntimeDeniedError for those that refused.
 func ResolveContainer(query string, exact bool) ([]*model.ContainerMatch, error) {
 	q := strings.ToLower(query)
+	out, err := listContainers(func(c *model.ContainerMatch) bool { return matchContainer(c, q, exact) })
+	return byJID(out, q), err
+}
+
+// listContainers is every available runtime's containers that wanted keeps,
+// one entry per container, with ResolveContainer's error.
+func listContainers(wanted func(*model.ContainerMatch) bool) ([]*model.ContainerMatch, error) {
 	var out []*model.ContainerMatch
 	var errs []error
 	seen := make(map[string]bool)
 	for _, rt := range registeredRuntimes {
 		if !rt.Available() {
+			if needsRoot(rt.Name()) {
+				errs = append(errs, &RuntimeDeniedError{Runtimes: []string{rt.Name()}})
+			}
 			continue
 		}
 		listed := rt.List
@@ -79,18 +94,15 @@ func ResolveContainer(query string, exact bool) ([]*model.ContainerMatch, error)
 			}
 		}
 		for _, c := range listed() {
-			if !matchContainer(c, q, exact) {
-				continue
-			}
 			key := rt.Name() + "|" + c.ID
-			if seen[key] {
+			if !wanted(c) || seen[key] {
 				continue
 			}
 			seen[key] = true
 			out = append(out, c)
 		}
 	}
-	return byJID(dedupeContainers(out), q), timeoutOf(errs...)
+	return dedupeContainers(out), unanswered(errs...)
 }
 
 // byJID narrows matches to the jail whose JID is query, when there is one: a
@@ -190,24 +202,10 @@ func matchContainerID(id, query string, exact bool) bool {
 }
 
 // ListAllContainers returns every container reported by every available
-// runtime, one entry per container. Used by the TUI's Containers tab.
-func ListAllContainers() []*model.ContainerMatch {
-	var out []*model.ContainerMatch
-	seen := make(map[string]bool)
-	for _, rt := range registeredRuntimes {
-		if !rt.Available() {
-			continue
-		}
-		for _, c := range rt.List() {
-			key := rt.Name() + "|" + c.ID
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			out = append(out, c)
-		}
-	}
-	return dedupeContainers(out)
+// runtime, one entry per container, with ResolveContainer's error for the
+// runtimes whose containers are missing. Used by the TUI's Containers tab.
+func ListAllContainers() ([]*model.ContainerMatch, error) {
+	return listContainers(func(*model.ContainerMatch) bool { return true })
 }
 
 // ResolveContainerHostPID returns the PID of the container's main process on

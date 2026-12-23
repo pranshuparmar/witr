@@ -746,7 +746,7 @@ Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard 
 
 ### Key Features:
 - **Processes Tab**: Live, sortable, filterable list of every process, with the highlighted one's ancestry in a side panel.
-- **Ports Tab**: Listening (or, with `a`, all) ports, with their owning processes in a side panel. Listening means what `witr all --listening` counts: a TCP listener or a UDP socket with no fixed peer, not a program's outgoing UDP socket. Enter opens the port's owner, or the container it's published for; a port with several owners moves to them first, to pick one.
+- **Ports Tab**: Listening (or, with `a`, all) ports, with their owning processes in a side panel. Listening means what `witr all --listening` counts: a TCP listener or a UDP socket with no fixed peer, not a program's outgoing UDP socket. Ports inside a container's own network aren't listed, only the ones it publishes. Enter opens the port's owner, or the container it's published for; a port with several owners moves to them first, to pick one.
 - **Containers Tab**: Running containers from every runtime witr finds (Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, FreeBSD jails, Apple's `container`) in one list, each with a detail view.
 - **Locks Tab**: File locks across the system; `a` adds every open file, the programs processes run included (Linux, macOS, FreeBSD). A note says what the scan couldn't cover, such as other users' locks without sudo, or in a FreeBSD jail, locks on file systems the jail can't see.
 - **Process Details**: The full ancestry tree, child processes, environment variables, working directory, sockets, open files and more.
@@ -1225,14 +1225,14 @@ witr returns meaningful exit codes for use in scripts, CI pipelines, and monitor
 | 0 | Clean: process found, no warnings |
 | 1 | Warnings: process found but has one or more warnings |
 | 2 | Not found: no matching process, service or container, or none you may see (the message then says so) |
-| 3 | Permission denied: insufficient privileges (retry with sudo; see [9.2](#92-permissions-note)) |
+| 3 | Permission denied: insufficient privileges, or a container runtime that refuses you, so witr can't tell whether the container exists (retry with sudo; see [9.2](#92-permissions-note)) |
 | 4 | Invalid input: bad arguments or ambiguous match |
 | 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
 | 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why) |
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).
 
-`witr all` exits `0` whenever it ran, since almost every machine has a process with warnings. It exits `2` when its names, `--pid`, `--port`, `--file` or `--container` match no process (`3` when a port's owner or a file's holder is hidden from you, or a process can't be read), `4` on bad input, and `5` (or `3`) when it can't read the process list. With `--json`, stdout is always the snapshot document, with the reason in `Errors`.
+`witr all` exits `0` whenever it ran, since almost every machine has a process with warnings. It exits `2` when its names, `--pid`, `--port`, `--file` or `--container` match no process (`3` when a port's owner or a file's holder is hidden from you, a container runtime refuses you, or a process can't be read), `4` on bad input, and `5` (or `3`) when it can't read the process list. With `--json`, stdout is always the snapshot document, with the reason in `Errors`.
 
 #### Example Usage:
 
@@ -1282,7 +1282,7 @@ Examples:
 - docker container
 - process manager (pm2, supervisord, runit, s6, circus, monit, god, nssm)
 - cron job
-- interactive shell (detects tmux/screen sessions); a program started from an interpreter, build tool, editor or terminal names what that is, as in `python3 (script)`, `java (runtime)`, `make (tool)` or `code (editor)`, while its JSON `Type` stays `shell`
+- interactive shell (detects tmux/screen sessions), but not one a service runs its own commands through; a program started from an interpreter, build tool, editor or terminal names what that is, as in `python3 (script)`, `java (runtime)`, `make (tool)` or `code (editor)`, while its JSON `Type` stays `shell`
 - Snap/Flatpak sandbox (Linux)
 
 A cron job, or a program a process manager started, is credited to cron or that manager (whether the manager restarts it is its own setting, which witr doesn't read); the description says what runs the manager (for example `which systemd runs as cron.service`).
@@ -1297,9 +1297,9 @@ Only **one primary source** is selected. If the original parent has exited and n
 
 - Working directory
 - Git repository name and branch (none for a working folder that was deleted, which may have been a repository of its own)
-- Sockets: listeners first, each with the number of connections it accepted, then other sockets; a connection shows `local → remote`. Each socket is listed as the system lists it: an IPv6 listener on `::` is one entry, whether or not it also takes IPv4
+- Sockets: listeners first, each with the number of connections it accepted, then other sockets; a connection shows `local → remote`. Each socket is listed as the system lists it: an IPv6 listener on `::` is one entry, whether or not it also takes IPv4. A listener in a network of its own (a container's, a `PrivateNetwork=yes` service's, a VNET jail's) is marked `own network` (JSON `OwnNetwork`): its port isn't this machine's
 - Socket state, for a port with `--verbose`: its listener's, or without one, that of a closed connection on the port (`CLOSE_WAIT`, `TIME_WAIT`), with what the state means. When only `TIME_WAIT` connections are left, the port belongs to no process: witr says so, and that a closed connection still holds it
-- Whether a socket listens on all interfaces (`0.0.0.0` or `::`)
+- Whether a socket listens on all interfaces (`0.0.0.0` or `::`) of this machine, not of a container's own network
 
 #### Warnings
 
@@ -1428,6 +1428,10 @@ sudo witr [your arguments]
 ```
 
 On Linux without root, a port held by another user's process shows which user it belongs to, but not the process, and when no process you can see holds a file you don't own, witr says another user's process may hold it (exit `3`). FreeBSD shows every user's sockets without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0, or `see_jail_proc` is 0 while a jail runs: then witr says which sockets it can't see and exits `2` (sudo can check), and a name or PID it can't find may be hidden, as on Linux when `/proc` is mounted with `hidepid`. A jail with a network stack of its own (VNET) keeps its sockets out of the host's list: witr reads them as root, and without root a port it can't find says so. With root, a port no process holds is reported as not found (exit `2`): on WSL, that's usually a process in another distro, since all distros share one network. Rootless Podman and nerdctl containers belong to the user who runs them: under `sudo` witr asks that user's runtime as well as root's, and as root without `sudo`, the runtime of every user with rootless containers running. On FreeBSD, where Podman has no rootless mode, witr runs Podman only as root.
+
+On Linux, `--port` looks at the network witr runs in. When nothing uses the port there but a process with a network of its own (a container, a `PrivateNetwork=yes` service) listens on it, the port is still not found (exit `2`), and the message names that process. `witr all --listening` includes such processes.
+
+When a container runtime refuses you (Docker without membership of the `docker` group, for example), a `--container` that finds nothing says it can't tell whether the container exists (exit `3`) rather than that there is none, a `--port` that finds nothing says a container may publish it, and the Containers tab says whose containers are missing.
 
 In a container, root usually runs without `CAP_SYS_PTRACE`, so Linux hides other users' processes' details from it as from anyone else; witr then names that capability instead of sudo (exit `3`). Start the container with `--cap-add SYS_PTRACE` to let witr see every process.
 

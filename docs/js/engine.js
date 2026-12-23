@@ -117,7 +117,8 @@ export class Engine {
 
   // resolvePorts mirrors target.ResolvePort on Linux: the sockets listening
   // on the port, else every socket on it, each with the processes holding
-  // it (the world names a socket by its addresses and state). A manager that
+  // it (the world names a socket by its addresses and state), leaving out
+  // those in a network of their own (a container's: ownNetwork). A manager that
   // hands a socket on (systemd, PID 1 named init, socketPassers) drops out
   // when another holder remains (dropPassers), and of the rest, the holders
   // no other holder of the socket started (socketOwners): a forking
@@ -127,7 +128,7 @@ export class Engine {
       const groups = new Map();
       for (const p of this.world.processes) {
         for (const s of p.sockets || []) {
-          if (s.port !== port || (listenersOnly && !listeningSocket(s))) continue;
+          if (s.ownNetwork || s.port !== port || (listenersOnly && !listeningSocket(s))) continue;
           const key = [s.protocol, s.address, s.state, s.remoteAddress || '', s.remotePort || ''].join('|');
           if (!groups.has(key)) groups.set(key, []);
           if (!groups.get(key).includes(p.pid)) groups.get(key).push(p.pid);
@@ -302,7 +303,7 @@ export class Engine {
     const states = [];
     for (const p of this.world.processes) {
       for (const s of p.sockets || []) {
-        if (s.port !== port || !(s.protocol || '').toUpperCase().startsWith('TCP')) continue;
+        if (s.ownNetwork || s.port !== port || !(s.protocol || '').toUpperCase().startsWith('TCP')) continue;
         const remote = s.remoteAddress || ((s.address || '').includes(':') ? '::' : '0.0.0.0');
         states.push({ port, state: s.state, localAddr: s.address, remoteAddr: remote });
       }
@@ -1392,6 +1393,7 @@ function socketJSON(s) {
   const o = { Inode: '', Port: s.port, Address: s.address || '', State: s.state || '', Protocol: s.protocol || '' };
   if (s.remoteAddress) o.RemoteAddress = s.remoteAddress;
   if (s.remotePort) o.RemotePort = s.remotePort;
+  if (s.ownNetwork) o.OwnNetwork = true;
   return o;
 }
 
@@ -1709,6 +1711,7 @@ function formatSocket(r) {
   if (r.internal) state += ', within the process';
   else if (r.accepted === 1) state += ', 1 connection';
   else if (r.accepted > 1) state += `, ${r.accepted} connections`;
+  if (r.ownNetwork && listeningSocket(r)) state += ', own network';
   return `${hostPort} (${proto} | ${state})`;
 }
 

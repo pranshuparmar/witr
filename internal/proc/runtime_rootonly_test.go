@@ -65,8 +65,8 @@ func TestRootOnlyRuntimeNotRunWithoutRoot(t *testing.T) {
 	if runtimeAvailable("podman") || (podmanRuntime{}).Available() {
 		t.Error("podman counts as available without root")
 	}
-	if ms, err := listRuntimeContainers("podman"); ms != nil || err != nil {
-		t.Errorf("listing = %v, %v; want nothing", ms, err)
+	if ms, err := listRuntimeContainers("podman"); ms != nil || deniedOf(err) == nil {
+		t.Errorf("listing = %v, %v; want a refusal", ms, err)
 	}
 	if ms := listAllRuntimeContainers("podman"); ms != nil {
 		t.Errorf("listing with stopped = %v; want nothing", ms)
