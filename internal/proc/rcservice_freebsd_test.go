@@ -244,7 +244,7 @@ func TestRcServicePID(t *testing.T) {
 	}
 }
 
-// B4 (bughunt 0.4.1): a server started by hand under a service's name isn't
+// A server started by hand under a service's name isn't
 // the service when the service's pidfile says otherwise.
 func TestRcPidfileDisowns(t *testing.T) {
 	dir := t.TempDir()

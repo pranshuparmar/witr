@@ -1,6 +1,6 @@
 // tui.js — a DOM rendition of witr's interactive TUI (`witr -i`, internal/tui).
 //
-// It mirrors the bubbletea dashboard of witr 0.4.0: the purple "witr" badge
+// It mirrors the bubbletea dashboard of witr 0.5.0: the purple "witr" badge
 // and the four tabs (Processes / Ports / Containers / Locks), each with its
 // own search box, sort keys and header clicks; the side panes (the ancestry
 // tree beside the process list, a port's owners beside the port list) that

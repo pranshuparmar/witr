@@ -10,7 +10,7 @@ import { tokenize, parse, goQuote } from './parser.js';
 import { t, bidi } from './i18n.js';
 
 // Fallback until app.js fetches the real value from internal/version/VERSION.
-const WITR_VERSION_FALLBACK = 'v0.4.0';
+const WITR_VERSION_FALLBACK = 'v0.5.0';
 
 // helpText is the playground's own help (help, ?). The commands stay as they
 // are; what they do is said in the visitor's language (i18n.t).

@@ -12,7 +12,7 @@ Reach for it instead of chaining `lsof`, `ps`, `ss`, `netstat` and `docker ps`.
 
 ## Before you start
 
-Check that it's installed with `witr --version`. This skill describes witr 0.4.1. Most of it works in 0.4.0 too; `witr all` and some of the JSON fields below don't exist before that, so with an older version suggest upgrading. If it isn't installed, tell the user and suggest one of these; don't install anything without asking:
+Check that it's installed with `witr --version`. This skill describes witr 0.5.0. Most of it works in 0.4.0 too; `witr all` and some of the JSON fields below don't exist before that, so with an older version suggest upgrading. If it isn't installed, tell the user and suggest one of these; don't install anything without asking:
 
 - macOS or Linux: `brew install witr`, or `curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash`
 - FreeBSD: `pkg install witr`

@@ -51,7 +51,7 @@ func TestResolveRcScriptRejectsPaths(t *testing.T) {
 	}
 }
 
-// B4 (bughunt 0.4.1): nginx started by hand (parent init) isn't the nginx
+// nginx started by hand (parent init) isn't the nginx
 // service when the service's pidfile says it isn't running or names
 // another PID.
 func TestBsdRcHandStartedServer(t *testing.T) {
