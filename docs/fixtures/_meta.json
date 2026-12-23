@@ -1380,6 +1380,26 @@
         ".txt"
       ],
       "kind": "usage",
+      "line": "witr --pid 1 --no-color --force-color",
+      "name": "usage_color_flags",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --force-color --no-color",
+      "name": "usage_all_color_flags",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
       "line": "witr --pid abc --port 0 --json",
       "name": "usage_several_json",
       "world": "webbox"

@@ -8,6 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/pranshuparmar/witr/internal/output"
 )
 
 // Terminal color support, detected with the same rule as the CLI palette
@@ -25,28 +26,38 @@ var (
 
 // detectProfile returns the terminal's color profile, or ASCII when color is
 // turned off: by NO_COLOR with any non-empty value (https://no-color.org), as
-// the CLI reads it, or by --no-color. The theme is built when the package
-// loads, before cobra parses flags, so the flag is read from the arguments.
+// the CLI reads it, or by --no-color. --force-color ignores NO_COLOR. The theme
+// is built when the package loads, before cobra parses flags, so the flags are
+// read from the arguments.
 func detectProfile(environ, args []string) colorprofile.Profile {
+	if boolArg(args, "--force-color") {
+		return colorprofile.Env(output.WithoutNoColor(environ))
+	}
 	for _, e := range environ {
 		if v, ok := strings.CutPrefix(e, "NO_COLOR="); ok && v != "" {
 			return colorprofile.ASCII
 		}
 	}
+	if boolArg(args, "--no-color") {
+		return colorprofile.ASCII
+	}
+	return colorprofile.Env(environ)
+}
+
+// boolArg reports whether args turn the boolean flag name on, before any "--".
+func boolArg(args []string, name string) bool {
+	on := false
 	for _, a := range args {
 		if a == "--" {
 			break
 		}
-		if a == "--no-color" {
-			return colorprofile.ASCII
-		}
-		if v, ok := strings.CutPrefix(a, "--no-color="); ok {
-			if off, _ := strconv.ParseBool(v); off {
-				return colorprofile.ASCII
-			}
+		if a == name {
+			on = true
+		} else if v, ok := strings.CutPrefix(a, name+"="); ok {
+			on, _ = strconv.ParseBool(v)
 		}
 	}
-	return colorprofile.Env(environ)
+	return on
 }
 
 // pick returns full, basic on terminals below 256 colors, or no color at all

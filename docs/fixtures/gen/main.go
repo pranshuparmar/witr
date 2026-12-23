@@ -1319,6 +1319,8 @@ func usageCases() []usageCase {
 		{"usage_empty_pid_json", []string{"--pid", "", "--json"}},
 		{"usage_empty_env", []string{"--pid", "", "--env"}},
 		{"usage_several", []string{"--pid", "abc", "--port", "0", "--no-color"}},
+		{"usage_color_flags", []string{"--pid", "1", "--no-color", "--force-color"}},
+		{"usage_all_color_flags", []string{"all", "--force-color", "--no-color"}},
 		{"usage_several_json", []string{"--pid", "abc", "--port", "0", "--json"}},
 		{"usage_lone_pid_flag", []string{"-p"}},
 		{"usage_lone_port_flag", []string{"--port"}},

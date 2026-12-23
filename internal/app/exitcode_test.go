@@ -191,6 +191,8 @@ func TestExitCodes(t *testing.T) {
 		// invalid(4) target.
 		{"multi: not-found then invalid", []string{"--pid", ghostPID, "--port", "70000"}, ExitInvalidInput},
 		{"multi: invalid then not-found", []string{"--port", "70000", "--pid", ghostPID}, ExitInvalidInput},
+		{"both color flags", []string{"--pid", ghostPID, "--no-color", "--force-color"}, ExitInvalidInput},
+		{"all: both color flags", []string{"all", "--no-color", "--force-color"}, ExitInvalidInput},
 		{"all: every process", []string{"all", "--summary", "--no-color"}, ExitOK},
 		{"all: filters that leave nothing", []string{"all", "--user", "witr-no-such-user", "--short"}, ExitOK},
 		{"all: name that matches nothing", []string{"all", "witr-no-such-process", "--short"}, ExitNotFound},
@@ -523,5 +525,32 @@ func TestFailureOutput(t *testing.T) {
 	first := "----- [pid: " + ghost + "] -----\nError: process " + ghost + " does not exist\n\nNo matching process or service found."
 	if errOut != "" || !strings.HasPrefix(out, first) || !strings.Contains(out, "----- [pid: x] -----\nError: invalid pid\n\nFor usage and options, run: witr --help\n") {
 		t.Errorf("several targets: stdout %q, stderr %q", out, errOut)
+	}
+}
+
+// --force-color colors what goes to a pipe, whatever NO_COLOR says, with the
+// palette TERM names; JSON stays plain.
+func TestForceColor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	pid := strconv.Itoa(os.Getpid())
+	run := func(args ...string) string {
+		cmd := exec.Command(bin, args...)
+		cmd.Env = append(os.Environ(), "NO_COLOR=1", "TERM=xterm-256color")
+		out, _ := cmd.Output() // warnings make the exit code 1 or 6
+		return string(out)
+	}
+	for _, args := range [][]string{{"--pid", pid}, {"--pid", pid, "--short"}, {"--pid", pid, "--tree"}, {"all", "--pid", pid}} {
+		if out := run(args...); out == "" || strings.Contains(out, "\x1b[") {
+			t.Errorf("witr %v in a pipe: want plain output, got %q", args, out)
+		}
+		if out := run(append(args, "--force-color")...); !strings.Contains(out, "\x1b[9") {
+			t.Errorf("witr %v --force-color: want the bright colors, got %q", args, out)
+		}
+		if out := run(append(args, "--force-color", "--json")...); !json.Valid([]byte(out)) {
+			t.Errorf("witr %v --force-color --json: want plain JSON, got %q", args, out)
+		}
 	}
 }

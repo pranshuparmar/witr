@@ -39,6 +39,9 @@ Examples:
   # Disable colorized output (CI or piping)
   witr --port 5432 --no-color
 
+  # Keep the colors in a pipe (a pager, or fzf's preview)
+  witr --port 5432 --force-color | less -R
+
   # Output machine-readable JSON
   witr --port 3000 --json
 
@@ -71,6 +74,7 @@ Flags:
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON

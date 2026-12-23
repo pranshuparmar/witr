@@ -1185,6 +1185,7 @@ witr keeps no history: storing and comparing snapshots is up to you. See [7.1](#
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1206,7 +1207,7 @@ Positional arguments are process names, matched as substrings. A process is foun
 
 Without a target, witr opens the TUI. Without a terminal (a script, a pipe, CI), or with an output mode such as `--json` but no target, it exits `4` and asks for a target instead; `-i` with an output mode exits `4` too.
 
-Color is used only when the output is a terminal. `--no-color`, or a `NO_COLOR` environment variable with any value, turns it off, in the TUI too.
+Color is used only when the output is a terminal. `--no-color`, or a `NO_COLOR` environment variable with any value, turns it off, in the TUI too. `--force-color` keeps it in a pipe or a file, even with `NO_COLOR` set, for a pager (`witr nginx --force-color | less -R`) or [fzf's preview](#72-fzf-and-skim); `--json` is never colored.
 
 ### 7.1 `witr all`
 
@@ -1215,6 +1216,7 @@ Color is used only when the output is a terminal. `--no-color`, or a `NO_COLOR` 
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1239,6 +1241,22 @@ Color is used only when the output is a terminal. `--no-color`, or a `NO_COLOR` 
 - `--port` finds what `witr --port` finds, including the container behind a published port.
 - `--warnings` always narrows to processes with warnings, whatever the view; `--summary --tree` draws one tree.
 - witr itself and kernel threads are left out. Processes that can't be read are listed at the end (`Not read`), and a `Note` says when a filter may miss processes for lack of access, or names a `--user` that doesn't exist or a `--parent` that isn't running.
+
+### 7.2 fzf and skim
+
+witr works as the preview of a fuzzy finder: move through the processes and read why each one runs. In [fzf](https://github.com/junegunn/fzf), or in [skim](https://github.com/skim-rs/skim) with `sk` instead of `fzf`:
+
+```bash
+ps -axo user,pid,args | fzf --header-lines 1 --preview 'witr --pid {2} --force-color' --preview-window down:60%:wrap
+```
+
+With `witr all --short` as the list, the search covers what started each process too, so `cron python` finds the Python scripts cron started:
+
+```bash
+witr all --short | fzf --delimiter '[ )]' --preview 'witr --pid {-1} --force-color' --preview-window down:60%:wrap
+```
+
+skim counts the fields of these lines differently: use `{-2}` instead of `{-1}` there. `witr all`'s filters narrow the list first (`witr all --listening --short`).
 
 ---
 

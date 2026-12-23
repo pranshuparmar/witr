@@ -129,16 +129,20 @@ func (s allSpec) hasTargets() bool {
 
 func runAll(cmd *cobra.Command, args []string) error {
 	flags := appFlags{
-		short:   boolFlag(cmd, "short"),
-		tree:    boolFlag(cmd, "tree"),
-		json:    boolFlag(cmd, "json"),
-		warn:    boolFlag(cmd, "warnings"),
-		noColor: boolFlag(cmd, "no-color"),
-		verbose: boolFlag(cmd, "verbose"),
-		exact:   boolFlag(cmd, "exact"),
-		env:     boolFlag(cmd, "env"),
+		short:      boolFlag(cmd, "short"),
+		tree:       boolFlag(cmd, "tree"),
+		json:       boolFlag(cmd, "json"),
+		warn:       boolFlag(cmd, "warnings"),
+		noColor:    boolFlag(cmd, "no-color"),
+		forceColor: boolFlag(cmd, "force-color"),
+		verbose:    boolFlag(cmd, "verbose"),
+		exact:      boolFlag(cmd, "exact"),
+		env:        boolFlag(cmd, "env"),
 	}
 	view := allView(flags, boolFlag(cmd, "summary"))
+	if err := setUpColor(cmd); err != nil {
+		return allFailed(cmd, flags, view, ExitInvalidInput, err)
+	}
 	spec, err := parseAllSpec(cmd, args, flags, time.Now())
 	if err != nil {
 		return allFailed(cmd, flags, view, ExitInvalidInput, err)

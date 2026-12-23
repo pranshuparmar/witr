@@ -82,6 +82,9 @@ func _genExamples() string {
   # Disable colorized output (CI or piping)
   witr --port 5432 --no-color
 
+  # Keep the colors in a pipe (a pager, or fzf's preview)
+  witr --port 5432 --force-color | less -R
+
   # Output machine-readable JSON
   witr --port 3000 --json
 
@@ -224,22 +227,27 @@ func addOutputFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolP("tree", "t", false, "show only ancestry as a tree")
 	cmd.Flags().Bool("json", false, "show result as JSON")
 	cmd.Flags().Bool("no-color", false, "disable colorized output")
+	cmd.Flags().Bool("force-color", false, "colorize output even in a pipe or a file")
 	cmd.Flags().Bool("verbose", false, "show extended process information")
 }
 
 // appFlags holds all parsed CLI flags for convenience.
 type appFlags struct {
-	short   bool
-	tree    bool
-	json    bool
-	warn    bool
-	noColor bool
-	verbose bool
-	exact   bool
-	env     bool
+	short      bool
+	tree       bool
+	json       bool
+	warn       bool
+	noColor    bool
+	forceColor bool
+	verbose    bool
+	exact      bool
+	env        bool
 }
 
 func runApp(cmd *cobra.Command, args []string) error {
+	if err := setUpColor(cmd); err != nil {
+		return err
+	}
 	interactiveFlag, _ := cmd.Flags().GetBool("interactive")
 	if interactiveFlag {
 		// The TUI is a view of its own: an output mode would be ignored.
@@ -271,14 +279,15 @@ func runApp(cmd *cobra.Command, args []string) error {
 	}
 
 	flags := appFlags{
-		env:     envFlag,
-		exact:   boolFlag(cmd, "exact"),
-		short:   boolFlag(cmd, "short"),
-		tree:    boolFlag(cmd, "tree"),
-		json:    boolFlag(cmd, "json"),
-		warn:    boolFlag(cmd, "warnings"),
-		noColor: boolFlag(cmd, "no-color"),
-		verbose: boolFlag(cmd, "verbose"),
+		env:        envFlag,
+		exact:      boolFlag(cmd, "exact"),
+		short:      boolFlag(cmd, "short"),
+		tree:       boolFlag(cmd, "tree"),
+		json:       boolFlag(cmd, "json"),
+		warn:       boolFlag(cmd, "warnings"),
+		noColor:    boolFlag(cmd, "no-color"),
+		forceColor: boolFlag(cmd, "force-color"),
+		verbose:    boolFlag(cmd, "verbose"),
 	}
 
 	if len(targets) == 0 {

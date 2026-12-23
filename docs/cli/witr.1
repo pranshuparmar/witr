@@ -30,6 +30,10 @@ witr explains why a process is running, found by name, PID, port, container or o
 	file(s) held open by a process (repeatable)
 
 .PP
+\fB--force-color\fP[=false]
+	colorize output even in a pipe or a file
+
+.PP
 \fB-h\fP, \fB--help\fP[=false]
 	help for witr
 
@@ -135,6 +139,9 @@ With several targets, the most severe result wins. Cause unknown ranks above war
 
   # Disable colorized output (CI or piping)
   witr --port 5432 --no-color
+
+  # Keep the colors in a pipe (a pager, or fzf's preview)
+  witr --port 5432 --force-color | less -R
 
   # Output machine-readable JSON
   witr --port 3000 --json

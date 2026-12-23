@@ -6,7 +6,7 @@
 
 import { Engine, EXIT, targetValueError, withHint } from './engine.js';
 import { ESC } from './ansi.js';
-import { tokenize, parse, goQuote } from './parser.js';
+import { tokenize, parse, goQuote, colorConflict } from './parser.js';
 import { t, bidi } from './i18n.js';
 
 // Fallback until app.js fetches the real value from internal/version/VERSION.
@@ -81,6 +81,9 @@ Examples:
   # Disable colorized output (CI or piping)
   witr --port 5432 --no-color
 
+  # Keep the colors in a pipe (a pager, or fzf's preview)
+  witr --port 5432 --force-color | less -R
+
   # Output machine-readable JSON
   witr --port 3000 --json
 
@@ -113,6 +116,7 @@ Flags:
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -171,6 +175,7 @@ Flags:
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -512,6 +517,7 @@ export class Shell {
     // cobra's version template (app.SetVersion). The playground isn't a
     // stamped build: it says what `go install` builds say.
     if (flags.version) return { output: `witr ${this.version} (commit unknown, built unknown)\n`, exit: 0 };
+    if (colorConflict(flags)) return { output: `Error: ${colorConflict(flags)}\n`, exit: EXIT.INVALID_INPUT };
     // -i refuses output modes and bad target values before the TUI starts,
     // as runApp does; a bad value reads as it does without -i.
     const modes = ['json', 'short', 'tree', 'warnings', 'env', 'verbose'];

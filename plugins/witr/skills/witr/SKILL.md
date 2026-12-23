@@ -37,6 +37,7 @@ Always give a target and `--json`, or use `witr all`. Without a target, `--json`
 | The whole machine at a glance | `witr all --summary --json` (processes grouped by what keeps them running) |
 | Everything matching a question | `witr all --json` with filters: `--user postgres`, `--source unknown` (nothing explains it), `--listening`, `--since 1h`, `--parent 1234` (everything it started), `--warnings` |
 | A process's environment, only when the user asks for it (environment variables may hold secrets) | `witr --pid 1234 --env --json` |
+| Colored output for the user's pager or fzf preview | add `--force-color`, never when you read the output yourself |
 | More detail | add `--verbose` (memory, I/O, open files, socket state) |
 | A GitHub Actions job failed on a busy port | Add `uses: pranshuparmar/setup-witr@v1` to the workflow, then a step with `if: failure()` that runs `witr --port 5432` (see "In CI" below) |
 | A self-hosted runner collects leftover processes between jobs | Add `uses: pranshuparmar/setup-witr/report@v1` with `if: always()` as the job's last step: it lists what the job left running, and `fail-on: left-running` fails the job. In a plain step, `witr all --user "$(id -un)" --since 30m --short` (see "In CI" below) |

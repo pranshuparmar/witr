@@ -1,0 +1,1 @@
+Error: --force-color can't be used with --no-color

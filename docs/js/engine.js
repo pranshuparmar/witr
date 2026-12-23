@@ -12,7 +12,7 @@
 // over both worlds) against scripts/check-fixtures.mjs.
 
 import { ESC } from './ansi.js';
-import { goQuote } from './parser.js';
+import { goQuote, colorConflict } from './parser.js';
 
 const MAX_DISPLAY_ITEMS = 10;
 
@@ -860,6 +860,7 @@ export class Engine {
     const view = allView(flags);
     let spec;
     try {
+      if (colorConflict(flags)) throw new Error(colorConflict(flags));
       spec = allSpec(targets, flags, filters, this.now(), this.world.uids || {});
     } catch (e) {
       // As allFailed: with --json, the snapshot document with the reason in

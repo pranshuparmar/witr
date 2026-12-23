@@ -17,6 +17,7 @@ const BOOL_FLAGS = {
   '--verbose': 'verbose',
   '--exact': 'exact', '-x': 'exact',
   '--no-color': 'noColor',
+  '--force-color': 'forceColor',
   '--interactive': 'interactive', '-i': 'interactive',
   '--help': 'help', '-h': 'help',
   '--version': 'version', '-v': 'version',
@@ -39,6 +40,7 @@ const ALL_BOOL_FLAGS = {
   '--verbose': 'verbose',
   '--exact': 'exact', '-x': 'exact',
   '--no-color': 'noColor',
+  '--force-color': 'forceColor',
   '--help': 'help', '-h': 'help',
   '--summary': 'summary',
   '--listening': 'listening',
@@ -70,7 +72,7 @@ function flagName(long) {
   const short = Object.entries(SHORTHAND).find(([k]) => k === longKey(key));
   return short ? `-${short[1]}, ${long}` : long;
 }
-function longKey(name) { return name === 'no-color' ? 'noColor' : name; }
+function longKey(name) { return { 'no-color': 'noColor', 'force-color': 'forceColor' }[name] || name; }
 
 // parseBool mirrors strconv.ParseBool, which pflag uses for --flag=value.
 function parseBool(v) {
@@ -227,7 +229,7 @@ export function parse(tokens) {
 function parseWith(tokens, boolFlags, valueFlags, command) {
   const flags = {
     short: false, tree: false, json: false, env: false, warnings: false,
-    verbose: false, exact: false, noColor: false, interactive: false,
+    verbose: false, exact: false, noColor: false, forceColor: false, interactive: false,
     help: false, version: false, summary: false, listening: false, color: true,
   };
   const targets = [];
@@ -345,4 +347,11 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
 
   flags.color = !flags.noColor;
   return { command, targets, flags, filters, errors };
+}
+
+// colorConflict mirrors setUpColor: the error for --force-color together with
+// --no-color, or ''. The playground is a terminal, where --force-color
+// changes nothing.
+export function colorConflict(flags) {
+  return flags.forceColor && flags.noColor ? "--force-color can't be used with --no-color" : '';
 }
