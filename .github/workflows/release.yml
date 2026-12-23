@@ -29,6 +29,28 @@ jobs:
     permissions:
       contents: write
     steps:
+      # A second build has other checksums, so it must not replace files that
+      # users, attestations and apt's package list already go by. GitHub answers
+      # 404 for a draft, so a release that failed halfway can be built again.
+      # Any other failure says nothing about the release, so it stops here too.
+      - name: Check that the release isn't public yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if answer=$(gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" 2>&1); then
+            echo "::error::$TAG is already public. Use \"Re-run failed jobs\", not \"Re-run all jobs\"."
+            exit 1
+          fi
+          case $answer in
+            *"(HTTP 404)"*) ;;
+            *)
+              echo "$answer"
+              echo "::error::Couldn't check whether $TAG is already public, so nothing was built. Re-run this job."
+              exit 1
+              ;;
+          esac
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -72,9 +94,9 @@ jobs:
   # that this file (.github/workflows/release.yml) signed it for the release's
   # tag: renaming this workflow, or signing from another one, breaks installs.
   # From 0.4.0 on, setup-witr refuses a release that has no attestations, so
-  # if this job fails, re-run it. Signing is its own job so that a GitHub or
-  # Sigstore outage can't fail the release, and "Re-run failed jobs" re-runs
-  # only the signing, not GoReleaser.
+  # publish waits for this job: while GitHub or Sigstore can't sign, the release
+  # stays a draft. Signing is its own job so that "Re-run failed jobs" signs and
+  # publishes what GoReleaser already built, without running it again.
   attest:
     needs: release
     runs-on: ubuntu-latest
@@ -96,13 +118,13 @@ jobs:
   # Adds the files that make the releases an apt repository (packaging/apt)
   # and makes the release public. apt reads them from the latest release, so
   # one published without them would break `apt update` for everyone who
-  # added the repository: when this job fails, the release stays a draft.
-  # Fix the cause and re-run it.
+  # added the repository: when this job or attest fails, the release stays a
+  # draft. Fix the cause and use "Re-run failed jobs".
   #
   # The signing key is a secret of the apt-repository environment, which only
   # v* tags may use, so a workflow on a branch can't read it.
   publish:
-    needs: release
+    needs: [release, attest]
     runs-on: ubuntu-latest
     environment: apt-repository
     permissions:
