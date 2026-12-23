@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -13,6 +14,10 @@ import (
 )
 
 const actionsSupported = true
+
+// signalsSupported: Windows has no hangup or interrupt that one process can
+// send another, so the menu doesn't offer them.
+const signalsSupported = false
 
 // terminateNote is added to the Terminate prompt: Windows has no signal a
 // process can handle to shut down cleanly, so Terminate ends it like Kill.
@@ -66,6 +71,9 @@ var (
 
 func killProcess(pid int) error { return terminate(pid) }
 func termProcess(pid int) error { return terminate(pid) }
+
+func hangupProcess(int) error    { return errors.ErrUnsupported }
+func interruptProcess(int) error { return errors.ErrUnsupported }
 
 // consoleHost returns the PID of the process that hosts witr's console, as
 // Windows records it for the process; 0 when witr has no console or Windows

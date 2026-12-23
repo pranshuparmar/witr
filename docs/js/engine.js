@@ -689,16 +689,9 @@ export class Engine {
     });
     o += '\n\n';
 
-    // Source; a shell source's program that isn't a shell says what it is
-    // (source.ShellLabel).
+    // Source
     const label = r.source.type;
-    const name = r.source.name;
-    const kind = (label === 'shell' && shellLabel(name)) || label;
-    if (name && name !== label) {
-      o += color ? `${ESC.cyan}Source${ESC.reset}      : ${name} (${kind})\n` : `Source      : ${name} (${kind})\n`;
-    } else {
-      o += color ? `${ESC.cyan}Source${ESC.reset}      : ${label}\n` : `Source      : ${label}\n`;
-    }
+    o += color ? `${ESC.cyan}Source${ESC.reset}      : ${sourceName(r.source)}\n` : `Source      : ${sourceName(r.source)}\n`;
     if (r.source.description) {
       o += color ? `${ESC.cyan}Description${ESC.reset} : ${r.source.description}\n` : `Description : ${r.source.description}\n`;
     }
@@ -2673,4 +2666,13 @@ function allHint(t, exact, env) {
 function shellQuote(s) {
   if (/^[A-Za-z0-9._/:@%+=,-]+$/.test(s) && !s.startsWith('=')) return s;
   return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+
+// sourceName mirrors output.SourceName: a source's name and kind,
+// "nginx.service (systemd)", or the kind alone. A shell source's program that
+// isn't a shell says what it is (source.ShellLabel).
+export function sourceName(source) {
+  const { type, name } = source;
+  if (!name || name === type) return type;
+  return `${name} (${(type === 'shell' && shellLabel(name)) || type})`;
 }

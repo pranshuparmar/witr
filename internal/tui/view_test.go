@@ -95,6 +95,8 @@ func TestViewProcessDetailFooterStates(t *testing.T) {
 	}{
 		{"action menu", func(m *MainModel) { m.actionMenuOpen = true }, "x (PID 7) → [k]ill"},
 		{"confirm kill", func(m *MainModel) { m.pendingAction = actionKill }, "Kill x (PID 7)?"},
+		{"confirm hangup", func(m *MainModel) { m.pendingAction = actionHangup }, "Send hangup (SIGHUP) to x (PID 7)?"},
+		{"confirm interrupt", func(m *MainModel) { m.pendingAction = actionInterrupt }, "Send interrupt (SIGINT, as Ctrl+C) to x (PID 7)?"},
 		{"confirm pause", func(m *MainModel) { m.pendingAction = actionPause }, "Pause x (PID 7)?"},
 		{"renice prompt", func(m *MainModel) { m.pendingAction = actionRenice }, "Nice value for x (PID 7)"},
 	}

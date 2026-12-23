@@ -359,6 +359,10 @@ func (m MainModel) actionFooter() string {
 		return confirmStyle.Render(fmt.Sprintf("Kill %s? [y]es / [n]o", label))
 	case actionTerm:
 		return confirmStyle.Render(fmt.Sprintf("Terminate %s%s? [y]es / [n]o", label, terminateNote))
+	case actionHangup:
+		return confirmStyle.Render(fmt.Sprintf("Send hangup (SIGHUP) to %s? [y]es / [n]o", label))
+	case actionInterrupt:
+		return confirmStyle.Render(fmt.Sprintf("Send interrupt (SIGINT, as Ctrl+C) to %s? [y]es / [n]o", label))
 	case actionPause:
 		return confirmStyle.Render(fmt.Sprintf("Pause %s? [y]es / [n]o", label))
 	case actionResume:
@@ -366,7 +370,11 @@ func (m MainModel) actionFooter() string {
 	case actionRenice:
 		return confirmStyle.Render(fmt.Sprintf("Nice value for %s (−20…19): ", label)) + m.reniceInput.View()
 	}
-	return actionMenuStyle.Render(fmt.Sprintf("Esc/q: cancel | %s → [k]ill  [t]erm  [p]ause  [r]esume  [n]ice", label))
+	signals := ""
+	if signalsSupported {
+		signals = "[h]up [i]nt "
+	}
+	return actionMenuStyle.Render(fmt.Sprintf("%s → [k]ill [t]erm %s[p]ause [r]esume [n]ice | Esc/q: cancel", label, signals))
 }
 
 // actionTargetLine identifies the action target in the list view, where the

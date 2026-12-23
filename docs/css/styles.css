@@ -610,6 +610,7 @@ a.brand-mark:hover { text-decoration: underline; }
 /* a tree line is cut to the pane, the command below it wraps */
 .tui-tl { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .tui-tl[data-act] { cursor: pointer; }
+.tui-src { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 1lh; }
 .tui-cmd { white-space: pre-wrap; word-break: break-all; }
 .tui-sec { color: var(--t-section); font-weight: 700; }
 .tui-conn { color: var(--t-conn); }

@@ -292,24 +292,10 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 
 	// Source
-	sourceLabel := string(r.Source.Type)
-	sourceName := SanitizeTerminal(r.Source.Name)
-	kind := sourceLabel
-	if r.Source.Label != "" {
-		kind = SanitizeTerminal(r.Source.Label)
-	}
 	if colorEnabled {
-		if r.Source.Name != "" && r.Source.Name != sourceLabel {
-			out.Printf("%sSource%s      : %s (%s)\n", ColorCyan, ColorReset, sourceName, kind)
-		} else {
-			out.Printf("%sSource%s      : %s\n", ColorCyan, ColorReset, sourceLabel)
-		}
+		out.Printf("%sSource%s      : %s\n", ColorCyan, ColorReset, SourceName(r.Source))
 	} else {
-		if r.Source.Name != "" && r.Source.Name != sourceLabel {
-			out.Printf("Source      : %s (%s)\n", sourceName, kind)
-		} else {
-			out.Printf("Source      : %s\n", sourceLabel)
-		}
+		out.Printf("Source      : %s\n", SourceName(r.Source))
 	}
 
 	// Description
@@ -930,4 +916,17 @@ func counted(n *uint64) uint64 {
 		return 0
 	}
 	return *n
+}
+
+// SourceName is what the Source line says: the source's name and its kind,
+// "nginx.service (systemd)", or the kind alone when it has no other name. It is not sanitized.
+func SourceName(s model.Source) string {
+	kind := string(s.Type)
+	if s.Name == "" || s.Name == kind {
+		return kind
+	}
+	if s.Label != "" {
+		kind = s.Label
+	}
+	return s.Name + " (" + kind + ")"
 }

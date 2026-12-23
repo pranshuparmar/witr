@@ -11,7 +11,7 @@
 
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
-import { cutName, listeningSocket, matchesExactToken } from './engine.js';
+import { cutName, listeningSocket, matchesExactToken, sourceName } from './engine.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
 const PROCS = 0;
@@ -66,11 +66,14 @@ const DEFAULT_SORT = [
 ];
 
 // sendSignal's error names the signal as Go's syscall.Signal prints it on Linux.
-const SIGNAL_NAMES = { kill: 'killed', term: 'terminated', pause: 'stopped (signal)', resume: 'continued' };
+const SIGNAL_NAMES = { kill: 'killed', term: 'terminated', hangup: 'hangup', interrupt: 'interrupt', pause: 'stopped (signal)', resume: 'continued' };
 // actionFooter's confirmation verbs.
-const CONFIRM_VERBS = { kill: 'Kill', term: 'Terminate', pause: 'Pause', resume: 'Resume' };
+const CONFIRM_VERBS = { kill: 'Kill', term: 'Terminate', hangup: 'Send hangup (SIGHUP) to', interrupt: 'Send interrupt (SIGINT, as Ctrl+C) to', pause: 'Pause', resume: 'Resume' };
 // actionMenuSelect.
-const MENU_KEYS = { k: 'kill', t: 'term', p: 'pause', r: 'resume', n: 'nice' };
+const MENU_KEYS = { k: 'kill', t: 'term', h: 'hangup', i: 'interrupt', p: 'pause', r: 'resume', n: 'nice' };
+// Programs that a hangup or an interrupt doesn't end: a systemd manager reads
+// its settings again, and an interactive shell ignores Ctrl+C.
+const SURVIVES = { hangup: new Set(['systemd']), interrupt: new Set(['bash', 'zsh', 'fish', 'sh']) };
 // isPortForwarder / DockerProxyProto: processes that only publish a container's port.
 const PORT_FORWARDERS = new Set(['docker-proxy', 'com.docker.backend', 'vpnkit', 'gvproxy', 'rootlessport', 'slirp4netns']);
 // source.Notes' health notes, which a stopped process's warning replaces.
@@ -302,7 +305,7 @@ export class TUI {
     const filter = this.inputs[PROCS].value.toLowerCase();
     if (!filter) return list;
     if (this.exactName) return list.filter(this._exactMatch(filter));
-    return list.filter((p) => processMatches(p, filter));
+    return list.filter((p) => processMatches(p, searchWords(filter)));
   }
 
   // exactMatch: witr -x's choice, by name (whole, or as ps shows it cut), or
@@ -343,7 +346,8 @@ export class TUI {
   // updatePortTable: listening (or open UDP) ports unless `a` shows all,
   // one row per port, protocol, address and state.
   _portRows() {
-    const filter = this.inputs[PORTS].value.toLowerCase();
+    const filter = this.inputs[PORTS].value;
+    const words = searchWords(filter);
     const showAll = this._showsAllSockets();
     const seen = new Set();
     const rows = [];
@@ -351,8 +355,7 @@ export class TUI {
       if (filter) {
         const match = this.exactPort
           ? String(p.port) === filter
-          : String(p.port).includes(filter) || p.protocol.toLowerCase().includes(filter) ||
-            p.address.toLowerCase().includes(filter) || p.state.toLowerCase().includes(filter);
+          : hasWords(words, p.port, p.protocol, p.address, p.state);
         if (!match) continue;
       }
       if (!showAll && !listeningSocket(p)) continue;
@@ -405,9 +408,9 @@ export class TUI {
       n = n || cmp(lower(a.name), lower(b.name)) || cmp(a.id || '', b.id || '');
       return desc ? -n : n;
     });
-    const filter = this.inputs[CONTAINERS].value.trim().toLowerCase();
+    const words = searchWords(this.inputs[CONTAINERS].value);
     return list
-      .filter((c) => !filter || [c.id, c.name, c.runtime, c.image, c.status, c.ports, c.command].map((x) => x || '').join(' ').toLowerCase().includes(filter))
+      .filter((c) => hasWords(words, c.id, c.name, c.runtime, c.image, c.status, c.ports, c.command))
       .map((c) => ({ c, key: shortId(c.id) }));
   }
 
@@ -429,12 +432,12 @@ export class TUI {
       n = n || cmp(a.pid, b.pid) || cmp(a.path || '', b.path || '') || cmp(a.type || '', b.type || '') || cmp(a.mode || '', b.mode || '');
       return desc ? -n : n;
     });
-    const filter = this.exactFile ? '' : this.inputs[LOCKS].value.trim().toLowerCase();
-    const limit = this.showAllFiles && !filter && !this.exactFile ? OPEN_FILES_CAP : 0;
+    const words = this.exactFile ? [] : searchWords(this.inputs[LOCKS].value);
+    const limit = this.showAllFiles && !words.length && !this.exactFile ? OPEN_FILES_CAP : 0;
     const rows = [];
     let total = 0;
     for (const l of locks) {
-      if (filter && !`${l.pid} ${l.process || ''} ${l.type || ''} ${l.mode || ''} ${l.path || ''}`.toLowerCase().includes(filter)) continue;
+      if (!hasWords(words, l.pid, l.process, l.type, l.mode, l.path)) continue;
       total++;
       if (limit && rows.length >= limit) continue;
       rows.push({ l, key: `${l.pid}|${l.process}|${l.type}|${l.mode}|${l.path}` });
@@ -906,21 +909,22 @@ export class TUI {
     const err = this._permissionError(t.pid);
     if (err) { this.statusMsg = `Error: signal ${SIGNAL_NAMES[action]} to PID ${t.pid} failed: ${err}`; return; }
     const p = this._proc(t.pid);
-    // A zombie has exited already. A stopped process holds SIGTERM until
-    // it's continued, and then dies of it.
+    // A zombie has exited already. A stopped process holds a signal other than
+    // SIGKILL until it's continued, and then dies of it.
     const stopped = p.health === 'stopped';
+    const ends = action === 'term' || (SURVIVES[action] && !SURVIVES[action].has(p.command));
     let exits = false;
     if (p.health !== 'zombie') {
       if (action === 'kill') exits = true;
-      else if (action === 'term') exits = !stopped;
+      else if (ends) exits = !stopped;
       else if (action === 'resume') exits = stopped && !!p._termHeld;
     }
-    if (action === 'term' && stopped && !exits) Object.defineProperty(p, '_termHeld', { value: true, configurable: true, enumerable: false });
+    if (ends && stopped && !exits) Object.defineProperty(p, '_termHeld', { value: true, configurable: true, enumerable: false });
     this.statusMsg = `Signal sent to ${targetLabel(t)}`;
     if (exits) {
-      // refreshDetailAfterAction finds a resumed process gone (handleError).
+      // refreshDetailAfterAction finds the process gone (exitedError).
       const d = this.detail;
-      if (action === 'resume' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this.statusMsg = `Error: process ${t.pid} does not exist`;
+      if (action !== 'kill' && action !== 'term' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this.statusMsg = `${targetLabel(t)} has exited`;
       this._exit(t.pid);
     } else if (action === 'pause' || action === 'resume') {
       setStopped(p, action === 'pause');
@@ -1191,7 +1195,7 @@ export class TUI {
     }
     this._center = false;
     if (this._revealTree && boxes.tree) {
-      // showTreeCursor: the highlighted process in view, the label too for the first.
+      // showTreeCursor: the highlighted process in view, the lines above the tree too for the first.
       const line = boxes.tree.querySelector(`[data-act="tree"][data-i="${this.treeCursor}"]`);
       if (line) reveal(boxes.tree, line, 0, this.treeCursor === 0 ? 0 : undefined);
     }
@@ -1344,6 +1348,7 @@ export class TUI {
       const { ancestry, children } = tree;
       const line = (html, i) => `<div class="tui-tl"${i != null ? ` data-act="tree" data-i="${i}"` : ''}>${html}</div>`;
       const label = (p) => esc(`${chainName(p)} (pid ${p.pid})`);
+      body += `<div class="tui-src"><span class="tui-sec">Source:</span> ${esc(sourceName(this.engine.resolveSource(sel, ancestry)))}</div>`;
       body += line('<span class="tui-sec">Ancestry Tree:</span>');
       if (!ancestry.length) body += line('  <span class="tui-muted">No ancestry found</span>');
       let idx = 0;
@@ -1429,7 +1434,7 @@ export class TUI {
       return ['confirm', `Nice value for ${label} (−20…19): <span class="tui-plain">${inputHtml(this.reniceInput, NICE_PLACEHOLDER, true)}</span>`];
     }
     if (p) return ['confirm', `${CONFIRM_VERBS[p]} ${label}? [y]es / [n]o`];
-    return ['actions', `Esc/q: cancel | ${label} → [k]ill  [t]erm  [p]ause  [r]esume  [n]ice`];
+    return ['actions', `${label} → [k]ill [t]erm [h]up [i]nt [p]ause [r]esume [n]ice | Esc/q: cancel`];
   }
 
   // actionTargetLine: in the list, which re-sorts as it refreshes, the
@@ -1616,11 +1621,17 @@ function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
 function rss(p) { return (p.memory && p.memory.rss) || 0; }
 function shortId(id) { return (id || '').slice(0, 12); }
 
-// processMatches: name, PID, user or command line.
-function processMatches(p, filter) {
-  return (p.command || '').toLowerCase().includes(filter) || String(p.pid).includes(filter) ||
-    (p.user || '').toLowerCase().includes(filter) || (p.cmdline || '').toLowerCase().includes(filter);
+// searchWords: what a search box holds, as the words a row must have.
+function searchWords(search) { return search.toLowerCase().split(/\s+/).filter(Boolean); }
+
+// hasWords: every word is in one of the fields, in any order.
+function hasWords(words, ...fields) {
+  const low = fields.map((f) => String(f == null ? '' : f).toLowerCase());
+  return words.every((w) => low.some((f) => f.includes(w)));
 }
+
+// processMatches: name, PID, user or command line.
+function processMatches(p, words) { return hasWords(words, p.command, p.pid, p.user, p.cmdline); }
 
 // nameMatch: the first process named name, or else the first whose name
 // contains it.

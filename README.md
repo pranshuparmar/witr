@@ -762,12 +762,12 @@ setup-witr's README has more recipes, such as keeping a snapshot of every proces
 Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard with tabs for processes, ports, containers and file locks (no Locks tab on Windows). Add a target to open it focused: `witr -i -p 1234` selects that PID, `witr -i nginx` filters the process list, `-o 5432` and `-c web` open the Ports or Containers tab filtered to it (with `-o`, every socket on the port when nothing listens there, as `--port` finds them), and `-f <path>` opens the Locks tab on the processes holding that file, as `--file` finds them. With several targets, the status line names the ones waiting in other tabs, and says when a PID doesn't exist.
 
 ### Key Features:
-- **Processes Tab**: Live, sortable, filterable list of every process, with the highlighted one's ancestry in a side panel.
+- **Processes Tab**: Live, sortable, filterable list of every process, with the highlighted one's source and ancestry in a side panel.
 - **Ports Tab**: Listening (or, with `a`, all) ports, with their owning processes in a side panel. Listening means what `witr all --listening` counts: a TCP listener or a UDP socket with no fixed peer, not a program's outgoing UDP socket. Ports inside a container's own network aren't listed, only the ones it publishes. Enter opens the port's owner, or the container it's published for; a port with several owners moves to them first, to pick one.
 - **Containers Tab**: Running containers from every runtime witr finds (Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, FreeBSD jails, Apple's `container`) in one list, each with a detail view.
 - **Locks Tab**: File locks across the system; `a` adds every open file, the programs processes run included (Linux, macOS, FreeBSD). A note says what the scan couldn't cover, such as other users' locks without sudo, or in a FreeBSD jail, locks on file systems the jail can't see.
 - **Process Details**: The full ancestry tree, child processes, environment variables, working directory, sockets, open files and more.
-- **Process Actions**: Kill, terminate, pause, resume or renice from the list or the details (`a`); the confirmation names the exact process first. witr won't act on itself or on the shell, `sudo`, tmux or terminal it runs under.
+- **Process Actions**: Kill, terminate, hang up, interrupt (these two not on Windows), pause, resume or renice from the list or the details (`a`); the confirmation names the exact process first. witr won't act on itself or on the shell, `sudo`, tmux or terminal it runs under.
 - **Adaptive Theme**: Colors follow a light or dark terminal background; `NO_COLOR` or `--no-color` turns them off.
 - **Auto-Refresh**: Every tab refreshes on its own, every 3 seconds, backing off under load.
 
@@ -775,11 +775,11 @@ Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard 
 
 | Where | Keys |
 |-------|------|
-| Everywhere | `1`–`4` switch tabs (`1`–`3` on Windows), from a detail view too; `/` searches the current tab (Enter or Esc leaves the search box); `q` or Esc quits, and Ctrl+C always does |
+| Everywhere | `1`–`4` switch tabs (`1`–`3` on Windows), from a detail view too; `/` searches the current tab for rows with every word typed, in any order, such as `python 8000` (Enter or Esc leaves the search box); `q` or Esc quits, and Ctrl+C always does |
 | Lists | ↑/↓ or `j`/`k` move; Enter opens the highlighted process, a port's owner or a container; Tab, Shift+Tab, ←/→ or `h`/`l` move between the list and its side panel (Processes and Ports tabs); `a` opens the actions (Processes), toggles LISTEN/ALL (Ports) or all open files (Locks) |
 | Sorting (again to reverse) | Processes: `p` PID, `n` name, `u` user, `c` CPU, `m` memory, `t` start time · Ports: `p` port, `t` protocol, `n` address, `s` state · Containers: `i` ID, `n` name, `r` runtime, `g` image, `s` status · Locks: `p` PID, `n` process, `t` type, `m` mode, `f` path |
 | Process details | ↑/↓ scroll; ←/→, `h`/`l` or Tab switch between the details and the environment variables; `a` opens the actions; Esc, `q` or Backspace go back |
-| Actions (after `a`) | `k` kill, `t` terminate, `p` pause, `r` resume, `n` renice; then `y` confirms, and `n` or Esc cancels. Renice asks for a nice value instead (−20 to 19): Enter applies it, Esc cancels |
+| Actions (after `a`) | `k` kill, `t` terminate, `h` hangup (SIGHUP, which many services take as "read your settings again"), `i` interrupt (SIGINT, as Ctrl+C), `p` pause, `r` resume, `n` renice; then `y` confirms, and `n` or Esc cancels. Renice asks for a nice value instead (−20 to 19): Enter applies it, Esc cancels |
 
 The mouse works too: click a row to select it, double-click to open it, click a column header to sort, and scroll with the wheel.
 

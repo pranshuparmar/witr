@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -987,6 +988,10 @@ func (m MainModel) handleProcessListError(err error) (tea.Model, tea.Cmd) {
 func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
 	m.closeDetail()
 	m.statusMsg = fmt.Sprintf("Error: %v", msg)
+	var exited exitedError
+	if errors.As(msg, &exited) {
+		m.statusMsg = exited.Error()
+	}
 	return m, m.refreshProcesses()
 }
 
@@ -1115,8 +1120,8 @@ func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick b
 		if isClick {
 			m.listFocus = focusSide
 			// Translate click to tree cursor position
-			// Offset: border(1) + header(1) + spacer(1) + status(1) + input(1) + table-header-border(1) + table-header(1) + tree-header(1) + tree-header-border(1) + "Ancestry Tree:" label(1) = 10
-			row := msg.Y - 10 + m.treeViewport.YOffset()
+			// Offset: border(1) + header(1) + spacer(1) + status(1) + input(1) + table-header-border(1) + table-header(1) + tree-header(1) + tree-header-border(1) = 9, then the pane's lines above the tree
+			row := msg.Y - 9 - m.treeTop + m.treeViewport.YOffset()
 			// Only a line the viewport draws, from screen row 9 down, is
 			// on the tree: with the tree scrolled, the pane's header would
 			// map to a line scrolled out of view above it.
@@ -1681,12 +1686,22 @@ func (m *MainModel) refreshDetailAfterAction(pid int) tea.Cmd {
 	if m.state != stateDetail || m.selectedDetail == nil || m.selectedDetail.Process.PID != pid {
 		return nil
 	}
-	fetch := m.fetchProcessDetail(pid)
+	fetch, label := m.fetchProcessDetail(pid), actionTargetLabel(m.selectedDetail.Process)
 	return m.requestDetail(func() tea.Msg {
 		time.Sleep(actionSettle)
-		return fetch()
+		msg := fetch()
+		if _, failed := msg.(error); failed && proc.Gone(pid) {
+			return exitedError{label}
+		}
+		return msg
 	})
 }
+
+// exitedError says that the process an action was sent to has exited, as a
+// hangup or an interrupt ends many programs.
+type exitedError struct{ label string }
+
+func (e exitedError) Error() string { return e.label + " has exited" }
 
 // executeAction runs the confirmed action on t.
 func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
@@ -1703,6 +1718,10 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 		err = killProcess(t.PID)
 	case actionTerm:
 		err = termProcess(t.PID)
+	case actionHangup:
+		err = hangupProcess(t.PID)
+	case actionInterrupt:
+		err = interruptProcess(t.PID)
 	case actionPause:
 		err = pauseProcess(t.PID)
 	case actionResume:
@@ -1719,6 +1738,11 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 		return m, m.refreshProcesses()
 	}
 	cmd := m.refreshDetailAfterAction(t.PID)
+	if cmd == nil && (action == actionHangup || action == actionInterrupt) {
+		// Many programs exit on either signal: the list shows whether this
+		// one did.
+		cmd = m.refreshProcesses()
+	}
 	return m, cmd
 }
 

@@ -127,7 +127,7 @@ func TestMergeLocksAndOpenFiles(t *testing.T) {
 func TestProcessMatches(t *testing.T) {
 	p := model.Process{Command: "nginx", PID: 1234, User: "root", Cmdline: "nginx -g daemon off"}
 	tests := []struct {
-		filter string // already lowercased, as the caller passes it
+		search string
 		want   bool
 	}{
 		{"nginx", true},  // command
@@ -135,11 +135,16 @@ func TestProcessMatches(t *testing.T) {
 		{"root", true},   // user
 		{"daemon", true}, // cmdline
 		{"redis", false}, // no match
-		{"NGINX", false}, // caller lowercases; an uppercase filter never matches
+		{"NGINX", true},  // case doesn't matter
+		{"", true},
+		{"  ", true},
+		{"off nginx", true},      // both words, in any order
+		{"  root   1234 ", true}, // each in a column of its own
+		{"nginx redis", false},   // every word has to match
 	}
 	for _, tt := range tests {
-		if got := processMatches(p, tt.filter); got != tt.want {
-			t.Errorf("processMatches(p, %q) = %v, want %v", tt.filter, got, tt.want)
+		if got := processMatches(p, searchWords(tt.search)); got != tt.want {
+			t.Errorf("processMatches(p, %q) = %v, want %v", tt.search, got, tt.want)
 		}
 	}
 }
@@ -336,5 +341,47 @@ func TestExactPortWithoutListener(t *testing.T) {
 	m.updatePortTable()
 	if rows := m.portTable.Rows(); len(rows) != 1 || rows[0][3] != "LISTEN" {
 		t.Errorf("exact port 80 rows = %v, want its listener only", rows)
+	}
+}
+
+// Every tab's search finds the rows that have all of its words, wherever in
+// the row they are.
+func TestSearchWordsOnEveryTab(t *testing.T) {
+	m := listWith(t,
+		model.Process{PID: 10, Command: "python3", User: "ann", Cmdline: "python3 -m http.server 8000"},
+		model.Process{PID: 11, Command: "python3", User: "bob", Cmdline: "python3 app.py"},
+	)
+	m.ports = []model.OpenPort{
+		{PID: 10, Port: 8000, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"},
+		{PID: 11, Port: 8000, Protocol: "tcp", Address: "127.0.0.1", State: "LISTEN"},
+	}
+	m.containers = []*model.ContainerMatch{
+		{ID: "a1", Name: "web", Runtime: "docker", Image: "nginx"},
+		{ID: "b2", Name: "web", Runtime: "podman", Image: "nginx"},
+	}
+	m.locks = []*model.LockedFile{
+		{PID: 10, Process: "python3", Type: "FLOCK", Mode: "WRITE", Path: "/run/a.lock"},
+		{PID: 11, Process: "python3", Type: "POSIX", Mode: "WRITE", Path: "/run/b.lock"},
+	}
+	m.input.SetValue("8000 Python")
+	m.portInput.SetValue("127.0 8000")
+	m.containerInput.SetValue("podman web")
+	m.lockInput.SetValue("write posix")
+	m.filterProcesses()
+	m.updatePortTable()
+	m.updateContainerTable()
+	m.updateLockTable()
+
+	if len(m.filtered) != 1 || m.filtered[0].PID != 10 {
+		t.Errorf("Processes: found %v, want pid 10", m.filtered)
+	}
+	if rows := m.portTable.Rows(); len(rows) != 1 || rows[0][2] != "127.0.0.1" {
+		t.Errorf("Ports: found %v, want the one on 127.0.0.1", rows)
+	}
+	if len(m.filteredContainers) != 1 || m.filteredContainers[0].ID != "b2" {
+		t.Errorf("Containers: found %d, want podman's", len(m.filteredContainers))
+	}
+	if len(m.filteredLocks) != 1 || m.filteredLocks[0].PID != 11 {
+		t.Errorf("Locks: found %d, want the POSIX lock", len(m.filteredLocks))
 	}
 }

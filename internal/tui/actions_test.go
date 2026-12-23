@@ -225,3 +225,57 @@ func TestDetailViewReloadsAfterAction(t *testing.T) {
 	}
 	_ = resumeProcess(p.PID)
 }
+
+// The menu's h and i send SIGHUP and SIGINT, which only end a program that
+// doesn't handle them.
+func TestHangupAndInterrupt(t *testing.T) {
+	for key, sig := range map[string]string{"h": "HUP", "i": "INT"} {
+		t.Run(sig, func(t *testing.T) {
+			// The shell says it is ready, and exits with 7 on the signal alone.
+			c := exec.Command("sh", "-c", "trap 'exit 7' "+sig+"; echo ready; while :; do sleep 0.05; done")
+			out, err := c.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Start(); err != nil {
+				t.Skipf("cannot spawn child process: %v", err)
+			}
+			defer func() { _ = c.Process.Kill() }()
+			if _, err := out.Read(make([]byte, 6)); err != nil {
+				t.Fatal(err)
+			}
+
+			m := listWith(t, readChild(t, c))
+			var cmd tea.Cmd
+			for _, k := range []string{"a", key, "y"} {
+				m, cmd = step(t, m, keyRunes(k))
+			}
+			if !strings.Contains(m.statusMsg, "Signal sent") || cmd == nil {
+				t.Errorf("status %q, refreshing %v; want a confirmation and a refresh", m.statusMsg, cmd != nil)
+			}
+			if !waitExit(c, 5*time.Second) || c.ProcessState.ExitCode() != 7 {
+				t.Errorf("the process ended with %v, want its %s handler's exit 7", c.ProcessState, sig)
+			}
+		})
+	}
+}
+
+// A signal that ends the process whose detail is open goes back to the list
+// and says so, not that something failed.
+func TestSignalEndsTheOpenProcess(t *testing.T) {
+	c := startSleeper(t)
+	go func() { _ = c.Wait() }() // reaped as it exits
+	p := readChild(t, c)
+	m := openedWith(t, listWith(t, p), model.Result{Process: p, Ancestry: []model.Process{p}})
+	var cmd tea.Cmd
+	for _, k := range []string{"a", "i", "y"} {
+		m, cmd = step(t, m, keyRunes(k))
+	}
+	if cmd == nil {
+		t.Fatal("the detail isn't read again after the signal")
+	}
+	m, _ = step(t, m, cmd())
+	if want := actionTargetLabel(p) + " has exited"; m.state != stateList || m.statusMsg != want {
+		t.Errorf("state %v, status %q; want the list and %q", m.state, m.statusMsg, want)
+	}
+}

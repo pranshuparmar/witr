@@ -173,12 +173,14 @@ const (
 type actionKind int
 
 const (
-	actionNone   actionKind = iota
-	actionKill              // SIGKILL
-	actionTerm              // SIGTERM
-	actionPause             // SIGSTOP
-	actionResume            // SIGCONT
-	actionRenice            // setpriority
+	actionNone      actionKind = iota
+	actionKill                 // SIGKILL
+	actionTerm                 // SIGTERM
+	actionHangup               // SIGHUP
+	actionInterrupt            // SIGINT
+	actionPause                // SIGSTOP
+	actionResume               // SIGCONT
+	actionRenice               // setpriority
 )
 
 type MainModel struct {
@@ -270,9 +272,10 @@ type MainModel struct {
 
 	// Ancestry navigation in the side panel. treeRows maps each tree line
 	// below the label to its treePIDs index, or -1 for a line that isn't a
-	// process.
+	// process; treeTop is how many of the pane's lines come before them.
 	treePIDs      []int
 	treeRows      []int
+	treeTop       int
 	treeCursor    int
 	treeResult    *model.Result
 	treeAncestry  []model.Process

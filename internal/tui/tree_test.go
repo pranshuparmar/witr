@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -402,5 +403,44 @@ func TestTreeJKMovesSelection(t *testing.T) {
 	m, _ = step(t, m, keyRunes("k"))
 	if m.input.Value() != "jk" {
 		t.Errorf("searching with j/k: input %q, want %q", m.input.Value(), "jk")
+	}
+}
+
+// The side pane says what manages the process, above the tree, whose rows
+// still answer the clicks on them. A process that couldn't be analysed has no
+// such line.
+func TestTreePaneShowsTheSource(t *testing.T) {
+	res := model.Result{
+		Process:  model.Process{PID: 42, Command: "nginx"},
+		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, {PID: 42, Command: "nginx"}},
+		Children: []model.Process{{PID: 77, Command: "nginx"}},
+		Source:   model.Source{Type: model.SourceSystemd, Name: "nginx.service"},
+	}
+	long := model.Source{Type: model.SourceSystemd, Name: strings.Repeat("a-long-name-", 12) + ".service"}
+	for _, source := range []model.Source{res.Source, long, {}} {
+		res.Source = source
+		m := treeModel(t, 30, res)
+		above, _, _ := strings.Cut(ansi.Strip(m.treeViewport.GetContent()), "Ancestry Tree:")
+		want := ""
+		if source.Type != "" {
+			want = "Source: " + source.Name + " (systemd)"
+		}
+		// A name too long for the pane wraps, and is there whole.
+		// A blank line sets it apart from the tree.
+		lines := strings.Split(above, "\n")
+		if source.Type != "" && (len(lines) < 3 || strings.TrimSpace(lines[len(lines)-2]) != "") {
+			t.Errorf("no blank line between the source and the tree: %q", above)
+		}
+		whole := func(s string) string { return strings.Join(strings.Fields(s), "") }
+		if whole(above) != whole(want) {
+			t.Errorf("above the tree the pane says %q, want %q", above, want)
+		}
+		minX := 2 + int(float64(m.width-6)*listPaneRatio)
+		for i, pid := range m.treePIDs {
+			y := screenRow(m, minX, m.width, func(f []string) bool { return strings.Contains(strings.Join(f, " "), fmt.Sprintf("(pid %d)", pid)) })
+			if got, _ := step(t, m, click(m.width-6, y)); y < 0 || got.treeCursor != i {
+				t.Errorf("source %q: a click on pid %d (screen row %d) selected %d, want %d", source.Name, pid, y, got.treeCursor, i)
+			}
+		}
 	}
 }

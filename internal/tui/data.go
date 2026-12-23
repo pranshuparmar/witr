@@ -616,13 +616,33 @@ func formatBytes(bytes uint64) string {
 	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
-// processMatches reports whether p matches the already-lowercased filter on any
-// of its command, PID, user, or full command line.
-func processMatches(p model.Process, filter string) bool {
-	return strings.Contains(strings.ToLower(p.Command), filter) ||
-		strings.Contains(strconv.Itoa(p.PID), filter) ||
-		strings.Contains(strings.ToLower(p.User), filter) ||
-		strings.Contains(strings.ToLower(p.Cmdline), filter)
+// searchWords splits what a search box holds into the words a row must have.
+func searchWords(search string) []string {
+	return strings.Fields(strings.ToLower(search))
+}
+
+// hasWords reports whether each of words, as searchWords gives them, is in one
+// of fields, in any order: "python 8000" finds "python3 -m http.server 8000".
+// No words match everything.
+func hasWords(words []string, fields ...string) bool {
+	if len(words) == 0 {
+		return true
+	}
+	for i, f := range fields {
+		fields[i] = strings.ToLower(f)
+	}
+	for _, w := range words {
+		if !slices.ContainsFunc(fields, func(f string) bool { return strings.Contains(f, w) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// processMatches reports whether p has every one of words in its command, PID,
+// user or full command line.
+func processMatches(p model.Process, words []string) bool {
+	return hasWords(words, p.Command, strconv.Itoa(p.PID), p.User, p.Cmdline)
 }
 
 // namedExactly reports whether command, a process's name, matches name the
@@ -729,7 +749,8 @@ func (m *MainModel) filterProcesses() {
 	nameWidth := colWidth(2)
 	cmdlineWidth := colWidth(6)
 
-	matches := func(p model.Process) bool { return filter == "" || processMatches(p, filter) }
+	words := searchWords(filter)
+	matches := func(p model.Process) bool { return processMatches(p, words) }
 	if m.exactName && filter != "" {
 		matches = exactMatch(m.processes, filter)
 	}
@@ -971,7 +992,8 @@ func (m *MainModel) updatePortTable() {
 	showAll := m.showsAllSockets()
 
 	var rows []table.Row
-	filter := strings.ToLower(m.portInput.Value())
+	filter := m.portInput.Value()
+	words := searchWords(filter)
 	seen := make(map[string]bool)
 
 	existingCols := m.portTable.Columns()
@@ -995,12 +1017,7 @@ func (m *MainModel) updatePortTable() {
 		} else if m.exactPort {
 			match = strconv.Itoa(p.Port) == filter
 		} else {
-			if strings.Contains(fmt.Sprintf("%d", p.Port), filter) ||
-				strings.Contains(strings.ToLower(p.Protocol), filter) ||
-				strings.Contains(strings.ToLower(p.Address), filter) ||
-				strings.Contains(strings.ToLower(p.State), filter) {
-				match = true
-			}
+			match = hasWords(words, strconv.Itoa(p.Port), p.Protocol, p.Address, p.State)
 		}
 
 		if match {
@@ -1177,6 +1194,7 @@ func (m *MainModel) clearTree() {
 	m.treeViewport.SetContent("")
 	m.treePIDs = nil
 	m.treeRows = nil
+	m.treeTop = 0
 	m.treeCursor = 0
 	m.treeResult = nil
 	m.treeAncestry = nil
@@ -1281,11 +1299,12 @@ func (m *MainModel) stepTree(steps int) {
 	}
 }
 
-// treeLine is the pane line of the tree's process idx, or -1. Line 0 is the
-// "Ancestry Tree:" label, and the lines of m.treeRows follow it.
+// treeLine is the pane line of the tree's process idx, or -1. The lines of
+// m.treeRows start at line m.treeTop, below the Source line and the
+// "Ancestry Tree:" label.
 func (m MainModel) treeLine(idx int) int {
 	if i := slices.Index(m.treeRows, idx); i >= 0 {
-		return i + 1
+		return i + m.treeTop
 	}
 	return -1
 }
@@ -1293,11 +1312,11 @@ func (m MainModel) treeLine(idx int) int {
 // treeEnd is the pane's offset with the tree's last line at its foot: below
 // it is only the command.
 func (m MainModel) treeEnd() int {
-	return max(0, len(m.treeRows)+1-m.treeViewport.Height())
+	return max(0, m.treeTop+len(m.treeRows)-m.treeViewport.Height())
 }
 
 // showTreeCursor scrolls the tree pane as little as it takes to show the
-// highlighted process, and the label too for the first one.
+// highlighted process, and the lines above the tree too for the first one.
 func (m *MainModel) showTreeCursor() {
 	line := m.treeLine(m.treeCursor)
 	if line < 0 {
@@ -1358,7 +1377,18 @@ func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process
 		return name + pid
 	}
 
+	// What manages the process comes first, where children don't push it out
+	// of view, and wraps to be read whole in a narrow pane. A process that
+	// couldn't be analysed has no source.
+	if res.Source.Type != "" {
+		source := sectionLabel.Render("Source:") + " " + output.SanitizeTerminalLine(output.SourceName(res.Source))
+		if width > 0 {
+			source = ansi.Wrap(source, width, "")
+		}
+		b.WriteString(source + "\n\n")
+	}
 	line(sectionLabel.Render("Ancestry Tree:"))
+	m.treeTop = strings.Count(b.String(), "\n")
 
 	var rows []int
 	if len(ancestry) == 0 {
@@ -1559,7 +1589,7 @@ func (m *MainModel) getLockColumns() []table.Column {
 
 func (m *MainModel) updateContainerTable() {
 	m.sortContainers()
-	filter := strings.ToLower(strings.TrimSpace(m.containerInput.Value()))
+	words := searchWords(m.containerInput.Value())
 
 	// Preserve any width changes the WindowSizeMsg handler made (the trailing
 	// Command column flexes) before re-applying header arrows.
@@ -1583,11 +1613,8 @@ func (m *MainModel) updateContainerTable() {
 	rows := make([]table.Row, 0, len(m.containers))
 	filtered := make([]*model.ContainerMatch, 0, len(m.containers))
 	for _, c := range m.containers {
-		if filter != "" {
-			haystack := strings.ToLower(c.ID + " " + c.Name + " " + c.Runtime + " " + c.Image + " " + c.Status + " " + c.Ports + " " + c.Command)
-			if !strings.Contains(haystack, filter) {
-				continue
-			}
+		if !hasWords(words, c.ID, c.Name, c.Runtime, c.Image, c.Status, c.Ports, c.Command) {
+			continue
 		}
 		rows = append(rows, table.Row{
 			output.SanitizeTerminalLine(output.ShortContainerID(c.ID)),
@@ -1659,7 +1686,7 @@ func truncateMiddle(s string, n int) string {
 
 func (m *MainModel) updateLockTable() {
 	m.sortLocks()
-	filter := strings.ToLower(strings.TrimSpace(m.lockInput.Value()))
+	words := searchWords(m.lockInput.Value())
 
 	existing := m.lockTable.Columns()
 	newCols := m.getLockColumns()
@@ -1681,7 +1708,7 @@ func (m *MainModel) updateLockTable() {
 	// In "all open files" mode with no search, cap rows to keep the UI snappy.
 	// Typing into the search box lifts the cap so users can drill into the full set.
 	rowLimit := 0
-	if m.showAllFiles && filter == "" && !m.exactFile {
+	if m.showAllFiles && len(words) == 0 && !m.exactFile {
 		rowLimit = openFilesDisplayCap
 	}
 
@@ -1689,14 +1716,11 @@ func (m *MainModel) updateLockTable() {
 	filtered := make([]*model.LockedFile, 0, len(m.locks))
 	list := m.locks
 	if m.exactFile {
-		list, filter = m.fileLocks, ""
+		list, words = m.fileLocks, nil
 	}
 	for _, l := range list {
-		if filter != "" {
-			haystack := strings.ToLower(fmt.Sprintf("%d %s %s %s %s", l.PID, l.Process, l.Type, l.Mode, l.Path))
-			if !strings.Contains(haystack, filter) {
-				continue
-			}
+		if !hasWords(words, strconv.Itoa(l.PID), l.Process, l.Type, l.Mode, l.Path) {
+			continue
 		}
 		if rowLimit > 0 && len(rows) >= rowLimit {
 			filtered = append(filtered, l)
