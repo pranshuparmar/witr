@@ -878,7 +878,7 @@ Process     : nginx (pid 1201)
 Also matched: 2 nginx processes under it (pid 1202, 1203)
 ```
 
-`--file` does the same. Programs that an init system or a process manager (supervisord, pm2) started are always separate, and so are those started from a shell, unless the shell runs a script of that name. A shell or wrapper that matches only because of the command it was given (`sh -c "devserver --port 3000"`, `flock /tmp/lock python3 app.py`), or because it was told the name (Podman's `conmon -n web`, FreeBSD's `daemon -t web`), gives way to the program it runs. The report and its warnings are about the process shown; `witr all nginx` explains each one.
+`--file` does the same. Programs that an init system or a process manager (supervisord, pm2) started are always separate, and so are those started from a shell, unless the shell runs a script of that name. A shell or wrapper that matches only because of the command it was given (`sh -c "devserver --port 3000"`, `flock /tmp/lock python3 app.py`, `npx vite`), or because it was told the name (Podman's `conmon -n web`, FreeBSD's `daemon -t web`), gives way to the program it runs. The report and its warnings are about the process shown; `witr all nginx` explains each one.
 
 Names match as substrings, so `ssh` also finds every `sshd`. `witr ssh -x` matches only the whole name (or a whole argument), and `witr all ssh` explains every match (see [6.9](#69-every-process-witr-all)).
 

@@ -314,7 +314,7 @@ func (m *machine) resolveName(name string, exact bool) ([]int, error) {
 		}
 		comm := strings.ToLower(p.Command)
 		cut := len(comm) > 15 && comm[:15] == lower
-		if (exact && (comm == lower || cut)) || (!exact && strings.Contains(comm, lower)) {
+		if (exact && (comm == lower || cut)) || (!exact && strings.Contains(target.OwnName(comm), lower)) {
 			byName = append(byName, p.PID)
 			continue
 		}
@@ -810,7 +810,7 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 	}
 	pid := pids[0]
 	var under []model.ProcessMatch
-	if len(pids) > 1 {
+	if len(pids) > 1 || t.Type == model.TargetName && m.byPID[pid].Command == "conmon" {
 		type processMatch struct {
 			model.ProcessMatch
 			Under int `json:",omitempty"`

@@ -46,7 +46,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 				// names the process too.
 				match = commLower == lowerName || len(raw) == procpkg.CommLen && strings.ToLower(raw) == lowerName
 			} else {
-				match = strings.Contains(commLower, lowerName)
+				match = strings.Contains(OwnName(commLower), lowerName)
 			}
 			if match {
 				byName = append(byName, pid)

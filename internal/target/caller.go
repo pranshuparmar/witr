@@ -66,10 +66,20 @@ func splitCallerChain(chain []model.Process, self int) (skip, nameOnly map[int]b
 // programName is a command's program, as launchers names it: the base name,
 // lowercased, without a login shell's leading dash or Windows' ".exe".
 func programName(command string) string {
-	name := strings.ToLower(strings.TrimSpace(command))
+	name := OwnName(strings.ToLower(strings.TrimSpace(command)))
 	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 		name = name[i+1:]
 	}
 	name = strings.TrimPrefix(name, "-")
 	return strings.TrimSuffix(name, ".exe")
+}
+
+// OwnName is the part of a process's name, in lower case, that a lookup
+// matches. npm calls itself what it was told to do ("npm exec vite"), which
+// says no more about npm than a shell's command line does about the shell.
+func OwnName(name string) string {
+	if strings.HasPrefix(name, "npm ") {
+		return "npm"
+	}
+	return name
 }

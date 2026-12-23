@@ -101,7 +101,7 @@ export class Engine {
     for (const p of this.world.processes) {
       if (lower === String(p.pid) || skip.has(p.pid)) continue;
       const comm = (p.command || '').toLowerCase();
-      if (exact ? comm === lower || cutName(comm) === lower : comm.includes(lower)) { byName.push(p.pid); continue; }
+      if (exact ? comm === lower || cutName(comm) === lower : ownName(comm).includes(lower)) { byName.push(p.pid); continue; }
       if (byName.length > 0 || nameOnly.has(p.pid)) continue;
       const cmd = (p.cmdline || '').toLowerCase();
       if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
@@ -408,7 +408,7 @@ export class Engine {
     // first of them; only separate programs are listed to pick from.
     let pid = pids[0];
     let under = [];
-    if (pids.length > 1) {
+    if (this.needsGroup(t, pids)) {
       const groups = this.group(t, pids);
       if (groups.length > 1) {
         if (flags.json) {
@@ -435,6 +435,13 @@ export class Engine {
     const p = this.procByPid.get(pid);
     const m = { PID: pid, Command: p ? p.command : 'unknown', Cmdline: p ? p.cmdline || '' : '' };
     return sharesSocket ? { ...m, SharesSocket: true } : m;
+  }
+
+  // needsGroup mirrors target.NeedsGroup: several matches, or a container's
+  // conmon alone.
+  needsGroup(t, pids) {
+    if (pids.length !== 1 || t.type !== 'name') return pids.length > 1;
+    return firstProgram(splitWords((this.procByPid.get(pids[0]) || {}).cmdline || '')) === 'conmon';
   }
 
   // group mirrors target.Group: the processes a target matched, sorted into
@@ -468,19 +475,20 @@ export class Engine {
   // (sh -c "devserver", flock /tmp/lock python3 app.py, conmon -n app) is left
   // out.
   groupMatches(pids, query) {
-    const matched = new Set(pids);
     const lower = query.toLowerCase();
+    const carrier = new Set();
+    if (lower !== '') pids = this.containerPrograms(pids, lower, carrier);
+    const matched = new Set(pids);
     const parent = (pid) => {
       const p = this.procByPid.get(pid);
       return p && p.ppid !== pid && matched.has(p.ppid) && this.procByPid.has(p.ppid) ? p.ppid : null;
     };
-    const carrier = new Set();
     const separate = new Set();
     for (const pid of new Set(pids.map(parent).filter((p) => p !== null))) {
       const p = this.procByPid.get(pid);
       const name = programName(p.command);
       const cmdline = p.cmdline || '';
-      const named = lower === '' || name.includes(lower);
+      const named = lower === '' || name.includes(lower) || (!LAUNCHERS.has(name) && scriptOf(splitWords(cmdline)).includes(lower));
       if (!LAUNCHERS.has(name)) {
         const matches = pids.filter((m) => parent(m) === pid);
         if (STARTS_OTHERS.has(name) || managesOthers(cmdline)) separate.add(pid);
@@ -504,6 +512,42 @@ export class Engine {
       if (at !== pid) groups.get(at).under.push(pid);
     }
     return [...groups.values()];
+  }
+
+  // containerPrograms mirrors target.containerPrograms: pids with the main
+  // program of each container whose name holds lower and whose conmon matched.
+  // The conmons of programs `podman exec` started there become carriers.
+  containerPrograms(pids, lower, carrier) {
+    const out = [];
+    const execs = [];
+    const found = new Set();
+    for (const pid of pids) {
+      out.push(pid);
+      const p = this.procByPid.get(pid);
+      if (!p || programName(p.command) !== 'conmon') continue;
+      const words = splitWords(p.cmdline || '');
+      const flag = (short, long) => {
+        for (let i = 0; i < words.length; i++) {
+          if ((words[i] === short || words[i] === long) && i + 1 < words.length) return words[i + 1];
+          for (const f of [short, long]) if (words[i].startsWith(`${f}=`)) return words[i].slice(f.length + 1);
+        }
+        return '';
+      };
+      const id = flag('-c', '--cid');
+      const session = flag('-u', '--cuuid');
+      if (!flag('-n', '--name').toLowerCase().includes(lower)) continue;
+      if (session !== '' && session !== id) { execs.push({ pid, id }); continue; }
+      const started = this.world.processes.filter((c) => c.ppid === pid && c.pid !== pid);
+      if (started.length === 0) continue;
+      const main = started.reduce((a, b) => {
+        const [at, bt] = [this.startedAtMs(a), this.startedAtMs(b)];
+        return bt < at || (bt === at && b.pid < a.pid) ? b : a;
+      });
+      found.add(id);
+      if (!pids.includes(main.pid)) out.push(main.pid);
+    }
+    for (const e of execs) if (found.has(e.id)) carrier.add(e.pid);
+    return out;
   }
 
   // renderEnv mirrors app.renderEnv: the environment of pid, for --env, with
@@ -1920,10 +1964,14 @@ const LAUNCHERS = new Set([
   'xargs', 'go',
 ]);
 
+// ownName mirrors target.OwnName: the part of a process's name, in lower
+// case, that a lookup matches. npm calls itself what it was told to do.
+export const ownName = (name) => (name.startsWith('npm ') ? 'npm' : name);
+
 // programName mirrors target.programName: the base name, lowercased, without
 // a login shell's leading dash or Windows' ".exe".
 function programName(command) {
-  let name = (command || '').trim().toLowerCase();
+  let name = ownName((command || '').trim().toLowerCase());
   const i = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
   if (i >= 0) name = name.slice(i + 1);
   if (name.startsWith('-')) name = name.slice(1);
@@ -2180,12 +2228,13 @@ const STARTS_OTHERS = new Set([
 
 // CARRIERS mirrors target.carriers: programs told what to call the program
 // they start.
-const CARRIERS = new Set(['conmon', 'daemon', 'runsv', 's6-supervise', 'supervise', 'tmux', 'screen']);
+const CARRIERS = new Set(['conmon', 'daemon', 'runsv', 's6-supervise', 'supervise', 'tmux', 'screen', 'npm', 'npm-cli.js', 'npx-cli.js']);
 
 // carriesName mirrors target.carriesName: whether a program of CARRIERS only
 // carries the name a lookup matched.
 function carriesName(name, cmdline) {
-  return CARRIERS.has(name.split(':')[0]) || CARRIERS.has(firstProgram(splitWords(cmdline)));
+  const words = splitWords(cmdline);
+  return CARRIERS.has(name.split(':')[0]) || CARRIERS.has(firstProgram(words)) || CARRIERS.has(scriptOf(words));
 }
 
 const splitWords = (cmdline) => cmdline.split(/\s+/).filter(Boolean);

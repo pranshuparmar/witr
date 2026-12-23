@@ -67,3 +67,20 @@ func TestInfraName(t *testing.T) {
 		}
 	}
 }
+
+func TestConmonContainerName(t *testing.T) {
+	for _, tt := range []struct {
+		cmdline  string
+		id, name string
+		exec     bool
+	}{
+		{"/usr/bin/conmon --api-version 1 -c 92a1 -u 92a1 -r /usr/bin/crun -n web --exit-command /usr/bin/podman", "92a1", "web", false},
+		{"/usr/bin/conmon --api-version 1 -c 92a1 -u aa58 -r /usr/bin/crun -n web -e --exec-attach", "92a1", "web", true},
+		{"/usr/bin/conmon --cid=92a1 --name=web", "92a1", "web", false},
+		{"/usr/bin/conmon --version", "", "", false},
+	} {
+		if id, name, exec := ConmonContainer(tt.cmdline); id != tt.id || name != tt.name || exec != tt.exec {
+			t.Errorf("ConmonContainer(%q) = %q, %q, %v, want %q, %q, %v", tt.cmdline, id, name, exec, tt.id, tt.name, tt.exec)
+		}
+	}
+}

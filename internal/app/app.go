@@ -669,10 +669,11 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 	// Matches of one program (a server and its workers, a browser and its
 	// helpers) are explained by the process that started the rest, or for
 	// workers left on a port by a master that exited, by the first of them;
-	// only separate programs are the user's to pick from.
+	// only separate programs are the user's to pick from. A container found
+	// by its name is explained by its program, not by its conmon.
 	pid := pids[0]
 	var under []model.ProcessMatch
-	if len(pids) > 1 {
+	if target.NeedsGroup(t, pids) {
 		groups := groupMatches(t, pids)
 		if len(groups) > 1 {
 			if flags.json {

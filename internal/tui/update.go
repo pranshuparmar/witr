@@ -752,6 +752,9 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 	}
 
 	m.processes = msg
+	if !slices.ContainsFunc(msg, func(p model.Process) bool { return p.PID == m.namedPID }) {
+		m.namedPID = 0 // exited: another process may get its PID
+	}
 	m.sortProcesses()
 	m.filterProcesses()
 	if initial {
@@ -774,6 +777,10 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 		m.initialName = ""
 		if pid, ok := namedProcess(m.filtered, m.processes, name); ok && !initial {
 			currentPID, hasCurrent, initial = pid, true, true
+			if !slices.ContainsFunc(m.filtered, func(p model.Process) bool { return p.PID == pid }) {
+				m.namedPID = pid
+				m.filterProcesses()
+			}
 		}
 	}
 
@@ -1852,7 +1859,7 @@ func (m MainModel) editSearch(msg tea.Msg) (MainModel, tea.Cmd) {
 		m.portTable.SetRows(nil)
 		m.updatePortTable()
 	default:
-		m.exactName = false
+		m.exactName, m.namedPID = false, 0
 		m.table.SetRows(nil)
 		m.filterProcesses()
 

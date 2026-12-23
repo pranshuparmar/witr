@@ -688,7 +688,13 @@ func nameMatch(procs []model.Process, name string) int {
 		return i
 	}
 	lower := strings.ToLower(name)
-	return slices.IndexFunc(procs, func(p model.Process) bool { return strings.Contains(strings.ToLower(p.Command), lower) })
+	return slices.IndexFunc(procs, func(p model.Process) bool { return nameHolds(p, lower) })
+}
+
+// nameHolds reports whether a process's own name contains lower, as the CLI's
+// name lookup asks.
+func nameHolds(p model.Process, lower string) bool {
+	return strings.Contains(target.OwnName(strings.ToLower(p.Command)), lower)
 }
 
 // namedProcess is the process `witr -i <name>` opens on, among shown: the one
@@ -700,7 +706,7 @@ func nameMatch(procs []model.Process, name string) int {
 func namedProcess(shown, all []model.Process, name string) (int, bool) {
 	lower := strings.ToLower(name)
 	named := func(p model.Process) bool {
-		return strings.Contains(strings.ToLower(p.Command), lower) || pathIsName && strings.Contains(strings.ToLower(p.Exe), lower)
+		return nameHolds(p, lower) || pathIsName && strings.Contains(strings.ToLower(p.Exe), lower)
 	}
 	first := nameMatch(shown, name)
 	if first < 0 {
@@ -756,7 +762,7 @@ func (m *MainModel) filterProcesses() {
 	}
 	m.filtered = nil
 	for _, p := range m.processes {
-		match := matches(p)
+		match := matches(p) || m.namedPID != 0 && p.PID == m.namedPID
 
 		if match {
 			m.filtered = append(m.filtered, p)

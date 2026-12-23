@@ -30,6 +30,17 @@ var startsOthers = map[string]bool{
 	"supervisord": true, "circusd": true, "monit": true, "god": true, "nssm": true, "pm2": true,
 }
 
+// NeedsGroup reports whether pids, the processes a target matched, need Group
+// to give the answer: when there are several, or when a name found only a
+// container's conmon, which gives way to the container's program. Any other
+// process found alone is the answer itself, without a list of every process.
+func NeedsGroup(t model.Target, pids []int) bool {
+	if len(pids) != 1 || t.Type != model.TargetName {
+		return len(pids) > 1
+	}
+	return firstProgram(splitCmdlineTokens(procpkg.GetCmdline(pids[0]))) == "conmon"
+}
+
 // Group sorts the processes a target matched into separate programs.
 func Group(t model.Target, pids []int) []Match {
 	list, err := procpkg.SharedProcessSnapshot()
@@ -119,11 +130,17 @@ func stillRunning(pids []int, list []model.Process, gone func(int) bool) []int {
 // match (sh -c "devserver --port 3000") isn't an answer and is left out, and
 // neither is any other program that did no more than that: one told to run
 // the match (flock /tmp/lock python3 app.py), or told only its name
-// (carriesName: conmon -n app).
+// (carriesName: conmon -n app). A container's name finds its conmon even when
+// the container's own program doesn't hold it; that program is the answer.
 func GroupMatches(pids []int, query string, list []model.Process, cmdline func(int) string) []Match {
 	byPID := make(map[int]model.Process, len(list))
 	for _, p := range list {
 		byPID[p.PID] = p
+	}
+	carrier := map[int]bool{} // only carry the name, for the match they started
+	lower := strings.ToLower(query)
+	if query != "" {
+		pids = containerPrograms(pids, lower, list, byPID, carrier, cmdline)
 	}
 	matched := make(map[int]bool, len(pids))
 	for _, pid := range pids {
@@ -139,8 +156,6 @@ func GroupMatches(pids []int, query string, list []model.Process, cmdline func(i
 		return p.PPID, ok && !procpkg.ReusedParent(p, pp)
 	}
 
-	lower := strings.ToLower(query)
-	carrier := map[int]bool{}  // only carry the name, for the match they started
 	separate := map[int]bool{} // what they start is a program of its own
 	started := map[int][]int{}
 	for _, pid := range pids {
@@ -152,7 +167,10 @@ func GroupMatches(pids []int, query string, list []model.Process, cmdline func(i
 		name := programName(byPID[pid].Command)
 		named := query == "" || strings.Contains(name, lower)
 		if !launchers[name] {
-			switch line := cmdline(pid); {
+			line := cmdline(pid)
+			// An interpreter goes by the script it runs.
+			named = named || strings.Contains(scriptOf(splitCmdlineTokens(line)), lower)
+			switch {
 			case startsOthers[name] || managesOthers(line):
 				separate[pid] = true
 			case named:
@@ -214,19 +232,77 @@ func GroupMatches(pids []int, query string, list []model.Process, cmdline func(i
 	return out
 }
 
+// containerPrograms adds to pids the main program of each container whose name
+// holds lower and whose conmon matched, so the conmon gives way to it. The
+// conmons of programs `podman exec` started in such a container are marked as
+// carriers: they matched by the same name.
+func containerPrograms(pids []int, lower string, list []model.Process, byPID map[int]model.Process, carrier map[int]bool, cmdline func(int) string) []int {
+	type exec struct {
+		pid       int
+		container string
+	}
+	var out []int
+	var execs []exec
+	found := map[string]bool{} // containers whose main program is known
+	for _, pid := range pids {
+		out = append(out, pid)
+		conmon, ok := byPID[pid]
+		if !ok || programName(conmon.Command) != "conmon" {
+			continue
+		}
+		id, name, isExec := procpkg.ConmonContainer(cmdline(pid))
+		if !strings.Contains(strings.ToLower(name), lower) {
+			continue
+		}
+		if isExec {
+			execs = append(execs, exec{pid, id})
+			continue
+		}
+		if main, ok := firstStarted(conmon, list); ok {
+			found[id] = true
+			if !slices.Contains(pids, main) {
+				out = append(out, main)
+			}
+		}
+	}
+	for _, e := range execs {
+		if found[e.container] {
+			carrier[e.pid] = true
+		}
+	}
+	return out
+}
+
+// firstStarted is the first process p started that still runs. A container's
+// conmon starts its main program, and may adopt others later.
+func firstStarted(p model.Process, list []model.Process) (int, bool) {
+	var first model.Process
+	for _, c := range list {
+		if c.PPID != p.PID || c.PID == p.PID || procpkg.ReusedParent(c, p) {
+			continue
+		}
+		if first.PID == 0 || c.StartedAt.Before(first.StartedAt) || c.StartedAt.Equal(first.StartedAt) && c.PID < first.PID {
+			first = c
+		}
+	}
+	return first.PID, first.PID != 0
+}
+
 // carriers are the programs told what to call the program they start, on
 // their command line or in their title, whatever that program is: a
-// container's or a service's monitor, daemon(8) and terminal multiplexers.
+// container's or a service's monitor, daemon(8), terminal multiplexers and
+// npm, by its script where it's shown as node.
 var carriers = map[string]bool{
 	"conmon": true, "daemon": true, "runsv": true, "s6-supervise": true, "supervise": true,
-	"tmux": true, "screen": true,
+	"tmux": true, "screen": true, "npm": true, "npm-cli.js": true, "npx-cli.js": true,
 }
 
 // carriesName reports whether a program that is one of carriers only carries
 // the name a lookup matched. tmux's server calls itself "tmux: server".
 func carriesName(name, cmdline string) bool {
 	name, _, _ = strings.Cut(name, ":")
-	return carriers[name] || carriers[firstProgram(splitCmdlineTokens(cmdline))]
+	words := splitCmdlineTokens(cmdline)
+	return carriers[name] || carriers[firstProgram(words)] || carriers[scriptOf(words)]
 }
 
 // runsCommand reports whether the program with the command line parent was

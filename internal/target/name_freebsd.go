@@ -58,7 +58,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		if exact {
 			match = r.namedExactly(lowerName)
 		} else {
-			match = strings.Contains(comm, lowerName)
+			match = strings.Contains(OwnName(comm), lowerName)
 		}
 		if match {
 			byName = append(byName, pid)

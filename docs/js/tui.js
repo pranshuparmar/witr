@@ -11,7 +11,7 @@
 
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
-import { cutName, listeningSocket, matchesExactToken, sourceName } from './engine.js';
+import { cutName, listeningSocket, matchesExactToken, ownName, sourceName } from './engine.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
 const PROCS = 0;
@@ -123,6 +123,7 @@ export class TUI {
     this.showAllPorts = false;
     this.showAllFiles = false;
     this.exactName = false;
+    this.namedPid = null;
     this.exactPort = false;
     this.exactFile = false;
     this.fileArg = '';            // the file exactFile means, as given
@@ -178,7 +179,7 @@ export class TUI {
   _namedProcess(rows, name) {
     const lower = name.toLowerCase();
     let first = nameMatch(rows, name);
-    let named = (p) => (p.command || '').toLowerCase().includes(lower);
+    let named = (p) => ownName((p.command || '').toLowerCase()).includes(lower);
     if (first < 0) {
       const { skip, nameOnly } = this.engine.callerChain();
       named = (p) => !skip.has(p.pid) && !nameOnly.has(p.pid) && (p.cmdline || '').toLowerCase().includes(lower);
@@ -267,6 +268,9 @@ export class TUI {
     let pid = initialPid > 0 && !missing ? initialPid : null;
     if (initialName && pid == null) {
       pid = this._namedProcess(rows, initialName);
+      // namedPID: a container's program, which only the container's conmon
+      // names, is listed until the search is edited.
+      if (pid != null && !rows.some((p) => p.pid === pid)) this.namedPid = pid;
     }
     if (pid != null) {
       this.selPid = pid;
@@ -304,8 +308,8 @@ export class TUI {
     });
     const filter = this.inputs[PROCS].value.toLowerCase();
     if (!filter) return list;
-    if (this.exactName) return list.filter(this._exactMatch(filter));
-    return list.filter((p) => processMatches(p, searchWords(filter)));
+    const matches = this.exactName ? this._exactMatch(filter) : (p) => processMatches(p, searchWords(filter));
+    return list.filter((p) => matches(p) || p.pid === this.namedPid);
   }
 
   // exactMatch: witr -x's choice, by name (whole, or as ps shows it cut), or
@@ -741,6 +745,7 @@ export class TUI {
   _searchEdited() {
     if (this.tab === PROCS) {
       this.exactName = false;
+      this.namedPid = null;
       const rows = this._procRows();
       this.selPid = rows.length ? rows[0].pid : null;
       return;
@@ -1638,7 +1643,7 @@ function processMatches(p, words) { return hasWords(words, p.command, p.pid, p.u
 function nameMatch(procs, name) {
   const lower = name.toLowerCase();
   const i = procs.findIndex((p) => (p.command || '').toLowerCase() === lower);
-  return i >= 0 ? i : procs.findIndex((p) => (p.command || '').toLowerCase().includes(lower));
+  return i >= 0 ? i : procs.findIndex((p) => ownName((p.command || '').toLowerCase()).includes(lower));
 }
 
 // comparePorts: by the column, then port, protocol, address, state and PID.

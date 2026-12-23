@@ -300,6 +300,10 @@ type MainModel struct {
 	// opens on a process of that name rather than on the first row, which
 	// may only mention it in its command line.
 	initialName string
+	// namedPID is the process that name stands for when the search itself
+	// misses it: a container's program, which only the container's conmon
+	// names. It's listed until the user edits the search.
+	namedPID int
 
 	// exactName, exactPort and exactFile make filters seeded from CLI
 	// targets match exactly (names with -x, ports and files always) until
