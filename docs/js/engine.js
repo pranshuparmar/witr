@@ -2020,6 +2020,14 @@ function shellLabel(base) {
 // to the program they start.
 const SOCKET_PASSERS = new Set(['inetd', 'xinetd', 'supervisord', 'circusd', 'einhorn']);
 
+// VALUE_OPTIONS mirrors proc.valueOptions: interpreters' options that take the
+// next word as their value.
+const VALUE_OPTIONS = {
+  python: ['-W', '-X', '--check-hash-based-pycs'],
+  ruby: ['-r', '-I', '-E', '-C'],
+  perl: ['-I'],
+};
+
 // commandProgram mirrors target.commandProgram: a command line's program, or
 // an interpreter's script or module.
 function commandProgram(cmdline) {
@@ -2027,16 +2035,21 @@ function commandProgram(cmdline) {
   if (words.length === 0) return '';
   const base = (w) => w.slice(w.lastIndexOf('/') + 1);
   const name = base(words[0]);
-  if (!/^(python|ruby|perl)/i.test(name)) return name;
+  const interp = (/^(python|ruby|perl)/i.exec(name) || [''])[0].toLowerCase();
+  if (interp === '') return name;
   for (let i = 1; i < words.length; i++) {
-    if (words[i] === '-m' && i + 1 < words.length) return words[i + 1].slice(words[i + 1].lastIndexOf('.') + 1);
+    if (words[i] === '-m' && interp === 'python') {
+      return i + 1 < words.length ? words[i + 1].slice(words[i + 1].lastIndexOf('.') + 1) : name;
+    }
     if (!words[i].startsWith('-')) return base(words[i]);
+    if (VALUE_OPTIONS[interp].includes(words[i])) i++;
   }
   return name;
 }
 
 // listeningSocket mirrors model.Socket.Listening (snapshot.Listening for one
-// socket, the TUI's OpenPort.Listening).
+// socket, the TUI's OpenPort.Listening). The Windows-only rule for UDP sockets
+// on dynamic ports is left out, as every playground machine is Linux.
 export function listeningSocket(s) {
   return s.port > 0 && (s.state === 'LISTEN' || (s.state === 'OPEN' && !s.remotePort));
 }

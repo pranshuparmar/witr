@@ -1298,7 +1298,7 @@ Only **one primary source** is selected. If the original parent has exited and n
 - Working directory
 - Git repository name and branch (none for a working folder that was deleted, which may have been a repository of its own)
 - Sockets: listeners first, each with the number of connections it accepted, then other sockets; a connection shows `local → remote`. Each socket is listed as the system lists it: an IPv6 listener on `::` is one entry, whether or not it also takes IPv4
-- Socket state, for a port with `--verbose`: its listener's, or without one, a closed connection's still holding the port (`TIME_WAIT`, `CLOSE_WAIT`), with what the state means
+- Socket state, for a port with `--verbose`: its listener's, or without one, that of a closed connection on the port (`CLOSE_WAIT`, `TIME_WAIT`), with what the state means. When only `TIME_WAIT` connections are left, the port belongs to no process, and witr says none is listening on it
 - Whether a socket listens on all interfaces (`0.0.0.0` or `::`)
 
 #### Warnings
@@ -1317,7 +1317,6 @@ Non‑blocking observations:
 - Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started)
 - Process is running an executable from a temporary directory (`/tmp`, `/var/tmp`, `/dev/shm` or macOS's per-user `/var/folders/…/T`; not an AppImage's own mount, or an app macOS runs from its App Translocation mount after it was opened from Downloads)
 - Container has no healthcheck configured
-- A systemd service runs a program its unit doesn't start (Linux; a program the unit's own command line names, through `env`, a shell's `exec` or a link, is its own, and a unit that runs a script, a shell, an interpreter, an AppImage or `snap run` gets no such warning, since what those start can be anything)
 - Process is running from a deleted binary
 - Library injection indicators (`LD_PRELOAD` on Linux and FreeBSD, `DYLD_*` on macOS)
 
