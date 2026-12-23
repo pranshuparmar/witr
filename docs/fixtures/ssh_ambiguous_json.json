@@ -1,0 +1,31 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "ssh"
+  },
+  "Error": "multiple processes matched (4 results)",
+  "Matches": [
+    {
+      "PID": 711,
+      "Command": "sshd",
+      "Cmdline": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"
+    },
+    {
+      "PID": 40122,
+      "Command": "sshd",
+      "Cmdline": "sshd: deploy [priv]",
+      "Under": 711
+    },
+    {
+      "PID": 40140,
+      "Command": "sshd",
+      "Cmdline": "sshd: deploy@pts/0",
+      "Under": 711
+    },
+    {
+      "PID": 27311,
+      "Command": "ssh",
+      "Cmdline": "ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/"
+    }
+  ]
+}

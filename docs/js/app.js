@@ -289,15 +289,18 @@ class App {
   updateMap(ctx) {
     if (!ctx.isWitr || ctx.targets.length === 0) return;
     const eng = this.shell.engine;
-    // A target is highlighted when it names exactly one process, as witr
-    // explains only then.
-    const one = (pids) => (pids.length === 1 ? pids[0] : null);
+    // A target is highlighted when it names one program, as witr explains
+    // only then: by the process that started its other matches.
+    const one = (pids, t = {}) => {
+      const groups = eng.group(t, pids);
+      return groups.length === 1 ? groups[0].pid : null;
+    };
     for (const t of ctx.targets) {
       let pid = null;
       if (t.type === 'pid') pid = eng.procByPid.has(+t.value) ? +t.value : null;
       else if (t.type === 'port') pid = one(eng.resolvePorts(parseInt(t.value, 10)));
-      else if (t.type === 'file') pid = one(eng.resolveFile(t.value, this.shell.cwd).pids);
-      else if (t.type === 'name') pid = one(eng.resolveName(t.value, ctx.flags.exact));
+      else if (t.type === 'file') pid = one(eng.resolveFile(t.value, this.shell.cwd).pids, t);
+      else if (t.type === 'name') pid = one(eng.resolveName(t.value, ctx.flags.exact), t);
       else if (t.type === 'container') {
         // The container's main process when it's visible, else its runtime.
         const m = eng.resolveContainer(t.value, ctx.flags.exact);

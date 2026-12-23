@@ -398,18 +398,28 @@ export class Engine {
       return this.report(t, ctx, notFound, EXIT.NOT_FOUND);
     }
 
+    // Matches of one program are explained by the process that started the
+    // rest; only separate programs are listed to pick from.
+    let pid = pids[0];
+    let under = [];
     if (pids.length > 1) {
-      if (flags.json) {
-        return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${pids.length} results)`, pids.map((pid) => this.processMatch(pid)))), exit: EXIT.INVALID_INPUT };
+      const groups = this.group(t, pids);
+      if (groups.length > 1) {
+        if (flags.json) {
+          const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u), Under: g.pid }))]);
+          return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches)), exit: EXIT.INVALID_INPUT };
+        }
+        const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
+        return { text: this.printMultiMatch(groups, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
       }
-      const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
-      return { text: this.printMultiMatch(pids, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
+      pid = groups[0].pid;
+      under = groups[0].under.map((u) => this.processMatch(u));
     }
 
-    const pid = pids[0];
     if (!this.procByPid.has(pid)) return this.report(t, ctx, `process ${pid} does not exist`, EXIT.NOT_FOUND);
-    if (flags.env) return this.renderEnv(t, pid, ctx);
+    if (flags.env) return this.renderEnv(t, pid, ctx, under);
     const r = this.buildResult(pid, { verbose: flags.verbose, tree: flags.tree, target: t });
+    r.alsoMatched = under;
     if (t.type === 'port') r.socketInfo = this.socketState(parseInt(value, 10));
     return this.renderResult(r, ctx);
   }
@@ -420,14 +430,63 @@ export class Engine {
     return { PID: pid, Command: p ? p.command : 'unknown', Cmdline: p ? p.cmdline || '' : '' };
   }
 
-  // renderEnv mirrors app.renderEnv: the environment of pid, for --env.
-  renderEnv(t, pid, ctx) {
+  // group mirrors target.Group: the processes a name or a file matched,
+  // sorted into separate programs, each {pid, under}.
+  group(t, pids) {
+    if (t.type !== 'name' && t.type !== 'file') return pids.map((pid) => ({ pid, under: [] }));
+    return this.groupMatches(pids, t.type === 'name' ? String(t.value).trim() : '');
+  }
+
+  // groupMatches mirrors target.GroupMatches: a match another match started
+  // goes under that one. Nothing goes under an init system, a process
+  // manager, or a shell or wrapper, unless the shell runs a script of the
+  // name looked up; one that only carries the name for the match it started
+  // (sh -c "devserver") is left out.
+  groupMatches(pids, query) {
+    const matched = new Set(pids);
+    const lower = query.toLowerCase();
+    const parent = (pid) => {
+      const p = this.procByPid.get(pid);
+      return p && p.ppid !== pid && matched.has(p.ppid) && this.procByPid.has(p.ppid) ? p.ppid : null;
+    };
+    const carrier = new Set();
+    const separate = new Set();
+    for (const pid of new Set(pids.map(parent).filter((p) => p !== null))) {
+      const p = this.procByPid.get(pid);
+      const name = programName(p.command);
+      const cmdline = p.cmdline || '';
+      if (!LAUNCHERS.has(name)) {
+        if (STARTS_OTHERS.has(name) || managesOthers(cmdline)) separate.add(pid);
+      } else if (lower === '' || name.includes(lower)) separate.add(pid);
+      else if (!shellScript(name, cmdline).toLowerCase().includes(lower)) carrier.add(pid);
+    }
+    const top = (pid) => {
+      const seen = new Set([pid]);
+      for (let pp = parent(pid); pp !== null && !seen.has(pp) && !separate.has(pp); pp = parent(pp)) {
+        seen.add(pp);
+        if (!carrier.has(pp)) pid = pp;
+      }
+      return pid;
+    };
+    const groups = new Map();
+    for (const pid of pids) {
+      if (carrier.has(pid)) continue;
+      const at = top(pid);
+      if (!groups.has(at)) groups.set(at, { pid: at, under: [] });
+      if (at !== pid) groups.get(at).under.push(pid);
+    }
+    return [...groups.values()];
+  }
+
+  // renderEnv mirrors app.renderEnv: the environment of pid, for --env, with
+  // the target's other matches that belong to it.
+  renderEnv(t, pid, ctx, under = []) {
     const proc = this.procByPid.get(pid);
     // An environment witr isn't allowed to read is not an empty one.
     if (!this.envReadable(proc)) {
       return this.report(t, ctx, `can't read the environment of process ${pid} (insufficient permissions)`, EXIT.PERMISSION);
     }
-    const r = { target: t, process: proc, ancestry: [proc] };
+    const r = { target: t, process: proc, ancestry: [proc], alsoMatched: under };
     if (ctx.flags.json) return { text: this.emit(ctx, toEnvJSON(r, t)), exit: EXIT.OK };
     return { text: renderEnvOnly(r, ctx.flags.color), exit: EXIT.OK };
   }
@@ -502,15 +561,16 @@ export class Engine {
     return { text: renderContainerFallback(label, match, flags.color, flags.verbose, this), exit };
   }
 
-  printMultiMatch(pids, color, hint, everyHint) {
+  printMultiMatch(groups, color, hint, everyHint) {
     let s = 'Multiple matching processes found:\n\n';
-    pids.forEach((pid, i) => {
+    groups.forEach(({ pid, under }, i) => {
       const m = this.processMatch(pid);
       const cmdline = commandLine(m.Cmdline);
+      const more = under.length > 0 ? `, and ${under.length} under it (${pidList(under)})` : '';
       if (color) {
-        s += `[${i + 1}] ${ESC.green}${m.Command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})\n    ${cmdline}\n`;
+        s += `[${i + 1}] ${ESC.green}${m.Command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})${more}\n    ${cmdline}\n`;
       } else {
-        s += `[${i + 1}] ${m.Command} (pid ${pid})\n    ${cmdline}\n`;
+        s += `[${i + 1}] ${m.Command} (pid ${pid})${more}\n    ${cmdline}\n`;
       }
     });
     s += '\nRe-run with:\n';
@@ -541,6 +601,7 @@ export class Engine {
       o += color ? ` ${ESC.red}[${proc.health}]${ESC.reset}` : ` [${proc.health}]`;
     }
     o += '\n';
+    o += alsoMatchedLine(r, color);
 
     if (proc.user && proc.user !== 'unknown') {
       const user = proc.user + integrityNote(proc.integrityLevel);
@@ -1020,14 +1081,32 @@ function printChildren(root, children, color) {
   return o;
 }
 
+// pidList mirrors output.pidList: the first 10 PIDs and how many more.
+function pidList(pids) {
+  const more = pids.length - 10;
+  return `pid ${pids.slice(0, 10).join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+}
+
+// alsoMatchedLine mirrors output.printAlsoMatched: the target's other matches
+// that belong to the process shown, or "".
+function alsoMatchedLine(r, color) {
+  const under = r.alsoMatched || [];
+  if (under.length === 0) return '';
+  const name = under[0].Command && under.every((m) => m.Command === under[0].Command) ? `${under[0].Command} ` : '';
+  const line = `${under.length} ${name}${under.length === 1 ? 'process' : 'processes'} under it (${pidList(under.map((m) => m.PID))})`;
+  return color ? `${ESC.blue}Also matched${ESC.reset}: ${line}\n` : `Also matched: ${line}\n`;
+}
+
 function renderWarnings(r, color) {
   let o = '';
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   if (color) {
     o += `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})\n`;
+    o += alsoMatchedLine(r, color);
     o += `${ESC.blue}Command${ESC.reset}     : ${commandLine(proc.cmdline || proc.command)}\n`;
   } else {
     o += `Process     : ${proc.command} (pid ${proc.pid})\n`;
+    o += alsoMatchedLine(r, color);
     o += `Command     : ${commandLine(proc.cmdline || proc.command)}\n`;
   }
   if (r.warnings.length === 0) {
@@ -1047,6 +1126,7 @@ function renderEnvOnly(r, color) {
   } else {
     o += `Process     : ${name} (pid ${r.process.pid})\n`;
   }
+  o += alsoMatchedLine(r, color);
   o += color ? `${ESC.blue}Command${ESC.reset}     : ${commandLine(r.process.cmdline)}\n` : `Command     : ${commandLine(r.process.cmdline)}\n`;
   const env = r.process.env || [];
   if (env.length > 0) {
@@ -1482,6 +1562,7 @@ function resultObject(r, engine) {
     UnitFile: r.source.unitFile || '', Logs: sourceLogs(r), Details: sortedMap(r.source.details),
   };
   o.Warnings = r.warnings.length ? r.warnings : null;
+  Object.assign(o, alsoEntry(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;
   o.SocketInfo = si ? { Port: si.port, State: si.state, LocalAddr: si.localAddr || '', RemoteAddr: si.remoteAddr || '', Explanation: si.explanation || '', Workaround: si.workaround || '' } : null;
@@ -1518,16 +1599,22 @@ function targetEntry(t) {
   return t ? { Target: { Type: t.type, Value: String(t.value) } } : {};
 }
 
+// alsoEntry is the AlsoMatched field of a main-command result's JSON, left
+// out when the target matched nothing else.
+function alsoEntry(r) {
+  return r.alsoMatched && r.alsoMatched.length > 0 ? { AlsoMatched: r.alsoMatched } : {};
+}
+
 function toShortJSON(r, t) {
   const list = r.ancestry.map(shortEntry);
-  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t));
+  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t), alsoEntry(r));
   return goJSON(list);
 }
 
 function treeObject(r, t) {
   const obj = { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry) };
   if (r.children.length > 0) obj.Children = r.children.map(shortEntry);
-  return obj;
+  return Object.assign(obj, alsoEntry(r));
 }
 
 function toTreeJSON(r, t) {
@@ -1539,6 +1626,7 @@ function warningsObject(r, t) {
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || r.process.command, Warnings: r.warnings || [],
+    ...alsoEntry(r),
   };
 }
 
@@ -1553,6 +1641,7 @@ function envObject(r, t) {
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || '', Env: env.length ? env : null,
+    ...alsoEntry(r),
   };
 }
 
@@ -2032,6 +2121,41 @@ function shellLabel(base) {
 // SOCKET_PASSERS mirrors target.socketPassers: managers that hand a socket
 // to the program they start.
 const SOCKET_PASSERS = new Set(['inetd', 'xinetd', 'supervisord', 'circusd', 'einhorn']);
+
+// STARTS_OTHERS mirrors target.startsOthers: programs that start others of
+// every kind (init systems, the kernel, process managers).
+const STARTS_OTHERS = new Set([
+  'systemd', 'init', 'launchd', 'kthreadd', 'kernel', 'wininit', 'services', 'svchost',
+  'supervisord', 'circusd', 'monit', 'god', 'nssm', 'pm2',
+]);
+
+// managesOthers mirrors target.managesOthers: a process manager's command
+// line, run by an interpreter or as pm2's daemon.
+function managesOthers(cmdline) {
+  const lower = cmdline.toLowerCase();
+  return STARTS_OTHERS.has(commandProgram(cmdline).toLowerCase()) || lower.startsWith('pm2 v') || lower.includes('/pm2/lib/daemon.js');
+}
+
+const SCRIPT_SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ash', 'ksh', 'mksh', 'csh', 'tcsh', 'nu', 'elvish', 'xonsh']);
+
+// shellScript mirrors target.shellScript for Unix shells, as every playground
+// machine is Linux: the script a shell runs, or "" when it's interactive or
+// was given a command (sh -c).
+function shellScript(shell, cmdline) {
+  if (!SCRIPT_SHELLS.has(shell)) return '';
+  const words = cmdline.split(/\s+/).filter(Boolean).slice(1);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w === '--') continue;
+    if (['-o', '+o', '-O', '+O', '--rcfile', '--init-file'].includes(w)) i++;
+    else if (w.startsWith('--') || w.startsWith('+')) continue;
+    else if (w.startsWith('-')) {
+      if (w.includes('c')) return '';
+      if (w.endsWith('o')) i++;
+    } else return w;
+  }
+  return '';
+}
 
 // VALUE_OPTIONS mirrors proc.valueOptions: interpreters' options that take the
 // next word as their value.

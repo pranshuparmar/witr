@@ -43,6 +43,7 @@ func TestJSONContract(t *testing.T) {
 	var snap model.Snapshot
 	contractFill(reflect.ValueOf(&snap).Elem())
 	base := snap.Results[0]
+	base.AlsoMatched = nil // witr all explains each match itself
 	result := func(chain ...int) model.Result {
 		r := base
 		r.Ancestry = nil
@@ -73,7 +74,7 @@ func TestJSONContract(t *testing.T) {
 		}},
 		{"failed lookup", func() (string, error) { return jsonErrorEntry(target, "error"), nil }},
 		{"ambiguous process", func() (string, error) {
-			return jsonMatchEntry(target, "error", []processMatch{{PID: 1, Command: "x", Cmdline: "x"}}), nil
+			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}), nil
 		}},
 		{"ambiguous container", func() (string, error) {
 			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}), nil

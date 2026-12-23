@@ -842,14 +842,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -857,6 +853,15 @@ Re-run with:
 Or explain every match:
   witr all ssh
 ```
+
+witr asks only when the matches are separate programs. When one of them started the others (a server and its workers, a browser and its helpers), `witr nginx` explains that one and names the rest:
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+`--file` does the same. Programs that an init system or a process manager (supervisord, pm2) started are always separate, and so are those started from a shell, unless the shell runs a script of that name. A shell or wrapper that matches only because of the command it was given (`sh -c "devserver --port 3000"`) gives way to the program it runs. The report and its warnings are about the process shown; `witr all nginx` explains each one.
 
 Names match as substrings, so `ssh` also finds every `sshd`. `witr ssh -x` matches only the whole name (or a whole argument), and `witr all ssh` explains every match (see [6.9](#69-every-process-witr-all)).
 
@@ -1138,7 +1143,7 @@ Warnings    : 13 processes with warnings (witr all --warnings)
 Without `--summary`, each process gets the main command's output under a divider, as with multiple inputs: the full report, or `--short` (one line each), `--tree`, `--warnings` (only processes with warnings) or `--env`. Some uses:
 
 ```bash
-witr all nginx                      # every nginx process, where witr nginx would ask you to pick one
+witr all nginx                      # every nginx process, not only the one that started the rest
 witr all --source unknown --short   # what nothing explains, one line each
 witr all --listening                # everything listening, and why it runs
 witr all --user postgres --since 1h # a user's processes started in the last hour
@@ -1226,7 +1231,7 @@ witr returns meaningful exit codes for use in scripts, CI pipelines, and monitor
 | 1 | Warnings: process found but has one or more warnings |
 | 2 | Not found: no matching process, service or container, or none you may see (the message then says so) |
 | 3 | Permission denied: insufficient privileges, or a container runtime that refuses you, so witr can't tell whether the container exists (retry with sudo; see [9.2](#92-permissions-note)) |
-| 4 | Invalid input: bad arguments or ambiguous match |
+| 4 | Invalid input: bad arguments or ambiguous match (several separate programs) |
 | 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
 | 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why) |
 
@@ -1340,7 +1345,8 @@ Non‑blocking observations:
 | `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
 | `--env --json` | `{Target, PID, Process, Command, Env}` |
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`; here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}` |
-| A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous |
+| A name or file that several processes of one program match | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}` (with `--short`, on the process's own entry) |
+| A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every match, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to |
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes` has one entry per process, in PID order, in the shape of the mode used (the `--short`, `--tree`, `--warnings` and `--env` ones without `Target`; the full report's `Target` is the PID, or the `--port` that launchd holds for a job, on macOS). `Total` counts every process before filtering; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start; `Notes` says what the results may miss for lack of access |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |

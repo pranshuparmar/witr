@@ -328,7 +328,7 @@
       "world": "webbox"
     },
     {
-      "exit": 4,
+      "exit": 1,
       "exts": [
         ".json"
       ],
@@ -360,7 +360,7 @@
       "world": "webbox"
     },
     {
-      "exit": 4,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -580,7 +580,91 @@
       "world": "webbox"
     },
     {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr nginx",
+      "name": "nginx_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr nginx --json --tree",
+      "name": "nginx_name_tree_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr nginx --json --short",
+      "name": "nginx_name_short_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr postgres --warnings",
+      "name": "postgres_warnings",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr postgres --json --warnings",
+      "name": "postgres_warnings_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /var/log/nginx/access.log",
+      "name": "open_file_shared",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr code --env",
+      "name": "code_env",
+      "world": "devbox"
+    },
+    {
       "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr ssh --json",
+      "name": "ssh_ambiguous_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -590,7 +674,7 @@
       "world": "devbox"
     },
     {
-      "exit": 4,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -1478,5 +1562,5 @@
       "world": "webbox"
     }
   ],
-  "generatedAtMs": 1798019821678
+  "generatedAtMs": 1798021432488
 }

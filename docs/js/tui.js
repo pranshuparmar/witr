@@ -170,6 +170,23 @@ export class TUI {
     if (this.onClose) this.onClose();
   }
 
+  // _namedProcess mirrors namedProcess: the process `witr -i <name>` opens
+  // on, the one `witr <name>` explains, or null.
+  _namedProcess(rows, name) {
+    const lower = name.toLowerCase();
+    let first = nameMatch(rows, name);
+    let named = (p) => (p.command || '').toLowerCase().includes(lower);
+    if (first < 0) {
+      const { skip, nameOnly } = this.engine.callerChain();
+      named = (p) => !skip.has(p.pid) && !nameOnly.has(p.pid) && (p.cmdline || '').toLowerCase().includes(lower);
+      first = rows.findIndex(named);
+      if (first < 0) return null;
+    }
+    const groups = this.engine.groupMatches(rows.filter(named).map((p) => p.pid), name);
+    const pid = rows[first].pid;
+    return (groups.find((g) => g.pid === pid || g.under.includes(pid)) || groups[0]).pid;
+  }
+
   // withTargets: the first target of each type picks the tab, the search and
   // the selection the TUI opens on; the status line names the ones in other
   // tabs and any others.
@@ -246,8 +263,7 @@ export class TUI {
     }
     let pid = initialPid > 0 && !missing ? initialPid : null;
     if (initialName && pid == null) {
-      const i = nameMatch(rows, initialName);
-      if (i >= 0) pid = rows[i].pid;
+      pid = this._namedProcess(rows, initialName);
     }
     if (pid != null) {
       this.selPid = pid;

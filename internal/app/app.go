@@ -614,6 +614,7 @@ func emitJSONResult(outw io.Writer, t model.Target, jsonStr string, err error, m
 // system or run the container runtimes.
 var (
 	resolveTarget      = target.Resolve
+	groupMatches       = target.Group
 	publishedContainer = procpkg.PublishedContainer
 )
 
@@ -656,22 +657,32 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 		}
 	}
 
+	// Matches of one program (a server and its workers, a browser and its
+	// helpers) are explained by the process that started the rest; only
+	// separate programs are the user's to pick from.
+	pid := pids[0]
+	var under []model.ProcessMatch
 	if len(pids) > 1 {
-		if flags.json {
-			emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(pids)), processMatches(pids)), multiMode, jsonResults)
-		} else {
-			hint := "witr --pid <pid>"
-			if flags.env {
-				hint = "witr --pid <pid> --env"
+		groups := groupMatches(t, pids)
+		if len(groups) > 1 {
+			if flags.json {
+				matches := processMatches(groups)
+				emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches), multiMode, jsonResults)
+			} else {
+				hint := "witr --pid <pid>"
+				if flags.env {
+					hint = "witr --pid <pid> --env"
+				}
+				printMultiMatch(outp, groups, colorEnabled, hint, allHint(t, flags.exact, flags.env))
 			}
-			printMultiMatch(outp, pids, colorEnabled, hint, allHint(t, flags.exact, flags.env))
+			return ExitInvalidInput
 		}
-		return ExitInvalidInput
+		pid = groups[0].Process.PID
+		under = underMatches(groups[0].Under, flags.json)
 	}
 
-	pid := pids[0]
 	if flags.env {
-		return renderEnv(cmd, outw, outp, t, pid, flags, multiMode, jsonResults)
+		return renderEnv(cmd, outw, outp, t, pid, under, flags, multiMode, jsonResults)
 	}
 
 	var systemdService string
@@ -698,12 +709,14 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 		res.ResolvedTarget = strings.TrimSuffix(systemdService, ".service")
 	}
 
+	res.AlsoMatched = under
 	addSocketInfo(&res, t)
 	return renderResult(outw, res, flags, multiMode, jsonResults)
 }
 
-// renderEnv shows the environment of process pid, for --env.
-func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, flags appFlags, multiMode bool, jsonResults *[]string) int {
+// renderEnv shows the environment of process pid, for --env; under holds the
+// target's other matches that belong to it.
+func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, under []model.ProcessMatch, flags appFlags, multiMode bool, jsonResults *[]string) int {
 	procInfo, err := procpkg.ReadProcess(pid)
 	if err != nil {
 		return reportError(cmd, outp, t, err, flags, multiMode, jsonResults)
@@ -720,6 +733,8 @@ func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.
 		Target:   t,
 		Process:  procInfo,
 		Ancestry: []model.Process{procInfo},
+
+		AlsoMatched: under,
 	}
 
 	if flags.json {
@@ -922,37 +937,62 @@ func runInteractive(targets []model.Target, exact bool) error {
 	return nil
 }
 
-// processMatch is one candidate of an ambiguous process target.
+// processMatch is one candidate of an ambiguous process target. Under is the
+// PID of the candidate it belongs to, 0 for one of its own.
 type processMatch struct {
-	PID     int
-	Command string
-	Cmdline string
+	model.ProcessMatch
+	Under int `json:",omitempty"`
 }
 
-func processMatches(pids []int) []processMatch {
-	matches := make([]processMatch, 0, len(pids))
-	for _, pid := range pids {
-		m := processMatch{PID: pid, Command: "unknown"}
-		if proc, err := procpkg.ReadProcess(pid); err == nil {
-			m.Command, m.Cmdline = proc.Command, proc.Cmdline
-		} else {
-			m.Cmdline = procpkg.GetCmdline(pid)
+// processMatches lists every match, each candidate followed by the ones that
+// belong to it.
+func processMatches(groups []target.Match) []processMatch {
+	var matches []processMatch
+	for _, g := range groups {
+		matches = append(matches, processMatch{ProcessMatch: describeMatch(g.Process.PID)})
+		for _, p := range g.Under {
+			matches = append(matches, processMatch{ProcessMatch: describeMatch(p.PID), Under: g.Process.PID})
 		}
-		matches = append(matches, m)
 	}
 	return matches
 }
 
-func printMultiMatch(outp output.Printer, pids []int, colorEnabled bool, hint, allHint string) {
+func describeMatch(pid int) model.ProcessMatch {
+	m := model.ProcessMatch{PID: pid, Command: "unknown"}
+	if proc, err := procpkg.ReadProcess(pid); err == nil {
+		m.Command, m.Cmdline = proc.Command, proc.Cmdline
+	} else {
+		m.Cmdline = procpkg.GetCmdline(pid)
+	}
+	return m
+}
+
+// underMatches are the matches that belong to the process explained. Only
+// JSON carries their command lines.
+func underMatches(procs []model.Process, cmdlines bool) []model.ProcessMatch {
+	var out []model.ProcessMatch
+	for _, p := range procs {
+		m := model.ProcessMatch{PID: p.PID, Command: p.Command}
+		if cmdlines {
+			m.Cmdline = procpkg.GetCmdline(p.PID)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func printMultiMatch(outp output.Printer, groups []target.Match, colorEnabled bool, hint, allHint string) {
 	outp.Printf("Multiple matching processes found:\n\n")
-	for i, m := range processMatches(pids) {
+	for i, g := range groups {
+		m := describeMatch(g.Process.PID)
+		under := output.UnderMatch(underMatches(g.Under, false))
 		if colorEnabled {
-			outp.Printf("[%d] %s%s%s (%spid %d%s)\n    %s\n",
+			outp.Printf("[%d] %s%s%s (%spid %d%s)%s\n    %s\n",
 				i+1, output.ColorGreen, m.Command, output.ColorReset,
-				output.ColorDim, m.PID, output.ColorReset,
+				output.ColorDim, m.PID, output.ColorReset, under,
 				output.CommandLine(m.Cmdline))
 		} else {
-			outp.Printf("[%d] %s (pid %d)\n    %s\n", i+1, m.Command, m.PID, output.CommandLine(m.Cmdline))
+			outp.Printf("[%d] %s (pid %d)%s\n    %s\n", i+1, m.Command, m.PID, under, output.CommandLine(m.Cmdline))
 		}
 	}
 	outp.Printf("\nRe-run with:\n")
@@ -1215,7 +1255,7 @@ func explainContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 		if pid == 0 {
 			return reportCode(cmd, outp, t, fmt.Sprintf("container %s has no process visible from here", match.Name), ExitNotFound, flags, multiMode, jsonResults)
 		}
-		return renderEnv(cmd, outw, outp, t, pid, flags, multiMode, jsonResults)
+		return renderEnv(cmd, outw, outp, t, pid, nil, flags, multiMode, jsonResults)
 	}
 	procpkg.EnrichContainer(match)
 	if pid == 0 {

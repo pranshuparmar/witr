@@ -1,0 +1,4 @@
+Process     : code (pid 3400)
+Also matched: 4 code processes under it (pid 3410, 3455, 3470, 3520)
+Command     : /usr/share/code/code --unity-launch
+Environment : No environment variables found.

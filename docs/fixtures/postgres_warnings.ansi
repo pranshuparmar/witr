@@ -1,0 +1,4 @@
+[94mProcess[0m     : [92mpostgres[0m ([90mpid 2010[0m)
+[94mAlso matched[0m: 3 postgres processes under it (pid 2011, 2012, 2013)
+[94mCommand[0m     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
+[91mWarnings[0m    : [92mNo warnings.[0m

@@ -667,6 +667,43 @@ func nameMatch(procs []model.Process, name string) int {
 	return slices.IndexFunc(procs, func(p model.Process) bool { return strings.Contains(strings.ToLower(p.Command), lower) })
 }
 
+// namedProcess is the process `witr -i <name>` opens on, among shown: the one
+// `witr <name>` explains, which started the other matches of its program
+// (target.GroupMatches). When several programs match it is the first one's,
+// as nameMatch picks, by command line only when no process has the name.
+// all is every process, for what started each.
+func namedProcess(shown, all []model.Process, name string) (int, bool) {
+	named := func(p model.Process) bool { return strings.Contains(strings.ToLower(p.Command), strings.ToLower(name)) }
+	first := nameMatch(shown, name)
+	if first < 0 {
+		named = func(p model.Process) bool {
+			return p.PID != os.Getpid() && !witrAncestors()[p.PID] && strings.Contains(strings.ToLower(p.Cmdline), strings.ToLower(name))
+		}
+		if first = slices.IndexFunc(shown, named); first < 0 {
+			return 0, false
+		}
+	}
+	var pids []int
+	for _, p := range shown {
+		if named(p) {
+			pids = append(pids, p.PID)
+		}
+	}
+	groups := target.GroupMatches(pids, name, all, func(pid int) string {
+		if i := slices.IndexFunc(all, func(p model.Process) bool { return p.PID == pid }); i >= 0 {
+			return all[i].Cmdline
+		}
+		return ""
+	})
+	isFirst := func(p model.Process) bool { return p.PID == shown[first].PID }
+	for _, g := range groups {
+		if isFirst(g.Process) || slices.ContainsFunc(g.Under, isFirst) {
+			return g.Process.PID, true
+		}
+	}
+	return groups[0].Process.PID, true
+}
+
 func (m *MainModel) filterProcesses() {
 	filter := strings.ToLower(m.input.Value())
 	var rows []table.Row

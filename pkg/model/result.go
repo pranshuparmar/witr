@@ -1,5 +1,12 @@
 package model
 
+// ProcessMatch is a process a target matched.
+type ProcessMatch struct {
+	PID     int
+	Command string
+	Cmdline string
+}
+
 type Result struct {
 	Target         Target
 	ResolvedTarget string
@@ -9,6 +16,11 @@ type Result struct {
 	Children       []Process `json:",omitempty"`
 	Source         Source
 	Warnings       []string
+
+	// AlsoMatched lists the other processes the target matched that belong to
+	// the same program: this process started them, directly or through one
+	// another.
+	AlsoMatched []ProcessMatch `json:",omitempty"`
 
 	// Container describes the container the process runs in (image, Compose
 	// project and files), when the runtime can be queried.

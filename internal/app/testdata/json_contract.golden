@@ -1,4 +1,7 @@
 # --json (full report)
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
 Ancestry[].CPUPercent number
 Ancestry[].Capabilities[] string
 Ancestry[].Children[] number
@@ -206,6 +209,9 @@ Target.Value string
 Warnings[] string
 
 # --short --json
+[].AlsoMatched[].Cmdline string
+[].AlsoMatched[].Command string
+[].AlsoMatched[].PID number
 [].Command string
 [].PID number
 [].PPID number
@@ -214,6 +220,9 @@ Warnings[] string
 [].Target.Value string
 
 # --tree --json
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
 Ancestry[].Command string
 Ancestry[].PID number
 Ancestry[].PPID number
@@ -226,6 +235,9 @@ Target.Type string
 Target.Value string
 
 # --warnings --json
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
 Command string
 PID number
 Process string
@@ -234,6 +246,9 @@ Target.Value string
 Warnings[] string
 
 # --env --json
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
 Command string
 Env[] string
 PID number
@@ -278,6 +293,7 @@ Error string
 Matches[].Cmdline string
 Matches[].Command string
 Matches[].PID number
+Matches[].Under number
 Target.Type string
 Target.Value string
 

@@ -1,0 +1,26 @@
+[
+  {
+    "PID": 1,
+    "Command": "systemd"
+  },
+  {
+    "PID": 1201,
+    "Command": "nginx",
+    "Target": {
+      "Type": "name",
+      "Value": "nginx"
+    },
+    "AlsoMatched": [
+      {
+        "PID": 1202,
+        "Command": "nginx",
+        "Cmdline": "nginx: worker process"
+      },
+      {
+        "PID": 1203,
+        "Command": "nginx",
+        "Cmdline": "nginx: worker process"
+      }
+    ]
+  }
+]

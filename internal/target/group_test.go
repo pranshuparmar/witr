@@ -1,0 +1,170 @@
+package target
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+func TestGroupMatches(t *testing.T) {
+	type proc struct {
+		pid, ppid int
+		command   string
+		cmdline   string
+	}
+	tests := []struct {
+		name  string
+		query string // "" for a file
+		procs []proc
+		pids  []int
+		want  string // "top[under under] top"
+	}{
+		{"a server and its workers", "nginx",
+			[]proc{{1, 0, "systemd", ""}, {10, 1, "nginx", ""}, {11, 10, "nginx", ""}, {12, 10, "nginx", ""}},
+			[]int{10, 11, 12}, "10[11 12]"},
+		{"a server that is PID 1, as in a container", "nginx",
+			[]proc{{1, 0, "nginx", ""}, {7, 1, "nginx", ""}},
+			[]int{1, 7}, "1[7]"},
+		{"a worker listed before the server", "nginx",
+			[]proc{{20, 1, "nginx", ""}, {11, 20, "nginx", ""}},
+			[]int{11, 20}, "20[11]"},
+		{"through one another (Chrome's zygote)", "chrome",
+			[]proc{{10, 1, "chrome", ""}, {11, 10, "chrome", ""}, {12, 11, "chrome", ""}, {13, 12, "chrome", ""}},
+			[]int{10, 11, 12, 13}, "10[11 12 13]"},
+		{"two servers", "nginx",
+			[]proc{{10, 1, "nginx", ""}, {11, 10, "nginx", ""}, {20, 1, "nginx", ""}, {21, 20, "nginx", ""}},
+			[]int{10, 11, 20, 21}, "10[11] 20[21]"},
+		{"a server's sessions and a client", "ssh",
+			[]proc{{711, 1, "sshd", ""}, {800, 711, "sshd", ""}, {801, 800, "sshd", ""}, {802, 801, "bash", ""}, {803, 802, "ssh", ""}},
+			[]int{711, 800, 801, 803}, "711[800 801] 803"},
+		{"an init system's services aren't part of it", "systemd",
+			[]proc{{1, 0, "systemd", ""}, {50, 1, "systemd-journald", ""}, {60, 1, "systemd", ""}, {61, 60, "systemd-xdg", ""}},
+			[]int{1, 50, 60, 61}, "1 50 60 61"},
+		{"kernel threads aren't part of kthreadd", "k",
+			[]proc{{2, 0, "kthreadd", ""}, {3, 2, "ksoftirqd/0", ""}},
+			[]int{2, 3}, "2 3"},
+		{"a shell started from a shell", "bash",
+			[]proc{{10, 1, "bash", "-bash"}, {11, 10, "bash", "bash"}},
+			[]int{10, 11}, "10 11"},
+		{"a script typed in a terminal the program hosts", "python3",
+			[]proc{{10, 1, "python3", "python3 -m jupyterlab"}, {11, 10, "bash", "bash"}, {12, 11, "python3", "python3 train.py"}},
+			[]int{10, 12}, "10 12"},
+		{"apps under a process manager in the same language", "python3",
+			[]proc{{10, 1, "python3", "/usr/bin/python3 /usr/bin/supervisord -n"}, {11, 10, "python3", "python3 a.py"}, {12, 10, "python3", "python3 b.py"}},
+			[]int{10, 11, 12}, "10 11 12"},
+		{"apps under pm2 on Windows", "node",
+			[]proc{{10, 1, "node.exe", `node.exe C:\npm\node_modules\pm2\lib\Daemon.js`}, {11, 10, "node.exe", "node.exe a.js"}},
+			[]int{10, 11}, "10 11"},
+		{"a shell that only carries the name (npm run dev)", "devserver",
+			[]proc{{10, 1, "npm run dev", ""}, {11, 10, "sh", "sh -c devserver --port 3000"}, {12, 11, "node", "node /app/devserver --port 3000"}},
+			[]int{11, 12}, "12"},
+		{"wrappers that carry the name", "app.py",
+			[]proc{{10, 1, "sudo", "sudo env X=1 python3 app.py"}, {11, 10, "sudo", "sudo env X=1 python3 app.py"}, {12, 11, "python3", "python3 app.py"}},
+			[]int{10, 11, 12}, "12"},
+		{"a program that starts its worker through sh -c", "devserver",
+			[]proc{{10, 1, "node", "node devserver"}, {11, 10, "sh", "sh -c 'node devserver --worker'"}, {12, 11, "node", "node devserver --worker"}},
+			[]int{10, 11, 12}, "10[12]"},
+		{"a script and its subshell", "backup.sh",
+			[]proc{{10, 1, "bash", "bash -e /opt/backup.sh"}, {11, 10, "bash", "bash -e /opt/backup.sh"}, {12, 10, "rsync", "rsync --log-file=/var/log/backup.sh.log a b"}},
+			[]int{10, 11, 12}, "10[11 12]"},
+		{"a script given the name as an argument", "devserver",
+			[]proc{{10, 1, "bash", "bash run.sh devserver"}, {11, 10, "node", "node devserver"}},
+			[]int{10, 11}, "11"},
+		{"a batch file", "deploy",
+			[]proc{{10, 1, "cmd.exe", "cmd.exe /c deploy.bat"}, {11, 10, "robocopy.exe", "robocopy.exe deploy out"}},
+			[]int{10, 11}, "10[11]"},
+		{"a shell that matched alone stays", "devserver",
+			[]proc{{10, 1, "sh", "sh -c 'devserver; true'"}, {20, 1, "node", "node devserver"}},
+			[]int{10, 20}, "10 20"},
+		{"a file's holders", "",
+			[]proc{{10, 1, "nginx", ""}, {11, 10, "nginx", ""}, {30, 1, "tail", ""}},
+			[]int{10, 11, 30}, "10[11] 30"},
+		{"a file a shell passed on", "",
+			[]proc{{10, 1, "bash", "bash backup.sh"}, {11, 10, "rsync", ""}},
+			[]int{10, 11}, "10 11"},
+		{"a process no longer listed", "nginx",
+			[]proc{{10, 1, "nginx", ""}},
+			[]int{10, 99}, "10 99"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var list []model.Process
+			cmdlines := map[int]string{}
+			for _, p := range tt.procs {
+				list = append(list, model.Process{PID: p.pid, PPID: p.ppid, Command: p.command})
+				cmdlines[p.pid] = p.cmdline
+			}
+			got := GroupMatches(tt.pids, tt.query, list, func(pid int) string { return cmdlines[pid] })
+			if s := groupsText(got); s != tt.want {
+				t.Errorf("GroupMatches(%v, %q) = %s, want %s", tt.pids, tt.query, s, tt.want)
+			}
+		})
+	}
+}
+
+func groupsText(groups []Match) string {
+	var parts []string
+	for _, g := range groups {
+		s := fmt.Sprint(g.Process.PID)
+		if len(g.Under) > 0 {
+			var under []string
+			for _, p := range g.Under {
+				under = append(under, fmt.Sprint(p.PID))
+			}
+			s += "[" + strings.Join(under, " ") + "]"
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, " ")
+}
+
+// Windows keeps an exited parent's PID, which a newer process can have.
+func TestGroupMatchesReusedParent(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	list := []model.Process{
+		{PID: 10, PPID: 1, Command: "chrome.exe", StartedAt: at.Add(time.Hour)},
+		{PID: 11, PPID: 10, Command: "chrome.exe", StartedAt: at},
+		{PID: 12, PPID: 10, Command: "chrome.exe", StartedAt: at.Add(2 * time.Hour)},
+	}
+	got := groupsText(GroupMatches([]int{10, 11, 12}, "chrome", list, func(int) string { return "" }))
+	if got != "10[12] 11" {
+		t.Errorf("got %s, want 10[12] 11", got)
+	}
+}
+
+func TestStillRunning(t *testing.T) {
+	list := []model.Process{{PID: 10}, {PID: 11}}
+	gone := func(pid int) bool { return pid == 12 }
+	if got := stillRunning([]int{10, 12, 13}, list, gone); !slices.Equal(got, []int{10, 13}) {
+		t.Errorf("got %v, want the exited 12 left out", got)
+	}
+	if got := stillRunning([]int{12}, list, gone); !slices.Equal(got, []int{12}) {
+		t.Errorf("got %v, want 12 kept when nothing else is left", got)
+	}
+}
+
+func TestShellScript(t *testing.T) {
+	tests := []struct{ shell, cmdline, want string }{
+		{"bash", "bash", ""},
+		{"bash", "bash /opt/run.sh -c x", "/opt/run.sh"},
+		{"bash", "bash -euo pipefail run.sh", "run.sh"},
+		{"bash", "bash -o pipefail run.sh", "run.sh"},
+		{"bash", "bash --norc run.sh", "run.sh"},
+		{"sh", "sh -c run.sh", ""},
+		{"zsh", "zsh -lc run.sh", ""},
+		{"powershell", "powershell -NoProfile -File run.ps1", "run.ps1"},
+		{"powershell", "powershell -Command run.ps1", ""},
+		{"cmd", "cmd /d /s /c devserver --port 1", ""},
+		{"cmd", "cmd /c run.bat now", "run.bat"},
+		{"sudo", "sudo run.sh", ""},
+	}
+	for _, tt := range tests {
+		if got := shellScript(tt.shell, tt.cmdline); got != tt.want {
+			t.Errorf("shellScript(%q, %q) = %q, want %q", tt.shell, tt.cmdline, got, tt.want)
+		}
+	}
+}

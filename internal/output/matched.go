@@ -1,0 +1,67 @@
+package output
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// maxMatchedPIDs is how many PIDs a line names before it counts the rest.
+const maxMatchedPIDs = 10
+
+// AlsoMatched says which other matches of the target belong to the program
+// shown: "4 nginx processes under it (pid 11, 12, 13, 14)", or "" for none.
+// It says only that the process started them, not what they do: a browser's
+// are renderers, sshd's are logins.
+func AlsoMatched(under []model.ProcessMatch) string {
+	if len(under) == 0 {
+		return ""
+	}
+	name := under[0].Command + " "
+	for _, m := range under {
+		if m.Command != under[0].Command || m.Command == "" {
+			name = ""
+			break
+		}
+	}
+	noun := "processes"
+	if len(under) == 1 {
+		noun = "process"
+	}
+	return SanitizeTerminalLine(fmt.Sprintf("%d %s%s under it (%s)", len(under), name, noun, pidList(under)))
+}
+
+// UnderMatch is what follows a process in a list of several matches when
+// other matches belong to it: ", and 2 under it (pid 11, 12)", or "".
+func UnderMatch(under []model.ProcessMatch) string {
+	if len(under) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", and %d under it (%s)", len(under), pidList(under))
+}
+
+func pidList(ms []model.ProcessMatch) string {
+	var pids []string
+	for _, m := range ms[:min(len(ms), maxMatchedPIDs)] {
+		pids = append(pids, fmt.Sprint(m.PID))
+	}
+	s := "pid " + strings.Join(pids, ", ")
+	if more := len(ms) - maxMatchedPIDs; more > 0 {
+		s += fmt.Sprintf(", and %d more", more)
+	}
+	return s
+}
+
+// printAlsoMatched prints AlsoMatched's line, when there is one, below the
+// Process line.
+func printAlsoMatched(p Printer, under []model.ProcessMatch, colorEnabled bool) {
+	line := AlsoMatched(under)
+	switch {
+	case line == "":
+	case colorEnabled:
+		p.Printf("%sAlso matched%s: %s\n", ColorBlue, ColorReset, line)
+	default:
+		p.Printf("Also matched: %s\n", line)
+	}
+}

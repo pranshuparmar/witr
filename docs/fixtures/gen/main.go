@@ -775,32 +775,64 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 		}
 		return fail(err.Error(), app.ExitNotFound)
 	}
+	pid := pids[0]
+	var under []model.ProcessMatch
 	if len(pids) > 1 {
-		if !f.json {
-			return fail("ambiguous", app.ExitInvalidInput)
-		}
 		type processMatch struct {
-			PID     int
-			Command string
-			Cmdline string
+			model.ProcessMatch
+			Under int `json:",omitempty"`
 		}
 		var matches []processMatch
-		for _, pid := range pids {
-			p := m.byPID[pid]
-			matches = append(matches, processMatch{PID: pid, Command: p.Command, Cmdline: p.Cmdline})
+		groups := m.group(t, pids)
+		for _, g := range groups {
+			top := g.Process.PID
+			matches = append(matches, processMatch{ProcessMatch: m.match(top)})
+			for _, p := range g.Under {
+				matches = append(matches, processMatch{ProcessMatch: m.match(p.PID), Under: top})
+				under = append(under, m.match(p.PID))
+			}
 		}
-		return jsonEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(pids)), matches), app.ExitInvalidInput, nil
+		if len(groups) > 1 {
+			if !f.json {
+				return fail("ambiguous", app.ExitInvalidInput)
+			}
+			return jsonEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches), app.ExitInvalidInput, nil
+		}
+		pid = groups[0].Process.PID
 	}
-	pid := pids[0]
 	if _, ok := m.byPID[pid]; !ok {
 		return fail(fmt.Sprintf("process %d does not exist", pid), app.ExitNotFound)
 	}
 	if f.env {
-		return m.renderEnv(t, pid, f, color)
+		return m.renderEnv(t, pid, under, f, color)
 	}
 	res := m.analyze(pid, f.verbose, f.tree, t, nil)
+	res.AlsoMatched = under
 	m.addSocketInfo(&res, t)
 	return renderResult(&b, res, f, color)
+}
+
+// group sorts a name's or a file's matches into programs, as target.Group
+// does on a real machine.
+func (m *machine) group(t model.Target, pids []int) []target.Match {
+	query := ""
+	switch t.Type {
+	case model.TargetName:
+		query = strings.TrimSpace(t.Value)
+	case model.TargetFile:
+	default:
+		return target.GroupMatches(pids, "", nil, nil)
+	}
+	list := make([]model.Process, 0, len(m.byPID))
+	for _, p := range m.byPID {
+		list = append(list, model.Process{PID: p.PID, PPID: p.PPID, Command: p.Command})
+	}
+	return target.GroupMatches(pids, query, list, func(pid int) string { return m.byPID[pid].Cmdline })
+}
+
+func (m *machine) match(pid int) model.ProcessMatch {
+	p := m.byPID[pid]
+	return model.ProcessMatch{PID: pid, Command: p.Command, Cmdline: p.Cmdline}
 }
 
 // explainContainer mirrors app.explainContainer.
@@ -813,7 +845,7 @@ func (m *machine) explainContainer(t model.Target, label string, match *model.Co
 			}
 			return jsonEntry(t, fmt.Sprintf("container %s has no process visible from here", match.Name), nil), app.ExitNotFound, nil
 		}
-		return m.renderEnv(t, pid, f, color)
+		return m.renderEnv(t, pid, nil, f, color)
 	}
 	var b bytes.Buffer
 	if pid == 0 {
@@ -860,7 +892,7 @@ func (m *machine) addSocketInfo(res *model.Result, t model.Target) {
 }
 
 // renderEnv mirrors app.renderEnv.
-func (m *machine) renderEnv(t model.Target, pid int, f flags, color bool) (string, int, error) {
+func (m *machine) renderEnv(t model.Target, pid int, under []model.ProcessMatch, f flags, color bool) (string, int, error) {
 	p := m.readProcess(m.byPID[pid])
 	if p.EnvUnreadable {
 		if !f.json {
@@ -868,7 +900,7 @@ func (m *machine) renderEnv(t model.Target, pid int, f flags, color bool) (strin
 		}
 		return jsonEntry(t, fmt.Sprintf("can't read the environment of process %d (insufficient permissions)", pid), nil), app.ExitPermission, nil
 	}
-	res := model.Result{Target: t, Process: p, Ancestry: []model.Process{p}}
+	res := model.Result{Target: t, Process: p, Ancestry: []model.Process{p}, AlsoMatched: under}
 	if f.json {
 		js, err := output.ToEnvJSON(res)
 		if err != nil {
@@ -1026,7 +1058,18 @@ func cmdCases() []cmdCase {
 		{"port8081_json", "webbox", port("8081"), []string{j}},
 		{"init_env_json", "webbox", pid("1"), []string{j, "--env"}},
 
-		// devbox: an ambiguous name, a zombie, a busy process, a dev server.
+		// Several matches of one program: the process that started the rest.
+		{"nginx_name", "webbox", named("nginx"), nil},
+		{"nginx_name_tree_json", "webbox", named("nginx"), []string{j, "--tree"}},
+		{"nginx_name_short_json", "webbox", named("nginx"), []string{j, "--short"}},
+		{"postgres_warnings", "webbox", named("postgres"), []string{"--warnings"}},
+		{"postgres_warnings_json", "webbox", named("postgres"), []string{j, "--warnings"}},
+		{"open_file_shared", "webbox", file("/var/log/nginx/access.log"), nil},
+		{"code_env", "devbox", named("code"), []string{"--env"}},
+		// Separate programs, one with others under it.
+		{"ssh_ambiguous_json", "webbox", named("ssh"), []string{j}},
+
+		// devbox: an editor's processes, a zombie, a busy process, a dev server.
 		{"code_json", "devbox", named("code"), []string{j}},
 		{"code_env_json", "devbox", named("code"), []string{j, "--env"}},
 		{"vite_port_verbose", "devbox", port("5173"), []string{"--verbose"}},

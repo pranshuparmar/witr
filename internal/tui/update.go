@@ -771,8 +771,8 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 	// only mentions the name there can be the first row.
 	if name := m.initialName; name != "" {
 		m.initialName = ""
-		if i := nameMatch(m.filtered, name); i >= 0 && !initial {
-			currentPID, hasCurrent, initial = m.filtered[i].PID, true, true
+		if pid, ok := namedProcess(m.filtered, m.processes, name); ok && !initial {
+			currentPID, hasCurrent, initial = pid, true, true
 		}
 	}
 
