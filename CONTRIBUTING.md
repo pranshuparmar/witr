@@ -98,6 +98,7 @@ Dependencies are vendored in `vendor/`, so there is nothing to download.
 - Use `gofmt` to format your code.
 - Write unit tests for new functionality.
 - Ensure all tests pass: `go test ./...`
+- Changing how witr finds what started a process? `WITR_TEST_MANAGERS=1 go test ./internal/managertest -v` checks it against real services, containers and scheduled jobs. It starts them on your machine and removes them again, skipping what you can't run; CI runs all of them.
 - Fixing or adding something in a platform file (`_linux.go`)? Check its `_darwin.go`, `_freebsd.go` and `_windows.go` counterparts for the same gap. Each platform reads processes differently, but features should match.
 - Many features exist twice: once for the CLI (`internal/target`, `internal/output`) and once for the TUI (`internal/tui`, `internal/proc`). Update both.
 - Don't add symlinks: Git for Windows checks them out as plain text files, and CI rejects them.

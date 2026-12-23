@@ -111,6 +111,8 @@ jobs:
             ./witr-freebsd-amd64 --version
             ./witr-freebsd-amd64 --help
             go test ./...
+            # Real rc.d services, a cron job and a jail.
+            WITR_TEST_MANAGERS=all go test ./internal/managertest -count=1 -v
 
             # Again as poudriere tests a port: an unprivileged user in a jail
             # that sees only its root file system, with the temporary folder

@@ -47,8 +47,8 @@ type Process struct {
 	Session int `json:"-"`
 
 	// NoTerminal is set when the process is known to have no controlling
-	// terminal, so nobody types into it; unset on Windows, or when witr can't
-	// tell.
+	// terminal, so nobody types into it (on Windows, when it runs in the
+	// services' session); unset when witr can't tell.
 	NoTerminal bool `json:"-"`
 
 	// Kernel is set for the kernel's own processes, which no program started:

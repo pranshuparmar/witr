@@ -19,6 +19,9 @@ type processSnapshot struct {
 	// Started is the process's start time, which the system lists whatever
 	// witr's rights to the process.
 	Started time.Time
+	// Session is the session the process runs in: 0 for services and what
+	// they start, where nobody can log in, then one for each login.
+	Session int
 }
 
 // systemProcesses is one read of the system's process list: every process,
@@ -88,6 +91,7 @@ func readSystemProcesses() (*systemProcesses, error) {
 			Exe:     name,
 			Threads: int(p.NumberOfThreads),
 			Started: filetimeToTime(p.CreateTime),
+			Session: int(p.SessionID),
 		})
 		if n := suspendedThreads(buf[off:], p.NumberOfThreads); n > 0 {
 			s.someSuspended[pid] = true

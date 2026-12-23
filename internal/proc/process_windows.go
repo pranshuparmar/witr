@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -75,6 +76,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		EnvUnreadable:  !info.EnvRead && info.EnvHidden == "",
 		EnvHidden:      info.EnvHidden,
 		Service:        serviceName,
+		NoTerminal:     inServicesSession(pid),
 		Container:      container,
 		ExeDeleted:     isWindowsBinaryDeleted(info.Exe),
 	}, nil
@@ -90,6 +92,13 @@ func isWindowsBinaryDeleted(path string) bool {
 	}
 	_, err := os.Stat(path)
 	return os.IsNotExist(err)
+}
+
+// inServicesSession reports whether pid runs in session 0, which Windows keeps
+// for services: nobody has a desktop there to type into a console on.
+func inServicesSession(pid int) bool {
+	procs, err := enumerateProcesses()
+	return err == nil && slices.ContainsFunc(procs, func(p processSnapshot) bool { return p.PID == pid && p.Session == 0 })
 }
 
 // detectWindowsServiceSource returns the Windows service name that owns the PID, if any.

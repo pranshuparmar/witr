@@ -176,3 +176,27 @@ func TestCommandLineWithLimitedAccess(t *testing.T) {
 	}
 	t.Logf("%d processes checked", checked)
 }
+
+// Services run in session 0, which the process list gives for every process,
+// whoever may open it.
+func TestInServicesSession(t *testing.T) {
+	if !inServicesSession(4) {
+		t.Error("the System process runs in session 0")
+	}
+	if inServicesSession(1 << 30) {
+		t.Error("a process that isn't listed isn't known to run anywhere")
+	}
+	procs, err := enumerateProcesses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var desktop int
+	for _, p := range procs {
+		if strings.EqualFold(p.Exe, "explorer.exe") {
+			desktop = p.PID
+		}
+	}
+	if desktop != 0 && inServicesSession(desktop) {
+		t.Errorf("explorer.exe (pid %d) runs in a login's session, not the services'", desktop)
+	}
+}

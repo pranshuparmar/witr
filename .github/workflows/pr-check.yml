@@ -154,6 +154,40 @@ jobs:
             go test ./...
           fi
 
+  # Starts real services, containers and scheduled jobs on the runner and
+  # checks the source witr gives for each. "all" fails on a manager that is
+  # missing instead of skipping it. FreeBSD's run in smoke-tests.yml's VM.
+  managers:
+    name: "Tests: Service managers (${{ matrix.os }})"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          check-latest: true
+
+      - name: Start cron and the user's service manager
+        if: runner.os == 'Linux'
+        run: |
+          command -v cron || { sudo apt-get update && sudo apt-get install -y cron; }
+          sudo systemctl start cron
+          sudo loginctl enable-linger "$USER"
+
+      - name: Run tests
+        shell: bash
+        env:
+          WITR_TEST_MANAGERS: all
+        run: go test ./internal/managertest -count=1 -v
+
   coverage:
     name: "Code Quality: Coverage"
     runs-on: ubuntu-latest
