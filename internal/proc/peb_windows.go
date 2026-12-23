@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -202,7 +203,61 @@ var underWoW64 = sync.OnceValue(func() bool {
 	return windows.IsWow64Process(windows.CurrentProcess(), &wow64) == nil && wow64
 })
 
+// A program that has just started moves its parameters and environment to
+// memory of its own, and for about a millisecond they read as missing, empty
+// or cut short. So one younger than startingFor is read again, up to
+// startReads times startReadGap apart.
+const (
+	startingFor  = time.Second
+	startReads   = 25
+	startReadGap = 2 * time.Millisecond
+)
+
+// getFullProcessInfo reads what a process's own memory holds.
 func getFullProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) error {
+	read := func() (Win32ProcessInfo, error) {
+		var i Win32ProcessInfo
+		err := readProcessInfo(handle, pid, &i)
+		return i, err
+	}
+	first, err := read()
+	if age := time.Since(first.StartedAt); age >= 0 && age < startingFor {
+		first, err = settledInfo(first, err, func() (Win32ProcessInfo, error) {
+			time.Sleep(startReadGap)
+			return read()
+		})
+	}
+	*info = first
+	return err
+}
+
+// settledInfo repeats a read that gave info and err until two reads with an
+// environment agree. When none do, as for a program started without any
+// variables, it returns the last read with one, else the last that worked.
+func settledInfo(info Win32ProcessInfo, err error, read func() (Win32ProcessInfo, error)) (Win32ProcessInfo, error) {
+	whole := err == nil && len(info.Env) > 0
+	for range startReads {
+		again, againErr := read()
+		if againErr != nil {
+			continue
+		}
+		if len(again.Env) == 0 {
+			if !whole {
+				info, err = again, nil
+			}
+			continue
+		}
+		same := whole && again.Cwd == info.Cwd && again.CommandLine == info.CommandLine && slices.Equal(again.Env, info.Env)
+		info, err, whole = again, nil, true
+		if same {
+			break
+		}
+	}
+	return info, err
+}
+
+// readProcessInfo is one read of the process's memory for getFullProcessInfo.
+func readProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) error {
 	info.StartedAt = getProcessStartTime(handle)
 
 	var pbi processBasicInformation

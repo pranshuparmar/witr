@@ -72,8 +72,8 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 // uid of the user whose manager it is). --user means the reader's own journal,
 // so another user's unit is named by what --user -u matches for that user: the
 // unit's own messages, and its manager's about it. Root, and members of the
-// adm or systemd-journal groups, can read them. A manager's own init.scope
-// has no logs line, whoever's manager it is (journalLogs).
+// adm or systemd-journal groups, can read them. PID 1's init.scope has no logs
+// line (journalLogs).
 func unitLogs(unit string, manager int) string {
 	if unit == "" || unit == "init.scope" {
 		return ""
@@ -656,7 +656,9 @@ var trackedMemo batch.Memo[int, string]
 var processUnits = []string{".service", ".scope", ".mount", ".swap", ".socket"}
 
 // unitFromCgroup returns the nearest unit a process's cgroup places it in,
-// and the uid of the user manager running it (-1 for the system's).
+// and the uid of the user manager running it (-1 for the system's). A user
+// manager keeps itself in an init.scope of its own, as PID 1 does; what runs
+// it is the system's user@<uid>.service around that.
 func unitFromCgroup(data string) (string, int) {
 	lines := strings.Split(data, "\n")
 	for _, line := range lines {
@@ -673,6 +675,9 @@ func unitFromCgroup(data string) (string, int) {
 
 			for i := len(pathParts) - 1; i >= 0; i-- {
 				part := pathParts[i]
+				if part == "init.scope" && userManager(pathParts[:i]) >= 0 {
+					continue
+				}
 				if slices.ContainsFunc(processUnits, func(suffix string) bool { return strings.HasSuffix(part, suffix) }) {
 					return part, userManager(pathParts[:i])
 				}

@@ -53,6 +53,9 @@ func takeSuspends(pid int) int {
 	return n
 }
 
+// someThreadSuspended is replaced by a test, to hide a suspended thread.
+var someThreadSuspended = proc.SomeThreadSuspended
+
 // NtSuspendProcess and NtResumeProcess are ntdll exports; Windows has no
 // documented API to suspend or resume every thread of another process.
 var (
@@ -132,7 +135,7 @@ func resumeProcess(pid int) error {
 			if i+1 < issued {
 				continue
 			}
-			if !proc.SomeThreadSuspended(pid) {
+			if !someThreadSuspended(pid) {
 				proc.ForgetSuspended()
 				return nil
 			}

@@ -24,7 +24,8 @@ func serviceFromCgroup(pid int) string {
 // serviceUnitFromCgroup parses /proc/<pid>/cgroup content and returns the
 // deepest systemd unit the process belongs to, but only when that unit is a
 // .service. A process whose nearest unit is a .scope (a session or app scope,
-// or init.scope) is not a managed service, so it yields "".
+// or init.scope) is not a managed service, so it yields "". A user manager is
+// one: user@<uid>.service, whose init.scope it keeps itself in.
 func serviceUnitFromCgroup(content string) string {
 	for _, line := range strings.Split(content, "\n") {
 		parts := strings.SplitN(line, ":", 3)
@@ -41,6 +42,8 @@ func serviceUnitFromCgroup(content string) string {
 		segments := strings.Split(path, "/")
 		for i := len(segments) - 1; i >= 0; i-- {
 			switch {
+			case segments[i] == "init.scope" && i > 0 && strings.HasPrefix(segments[i-1], "user@"):
+				continue
 			case strings.HasSuffix(segments[i], ".service"):
 				return segments[i]
 			case strings.HasSuffix(segments[i], ".scope"):

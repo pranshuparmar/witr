@@ -26,7 +26,7 @@
       "notes": ["running as root"],
       "source": { "type": "systemd", "name": "docker.service", "unitFile": "/usr/lib/systemd/system/docker.service", "description": "Docker Application Container Engine", "details": { "Restart": "always" }, "logs": "journalctl -u docker.service" } },
 
-    { "pid": 2200, "cpuPercent": 0.0, "memory": { "vms": 25165824, "rss": 11534336, "shared": 7340032 }, "ppid": 1, "command": "systemd", "cmdline": "/lib/systemd/systemd --user", "exe": "/usr/lib/systemd/systemd", "user": "pranshu", "startedAgo": 86400,
+    { "pid": 2200, "cpuPercent": 0.0, "memory": { "vms": 25165824, "rss": 11534336, "shared": 7340032 }, "ppid": 1, "command": "systemd", "cmdline": "/lib/systemd/systemd --user", "exe": "/usr/lib/systemd/systemd", "user": "pranshu", "service": "user@1000.service", "startedAgo": 86400,
       "source": { "type": "systemd", "name": "user@1000.service", "description": "User Manager for UID 1000", "details": { "Restart": "no" }, "logs": "journalctl -u user@1000.service" } },
     { "pid": 2260, "cpuPercent": 1.2, "memory": { "vms": 94371840, "rss": 19922944, "shared": 12582912 }, "ppid": 2200, "command": "pipewire", "cmdline": "/usr/bin/pipewire", "exe": "/usr/bin/pipewire", "user": "pranshu", "startedAgo": 86400 },
     { "pid": 2280, "cpuPercent": 0.5, "memory": { "vms": 754974720, "rss": 71303168, "shared": 31457280 }, "ppid": 2200, "command": "gnome-terminal-", "cmdline": "/usr/lib/gnome-terminal-server", "exe": "/usr/libexec/gnome-terminal-server", "user": "pranshu", "startedAgo": 82800,

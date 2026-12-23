@@ -831,7 +831,7 @@ func resolveFailure(t model.Target, err error) (brief, full string, code int) {
 		if rootLacksPtrace() {
 			return msg + " (needs CAP_SYS_PTRACE)", msg + "\n\n" + ptraceHint, ExitPermission
 		}
-		return msg + " (try sudo)", fmt.Sprintf("%s\n\n%s Try running with sudo:\n  %s", msg, why, sudoCommand(os.Args)), ExitPermission
+		return msg + " (try sudo)", fmt.Sprintf("%s\n\n%s Try running with sudo:\n  %s", msg, why, sudoCommand(slices.Concat([]string{sudoProgram(os.Args[0])}, os.Args[1:]))), ExitPermission
 	}
 	switch {
 	case errors.Is(err, target.ErrUnsupported):

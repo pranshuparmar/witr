@@ -63,7 +63,7 @@
       "GitRepo": "",
       "GitBranch": "",
       "Container": "",
-      "Service": "",
+      "Service": "user@1000.service",
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",

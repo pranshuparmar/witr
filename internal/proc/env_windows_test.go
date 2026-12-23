@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"reflect"
@@ -162,5 +163,43 @@ func TestWoW64ProcessCwdAndEnv(t *testing.T) {
 	}
 	if !strings.EqualFold(strings.TrimRight(info.Cwd, `\`), temp) {
 		t.Errorf("working folder = %q, want %s, where the 32-bit cmd went", info.Cwd, temp)
+	}
+}
+
+// A program that has just started is read until its environment holds still:
+// for a moment it can be missing, empty, cut short or unreadable.
+func TestSettledInfo(t *testing.T) {
+	failed := errors.New("failed to read ProcessParameters struct")
+	type read struct {
+		env []string
+		err error
+	}
+	full, part := []string{"A=1", "B=2", "C=3"}, []string{"A=1"}
+	for name, tt := range map[string]struct {
+		reads   []read // the last one repeats
+		want    []string
+		wantErr error
+		count   int
+	}{
+		"still from the start": {[]read{{env: full}}, full, nil, 2},
+		"empty, then whole":    {[]read{{}, {env: full}}, full, nil, 3},
+		"cut short":            {[]read{{env: part}, {env: full}}, full, nil, 3},
+		"unreadable":           {[]read{{err: failed}, {}, {env: part}, {env: full}}, full, nil, 5},
+		"lost for one read":    {[]read{{env: full}, {err: failed}, {}, {env: full}}, full, nil, 4},
+		"exits after a read":   {[]read{{env: full}, {err: failed}}, full, nil, 1 + startReads},
+		"no variables at all":  {[]read{{}}, nil, nil, 1 + startReads},
+		"never readable":       {[]read{{err: failed}}, nil, failed, 1 + startReads},
+	} {
+		count := 0
+		next := func() (Win32ProcessInfo, error) {
+			r := tt.reads[min(count, len(tt.reads)-1)]
+			count++
+			return Win32ProcessInfo{Env: r.env, EnvRead: r.err == nil}, r.err
+		}
+		info, err := next()
+		info, err = settledInfo(info, err, next)
+		if !slices.Equal(info.Env, tt.want) || !errors.Is(err, tt.wantErr) || count != tt.count {
+			t.Errorf("%s: %q, %v after %d reads; want %q, %v after %d", name, info.Env, err, count, tt.want, tt.wantErr, tt.count)
+		}
 	}
 }

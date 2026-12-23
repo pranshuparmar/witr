@@ -135,22 +135,34 @@ func TestWindowsPauseResume(t *testing.T) {
 }
 
 // Resume undoes every suspension Pause issued, even when no thread shows the
-// suspended state after the first (a thread waiting in the kernel).
+// suspended state, as one waiting in the kernel may not.
 func TestWindowsResumeUndoesEveryPauseRound(t *testing.T) {
 	c := startPing(t)
 	pid := c.Process.Pid
+	if err := pauseProcess(pid); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	// Two more rounds, as Pause makes while a thread seems to run.
 	h := openHandle(t, pid, windows.PROCESS_SUSPEND_RESUME)
-	for range 3 {
+	for range 2 {
 		if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
 			t.Fatalf("NtSuspendProcess: %v", err)
 		}
+		addSuspends(pid, 1)
 	}
-	addSuspends(pid, 3)
+	if !waitSuspended(pid, true) {
+		t.Fatal("pause didn't suspend the process")
+	}
+
+	someThreadSuspended = func(int) bool { return false }
+	t.Cleanup(func() { someThreadSuspended = proc.SomeThreadSuspended })
 	if err := resumeProcess(pid); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	if !waitSuspended(pid, false) {
-		t.Fatal("resume left the process suspended")
+	for deadline := time.Now().Add(3 * time.Second); proc.SomeThreadSuspended(pid); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("resume left a thread suspended")
+		}
 	}
 	if n := takeSuspends(pid); n != 0 {
 		t.Errorf("%d suspensions still counted after Resume", n)

@@ -219,6 +219,8 @@ func TestUnitFromCgroupAndJournalLogs(t *testing.T) {
 		{"0::/system.slice/cron.service\n", "cron.service", -1, "journalctl -u cron.service"},
 		{"0::/user.slice/user-1000.slice/user@1000.service/app.slice/myapp.service\n", "myapp.service", 1000, "journalctl --user -u myapp.service"},
 		{"0::/user.slice/user-1000.slice/user@1000.service\n", "user@1000.service", -1, "journalctl -u user@1000.service"},
+		{"0::/user.slice/user-1000.slice/user@1000.service/init.scope\n", "user@1000.service", -1, "journalctl -u user@1000.service"},
+		{"1:name=systemd:/user.slice/user-1000.slice/user@1000.service/init.scope\n", "user@1000.service", -1, "journalctl -u user@1000.service"},
 		{"0::/user.slice/user-1000.slice/session-3.scope\n", "session-3.scope", -1, "journalctl -u session-3.scope"},
 		{"0::/init.scope\n", "init.scope", -1, ""},
 		{"0::/system.slice/snap-core22-2955.mount\n", "snap-core22-2955.mount", -1, "journalctl -u snap-core22-2955.mount"},
@@ -313,9 +315,6 @@ func TestUnitLogs(t *testing.T) {
 		{1000, "app.service", 0, "journalctl _UID=0 _SYSTEMD_USER_UNIT=app.service + _UID=0 USER_UNIT=app.service"},
 		{1000, "cron.service", -1, "journalctl -u cron.service"},
 		{1000, "init.scope", -1, ""},
-		{1000, "init.scope", 1000, ""}, // the reader's own systemd --user
-		{1000, "init.scope", 1001, ""}, // another user's systemd --user
-		{0, "init.scope", 1001, ""},
 		{1000, "", 1001, ""},
 		{1000, `myapp@foo\x2dbar.service`, -1, `journalctl -u 'myapp@foo\x2dbar.service'`},
 		{1000, `myapp@foo\x2dbar.service`, 1000, `journalctl --user -u 'myapp@foo\x2dbar.service'`},
