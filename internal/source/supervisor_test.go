@@ -60,6 +60,7 @@ func TestSupervisorByCommand(t *testing.T) {
 		cmdline, command, want string
 	}{
 		{"/usr/bin/python3 /usr/bin/supervisord -n -c /etc/supervisord.conf", "python3", "supervisord"},
+		{"/usr/bin/python3 -W ignore /usr/bin/supervisord -n", "python3", "supervisord"},
 		{"gunicorn: master [app:app]", "gunicorn", "gunicorn"},
 		{"python3.12: gunicorn: master [app:app] (python3.12)", "python3.12", "gunicorn"},
 		{"/usr/bin/runsv sshd", "runsv", "runit"},

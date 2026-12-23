@@ -2,8 +2,6 @@ package source
 
 import (
 	"fmt"
-	"path"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -21,60 +19,6 @@ var suspiciousDirs = map[string]bool{"/": true, "/tmp": true, "/var/tmp": true}
 var serviceManagers = map[model.SourceType]bool{
 	model.SourceSystemd: true, model.SourceLaunchd: true, model.SourceBsdRc: true,
 	model.SourceInit: true, model.SourceWindowsService: true, model.SourceSupervisor: true,
-}
-
-// programDirs is systemd's default PATH, where a unit finds a program named
-// without its folder (env node).
-var programDirs = []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"}
-
-// maxProgramWords bounds how many words of a command line namesProgram reads.
-const maxProgramWords = 100
-
-// namesProgram reports whether a word of the command line cmd (its program
-// and arguments, and the words in each, as a shell's -c script has them)
-// names the executable exe: by its file name, or as a path or command name
-// that leads to that file.
-func namesProgram(cmd []string, exe string) bool {
-	name, words := path.Base(exe), 0
-	// Nix's binary wrappers exec the program they wrap, .<name>-wrapped,
-	// as their own process.
-	if n, ok := strings.CutPrefix(name, "."); ok {
-		if n, ok := strings.CutSuffix(n, "-wrapped"); ok && n != "" {
-			name = n
-		}
-	}
-	for _, arg := range cmd {
-		for _, word := range strings.Fields(arg) {
-			if words++; words > maxProgramWords {
-				return false
-			}
-			word = strings.Trim(word, `'"`)
-			if word != "" && (path.Base(word) == name || leadsTo(word, exe)) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// leadsTo reports whether word, an absolute path or a command name found in
-// programDirs, is the file exe once links are followed. A variable for tests.
-var leadsTo = func(word, exe string) bool {
-	var paths []string
-	switch {
-	case strings.HasPrefix(word, "/"):
-		paths = []string{word}
-	case !strings.Contains(word, "/"):
-		for _, dir := range programDirs {
-			paths = append(paths, dir+"/"+word)
-		}
-	}
-	for _, p := range paths {
-		if real, err := filepath.EvalSymlinks(p); err == nil && real == exe {
-			return true
-		}
-	}
-	return false
 }
 
 // isDaemon8 reports whether p is FreeBSD's daemon(8).
@@ -422,25 +366,14 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 	if len(p) == 0 {
 		return nil
 	}
-	var src model.Source
+	var st model.SourceType
 	if len(srcType) > 0 {
-		src.Type = srcType[0]
+		st = srcType[0]
 	} else {
-		src = Detect(p)
-	}
-	return WarningsFor(p, restartCount, src)
-}
-
-// WarningsFor is Warnings for the source detected for p, which also says
-// what a service manager started the process as (Source.Starts).
-func WarningsFor(p []model.Process, restartCount int, src model.Source) []string {
-	if len(p) == 0 {
-		return nil
+		st = Detect(p).Type
 	}
 
 	var w []string
-	st := src.Type
-
 	last := p[len(p)-1]
 
 	// Warn on a service or container that has restarted many times.
@@ -520,15 +453,6 @@ func WarningsFor(p []model.Process, restartCount int, src model.Source) []string
 	// ("") — snap/flatpak, unprobed runtimes, non-Linux — does not warn.
 	if last.ContainerHealthcheck == "absent" {
 		w = append(w, "Container has no healthcheck configured")
-	}
-
-	// Warn when the process a systemd unit started runs a program the unit's
-	// command line doesn't name. A service's name often differs from its
-	// program's (agetty in serial-getty@ttyS0, master in postfix@-, node in
-	// an app's unit), so names aren't compared; nor is anything when the unit
-	// runs a script, or forks its daemon, whose program it can't name.
-	if st == model.SourceSystemd && len(src.Starts) > 0 && last.Exe != "" && !namesProgram(src.Starts, last.Exe) {
-		w = append(w, fmt.Sprintf("Service runs a program its unit doesn't start: %s, not %s", last.Exe, src.Starts[0]))
 	}
 
 	// Warn if binary is deleted

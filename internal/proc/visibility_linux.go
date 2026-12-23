@@ -12,7 +12,7 @@ import (
 // OthersHiddenSetting names what hides other users' processes from witr:
 // "hidepid" when /proc is mounted with hidepid (1 or noaccess, 2 or
 // invisible, 4 or ptraceable) and witr is neither root nor in the mount's
-// exempt group (gid=). "" otherwise.
+// exempt group (gid=, else group 0). "" otherwise.
 func OthersHiddenSetting() string {
 	if os.Geteuid() == 0 {
 		return ""
@@ -40,7 +40,8 @@ func procHidden(mountinfo string, groups []int) bool {
 		if len(fields) < 5 || fields[4] != "/proc" || sep < 0 || len(fields) < sep+4 || fields[sep+1] != "proc" {
 			continue
 		}
-		hidden, exempt, ptrace := false, -1, false
+		// Without gid= the exempt group is 0, which mountinfo doesn't show.
+		hidden, exempt, ptrace := false, 0, false
 		for _, opt := range strings.Split(fields[sep+3], ",") {
 			key, val, _ := strings.Cut(opt, "=")
 			switch key {

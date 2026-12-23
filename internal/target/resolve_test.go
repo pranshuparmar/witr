@@ -259,6 +259,7 @@ func TestCommandProgram(t *testing.T) {
 		"/usr/sbin/inetd -wW -C 60":                               "inetd",
 		"/usr/bin/python3 /usr/bin/supervisord -n -c /etc/s.conf": "supervisord",
 		"python3 -u /usr/local/bin/circusd circus.ini":            "circusd",
+		"python3 -W ignore /usr/bin/supervisord -n":               "supervisord",
 		"/usr/sbin/nginx -g daemon off;":                          "nginx",
 		"python3":                                                 "python3",
 		"python3 -m supervisor.supervisord -n":                    "supervisord",

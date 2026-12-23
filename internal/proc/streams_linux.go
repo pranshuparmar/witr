@@ -23,6 +23,10 @@ func readStreams(pid int, env []string) Streams {
 	return Streams{Stdout: readStream(pid, 1, journal), Stderr: readStream(pid, 2, journal)}
 }
 
+// ptsMajor is the first of the eight device numbers of /dev/pts terminals
+// (UNIX98_PTY_SLAVE_MAJOR).
+const ptsMajor = 136
+
 // readStream reads descriptor fd of pid. Its stat takes what the kernel holds
 // (AT_STATX_DONT_SYNC), so a log on a dead network mount can't block it; a
 // file is its stream only when it's open for writing. journal is systemd's
@@ -48,6 +52,8 @@ func readStream(pid, fd int, journal string) Stream {
 		s.Kind = StreamJournal
 	case stx.Mode&unix.S_IFMT == unix.S_IFIFO:
 		s.Kind = StreamPipe
+	case stx.Mode&unix.S_IFMT == unix.S_IFCHR && stx.Rdev_major >= ptsMajor && stx.Rdev_major < ptsMajor+8:
+		s.Kind = StreamTerminal
 	case stx.Mode&unix.S_IFMT == unix.S_IFREG && openForWriting(pid, fd):
 		s.Kind = StreamFile
 		if namesFile(link, dev, stx.Ino) { // even one named "x (deleted)"

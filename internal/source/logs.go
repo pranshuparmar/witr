@@ -267,8 +267,9 @@ func predicateString(s string) string {
 // for a stream that goes where the manager keeps it (systemd's journal,
 // supervisord's pipes). With no file the manager's line stays as it was:
 // output sent to /dev/null or a terminal doesn't mean the program keeps no
-// logs, as daemons log through syslog.
-func OutputLogs(src model.Source, s proc.Streams) string {
+// logs, as daemons log through syslog. For a container, kept is its main
+// process's streams, which the runtime keeps as the container's logs.
+func OutputLogs(src model.Source, s, kept proc.Streams) string {
 	// pm2 takes an app's output itself (pipes in fork mode, its own messages
 	// in cluster mode, whose workers keep the daemon's pm2.log descriptors
 	// unused): its line is the app's logs whatever the descriptors say.
@@ -286,7 +287,7 @@ func OutputLogs(src model.Source, s proc.Streams) string {
 		name string
 		s    proc.Stream
 	}{{"stdout", s.Stdout}, {"stderr", s.Stderr}} {
-		where, note, file := streamPlace(src, s, st.name, st.s)
+		where, note, file := streamPlace(src, s, kept, st.name, st.s)
 		if where == "" {
 			continue
 		}
@@ -323,7 +324,7 @@ func OutputLogs(src model.Source, s proc.Streams) string {
 // manager's line. file is set for a file, which is always labelled. "" for a
 // stream that goes nowhere to read later: a terminal, /dev/null, a pipe to
 // something other than the manager.
-func streamPlace(src model.Source, s proc.Streams, stream string, st proc.Stream) (where, note string, file bool) {
+func streamPlace(src model.Source, s, kept proc.Streams, stream string, st proc.Stream) (where, note string, file bool) {
 	switch st.Kind {
 	case proc.StreamFile:
 		switch {
@@ -343,8 +344,11 @@ func streamPlace(src model.Source, s proc.Streams, stream string, st proc.Stream
 		if src.Type == model.SourceSystemd {
 			return src.Logs, "", false
 		}
-	case proc.StreamPipe:
-		if src.Type == model.SourceSupervisor {
+	case proc.StreamPipe, proc.StreamTerminal:
+		if src.Type == model.SourceContainer && keptBy(kept, st) {
+			return src.Logs, "", false
+		}
+		if src.Type == model.SourceSupervisor && st.Kind == proc.StreamPipe {
 			if stream == "stderr" && src.StderrLogs != "" && s.Stdout.ID != s.Stderr.ID {
 				return src.StderrLogs, "", false
 			}
@@ -363,6 +367,17 @@ func streamPlace(src model.Source, s proc.Streams, stream string, st proc.Stream
 		return src.Logs, "", false
 	}
 	return "", "", false
+}
+
+// keptBy reports whether st is one of the container's own streams, kept. A
+// pipe or terminal of its own (app | tee, docker exec) isn't, and the
+// runtime's logs don't have it. Streams that can't be read count as the
+// container's, as the process's own do.
+func keptBy(kept proc.Streams, st proc.Stream) bool {
+	if kept.Stdout.Kind == proc.StreamUnknown && kept.Stderr.Kind == proc.StreamUnknown {
+		return true
+	}
+	return st.ID != "" && (st.ID == kept.Stdout.ID || st.ID == kept.Stderr.ID)
 }
 
 // fileOutput are systemd's StandardOutput and StandardError values for a

@@ -23,6 +23,10 @@ func TestProcHidden(t *testing.T) {
 		{line("rw,hidepid=off"), nil, false},
 		{line("rw,hidepid=2,gid=27"), []int{1000, 27}, false}, // exempt group
 		{line("rw,hidepid=2,gid=27"), []int{1000}, true},
+		{line("rw,hidepid=2"), []int{1000, 0}, false}, // without gid=, group 0
+		{line("rw,hidepid=2,gid=27"), []int{1000, 0}, true},
+		{line("rw,hidepid=2"), []int{1000}, true},
+		{line("rw,hidepid=ptraceable"), []int{0}, true},
 		{line("rw,gid=27,hidepid=ptraceable"), []int{27}, true}, // which exempts no group
 		// A container's /proc elsewhere doesn't count.
 		{"30 1 0:40 / /var/lib/x/proc rw - proc proc rw,hidepid=2\n" + line("rw"), nil, false},

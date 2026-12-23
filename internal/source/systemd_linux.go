@@ -10,11 +10,9 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -66,9 +64,7 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 		Logs:    unitLogs(unitName, manager),
 		Details: map[string]string{},
 	}
-	if run := enrichFromSystemd(src, unitName, manager); run != nil && len(ancestry) > 0 {
-		src.Starts = run.startedAs(ancestry[len(ancestry)-1].PID)
-	}
+	enrichFromSystemd(src, unitName, manager)
 	return src
 }
 
@@ -98,10 +94,10 @@ var geteuid = os.Geteuid
 // step is best-effort: a missing bus, a permission error, or an unloaded unit
 // just leaves the corresponding field empty rather than failing detection. A
 // run over many processes reads each unit once, over one connection per
-// manager. It returns what the unit's ExecStart ran, or nil.
-func enrichFromSystemd(src *model.Source, unitName string, manager int) *execRun {
+// manager.
+func enrichFromSystemd(src *model.Source, unitName string, manager int) {
 	if unitName == "" {
-		return nil
+		return
 	}
 	info := unitInfoOf(unitName, manager)
 	unit := info.src
@@ -116,7 +112,6 @@ func enrichFromSystemd(src *model.Source, unitName string, manager int) *execRun
 	}
 	src.StdoutTo, src.StderrTo = unit.StdoutTo, unit.StderrTo
 	src.Logs = inNamespace(src.Logs, info.logNamespace)
-	return info.exec
 }
 
 // inNamespace is journalctl's command logs for a unit whose journal is the
@@ -128,11 +123,10 @@ func inNamespace(logs, ns string) string {
 	return logs
 }
 
-// unitInfo is what readUnit reads of a unit: what witr shows, what its
-// ExecStart ran, and the PID systemd tracks as its main process.
+// unitInfo is what readUnit reads of a unit: what witr shows, and the PID
+// systemd tracks as its main process.
 type unitInfo struct {
 	src          model.Source
-	exec         *execRun
 	mainPID      int
 	logNamespace string
 }
@@ -163,119 +157,9 @@ var unitMainPID = func(p model.Process) int {
 	return unitInfoOf(unit, manager).mainPID
 }
 
-// execRun is a service's ExecStart command and the process it started.
-type execRun struct {
-	path    string
-	argv    []string
-	pid     uint32
-	running bool
-}
-
-// startedAs returns the command line ExecStart started pid with, program
-// first, when pid is that process and still runs; nil otherwise, and when
-// what runs as that process can't be told from the command line: it starts,
-// itself or through a wrapper (env, nice), a file that isn't a program of
-// this machine (runsAsAnother), or a shell, an interpreter or snap's
-// launcher, whose script can exec anything too (bash /opt/app/start.sh, env
-// python3 run.py, snap run docker.dockerd).
-func (r *execRun) startedAs(pid int) []string {
-	if r == nil || !r.running || r.pid == 0 || int(r.pid) != pid || runsAsAnother(r.path) {
-		return nil
-	}
-	cmd := append([]string{r.path}, r.argv...)
-	for i, word := range cmd {
-		if runsAnother(word) || i > 0 && word != r.path && isExecutable(word) && runsAsAnother(word) {
-			return nil
-		}
-	}
-	return cmd
-}
-
-// runsAnother reports whether word, a word of a unit's command line, names
-// a program that runs what it's given as its own process: a shell, an
-// interpreter, or snap, whose snap run execs the app.
-func runsAnother(word string) bool {
-	name := toolName(path.Base(word))
-	return isShell(name) || isRuntime(name) || name == "snap"
-}
-
-// runsAsAnother reports whether starting the file path runs another program
-// as its process, or may: a script; an AppImage, whose runtime execs the
-// program in its image; a program of another kind of machine, or no ELF file
-// at all, which the kernel hands to the interpreter registered for it
-// (binfmt_misc: qemu, Wine); or a file that can't be read. A variable for
-// tests.
-var runsAsAnother = func(path string) bool {
-	head, own := elfHead(path), ownELF()
-	if head == nil || own == nil {
-		return true
-	}
-	return string(head[8:10]) == "AI" || !sameMachine(head, own)
-}
-
-// elfHeadLen reaches the machine field, the last one read here, of an ELF
-// file's header.
-const elfHeadLen = 20
-
-// elfHead is the start of the ELF file path, or nil.
-func elfHead(path string) []byte {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	head := make([]byte, elfHeadLen)
-	if _, err := io.ReadFull(f, head); err != nil || string(head[:4]) != "\x7fELF" {
-		return nil
-	}
-	return head
-}
-
-// ownELF is the start of witr's own program, which runs on this machine.
-var ownELF = sync.OnceValue(func() []byte { return elfHead("/proc/self/exe") })
-
-// sameMachine reports whether two ELF files are for the same machine: their
-// class (32 or 64 bits), byte order and e_machine agree.
-func sameMachine(a, b []byte) bool {
-	return a[4] == b[4] && a[5] == b[5] && a[18] == b[18] && a[19] == b[19]
-}
-
-// isExecutable reports whether word is the absolute path of an executable
-// regular file, which a wrapper given it may start. The stat takes what the
-// kernel holds and mounts nothing, so a data folder on a dead network mount
-// can't block it.
-func isExecutable(word string) bool {
-	if !path.IsAbs(word) {
-		return false
-	}
-	var stx unix.Statx_t
-	err := unix.Statx(unix.AT_FDCWD, word, unix.AT_STATX_DONT_SYNC|unix.AT_NO_AUTOMOUNT, unix.STATX_TYPE|unix.STATX_MODE, &stx)
-	return err == nil && stx.Mode&unix.S_IFMT == unix.S_IFREG && stx.Mode&0o111 != 0
-}
-
-// execStart reads a service's ExecStart property (a(sasbttttuii): path,
-// argv, ignore errors, start and exit times, pid, exit code and status) as
-// its first command and the process that command started.
-func execStart(svc map[string]interface{}) *execRun {
-	cmds, _ := svc["ExecStart"].([][]interface{})
-	if len(cmds) == 0 || len(cmds[0]) < 8 {
-		return nil
-	}
-	c := cmds[0]
-	path, _ := c[0].(string)
-	argv, _ := c[1].([]string)
-	exited, _ := c[5].(uint64)
-	pid, _ := c[7].(uint32)
-	if path == "" {
-		return nil
-	}
-	return &execRun{path: path, argv: argv, pid: pid, running: exited == 0}
-}
-
 // readUnit reads what enrichFromSystemd shows of a unit.
 func readUnit(unitName string, manager int) unitInfo {
 	unit := model.Source{Details: map[string]string{}}
-	var exec *execRun
 	mainPID, logNamespace := 0, ""
 
 	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
@@ -299,7 +183,6 @@ func readUnit(unitName string, manager int) unitInfo {
 			if policy := stringProp(svc, "Restart"); policy != "" {
 				unit.Details["Restart"] = policy
 			}
-			exec = execStart(svc)
 			mainPID = int(uint32Prop(svc, "MainPID"))
 			unit.StdoutTo, unit.StderrTo = stringProp(svc, "StandardOutput"), stringProp(svc, "StandardError")
 			logNamespace = stringProp(svc, "LogNamespace")
@@ -308,7 +191,7 @@ func readUnit(unitName string, manager int) unitInfo {
 			unit.Details["schedule"] = sched
 		}
 	}
-	return unitInfo{src: unit, exec: exec, mainPID: mainPID, logNamespace: logNamespace}
+	return unitInfo{src: unit, mainPID: mainPID, logNamespace: logNamespace}
 }
 
 // systemdConn connects to a service manager for one lookup: the system's, or

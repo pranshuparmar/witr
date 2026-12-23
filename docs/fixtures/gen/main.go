@@ -236,15 +236,11 @@ func socketPasser(cmdline string) bool {
 	name := path.Base(words[0])
 	interp := strings.ToLower(name)
 	if strings.HasPrefix(interp, "python") || strings.HasPrefix(interp, "ruby") || strings.HasPrefix(interp, "perl") {
-		for i, w := range words[1:] {
-			if w == "-m" && i+2 < len(words) {
-				name = words[i+2][strings.LastIndex(words[i+2], ".")+1:]
-				break
-			}
-			if !strings.HasPrefix(w, "-") {
-				name = path.Base(w)
-				break
-			}
+		switch i, module, ok := procpkg.ScriptArg(interp, words[1:]); {
+		case ok && module:
+			name = words[1+i][strings.LastIndex(words[1+i], ".")+1:]
+		case ok:
+			name = path.Base(words[1+i])
 		}
 	}
 	switch name {
@@ -254,6 +250,8 @@ func socketPasser(cmdline string) bool {
 	return false
 }
 
+// listening mirrors model.Socket.Listening. The Windows-only rule for UDP
+// sockets on dynamic ports is left out, as every playground machine is Linux.
 func listening(s socket) bool {
 	return s.State == "LISTEN" || (s.State == "OPEN" && s.RemotePort == 0)
 }
@@ -656,7 +654,7 @@ func (m *machine) wrongWarnings() []string {
 		if c := res.Container; c != nil && c.Health == "" && (c.Runtime == "docker" || c.Runtime == "podman") {
 			last.ContainerHealthcheck = "absent"
 		}
-		want := witrsource.WarningsFor(res.Ancestry, res.RestartCount, res.Source)
+		want := witrsource.Warnings(res.Ancestry, res.RestartCount, res.Source.Type)
 		if !slices.Equal(p.Warnings, want) {
 			js, _ := json.Marshal(want)
 			wrong = append(wrong, fmt.Sprintf("%s %d %s: warnings %s", m.w.Hostname, p.PID, p.Command, js))

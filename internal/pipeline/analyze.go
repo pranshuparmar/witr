@@ -125,7 +125,8 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	if src.Type == model.SourceContainer {
 		src.Logs = containerLogs(container, proc)
 	}
-	src.Logs = source.OutputLogs(src, procpkg.ReadStreams(proc.PID, proc.Env))
+	streams := procpkg.ReadStreams(proc.PID, proc.Env)
+	src.Logs = source.OutputLogs(src, streams, containerStreams(src, container, streams))
 
 	// Restarts by the managing system: a systemd unit's NRestarts, or the
 	// container runtime's restart count.
@@ -148,7 +149,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		RestartCount:    restartCount,
 		Ancestry:        ancestry,
 		Source:          src,
-		Warnings:        jobWarnings(source.WarningsFor(ancestry, restartCount, src), heldForJob),
+		Warnings:        jobWarnings(source.Warnings(ancestry, restartCount, src.Type), heldForJob),
 		Container:       container,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,

@@ -4,11 +4,12 @@ package proc
 type StreamKind int
 
 const (
-	StreamUnknown StreamKind = iota // its descriptor can't be read
-	StreamFile                      // a regular file open for writing
-	StreamJournal                   // systemd's journal (JOURNAL_STREAM)
-	StreamPipe                      // a pipe, to whatever reads it
-	StreamOther                     // a terminal, a socket, /dev/null
+	StreamUnknown  StreamKind = iota // its descriptor can't be read
+	StreamFile                       // a regular file open for writing
+	StreamJournal                    // systemd's journal (JOURNAL_STREAM)
+	StreamPipe                       // a pipe, to whatever reads it
+	StreamTerminal                   // a pseudo-terminal, as docker run -t gives (known on Linux only)
+	StreamOther                      // another terminal, a socket, /dev/null
 )
 
 // Stream is where a process's stdout or stderr goes.

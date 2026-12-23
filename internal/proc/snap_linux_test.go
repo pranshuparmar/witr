@@ -2,7 +2,10 @@ package proc
 
 import (
 	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // A snap's program is named by its path; a process merely naming a snap's
@@ -77,6 +80,43 @@ func TestFlatpakScopeAndInfo(t *testing.T) {
 	// This test runs in no sandbox: FLATPAK_ID alone isn't one.
 	if app, ok := flatpakOf(os.Getpid(), []string{"FLATPAK_ID=org.gimp.GIMP"}); ok {
 		t.Errorf("flatpakOf(self) = %q, true; want no sandbox", app)
+	}
+}
+
+// A process chooses what its own root holds: only a regular file there is
+// read, and a FIFO doesn't block.
+func TestFlatpakInfo(t *testing.T) {
+	const info = "[Application]\nname=org.gimp.GIMP\n"
+	root := t.TempDir()
+	path := filepath.Join(root, ".flatpak-info")
+	if err := os.WriteFile(path, []byte(info), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := flatpakInfo(root); err != nil || got != info {
+		t.Errorf("flatpakInfo = %q, %v; want the file", got, err)
+	}
+
+	linked := t.TempDir()
+	if err := os.Symlink(path, filepath.Join(linked, ".flatpak-info")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := flatpakInfo(linked); err == nil {
+		t.Errorf("flatpakInfo follows a link: %q", got)
+	}
+
+	fifo := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(fifo, ".flatpak-info"), 0o600); err != nil {
+		t.Skip("no FIFOs here:", err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := flatpakInfo(fifo); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("flatpakInfo reads a FIFO")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("flatpakInfo blocks on a FIFO")
 	}
 }
 

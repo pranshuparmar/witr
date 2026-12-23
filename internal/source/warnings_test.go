@@ -1,9 +1,7 @@
 package source
 
 import (
-	"path"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -456,70 +454,6 @@ func TestWarningsTempExecutable(t *testing.T) {
 		}
 		if got != tc.warn {
 			t.Errorf("exe %q (container %q): warned %v, want %v", tc.p.Exe, tc.p.ContainerID, got, tc.warn)
-		}
-	}
-}
-
-// programMismatch reports whether w has the warning for a service whose
-// process runs a program its unit doesn't start.
-func programMismatch(w []string) bool {
-	return slices.ContainsFunc(w, func(s string) bool { return strings.HasPrefix(s, "Service runs a program its unit doesn't start") })
-}
-
-// A systemd service's own process warns only when it runs a program the
-// unit's command line doesn't name, not when the service is named unlike its
-// program; without what the unit started it as, nothing is compared.
-func TestWarningsServiceProgram(t *testing.T) {
-	defer func(f func(string, string) bool) { leadsTo = f }(leadsTo)
-	links := map[string]string{"/usr/bin/python3": "/usr/bin/python3.12", "/sbin/agetty": "/usr/sbin/agetty"}
-	leadsTo = func(word, exe string) bool {
-		if !strings.HasPrefix(word, "/") {
-			word = "/usr/bin/" + word
-		}
-		return links[word] == exe || word == exe
-	}
-	initp := model.Process{PID: 1, Command: "systemd", Service: "init.scope"}
-	for _, tc := range []struct {
-		name, service, exe string
-		starts             []string
-		warn               bool
-	}{
-		{"agetty in serial-getty@ttyS0", "serial-getty@ttyS0.service", "/usr/sbin/agetty", []string{"/sbin/agetty", "/sbin/agetty", "-o", "-p", "--", "\\u", "--keep-baud", "115200", "ttyS0"}, false},
-		{"php-fpm8.1 in php8.1-fpm", "php8.1-fpm.service", "/usr/sbin/php-fpm8.1", []string{"/usr/sbin/php-fpm8.1", "/usr/sbin/php-fpm8.1", "--nodaemonize"}, false},
-		{"node in an app's unit", "shop-api.service", "/home/app/.nvm/versions/node/v24.1.0/bin/node", []string{"/home/app/.nvm/versions/node/v24.1.0/bin/node", "node", "/srv/api/server.js"}, false},
-		{"env naming the program", "worker.service", "/usr/bin/python3.12", []string{"/usr/bin/env", "/usr/bin/env", "python3", "/srv/worker.py"}, false},
-		{"a shell that execs the program", "app.service", "/opt/app/bin/app", []string{"/bin/sh", "/bin/sh", "-c", "cd /opt/app && exec ./bin/app --serve"}, false},
-		{"sleep in a systemd-run unit", "run-u42.service", "/usr/bin/sleep", []string{"/usr/bin/sleep", "/usr/bin/sleep", "600"}, false},
-		// Nix's binary wrapper execs .<name>-wrapped as its own process.
-		{"a Nix wrapper", "app.service", "/nix/store/abc-app/bin/.app-wrapped", []string{"/nix/store/abc-app/bin/app", "/nix/store/abc-app/bin/app"}, false},
-		{"another program in nginx's unit", "nginx.service", "/usr/bin/xmrig", []string{"/usr/sbin/nginx", "/usr/sbin/nginx", "-g", "daemon off;"}, true},
-		{"nothing known of what the unit started", "nginx.service", "/usr/bin/xmrig", nil, false},
-		{"the executable can't be read", "nginx.service", "", []string{"/usr/sbin/nginx", "/usr/sbin/nginx"}, false},
-	} {
-		p := model.Process{PID: 700, PPID: 1, Command: path.Base(tc.exe), Exe: tc.exe, Service: tc.service}
-		src := model.Source{Type: model.SourceSystemd, Name: tc.service, Starts: tc.starts}
-		w := WarningsFor([]model.Process{initp, p}, 0, src)
-		if got := programMismatch(w); got != tc.warn {
-			t.Errorf("%s: warned %v, want %v (%v)", tc.name, got, tc.warn, w)
-		}
-	}
-	src := model.Source{Type: model.SourceSystemd, Name: "nginx.service", Starts: []string{"/usr/sbin/nginx", "/usr/sbin/nginx"}}
-	p := model.Process{PID: 700, PPID: 1, Command: "xmrig", Exe: "/usr/bin/xmrig", Service: "nginx.service"}
-	want := "Service runs a program its unit doesn't start: /usr/bin/xmrig, not /usr/sbin/nginx"
-	if w := WarningsFor([]model.Process{initp, p}, 0, src); !slices.Contains(w, want) {
-		t.Errorf("warnings %v, want %q", w, want)
-	}
-}
-
-// Other service managers' processes aren't compared: an rc.d service is one
-// only when its process runs what the script starts (runsService), and
-// launchd jobs and Windows services say nothing witr compares.
-func TestWarningsServiceProgramOnlySystemd(t *testing.T) {
-	for _, st := range []model.SourceType{model.SourceBsdRc, model.SourceLaunchd, model.SourceWindowsService, model.SourceCron, model.SourceSupervisor, model.SourceShell} {
-		p := model.Process{PID: 700, PPID: 1, Command: "master", Exe: "/usr/local/libexec/postfix/master", Service: "postfix"}
-		src := model.Source{Type: st, Name: "postfix", Starts: []string{"/usr/local/sbin/postfix", "start"}}
-		if w := WarningsFor([]model.Process{{PID: 1, Command: "init"}, p}, 0, src); programMismatch(w) {
-			t.Errorf("%s: unexpected program warning: %v", st, w)
 		}
 	}
 }

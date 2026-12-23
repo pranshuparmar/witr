@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // startWithOutput starts sleep with its stdout and stderr on the given files
@@ -22,6 +24,28 @@ func startWithOutput(t *testing.T, stdout, stderr *os.File, env ...string) int {
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	return cmd.Process.Pid
+}
+
+// openPTY opens a new pseudo-terminal's program side, or returns nil where
+// there are none.
+func openPTY(t *testing.T) *os.File {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		return nil
+	}
+	t.Cleanup(func() { _ = master.Close() })
+	fd := int(master.Fd())
+	n, err := unix.IoctlGetInt(fd, unix.TIOCGPTN)
+	if err != nil || unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0) != nil {
+		return nil
+	}
+	tty, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		return nil
+	}
+	t.Cleanup(func() { _ = tty.Close() })
+	return tty
 }
 
 func TestReadStreams(t *testing.T) {
@@ -78,6 +102,14 @@ func TestReadStreams(t *testing.T) {
 	pid = startWithOutput(t, w, log, "JOURNAL_STREAM="+s.Stdout.ID)
 	if s := readStreams(pid, []string{"JOURNAL_STREAM=" + s.Stdout.ID}); s.Stdout.Kind != StreamJournal || s.Stderr.Kind != StreamFile {
 		t.Errorf("journal stream: %+v", s)
+	}
+
+	// A terminal, as docker run -t gives.
+	if tty := openPTY(t); tty != nil {
+		pid = startWithOutput(t, tty, log)
+		if s := readStreams(pid, nil); s.Stdout.Kind != StreamTerminal || s.Stdout.ID == "" {
+			t.Errorf("terminal = %+v", s.Stdout)
+		}
 	}
 
 	// A deleted (rotated) log is read through the descriptor.

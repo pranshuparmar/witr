@@ -189,12 +189,20 @@ func TestOutputLogs(t *testing.T) {
 	shell := model.Source{Type: model.SourceShell, Name: "bash"}
 	cron := model.Source{Type: model.SourceCron, Name: "cron", Logs: "journalctl -u cron.service"}
 	supervisord := model.Source{Type: model.SourceSupervisor, Name: "supervisord", Logs: "supervisorctl tail web", StderrLogs: "supervisorctl tail web stderr"}
+	container := model.Source{Type: model.SourceContainer, Name: "web", Logs: "docker logs web"}
+	kept := proc.Streams{Stdout: pipe("12:20"), Stderr: pipe("12:21")}
 	tests := []struct {
 		name string
 		src  model.Source
 		s    proc.Streams
 		want string
 	}{
+		{"container", container, proc.Streams{Stdout: pipe("12:20"), Stderr: pipe("12:21")}, "docker logs web"},
+		{"container, stdout to a file", container, proc.Streams{Stdout: file("/data/out.log", "1:7"), Stderr: pipe("12:21")}, "/data/out.log (stdout), docker logs web (stderr)"},
+		{"container, both to files", container, proc.Streams{Stdout: file("/data/out.log", "1:7"), Stderr: file("/data/err.log", "1:8")}, "/data/out.log (stdout), /data/err.log (stderr)"},
+		{"container, a pipe of its own", container, proc.Streams{Stdout: pipe("12:30"), Stderr: file("/data/err.log", "1:8")}, "/data/err.log (stderr)"},
+		{"container, discarded", container, proc.Streams{Stdout: devNull, Stderr: file("/data/err.log", "1:8")}, "/data/err.log (stderr)"},
+		{"container without logs", model.Source{Type: model.SourceContainer, Name: "web"}, proc.Streams{Stdout: file("/data/out.log", "1:7"), Stderr: pipe("12:21")}, "/data/out.log (stdout)"},
 		{"journal", unit, proc.Streams{Stdout: journal, Stderr: journal}, "journalctl -u app.service"},
 		{"unreadable", unit, proc.Streams{}, "journalctl -u app.service"},
 		{"both to one file", unit, proc.Streams{Stdout: file("/var/log/app.log", "1:2"), Stderr: file("/var/log/app.log", "1:2")}, "/var/log/app.log (stdout, stderr)"},
@@ -229,8 +237,27 @@ func TestOutputLogs(t *testing.T) {
 		{"supervisord, unreadable", supervisord, proc.Streams{}, "supervisorctl tail web"},
 	}
 	for _, tt := range tests {
-		if got := OutputLogs(tt.src, tt.s); got != tt.want {
+		if got := OutputLogs(tt.src, tt.s, kept); got != tt.want {
 			t.Errorf("%s: OutputLogs() = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+	// docker run -t: the container's streams are one terminal; docker exec -t
+	// gives its process another.
+	tty := func(id string) proc.Stream { return proc.Stream{Kind: proc.StreamTerminal, ID: id} }
+	kept = proc.Streams{Stdout: tty("80:3"), Stderr: tty("80:3")}
+	for _, tt := range []struct {
+		stderr proc.Stream
+		kept   proc.Streams
+		want   string
+	}{
+		{tty("80:3"), kept, "/data/out.log (stdout), docker logs web (stderr)"},
+		{tty("80:4"), kept, "/data/out.log (stdout)"},
+		// The main process's streams can't be read.
+		{pipe("12:21"), proc.Streams{}, "/data/out.log (stdout), docker logs web (stderr)"},
+	} {
+		s := proc.Streams{Stdout: file("/data/out.log", "1:7"), Stderr: tt.stderr}
+		if got := OutputLogs(container, s, tt.kept); got != tt.want {
+			t.Errorf("OutputLogs(stderr %+v, kept %+v) = %q, want %q", tt.stderr, tt.kept, got, tt.want)
 		}
 	}
 }

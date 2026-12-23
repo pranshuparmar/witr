@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/safefile"
 )
 
 // snapPath finds a snap's own folders in a command line: /snap/<name>/ (its
@@ -47,11 +49,8 @@ func snapOfProgram(cmdline string) string {
 	program := fields[0]
 	switch base := path.Base(program); {
 	case base == "sh", base == "bash", base == "dash", base == "perl", strings.HasPrefix(base, "python"):
-		for _, arg := range fields[1:] {
-			if !strings.HasPrefix(arg, "-") {
-				program = arg
-				break
-			}
+		if i, module, ok := ScriptArg(base, fields[1:]); ok && !module {
+			program = fields[1+i]
 		}
 	}
 	// Fedora, Arch and openSUSE mount snaps in /var/lib/snapd/snap.
@@ -73,6 +72,9 @@ func snapOfProgram(cmdline string) string {
 // app-flatpak-<id>-<n>.scope.
 var flatpakScope = regexp.MustCompile(`app-flatpak-(.+)-[0-9]+\.scope`)
 
+// maxFlatpakInfo is more than any sandbox's .flatpak-info, a small INI file.
+const maxFlatpakInfo = 1 << 20
+
 // flatpakOf tells whether pid runs in a Flatpak sandbox, and which app's:
 // from its cgroup's app-flatpak-<id>-<n>.scope, or the /.flatpak-info that
 // every sandbox holds at its root. The ID comes from the scope, the info
@@ -83,14 +85,22 @@ func flatpakOf(pid int, env []string) (app string, ok bool) {
 			return unescapeUnit(m[1]), true
 		}
 	}
-	info, err := os.ReadFile(fmt.Sprintf("/proc/%d/root/.flatpak-info", pid))
+	info, err := flatpakInfo(fmt.Sprintf("/proc/%d/root", pid))
 	if err != nil {
 		return "", false
 	}
-	if name := iniValue(string(info), "Application", "name"); name != "" {
+	if name := iniValue(info, "Application", "name"); name != "" {
 		return name, true
 	}
 	return envValue(env, "FLATPAK_ID"), true
+}
+
+// flatpakInfo reads the .flatpak-info at the root folder root of a process,
+// which may be anyone's and chooses what its root holds: a FIFO there or a
+// link out of it isn't read, so it can't block witr or send it elsewhere.
+func flatpakInfo(root string) (string, error) {
+	data, err := safefile.Read(root+"/.flatpak-info", maxFlatpakInfo)
+	return string(data), err
 }
 
 // unescapeUnit undoes systemd's escaping in a unit name: \x2d is a dash.

@@ -69,15 +69,14 @@ func commandProgram(cmdline string) string {
 	if !strings.HasPrefix(interp, "python") && !strings.HasPrefix(interp, "ruby") && !strings.HasPrefix(interp, "perl") {
 		return name
 	}
-	for i, w := range words[1:] {
-		if w == "-m" && i+2 < len(words) { // python3 -m supervisor.supervisord
-			return words[i+2][strings.LastIndex(words[i+2], ".")+1:]
-		}
-		if !strings.HasPrefix(w, "-") {
-			return path.Base(w)
-		}
+	i, module, ok := procpkg.ScriptArg(interp, words[1:])
+	switch {
+	case !ok:
+		return name
+	case module: // python3 -m supervisor.supervisord
+		return words[1+i][strings.LastIndex(words[1+i], ".")+1:]
 	}
-	return name
+	return path.Base(words[1+i])
 }
 
 // dropPassers leaves out of each socket's holders the ones passes reports,

@@ -10,8 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -376,109 +374,5 @@ func TestOwnSocket(t *testing.T) {
 	}
 	if ownSocket(filepath.Join(dir, "missing"), me) {
 		t.Error("ownSocket accepts a missing path")
-	}
-}
-
-// ExecStart's first command and the process it started come from the
-// a(sasbttttuii) property, as godbus decodes it.
-func TestExecStart(t *testing.T) {
-	cmd := func(path string, pid uint32, exited uint64) []interface{} {
-		return []interface{}{path, []string{path, "-f"}, false, uint64(1), uint64(2), exited, uint64(0), pid, int32(0), int32(0)}
-	}
-	run := execStart(map[string]interface{}{"ExecStart": [][]interface{}{cmd("/usr/sbin/cron", 274, 0)}})
-	if run == nil || run.path != "/usr/sbin/cron" || run.pid != 274 || !run.running || len(run.argv) != 2 {
-		t.Fatalf("execStart = %+v", run)
-	}
-	if run := execStart(map[string]interface{}{"ExecStart": [][]interface{}{cmd("/usr/sbin/cron", 274, 99)}}); run == nil || run.running {
-		t.Errorf("an exited command counts as running: %+v", run)
-	}
-	for _, svc := range []map[string]interface{}{{}, {"ExecStart": [][]interface{}{}}, {"ExecStart": "x"}, {"ExecStart": [][]interface{}{{"/bin/x"}}}} {
-		if run := execStart(svc); run != nil {
-			t.Errorf("execStart(%v) = %+v, want nil", svc, run)
-		}
-	}
-}
-
-// What a unit started a process as is known only for the process ExecStart
-// started, while it runs, and not for a script.
-func TestStartedAs(t *testing.T) {
-	defer func(f func(string) bool) { runsAsAnother = f }(runsAsAnother)
-	runsAsAnother = func(path string) bool { return strings.HasSuffix(path, "/start.sh") }
-	script := filepath.Join(t.TempDir(), "start.sh")
-	if err := os.WriteFile(script, nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	run := &execRun{path: "/usr/sbin/nginx", argv: []string{"/usr/sbin/nginx", "-g", "daemon off;"}, pid: 700, running: true}
-	if got := run.startedAs(700); len(got) != 4 || got[0] != "/usr/sbin/nginx" || got[3] != "daemon off;" {
-		t.Errorf("startedAs(700) = %q", got)
-	}
-	for name, tc := range map[string]struct {
-		run *execRun
-		pid int
-	}{
-		"another process (a forked daemon, a MAINPID)": {run, 701},
-		"exited":   {&execRun{path: "/usr/sbin/nginx", pid: 700}, 700},
-		"no pid":   {&execRun{path: "/usr/sbin/nginx", running: true}, 0},
-		"a script": {&execRun{path: "/srv/start.sh", pid: 700, running: true}, 700},
-		// A shell, interpreter or snap given a script that can exec anything.
-		"a shell given a script": {&execRun{path: "/bin/bash", argv: []string{"/bin/bash", "/opt/app/start.sh"}, pid: 700, running: true}, 700},
-		"sh -c":                  {&execRun{path: "/bin/sh", argv: []string{"/bin/sh", "-c", "/opt/kafka/bin/kafka-server-start.sh"}, pid: 700, running: true}, 700},
-		"env and an interpreter": {&execRun{path: "/usr/bin/env", argv: []string{"/usr/bin/env", "python3", "run.py"}, pid: 700, running: true}, 700},
-		"snap run":               {&execRun{path: "/usr/bin/snap", argv: []string{"/usr/bin/snap", "run", "docker.dockerd"}, pid: 700, running: true}, 700},
-		"a wrapper and a script": {&execRun{path: "/usr/bin/nice", argv: []string{"/usr/bin/nice", "-n", "5", script}, pid: 700, running: true}, 700},
-		"no ExecStart":           {nil, 700},
-	} {
-		if got := tc.run.startedAs(tc.pid); got != nil {
-			t.Errorf("%s: startedAs = %q, want nil", name, got)
-		}
-	}
-}
-
-// Starting a file runs that very program only when it's an ELF file for this
-// machine and no AppImage; a file that can't be read could be anything.
-func TestRunsAsAnother(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name string, body []byte) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, body, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	own := ownELF()
-	if own == nil {
-		t.Fatal("no ELF header in /proc/self/exe")
-	}
-	edited := func(at int, b ...byte) []byte {
-		h := slices.Clone(own)
-		copy(h[at:], b)
-		return h
-	}
-	for p, want := range map[string]bool{
-		write("prog", own): false,
-		write("app.AppImage", edited(8, 'A', 'I', 2)):                              true,
-		write("foreign", edited(18, own[18]^0xff)):                                 true, // run by qemu
-		write("start.sh", []byte("#!/bin/sh\nexec sleep 1\n")):                     true,
-		write("tool.exe", []byte("MZ\x90\x00\x03 a Windows program, run by Wine")): true,
-		write("empty", nil):           true,
-		filepath.Join(dir, "missing"): true,
-	} {
-		if got := runsAsAnother(p); got != want {
-			t.Errorf("runsAsAnother(%s) = %v, want %v", filepath.Base(p), got, want)
-		}
-	}
-}
-
-// Only an executable regular file can be what a wrapper starts.
-func TestIsExecutable(t *testing.T) {
-	dir := t.TempDir()
-	run, data := filepath.Join(dir, "run"), filepath.Join(dir, "data")
-	if os.WriteFile(run, nil, 0o755) != nil || os.WriteFile(data, nil, 0o644) != nil {
-		t.Fatal("can't write test files")
-	}
-	for p, want := range map[string]bool{run: true, data: false, dir: false, "run": false, "-n": false, "": false} {
-		if got := isExecutable(p); got != want {
-			t.Errorf("isExecutable(%q) = %v, want %v", p, got, want)
-		}
 	}
 }

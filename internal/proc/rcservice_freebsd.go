@@ -68,6 +68,8 @@ var (
 	rcAssign  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=("([^"]*)"|'([^']*)'|(\S*))\s*(#.*)?$`)
 	rcDefault = regexp.MustCompile(`^:\s+"?\$\{([A-Za-z_][A-Za-z0-9_]*):?=([^}]*)\}"?\s*$`)
 	rcFunc    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*\(\)`)
+	// A function closed on the line that opens it: start() { run; }
+	rcFuncEnd = regexp.MustCompile(`[;&]\s*\}\s*(#.*)?$`)
 )
 
 // scriptName is the name an rc.d script gives itself (name=), which can
@@ -126,7 +128,7 @@ func scriptService(script string) (pidfile, program, interp string) {
 		line = fillHostname(strings.TrimRight(line, "\r\n"))
 		switch {
 		case rcFunc.MatchString(line):
-			inFunc = true
+			inFunc = !rcFuncEnd.MatchString(line)
 		case line == "}":
 			inFunc = false
 		}

@@ -66,6 +66,8 @@ func TestScriptPidfile(t *testing.T) {
 		{mariadbScript, "/var/run/mysql/mysqld.pid"},
 		{"name=x\nif [ -n \"$2\" ]; then\n\tx_pidfile=/var/run/a.pid\nelse\n\tx_pidfile=/var/run/b.pid\nfi\npidfile=$x_pidfile\n", ""}, // branches disagree
 		{"name=x\nif [ -n \"$1\" ]; then\n\tpidfile=/var/run/x.pid\nfi\n", "/var/run/x.pid"},
+		{"name=x\nx_status() { echo up; }\nif [ -n \"$1\" ]; then\n\tpidfile=/var/run/x.pid\nfi\n", "/var/run/x.pid"}, // a one-line function
+		{"name=x\nstart() { cd ${dir}\n\tpidfile=/var/run/x.pid\n}\n", ""},                                            // not closed on its line
 		{"name=x\n", ""},
 	} {
 		if got := scriptPidfile(c.script); got != c.want {

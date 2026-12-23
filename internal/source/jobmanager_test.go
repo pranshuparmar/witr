@@ -57,6 +57,15 @@ func TestDetectJobManager(t *testing.T) {
 			wantType: model.SourceSupervisor, wantName: "supervisord", wantPID: "5000001",
 		},
 		{
+			name: "supervisord behind a Python option that takes a value",
+			chain: []model.Process{
+				{PID: 1, Command: "systemd"},
+				{PID: cronPID, Command: "python3", Cmdline: "python3 -W ignore /usr/bin/supervisord -n"},
+				{PID: jobPID, Command: "node", Cmdline: "node app.js"},
+			},
+			wantType: model.SourceSupervisor, wantName: "supervisord", wantPID: "5000001",
+		},
+		{
 			name: "macOS cron job run directly",
 			chain: []model.Process{
 				{PID: 1, Command: "launchd"},
@@ -266,7 +275,7 @@ func TestRunBy(t *testing.T) {
 }
 
 // A cron job is credited to cron before its shell, the SSH session check or
-// the init system, and doesn't warn that cron.service runs another program.
+// the init system.
 func TestDetectCronJob(t *testing.T) {
 	chain := []model.Process{
 		{PID: 1, Command: "systemd"},
@@ -277,10 +286,6 @@ func TestDetectCronJob(t *testing.T) {
 	src := Detect(chain)
 	if src.Type != model.SourceCron || !strings.HasPrefix(src.Description, "Started by cron (pid 5000001)") {
 		t.Fatalf("Detect = %+v, want cron", src)
-	}
-	src.Starts = []string{"/usr/sbin/cron", "/usr/sbin/cron", "-f"}
-	if w := WarningsFor(chain, 0, src); programMismatch(w) {
-		t.Errorf("a cron job shouldn't get the program warning: %v", w)
 	}
 }
 

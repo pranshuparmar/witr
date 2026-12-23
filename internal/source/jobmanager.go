@@ -123,22 +123,26 @@ func managerNames(p model.Process) []string {
 		return names
 	}
 	names = append(names, clean(fields[0]))
-	if interpreter.MatchString(clean(fields[0])) || interpreter.MatchString(names[0]) {
-		for i, arg := range fields[1:] {
-			if arg == "-m" && i+2 < len(fields) { // python3 -m supervisor.supervisord
-				module := fields[i+2]
-				return append(names, clean(module[strings.LastIndex(module, ".")+1:]))
-			}
-			if !strings.HasPrefix(arg, "-") {
-				names = append(names, clean(arg))
-				script := strings.ToLower(strings.ReplaceAll(arg, `\`, "/"))
-				for suffix, name := range managerScripts {
-					if strings.HasSuffix(script, suffix) {
-						names = append(names, name)
-					}
-				}
-				break
-			}
+	interp := names[1]
+	if !interpreter.MatchString(interp) {
+		interp = names[0]
+	}
+	if !interpreter.MatchString(interp) {
+		return names
+	}
+	i, module, ok := procpkg.ScriptArg(interp, fields[1:])
+	if !ok {
+		return names
+	}
+	arg := fields[1+i]
+	if module { // python3 -m supervisor.supervisord
+		return append(names, clean(arg[strings.LastIndex(arg, ".")+1:]))
+	}
+	names = append(names, clean(arg))
+	script := strings.ToLower(strings.ReplaceAll(arg, `\`, "/"))
+	for suffix, name := range managerScripts {
+		if strings.HasSuffix(script, suffix) {
+			names = append(names, name)
 		}
 	}
 	return names
