@@ -6,9 +6,10 @@ on:
     tags:
       - 'v*'
 
-# Default to read-only; the release job escalates to contents: write so
-# GoReleaser can create the release and upload assets. Only the attest job
-# mints an identity token (id-token: write), to sign them.
+# Default to read-only; the release and publish jobs escalate to contents:
+# write, so GoReleaser can create the release (a draft) and upload its files,
+# and publish can add the apt repository's and make it public. Only the attest
+# job mints an identity token (id-token: write), to sign the files.
 permissions:
   contents: read
 
@@ -57,6 +58,14 @@ jobs:
           path: dist/SHA256SUMS
           if-no-files-found: error
 
+      # The same for the publish job's apt repository.
+      - name: Keep the Debian packages for the publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: debs
+          path: dist/*.deb
+          if-no-files-found: error
+
   # Signed build provenance for every file in SHA256SUMS, so a download can be
   # checked as built here: gh attestation verify <file> --repo
   # pranshuparmar/witr. setup-witr checks it before installing, and requires
@@ -83,3 +92,88 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-checksums: SHA256SUMS
+
+  # Adds the files that make the releases an apt repository (packaging/apt)
+  # and makes the release public. apt reads them from the latest release, so
+  # one published without them would break `apt update` for everyone who
+  # added the repository: when this job fails, the release stays a draft.
+  # Fix the cause and re-run it.
+  #
+  # The signing key is a secret of the apt-repository environment, which only
+  # v* tags may use, so a workflow on a branch can't read it.
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    environment: apt-repository
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Get the checksums
+        uses: actions/download-artifact@v8
+        with:
+          name: sha256sums
+          path: dist
+
+      - name: Get the Debian packages
+        uses: actions/download-artifact@v8
+        with:
+          name: debs
+          path: dist/debs
+
+      - name: Check the packages
+        working-directory: dist/debs
+        run: |
+          grep '\.deb$' ../SHA256SUMS > ../debs.sha256
+          sha256sum -c ../debs.sha256
+
+      - name: Install apt-ftparchive
+        run: command -v apt-ftparchive || { sudo apt-get update && sudo apt-get install -y apt-utils; }
+
+      - name: Build and sign the apt repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: packaging/apt/build.sh dist/debs "$TAG" dist/apt
+
+      - name: Add it to the release
+        run: gh release upload "$TAG" dist/apt/* --clobber
+
+      # Every file SHA256SUMS lists, and the apt repository's, before the
+      # release becomes the latest one.
+      - name: Check that the release is complete
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > dist/uploaded
+          { awk '{ sub(/^\*/, "", $2); print $2 }' dist/SHA256SUMS; echo SHA256SUMS; ls dist/apt; } | sort -u > dist/expected
+          missing=$(comm -13 dist/uploaded dist/expected)
+          if [ -n "$missing" ]; then
+            echo "::error::Missing from the release:" $missing
+            exit 1
+          fi
+
+      - name: Publish the release
+        run: gh release edit "$TAG" --draft=false --latest
+
+  # The README's apt instructions, against the release just published.
+  check-apt:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Install witr with apt
+        env:
+          RELEASES: https://github.com/${{ github.repository }}/releases
+          VERSION: ${{ github.ref_name }}
+        run: |
+          sudo mkdir -p /etc/apt/keyrings
+          sudo curl -fsSL --retry 5 --retry-all-errors "$RELEASES/latest/download/witr.asc" -o /etc/apt/keyrings/witr.asc
+          sudo curl -fsSL --retry 5 --retry-all-errors "$RELEASES/latest/download/witr.sources" -o /etc/apt/sources.list.d/witr.sources
+          sudo apt-get update
+          sudo apt-get install -y witr
+          witr --version
+          witr --version | grep -qF "witr $VERSION "

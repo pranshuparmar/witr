@@ -139,7 +139,19 @@ The script will:
 <br>
 
 
-You can install **witr** from the official Debian and Ubuntu repositories (Ubuntu 26.04+, Debian sid and later), as well as derivative distributions like Kali Linux, Devuan, and Raspbian:
+Install **witr** from its own apt repository, which has every new release right away (Debian 11, Ubuntu 20.04 and later, and derivatives; amd64, arm64 and loong64):
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+`sudo apt upgrade` then keeps it up to date. The repository is part of witr's GitHub releases and has only the latest version. apt checks each download against the release's signed package list.
+
+Debian and Ubuntu also package **witr** themselves (Ubuntu 26.04+, Debian testing and sid), as do derivatives like Kali Linux, Devuan, and Raspbian. A distribution release keeps the version it came out with, so this one can be several versions behind:
 
 ```bash
 sudo apt install witr
@@ -640,7 +652,12 @@ witr completion powershell | Out-String | Invoke-Expression
 <summary><strong>Uninstallation</strong></summary>
 <br>
 
-If you installed via a package manager (Homebrew, Conda, etc.), please use the respective uninstall command (e.g., `brew uninstall witr`).
+If you installed via a package manager (Homebrew, Conda, etc.), please use the respective uninstall command (e.g., `brew uninstall witr`). With witr's apt repository, remove its two files too:
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 To completely remove script/manual installation of **witr**:
 

@@ -100,5 +100,10 @@ changelog:
   use: github-native
 
 release:
+  # The release workflow publishes it, once the apt repository's files are in:
+  # until then "latest" stays the release before, whose files are complete.
+  draft: true
+  use_existing_draft: true
+  replace_existing_artifacts: true
   extra_files:
     - glob: docs/cli/*.1
