@@ -29,12 +29,33 @@ func TestAlsoMatched(t *testing.T) {
 		{many, "12 chrome processes under it (pid 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, and 2 more)", ", and 12 under it (pid 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, and 2 more)"},
 	}
 	for _, tt := range tests {
-		if got := AlsoMatched(tt.under); got != tt.line {
+		if got := AlsoMatched(tt.under, true); got != tt.line {
 			t.Errorf("AlsoMatched = %q, want %q", got, tt.line)
 		}
 		if got := UnderMatch(tt.under); got != tt.entry {
 			t.Errorf("UnderMatch = %q, want %q", got, tt.entry)
 		}
+	}
+}
+
+// A port's workers whose master exited share its socket; nothing here started
+// them. "orphaned" is said only when that parent is known to have exited.
+func TestAlsoMatchedSharingSocket(t *testing.T) {
+	under := []model.ProcessMatch{{PID: 11, Command: "nginx", SharesSocket: true}, {PID: 12, Command: "nginx", SharesSocket: true}}
+	if got, want := AlsoMatched(under, true), "2 more orphaned nginx processes sharing its socket (pid 11, 12)"; got != want {
+		t.Errorf("AlsoMatched = %q, want %q", got, want)
+	}
+	if got, want := AlsoMatched(under[:1], false), "1 more nginx process sharing its socket (pid 11)"; got != want {
+		t.Errorf("AlsoMatched, the parent still running = %q, want %q", got, want)
+	}
+	if got, want := UnderMatch(under), ", and 2 more sharing its socket (pid 11, 12)"; got != want {
+		t.Errorf("UnderMatch = %q, want %q", got, want)
+	}
+	p := model.Process{PID: 10, Command: "nginx", ParentExited: true}
+	var b strings.Builder
+	RenderStandard(&b, model.Result{Process: p, Ancestry: []model.Process{p}, AlsoMatched: under}, false, false)
+	if want := "Also matched: 2 more orphaned nginx processes sharing its socket (pid 11, 12)\n"; !strings.Contains(b.String(), want) {
+		t.Errorf("want %q in:\n%s", want, b.String())
 	}
 }
 

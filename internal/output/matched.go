@@ -13,8 +13,10 @@ const maxMatchedPIDs = 10
 // AlsoMatched says which other matches of the target belong to the program
 // shown: "4 nginx processes under it (pid 11, 12, 13, 14)", or "" for none.
 // It says only that the process started them, not what they do: a browser's
-// are renderers, sshd's are logins.
-func AlsoMatched(under []model.ProcessMatch) string {
+// are renderers, sshd's are logins. A port's, which share the socket of the
+// process shown, are "3 more orphaned nginx processes sharing its socket"
+// when orphaned says that one's parent exited: theirs was the same.
+func AlsoMatched(under []model.ProcessMatch, orphaned bool) string {
 	if len(under) == 0 {
 		return ""
 	}
@@ -29,14 +31,24 @@ func AlsoMatched(under []model.ProcessMatch) string {
 	if len(under) == 1 {
 		noun = "process"
 	}
+	if under[0].SharesSocket {
+		if orphaned {
+			name = "orphaned " + name
+		}
+		return SanitizeTerminalLine(fmt.Sprintf("%d more %s%s sharing its socket (%s)", len(under), name, noun, pidList(under)))
+	}
 	return SanitizeTerminalLine(fmt.Sprintf("%d %s%s under it (%s)", len(under), name, noun, pidList(under)))
 }
 
 // UnderMatch is what follows a process in a list of several matches when
-// other matches belong to it: ", and 2 under it (pid 11, 12)", or "".
+// other matches belong to it: ", and 2 under it (pid 11, 12)", ", and 2 more
+// sharing its socket (pid 11, 12)", or "".
 func UnderMatch(under []model.ProcessMatch) string {
 	if len(under) == 0 {
 		return ""
+	}
+	if under[0].SharesSocket {
+		return fmt.Sprintf(", and %d more sharing its socket (%s)", len(under), pidList(under))
 	}
 	return fmt.Sprintf(", and %d under it (%s)", len(under), pidList(under))
 }
@@ -55,8 +67,9 @@ func pidList(ms []model.ProcessMatch) string {
 
 // printAlsoMatched prints AlsoMatched's line, when there is one, below the
 // Process line.
-func printAlsoMatched(p Printer, under []model.ProcessMatch, colorEnabled bool) {
-	line := AlsoMatched(under)
+func printAlsoMatched(p Printer, r model.Result, colorEnabled bool) {
+	orphaned := len(r.Ancestry) > 0 && r.Ancestry[len(r.Ancestry)-1].ParentExited
+	line := AlsoMatched(r.AlsoMatched, orphaned)
 	switch {
 	case line == "":
 	case colorEnabled:

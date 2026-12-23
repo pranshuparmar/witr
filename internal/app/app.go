@@ -658,8 +658,9 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 	}
 
 	// Matches of one program (a server and its workers, a browser and its
-	// helpers) are explained by the process that started the rest; only
-	// separate programs are the user's to pick from.
+	// helpers) are explained by the process that started the rest, or for
+	// workers left on a port by a master that exited, by the first of them;
+	// only separate programs are the user's to pick from.
 	pid := pids[0]
 	var under []model.ProcessMatch
 	if len(pids) > 1 {
@@ -678,7 +679,7 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 			return ExitInvalidInput
 		}
 		pid = groups[0].Process.PID
-		under = underMatches(groups[0].Under, flags.json)
+		under = underMatches(groups[0], flags.json)
 	}
 
 	if flags.env {
@@ -951,7 +952,9 @@ func processMatches(groups []target.Match) []processMatch {
 	for _, g := range groups {
 		matches = append(matches, processMatch{ProcessMatch: describeMatch(g.Process.PID)})
 		for _, p := range g.Under {
-			matches = append(matches, processMatch{ProcessMatch: describeMatch(p.PID), Under: g.Process.PID})
+			m := describeMatch(p.PID)
+			m.SharesSocket = g.SharesSocket
+			matches = append(matches, processMatch{ProcessMatch: m, Under: g.Process.PID})
 		}
 	}
 	return matches
@@ -969,10 +972,10 @@ func describeMatch(pid int) model.ProcessMatch {
 
 // underMatches are the matches that belong to the process explained. Only
 // JSON carries their command lines.
-func underMatches(procs []model.Process, cmdlines bool) []model.ProcessMatch {
+func underMatches(g target.Match, cmdlines bool) []model.ProcessMatch {
 	var out []model.ProcessMatch
-	for _, p := range procs {
-		m := model.ProcessMatch{PID: p.PID, Command: p.Command}
+	for _, p := range g.Under {
+		m := model.ProcessMatch{PID: p.PID, Command: p.Command, SharesSocket: g.SharesSocket}
 		if cmdlines {
 			m.Cmdline = procpkg.GetCmdline(p.PID)
 		}
@@ -985,7 +988,7 @@ func printMultiMatch(outp output.Printer, groups []target.Match, colorEnabled bo
 	outp.Printf("Multiple matching processes found:\n\n")
 	for i, g := range groups {
 		m := describeMatch(g.Process.PID)
-		under := output.UnderMatch(underMatches(g.Under, false))
+		under := output.UnderMatch(underMatches(g, false))
 		if colorEnabled {
 			outp.Printf("[%d] %s%s%s (%spid %d%s)%s\n    %s\n",
 				i+1, output.ColorGreen, m.Command, output.ColorReset,

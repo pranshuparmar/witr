@@ -5,6 +5,11 @@ type ProcessMatch struct {
 	PID     int
 	Command string
 	Cmdline string
+
+	// SharesSocket is set on a port's match that holds the same socket as the
+	// process it is listed with, instead of having been started by it: a
+	// server's workers whose master exited.
+	SharesSocket bool `json:",omitempty"`
 }
 
 type Result struct {
@@ -24,7 +29,7 @@ type Result struct {
 
 	// AlsoMatched lists the other processes the target matched that belong to
 	// the same program: this process started them, directly or through one
-	// another.
+	// another, or for a port they share its socket (SharesSocket).
 	AlsoMatched []ProcessMatch `json:",omitempty"`
 
 	// Container describes the container the process runs in (image, Compose

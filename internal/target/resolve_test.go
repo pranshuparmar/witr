@@ -224,7 +224,8 @@ func TestSocketOwners(t *testing.T) {
 		{"master and workers share the listener", map[string][]int{"a": {102, 100, 101}}, []int{100}},
 		{"workers with lower PIDs after a wrap", map[string][]int{"a": {23, 24, 22251}}, []int{22251}},
 		{"a worker's worker", map[string][]int{"a": {302, 300}}, []int{300}},
-		{"workers alone, the master closed it", map[string][]int{"a": {101, 102}}, []int{101, 102}},
+		// Each one here, for witr all; GroupOwners makes them one answer.
+		{"workers alone, the master exited or closed it", map[string][]int{"a": {101, 102}}, []int{101, 102}},
 		{"SO_REUSEPORT: a socket each", map[string][]int{"a": {400}, "b": {401}}, []int{400, 401}},
 		{"nothing", map[string][]int{"a": {}}, nil},
 	}

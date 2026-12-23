@@ -79,11 +79,31 @@ func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes
 }
 
 func ResolvePort(port int) ([]int, error) {
+	holders, inodes, err := socketHolders(port)
+	if err != nil {
+		return nil, err
+	}
+	result := socketOwners(holders, procpkg.ParentPID)
+	if len(result) == 0 {
+		return nil, ownerUnknownError(inodes)
+	}
+	return result, nil
+}
+
+// portHolders are the processes holding each of port's sockets.
+func portHolders(port int) map[string][]int {
+	holders, _, _ := socketHolders(port)
+	return holders
+}
+
+// socketHolders finds port's sockets, with the uid each belongs to, and the
+// processes holding each one, both by inode.
+func socketHolders(port int) (map[string][]int, map[string]int, error) {
 	inodes, err := findSocketInodes(port, true)
 	if err != nil {
 		fallbackInodes, fallbackErr := findSocketInodes(port, false)
 		if fallbackErr != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		inodes = fallbackInodes
 	}
@@ -122,13 +142,7 @@ func ResolvePort(port int) ([]int, error) {
 	// runs. A container's PID 1 is its own program, often a server whose
 	// workers share its listener.
 	dropPassers(holders, socketActivator)
-	result := socketOwners(holders, procpkg.ParentPID)
-
-	if len(result) == 0 {
-		return nil, ownerUnknownError(inodes)
-	}
-
-	return result, nil
+	return holders, inodes, nil
 }
 
 // socketActivator reports whether pid is a service manager holding a socket

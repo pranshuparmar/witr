@@ -4,6 +4,7 @@ package target
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -12,8 +13,40 @@ import (
 )
 
 func ResolvePort(port int) ([]int, error) {
-	addressToPIDs, err := sockstatPortLookup(port, true)
-	if err != nil || len(addressToPIDs) == 0 {
+	holders, err := socketHolders(port)
+	if err != nil {
+		return nil, err
+	}
+	if len(holders) == 0 {
+		// netstat names no process, but says whether a socket is there.
+		return resolvePortNetstat(port)
+	}
+
+	result := socketOwners(holders, parentPID)
+	if len(result) == 0 {
+		return nil, ErrSocketOwnerUnknown
+	}
+
+	return result, nil
+}
+
+// portHolders are the processes holding each of port's sockets, leaving out
+// sockets sockstat gave no ID: those are grouped by address, which servers
+// with sockets of their own can share.
+func portHolders(port int) map[string][]int {
+	holders, err := socketHolders(port)
+	if err != nil {
+		return nil
+	}
+	maps.DeleteFunc(holders, func(key string, _ []int) bool { return !strings.Contains(key, " #") })
+	return holders
+}
+
+// socketHolders are the processes sockstat shows on port, by socket: the
+// listeners, or every socket on it when there are none.
+func socketHolders(port int) (map[string][]int, error) {
+	holders, err := sockstatPortLookup(port, true)
+	if err != nil || len(holders) == 0 {
 		fallback, fbErr := sockstatPortLookup(port, false)
 		if err != nil && fbErr != nil {
 			// sockstat never answered: a socket netstat lists would have an
@@ -21,22 +54,11 @@ func ResolvePort(port int) ([]int, error) {
 			return nil, fmt.Errorf("can't tell which process holds port %d: sockstat failed: %w", port, fbErr)
 		}
 		if fbErr == nil {
-			addressToPIDs = fallback
+			holders = fallback
 		}
 	}
-
-	if len(addressToPIDs) == 0 {
-		// netstat names no process, but says whether a socket is there.
-		return resolvePortNetstat(port)
-	}
-
-	dropPassers(addressToPIDs, passesSocket)
-	result := socketOwners(addressToPIDs, parentPID)
-	if len(result) == 0 {
-		return nil, ErrSocketOwnerUnknown
-	}
-
-	return result, nil
+	dropPassers(holders, passesSocket)
+	return holders, nil
 }
 
 // sockstatPortLookup queries sockstat for the given port. When listenersOnly

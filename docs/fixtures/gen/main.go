@@ -164,10 +164,10 @@ func (m *machine) resolve(t model.Target, exact bool) ([]int, error) {
 	return m.resolveName(val, exact)
 }
 
-// resolvePort mirrors target.ResolvePort on Linux: every process with a
-// listener on the port, else every one with any socket on it; PID 1 drops
-// out when others hold it too.
-func (m *machine) resolvePort(port int) ([]int, error) {
+// portHolders mirrors target.portHolders on Linux: every process with a
+// listener on the port, else every one with any socket on it, by socket;
+// PID 1 drops out when others hold it too.
+func (m *machine) portHolders(port int) map[string][]int {
 	// The sockets listening on the port, else every socket on it, each with
 	// its holders (the world names a socket by its addresses and state).
 	sockets := func(listenersOnly bool) map[string][]int {
@@ -189,9 +189,6 @@ func (m *machine) resolvePort(port int) ([]int, error) {
 	if len(groups) == 0 {
 		groups = sockets(false)
 	}
-	if len(groups) == 0 {
-		return nil, notFound("no process listening on port %d", port)
-	}
 	byPID := map[int]proc{}
 	for _, p := range m.w.Processes {
 		byPID[p.PID] = p
@@ -202,7 +199,25 @@ func (m *machine) resolvePort(port int) ([]int, error) {
 		p := byPID[pid]
 		return p.Command == "systemd" || pid == 1 && p.Command == "init" || socketPasser(p.Cmdline)
 	}
-	// target.socketOwners: the holders no other holder of the socket started.
+	for key, group := range groups {
+		if slices.ContainsFunc(group, func(pid int) bool { return !passes(pid) }) {
+			groups[key] = slices.DeleteFunc(group, passes)
+		}
+	}
+	return groups
+}
+
+// resolvePort mirrors target.ResolvePort (socketOwners): of each socket's
+// holders, the ones no other holder of it started.
+func (m *machine) resolvePort(port int) ([]int, error) {
+	groups := m.portHolders(port)
+	if len(groups) == 0 {
+		return nil, notFound("no process listening on port %d", port)
+	}
+	byPID := map[int]proc{}
+	for _, p := range m.w.Processes {
+		byPID[p.PID] = p
+	}
 	startedBy := func(pid int, group []int) bool {
 		seen := map[int]bool{pid: true}
 		for p := byPID[pid].PPID; p > 0 && !seen[p]; p = byPID[p].PPID {
@@ -215,9 +230,6 @@ func (m *machine) resolvePort(port int) ([]int, error) {
 	}
 	set := map[int]bool{}
 	for _, group := range groups {
-		if slices.ContainsFunc(group, func(pid int) bool { return !passes(pid) }) {
-			group = slices.DeleteFunc(slices.Clone(group), passes)
-		}
 		for _, pid := range group {
 			if !startedBy(pid, group) {
 				set[pid] = true
@@ -797,8 +809,10 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 			top := g.Process.PID
 			matches = append(matches, processMatch{ProcessMatch: m.match(top)})
 			for _, p := range g.Under {
-				matches = append(matches, processMatch{ProcessMatch: m.match(p.PID), Under: top})
-				under = append(under, m.match(p.PID))
+				match := m.match(p.PID)
+				match.SharesSocket = g.SharesSocket
+				matches = append(matches, processMatch{ProcessMatch: match, Under: top})
+				under = append(under, match)
 			}
 		}
 		if len(groups) > 1 {
@@ -821,20 +835,20 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 	return renderResult(&b, res, f, color)
 }
 
-// group sorts a name's or a file's matches into programs, as target.Group
-// does on a real machine.
+// group sorts a target's matches into programs, as target.Group does on a
+// real machine.
 func (m *machine) group(t model.Target, pids []int) []target.Match {
-	query := ""
-	switch t.Type {
-	case model.TargetName:
-		query = strings.TrimSpace(t.Value)
-	case model.TargetFile:
-	default:
-		return target.GroupMatches(pids, "", nil, nil)
-	}
 	list := make([]model.Process, 0, len(m.byPID))
 	for _, p := range m.byPID {
 		list = append(list, model.Process{PID: p.PID, PPID: p.PPID, Command: p.Command})
+	}
+	if t.Type == model.TargetPort {
+		port, _ := strconv.Atoi(strings.TrimSpace(t.Value))
+		return target.GroupOwners(pids, m.portHolders(port), list)
+	}
+	query := ""
+	if t.Type == model.TargetName {
+		query = strings.TrimSpace(t.Value)
 	}
 	return target.GroupMatches(pids, query, list, func(pid int) string { return m.byPID[pid].Cmdline })
 }

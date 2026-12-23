@@ -21,6 +21,17 @@ import (
 // processes that inherited it), so a forking server is its master and not
 // its workers (socketOwners).
 func ResolvePort(port int) ([]int, error) {
+	holders := portHolders(port)
+	if len(holders) == 0 {
+		// Other users' sockets, which lsof doesn't show without root.
+		return resolvePortSocketTable(port)
+	}
+	return socketOwners(holders, parentPID), nil
+}
+
+// portHolders are the processes holding each of port's sockets, as lsof
+// shows them.
+func portHolders(port int) map[string][]int {
 	holders := make(map[string][]int)
 	lsof := func(args ...string) {
 		args = append(args, "-n", "-P", "-F", "pdn")
@@ -39,15 +50,11 @@ func ResolvePort(port int) ([]int, error) {
 		// Fallback: processes with a TCP connection from this port. A
 		// connection to the port on another machine doesn't count.
 		lsof("-i", fmt.Sprintf("TCP:%d", port))
-		if len(holders) == 0 {
-			// Other users' sockets, which lsof doesn't show without root.
-			return resolvePortSocketTable(port)
-		}
 	}
 
 	dropLaunchdHolder(holders)
 	dropPassers(holders, passesSocket)
-	return socketOwners(holders, parentPID), nil
+	return holders
 }
 
 // parentPID is procpkg.ParentPID; a variable for tests.

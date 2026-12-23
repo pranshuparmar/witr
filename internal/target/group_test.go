@@ -123,6 +123,41 @@ func groupsText(groups []Match) string {
 }
 
 // Windows keeps an exited parent's PID, which a newer process can have.
+func TestGroupOwners(t *testing.T) {
+	list := []model.Process{
+		{PID: 1, Command: "init"},
+		{PID: 11, PPID: 1, Command: "nginx"}, {PID: 12, PPID: 1, Command: "nginx"}, {PID: 13, PPID: 1, Command: "nginx"},
+		{PID: 20, PPID: 1, Command: "sleep"},
+		{PID: 30, PPID: 1, Command: "master"}, {PID: 31, PPID: 30, Command: "nginx"}, {PID: 32, PPID: 30, Command: "nginx"},
+	}
+	tests := []struct {
+		name    string
+		pids    []int
+		holders map[string][]int
+		want    string
+	}{
+		{"workers whose master exited", []int{11, 12, 13}, map[string][]int{"a": {13, 11, 12}}, "11[12 13]"},
+		{"the same on IPv4 and IPv6", []int{11, 12}, map[string][]int{"a": {11, 12}, "b": {11, 12}}, "11[12]"},
+		{"a master that closed its own copy", []int{31, 32}, map[string][]int{"a": {31, 32}}, "31[32]"},
+		{"a socket each (SO_REUSEPORT)", []int{11, 12}, map[string][]int{"a": {11}, "b": {12}}, "11 12"},
+		{"another program left with the socket", []int{11, 12, 20}, map[string][]int{"a": {11, 12, 20}}, "11[12] 20"},
+		{"different parents", []int{11, 31}, map[string][]int{"a": {11, 31}}, "11 31"},
+		{"one that exited meanwhile", []int{11, 99}, map[string][]int{"a": {11, 99}}, "11 99"},
+		{"sockets that couldn't be read again", []int{11, 12}, nil, "11 12"},
+	}
+	for _, tt := range tests {
+		groups := GroupOwners(tt.pids, tt.holders, list)
+		if got := groupsText(groups); got != tt.want {
+			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
+		}
+		for _, g := range groups {
+			if g.SharesSocket != (len(g.Under) > 0) {
+				t.Errorf("%s: SharesSocket = %v with %d under", tt.name, g.SharesSocket, len(g.Under))
+			}
+		}
+	}
+}
+
 func TestGroupMatchesReusedParent(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	list := []model.Process{

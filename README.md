@@ -865,7 +865,7 @@ Also matched: 2 nginx processes under it (pid 1202, 1203)
 
 Names match as substrings, so `ssh` also finds every `sshd`. `witr ssh -x` matches only the whole name (or a whole argument), and `witr all ssh` explains every match (see [6.9](#69-every-process-witr-all)).
 
-A port is one answer even when a server's workers share its listener (nginx, Apache, gunicorn, php-fpm): `witr --port 80` explains the process that opened it, not each worker. A socket a manager opens and hands to the program it starts (systemd's or launchd's socket activation, inetd, supervisord's `fcgi-program`, circus, einhorn) is that program's. Servers that each opened a socket of their own on the port (`SO_REUSEPORT`) are listed as matches.
+A port is one answer even when a server's workers share its listener (nginx, Apache, gunicorn, php-fpm): `witr --port 80` explains the process that opened it, not each worker. When that process was killed and its workers still hold the port, witr explains one of them, says that its original parent has exited, and names the rest (`Also matched: 3 more orphaned nginx processes sharing its socket (pid …)`): the port is free once all of them have stopped. A socket a manager opens and hands to the program it starts (systemd's or launchd's socket activation, inetd, supervisord's `fcgi-program`, circus, einhorn) is that program's. Servers that each opened a socket of their own on the port (`SO_REUSEPORT`) are listed as matches.
 
 ---
 
@@ -1356,7 +1356,7 @@ Facts worth knowing that are normal for many processes, on one line. They don't 
 | `--warnings --json` | `{Target, PID, Process, Command, Warnings, Notes}` |
 | `--env --json` | `{Target, PID, Process, Command, Env}` |
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Notes, Note}`; here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}`, and `Note` says why only the container is shown |
-| A name or file that several processes of one program match | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}` (with `--short`, on the process's own entry) |
+| A name, file or port that several processes of one program match | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}` (with `--short`, on the process's own entry). For a port they carry `SharesSocket: true`: workers holding the same socket, left by a server that exited |
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every match, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to |
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes` has one entry per process, in PID order, in the shape of the mode used (the `--short`, `--tree`, `--warnings` and `--env` ones without `Target`; the full report's `Target` is the PID, or the `--port` that launchd holds for a job, on macOS). `Total` counts every process before filtering; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start; the document's own `Notes` says what the results may miss for lack of access (each process's `Notes` are about that process) |

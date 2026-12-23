@@ -3,6 +3,7 @@ package target
 import (
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -11,10 +12,12 @@ import (
 
 // Match is one answer to a lookup that found several processes: a process,
 // and the other matches that are part of the same program, which it started
-// directly or through one another.
+// directly or through one another, or for a port (SharesSocket) which hold
+// the same socket as it does.
 type Match struct {
-	Process model.Process
-	Under   []model.Process
+	Process      model.Process
+	Under        []model.Process
+	SharesSocket bool
 }
 
 // startsOthers are the programs that start others of every kind: init
@@ -27,22 +30,66 @@ var startsOthers = map[string]bool{
 	"supervisord": true, "circusd": true, "monit": true, "god": true, "nssm": true, "pm2": true,
 }
 
-// Group sorts the processes a name or a file matched into separate programs.
-// Other targets' matches each stay one of their own: a port's owners are
-// already told apart by socket.
+// Group sorts the processes a target matched into separate programs.
 func Group(t model.Target, pids []int) []Match {
-	if t.Type != model.TargetName && t.Type != model.TargetFile {
-		return GroupMatches(pids, "", nil, procpkg.GetCmdline)
-	}
 	list, err := procpkg.SharedProcessSnapshot()
 	if err != nil {
 		list = nil
+	}
+	if t.Type == model.TargetPort {
+		port, err := strconv.Atoi(strings.TrimSpace(t.Value))
+		if err != nil {
+			return GroupOwners(pids, nil, list)
+		}
+		return GroupOwners(pids, portHolders(port), list)
 	}
 	query := ""
 	if t.Type == model.TargetName {
 		query = strings.TrimSpace(t.Value)
 	}
 	return GroupMatches(stillRunning(pids, list, procpkg.Gone), query, list, procpkg.GetCmdline)
+}
+
+// GroupOwners sorts a port's owners (socketOwners) into separate answers.
+// Owners that hold one socket got it from the process that opened it, so
+// when that one has exited or closed it, what it left behind is one server,
+// not a choice between its workers: those with the same parent (whatever
+// adopted them, or a master that closed its own copy) and the same name are
+// one match. Another program holding the socket, such as a command a server
+// started without closing it, stays a match of its own. holders has the
+// processes holding each socket, and list is every running process.
+func GroupOwners(pids []int, holders map[string][]int, list []model.Process) []Match {
+	byPID := make(map[int]model.Process, len(list))
+	for _, p := range list {
+		byPID[p.PID] = p
+	}
+	together := func(a, b model.Process) bool {
+		if a.PPID != b.PPID || a.Command != b.Command {
+			return false
+		}
+		for _, group := range holders {
+			if slices.Contains(group, a.PID) && slices.Contains(group, b.PID) {
+				return true
+			}
+		}
+		return false
+	}
+	var out []Match
+	for _, pid := range pids {
+		p, listed := byPID[pid]
+		if !listed {
+			out = append(out, Match{Process: model.Process{PID: pid}})
+			continue
+		}
+		i := slices.IndexFunc(out, func(m Match) bool { return together(m.Process, p) })
+		if i < 0 {
+			out = append(out, Match{Process: p})
+			continue
+		}
+		out[i].Under = append(out[i].Under, p)
+		out[i].SharesSocket = true
+	}
+	return out
 }
 
 // stillRunning leaves out the matches that exited before list was taken (a

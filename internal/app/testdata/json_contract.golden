@@ -2,6 +2,7 @@
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
 Ancestry[].CPUPercent number
 Ancestry[].Capabilities[] string
 Ancestry[].Children[] number
@@ -213,6 +214,7 @@ Warnings[] string
 [].AlsoMatched[].Cmdline string
 [].AlsoMatched[].Command string
 [].AlsoMatched[].PID number
+[].AlsoMatched[].SharesSocket bool
 [].Command string
 [].PID number
 [].PPID number
@@ -224,6 +226,7 @@ Warnings[] string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
 Ancestry[].Command string
 Ancestry[].PID number
 Ancestry[].PPID number
@@ -239,6 +242,7 @@ Target.Value string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
 Command string
 Notes[] string
 PID number
@@ -251,6 +255,7 @@ Warnings[] string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
 Command string
 Env[] string
 PID number

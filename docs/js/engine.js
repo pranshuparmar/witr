@@ -115,15 +115,13 @@ export class Engine {
     return [...out].sort((a, b) => a - b);
   }
 
-  // resolvePorts mirrors target.ResolvePort on Linux: the sockets listening
+  // portHolders mirrors target.portHolders on Linux: the sockets listening
   // on the port, else every socket on it, each with the processes holding
   // it (the world names a socket by its addresses and state), leaving out
   // those in a network of their own (a container's: ownNetwork). A manager that
   // hands a socket on (systemd, PID 1 named init, socketPassers) drops out
-  // when another holder remains (dropPassers), and of the rest, the holders
-  // no other holder of the socket started (socketOwners): a forking
-  // server's master, not its workers.
-  resolvePorts(port) {
+  // when another holder remains (dropPassers).
+  portHolders(port) {
     const sockets = (listenersOnly) => {
       const groups = new Map();
       for (const p of this.world.processes) {
@@ -142,6 +140,13 @@ export class Engine {
       const p = this.procByPid.get(pid) || {};
       return p.command === 'systemd' || (pid === 1 && p.command === 'init') || SOCKET_PASSERS.has(commandProgram(p.cmdline || ''));
     };
+    return [...groups.values()].map((group) => (group.some((pid) => !passes(pid)) ? group.filter((pid) => !passes(pid)) : group));
+  }
+
+  // resolvePorts mirrors target.ResolvePort: of each socket's holders, the
+  // ones no other holder of it started (socketOwners): a forking server's
+  // master, not its workers.
+  resolvePorts(port) {
     const startedBy = (pid, group) => {
       const seen = new Set([pid]);
       for (let p = (this.procByPid.get(pid) || {}).ppid; p > 0 && !seen.has(p); p = (this.procByPid.get(p) || {}).ppid) {
@@ -151,8 +156,7 @@ export class Engine {
       return false;
     };
     const out = new Set();
-    for (let group of groups.values()) {
-      if (group.some((pid) => !passes(pid))) group = group.filter((pid) => !passes(pid));
+    for (const group of this.portHolders(port)) {
       for (const pid of group) if (!startedBy(pid, group)) out.add(pid);
     }
     return [...out].sort((a, b) => a - b);
@@ -400,21 +404,22 @@ export class Engine {
     }
 
     // Matches of one program are explained by the process that started the
-    // rest; only separate programs are listed to pick from.
+    // rest, or for workers left on a port by a master that exited, by the
+    // first of them; only separate programs are listed to pick from.
     let pid = pids[0];
     let under = [];
     if (pids.length > 1) {
       const groups = this.group(t, pids);
       if (groups.length > 1) {
         if (flags.json) {
-          const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u), Under: g.pid }))]);
+          const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u, g.sharesSocket), Under: g.pid }))]);
           return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches)), exit: EXIT.INVALID_INPUT };
         }
         const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
         return { text: this.printMultiMatch(groups, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
       }
       pid = groups[0].pid;
-      under = groups[0].under.map((u) => this.processMatch(u));
+      under = groups[0].under.map((u) => this.processMatch(u, groups[0].sharesSocket));
     }
 
     if (!this.procByPid.has(pid)) return this.report(t, ctx, `process ${pid} does not exist`, EXIT.NOT_FOUND);
@@ -426,16 +431,34 @@ export class Engine {
   }
 
   // processMatch is app.processMatch, one candidate of an ambiguous target.
-  processMatch(pid) {
+  processMatch(pid, sharesSocket = false) {
     const p = this.procByPid.get(pid);
-    return { PID: pid, Command: p ? p.command : 'unknown', Cmdline: p ? p.cmdline || '' : '' };
+    const m = { PID: pid, Command: p ? p.command : 'unknown', Cmdline: p ? p.cmdline || '' : '' };
+    return sharesSocket ? { ...m, SharesSocket: true } : m;
   }
 
-  // group mirrors target.Group: the processes a name or a file matched,
-  // sorted into separate programs, each {pid, under}.
+  // group mirrors target.Group: the processes a target matched, sorted into
+  // separate programs, each {pid, under, sharesSocket}.
   group(t, pids) {
-    if (t.type !== 'name' && t.type !== 'file') return pids.map((pid) => ({ pid, under: [] }));
+    if (t.type === 'port') return this.groupOwners(pids, this.portHolders(parseInt(t.value, 10)));
     return this.groupMatches(pids, t.type === 'name' ? String(t.value).trim() : '');
+  }
+
+  // groupOwners mirrors target.GroupOwners: a port's owners that hold one
+  // socket, with the same parent and name, are what a master that exited (or
+  // closed its own copy) left behind, so one match.
+  groupOwners(pids, holders) {
+    const out = [];
+    for (const pid of pids) {
+      const p = this.procByPid.get(pid);
+      const g = p && out.find((m) => {
+        const q = this.procByPid.get(m.pid);
+        return q && q.ppid === p.ppid && q.command === p.command && holders.some((h) => h.includes(m.pid) && h.includes(pid));
+      });
+      if (!g) out.push({ pid, under: [] });
+      else { g.under.push(pid); g.sharesSocket = true; }
+    }
+    return out;
   }
 
   // groupMatches mirrors target.GroupMatches: a match another match started
@@ -564,10 +587,10 @@ export class Engine {
 
   printMultiMatch(groups, color, hint, everyHint) {
     let s = 'Multiple matching processes found:\n\n';
-    groups.forEach(({ pid, under }, i) => {
+    groups.forEach(({ pid, under, sharesSocket }, i) => {
       const m = this.processMatch(pid);
       const cmdline = commandLine(m.Cmdline);
-      const more = under.length > 0 ? `, and ${under.length} under it (${pidList(under)})` : '';
+      const more = under.length > 0 ? `, and ${under.length} ${sharesSocket ? 'more sharing its socket' : 'under it'} (${pidList(under)})` : '';
       if (color) {
         s += `[${i + 1}] ${ESC.green}${m.Command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})${more}\n    ${cmdline}\n`;
       } else {
@@ -1096,7 +1119,12 @@ function alsoMatchedLine(r, color) {
   const under = r.alsoMatched || [];
   if (under.length === 0) return '';
   const name = under[0].Command && under.every((m) => m.Command === under[0].Command) ? `${under[0].Command} ` : '';
-  const line = `${under.length} ${name}${under.length === 1 ? 'process' : 'processes'} under it (${pidList(under.map((m) => m.PID))})`;
+  const noun = under.length === 1 ? 'process' : 'processes';
+  const pids = pidList(under.map((m) => m.PID));
+  const proc = r.ancestry && r.ancestry[r.ancestry.length - 1];
+  const line = under[0].SharesSocket
+    ? `${under.length} more ${proc && proc.parentExited ? 'orphaned ' : ''}${name}${noun} sharing its socket (${pids})`
+    : `${under.length} ${name}${noun} under it (${pids})`;
   return color ? `${ESC.blue}Also matched${ESC.reset}: ${line}\n` : `Also matched: ${line}\n`;
 }
 

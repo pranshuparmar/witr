@@ -44,7 +44,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 
 	if colorEnabled {
 		out.Printf("%sProcess%s     : %s%s%s (%spid %d%s)\n", ColorBlue, ColorReset, ColorGreen, proc.Command, ColorReset, ColorDim, proc.PID, ColorReset)
-		printAlsoMatched(out, r.AlsoMatched, colorEnabled)
+		printAlsoMatched(out, r, colorEnabled)
 		if proc.Cmdline != "" {
 			out.Printf("%sCommand%s     : %s\n", ColorBlue, ColorReset, proc.Cmdline)
 		} else {
@@ -52,7 +52,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 		}
 	} else {
 		out.Printf("Process     : %s (pid %d)\n", proc.Command, proc.PID)
-		printAlsoMatched(out, r.AlsoMatched, colorEnabled)
+		printAlsoMatched(out, r, colorEnabled)
 		if proc.Cmdline != "" {
 			out.Printf("Command     : %s\n", proc.Cmdline)
 		} else {
@@ -157,7 +157,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	// Forked isn't shown: it only says the parent isn't PID 1, which the
 	// ancestry already shows (JSON keeps it).
 	out.Println("")
-	printAlsoMatched(out, r.AlsoMatched, colorEnabled)
+	printAlsoMatched(out, r, colorEnabled)
 	if proc.User != "" && proc.User != "unknown" {
 		user := proc.User + integrityNote(proc.IntegrityLevel)
 		if colorEnabled {
