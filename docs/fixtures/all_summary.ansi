@@ -1,25 +1,25 @@
-[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:23:52 +00:00
+[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:37:47 +00:00
 
 [96msystemd[0m [90m· 20 processes[0m
   postgresql@16-main.service      4  postgres
-  nginx.service                   3  nginx  [91m⚠ 1[0m
-  ssh.service                     3  sshd  [91m⚠ 2[0m
-  containerd.service              2  containerd, containerd-shim  [91m⚠ 2[0m
+  nginx.service                   3  nginx
+  ssh.service                     3  sshd
+  containerd.service              2  containerd, containerd-shim
   session-3.scope                 2  rsync, ssh
-  apt-daily-upgrade.service       1  unattended-upgr  [91m⚠ 1[0m
-  cron.service                    1  cron  [91m⚠ 1[0m
-  docker.service                  1  dockerd  [91m⚠ 1[0m
-  pm2-deploy.service              1  PM2 v5.3.1: God
-  systemd-journald.service        1  systemd-journald  [91m⚠ 1[0m
-  systemd-logind.service          1  systemd-logind  [91m⚠ 1[0m
+  apt-daily-upgrade.service       1  unattended-upgr
+  cron.service                    1  cron
+  docker.service                  1  dockerd
+  pm2-deploy.service              1  PM2 v5.3.1: God  [91m⚠ 1[0m
+  systemd-journald.service        1  systemd-journald
+  systemd-logind.service          1  systemd-logind
 [96mssh[0m [90m· 3 processes[0m
-  sshd                            3  python3, ngrok, bash  [91m⚠ 1[0m
+  sshd                            3  python3, ngrok, bash
 [96mcontainer[0m [90m· 1 process[0m
-  expense-manager-api-1 (docker)  1  gunicorn  [91m⚠ 1[0m
+  expense-manager-api-1 (docker)  1  gunicorn
 [96minit[0m [90m· 1 process[0m
-  systemd                         1  systemd  [91m⚠ 1[0m
+  systemd                         1  systemd
 [96msupervisor[0m [90m· 1 process[0m
   pm2                             1  node
 
 [94mProcesses[0m   : 26
-[91mWarnings[0m    : 13 processes with warnings (witr all --warnings)
+[91mWarnings[0m    : 1 process with warnings (witr all --warnings)

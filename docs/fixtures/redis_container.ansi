@@ -5,8 +5,8 @@
 [94mCompose File[0m: /srv/expense-manager/docker-compose.yml
 [94mCompose Dir[0m : /srv/expense-manager
 [94mCommand[0m     : docker-entrypoint.sh redis-server --appendonly yes
-[95mStarted[0m     : 5 days ago (Fri 2026-12-18 10:23:52 +00:00)
-[94mCreated[0m     : Fri 2026-12-18 10:13:52 +00:00
+[95mStarted[0m     : 5 days ago (Fri 2026-12-18 10:37:47 +00:00)
+[94mCreated[0m     : Fri 2026-12-18 10:27:47 +00:00
 [95mRestarts[0m    : 2 (policy: always)
 [94mNetwork[0m     : expense-manager_default
 

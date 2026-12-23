@@ -169,7 +169,7 @@ export class Engine {
     for (const l of this.world.locks || []) if (l.path === abs) set.add(l.pid);
     for (const o of this.world.openFiles || []) if (o.path === abs) set.add(o.pid);
     for (const p of this.world.processes) {
-      if (p.exe && p.exe === abs) set.add(p.pid);
+      if (p.exe === abs && !p.exeDeleted) set.add(p.pid);
       for (const lf of p.lockedFiles || []) {
         if (lf.replace(/\s*\([^)]*\)\s*$/, '') === abs) set.add(p.pid);
       }
@@ -269,6 +269,7 @@ export class Engine {
       source,
       restartCount,
       warnings: proc.warnings || [],
+      notes: proc.notes || [],
       container,
       verbose,
       socketInfo: null,
@@ -723,6 +724,8 @@ export class Engine {
       o += `              ... and ${rows.length - MAX_DISPLAY_ITEMS} more\n`;
     }
 
+    if (r.notes.length) o += '\n' + notesLine(r.notes, color);
+
     // Warnings.
     if (r.warnings.length > 0) {
       o += color ? `\n${ESC.red}Warnings${ESC.reset}    :\n` : `\nWarnings    :\n`;
@@ -1110,11 +1113,19 @@ function renderWarnings(r, color) {
     o += `Command     : ${commandLine(proc.cmdline || proc.command)}\n`;
   }
   if (r.warnings.length === 0) {
-    return o + (color ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings.${ESC.reset}\n` : `Warnings    : No warnings.\n`);
+    o += color ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings.${ESC.reset}\n` : `Warnings    : No warnings.\n`;
+    return o + notesLine(r.notes, color);
   }
   o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
   for (const w of r.warnings) o += `  • ${w}\n`;
-  return o;
+  return o + notesLine(r.notes, color);
+}
+
+// notesLine mirrors output.printNotes: a result's notes on one line, or "".
+function notesLine(notes, color) {
+  if (!notes || notes.length === 0) return '';
+  const line = notes.join(', ');
+  return color ? `${ESC.dimYellow}Notes${ESC.reset}       : ${line}\n` : `Notes       : ${line}\n`;
 }
 
 function renderEnvOnly(r, color) {
@@ -1253,6 +1264,8 @@ function renderContainerFallback(label, m, color, verbose, engine) {
 
   if (m.ports) o += containerSockets(m.ports, color);
 
+  if (containerNotes(m).length) o += '\n' + notesLine(containerNotes(m), color);
+
   const warnings = containerWarnings(m);
   if (warnings.length) {
     o += color ? `\n${ESC.red}Warnings${ESC.reset}    :\n` : `\nWarnings    :\n`;
@@ -1274,8 +1287,12 @@ function renderContainerFallback(label, m, color, verbose, engine) {
 function containerWarnings(m) {
   const w = [];
   if ((m.restartCount || 0) > 5) w.push(`Container has restarted ${m.restartCount} times`);
-  if ((m.runtime === 'docker' || m.runtime === 'podman') && !m.health) w.push('Container has no healthcheck configured');
   return w;
+}
+
+// containerNotes mirrors source.ContainerNotes, for the same view.
+function containerNotes(m) {
+  return (m.runtime === 'docker' || m.runtime === 'podman') && !m.health ? ['no container healthcheck'] : [];
 }
 
 // integrityNote and securityLabel mirror the output helpers of the same name.
@@ -1417,11 +1434,11 @@ function renderContainerWarnings(m, color) {
   if (!warnings.length) {
     return o + (color
       ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings (workload process not visible).${ESC.reset}\n`
-      : `Warnings    : No warnings (workload process not visible).\n`);
+      : `Warnings    : No warnings (workload process not visible).\n`) + notesLine(containerNotes(m), color);
   }
   o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
   for (const w of warnings) o += `  • ${w}\n`;
-  return o;
+  return o + notesLine(containerNotes(m), color);
 }
 
 // ---- JSON (json.go, docker.go) ---------------------------------------
@@ -1502,7 +1519,7 @@ function processJSON(p, engine, extended = null) {
   o.Health = p.health || 'healthy';
   o.Forked = p.forked || (p.ppid !== 1 && p.command !== 'systemd' ? 'forked' : 'not-forked');
   if (p.parentExited) o.ParentExited = true;
-  o.ExeDeleted = false;
+  o.ExeDeleted = !!p.exeDeleted;
   if ((p.capabilities || []).length) o.Capabilities = p.capabilities;
   if (p.securityModule) o.SecurityModule = p.securityModule;
   if (p.securityLabel) o.SecurityLabel = p.securityLabel;
@@ -1562,6 +1579,7 @@ function resultObject(r, engine) {
     UnitFile: r.source.unitFile || '', Logs: sourceLogs(r), Details: sortedMap(r.source.details),
   };
   o.Warnings = r.warnings.length ? r.warnings : null;
+  if (r.notes.length) o.Notes = r.notes;
   Object.assign(o, alsoEntry(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;
@@ -1626,7 +1644,7 @@ function warningsObject(r, t) {
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || r.process.command, Warnings: r.warnings || [],
-    ...alsoEntry(r),
+    ...(r.notes.length ? { Notes: r.notes } : {}), ...alsoEntry(r),
   };
 }
 
@@ -1661,10 +1679,11 @@ function containerToJSON(label, m, engine) {
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
     Source: containerSourceLabel(m), Logs: containerLogs(m), Chain: containerChain(m),
     Warnings: containerWarnings(m).length ? containerWarnings(m) : null,
+    Notes: containerNotes(m).length ? containerNotes(m) : null,
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
   // Drop empty optional fields to mirror `json:",omitempty"`.
-  for (const k of ['Command', 'State', 'Status', 'Health', 'RestartCount', 'RestartPolicy', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir']) {
+  for (const k of ['Command', 'State', 'Status', 'Health', 'RestartCount', 'RestartPolicy', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir', 'Notes']) {
     if (!obj[k]) delete obj[k];
   }
   return goJSON(obj);

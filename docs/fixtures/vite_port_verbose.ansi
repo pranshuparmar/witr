@@ -3,7 +3,7 @@
 [94mProcess[0m     : [92mnode[0m ([90mpid 2400[0m)
 [94mUser[0m        : pranshu
 [94mCommand[0m     : node /home/pranshu/projects/shop/node_modules/.bin/vite
-[95mStarted[0m     : 1 hour ago (Wed 2026-12-23 08:53:52 +00:00)
+[95mStarted[0m     : 1 hour ago (Wed 2026-12-23 09:07:47 +00:00)
 
 [95mWhy It Exists[0m :
   systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m gnome-terminal-[0m ([90mpid 2280[0m) [95m→[0m bash[0m ([90mpid 2281[0m) [95m→[0m [92mnode[0m ([90mpid 2400[0m)
@@ -16,8 +16,7 @@
 [92mSockets[0m     : 127.0.0.1:5173 (TCP | LISTENING)
               [::]:5173 (TCP | LISTENING)
 
-[91mWarnings[0m    :
-  • Process is listening on all interfaces
+[93mNotes[0m       : listening on all interfaces
 
 [92mCPU (avg)[0m   : 3.1%
 

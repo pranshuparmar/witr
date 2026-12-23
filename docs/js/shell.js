@@ -69,7 +69,7 @@ Examples:
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, listening on all interfaces, restarts, ...)
+  # Show only warnings (deleted binary, restarts, stopped, ...) and notes
   witr dockerd --warnings
 
   # Display only environment variables of the process
@@ -123,7 +123,7 @@ Flags:
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 
 Use "witr [command] --help" for more information about a command.
 `;

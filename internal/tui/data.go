@@ -1099,7 +1099,7 @@ func (m *MainModel) updateDetailViewport() {
 			m.viewport.SetWidth(w)
 		}
 		label := "container " + m.selectedContainer.Name
-		output.RenderContainerFallback(&b, label, m.selectedContainer, source.ContainerWarnings(m.selectedContainer), !noColor, true)
+		output.RenderContainerFallback(&b, label, m.selectedContainer, source.ContainerWarnings(m.selectedContainer), source.ContainerNotes(m.selectedContainer), !noColor, true)
 	default:
 		return
 	}

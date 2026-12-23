@@ -125,11 +125,16 @@ func TestRenderContainerMatch(t *testing.T) {
 		t.Errorf("json without a note: %s", out)
 	}
 
-	// The container's own warnings make it exit 1, as a process's do.
+	// A missing healthcheck is a note. The container's own warnings make it
+	// exit 1, as a process's do.
 	match.Health = ""
+	if code, out := render(appFlags{}, ""); code != ExitOK || !strings.Contains(out, "Notes       : no container healthcheck\n") {
+		t.Errorf("no healthcheck: exit %d, want %d and the note; output %q", code, ExitOK, out)
+	}
+	match.RestartCount = 6
 	for _, f := range []appFlags{{}, {short: true}, {warn: true}, {json: true}} {
 		if code, out := render(f, ""); code != ExitWarnings {
-			t.Errorf("no healthcheck, %+v: exit %d, want %d; output %q", f, code, ExitWarnings, out)
+			t.Errorf("restarted 6 times, %+v: exit %d, want %d; output %q", f, code, ExitWarnings, out)
 		}
 	}
 }

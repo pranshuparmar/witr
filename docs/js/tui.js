@@ -73,8 +73,8 @@ const CONFIRM_VERBS = { kill: 'Kill', term: 'Terminate', pause: 'Pause', resume:
 const MENU_KEYS = { k: 'kill', t: 'term', p: 'pause', r: 'resume', n: 'nice' };
 // isPortForwarder / DockerProxyProto: processes that only publish a container's port.
 const PORT_FORWARDERS = new Set(['docker-proxy', 'com.docker.backend', 'vpnkit', 'gvproxy', 'rootlessport', 'slirp4netns']);
-// source.Warnings' health warnings, which a stopped process's replaces.
-const HEALTH_WARNINGS = ['Process is a zombie (defunct)', 'Process is stopped (T state)', 'Process has used over 2h of CPU time', 'Process is using high memory (>1GB RSS)'];
+// source.Notes' health notes, which a stopped process's warning replaces.
+const HEALTH_NOTES = ['over 2h of CPU time used', 'over 1 GB of memory in use'];
 const STOPPED_WARNING = 'Process is stopped (T state)';
 
 export class TUI {
@@ -1650,7 +1650,7 @@ function protocolOf(s) {
 // programFiles: each process's program among its open files, as Linux lists
 // /proc/PID/exe (for the processes whose program the user can read).
 function programFiles(processes) {
-  return processes.filter((p) => p.exe).map((p) => ({ pid: p.pid, process: p.command, path: p.exe, type: 'OPEN', mode: '' }));
+  return processes.filter((p) => p.exe).map((p) => ({ pid: p.pid, process: p.command, path: p.exe + (p.exeDeleted ? ' (deleted)' : ''), type: 'OPEN', mode: '' }));
 }
 
 // mergeLocksAndOpenFiles: a lock wins over an open file of the same PID and path.
@@ -1684,17 +1684,17 @@ function setStopped(p, on) {
   if (!p || p.health === 'zombie') return;
   if (on) {
     if (p.health === 'stopped') return;
-    Object.defineProperty(p, '_running', { value: { health: p.health, warnings: p.warnings }, configurable: true, enumerable: false });
+    Object.defineProperty(p, '_running', { value: { health: p.health, warnings: p.warnings, notes: p.notes }, configurable: true, enumerable: false });
     const w = [...(p.warnings || [])];
-    const at = w.findIndex((x) => HEALTH_WARNINGS.includes(x));
-    if (at >= 0) w[at] = STOPPED_WARNING;
-    else w.splice(w.filter((x) => / has restarted \d+ times$/.test(x)).length, 0, STOPPED_WARNING);
+    w.splice(w.filter((x) => / has restarted \d+ times$/.test(x)).length, 0, STOPPED_WARNING);
     p.health = 'stopped';
     p.warnings = w;
+    if (p.notes) p.notes = p.notes.filter((x) => !HEALTH_NOTES.includes(x));
   } else if (p.health === 'stopped') {
     const was = p._running || {};
     if (was.health === undefined) delete p.health; else p.health = was.health;
     if (was.warnings === undefined) delete p.warnings; else p.warnings = was.warnings;
+    if (was.notes === undefined) delete p.notes; else p.notes = was.notes;
     delete p._running;
   }
 }

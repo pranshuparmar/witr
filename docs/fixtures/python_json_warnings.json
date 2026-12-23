@@ -6,7 +6,8 @@
   "PID": 8123,
   "Process": "python3",
   "Command": "python3 -m http.server 8000",
-  "Warnings": [
-    "Process is listening on all interfaces"
+  "Warnings": [],
+  "Notes": [
+    "listening on all interfaces"
   ]
 }

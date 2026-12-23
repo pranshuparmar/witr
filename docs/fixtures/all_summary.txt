@@ -1,25 +1,25 @@
-Snapshot    : webbox · Wed 2026-12-23 10:23:52 +00:00
+Snapshot    : webbox · Wed 2026-12-23 10:37:47 +00:00
 
 systemd · 20 processes
   postgresql@16-main.service      4  postgres
-  nginx.service                   3  nginx  ⚠ 1
-  ssh.service                     3  sshd  ⚠ 2
-  containerd.service              2  containerd, containerd-shim  ⚠ 2
+  nginx.service                   3  nginx
+  ssh.service                     3  sshd
+  containerd.service              2  containerd, containerd-shim
   session-3.scope                 2  rsync, ssh
-  apt-daily-upgrade.service       1  unattended-upgr  ⚠ 1
-  cron.service                    1  cron  ⚠ 1
-  docker.service                  1  dockerd  ⚠ 1
-  pm2-deploy.service              1  PM2 v5.3.1: God
-  systemd-journald.service        1  systemd-journald  ⚠ 1
-  systemd-logind.service          1  systemd-logind  ⚠ 1
+  apt-daily-upgrade.service       1  unattended-upgr
+  cron.service                    1  cron
+  docker.service                  1  dockerd
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
+  systemd-journald.service        1  systemd-journald
+  systemd-logind.service          1  systemd-logind
 ssh · 3 processes
-  sshd                            3  python3, ngrok, bash  ⚠ 1
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
-  systemd                         1  systemd  ⚠ 1
+  systemd                         1  systemd
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 13 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)

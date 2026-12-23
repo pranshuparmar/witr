@@ -31,6 +31,11 @@ func wrap(p model.Process) []string {
 	return Warnings([]model.Process{parent, p}, 0, model.SourceSystemd)
 }
 
+// notes is wrap for Notes.
+func notes(p model.Process) []string {
+	return Notes([]model.Process{p}, model.SourceSystemd)
+}
+
 func contains(haystack []string, needle string) bool {
 	for _, h := range haystack {
 		if strings.Contains(h, needle) {
@@ -40,99 +45,55 @@ func contains(haystack []string, needle string) bool {
 	return false
 }
 
-func TestWarningsHealthStates(t *testing.T) {
+// What is wrong is a warning; what is normal for many healthy processes is a
+// note, so it doesn't make witr exit 1.
+func TestWarningsAndNotes(t *testing.T) {
 	t.Parallel()
 
-	stopped := "stopped"
-	if runtime.GOOS == "windows" {
-		stopped = "suspended"
+	with := func(change func(*model.Process)) model.Process {
+		p := baseProc()
+		change(&p)
+		return p
 	}
+	stopped := with(func(p *model.Process) { p.Health = "stopped" })
+	stoppedWarning, stoppedNote := "Process is stopped (T state)", ""
+	if runtime.GOOS == "windows" { // Windows suspends its own background apps
+		stoppedWarning, stoppedNote = "", "suspended (all its threads are paused)"
+	}
+	listener := []model.Socket{{Address: "0.0.0.0", Port: 443, State: "LISTEN"}}
 	tests := []struct {
-		health string
-		want   string
+		name          string
+		p             model.Process
+		warning, note string
 	}{
-		{"zombie", "zombie"},
-		{"stopped", stopped},
-		{"high-cpu", "Process has used over 2h of CPU time"},
-		{"high-mem", "high memory"},
+		{"nothing", baseProc(), "", ""},
+		{"zombie", with(func(p *model.Process) { p.Health = "zombie" }), "Process is a zombie (defunct)", ""},
+		{"stopped", stopped, stoppedWarning, stoppedNote},
+		{"deleted binary", with(func(p *model.Process) { p.ExeDeleted = true }), "Process is running from a deleted binary (potential library injection or pending update)", ""},
+		{"CPU time", with(func(p *model.Process) { p.Health = "high-cpu" }), "", "over 2h of CPU time used"},
+		{"memory", with(func(p *model.Process) { p.Health = "high-mem" }), "", "over 1 GB of memory in use"},
+		{"root", with(func(p *model.Process) { p.User = "root" }), "", "running as root"},
+		// Root has every capability anyway.
+		{"root's capabilities", with(func(p *model.Process) { p.User = "root"; p.Capabilities = []string{"CAP_SYS_ADMIN"} }), "", "running as root"},
+		{"capabilities", with(func(p *model.Process) {
+			p.Capabilities = []string{"CAP_NET_BIND_SERVICE", "CAP_SYS_PTRACE", "CAP_SYS_ADMIN"}
+		}), "", "elevated capabilities (CAP_SYS_PTRACE, CAP_SYS_ADMIN)"},
+		{"ordinary capability", with(func(p *model.Process) { p.Capabilities = []string{"CAP_NET_BIND_SERVICE"} }), "", ""},
+		{"all interfaces", with(func(p *model.Process) { p.Sockets = listener }), "", "listening on all interfaces"},
+		{"a normal sshd", with(func(p *model.Process) { p.Command, p.User, p.WorkingDir, p.Sockets = "sshd", "root", "/", listener }), "", "running as root, listening on all interfaces"},
+		{"age", with(func(p *model.Process) { p.StartedAt = time.Now().Add(-100 * 24 * time.Hour) }), "", "running for over 90 days"},
+		// Unreadable (a protected Windows process), not ancient: issue #205.
+		{"unknown start time", with(func(p *model.Process) { p.StartedAt = time.Time{} }), "", ""},
+		{"no healthcheck", with(func(p *model.Process) { p.ContainerHealthcheck = "absent" }), "", "no container healthcheck"},
+		{"a healthcheck", with(func(p *model.Process) { p.ContainerHealthcheck = "present" }), "", ""},
 	}
 	for _, tt := range tests {
-		tt := tt
-		t.Run(tt.health, func(t *testing.T) {
-			t.Parallel()
-			p := baseProc()
-			p.Health = tt.health
-			if !contains(wrap(p), tt.want) {
-				t.Errorf("expected warning containing %q for health=%q, got: %v",
-					tt.want, tt.health, wrap(p))
-			}
-		})
-	}
-}
-
-func TestWarningsPublicBind(t *testing.T) {
-	t.Parallel()
-
-	p := baseProc()
-	p.Sockets = []model.Socket{{Address: "0.0.0.0", Port: 443, State: "LISTEN"}}
-	if !contains(wrap(p), "Process is listening on all interfaces") {
-		t.Errorf("expected public-interface warning, got: %v", wrap(p))
-	}
-}
-
-func TestWarningsRootUser(t *testing.T) {
-	t.Parallel()
-
-	p := baseProc()
-	p.User = "root"
-	if !contains(wrap(p), "running as root") {
-		t.Errorf("expected root warning, got: %v", wrap(p))
-	}
-}
-
-func TestWarningsDangerousCapabilities(t *testing.T) {
-	t.Parallel()
-
-	p := baseProc()
-	p.Capabilities = []string{"CAP_NET_BIND_SERVICE", "CAP_SYS_PTRACE", "CAP_SYS_ADMIN"}
-	w := wrap(p)
-
-	if !contains(w, "dangerous capabilities") {
-		t.Fatalf("expected dangerous-capabilities warning, got: %v", w)
-	}
-	// Only the dangerous ones should appear in the message.
-	if !contains(w, "CAP_SYS_PTRACE") || !contains(w, "CAP_SYS_ADMIN") {
-		t.Errorf("expected dangerous caps listed in warning, got: %v", w)
-	}
-	if contains(w, "CAP_NET_BIND_SERVICE") {
-		t.Errorf("benign cap should not appear in warning, got: %v", w)
-	}
-}
-
-func TestWarningsBenignCapabilitiesSuppressed(t *testing.T) {
-	t.Parallel()
-
-	p := baseProc()
-	p.Capabilities = []string{"CAP_NET_BIND_SERVICE"}
-	if contains(wrap(p), "dangerous capabilities") {
-		t.Errorf("benign capability triggered warning, got: %v", wrap(p))
-	}
-}
-
-func TestWarningsRootSuppressesCapabilitiesCheck(t *testing.T) {
-	t.Parallel()
-
-	// Per the implementation, root already triggers its own warning and the
-	// capability check is skipped (root has them all anyway).
-	p := baseProc()
-	p.User = "root"
-	p.Capabilities = []string{"CAP_SYS_ADMIN"}
-	w := wrap(p)
-	if contains(w, "dangerous capabilities") {
-		t.Errorf("dangerous-capabilities warning should be suppressed for root, got: %v", w)
-	}
-	if !contains(w, "running as root") {
-		t.Errorf("root warning still expected, got: %v", w)
+		if got := strings.Join(wrap(tt.p), ", "); got != tt.warning {
+			t.Errorf("%s: warnings %q, want %q", tt.name, got, tt.warning)
+		}
+		if got := strings.Join(notes(tt.p), ", "); got != tt.note {
+			t.Errorf("%s: notes %q, want %q", tt.name, got, tt.note)
+		}
 	}
 }
 
@@ -156,30 +117,7 @@ func TestUntraced(t *testing.T) {
 	}
 }
 
-func TestWarningsLongRunning(t *testing.T) {
-	t.Parallel()
-
-	p := baseProc()
-	p.StartedAt = time.Now().Add(-100 * 24 * time.Hour)
-	if !contains(wrap(p), "over 90 days") {
-		t.Errorf("expected long-running warning, got: %v", wrap(p))
-	}
-}
-
-// A zero start time means we couldn't read it (e.g. a protected Windows
-// process), not that the process is ancient — it must not trigger the
-// long-running warning. Regression guard for issue #205.
-func TestWarningsZeroStartTimeNotLongRunning(t *testing.T) {
-	t.Parallel()
-
-	p := baseProc()
-	p.StartedAt = time.Time{}
-	if contains(wrap(p), "over 90 days") {
-		t.Errorf("zero start time should not trigger long-running warning, got: %v", wrap(p))
-	}
-}
-
-func TestWarningsSuspiciousWorkingDirs(t *testing.T) {
+func TestNotesTemporaryWorkingDirs(t *testing.T) {
 	t.Parallel()
 
 	for _, dir := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"} {
@@ -188,8 +126,8 @@ func TestWarningsSuspiciousWorkingDirs(t *testing.T) {
 			t.Parallel()
 			p := baseProc()
 			p.WorkingDir = dir
-			if !contains(wrap(p), "suspicious working directory") {
-				t.Errorf("expected suspicious-dir warning for %q, got: %v", dir, wrap(p))
+			if !contains(notes(p), "working directory") {
+				t.Errorf("expected a note for %q, got: %v", dir, notes(p))
 			}
 		})
 	}
@@ -197,7 +135,7 @@ func TestWarningsSuspiciousWorkingDirs(t *testing.T) {
 
 // "/" is where service managers start jobs and daemons settle, so it is only
 // unusual for something started by hand.
-func TestWarningsRootWorkingDir(t *testing.T) {
+func TestNotesRootWorkingDir(t *testing.T) {
 	t.Parallel()
 
 	parent := baseProc()
@@ -209,29 +147,29 @@ func TestWarningsRootWorkingDir(t *testing.T) {
 		model.SourceInit: false, model.SourceWindowsService: false,
 		model.SourceShell: true, model.SourceSSH: true, model.SourceCron: true,
 	} {
-		got := contains(Warnings([]model.Process{parent, p}, 0, st), "suspicious working directory")
+		got := contains(Notes([]model.Process{parent, p}, st), "working directory")
 		if got != want {
-			t.Errorf("source %s, working dir /: warned %v, want %v", st, got, want)
+			t.Errorf("source %s, working dir /: noted %v, want %v", st, got, want)
 		}
 	}
 	// sshd's own processes for a session stay in "/"; what the login runs
-	// there is still worth a warning, and so is an sshd run from /tmp.
+	// there is still worth a note, and so is an sshd run from /tmp.
 	for command, want := range map[string]bool{"sshd": false, "sshd-session": false, "sshd-session: alice@pts/0": false, "sshd-auth": false, "bash": true} {
 		p.Command, p.WorkingDir = command, "/"
-		got := contains(Warnings([]model.Process{parent, p}, 0, model.SourceSSH), "suspicious working directory")
+		got := contains(Notes([]model.Process{parent, p}, model.SourceSSH), "working directory")
 		if got != want {
-			t.Errorf("%s in /: warned %v, want %v", command, got, want)
+			t.Errorf("%s in /: noted %v, want %v", command, got, want)
 		}
 		p.WorkingDir = "/tmp"
-		if !contains(Warnings([]model.Process{parent, p}, 0, model.SourceSSH), "suspicious working directory") {
-			t.Errorf("%s in /tmp: no warning", command)
+		if !contains(Notes([]model.Process{parent, p}, model.SourceSSH), "working directory") {
+			t.Errorf("%s in /tmp: no note", command)
 		}
 	}
 	p = baseProc()
 	for _, dir := range []string{"/private", "/srv/tmp", ""} {
 		p.WorkingDir = dir
-		if contains(wrap(p), "suspicious working directory") {
-			t.Errorf("working dir %q should not warn", dir)
+		if contains(notes(p), "working directory") {
+			t.Errorf("working dir %q should have no note", dir)
 		}
 	}
 }
@@ -305,14 +243,14 @@ func TestForOrphan(t *testing.T) {
 	}
 }
 
-func TestWarningsContainerWorkingDirNotSuspicious(t *testing.T) {
+func TestNotesContainerWorkingDir(t *testing.T) {
 	t.Parallel()
 
 	p := baseProc()
 	p.WorkingDir = "/"
 	p.ContainerID = "c67b85f01c07a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
-	if contains(wrap(p), "suspicious working directory") {
-		t.Errorf("a container's \"/\" working directory should not warn, got: %v", wrap(p))
+	if contains(notes(p), "working directory") {
+		t.Errorf("a container's \"/\" working directory should have no note, got: %v", notes(p))
 	}
 }
 
@@ -342,45 +280,19 @@ func TestIsContainerCgroup(t *testing.T) {
 	}
 }
 
-func TestWarningsContainerHealthcheck(t *testing.T) {
+func TestNotesSnapAndFlatpakSkipHealthcheck(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name        string
-		healthcheck string
-		wantWarning bool
-	}{
-		{"absent warns", "absent", true},
-		{"present does not warn", "present", false},
-		{"unknown does not warn", "", false},
-	}
-	for _, tc := range tests {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			p := baseProc()
-			p.Container = "docker (abc123)"
-			p.ContainerHealthcheck = tc.healthcheck
-			if got := contains(wrap(p), "healthcheck"); got != tc.wantWarning {
-				t.Errorf("ContainerHealthcheck=%q: warning=%v, want %v (%v)", tc.healthcheck, got, tc.wantWarning, wrap(p))
-			}
-		})
-	}
-}
-
-func TestWarningsSnapAndFlatpakSkipHealthcheck(t *testing.T) {
-	t.Parallel()
-
-	// Snap and Flatpak don't use healthchecks — they shouldn't trigger this
-	// warning even though the Container field is set.
+	// Snap and Flatpak don't use healthchecks — they shouldn't get this
+	// note even though the Container field is set.
 	for _, container := range []string{"snap: discord", "flatpak: org.signal.Signal"} {
 		container := container
 		t.Run(container, func(t *testing.T) {
 			t.Parallel()
 			p := baseProc()
 			p.Container = container
-			if contains(wrap(p), "healthcheck") {
-				t.Errorf("healthcheck warning should not fire for %q, got: %v", container, wrap(p))
+			if contains(notes(p), "healthcheck") {
+				t.Errorf("healthcheck note should not show for %q, got: %v", container, notes(p))
 			}
 		})
 	}
@@ -404,7 +316,7 @@ func TestWarningsRestartCount(t *testing.T) {
 func TestWarningsBenignProcProducesNoSpurious(t *testing.T) {
 	t.Parallel()
 
-	got := wrap(baseProc())
+	got := append(wrap(baseProc()), notes(baseProc())...)
 	for _, w := range got {
 		// The base fixture is intentionally benign; any warning here is a
 		// false positive that should be investigated.

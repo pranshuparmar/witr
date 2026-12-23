@@ -311,20 +311,23 @@ func TestWarningsDetectsDeletedExecutable(t *testing.T) {
 	}
 }
 
-// A container's own warnings: restarts past 5, and no healthcheck where the
-// runtime reports health (Docker, Podman).
+// A container's own warnings and notes: restarts past 5, and no healthcheck
+// where the runtime reports health (Docker, Podman).
 func TestContainerWarnings(t *testing.T) {
 	tests := []struct {
-		m    model.ContainerMatch
-		want []string
+		m           model.ContainerMatch
+		want, notes []string
 	}{
-		{model.ContainerMatch{Runtime: "docker", Health: "healthy", RestartCount: 5}, nil},
-		{model.ContainerMatch{Runtime: "podman", RestartCount: 6}, []string{"Container has restarted 6 times", "Container has no healthcheck configured"}},
-		{model.ContainerMatch{Runtime: "crictl"}, nil},
+		{model.ContainerMatch{Runtime: "docker", Health: "healthy", RestartCount: 5}, nil, nil},
+		{model.ContainerMatch{Runtime: "podman", RestartCount: 6}, []string{"Container has restarted 6 times"}, []string{"no container healthcheck"}},
+		{model.ContainerMatch{Runtime: "crictl"}, nil, nil},
 	}
 	for _, tc := range tests {
 		if got := ContainerWarnings(&tc.m); !slices.Equal(got, tc.want) {
 			t.Errorf("ContainerWarnings(%+v) = %v, want %v", tc.m, got, tc.want)
+		}
+		if got := ContainerNotes(&tc.m); !slices.Equal(got, tc.notes) {
+			t.Errorf("ContainerNotes(%+v) = %v, want %v", tc.m, got, tc.notes)
 		}
 	}
 }

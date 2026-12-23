@@ -116,7 +116,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -127,7 +127,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -137,7 +137,7 @@
       "world": "webbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".txt",
         ".ansi"
@@ -145,6 +145,17 @@
       "kind": "cmd",
       "line": "witr --pid 5034",
       "name": "pm2_standard",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 5034 --warnings",
+      "name": "pm2_warnings",
       "world": "webbox"
     },
     {
@@ -192,7 +203,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -213,7 +224,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -255,7 +266,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -276,7 +287,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -287,7 +298,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -298,7 +309,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -328,7 +339,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -349,7 +360,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -391,7 +402,7 @@
       "world": "devbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".txt",
         ".ansi"
@@ -423,7 +434,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -455,7 +466,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -477,7 +488,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -488,7 +499,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -498,7 +509,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -560,7 +571,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -580,7 +591,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -591,7 +602,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -601,7 +612,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -632,7 +643,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -684,7 +695,7 @@
       "world": "devbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -695,7 +706,7 @@
       "world": "devbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -705,7 +716,7 @@
       "world": "devbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -759,7 +770,7 @@
       "world": "devbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -788,6 +799,38 @@
       "kind": "cmd",
       "line": "witr --container shop-db-1",
       "name": "shop_db_container",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container shop-web-1",
+      "name": "shop_web_container",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container shop-web-1 --warnings",
+      "name": "shop_web_warnings",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --container shop-web-1 --json",
+      "name": "shop_web_json",
       "world": "devbox"
     },
     {
@@ -1562,5 +1605,5 @@
       "world": "webbox"
     }
   ],
-  "generatedAtMs": 1798021432488
+  "generatedAtMs": 1798022267242
 }

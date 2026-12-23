@@ -70,7 +70,7 @@ func TestJSONContract(t *testing.T) {
 		{"--warnings --json", func() (string, error) { return output.ToWarningsJSON(r) }},
 		{"--env --json", func() (string, error) { return output.ToEnvJSON(r) }},
 		{"container view", func() (string, error) {
-			return output.ContainerFallbackToJSON("container x", &cm, []string{"w"}, "note")
+			return output.ContainerFallbackToJSON("container x", &cm, []string{"w"}, []string{"n"}, "note")
 		}},
 		{"failed lookup", func() (string, error) { return jsonErrorEntry(target, "error"), nil }},
 		{"ambiguous process", func() (string, error) {

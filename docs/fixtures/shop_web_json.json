@@ -1,0 +1,31 @@
+{
+  "Target": "container shop-web-1",
+  "Runtime": "docker",
+  "ContainerID": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  "ContainerName": "shop-web-1",
+  "Image": "nginx:1.27-alpine",
+  "Command": "nginx -g 'daemon off;'",
+  "State": "running",
+  "Status": "Up 2 hours",
+  "CreatedAt": "2026-12-23T08:36:07.242Z",
+  "StartedAt": "2026-12-23T08:37:47.242Z",
+  "Networks": "shop_default",
+  "Mounts": "/home/pranshu/projects/shop/nginx.conf:/etc/nginx/nginx.conf:ro",
+  "Ports": "0.0.0.0:8080->80/tcp",
+  "ComposeProject": "shop",
+  "ComposeService": "web",
+  "ComposeConfigFile": "/home/pranshu/projects/shop/docker-compose.yml",
+  "ComposeWorkingDir": "/home/pranshu/projects/shop",
+  "Source": "docker-compose: shop/web",
+  "Logs": "docker logs shop-web-1",
+  "Chain": [
+    "docker",
+    "shop (docker-compose)",
+    "shop-web-1"
+  ],
+  "Warnings": null,
+  "Notes": [
+    "no container healthcheck"
+  ],
+  "Note": "The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM)."
+}

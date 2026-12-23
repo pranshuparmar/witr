@@ -146,15 +146,20 @@ func detectLXCRuntime(ancestry []model.Process) string {
 
 // ContainerWarnings are the warnings about a container itself, for the view
 // shown when its processes aren't visible: the ones a process in it gets for
-// the container. Docker and Podman show a health state exactly when a
-// healthcheck is set.
+// the container.
 func ContainerWarnings(m *model.ContainerMatch) []string {
 	var w []string
 	if m.RestartCount > 5 {
 		w = append(w, fmt.Sprintf("Container has restarted %d times", m.RestartCount))
 	}
-	if (m.Runtime == "docker" || m.Runtime == "podman") && m.Health == "" {
-		w = append(w, "Container has no healthcheck configured")
-	}
 	return w
+}
+
+// ContainerNotes are the notes about a container itself, for the same view.
+// Docker and Podman show a health state exactly when a healthcheck is set.
+func ContainerNotes(m *model.ContainerMatch) []string {
+	if (m.Runtime == "docker" || m.Runtime == "podman") && m.Health == "" {
+		return []string{noHealthcheckNote}
+	}
+	return nil
 }

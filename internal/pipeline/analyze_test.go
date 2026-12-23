@@ -82,7 +82,7 @@ func TestDirectChildren(t *testing.T) {
 }
 
 // A port launchd holds for a job that isn't running: only that port's
-// sockets describe it, and launchd's own root warning isn't the job's.
+// sockets describe it, and launchd's own notes aren't the job's.
 func TestSocketJobKeepsItsOwnSockets(t *testing.T) {
 	socks := []model.Socket{
 		{Port: 22, Address: "0.0.0.0", State: "LISTEN", Protocol: "TCP"},
@@ -94,11 +94,8 @@ func TestSocketJobKeepsItsOwnSockets(t *testing.T) {
 	if len(got) != 2 || got[0].Address != "127.0.0.1" || got[1].Address != "::1" {
 		t.Errorf("socketsOnPort = %+v, want the two 8021 sockets", got)
 	}
-	w := []string{source.AllInterfacesWarning, "Process has used over 2h of CPU time", source.RootWarning, "Process has been running for over 90 days"}
-	if got := jobWarnings(slices.Clone(w), true); !slices.Equal(got, w[:1]) {
-		t.Errorf("jobWarnings(held for a job) = %q", got)
-	}
-	if got := jobWarnings(slices.Clone(w), false); !slices.Equal(got, w) {
-		t.Errorf("jobWarnings(not held) = %q", got)
+	n := []string{"running as root", source.AllInterfacesNote, "over 2h of CPU time used", "running for over 90 days"}
+	if got := socketNotes(n); !slices.Equal(got, []string{source.AllInterfacesNote}) {
+		t.Errorf("socketNotes = %q, want the socket's alone", got)
 	}
 }

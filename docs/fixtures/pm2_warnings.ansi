@@ -1,0 +1,4 @@
+[94mProcess[0m     : [92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
+[94mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+[91mWarnings[0m    :
+  • Process is running from a deleted binary (potential library injection or pending update)

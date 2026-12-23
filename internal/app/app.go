@@ -70,7 +70,7 @@ func _genExamples() string {
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, listening on all interfaces, restarts, ...)
+  # Show only warnings (deleted binary, restarts, stopped, ...) and notes
   witr dockerd --warnings
 
   # Display only environment variables of the process
@@ -206,7 +206,7 @@ func init() {
 	addPathsFlag(rootCmd.Flags(), "file", "f", "file(s) held open by a process (repeatable)")
 	rootCmd.Flags().StringSliceP("container", "c", nil, "container(s) to look up (repeatable)")
 	addOutputFlags(rootCmd)
-	rootCmd.Flags().Bool("warnings", false, "show only warnings")
+	rootCmd.Flags().Bool("warnings", false, "show only warnings and notes")
 	rootCmd.Flags().Bool("env", false, "show environment variables for the process")
 	rootCmd.Flags().BoolP("exact", "x", false, "match the whole name, or a whole command-line argument (no substring search)")
 	rootCmd.Flags().BoolP("interactive", "i", false, "interactive mode (TUI)")
@@ -1378,27 +1378,27 @@ func addSocketInfo(res *model.Result, t model.Target) {
 // processes publishing it, when the target was a port they listen on.
 func renderContainerMatch(outw io.Writer, outp output.Printer, t model.Target, label string, match *model.ContainerMatch, flags appFlags, multiMode bool, jsonResults *[]string, note string) int {
 	colorEnabled := useColor(flags, outw)
-	warnings := source.ContainerWarnings(match)
+	warnings, notes := source.ContainerWarnings(match), source.ContainerNotes(match)
 	code := ExitOK
 	if len(warnings) > 0 {
 		code = ExitWarnings
 	}
 	switch {
 	case flags.json:
-		jsonStr, err := output.ContainerFallbackToJSON(label, match, warnings, note)
+		jsonStr, err := output.ContainerFallbackToJSON(label, match, warnings, notes, note)
 		if c := emitJSONResult(outw, t, jsonStr, err, multiMode, jsonResults); c != ExitOK {
 			return c
 		}
 	case flags.warn:
-		output.RenderContainerFallbackWarnings(outw, match, warnings, colorEnabled)
+		output.RenderContainerFallbackWarnings(outw, match, warnings, notes, colorEnabled)
 	case flags.tree:
 		output.RenderContainerFallbackTree(outw, match, colorEnabled)
 	case flags.short:
 		output.RenderContainerFallbackShort(outw, label, match, colorEnabled)
 	case note != "":
-		output.RenderProxiedContainer(outw, label, match, warnings, colorEnabled, flags.verbose, note)
+		output.RenderProxiedContainer(outw, label, match, warnings, notes, colorEnabled, flags.verbose, note)
 	default:
-		output.RenderContainerFallback(outw, label, match, warnings, colorEnabled, flags.verbose)
+		output.RenderContainerFallback(outw, label, match, warnings, notes, colorEnabled, flags.verbose)
 	}
 	return code
 }

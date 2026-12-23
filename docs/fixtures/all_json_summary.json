@@ -1,8 +1,8 @@
 {
-  "CapturedAt": "2026-12-23T10:23:52.488Z",
+  "CapturedAt": "2026-12-23T10:37:47.242Z",
   "Hostname": "webbox",
   "Version": "v0.4.0",
-  "BootedAt": "2026-12-02T10:23:52.488Z",
+  "BootedAt": "2026-12-02T10:37:47.242Z",
   "Total": 26,
   "Sources": [
     {
@@ -29,9 +29,7 @@
         1202,
         1203
       ],
-      "WarningPIDs": [
-        1201
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "nginx"
       ]
@@ -45,10 +43,7 @@
         40122,
         40140
       ],
-      "WarningPIDs": [
-        711,
-        40122
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "sshd"
       ]
@@ -61,10 +56,7 @@
         1450,
         3120
       ],
-      "WarningPIDs": [
-        1450,
-        3120
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "containerd",
         "containerd-shim"
@@ -91,9 +83,7 @@
       "PIDs": [
         33871
       ],
-      "WarningPIDs": [
-        33871
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "unattended-upgr"
       ]
@@ -105,9 +95,7 @@
       "PIDs": [
         690
       ],
-      "WarningPIDs": [
-        690
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "cron"
       ]
@@ -119,9 +107,7 @@
       "PIDs": [
         1480
       ],
-      "WarningPIDs": [
-        1480
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "dockerd"
       ]
@@ -133,7 +119,9 @@
       "PIDs": [
         5034
       ],
-      "WarningPIDs": [],
+      "WarningPIDs": [
+        5034
+      ],
       "Commands": [
         "PM2 v5.3.1: God"
       ]
@@ -145,9 +133,7 @@
       "PIDs": [
         402
       ],
-      "WarningPIDs": [
-        402
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "systemd-journald"
       ]
@@ -159,9 +145,7 @@
       "PIDs": [
         455
       ],
-      "WarningPIDs": [
-        455
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "systemd-logind"
       ]
@@ -175,9 +159,7 @@
         14290,
         40141
       ],
-      "WarningPIDs": [
-        8123
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "python3",
         "ngrok",
@@ -191,9 +173,7 @@
       "PIDs": [
         3141
       ],
-      "WarningPIDs": [
-        3141
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "gunicorn"
       ]
@@ -205,9 +185,7 @@
       "PIDs": [
         1
       ],
-      "WarningPIDs": [
-        1
-      ],
+      "WarningPIDs": [],
       "Commands": [
         "systemd"
       ]

@@ -1,8 +1,8 @@
 {
-  "CapturedAt": "2026-12-23T10:23:52.488Z",
+  "CapturedAt": "2026-12-23T10:37:47.242Z",
   "Hostname": "devbox",
   "Version": "v0.4.0",
-  "BootedAt": "2026-12-20T10:23:52.488Z",
+  "BootedAt": "2026-12-20T10:37:47.242Z",
   "Total": 20,
   "Filters": {
     "Warnings": true
@@ -11,48 +11,8 @@
     {
       "PID": 1,
       "Command": "systemd",
-      "Source": {
-        "Type": "init",
-        "Name": "systemd"
-      },
-      "Warnings": [
-        "Process is running as root"
-      ],
+      "Context": true,
       "Children": [
-        {
-          "PID": 700,
-          "Command": "sshd",
-          "Source": {
-            "Type": "systemd",
-            "Name": "sshd.service"
-          },
-          "Warnings": [
-            "Process is listening on all interfaces",
-            "Process is running as root"
-          ]
-        },
-        {
-          "PID": 900,
-          "Command": "containerd",
-          "Source": {
-            "Type": "systemd",
-            "Name": "containerd.service"
-          },
-          "Warnings": [
-            "Process is running as root"
-          ]
-        },
-        {
-          "PID": 950,
-          "Command": "dockerd",
-          "Source": {
-            "Type": "systemd",
-            "Name": "docker.service"
-          },
-          "Warnings": [
-            "Process is running as root"
-          ]
-        },
         {
           "PID": 2200,
           "Command": "systemd",
@@ -68,28 +28,6 @@
                   "Command": "bash",
                   "Context": true,
                   "Children": [
-                    {
-                      "PID": 2400,
-                      "Command": "node",
-                      "Source": {
-                        "Type": "shell",
-                        "Name": "bash"
-                      },
-                      "Warnings": [
-                        "Process is listening on all interfaces"
-                      ]
-                    },
-                    {
-                      "PID": 6001,
-                      "Command": "ffmpeg",
-                      "Source": {
-                        "Type": "shell",
-                        "Name": "bash"
-                      },
-                      "Warnings": [
-                        "Process has used over 2h of CPU time"
-                      ]
-                    },
                     {
                       "PID": 6100,
                       "Command": "build.sh",

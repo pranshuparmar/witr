@@ -76,3 +76,36 @@ func TestFormatDetailLabel(t *testing.T) {
 		t.Errorf("formatDetailLabel(\"custom-key\") = %q, want it to contain the key", got)
 	}
 }
+
+// Notes are one line: after the sockets in the report, after the warnings in
+// --warnings, whether or not there are warnings.
+func TestRenderNotes(t *testing.T) {
+	p := model.Process{PID: 7, Command: "sshd", Cmdline: "sshd -D", Sockets: []model.Socket{{Protocol: "TCP", Address: "0.0.0.0", Port: 22, State: "LISTEN"}}}
+	r := model.Result{Process: p, Ancestry: []model.Process{p}, Notes: []string{"running as root", "listening\non all interfaces"}}
+	line := `Notes       : running as root, listening\non all interfaces` + "\n"
+
+	var report, only, colored bytes.Buffer
+	RenderStandard(&report, r, false, false)
+	if !strings.HasSuffix(report.String(), "(TCP | LISTENING)\n\n"+line) {
+		t.Errorf("report should end with the sockets and the notes:\n%s", report.String())
+	}
+	RenderWarnings(&only, r, false)
+	if !strings.HasSuffix(only.String(), "Warnings    : No warnings.\n"+line) {
+		t.Errorf("--warnings without a warning:\n%s", only.String())
+	}
+	r.Warnings = []string{"Process is a zombie (defunct)"}
+	report.Reset()
+	only.Reset()
+	RenderStandard(&report, r, false, false)
+	if !strings.HasSuffix(report.String(), "\n\n"+line+"\nWarnings    :\n  • Process is a zombie (defunct)\n") {
+		t.Errorf("report should give the notes before the warnings:\n%s", report.String())
+	}
+	RenderWarnings(&only, r, false)
+	if !strings.HasSuffix(only.String(), "  • Process is a zombie (defunct)\n"+line) {
+		t.Errorf("--warnings with a warning:\n%s", only.String())
+	}
+	RenderWarnings(&colored, r, true)
+	if !strings.Contains(colored.String(), string(ColorDimYellow)+"Notes"+string(ColorReset)+"       : running") {
+		t.Errorf("colored notes:\n%q", colored.String())
+	}
+}

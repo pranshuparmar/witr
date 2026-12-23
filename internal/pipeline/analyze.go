@@ -75,7 +75,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		}
 	}
 
-	// Resolve the target container's details and healthcheck; the warning only
+	// Resolve the target container's details and healthcheck; the note only
 	// fires when the runtime confirms none is configured.
 	var container *model.ContainerMatch
 	if proc.ContainerID != "" && !cfg.SkipContainerDetails {
@@ -142,6 +142,11 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		restartCount = container.RestartCount
 	}
 
+	warnings, notes := source.Warnings(ancestry, restartCount, src.Type), source.Notes(ancestry, src.Type)
+	if heldForJob {
+		warnings, notes = nil, socketNotes(notes)
+	}
+
 	res := model.Result{
 		Target:          cfg.Target,
 		ResolvedTarget:  resolvedTarget,
@@ -149,7 +154,8 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		RestartCount:    restartCount,
 		Ancestry:        ancestry,
 		Source:          src,
-		Warnings:        jobWarnings(source.Warnings(ancestry, restartCount, src.Type), heldForJob),
+		Warnings:        warnings,
+		Notes:           notes,
 		Container:       container,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
@@ -184,12 +190,10 @@ func socketsOnPort(socks []model.Socket, port int) []model.Socket {
 	return on
 }
 
-// jobWarnings keeps, for a port launchd holds for a job that isn't running,
-// only the warning about the job's socket: the rest are about launchd itself
-// (root for every job, its CPU time, how long it has run), not the job.
-func jobWarnings(w []string, heldForJob bool) []string {
-	if !heldForJob {
-		return w
-	}
-	return slices.DeleteFunc(w, func(s string) bool { return s != source.AllInterfacesWarning })
+// socketNotes keeps, for a port launchd holds for a job that isn't running,
+// only the note about the job's socket. The rest, and any warning, are about
+// launchd itself (root for every job, its CPU time, how long it has run), not
+// the job.
+func socketNotes(n []string) []string {
+	return slices.DeleteFunc(n, func(s string) bool { return s != source.AllInterfacesNote })
 }

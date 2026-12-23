@@ -302,16 +302,16 @@ func TestCronLogsOnRcD(t *testing.T) {
 	}
 }
 
-// A program supervisord starts in "/" by default isn't suspicious for it.
-func TestWarningsSupervisorRootWorkingDir(t *testing.T) {
+// supervisord starts programs in "/" by default, so there it's no note.
+func TestNotesSupervisorRootWorkingDir(t *testing.T) {
 	chain := []model.Process{
 		{PID: 1, Command: "systemd"},
 		{PID: cronPID, Command: "supervisord", Cmdline: "/usr/bin/python3 /usr/bin/supervisord -n"},
 		{PID: jobPID, Command: "worker", Cmdline: "/srv/worker", WorkingDir: "/"},
 	}
-	for _, w := range Warnings(chain, 0, model.SourceSupervisor) {
+	for _, w := range Notes(chain, model.SourceSupervisor) {
 		if strings.Contains(w, "working directory") {
-			t.Errorf("unexpected warning %q", w)
+			t.Errorf("unexpected note %q", w)
 		}
 	}
 }

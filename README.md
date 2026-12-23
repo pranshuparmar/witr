@@ -671,8 +671,8 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 AI coding agents (Claude Code, Codex, Cursor and others) regularly run into ports that are already in use, leftover dev servers and confusing containers, and work around them by chaining `lsof`, `ps`, `netstat` and `docker ps`. witr answers the same questions in one command, and two things make it easy for an agent to use:
 
-- **`--json`** prints the full report (the process, its ancestry chain, the source that started it and any warnings), and a failed lookup as `{Target, Error}`. `witr all --json` does the same for every process at once, or every one matching a name or filter. Every shape is listed in [8.3 JSON Output](#83-json-output).
-- **Exit codes** say what happened without parsing any text (see [8.1 Exit Codes](#81-exit-codes)). Exit code `1` means the process was found and has warnings; it is not a failure.
+- **`--json`** prints the full report (the process, its ancestry chain, the source that started it and any warnings and notes), and a failed lookup as `{Target, Error}`. `witr all --json` does the same for every process at once, or every one matching a name or filter. Every shape is listed in [8.3 JSON Output](#83-json-output).
+- **Exit codes** say what happened without parsing any text (see [8.1 Exit Codes](#81-exit-codes)). Exit code `1` means the process was found and has warnings, signs that something is wrong with it; it is not a failure of witr. Notes, such as running as root, never change the exit code.
 
 Add a short note like this to your project's agent instructions (`AGENTS.md`, `CLAUDE.md` or similar):
 
@@ -891,8 +891,7 @@ Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
 
-Warnings    :
-  • Process is running as root
+Notes       : running as root
 ```
 
 `--file` finds the processes holding a file open: a lock file, a log, a named pipe, a program that is running (what "Text file busy" is about; the file itself, so a container's program at the same path isn't counted), or the server behind a Unix socket (the server and the connections it accepted, not its clients).
@@ -927,9 +926,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 Looks up a container by name, ID, image, command or Compose project/service in every runtime witr finds. When the container runs inside a VM (Docker Desktop, a Podman machine, Apple's `container`), witr shows the runtime's view of it instead.
@@ -968,18 +965,27 @@ Target flags repeat and mix, results follow the order you typed them, and every 
 
 ### 6.8 Warnings, Verbose and JSON
 
-Warnings close the standard report (see 6.6). `--warnings` shows only them:
+The standard report ends with notes and warnings, when there are any. Notes are facts worth knowing that are normal for many processes, such as running as root (see 6.6). Warnings are signs that something is wrong, and make witr exit `1`. `--warnings` shows only the two:
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on all interfaces
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+Here Node.js was updated while PM2 kept running, so PM2 still runs the old copy.
 
 <details>
 <summary><strong><code>--verbose</code></strong>: adds CPU, memory, I/O, open files and locks, file descriptors, threads and child processes to the standard report</summary>
@@ -1076,27 +1082,27 @@ Snapshot    : webbox · Sun 2026-11-29 10:15:02 +00:00
 
 systemd · 20 processes
   postgresql@16-main.service      4  postgres
-  nginx.service                   3  nginx  ⚠ 1
-  ssh.service                     3  sshd  ⚠ 2
-  containerd.service              2  containerd, containerd-shim  ⚠ 2
+  nginx.service                   3  nginx
+  ssh.service                     3  sshd
+  containerd.service              2  containerd, containerd-shim
   session-3.scope                 2  rsync, ssh
-  apt-daily-upgrade.service       1  unattended-upgr  ⚠ 1
-  cron.service                    1  cron  ⚠ 1
-  docker.service                  1  dockerd  ⚠ 1
-  pm2-deploy.service              1  PM2 v5.3.1: God
-  systemd-journald.service        1  systemd-journald  ⚠ 1
-  systemd-logind.service          1  systemd-logind  ⚠ 1
+  apt-daily-upgrade.service       1  unattended-upgr
+  cron.service                    1  cron
+  docker.service                  1  dockerd
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
+  systemd-journald.service        1  systemd-journald
+  systemd-logind.service          1  systemd-logind
 ssh · 3 processes
-  sshd                            3  python3, ngrok, bash  ⚠ 1
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
-  systemd                         1  systemd  ⚠ 1
+  systemd                         1  systemd
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 13 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
 `--summary --tree` draws every process as one tree, labelled with what started each one where that changes:
@@ -1108,36 +1114,36 @@ witr all --summary --tree
 ```
 Snapshot    : webbox · Sun 2026-11-29 10:15:02 +00:00
 
-systemd (pid 1)  init: systemd  ⚠ 1
-├─ systemd-journald (pid 402)  systemd: systemd-journald.service  ⚠ 1
-├─ systemd-logind (pid 455)  systemd: systemd-logind.service  ⚠ 1
-├─ cron (pid 690)  systemd: cron.service  ⚠ 1
-├─ sshd (pid 711)  systemd: ssh.service  ⚠ 2
-│  └─ sshd (pid 40122)  ⚠ 1
+systemd (pid 1)  init: systemd
+├─ systemd-journald (pid 402)  systemd: systemd-journald.service
+├─ systemd-logind (pid 455)  systemd: systemd-logind.service
+├─ cron (pid 690)  systemd: cron.service
+├─ sshd (pid 711)  systemd: ssh.service
+│  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  ⚠ 1
+│           ├─ python3 (pid 8123)
 │           └─ ngrok (pid 14290)
-├─ nginx (pid 1201)  systemd: nginx.service  ⚠ 2
+├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
-├─ containerd (pid 1450)  systemd: containerd.service  ⚠ 1
-├─ dockerd (pid 1480)  systemd: docker.service  ⚠ 2
+├─ containerd (pid 1450)  systemd: containerd.service
+├─ dockerd (pid 1480)  systemd: docker.service
 ├─ postgres (pid 2010)  systemd: postgresql@16-main.service
 │  ├─ postgres (pid 2011)
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
-├─ containerd-shim (pid 3120)  systemd: containerd.service  ⚠ 1
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+├─ containerd-shim (pid 3120)  systemd: containerd.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
 │     └─ ssh (pid 27311)
-└─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service  ⚠ 1
+└─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 13 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
 Without `--summary`, each process gets the main command's output under a divider, as with multiple inputs: the full report, or `--short` (one line each), `--tree`, `--warnings` (only processes with warnings) or `--env`. Some uses:
@@ -1172,7 +1178,7 @@ witr keeps no history: storing and comparing snapshots is up to you. See [7.1](#
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
 Positional arguments are process names, matched as substrings. A process is found by its own name first, and by its command line (a script's name, an argument) only when no process has that name. `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`). On Linux and FreeBSD it also takes the start of a longer name as the kernel keeps it, as `ps`, `top` and `pgrep` show it: 15 characters on Linux (`systemd-resolve` for `systemd-resolved`), 19 on FreeBSD.
@@ -1227,7 +1233,7 @@ witr returns meaningful exit codes for use in scripts, CI pipelines, and monitor
 
 | Code | Meaning |
 |------|---------|
-| 0 | Clean: process found, no warnings |
+| 0 | Clean: process found, no warnings (it may have notes) |
 | 1 | Warnings: process found but has one or more warnings |
 | 2 | Not found: no matching process, service or container, or none you may see (the message then says so) |
 | 3 | Permission denied: insufficient privileges, or a container runtime that refuses you, so witr can't tell whether the container exists (retry with sudo; see [9.2](#92-permissions-note)) |
@@ -1237,7 +1243,7 @@ witr returns meaningful exit codes for use in scripts, CI pipelines, and monitor
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).
 
-`witr all` exits `0` whenever it ran, since almost every machine has a process with warnings. It exits `2` when its names, `--pid`, `--port`, `--file` or `--container` match no process (`3` when a port's owner or a file's holder is hidden from you, a container runtime refuses you, or a process can't be read), `4` on bad input, and `5` (or `3`) when it can't read the process list. With `--json`, stdout is always the snapshot document, with the reason in `Errors`.
+`witr all` exits `0` whenever it ran, with or without warnings. It exits `2` when its names, `--pid`, `--port`, `--file` or `--container` match no process (`3` when a port's owner or a file's holder is hidden from you, a container runtime refuses you, or a process can't be read), `4` on bad input, and `5` (or `3`) when it can't read the process list. With `--json`, stdout is always the snapshot document, with the reason in `Errors`.
 
 #### Example Usage:
 
@@ -1308,22 +1314,27 @@ Only **one primary source** is selected. If the original parent has exited and n
 
 #### Warnings
 
-Non‑blocking observations:
+Signs that something is wrong. Any of them makes witr exit `1` (or `6` when what started the process can't be traced):
 
-- Process is a zombie (defunct) or stopped (T state; suspended on Windows)
-- Process has used over 2 hours of CPU time since it started, or is using high memory (>1GB RSS)
-- Process is listening on all interfaces (0.0.0.0 or ::), whether or not any of them is public
-- Process is running as root
-- Dangerous Linux capabilities on a non-root process (CAP_SYS_ADMIN, CAP_SYS_PTRACE, etc.)
+- Process is a zombie (defunct) or stopped (T state)
 - Service or container has restarted more than 5 times
 - No known supervisor or service manager detected
 - Original parent process has exited, so what started the process can't be traced (shown instead of the one above)
-- Process has been running for over 90 days
-- Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started, sshd's own processes aside)
 - Process is running an executable from a temporary directory (`/tmp`, `/var/tmp`, `/dev/shm` or macOS's per-user `/var/folders/…/T`; not an AppImage's own mount, or an app macOS runs from its App Translocation mount after it was opened from Downloads)
-- Container has no healthcheck configured
 - Process is running from a deleted binary
 - Library injection indicators (`LD_PRELOAD` on Linux and FreeBSD, `DYLD_*` on macOS)
+
+#### Notes
+
+Facts worth knowing that are normal for many processes, on one line. They don't change the exit code, and `witr all` doesn't count or mark them:
+
+- Running as root, or on Linux, elevated capabilities on a non-root process (CAP_SYS_ADMIN, CAP_SYS_PTRACE, etc.)
+- Listening on all interfaces (0.0.0.0 or ::), whether or not any of them is public
+- Working directory in `/tmp` or `/var/tmp`, or `/` for a process no service manager started (sshd's own processes aside)
+- Over 2 hours of CPU time used since it started, or over 1 GB of memory in use
+- Running for over 90 days
+- No healthcheck configured for its container
+- Suspended, on Windows, which does this to background apps itself
 
 ---
 
@@ -1332,23 +1343,23 @@ Non‑blocking observations:
 `--json` is meant for scripts and tools, and its output is a contract:
 
 - **Stable:** field names, what they mean, and their types. Releases may add fields, so ignore any you don't recognise.
-- **Not part of the contract:** field order, whitespace, and the wording of human-readable text (`Error`, `Note`, `Description` and warning messages). Match on fields and exit codes, not on sentences.
+- **Not part of the contract:** field order, whitespace, and the wording of human-readable text (`Error`, `Note`, `Notes`, `Description` and warning messages). Match on fields and exit codes, not on sentences.
 - **Empty values** may be `null`, an empty list, or left out.
 - **`Forked`** (on each process) is `forked` when its parent isn't PID 1, `not-forked` when it is (or the process is itself the init system: `systemd`, `launchd`, `init`), and always `unknown` on Windows. It doesn't say whether the process put itself in the background: a service systemd started reads `not-forked`.
 - **Breaking changes** (renaming, removing or retyping a field) only ship in a release whose notes call them out. A test pins every field of every shape, so an accidental rename fails the build.
 
 | Command | Output |
 |---------|--------|
-| `witr <target> --json` | The full report: `Target`, `Process`, `Ancestry`, `Source`, `Warnings` and the rest. Environment variables are left out: use `--env --json` |
+| `witr <target> --json` | The full report: `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` (left out when there are none) and the rest. Environment variables are left out: use `--env --json` |
 | `--short --json` | A list of `{PID, Command}` from the top of the chain to the process, with `PPID` and `ParentExited` where the process that started it has exited; the process's own entry also names the `Target` it answers |
 | `--tree --json` | `{Target, Ancestry, Children}`, each a list of the same entries |
-| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
+| `--warnings --json` | `{Target, PID, Process, Command, Warnings, Notes}` |
 | `--env --json` | `{Target, PID, Process, Command, Env}` |
-| A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`; here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}` |
+| A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Notes, Note}`; here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}`, and `Note` says why only the container is shown |
 | A name or file that several processes of one program match | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}` (with `--short`, on the process's own entry) |
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every match, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to |
 | Several targets | A list of the above, one entry per target, in the order given |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes` has one entry per process, in PID order, in the shape of the mode used (the `--short`, `--tree`, `--warnings` and `--env` ones without `Target`; the full report's `Target` is the PID, or the `--port` that launchd holds for a job, on macOS). `Total` counts every process before filtering; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start; `Notes` says what the results may miss for lack of access |
+| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes` has one entry per process, in PID order, in the shape of the mode used (the `--short`, `--tree`, `--warnings` and `--env` ones without `Target`; the full report's `Target` is the PID, or the `--port` that launchd holds for a job, on macOS). `Total` counts every process before filtering; `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start; the document's own `Notes` says what the results may miss for lack of access (each process's `Notes` are about that process) |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |
 | `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Children}`, with `PPID` and `ParentExited` where the parent exited, and `Context` on ancestors shown only to connect the processes that matched |
 
@@ -1405,7 +1416,7 @@ Non‑blocking observations:
 | Open Files / Handles | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS: the count and the first ten. Windows and FreeBSD: count only. |
 | File Locks | ✅ | ✅ | ❌ | ✅ | macOS: without Full Disk Access, files in privacy-protected folders (Desktop, Documents, Downloads, iCloud), on other volumes or on network file systems aren't checked; a note counts them. FreeBSD: 13.2 and later; a jail isn't shown locks on file systems it can't see, and a note says so. |
 | Deleted binary detection | ✅ | ✅ | ✅ | ✅ | Warns if executable is missing. |
-| Capability warnings | ✅ | ❌ | ❌ | ❌ | Warns about dangerous capabilities on non-root processes. |
+| Capability notes | ✅ | ❌ | ❌ | ❌ | Notes elevated capabilities on non-root processes. |
 | Security context | ✅ | ✅ | ✅ | ✅ | Linux: AppArmor profile or SELinux context; macOS: App Sandbox, hardened runtime; Windows: integrity level (elevated, system, low); FreeBSD: Capsicum capability mode, MAC label. |
 | **Context** |
 | Git repo/branch detection | ✅ | ✅ | ✅ | ✅ | |
@@ -1468,7 +1479,7 @@ To see details of other users' processes and of system services, run the termina
 .\witr.exe [your arguments]
 ```
 
-Windows doesn't say whether a UDP socket is connected, so a UDP socket on port 49152 or above, the range Windows gives clients, isn't counted as listening (no all-interfaces warning, no `witr all --listening` match).
+Windows doesn't say whether a UDP socket is connected, so a UDP socket on port 49152 or above, the range Windows gives clients, isn't counted as listening (no all-interfaces note, no `witr all --listening` match).
 
 ---
 

@@ -1,17 +1,16 @@
-Snapshot    : webbox · Wed 2026-12-23 10:23:52 +00:00
+Snapshot    : webbox · Wed 2026-12-23 10:37:47 +00:00
 
 systemd (pid 1)
-├─ sshd (pid 711)  systemd: ssh.service  ⚠ 2
+├─ sshd (pid 711)  systemd: ssh.service
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)
-│           ├─ python3 (pid 8123)  ssh: sshd  ⚠ 1
+│           ├─ python3 (pid 8123)  ssh: sshd
 │           └─ ngrok (pid 14290)  ssh: sshd
-├─ nginx (pid 1201)  systemd: nginx.service  ⚠ 2
-├─ dockerd (pid 1480)  systemd: docker.service  ⚠ 2
+├─ nginx (pid 1201)  systemd: nginx.service
+├─ dockerd (pid 1480)  systemd: docker.service
 ├─ postgres (pid 2010)  systemd: postgresql@16-main.service
 └─ PM2 v5.3.1: God (pid 5034)
    └─ node (pid 14233)  supervisor: pm2
 
 Processes   : 7 of 26 match
-Warnings    : 4 processes with warnings (witr all --warnings)

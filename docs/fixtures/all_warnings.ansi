@@ -1,85 +1,9 @@
-[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:23:52 +00:00
+[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:37:47 +00:00
 
-[96m----- [pid: 1] -----[0m
-[94mProcess[0m     : [92msystemd[0m ([90mpid 1[0m)
-[94mCommand[0m     : /sbin/init
+[96m----- [pid: 5034] -----[0m
+[94mProcess[0m     : [92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
+[94mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
 [91mWarnings[0m    :
-  • Process is running as root
+  • Process is running from a deleted binary (potential library injection or pending update)
 
-[96m----- [pid: 402] -----[0m
-[94mProcess[0m     : [92msystemd-journald[0m ([90mpid 402[0m)
-[94mCommand[0m     : /lib/systemd/systemd-journald
-[91mWarnings[0m    :
-  • Process is running as root
-
-[96m----- [pid: 455] -----[0m
-[94mProcess[0m     : [92msystemd-logind[0m ([90mpid 455[0m)
-[94mCommand[0m     : /lib/systemd/systemd-logind
-[91mWarnings[0m    :
-  • Process is running as root
-
-[96m----- [pid: 690] -----[0m
-[94mProcess[0m     : [92mcron[0m ([90mpid 690[0m)
-[94mCommand[0m     : /usr/sbin/cron -f -P
-[91mWarnings[0m    :
-  • Process is running as root
-
-[96m----- [pid: 711] -----[0m
-[94mProcess[0m     : [92msshd[0m ([90mpid 711[0m)
-[94mCommand[0m     : sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
-[91mWarnings[0m    :
-  • Process is listening on all interfaces
-  • Process is running as root
-
-[96m----- [pid: 1201] -----[0m
-[94mProcess[0m     : [92mnginx[0m ([90mpid 1201[0m)
-[94mCommand[0m     : nginx: master process /usr/sbin/nginx -g daemon off;
-[91mWarnings[0m    :
-  • Process is listening on all interfaces
-  • Process is running as root
-
-[96m----- [pid: 1450] -----[0m
-[94mProcess[0m     : [92mcontainerd[0m ([90mpid 1450[0m)
-[94mCommand[0m     : /usr/bin/containerd
-[91mWarnings[0m    :
-  • Process is running as root
-
-[96m----- [pid: 1480] -----[0m
-[94mProcess[0m     : [92mdockerd[0m ([90mpid 1480[0m)
-[94mCommand[0m     : /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
-[91mWarnings[0m    :
-  • Process is listening on all interfaces
-  • Process is running as root
-
-[96m----- [pid: 3120] -----[0m
-[94mProcess[0m     : [92mcontainerd-shim[0m ([90mpid 3120[0m)
-[94mCommand[0m     : /usr/bin/containerd-shim-runc-v2 -namespace moby -id 7c41e0b9a2d3f4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9 -address /run/containerd/containerd.sock
-[91mWarnings[0m    :
-  • Process is running as root
-
-[96m----- [pid: 3141] -----[0m
-[94mProcess[0m     : [92mgunicorn[0m ([90mpid 3141[0m)
-[94mCommand[0m     : /usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2
-[91mWarnings[0m    :
-  • Process is running as root
-  • Container has no healthcheck configured
-
-[96m----- [pid: 8123] -----[0m
-[94mProcess[0m     : [92mpython3[0m ([90mpid 8123[0m)
-[94mCommand[0m     : python3 -m http.server 8000
-[91mWarnings[0m    :
-  • Process is listening on all interfaces
-
-[96m----- [pid: 33871] -----[0m
-[94mProcess[0m     : [92munattended-upgr[0m ([90mpid 33871[0m)
-[94mCommand[0m     : /usr/bin/python3 /usr/bin/unattended-upgrade --download-only
-[91mWarnings[0m    :
-  • Process is running as root
-
-[96m----- [pid: 40122] -----[0m
-[94mProcess[0m     : [92msshd[0m ([90mpid 40122[0m)
-[94mCommand[0m     : sshd: deploy [priv]
-[91mWarnings[0m    :
-  • Process is running as root
-
-[94mProcesses[0m   : 13 of 26 match
+[94mProcesses[0m   : 1 of 26 match

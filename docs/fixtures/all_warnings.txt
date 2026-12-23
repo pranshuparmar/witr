@@ -1,85 +1,9 @@
-Snapshot    : webbox · Wed 2026-12-23 10:23:52 +00:00
+Snapshot    : webbox · Wed 2026-12-23 10:37:47 +00:00
 
------ [pid: 1] -----
-Process     : systemd (pid 1)
-Command     : /sbin/init
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
 Warnings    :
-  • Process is running as root
+  • Process is running from a deleted binary (potential library injection or pending update)
 
------ [pid: 402] -----
-Process     : systemd-journald (pid 402)
-Command     : /lib/systemd/systemd-journald
-Warnings    :
-  • Process is running as root
-
------ [pid: 455] -----
-Process     : systemd-logind (pid 455)
-Command     : /lib/systemd/systemd-logind
-Warnings    :
-  • Process is running as root
-
------ [pid: 690] -----
-Process     : cron (pid 690)
-Command     : /usr/sbin/cron -f -P
-Warnings    :
-  • Process is running as root
-
------ [pid: 711] -----
-Process     : sshd (pid 711)
-Command     : sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
-Warnings    :
-  • Process is listening on all interfaces
-  • Process is running as root
-
------ [pid: 1201] -----
-Process     : nginx (pid 1201)
-Command     : nginx: master process /usr/sbin/nginx -g daemon off;
-Warnings    :
-  • Process is listening on all interfaces
-  • Process is running as root
-
------ [pid: 1450] -----
-Process     : containerd (pid 1450)
-Command     : /usr/bin/containerd
-Warnings    :
-  • Process is running as root
-
------ [pid: 1480] -----
-Process     : dockerd (pid 1480)
-Command     : /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
-Warnings    :
-  • Process is listening on all interfaces
-  • Process is running as root
-
------ [pid: 3120] -----
-Process     : containerd-shim (pid 3120)
-Command     : /usr/bin/containerd-shim-runc-v2 -namespace moby -id 7c41e0b9a2d3f4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9 -address /run/containerd/containerd.sock
-Warnings    :
-  • Process is running as root
-
------ [pid: 3141] -----
-Process     : gunicorn (pid 3141)
-Command     : /usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
-
------ [pid: 8123] -----
-Process     : python3 (pid 8123)
-Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on all interfaces
-
------ [pid: 33871] -----
-Process     : unattended-upgr (pid 33871)
-Command     : /usr/bin/python3 /usr/bin/unattended-upgrade --download-only
-Warnings    :
-  • Process is running as root
-
------ [pid: 40122] -----
-Process     : sshd (pid 40122)
-Command     : sshd: deploy [priv]
-Warnings    :
-  • Process is running as root
-
-Processes   : 13 of 26 match
+Processes   : 1 of 26 match

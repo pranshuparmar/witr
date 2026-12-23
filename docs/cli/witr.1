@@ -71,13 +71,13 @@ witr explains why a process is running, found by name, PID, port, container or o
 
 .PP
 \fB--warnings\fP[=false]
-	show only warnings
+	show only warnings and notes
 
 
 .SH EXIT STATUS
 .TP
 \fB0\fP
-Clean: process found, no warnings
+Clean: process found, no warnings (it may have notes)
 .TP
 \fB1\fP
 Warnings: process found but has one or more warnings
@@ -124,7 +124,7 @@ With several targets, the most severe result wins. Cause unknown ranks above war
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, listening on all interfaces, restarts, ...)
+  # Show only warnings (deleted binary, restarts, stopped, ...) and notes
   witr dockerd --warnings
 
   # Display only environment variables of the process

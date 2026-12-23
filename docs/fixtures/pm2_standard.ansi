@@ -3,7 +3,7 @@
 [94mProcess[0m     : [92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
 [94mUser[0m        : deploy
 [94mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
-[95mStarted[0m     : 5 days ago (Fri 2026-12-18 10:23:52 +00:00)
+[95mStarted[0m     : 5 days ago (Fri 2026-12-18 10:37:47 +00:00)
 [95mRestarts[0m    : 3 (policy: on-failure)
 
 [95mWhy It Exists[0m :
@@ -13,3 +13,6 @@
 [96mDescription[0m : PM2 process manager for user deploy
 [96mUnit File[0m   : /etc/systemd/system/pm2-deploy.service
 [96mLogs[0m        : journalctl -u pm2-deploy.service
+
+[91mWarnings[0m    :
+  • Process is running from a deleted binary (potential library injection or pending update)

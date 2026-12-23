@@ -1,0 +1,21 @@
+Target      : container shop-web-1
+
+Container   : shop-web-1 (id a1b2c3d4e5f6)
+Image       : nginx:1.27-alpine
+Compose File: /home/pranshu/projects/shop/docker-compose.yml
+Compose Dir : /home/pranshu/projects/shop
+Command     : nginx -g 'daemon off;'
+Started     : 2 hours ago (Wed 2026-12-23 08:37:47 +00:00)
+Created     : Wed 2026-12-23 08:36:07 +00:00
+Network     : shop_default
+
+Why It Exists :
+  docker → shop (docker-compose) → shop-web-1
+
+Source      : docker-compose: shop/web
+Logs        : docker logs shop-web-1
+Sockets     : 0.0.0.0:8080->80/tcp
+
+Notes       : no container healthcheck
+
+Note        : The owning process is not visible in this environment.

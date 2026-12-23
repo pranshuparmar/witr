@@ -131,6 +131,7 @@ FileContext.FileLimit number
 FileContext.LockNote string
 FileContext.LockedFiles[] string
 FileContext.OpenFiles number
+Notes[] string
 Process.CPUPercent number
 Process.Capabilities[] string
 Process.Children[] number
@@ -239,6 +240,7 @@ AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
 Command string
+Notes[] string
 PID number
 Process string
 Target.Type string
@@ -272,6 +274,7 @@ Logs string
 Mounts string
 Networks string
 Note string
+Notes[] string
 Ports string
 RestartCount number
 RestartPolicy string
@@ -472,6 +475,7 @@ Processes[].FileContext.FileLimit number
 Processes[].FileContext.LockNote string
 Processes[].FileContext.LockedFiles[] string
 Processes[].FileContext.OpenFiles number
+Processes[].Notes[] string
 Processes[].Process.CPUPercent number
 Processes[].Process.Capabilities[] string
 Processes[].Process.Children[] number
@@ -636,6 +640,7 @@ Filters.Warnings bool
 Hostname string
 Notes[] string
 Processes[].Command string
+Processes[].Notes[] string
 Processes[].PID number
 Processes[].Process string
 Processes[].Warnings[] string

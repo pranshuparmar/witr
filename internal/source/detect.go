@@ -11,7 +11,7 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-var suspiciousDirs = map[string]bool{"/": true, "/tmp": true, "/var/tmp": true}
+var unusualDirs = map[string]bool{"/": true, "/tmp": true, "/var/tmp": true}
 
 // serviceManagers start jobs in "/" unless told otherwise (systemd's,
 // launchd's and supervisord's default working directory), as daemons chdir
@@ -26,15 +26,15 @@ func isDaemon8(p model.Process) bool {
 	return p.Command == "daemon" && (p.Exe == "" || p.Exe == "/usr/sbin/daemon")
 }
 
-// suspiciousWorkingDir reports whether dir is a working directory to warn
-// about for a process started by st. macOS's /tmp and /var/tmp are links to
+// unusualWorkingDir reports whether dir is a working directory worth a note
+// for a process started by st. macOS's /tmp and /var/tmp are links to
 // /private/tmp and /private/var/tmp, which is what a process there reports.
-func suspiciousWorkingDir(dir string, st model.SourceType) bool {
+func unusualWorkingDir(dir string, st model.SourceType) bool {
 	dir = strings.TrimPrefix(dir, "/private")
 	if dir == "" {
 		return false
 	}
-	return suspiciousDirs[dir] && (dir != "/" || !serviceManagers[st])
+	return unusualDirs[dir] && (dir != "/" || !serviceManagers[st])
 }
 
 // tempDirs are folders anyone can write to and that don't last, so software
@@ -213,12 +213,10 @@ func parentExitedAt(ancestry []model.Process) int {
 	return -1
 }
 
-// RootWarning is the warning for a process running as root.
-const RootWarning = "Process is running as root"
-
-// AllInterfacesWarning is the warning for a socket listening on every
-// interface.
-const AllInterfacesWarning = "Process is listening on all interfaces"
+// AllInterfacesNote is the note for a socket listening on every interface.
+// All interfaces, not public: on a machine with only private addresses,
+// binding them all exposes nothing to the internet.
+const AllInterfacesNote = "listening on all interfaces"
 
 // Untraced reports whether a source of type st leaves what started the
 // process unknown. On Windows too: the session processes, whose launchers
@@ -360,8 +358,10 @@ func envSuspiciousWarnings(env []string) []string {
 	return warnings
 }
 
-// Warnings lists what is worth a look about the last process of p, started
-// by a source of type srcType, or by the one Detect finds when none is given.
+// Warnings lists what looks wrong with the last process of p, started by a
+// source of type srcType, or by the one Detect finds when none is given. What
+// is true of many healthy processes (running as root, a public port) is in
+// Notes instead: a warning makes witr exit 1.
 func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) []string {
 	if len(p) == 0 {
 		return nil
@@ -392,35 +392,9 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 	case "zombie":
 		w = append(w, "Process is a zombie (defunct)")
 	case "stopped":
-		if runtime.GOOS == "windows" {
-			w = append(w, "Process is suspended (all its threads are paused)")
-		} else {
+		// Windows suspends its own background apps, so there it's a note.
+		if runtime.GOOS != "windows" {
 			w = append(w, "Process is stopped (T state)")
-		}
-	case "high-cpu":
-		// Its CPU time since it started, not what it uses now.
-		w = append(w, "Process has used over 2h of CPU time")
-	case "high-mem":
-		w = append(w, "Process is using high memory (>1GB RSS)")
-	}
-
-	if IsPublicBind(last.Sockets) {
-		// All interfaces, not public: on a machine with only private
-		// addresses, binding them all exposes nothing to the internet.
-		w = append(w, AllInterfacesWarning)
-	}
-
-	if last.User == "root" {
-		w = append(w, RootWarning)
-	} else if len(last.Capabilities) > 0 {
-		var dangerous []string
-		for _, cap := range last.Capabilities {
-			if isDangerousCapability(cap) {
-				dangerous = append(dangerous, cap)
-			}
-		}
-		if len(dangerous) > 0 {
-			w = append(w, "Process has dangerous capabilities: "+strings.Join(dangerous, ", "))
 		}
 	}
 
@@ -432,30 +406,10 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		}
 	}
 
-	// Warn if process is very old (>90 days). A zero start time means we
-	// couldn't read it (e.g. protected Windows processes), not that the process
-	// is ancient — skip the warning rather than emit a false positive.
-	if !last.StartedAt.IsZero() && time.Since(last.StartedAt).Hours() > 90*24 {
-		w = append(w, "Process has been running for over 90 days")
-	}
-
-	// A container's working directory is a path inside the container's own
-	// filesystem (usually "/"), so this host-path check doesn't apply. sshd's
-	// own processes for a session stay in "/", as the daemon does; only what
-	// the login starts moves to the user's folder.
-	if suspiciousWorkingDir(last.WorkingDir, st) && last.ContainerID == "" &&
-		(last.WorkingDir != "/" || !isSSHDaemon(last.Command)) {
-		w = append(w, "Process is running from a suspicious working directory: "+last.WorkingDir)
-	}
-	// The same holds for its executable's path.
+	// Installed software doesn't run from a temporary folder. A container's
+	// path is inside its own filesystem, so the check doesn't apply there.
 	if inTempDir(last.Exe) && last.ContainerID == "" {
 		w = append(w, "Process is running an executable from a temporary directory: "+last.Exe)
-	}
-
-	// Warn only when the runtime confirms no healthcheck is configured. Unknown
-	// ("") — snap/flatpak, unprobed runtimes, non-Linux — does not warn.
-	if last.ContainerHealthcheck == "absent" {
-		w = append(w, "Container has no healthcheck configured")
 	}
 
 	// Warn if binary is deleted
@@ -468,3 +422,68 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 
 	return w
 }
+
+// Notes lists facts about the last process of p, started by a source of type
+// srcType, that are worth knowing and normal for many processes, as short
+// phrases for one line.
+func Notes(p []model.Process, srcType model.SourceType) []string {
+	if len(p) == 0 {
+		return nil
+	}
+	last := p[len(p)-1]
+	var n []string
+
+	if last.User == "root" {
+		n = append(n, "running as root")
+	} else {
+		var elevated []string
+		for _, cap := range last.Capabilities {
+			if isDangerousCapability(cap) {
+				elevated = append(elevated, cap)
+			}
+		}
+		if len(elevated) > 0 {
+			n = append(n, "elevated capabilities ("+strings.Join(elevated, ", ")+")")
+		}
+	}
+
+	if IsPublicBind(last.Sockets) {
+		n = append(n, AllInterfacesNote)
+	}
+
+	// A container's working directory is a path inside the container's own
+	// filesystem (usually "/"), so this host-path check doesn't apply. sshd's
+	// own processes for a session stay in "/", as the daemon does; only what
+	// the login starts moves to the user's folder.
+	if unusualWorkingDir(last.WorkingDir, srcType) && last.ContainerID == "" &&
+		(last.WorkingDir != "/" || !isSSHDaemon(last.Command)) {
+		n = append(n, "working directory "+last.WorkingDir)
+	}
+
+	switch last.Health {
+	case "stopped":
+		if runtime.GOOS == "windows" {
+			n = append(n, "suspended (all its threads are paused)")
+		}
+	case "high-cpu":
+		// Its CPU time since it started, not what it uses now.
+		n = append(n, "over 2h of CPU time used")
+	case "high-mem":
+		n = append(n, "over 1 GB of memory in use")
+	}
+
+	// A zero start time means we couldn't read it (e.g. protected Windows
+	// processes), not that the process is ancient.
+	if !last.StartedAt.IsZero() && time.Since(last.StartedAt).Hours() > 90*24 {
+		n = append(n, "running for over 90 days")
+	}
+
+	// Only when the runtime confirms no healthcheck is configured. Unknown
+	// ("") covers snap/flatpak, unprobed runtimes and non-Linux.
+	if last.ContainerHealthcheck == "absent" {
+		n = append(n, noHealthcheckNote)
+	}
+	return n
+}
+
+const noHealthcheckNote = "no container healthcheck"

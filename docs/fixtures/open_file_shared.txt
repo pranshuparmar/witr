@@ -4,7 +4,7 @@ Process     : nginx (pid 1201)
 Also matched: 2 nginx processes under it (pid 1202, 1203)
 User        : root
 Command     : nginx: master process /usr/sbin/nginx -g daemon off;
-Started     : 6 days ago (Thu 2026-12-17 10:23:52 +00:00)
+Started     : 6 days ago (Thu 2026-12-17 10:37:47 +00:00)
 
 Why It Exists :
   systemd (pid 1) → nginx (pid 1201)
@@ -16,6 +16,4 @@ Logs        : journalctl -u nginx.service
 Sockets     : 0.0.0.0:80 (TCP | LISTENING)
               0.0.0.0:443 (TCP | LISTENING)
 
-Warnings    :
-  • Process is listening on all interfaces
-  • Process is running as root
+Notes       : running as root, listening on all interfaces

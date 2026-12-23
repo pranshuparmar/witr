@@ -71,6 +71,7 @@ type proc struct {
 	ParentExited                   bool
 	Command, Cmdline, User         string
 	Exe                            string // the program, where the prompt user can read it
+	ExeDeleted                     bool   // replaced or removed since the process started
 	Container, ContainerID         string
 	StartedAgo                     int64
 	WorkingDir, GitRepo, GitBranch string
@@ -88,7 +89,7 @@ type proc struct {
 	Memory                         *struct{ VMS, RSS, Shared, Text, Data, Dirty uint64 }
 	IO                             *struct{ ReadBytes, WriteBytes, ReadOps, WriteOps uint64 }
 	Source                         *source
-	Warnings                       []string
+	Warnings, Notes                []string
 }
 type world struct {
 	Hostname      string              `json:"hostname"`
@@ -357,7 +358,7 @@ func (m *machine) resolveFile(p string) ([]int, error) {
 		}
 	}
 	for _, pr := range m.w.Processes {
-		if pr.Exe == abs {
+		if pr.Exe == abs && !pr.ExeDeleted {
 			set[pr.PID] = true // it runs the file
 		}
 		for _, lf := range pr.LockedFiles {
@@ -511,7 +512,7 @@ func (m *machine) toMatch(c container) *model.ContainerMatch {
 // isn't root: only their own processes' environments can be read.
 func (m *machine) readProcess(p proc) model.Process {
 	mp := model.Process{
-		PID: p.PID, PPID: p.PPID, ParentExited: p.ParentExited, Command: p.Command, Cmdline: p.Cmdline, Exe: p.Exe,
+		PID: p.PID, PPID: p.PPID, ParentExited: p.ParentExited, Command: p.Command, Cmdline: p.Cmdline, Exe: p.Exe, ExeDeleted: p.ExeDeleted,
 		Container: p.Container, ContainerID: p.ContainerID, Service: p.Service,
 		User: p.User, WorkingDir: p.WorkingDir, GitRepo: p.GitRepo, GitBranch: p.GitBranch, GitCommit: p.GitCommit,
 		Forked: p.Forked, Health: p.Health, CPUPercent: p.CPUPercent, Capabilities: p.Capabilities,
@@ -638,15 +639,16 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 		Children:        kids,
 		Source:          src,
 		Warnings:        target.Warnings,
+		Notes:           target.Notes,
 		Container:       match,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
 	}
 }
 
-// wrongWarnings lists the processes whose warnings in the world aren't the
-// ones witr gives such a process, and those credited to a shell that an SSH
-// session runs, which witr credits to the session (source.detect).
+// wrongWarnings lists the processes whose warnings or notes in the world
+// aren't the ones witr gives such a process, and those credited to a shell
+// that an SSH session runs, which witr credits to the session (source.detect).
 func (m *machine) wrongWarnings() []string {
 	var wrong []string
 	for _, p := range m.w.Processes {
@@ -655,10 +657,17 @@ func (m *machine) wrongWarnings() []string {
 		if c := res.Container; c != nil && c.Health == "" && (c.Runtime == "docker" || c.Runtime == "podman") {
 			last.ContainerHealthcheck = "absent"
 		}
-		want := witrsource.Warnings(res.Ancestry, res.RestartCount, res.Source.Type)
-		if !slices.Equal(p.Warnings, want) {
-			js, _ := json.Marshal(want)
-			wrong = append(wrong, fmt.Sprintf("%s %d %s: warnings %s", m.w.Hostname, p.PID, p.Command, js))
+		for _, c := range []struct {
+			what      string
+			has, want []string
+		}{
+			{"warnings", p.Warnings, witrsource.Warnings(res.Ancestry, res.RestartCount, res.Source.Type)},
+			{"notes", p.Notes, witrsource.Notes(res.Ancestry, res.Source.Type)},
+		} {
+			if !slices.Equal(c.has, c.want) {
+				js, _ := json.Marshal(c.want)
+				wrong = append(wrong, fmt.Sprintf("%s %d %s: %s %s", m.w.Hostname, p.PID, p.Command, c.what, js))
+			}
 		}
 		inSSH := slices.ContainsFunc(res.Ancestry, func(a model.Process) bool { return a.Command == "sshd" }) && last.Command != "sshd"
 		if inSSH && res.Source.Type == model.SourceShell {
@@ -849,26 +858,26 @@ func (m *machine) explainContainer(t model.Target, label string, match *model.Co
 	}
 	var b bytes.Buffer
 	if pid == 0 {
-		warnings := witrsource.ContainerWarnings(match)
+		warnings, notes := witrsource.ContainerWarnings(match), witrsource.ContainerNotes(match)
 		code := app.ExitOK
 		if len(warnings) > 0 {
 			code = app.ExitWarnings
 		}
 		switch {
 		case f.json:
-			js, err := output.ContainerFallbackToJSON(label, match, warnings, "")
+			js, err := output.ContainerFallbackToJSON(label, match, warnings, notes, "")
 			if err != nil {
 				panic(err)
 			}
 			return js + "\n", code, nil
 		case f.warn:
-			output.RenderContainerFallbackWarnings(&b, match, warnings, color)
+			output.RenderContainerFallbackWarnings(&b, match, warnings, notes, color)
 		case f.tree:
 			output.RenderContainerFallbackTree(&b, match, color)
 		case f.short:
 			output.RenderContainerFallbackShort(&b, label, match, color)
 		default:
-			output.RenderContainerFallback(&b, label, match, warnings, color, f.verbose)
+			output.RenderContainerFallback(&b, label, match, warnings, notes, color, f.verbose)
 		}
 		return b.String(), code, nil
 	}
@@ -1001,6 +1010,7 @@ func cmdCases() []cmdCase {
 		{"python_warnings", "webbox", pid("8123"), []string{"--warnings"}},
 		{"python_json_warnings", "webbox", pid("8123"), []string{j, "--warnings"}},
 		{"pm2_standard", "webbox", pid("5034"), nil},
+		{"pm2_warnings", "webbox", pid("5034"), []string{"--warnings"}},
 		{"rsync_standard", "webbox", pid("27310"), nil},
 		// A program an editor started: the Source line says what code is.
 		{"editor_child", "devbox", pid("3560"), nil},
@@ -1082,6 +1092,10 @@ func cmdCases() []cmdCase {
 		{"ffmpeg_open_file", "devbox", file("videos/out.mp4"), nil},
 		{"shop_ambiguous_json", "devbox", cont("shop"), []string{j}},
 		{"shop_db_container", "devbox", cont("shop-db-1"), nil},
+		// A container without a healthcheck: a note, in every view that has them.
+		{"shop_web_container", "devbox", cont("shop-web-1"), nil},
+		{"shop_web_warnings", "devbox", cont("shop-web-1"), []string{"--warnings"}},
+		{"shop_web_json", "devbox", cont("shop-web-1"), []string{j}},
 		{"shop_api_json", "devbox", cont("b2c3"), []string{j}},
 		{"port5432_env_json", "devbox", port("5432"), []string{j, "--env"}},
 		{"bash_env", "devbox", pid("2281"), []string{"--env"}},

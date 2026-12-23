@@ -10,7 +10,7 @@
     "Command": "nginx",
     "Cmdline": "nginx: master process /usr/sbin/nginx -g daemon off;",
     "Exe": "",
-    "StartedAt": "2026-12-17T10:23:52.488Z",
+    "StartedAt": "2026-12-17T10:37:47.242Z",
     "User": "root",
     "CPUPercent": 0,
     "MemoryRSS": 12582912,
@@ -68,7 +68,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-12-02T10:23:52.488Z",
+      "StartedAt": "2026-12-02T10:37:47.242Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -106,7 +106,7 @@
       "Command": "nginx",
       "Cmdline": "nginx: master process /usr/sbin/nginx -g daemon off;",
       "Exe": "",
-      "StartedAt": "2026-12-17T10:23:52.488Z",
+      "StartedAt": "2026-12-17T10:37:47.242Z",
       "User": "root",
       "CPUPercent": 0,
       "MemoryRSS": 12582912,
@@ -167,9 +167,10 @@
       "Restart": "no"
     }
   },
-  "Warnings": [
-    "Process is listening on all interfaces",
-    "Process is running as root"
+  "Warnings": null,
+  "Notes": [
+    "running as root",
+    "listening on all interfaces"
   ],
   "AlsoMatched": [
     {

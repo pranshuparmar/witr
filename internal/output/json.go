@@ -153,6 +153,7 @@ type warningResult struct {
 	Process  string
 	Command  string
 	Warnings []string
+	Notes    []string `json:",omitempty"`
 
 	AlsoMatched []model.ProcessMatch `json:",omitempty"`
 }
@@ -181,6 +182,7 @@ func warningsValue(r model.Result) warningResult {
 		Process:  procName,
 		Command:  cmdLine,
 		Warnings: warnings,
+		Notes:    r.Notes,
 	}
 }
 

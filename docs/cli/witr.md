@@ -35,7 +35,7 @@ witr [process name...] [flags]
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, listening on all interfaces, restarts, ...)
+  # Show only warnings (deleted binary, restarts, stopped, ...) and notes
   witr dockerd --warnings
 
   # Display only environment variables of the process
@@ -87,7 +87,7 @@ witr [process name...] [flags]
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
 ### SEE ALSO
@@ -100,7 +100,7 @@ witr [process name...] [flags]
 
 | Code | Meaning |
 |------|---------|
-| 0 | Clean: process found, no warnings |
+| 0 | Clean: process found, no warnings (it may have notes) |
 | 1 | Warnings: process found but has one or more warnings |
 | 2 | Not found: no matching process, service or container |
 | 3 | Permission denied: insufficient privileges (retry with sudo) |

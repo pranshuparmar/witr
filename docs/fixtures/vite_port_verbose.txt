@@ -3,7 +3,7 @@ Target      : node
 Process     : node (pid 2400)
 User        : pranshu
 Command     : node /home/pranshu/projects/shop/node_modules/.bin/vite
-Started     : 1 hour ago (Wed 2026-12-23 08:53:52 +00:00)
+Started     : 1 hour ago (Wed 2026-12-23 09:07:47 +00:00)
 
 Why It Exists :
   systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → node (pid 2400)
@@ -16,8 +16,7 @@ Git Repo    : shop (feat/checkout)
 Sockets     : 127.0.0.1:5173 (TCP | LISTENING)
               [::]:5173 (TCP | LISTENING)
 
-Warnings    :
-  • Process is listening on all interfaces
+Notes       : listening on all interfaces
 
 CPU (avg)   : 3.1%
 

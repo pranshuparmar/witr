@@ -29,6 +29,8 @@ func formatDetailLabel(key string) string {
 	return "              " + key
 }
 
+// RenderWarnings prints a process's identity with its warnings and notes, for
+// --warnings.
 func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 	out := NewPrinter(w)
 
@@ -64,6 +66,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 		} else {
 			out.Println("Warnings    : No warnings.")
 		}
+		printNotes(out, r.Notes, colorEnabled)
 		return
 	}
 
@@ -77,6 +80,20 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 		for _, w := range r.Warnings {
 			out.Printf("  • %s\n", SanitizeTerminal(w))
 		}
+	}
+	printNotes(out, r.Notes, colorEnabled)
+}
+
+// printNotes prints a result's notes on one line, when there are any.
+func printNotes(p Printer, notes []string, colorEnabled bool) {
+	if len(notes) == 0 {
+		return
+	}
+	line := SanitizeTerminalLine(strings.Join(notes, ", "))
+	if colorEnabled {
+		p.Printf("%sNotes%s       : %s\n", ColorDimYellow, ColorReset, line)
+	} else {
+		p.Printf("Notes       : %s\n", line)
 	}
 }
 
@@ -405,6 +422,11 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 				out.Printf("              %s\n", line)
 			}
 		}
+	}
+
+	if len(r.Notes) > 0 {
+		out.Println()
+		printNotes(out, r.Notes, colorEnabled)
 	}
 
 	// Warnings

@@ -4,7 +4,7 @@
 [94mAlso matched[0m: 2 nginx processes under it (pid 1202, 1203)
 [94mUser[0m        : root
 [94mCommand[0m     : nginx: master process /usr/sbin/nginx -g daemon off;
-[95mStarted[0m     : 6 days ago (Thu 2026-12-17 10:23:52 +00:00)
+[95mStarted[0m     : 6 days ago (Thu 2026-12-17 10:37:47 +00:00)
 
 [95mWhy It Exists[0m :
   systemd[0m ([90mpid 1[0m) [95m→[0m [92mnginx[0m ([90mpid 1201[0m)
@@ -16,6 +16,4 @@
 [92mSockets[0m     : 0.0.0.0:80 (TCP | LISTENING)
               0.0.0.0:443 (TCP | LISTENING)
 
-[91mWarnings[0m    :
-  • Process is listening on all interfaces
-  • Process is running as root
+[93mNotes[0m       : running as root, listening on all interfaces
