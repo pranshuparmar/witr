@@ -16,9 +16,16 @@ import (
 // though the real /proc has hundreds of unrelated entries.
 
 func TestReadExtendedInfoSelf(t *testing.T) {
-	mem, _, fds, fdCount, fdLimit, threads, err := ReadExtendedInfo(os.Getpid())
-	if err != nil {
-		t.Fatalf("ReadExtendedInfo(self): %v", err)
+	mem, stats, fds, fdCount, fdLimit, threads, err := ReadExtendedInfo(os.Getpid())
+	if err != nil || mem == nil {
+		t.Fatalf("ReadExtendedInfo(self) = %+v, %v", mem, err)
+	}
+	if mem.Shared == nil || mem.Text == nil || mem.Data == nil {
+		t.Errorf("Memory = %+v, want every number Linux gives", mem)
+	}
+	// Some kernels are built without /proc/PID/io.
+	if _, err := os.Stat("/proc/self/io"); err == nil && (stats == nil || stats.ReadOps == nil || stats.WriteOps == nil) {
+		t.Errorf("IO = %+v, want the operations Linux counts, 0 included", stats)
 	}
 	if mem.RSS == 0 {
 		t.Error("RSS should be non-zero for a running process")

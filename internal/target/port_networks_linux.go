@@ -12,8 +12,8 @@ import (
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
-// ownNetworkPorts is procpkg.ListOwnNetworkPorts; a variable for tests.
-var ownNetworkPorts = procpkg.ListOwnNetworkPorts
+// ownNetworkListeners is procpkg.OwnNetworkListeners; a variable for tests.
+var ownNetworkListeners = procpkg.OwnNetworkListeners
 
 // maxNamedListeners is how many listeners inOwnNetworks names.
 const maxNamedListeners = 3
@@ -28,9 +28,8 @@ func inOwnNetworks(port int, err error) error {
 	}
 	var pids []int
 	var users []string
-	for _, p := range ownNetworkPorts() {
+	for _, p := range ownNetworkListeners(port) {
 		switch {
-		case p.Port != port || !p.Listening():
 		case p.PID > 0:
 			pids = append(pids, p.PID)
 		case !slices.Contains(users, p.User):

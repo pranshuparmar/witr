@@ -482,51 +482,51 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 
 		// Memory information
-		if proc.Memory.VMS > 0 || proc.Memory.RSS > 0 {
+		if mem := proc.Memory; mem != nil && (mem.VMS > 0 || mem.RSS > 0) {
 			if colorEnabled {
 				out.Printf("\n%sMemory%s:\n", ColorGreen, ColorReset)
 			} else {
 				out.Printf("\nMemory:\n")
 			}
-			if proc.Memory.VMS > 0 {
-				out.Printf("  Virtual  : %s\n", formatBytes(proc.Memory.VMS))
+			if mem.VMS > 0 {
+				out.Printf("  Virtual  : %s\n", formatBytes(mem.VMS))
 			}
-			out.Printf("  Resident : %s\n", formatBytes(proc.Memory.RSS))
+			out.Printf("  Resident : %s\n", formatBytes(mem.RSS))
 			if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
 				out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
 			}
-			if proc.Memory.Shared > 0 {
-				out.Printf("  Shared   : %s\n", formatBytes(proc.Memory.Shared))
+			if n := counted(mem.Shared); n > 0 {
+				out.Printf("  Shared   : %s\n", formatBytes(n))
 			}
 			// Code, data and dirty pages, where the system reports them (Linux).
-			if proc.Memory.Text > 0 {
-				out.Printf("  Code     : %s\n", formatBytes(proc.Memory.Text))
+			if n := counted(mem.Text); n > 0 {
+				out.Printf("  Code     : %s\n", formatBytes(n))
 			}
-			if proc.Memory.Data > 0 {
-				out.Printf("  Data     : %s\n", formatBytes(proc.Memory.Data))
+			if n := counted(mem.Data); n > 0 {
+				out.Printf("  Data     : %s\n", formatBytes(n))
 			}
-			if proc.Memory.Dirty > 0 {
-				out.Printf("  Dirty    : %s\n", formatBytes(proc.Memory.Dirty))
+			if mem.Dirty > 0 {
+				out.Printf("  Dirty    : %s\n", formatBytes(mem.Dirty))
 			}
 		}
 
 		// I/O statistics
-		if proc.IO.ReadBytes > 0 || proc.IO.WriteBytes > 0 {
+		if stats := proc.IO; stats != nil && (stats.ReadBytes > 0 || stats.WriteBytes > 0) {
 			if colorEnabled {
 				out.Printf("\n%sI/O Statistics%s:\n", ColorGreen, ColorReset)
-				if proc.IO.ReadBytes > 0 {
-					out.Printf("  Read  : %s%s\n", formatBytes(proc.IO.ReadBytes), ioOps(proc.IO.ReadOps))
+				if stats.ReadBytes > 0 {
+					out.Printf("  Read  : %s%s\n", formatBytes(stats.ReadBytes), ioOps(stats.ReadOps))
 				}
-				if proc.IO.WriteBytes > 0 {
-					out.Printf("  Write : %s%s\n", formatBytes(proc.IO.WriteBytes), ioOps(proc.IO.WriteOps))
+				if stats.WriteBytes > 0 {
+					out.Printf("  Write : %s%s\n", formatBytes(stats.WriteBytes), ioOps(stats.WriteOps))
 				}
 			} else {
 				out.Printf("\nI/O Statistics:\n")
-				if proc.IO.ReadBytes > 0 {
-					out.Printf("  Read  : %s%s\n", formatBytes(proc.IO.ReadBytes), ioOps(proc.IO.ReadOps))
+				if stats.ReadBytes > 0 {
+					out.Printf("  Read  : %s%s\n", formatBytes(stats.ReadBytes), ioOps(stats.ReadOps))
 				}
-				if proc.IO.WriteBytes > 0 {
-					out.Printf("  Write : %s%s\n", formatBytes(proc.IO.WriteBytes), ioOps(proc.IO.WriteOps))
+				if stats.WriteBytes > 0 {
+					out.Printf("  Write : %s%s\n", formatBytes(stats.WriteBytes), ioOps(stats.WriteOps))
 				}
 			}
 		}
@@ -915,9 +915,19 @@ func printLogs(out Printer, logs string, colorEnabled bool) {
 
 // ioOps is the operation count after an I/O byte total, when the system
 // counts operations: macOS reports bytes only.
-func ioOps(n uint64) string {
+func ioOps(ops *uint64) string {
+	n := counted(ops)
 	if n == 0 {
 		return ""
 	}
 	return fmt.Sprintf(" (%d ops)", n)
+}
+
+// counted is a number the report shows only when there's something to show,
+// so one the system doesn't give counts as 0.
+func counted(n *uint64) uint64 {
+	if n == nil {
+		return 0
+	}
+	return *n
 }

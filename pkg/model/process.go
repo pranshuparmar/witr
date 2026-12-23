@@ -93,13 +93,13 @@ type Process struct {
 	// System or Protected.
 	IntegrityLevel string `json:",omitempty"`
 
-	// Extended information for verbose output. JSON leaves out what wasn't
-	// read, so it never reads as 0.
-	Memory    MemoryInfo `json:",omitzero"`
-	IO        IOStats    `json:",omitzero"`
-	FileDescs []string   `json:",omitempty"`
-	FDCount   int        `json:",omitempty"`
-	FDLimit   uint64     `json:",omitempty"`
+	// Extended information for verbose output. Memory and IO are nil when
+	// they weren't read, so JSON leaves them out rather than printing 0.
+	Memory    *MemoryInfo `json:",omitempty"`
+	IO        *IOStats    `json:",omitempty"`
+	FileDescs []string    `json:",omitempty"`
+	FDCount   int         `json:",omitempty"`
+	FDLimit   uint64      `json:",omitempty"`
 	// FDLimitUnknown is set where witr can't read the process's own limit
 	// (macOS): FDLimit is then 0 without meaning unlimited.
 	FDLimitUnknown bool  `json:"-"`
@@ -114,12 +114,14 @@ type MemoryInfo struct {
 	VMSMB float64 // Virtual memory in MB
 	RSSMB float64 // Resident memory in MB
 
-	// Only on Linux, which no longer counts Lib and Dirty either
-	Shared uint64 `json:",omitempty"` // Shared memory size in bytes
-	Text   uint64 `json:",omitempty"` // Code size in bytes
-	Lib    uint64 `json:",omitempty"` // Library size in bytes
-	Data   uint64 `json:",omitempty"` // Data + stack size in bytes
-	Dirty  uint64 `json:",omitempty"` // Dirty pages size in bytes
+	// Only on Linux; nil elsewhere
+	Shared *uint64 `json:",omitempty"` // Shared memory size in bytes
+	Text   *uint64 `json:",omitempty"` // Code size in bytes
+	Data   *uint64 `json:",omitempty"` // Data + stack size in bytes
+
+	// Linux gives 0 for these since 2.6, whatever the process uses
+	Lib   uint64 `json:",omitempty"` // Library size in bytes
+	Dirty uint64 `json:",omitempty"` // Dirty pages size in bytes
 }
 
 // IOStats contains I/O statistics
@@ -127,7 +129,7 @@ type IOStats struct {
 	ReadBytes  uint64 // Bytes read from storage
 	WriteBytes uint64 // Bytes written to storage
 
-	// Operations, which macOS doesn't count
-	ReadOps  uint64 `json:",omitempty"` // Number of read operations
-	WriteOps uint64 `json:",omitempty"` // Number of write operations
+	// Operations; nil on macOS, which doesn't count them
+	ReadOps  *uint64 `json:",omitempty"` // Number of read operations
+	WriteOps *uint64 `json:",omitempty"` // Number of write operations
 }

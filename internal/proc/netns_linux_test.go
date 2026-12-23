@@ -69,9 +69,29 @@ func TestOwnNetworkSockets(t *testing.T) {
 	if !held(ListOwnNetworkPorts()) {
 		t.Errorf("ListOwnNetworkPorts lacks port %d of %d", port, pid)
 	}
+	if !held(OwnNetworkListeners(port)) {
+		t.Errorf("OwnNetworkListeners(%d) lacks %d", port, pid)
+	}
 	here, err := ListOpenPorts()
 	if err != nil || held(here) {
 		t.Errorf("ListOpenPorts has port %d of %d, which isn't this machine's (%v)", port, pid, err)
+	}
+}
+
+func TestListenerOn(t *testing.T) {
+	tests := []struct {
+		name   string
+		socket model.Socket
+		want   bool
+	}{
+		{"a TCP listener", model.Socket{Port: 80, Protocol: "TCP", State: "LISTEN"}, true},
+		{"a listener on another port", model.Socket{Port: 81, Protocol: "TCP", State: "LISTEN"}, false},
+		{"a connection from the port", model.Socket{Port: 80, Protocol: "TCP", State: "ESTABLISHED", RemotePort: 9}, false},
+	}
+	for _, tt := range tests {
+		if got := listenerOn(80)(tt.socket); got != tt.want {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
 	}
 }
 

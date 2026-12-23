@@ -12,9 +12,9 @@ import (
 
 // ReadExtendedInfo reads extended process information for verbose output on FreeBSD.
 // Child PID discovery is handled by the caller to avoid redundant process scans.
-func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, uint64, int, error) {
-	var memInfo model.MemoryInfo
-	var ioStats model.IOStats
+func ReadExtendedInfo(pid int) (*model.MemoryInfo, *model.IOStats, []string, int, uint64, int, error) {
+	var memInfo *model.MemoryInfo
+	var ioStats *model.IOStats
 	var fileDescs []string
 	var threadCount int
 	var fdCount int
@@ -30,6 +30,7 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 		if len(lines) >= 2 {
 			fields := strings.Fields(lines[1])
 			if len(fields) >= 2 {
+				memInfo = &model.MemoryInfo{}
 				// RSS
 				if rss, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
 					memInfo.RSS = rss * 1024

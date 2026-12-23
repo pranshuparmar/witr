@@ -22,11 +22,11 @@ func richVerboseResult() model.Result {
 		StartedAt: time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC),
 		Health:    "healthy",
 		Forked:    "not-forked",
-		Memory: model.MemoryInfo{
+		Memory: &model.MemoryInfo{
 			VMS: 200 * 1024 * 1024, RSS: 50 * 1024 * 1024,
-			VMSMB: 200, RSSMB: 50, Shared: 10 * 1024 * 1024,
+			VMSMB: 200, RSSMB: 50, Shared: new(uint64(10 * 1024 * 1024)),
 		},
-		IO:          model.IOStats{ReadBytes: 5 * 1024 * 1024, WriteBytes: 2 * 1024 * 1024, ReadOps: 100, WriteOps: 50},
+		IO:          &model.IOStats{ReadBytes: 5 * 1024 * 1024, WriteBytes: 2 * 1024 * 1024, ReadOps: new(uint64(100)), WriteOps: new(uint64(50))},
 		FDCount:     3,
 		FDLimit:     1024,
 		FileDescs:   []string{"0 -> /dev/null", "1 -> /var/log/nginx.log", "2 -> /etc/nginx.conf"},
@@ -111,7 +111,7 @@ func fdLabel() string {
 func TestRenderStandardVerboseIOWithoutOps(t *testing.T) {
 	r := richVerboseResult()
 	proc := r.Ancestry[len(r.Ancestry)-1]
-	proc.IO = model.IOStats{ReadBytes: 76 * 1024, WriteBytes: 0}
+	proc.IO = &model.IOStats{ReadBytes: 76 * 1024, WriteBytes: 0}
 	r.Ancestry[len(r.Ancestry)-1] = proc
 	r.Process = proc
 

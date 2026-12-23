@@ -86,11 +86,23 @@ type proc struct {
 	LockNote                       string
 	ThreadCount, FDCount, FDLimit  int
 	FDLimitUnknown                 bool
-	Memory                         *struct{ VMS, RSS, Shared, Text, Data, Dirty uint64 }
-	IO                             *struct{ ReadBytes, WriteBytes, ReadOps, WriteOps uint64 }
+	Memory                         *worldMemory
+	IO                             *worldIO
 	Source                         *source
 	Warnings, Notes                []string
 }
+
+// worldMemory and worldIO are a process's numbers; those a world leaves out,
+// nil here, are ones witr couldn't read.
+type worldMemory struct {
+	VMS, RSS, Dirty    uint64
+	Shared, Text, Data *uint64
+}
+type worldIO struct {
+	ReadBytes, WriteBytes uint64
+	ReadOps, WriteOps     *uint64
+}
+
 type world struct {
 	Hostname      string              `json:"hostname"`
 	PromptUser    string              `json:"promptUser"`
@@ -609,11 +621,11 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 	if verbose {
 		if target.Memory != nil {
 			mem := target.Memory
-			proc.Memory = model.MemoryInfo{VMS: mem.VMS, RSS: mem.RSS, Shared: mem.Shared, Text: mem.Text, Data: mem.Data, Dirty: mem.Dirty,
+			proc.Memory = &model.MemoryInfo{VMS: mem.VMS, RSS: mem.RSS, Shared: mem.Shared, Text: mem.Text, Data: mem.Data, Dirty: mem.Dirty,
 				VMSMB: float64(mem.VMS) / (1024 * 1024), RSSMB: float64(mem.RSS) / (1024 * 1024)}
 		}
 		if target.IO != nil {
-			proc.IO = model.IOStats{ReadBytes: target.IO.ReadBytes, WriteBytes: target.IO.WriteBytes, ReadOps: target.IO.ReadOps, WriteOps: target.IO.WriteOps}
+			proc.IO = &model.IOStats{ReadBytes: target.IO.ReadBytes, WriteBytes: target.IO.WriteBytes, ReadOps: target.IO.ReadOps, WriteOps: target.IO.WriteOps}
 		}
 		proc.FDCount, proc.FDLimit, proc.FDLimitUnknown = target.FDCount, uint64(target.FDLimit), target.FDLimitUnknown
 		proc.Children = kidPIDs

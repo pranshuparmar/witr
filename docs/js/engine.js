@@ -1553,18 +1553,18 @@ function processJSON(p, engine, extended = null) {
   if (p.securityLabel) o.SecurityLabel = p.securityLabel;
   if (p.integrityLevel) o.IntegrityLevel = p.integrityLevel;
   if (extended) {
-    // What wasn't read is left out (Go's omitzero and omitempty).
-    const given = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v));
-    if (Object.values(mem).some(Boolean)) {
+    // What wasn't read is left out; a 0 that was read stays.
+    const given = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v != null));
+    if (p.memory) {
       const vms = mem.vms || 0;
       const rss = mem.rss || 0;
       o.Memory = {
         VMS: vms, RSS: rss, VMSMB: vms / (1024 * 1024), RSSMB: rss / (1024 * 1024),
-        ...given({ Shared: mem.shared, Text: mem.text, Data: mem.data, Dirty: mem.dirty }),
+        ...given({ Shared: mem.shared, Text: mem.text, Data: mem.data, Dirty: mem.dirty || null }),
       };
     }
-    const io = p.io || {};
-    if (Object.values(io).some(Boolean)) {
+    if (p.io) {
+      const io = p.io;
       o.IO = { ReadBytes: io.readBytes || 0, WriteBytes: io.writeBytes || 0, ...given({ ReadOps: io.readOps, WriteOps: io.writeOps }) };
     }
     if (p.fdCount) o.FDCount = p.fdCount;

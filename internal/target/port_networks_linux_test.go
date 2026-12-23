@@ -15,7 +15,7 @@ import (
 // A port free here that processes in networks of their own listen on stays
 // not found, and the message names them.
 func TestInOwnNetworks(t *testing.T) {
-	defer func(p func() []model.OpenPort, l func(int) string) { ownNetworkPorts, processLabel = p, l }(ownNetworkPorts, processLabel)
+	defer func(p func(int) []model.OpenPort, l func(int) string) { ownNetworkListeners, processLabel = p, l }(ownNetworkListeners, processLabel)
 	processLabel = func(pid int) string { return fmt.Sprintf("app (pid %d)", pid) }
 	listener := func(pid int, user string) model.OpenPort {
 		return model.OpenPort{PID: pid, Port: 80, State: "LISTEN", Protocol: "TCP", User: user, OwnNetwork: true}
@@ -30,14 +30,12 @@ func TestInOwnNetworks(t *testing.T) {
 		want  string
 	}{
 		{"none", nil, none},
-		{"another port", []model.OpenPort{{PID: a, Port: 81, State: "LISTEN"}}, none},
-		{"a connection from the port", []model.OpenPort{{PID: a, Port: 80, State: "ESTABLISHED", RemotePort: 9}}, none},
 		{"one, on two sockets", []model.OpenPort{listener(a, ""), listener(a, "")},
 			none + "; app (pid 1073741824) listens on it in a network of its own, such as a container's (witr --pid 1073741824)"},
 		{"several", []model.OpenPort{listener(a, ""), listener(a+1, ""), listener(a+2, ""), listener(a+3, "")},
 			none + "; app (pid 1073741824), app (pid 1073741825), app (pid 1073741826) and 1 more listen on it, each in a network of its own, such as a container's (witr --pid <pid>)"},
 	}
-	ownNetworkPorts = func() []model.OpenPort { return []model.OpenPort{listener(a, "")} }
+	ownNetworkListeners = func(int) []model.OpenPort { return []model.OpenPort{listener(a, "")} }
 	if err := inOwnNetworks(80, nil); err != nil {
 		t.Errorf("a port found here: %v", err)
 	}
@@ -45,7 +43,7 @@ func TestInOwnNetworks(t *testing.T) {
 		t.Errorf("a port held out of sight here: %v", err)
 	}
 	for _, tt := range tests {
-		ownNetworkPorts = func() []model.OpenPort { return tt.ports }
+		ownNetworkListeners = func(int) []model.OpenPort { return tt.ports }
 		err := inOwnNetworks(80, miss)
 		if !errors.Is(err, ErrNotFound) || err.Error() != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, err, tt.want)
@@ -64,7 +62,7 @@ func TestInOwnNetworks(t *testing.T) {
 			"; app (pid 1073741824) and a process of root listen on it, each in a network of its own, such as a container's (witr --pid 1073741824", "; sudo may show root's)"},
 	}
 	for _, tt := range hidden {
-		ownNetworkPorts = func() []model.OpenPort { return tt.ports }
+		ownNetworkListeners = func(int) []model.OpenPort { return tt.ports }
 		want := none + tt.want
 		if os.Geteuid() != 0 {
 			want += tt.wantSudo

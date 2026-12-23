@@ -61,9 +61,9 @@ type ioCounters struct {
 
 // ReadExtendedInfo returns memory, I/O, thread, and handle counters for a
 // PID. File descriptors and FD limit are zero-valued on Windows.
-func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, uint64, int, error) {
-	var memInfo model.MemoryInfo
-	var ioStats model.IOStats
+func ReadExtendedInfo(pid int) (*model.MemoryInfo, *model.IOStats, []string, int, uint64, int, error) {
+	var memInfo *model.MemoryInfo
+	var ioStats *model.IOStats
 	var threadCount int
 	var fdCount int
 
@@ -84,13 +84,16 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 		uintptr(unsafe.Pointer(&pmc)),
 		uintptr(pmc.CB),
 	); ret != 0 {
-		memInfo.RSS = uint64(pmc.WorkingSetSize)
-		memInfo.RSSMB = float64(memInfo.RSS) / (1024 * 1024)
+		rss := uint64(pmc.WorkingSetSize)
+		memInfo = &model.MemoryInfo{RSS: rss, RSSMB: float64(rss) / (1024 * 1024)}
 	}
 	// The address space the process has reserved; GetProcessMemoryInfo only
 	// has the commit charge, which the report shows as private memory.
 	var vm vmCounters
 	if windows.NtQueryInformationProcess(windows.Handle(handle), windows.ProcessVmCounters, unsafe.Pointer(&vm), uint32(unsafe.Sizeof(vm)), nil) == nil {
+		if memInfo == nil {
+			memInfo = &model.MemoryInfo{}
+		}
 		memInfo.VMS = uint64(vm.VirtualSize)
 		memInfo.VMSMB = float64(memInfo.VMS) / (1024 * 1024)
 	}
@@ -100,10 +103,10 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 		uintptr(handle),
 		uintptr(unsafe.Pointer(&io)),
 	); ret != 0 {
-		ioStats.ReadOps = io.ReadOperationCount
-		ioStats.ReadBytes = io.ReadTransferCount
-		ioStats.WriteOps = io.WriteOperationCount
-		ioStats.WriteBytes = io.WriteTransferCount
+		ioStats = &model.IOStats{
+			ReadBytes: io.ReadTransferCount, ReadOps: &io.ReadOperationCount,
+			WriteBytes: io.WriteTransferCount, WriteOps: &io.WriteOperationCount,
+		}
 	}
 
 	var hCount uint32

@@ -89,6 +89,21 @@ func processSockets(pid int) []model.Socket {
 // ListOwnNetworkPorts lists, as ListOpenPorts does for witr's network, the
 // sockets in the other networks this system's processes are in.
 func ListOwnNetworkPorts() []model.OpenPort {
+	return ownNetworkPorts(func(model.Socket) bool { return true })
+}
+
+// OwnNetworkListeners is ListOwnNetworkPorts for the listeners on port alone.
+// Without one, it doesn't go through every process's open files.
+func OwnNetworkListeners(port int) []model.OpenPort {
+	return ownNetworkPorts(listenerOn(port))
+}
+
+func listenerOn(port int) func(model.Socket) bool {
+	return func(s model.Socket) bool { return s.Port == port && s.Listening() }
+}
+
+// ownNetworkPorts lists the wanted sockets of the other networks.
+func ownNetworkPorts(wanted func(model.Socket) bool) []model.OpenPort {
 	pids := processIDs()
 	sockets, uids := make(map[string]model.Socket), make(map[string]int)
 	seen := map[uint64]bool{}
@@ -100,6 +115,9 @@ func ListOwnNetworkPorts() []model.OpenPort {
 		seen[id] = true
 		inside, owners := readSockets("/proc/" + strconv.Itoa(pid) + "/net")
 		for inode, s := range inside {
+			if !wanted(s) {
+				continue
+			}
 			s.OwnNetwork = true
 			sockets[inode] = s
 		}
