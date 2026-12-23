@@ -282,7 +282,8 @@ func AsSudoUser(cmd *exec.Cmd) bool {
 // state under, not root's. It runs in a session of its own, away from root's
 // terminal: the user owns the process, so could otherwise reach that
 // terminal through it. Out of witr's process group, a Ctrl-C doesn't reach
-// it, so where the kernel can, it ends with witr (dieWithParent).
+// it, so where the kernel can, it ends with witr (dieWithParent). It starts
+// in /, as Podman fails in a folder the user can't enter, such as /root.
 func RunAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setsid:     true,
@@ -290,6 +291,7 @@ func RunAs(cmd *exec.Cmd, uid, gid uint32, name, home string) {
 	}
 	dieWithParent(cmd.SysProcAttr)
 	cmd.Env = runAsEnv(os.Environ(), runtime.GOOS, uid, name, home)
+	cmd.Dir = "/"
 }
 
 // userGroups lists the IDs of the groups the user name belongs to. A variable

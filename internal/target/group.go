@@ -116,7 +116,10 @@ func stillRunning(pids []int, list []model.Process, gone func(int) bool) []int {
 // A shell or a wrapper (sudo, env) starts whatever it's told to, so nothing
 // goes under it, unless it runs a script of the name looked up: then it is
 // that program. One that matched only because it was told to run another
-// match (sh -c "devserver --port 3000") isn't an answer and is left out.
+// match (sh -c "devserver --port 3000") isn't an answer and is left out, and
+// neither is any other program that did no more than that: one told to run
+// the match (flock /tmp/lock python3 app.py), or told only its name
+// (carriesName: conmon -n app).
 func GroupMatches(pids []int, query string, list []model.Process, cmdline func(int) string) []Match {
 	byPID := make(map[int]model.Process, len(list))
 	for _, p := range list {
@@ -139,20 +142,27 @@ func GroupMatches(pids []int, query string, list []model.Process, cmdline func(i
 	lower := strings.ToLower(query)
 	carrier := map[int]bool{}  // only carry the name, for the match they started
 	separate := map[int]bool{} // what they start is a program of its own
-	started := map[int]bool{}
+	started := map[int][]int{}
 	for _, pid := range pids {
 		if pp, ok := parent(pid); ok {
-			started[pp] = true
+			started[pp] = append(started[pp], pid)
 		}
 	}
-	for pid := range started {
+	for pid, matches := range started {
 		name := programName(byPID[pid].Command)
+		named := query == "" || strings.Contains(name, lower)
 		if !launchers[name] {
-			separate[pid] = startsOthers[name] || managesOthers(cmdline(pid))
+			switch line := cmdline(pid); {
+			case startsOthers[name] || managesOthers(line):
+				separate[pid] = true
+			case named:
+			case carriesName(name, line), len(matches) == 1 && runsCommand(line, cmdline(matches[0])):
+				carrier[pid] = true
+			}
 			continue
 		}
 		switch {
-		case query == "" || strings.Contains(name, lower):
+		case named:
 			separate[pid] = true
 		case !strings.Contains(strings.ToLower(shellScript(name, cmdline(pid))), lower):
 			carrier[pid] = true
@@ -202,6 +212,67 @@ func GroupMatches(pids []int, query string, list []model.Process, cmdline func(i
 		}
 	}
 	return out
+}
+
+// carriers are the programs told what to call the program they start, on
+// their command line or in their title, whatever that program is: a
+// container's or a service's monitor, daemon(8) and terminal multiplexers.
+var carriers = map[string]bool{
+	"conmon": true, "daemon": true, "runsv": true, "s6-supervise": true, "supervise": true,
+	"tmux": true, "screen": true,
+}
+
+// carriesName reports whether a program that is one of carriers only carries
+// the name a lookup matched. tmux's server calls itself "tmux: server".
+func carriesName(name, cmdline string) bool {
+	name, _, _ = strings.Cut(name, ":")
+	return carriers[name] || carriers[firstProgram(splitCmdlineTokens(cmdline))]
+}
+
+// runsCommand reports whether the program with the command line parent was
+// told to run child: parent ends with child's arguments (flock /tmp/lock
+// python3 app.py, uv run app.py) and is another program. A server and its
+// worker run the same one, though the worker may be given fewer options.
+func runsCommand(parent, child string) bool {
+	pw, cw := splitCmdlineTokens(parent), splitCmdlineTokens(child)
+	if len(pw) < 2 || len(cw) < 2 {
+		return false
+	}
+	// Joined, as the command may be one argument (tmux new 'python3 app.py').
+	args := strings.Join(cw[1:], " ")
+	if !strings.HasSuffix(" "+strings.Join(pw[1:], " "), " "+args) {
+		return false
+	}
+	return firstProgram(pw) != firstProgram(cw) || scriptOf(pw) != scriptOf(cw)
+}
+
+// firstProgram is the program words, a command line's, start with, without
+// its version: python and python3.12 are one.
+func firstProgram(words []string) string {
+	if len(words) == 0 {
+		return ""
+	}
+	name := strings.TrimSuffix(programName(words[0]), ":")
+	if cut := strings.TrimRight(name, "0123456789."); cut != "" {
+		return cut
+	}
+	return name
+}
+
+// scriptOf is the file name of the script or the module that words, an
+// interpreter's command line, run, or "" for any other program's.
+func scriptOf(words []string) string {
+	interp := firstProgram(words)
+	switch interp {
+	case "python", "node", "ruby", "perl":
+	default:
+		return ""
+	}
+	i, _, ok := procpkg.ScriptArg(interp, words[1:])
+	if !ok {
+		return ""
+	}
+	return programName(words[1+i])
 }
 
 // managesOthers reports whether a command line is a process manager's: run by

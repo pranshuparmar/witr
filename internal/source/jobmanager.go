@@ -68,9 +68,7 @@ func detectJobManager(ancestry []model.Process) *model.Source {
 				case "pm2":
 					logs = pm2Logs(p, ancestry[i+1:])
 				case "supervisord":
-					if logs = supervisordLogs(ancestry[i+1:]); logs != "" {
-						stderrLogs = logs + " stderr"
-					}
+					logs, stderrLogs = supervisordLogs(p, ancestry[i+1:])
 				}
 				// Started, not kept running: whether the manager restarts
 				// the program is its own setting, which witr doesn't read.

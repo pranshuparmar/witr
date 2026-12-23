@@ -972,7 +972,7 @@ func renderResult(b *bytes.Buffer, res model.Result, f flags, color bool) (strin
 	case f.warn:
 		output.RenderWarnings(b, res, color)
 	case f.tree:
-		output.PrintTree(b, res.Ancestry, res.Children, color)
+		output.RenderTree(b, res, color)
 	case f.short:
 		output.RenderShort(b, res, color)
 	default:

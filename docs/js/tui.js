@@ -467,7 +467,8 @@ export class TUI {
   // The selected row of tab t. The process list keeps its process selected
   // across refreshes and re-sorts, and when it's gone the cursor stays where
   // it was (handleProcessList); the other tables keep their row by its
-  // cells, or the cursor stays where it was (setRowsKeepingSelection).
+  // cells, the same one of rows that are alike, or the cursor stays where it
+  // was (setRowsKeepingSelection).
   _cursorOf(t, rows) {
     if (!rows.length) {
       if (t === PROCS) this.selPid = null;
@@ -481,7 +482,7 @@ export class TUI {
       this.procIdx = i;
       return i;
     }
-    let i = this.selKey[t] == null ? -1 : rows.findIndex((r) => r.key === this.selKey[t]);
+    let i = this.selKey[t] == null ? -1 : this.cursor[t] < rows.length && rows[this.cursor[t]].key === this.selKey[t] ? this.cursor[t] : rows.findIndex((r) => r.key === this.selKey[t]);
     if (i < 0) i = clamp(this.cursor[t], 0, rows.length - 1);
     this.cursor[t] = i;
     this.selKey[t] = rows[i].key;

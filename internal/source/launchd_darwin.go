@@ -52,8 +52,10 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 	if via.PID != 0 {
 		source.Details["job process"] = fmt.Sprintf("%s (pid %d)", via.Command, via.PID)
 		// The output files are the job's; this process's own output may go
-		// elsewhere (OutputLogs names its files when it can).
+		// elsewhere (OutputLogs names its files when it can), which says
+		// nothing about the job's.
 		source.Logs = launchdLogs(info.StandardOutPath, info.StandardErrorPath, "its job's ", target.Command, target.PID)
+		source.OtherLogs = ""
 		// The setting is for the job's own process, not what that started.
 		if k := source.Details["keepalive"]; k != "" {
 			source.Details["keepalive"] = fmt.Sprintf("%s, for its job's process %s (pid %d)", k, via.Command, via.PID)
@@ -94,6 +96,10 @@ func jobSource(info *launchd.LaunchdInfo, process string, pid int) *model.Source
 		Description: info.Comment,
 		Logs:        launchdLogs(info.StandardOutPath, info.StandardErrorPath, "", process, pid),
 		Details:     make(map[string]string),
+	}
+	if pid > 0 {
+		// The job's own process may have sent its output elsewhere since.
+		source.OtherLogs = launchdLogs("", "", "", process, pid)
 	}
 	if source.Name != info.Label {
 		source.Details["label"] = info.Label

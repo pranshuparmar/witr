@@ -3,10 +3,10 @@
 package launchd
 
 import (
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -388,8 +388,11 @@ func TestParseDomainJobs(t *testing.T) {
 }
 `
 	got := parseDomainJobs(out)
-	want := map[int]string{1109: "com.apple.Finder", 12668: "application.com.microsoft.VSCode.1152921500311915999.1152921500311916004", 735: "witre2e label with spaces"}
-	if !maps.Equal(got, want) {
+	want := []domainJob{
+		{1109, "com.apple.Finder"}, {0, "com.apple.idle"}, {0, "com.apple.never"},
+		{12668, "application.com.microsoft.VSCode.1152921500311915999.1152921500311916004"}, {735, "witre2e label with spaces"},
+	}
+	if !slices.Equal(got, want) {
 		t.Errorf("parseDomainJobs = %v, want %v", got, want)
 	}
 }

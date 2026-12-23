@@ -130,12 +130,14 @@ func pm2AppID(home string, pid int) string {
 	return ""
 }
 
-// supervisordLogs is supervisorctl's command for the program's output (below
-// is the chain from the program down to the target), from what supervisord
-// puts in the program's environment: its name and group, and the URL of the
-// supervisord to ask. "" when no environment says, as for another user's
-// program without root.
-func supervisordLogs(below []model.Process) string {
+// supervisordLogs is supervisorctl's command for the program's stdout, and
+// the one for its stderr (below is the chain from the program, which daemon
+// started, down to the target), from what supervisord puts in the program's
+// environment: its name and group, and the URL of the supervisord to ask. A
+// stream supervisord says it keeps no log of has none, as supervisorctl would
+// only answer "no log file". Both are "" when no environment says, as for
+// another user's program without root.
+func supervisordLogs(daemon model.Process, below []model.Process) (stdout, stderr string) {
 	for _, p := range below {
 		var name, group, url string
 		for _, e := range p.Env {
@@ -151,17 +153,33 @@ func supervisordLogs(below []model.Process) string {
 		if name == "" {
 			continue
 		}
-		// A program of several processes, or in a group, is group:name.
-		if group != "" && group != name {
-			name = group + ":" + name
-		}
 		cmd := "supervisorctl"
 		if url != "" {
 			cmd += " -s " + shellWord(url)
 		}
-		return cmd + " tail " + shellWord(name)
+		name = supervisordName(group, name)
+		cmd += " tail " + shellWord(name)
+		stdout, stderr = cmd, cmd+" stderr"
+		if kept, ok := keptLogs(daemon, url, name); ok {
+			if !kept.stdout {
+				stdout = ""
+			}
+			if !kept.stderr {
+				stderr = ""
+			}
+		}
+		return stdout, stderr
 	}
-	return ""
+	return "", ""
+}
+
+// supervisordName is what supervisorctl calls a program: group:name for one
+// of several processes, or in a group.
+func supervisordName(group, name string) string {
+	if group != "" && group != name {
+		return group + ":" + name
+	}
+	return name
 }
 
 // envValue is the value of key in env, a process's environment.
@@ -267,8 +285,10 @@ func predicateString(s string) string {
 // for a stream that goes where the manager keeps it (systemd's journal,
 // supervisord's pipes). With no file the manager's line stays as it was:
 // output sent to /dev/null or a terminal doesn't mean the program keeps no
-// logs, as daemons log through syslog. For a container, kept is its main
-// process's streams, which the runtime keeps as the container's logs.
+// logs, as daemons log through syslog. Where that line names files the
+// process no longer writes to (a launchd job's), it's src.OtherLogs instead.
+// For a container, kept is its main process's streams, which the runtime
+// keeps as the container's logs.
 func OutputLogs(src model.Source, s, kept proc.Streams) string {
 	// pm2 takes an app's output itself (pipes in fork mode, its own messages
 	// in cluster mode, whose workers keep the daemon's pm2.log descriptors
@@ -303,6 +323,8 @@ func OutputLogs(src model.Source, s, kept proc.Streams) string {
 		parts = append(parts, part{key: key, where: where, note: note, file: file, streams: []string{st.name}})
 	}
 	switch {
+	case len(parts) == 0 && src.OtherLogs != "" && s.Stdout.Kind != proc.StreamUnknown && s.Stderr.Kind != proc.StreamUnknown:
+		return src.OtherLogs
 	case len(parts) == 0:
 		return src.Logs
 	case len(parts) == 1 && !labelled:
@@ -349,7 +371,7 @@ func streamPlace(src model.Source, s, kept proc.Streams, stream string, st proc.
 			return src.Logs, "", false
 		}
 		if src.Type == model.SourceSupervisor && st.Kind == proc.StreamPipe {
-			if stream == "stderr" && src.StderrLogs != "" && s.Stdout.ID != s.Stderr.ID {
+			if stream == "stderr" && s.Stdout.ID != s.Stderr.ID {
 				return src.StderrLogs, "", false
 			}
 			return src.Logs, "", false

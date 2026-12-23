@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -79,23 +81,78 @@ func TestStreamsFromRecords(t *testing.T) {
 	}
 }
 
-// daemon -o: daemon's output file is its one unlocked writable file past
-// the standard descriptors; its pidfile is locked.
+// daemon -o: daemon's output file is open past the standard descriptors for
+// appending only, and not in its child; its pidfile is locked, and what
+// whoever started daemon had open is in the child too, or open another way.
 func TestDaemonFile(t *testing.T) {
 	stat := func(string) (uint64, uint64, error) { return 7, 50, nil }
-	out := fileRecord{fd: 4, typ: kfTypeVnode, vtype: kfVTypeReg, write: true, dev: 7, ino: 50, path: "/var/log/app.log"}
+	out := fileRecord{fd: 4, typ: kfTypeVnode, vtype: kfVTypeReg, write: true, append: true, dev: 7, ino: 50, path: "/var/log/app.log"}
 	pid := fileRecord{fd: 3, typ: kfTypeVnode, vtype: kfVTypeReg, write: true, locked: true, dev: 7, ino: 51, path: "/var/run/app.pid"}
 	null := fileRecord{fd: 1, typ: kfTypeVnode, vtype: 4, write: true, path: "/dev/null"}
-	if s, ok := daemonFile([]fileRecord{null, pid, out}, stat); !ok || s.Path != "/var/log/app.log" {
+	if s, ok := daemonFile([]fileRecord{null, pid, out}, nil, stat); !ok || s.Path != "/var/log/app.log" {
 		t.Errorf("daemon -o -P: %+v, %v", s, ok)
 	}
-	if _, ok := daemonFile([]fileRecord{null, pid}, stat); ok {
+	if _, ok := daemonFile([]fileRecord{null, pid}, nil, stat); ok {
 		t.Error("daemon without -o has no output file")
 	}
-	two := out
-	two.fd, two.path = 5, "/var/log/other.log"
-	if _, ok := daemonFile([]fileRecord{out, two}, stat); ok {
+	other := out
+	other.fd, other.ino, other.path = 9, 52, "/home/u/other.log"
+	if _, ok := daemonFile([]fileRecord{out, other}, nil, stat); ok {
 		t.Error("two candidates: none is sure")
+	}
+	if s, ok := daemonFile([]fileRecord{null, other}, []fileRecord{null, other}, stat); ok {
+		t.Errorf("a file daemon's starter had open, without -o: %+v, want none", s)
+	}
+	if s, ok := daemonFile([]fileRecord{out, other}, []fileRecord{other}, stat); !ok || s.Path != "/var/log/app.log" {
+		t.Errorf("-o beside a file daemon's starter had open: %+v, %v", s, ok)
+	}
+	// The child closed its copy: daemon's kqueue came before the file, but
+	// after its own.
+	kqueue := fileRecord{fd: 5, typ: kfTypeKqueue}
+	if s, ok := daemonFile([]fileRecord{null, kqueue, other}, nil, stat); ok {
+		t.Errorf("a file daemon's starter had open and its child closed: %+v, want none", s)
+	}
+	if s, ok := daemonFile([]fileRecord{null, out, kqueue, other}, nil, stat); !ok || s.Path != "/var/log/app.log" {
+		t.Errorf("-o beside such a file: %+v, %v", s, ok)
+	}
+	for what, change := range map[string]func(*fileRecord){
+		"not for appending": func(r *fileRecord) { r.append = false },
+		"also for reading":  func(r *fileRecord) { r.read = true },
+	} {
+		r := out
+		change(&r)
+		if s, ok := daemonFile([]fileRecord{r}, nil, stat); ok {
+			t.Errorf("a file open %s: %+v, want none", what, s)
+		}
+	}
+}
+
+// A file the kernel has no name for is found by its inode in the folders its
+// output may be in; one that isn't there stays without a name.
+func TestNameFiles(t *testing.T) {
+	empty, dir := t.TempDir(), t.TempDir()
+	for i := range 300 { // more than one read's worth of a small folder
+		if err := os.WriteFile(filepath.Join(dir, "file"+strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(dir, "server.log")
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dev, ino, err := statFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := func(fd int, dev, ino uint64) fileRecord {
+		return fileRecord{fd: fd, typ: kfTypeVnode, vtype: kfVTypeReg, write: true, dev: dev, ino: ino}
+	}
+	recs := []fileRecord{rec(1, dev, ino), rec(2, dev, 1<<62), rec(1, dev+1, ino), rec(9, dev, ino)}
+	nameFiles(recs, 1, 2, func() []string { return []string{"", "relative", "/nonexistent", log, empty, dir} })
+	for i, want := range []string{log, "", "", ""} {
+		if recs[i].path != want {
+			t.Errorf("record %d: %q, want %q", i, recs[i].path, want)
+		}
 	}
 }
 

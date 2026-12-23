@@ -3,6 +3,7 @@
 package target
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -19,7 +20,17 @@ func ResolvePort(port int) ([]int, error) {
 	}
 	if len(holders) == 0 {
 		// netstat names no process, but says whether a socket is there.
-		return resolvePortNetstat(port)
+		err := portWithoutHolder(port)
+		if !errors.Is(err, ErrSocketOwnerUnknown) {
+			return nil, err
+		}
+		// A server that started between the two lists is only in netstat's:
+		// sockstat, asked again, names it, unless no process holds the socket.
+		again, againErr := socketHolders(port)
+		if againErr != nil || len(again) == 0 {
+			return nil, err
+		}
+		holders = again
 	}
 
 	result := socketOwners(holders, parentPID)
@@ -50,8 +61,9 @@ func socketHolders(port int) (map[string][]int, error) {
 		fallback, fbErr := sockstatPortLookup(port, false)
 		if err != nil && fbErr != nil {
 			// sockstat never answered: a socket netstat lists would have an
-			// owner nobody asked about, not one the kernel holds.
-			return nil, fmt.Errorf("can't tell which process holds port %d: sockstat failed: %w", port, fbErr)
+			// owner nobody asked about, not one the kernel holds. Nor is the
+			// port free when a jail it couldn't ask may listen on it.
+			return nil, fmt.Errorf("can't tell which process holds port %d: %w", port, sockstatFailed(fbErr))
 		}
 		if fbErr == nil {
 			holders = fallback
@@ -60,6 +72,17 @@ func socketHolders(port int) (map[string][]int, error) {
 	dropPassers(holders, passesSocket)
 	return holders, nil
 }
+
+// sockstatFailed says that sockstat is what failed, where err doesn't.
+func sockstatFailed(err error) error {
+	if jails := (*procpkg.JailSocketsError)(nil); errors.As(err, &jails) {
+		return err
+	}
+	return fmt.Errorf("sockstat failed: %w", err)
+}
+
+// sockstat is procpkg.Sockstat; a variable for tests.
+var sockstat = procpkg.Sockstat
 
 // sockstatPortLookup queries sockstat for the given port. When listenersOnly
 // is true, only listening sockets are returned (the historical behavior). When
@@ -75,8 +98,8 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 	if listenersOnly {
 		args = append([]string{"-l"}, args...)
 	}
-	rows, err := procpkg.Sockstat(args...)
-	if err != nil {
+	rows, err := sockstat(args...)
+	if jails := (*procpkg.JailSocketsError)(nil); err != nil && !errors.As(err, &jails) {
 		return nil, err
 	}
 	addressToPIDs := make(map[string][]int)
@@ -93,6 +116,9 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 		}
 		addressToPIDs[key] = append(addressToPIDs[key], r.PID)
 	}
+	if len(addressToPIDs) == 0 {
+		return nil, err // a jail that couldn't be listed may have the port
+	}
 	return addressToPIDs, nil
 }
 
@@ -102,18 +128,21 @@ var vnetHidden = procpkg.VnetSocketsHidden
 // parentPID is procpkg.ParentPID; a variable for tests.
 var parentPID = procpkg.ParentPID
 
+// portWithoutHolder is resolvePortNetstat; a variable for tests.
+var portWithoutHolder = resolvePortNetstat
+
 // resolvePortNetstat looks for the port in netstat's tables when sockstat
 // showed no process for it. netstat names no processes (nor does fstat, which
 // shows a socket's control block, not its address), so a socket found there
 // has an owner witr can't tell.
-func resolvePortNetstat(port int) ([]int, error) {
+func resolvePortNetstat(port int) error {
 	for _, proto := range []string{"tcp", "udp"} {
 		out, err := sysbin.Command("netstat", "-an", "-p", proto).Output()
 		if err == nil && netstatHasOwnedPort(string(out), port) {
-			return nil, ErrSocketOwnerUnknown
+			return ErrSocketOwnerUnknown
 		}
 	}
-	return nil, portNotFound(port)
+	return portNotFound(port)
 }
 
 // portNotFound is the error for a port no socket witr can see is on. Where

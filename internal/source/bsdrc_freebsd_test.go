@@ -104,3 +104,39 @@ func TestBsdRcByNameCoversChildren(t *testing.T) {
 		t.Errorf("below a shell: %+v, want none", src)
 	}
 }
+
+// postfix's process is called master, and without root its pidfile can't be
+// read: the program its script alone starts names the service, for the
+// master and what it started. A program that runs anything names none.
+func TestBsdRcByProgram(t *testing.T) {
+	withRcDirs(t, "postfix", "app")
+	oldDisowns, oldOf := rcPidfileDisowns, rcServiceOf
+	t.Cleanup(func() { rcPidfileDisowns, rcServiceOf = oldDisowns, oldOf })
+	disowned := false
+	rcPidfileDisowns = func(name string, _ int) bool { return disowned }
+	rcServiceOf = func(exe string) string {
+		return map[string]string{"/usr/local/libexec/postfix/master": "postfix", "/usr/sbin/daemon": "app", "/usr/local/bin/java": "app"}[exe]
+	}
+	master := model.Process{PID: 900, PPID: 1, Command: "master", Exe: "/usr/local/libexec/postfix/master"}
+	for _, chain := range [][]model.Process{
+		{{PID: 1, Command: "init"}, master},
+		{{PID: 1, Command: "init"}, master, {PID: 901, PPID: 900, Command: "qmgr"}},
+	} {
+		if src := detect(chain); src.Type != model.SourceBsdRc || src.Name != "postfix" || src.UnitFile == "" {
+			t.Errorf("%s: %+v, want postfix (bsdrc)", chain[len(chain)-1].Command, src)
+		}
+	}
+	disowned = true
+	if src := detect([]model.Process{{PID: 1, Command: "init"}, master}); src.Type != model.SourceInit {
+		t.Errorf("disowned by the pidfile: %+v, want init", src)
+	}
+	disowned = false
+	for _, p := range []model.Process{
+		{PID: 900, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon"},
+		{PID: 900, PPID: 1, Command: "java", Exe: "/usr/local/bin/java"},
+	} {
+		if src := detectBsdRc([]model.Process{{PID: 1, Command: "init"}, p}); src != nil {
+			t.Errorf("%s: %+v, want none", p.Command, src)
+		}
+	}
+}

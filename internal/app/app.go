@@ -730,6 +730,13 @@ func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.
 		return reportCode(cmd, outp, t, fmt.Sprintf("can't read the environment of process %d: %s", pid, procInfo.EnvHidden), ExitPermission, flags, multiMode, jsonResults)
 	}
 
+	// Workers sharing a port's socket are "orphaned" when their master exited,
+	// which only the ancestry shows.
+	if len(under) > 0 && under[0].SharesSocket {
+		if chain, err := procpkg.ResolveAncestry(pid); err == nil && len(chain) > 0 {
+			procInfo.ParentExited = chain[len(chain)-1].ParentExited
+		}
+	}
 	resEnv := model.Result{
 		Target:   t,
 		Process:  procInfo,
@@ -905,7 +912,7 @@ func renderResult(outw io.Writer, res model.Result, flags appFlags, multiMode bo
 	case flags.warn:
 		output.RenderWarnings(outw, res, colorEnabled)
 	case flags.tree:
-		output.PrintTree(outw, res.Ancestry, res.Children, colorEnabled)
+		output.RenderTree(outw, res, colorEnabled)
 	case flags.short:
 		output.RenderShort(outw, res, colorEnabled)
 	default:

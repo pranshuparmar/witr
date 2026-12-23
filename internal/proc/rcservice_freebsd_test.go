@@ -111,6 +111,12 @@ func TestRunsService(t *testing.T) {
 		9:  {"x", []string{"(x)"}},
 		10: {"", nil}, // gone
 		11: {"nginx", []string{"/usr/local/sbin/nginx-debug"}},
+		// Scripts that set their title, which replaces every argument.
+		12: {"perl", []string{"amavisd (master)"}},
+		13: {"ruby33", []string{"ruby33: puma 6.4 (tcp://0.0.0.0:9292) [app]"}},
+		14: {"perl", []string{"other: idle"}},
+		15: {"sh", []string{"amavisd (master)"}},
+		16: {"perl", []string{"perl"}},
 	}
 	old, oldJail := processNames, processJail
 	t.Cleanup(func() { processNames, processJail = old, oldJail })
@@ -119,6 +125,7 @@ func TestRunsService(t *testing.T) {
 
 	nginx := rcService{name: "nginx", program: "/usr/local/sbin/nginx"}
 	svd := rcService{name: "sv", program: "/usr/local/bin/svd", interp: "/usr/local/bin/python3.11"}
+	amavisd := rcService{name: "amavisd", program: "/usr/local/sbin/amavisd", interp: "/usr/local/bin/perl"}
 	for _, c := range []struct {
 		pid  int
 		svc  rcService
@@ -139,6 +146,12 @@ func TestRunsService(t *testing.T) {
 		{7, rcService{name: "x", program: "/usr/local/bin/averyveryverylongnb"}, false},
 		{8, rcService{name: "zfsd", program: "/usr/sbin/zfsd"}, true},
 		{9, rcService{name: "x", program: "/usr/local/bin/x"}, true},
+		{12, amavisd, true},
+		{13, rcService{name: "app", rcName: "puma", program: "/usr/local/www/app/bin/server", interp: "/usr/local/bin/ruby33"}, true},
+		{13, amavisd, false},
+		{14, amavisd, false},
+		{15, amavisd, false},
+		{16, amavisd, false},
 	} {
 		if got := runsService(c.pid, c.svc); got != c.want {
 			t.Errorf("runsService(%d %q, %+v) = %v, want %v", c.pid, procs[c.pid].argv, c.svc, got, c.want)
@@ -288,6 +301,35 @@ func TestRcPidfileDisowns(t *testing.T) {
 	}
 	if RcPidfileDisowns(nginx.name, 4242) {
 		t.Error("a stale pidfile naming a process that isn't nginx says nothing")
+	}
+}
+
+// A program only one rc.d script starts is that service's, whatever the
+// process is called; one that several start, or that a script runs under, is
+// none's.
+func TestRcServiceOf(t *testing.T) {
+	old := loadRcScripts
+	t.Cleanup(func() { loadRcScripts = old })
+	loadRcScripts = func() rcScripts {
+		return rcScripts{byName: map[string]rcService{
+			"postfix": {name: "postfix", program: "/usr/local/libexec/postfix/master"},
+			"one":     {name: "one", program: "/usr/sbin/daemon"},
+			"two":     {name: "two", program: "/usr/sbin/daemon"},
+			"script":  {name: "script", program: "/usr/local/bin/script", interp: "/usr/local/bin/perl"},
+			"silent":  {name: "silent"},
+		}}
+	}
+	for exe, want := range map[string]string{
+		"/usr/local/libexec/postfix/master": "postfix",
+		"/usr/sbin/daemon":                  "",
+		"/usr/local/bin/script":             "",
+		"/opt/master":                       "",
+		"master":                            "",
+		"":                                  "",
+	} {
+		if got := RcServiceOf(exe); got != want {
+			t.Errorf("RcServiceOf(%q) = %q, want %q", exe, got, want)
+		}
 	}
 }
 

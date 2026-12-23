@@ -22,6 +22,7 @@ type fakePcb struct {
 	laddr, faddr []byte // 4 bytes (IPv4) or 16 (IPv6); nil for none
 	state        int32  // TCP only
 	pid, uid     int32
+	noFD         bool // SS_NOFDREF
 	gencnt       uint64
 }
 
@@ -65,6 +66,9 @@ func (f fakePcb) records(tcp bool) []byte {
 	le.PutUint32(so[soProtocol:], uint32(proto))
 	le.PutUint32(so[soUID:], uint32(f.uid))
 	le.PutUint32(so[soLastPID:], uint32(f.pid))
+	if f.noFD {
+		le.PutUint16(so[soState:], 0x0100|ssNoFDRef) // beside another flag
+	}
 
 	out := slices.Concat(inp, so, pcbRecord(xsoRcvbuf, 32), pcbRecord(xsoSndbuf, 32), pcbRecord(xsoStats, 136))
 	if tcp {
@@ -131,7 +135,7 @@ func TestParsePcblistTCP(t *testing.T) {
 		{PID: 1, Port: 22, Address: "::", Protocol: "TCP", State: "LISTEN"},
 		{PID: 250, Port: 631, Address: "::1", Protocol: "TCP", State: "LISTEN"},
 		{PID: 300, Port: 50000, Address: "127.0.0.1", Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "127.0.0.1", RemotePort: 8080},
-		{PID: 0, Port: 443, Address: "10.0.0.2", Protocol: "TCP", State: "TIME_WAIT", RemoteAddress: "10.0.0.9", RemotePort: 61000},
+		{PID: 0, Port: 443, Address: "10.0.0.2", Protocol: "TCP", State: "TIME_WAIT", RemoteAddress: "10.0.0.9", RemotePort: 61000, Closed: true},
 		{PID: 9, Port: 7000, Address: "fe80::1%4321", Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "fe80::2%4321", RemotePort: 7001},
 		{PID: 7, Port: 9000, Address: "0.0.0.0", Protocol: "TCP", State: "42"},
 	}
@@ -140,6 +144,32 @@ func TestParsePcblistTCP(t *testing.T) {
 	}
 	if got[0].UID != 501 {
 		t.Errorf("uid = %d, want 501", got[0].UID)
+	}
+}
+
+// The table still names the process that last used a socket it has closed. Its
+// descriptor being gone says so, in a state a close leads to: a process that
+// only shut down its sending half still has it, and a connection nobody
+// accepted yet never had one.
+func TestPcblistClosedSockets(t *testing.T) {
+	conn := func(state int32, noFD bool) []byte {
+		return fakePcb{lport: 443, fport: 61000, vflag: inpIPv4, laddr: ip("10.0.0.2"), faddr: ip("10.0.0.9"), state: state, pid: 700, noFD: noFD, gencnt: 1}.records(true)
+	}
+	for _, c := range []struct {
+		state int32
+		noFD  bool
+		want  bool
+	}{
+		{10, true, true}, {10, false, true}, // TIME_WAIT
+		{9, true, true}, {9, false, false}, // FIN_WAIT_2
+		{6, true, true}, {7, true, true}, {8, true, true}, {8, false, false}, // FIN_WAIT_1, CLOSING, LAST_ACK
+		{4, true, false}, {4, false, false}, // ESTABLISHED, waiting to be accepted and accepted
+		{5, false, false}, {1, false, false}, // CLOSE_WAIT, LISTEN
+	} {
+		got, ok := parsePcblist(pcbTable(10, conn(c.state, c.noFD)), true)
+		if !ok || len(got) != 1 || got[0].Closed != c.want {
+			t.Errorf("state %s, no descriptor %v: %+v, want Closed %v", tcpStates[c.state], c.noFD, got, c.want)
+		}
 	}
 }
 
@@ -262,4 +292,42 @@ func TestPcblistLive(t *testing.T) {
 	find(tcp, model.OpenPort{Protocol: "TCP", Address: "127.0.0.1", Port: cport, State: "ESTABLISHED", RemoteAddress: "127.0.0.1", RemotePort: lport})
 	find(tcp, model.OpenPort{Protocol: "TCP", Address: "127.0.0.1", Port: lport, State: "ESTABLISHED", RemoteAddress: "127.0.0.1", RemotePort: cport})
 	find(udps, model.OpenPort{Protocol: "UDP", Address: "127.0.0.1", Port: uport, State: "OPEN"})
+}
+
+// The kernel names the last process that used a listener: for a server that
+// forks workers under another user, one of them. The one that opened it is
+// the process above that runs as the socket's user.
+func TestSocketOpener(t *testing.T) {
+	old := readForked
+	t.Cleanup(func() { readForked = old })
+	procs := map[int]forked{
+		100: {parent: 1, uid: 0, name: "nginx", execed: true}, // the master, run by root
+		101: {parent: 100, uid: 70, name: "nginx"},            // its worker
+		102: {parent: 101, uid: 70, name: "nginx"},            // one a worker forked
+		200: {parent: 1, uid: 0, name: "launcher", execed: true},
+		201: {parent: 200, uid: 70, name: "server", execed: true}, // a program of its own
+		300: {parent: 1, uid: 501, name: "gunicorn", execed: true},
+		301: {parent: 300, uid: 501, name: "gunicorn"}, // its master's user
+		401: {parent: 1, uid: 70, name: "orphan"},      // init's now
+		500: {parent: 1, uid: 0, name: "sh", execed: true},
+		501: {parent: 500, uid: 70, name: "other"}, // forked before 500 became sh
+		601: {parent: 600, uid: 70, name: "gone"},  // its parent can't be read
+	}
+	readForked = func(pid int) (forked, bool) { f, ok := procs[pid]; return f, ok }
+	for _, c := range []struct{ pid, uid, want int }{
+		{101, 0, 100}, {102, 0, 100}, {100, 0, 0}, {201, 0, 0}, {301, 501, 0}, {401, 0, 0}, {501, 0, 0}, {601, 0, 0}, {999, 0, 0},
+	} {
+		if got := socketOpener(c.pid, c.uid); got != c.want {
+			t.Errorf("socketOpener(%d, uid %d) = %d, want %d", c.pid, c.uid, got, c.want)
+		}
+	}
+}
+
+// The kernel's record of witr's own process: started as a program, by the
+// parent it has.
+func TestReadForkedLive(t *testing.T) {
+	f, ok := readForked(os.Getpid())
+	if !ok || f.parent != os.Getppid() || f.uid != os.Geteuid() || f.name == "" || !f.execed {
+		t.Errorf("readForked(self) = %+v, %v", f, ok)
+	}
 }

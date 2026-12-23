@@ -366,16 +366,13 @@ func readDarwinFDs(pid int) (int, []string, error) {
 	return len(entries), formatFDEntries(pid, entries), nil
 }
 
-// formatFDEntries describes the first ten descriptors: "fd -> path" for files,
+// formatFDEntries describes a process's descriptors: "fd -> path" for files,
 // "fd -> local -> remote" for internet sockets, "fd (kind)" otherwise.
 func formatFDEntries(pid int, entries []fdEntry) []string {
-	var out []string
+	out := make([]string, 0, len(entries))
 	vbuf := make([]byte, sizeofVnodeFDInfoWithPath)
 	sbuf := make([]byte, sizeofSocketFDInfo)
 	for _, e := range entries {
-		if len(out) >= 10 {
-			break
-		}
 		switch e.fdType {
 		case fdTypeVnode:
 			if v, err := readVnodeInfo(pid, e.fd, vbuf); err == nil {

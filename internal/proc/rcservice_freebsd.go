@@ -390,6 +390,28 @@ func RcServicePID(name string) int {
 	return 0
 }
 
+// RcServiceOf returns the rc.d service whose script alone starts the program
+// at the path exe, or "": postfix's names /usr/local/libexec/postfix/master
+// (procname), which neither its process's name nor, without root, its private
+// pidfile ties to postfix. A program several scripts start says nothing, nor
+// does an interpreter a script runs under.
+func RcServiceOf(exe string) string {
+	if !filepath.IsAbs(exe) {
+		return ""
+	}
+	found := ""
+	for name, svc := range loadRcScripts().byName {
+		if svc.interp != "" || svc.program != exe {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = name
+	}
+	return found
+}
+
 // RcPidfileDisowns reports whether the rc.d service name's pidfiles say pid
 // isn't its process: none names pid, and one names another process that runs
 // what the script starts (runsService), so the service runs as that one. A
@@ -435,8 +457,9 @@ var processNames = func(pid int) (comm string, argv []string) {
 // runsService reports whether pid runs what svc's script starts, as rc.subr's
 // check_pidfile asks before it trusts a pidfile: the PID in a stale one may
 // belong to anything by now, and a service's user can write any PID into its
-// own. For a script, the interpreter must be running it. A script that names
-// no program is taken to start one named after itself.
+// own. For a script, the interpreter must be running it, or have been given a
+// title that names the service (retitled). An rc.d script that names no
+// program is taken to start one named after itself.
 func runsService(pid int, svc rcService) bool {
 	if !inServiceJail(pid, svc) {
 		return false
@@ -455,10 +478,23 @@ func runsService(pid int, svc rcService) bool {
 	if svc.interp == "" {
 		return isProgram(arg0, comm, program)
 	}
-	if !isProgram(arg0, comm, svc.interp) || len(argv) < 2 {
-		return false
+	if len(argv) == 1 {
+		return isProgram("", comm, svc.interp) && retitled(argv[0], svc, program)
 	}
-	return slices.ContainsFunc(argv[1:], func(a string) bool { return a == program })
+	return isProgram(arg0, comm, svc.interp) && slices.Contains(argv, program)
+}
+
+// retitled reports whether title, all that's left of the arguments of a
+// script that set its title ($0 in Perl, setproctitle), names svc: "postgrey
+// --inet=10023", "amavisd (master)", or with the interpreter's name in front,
+// as setproctitle(3) puts it, "ruby: puma 6.4 [app]".
+func retitled(title string, svc rcService, program string) bool {
+	interp := filepath.Base(svc.interp)
+	title = strings.TrimSpace(strings.TrimPrefix(title, interp+":"))
+	first, _, _ := strings.Cut(title, " ")
+	return first != "" && slices.ContainsFunc([]string{program, svc.name, svc.rcName}, func(name string) bool {
+		return name != "" && isProgram(first, "", name)
+	})
 }
 
 // processJail is the JID of the jail a process runs in, 0 for witr's own

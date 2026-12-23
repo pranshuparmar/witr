@@ -4,6 +4,7 @@ package proc
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,7 +19,8 @@ import (
 // which would read as UNKNOWN or as UDP.
 func ListOpenPorts() ([]model.OpenPort, error) {
 	rows, err := Sockstat("-P", "tcp,udp")
-	if err != nil {
+	// A jail whose sockets can't be listed takes nothing from the rest.
+	if jails := (*JailSocketsError)(nil); err != nil && !errors.As(err, &jails) {
 		return nil, err
 	}
 	sockets := make(map[string]model.Socket)

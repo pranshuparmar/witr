@@ -153,6 +153,8 @@ func TestPm2LogsPowerShell(t *testing.T) {
 // supervisord's programs are named for supervisorctl as their environment
 // says, group:name in a group, with the supervisord to ask.
 func TestSupervisordLogs(t *testing.T) {
+	defer func(f func(model.Process, string, string) (programLogs, bool)) { keptLogs = f }(keptLogs)
+	keptLogs = func(model.Process, string, string) (programLogs, bool) { return programLogs{}, false }
 	env := func(kv ...string) []model.Process { return []model.Process{{PID: 9, Env: kv}} }
 	for _, tc := range []struct {
 		below []model.Process
@@ -169,8 +171,47 @@ func TestSupervisordLogs(t *testing.T) {
 		{env("PATH=/usr/bin"), ""},
 		{nil, ""},
 	} {
-		if got := supervisordLogs(tc.below); got != tc.want {
-			t.Errorf("supervisordLogs(%+v) = %q, want %q", tc.below, got, tc.want)
+		wantStderr := ""
+		if tc.want != "" {
+			wantStderr = tc.want + " stderr"
+		}
+		if got, stderr := supervisordLogs(model.Process{}, tc.below); got != tc.want || stderr != wantStderr {
+			t.Errorf("supervisordLogs(%+v) = %q, %q, want %q, %q", tc.below, got, stderr, tc.want, wantStderr)
+		}
+	}
+}
+
+// A stream supervisord says it keeps no log of (stderr_logfile=NONE) has no
+// command: supervisorctl would only answer "no log file". It's asked about
+// the program by the name supervisorctl takes.
+func TestSupervisordLogsKept(t *testing.T) {
+	defer func(f func(model.Process, string, string) (programLogs, bool)) { keptLogs = f }(keptLogs)
+	below := []model.Process{{PID: 9, Env: []string{"SUPERVISOR_PROCESS_NAME=web_00", "SUPERVISOR_GROUP_NAME=web", "SUPERVISOR_SERVER_URL=unix:///run/s.sock"}}}
+	const cmd = "supervisorctl -s unix:///run/s.sock tail web:web_00"
+	two := proc.Streams{Stdout: proc.Stream{Kind: proc.StreamPipe, ID: "pipe:1"}, Stderr: proc.Stream{Kind: proc.StreamPipe, ID: "pipe:2"}}
+	for _, tc := range []struct {
+		kept           programLogs
+		stdout, stderr string
+		line           string
+	}{
+		{programLogs{true, true}, cmd, cmd + " stderr", cmd + " (stdout), " + cmd + " stderr (stderr)"},
+		{programLogs{true, false}, cmd, "", cmd},
+		{programLogs{false, true}, "", cmd + " stderr", cmd + " stderr"},
+		{programLogs{false, false}, "", "", ""},
+	} {
+		keptLogs = func(d model.Process, url, name string) (programLogs, bool) {
+			if d.PID != 5 || url != "unix:///run/s.sock" || name != "web:web_00" {
+				t.Errorf("asked pid %d at %s about %s", d.PID, url, name)
+			}
+			return tc.kept, true
+		}
+		stdout, stderr := supervisordLogs(model.Process{PID: 5}, below)
+		if stdout != tc.stdout || stderr != tc.stderr {
+			t.Errorf("%+v: %q, %q, want %q, %q", tc.kept, stdout, stderr, tc.stdout, tc.stderr)
+		}
+		src := model.Source{Type: model.SourceSupervisor, Name: "supervisord", Logs: stdout, StderrLogs: stderr}
+		if got := OutputLogs(src, two, proc.Streams{}); got != tc.line {
+			t.Errorf("%+v: Logs line %q, want %q", tc.kept, got, tc.line)
 		}
 	}
 }
@@ -189,6 +230,8 @@ func TestOutputLogs(t *testing.T) {
 	shell := model.Source{Type: model.SourceShell, Name: "bash"}
 	cron := model.Source{Type: model.SourceCron, Name: "cron", Logs: "journalctl -u cron.service"}
 	supervisord := model.Source{Type: model.SourceSupervisor, Name: "supervisord", Logs: "supervisorctl tail web", StderrLogs: "supervisorctl tail web stderr"}
+	noStderr := model.Source{Type: model.SourceSupervisor, Name: "supervisord", Logs: "supervisorctl tail web"}
+	job := model.Source{Type: model.SourceLaunchd, Name: "com.example.app", Logs: "/var/log/app.log (stdout)", OtherLogs: "log show"}
 	container := model.Source{Type: model.SourceContainer, Name: "web", Logs: "docker logs web"}
 	kept := proc.Streams{Stdout: pipe("12:20"), Stderr: pipe("12:21")}
 	tests := []struct {
@@ -235,6 +278,13 @@ func TestOutputLogs(t *testing.T) {
 		{"supervisord, one pipe", supervisord, proc.Streams{Stdout: pipe("12:7"), Stderr: pipe("12:7")}, "supervisorctl tail web"},
 		{"supervisord, two pipes", supervisord, proc.Streams{Stdout: pipe("12:7"), Stderr: pipe("12:8")}, "supervisorctl tail web (stdout), supervisorctl tail web stderr (stderr)"},
 		{"supervisord, unreadable", supervisord, proc.Streams{}, "supervisorctl tail web"},
+		{"supervisord, no stderr log", noStderr, proc.Streams{Stdout: file("/data/out.log", "1:7"), Stderr: pipe("12:8")}, "/data/out.log (stdout)"},
+		// A launchd job's own process that left the job's files.
+		{"launchd, the job's file", job, proc.Streams{Stdout: file("/var/log/app.log", "1:9"), Stderr: devNull}, "/var/log/app.log (stdout)"},
+		{"launchd, moved to a file", job, proc.Streams{Stdout: file("/data/own.log", "1:9"), Stderr: devNull}, "/data/own.log (stdout)"},
+		{"launchd, moved to /dev/null", job, proc.Streams{Stdout: devNull, Stderr: devNull}, "log show"},
+		{"launchd, moved to a pipe", job, proc.Streams{Stdout: pipe("12:7"), Stderr: devNull}, "log show"},
+		{"launchd, unreadable", job, proc.Streams{}, "/var/log/app.log (stdout)"},
 	}
 	for _, tt := range tests {
 		if got := OutputLogs(tt.src, tt.s, kept); got != tt.want {

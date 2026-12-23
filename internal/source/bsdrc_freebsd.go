@@ -15,8 +15,10 @@ import (
 var (
 	shellCache     map[string]bool
 	shellCacheOnce sync.Once
-	// rcPidfileDisowns is proc.RcPidfileDisowns; a variable for tests.
+	// rcPidfileDisowns and rcServiceOf are proc.RcPidfileDisowns and
+	// proc.RcServiceOf; variables for tests.
 	rcPidfileDisowns = proc.RcPidfileDisowns
+	rcServiceOf      = proc.RcServiceOf
 )
 
 // loadShellsFromEtc reads /etc/shells and returns a map of valid shells
@@ -80,12 +82,12 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 	}
 
 	// Priority 2: a direct child of init with no shell above the target, whose
-	// name is an rc.d script's, unless the service's pidfile says it isn't its
-	// process (a server started by hand under the service's name). What it
-	// started (nginx's workers, inetd's programs) is the service's too, as
-	// with a pidfile. Anything else adopted by init (a nohup'd job, a daemon
-	// whose starter exited) is left to detectInit: without a script there's
-	// no service to name.
+	// name is an rc.d script's, or whose program only one rc.d script starts,
+	// unless the service's pidfile says it isn't its process (a server started
+	// by hand under the service's name). What it started (nginx's workers,
+	// inetd's programs) is the service's too, as with a pidfile. Anything else
+	// adopted by init (a nohup'd job, a daemon whose starter exited) is left
+	// to detectInit: without a script there's no service to name.
 	if len(ancestry) >= 2 {
 		shells := getShells()
 		for _, p := range ancestry[:len(ancestry)-1] {
@@ -95,7 +97,11 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 		}
 
 		if top := ancestry[1]; top.PPID == 1 {
-			if path := resolveRcScript(top.Command); path != "" && !rcPidfileDisowns(filepath.Base(path), top.PID) {
+			path := resolveRcScript(top.Command)
+			if path == "" && !startsAnything(top.Command) {
+				path = resolveRcScript(rcServiceOf(top.Exe))
+			}
+			if path != "" && !rcPidfileDisowns(filepath.Base(path), top.PID) {
 				return &model.Source{
 					Type:        model.SourceBsdRc,
 					Name:        filepath.Base(path),
@@ -107,6 +113,14 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 	}
 
 	return nil
+}
+
+// startsAnything reports whether a program runs whatever it's told to, so
+// that an rc.d script starting it doesn't make it that service's: daemon(8),
+// a shell, a language's runtime.
+func startsAnything(command string) bool {
+	name := toolName(command)
+	return name == "daemon" || name == "env" || name == "su" || isRuntime(name) || getShells()[name]
 }
 
 func readRcDescription(path string) string {

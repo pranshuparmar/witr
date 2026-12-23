@@ -596,12 +596,34 @@ var domainJobs = newCache[map[int]string]()
 
 func jobsIn(domain string) map[int]string {
 	return domainJobs.get(domain, func() map[int]string {
-		out, err := sysbin.Command("launchctl", "print", domain).Output()
+		jobs := map[int]string{}
+		for _, j := range printedDomain(domain) {
+			if j.pid > 0 {
+				jobs[j.pid] = j.label
+			}
+		}
+		return jobs
+	})
+}
+
+// printedDomain lists the jobs loaded in a launchd domain, running or not.
+func printedDomain(domain string) []domainJob {
+	return printedDomains.get(domain, func() []domainJob {
+		out, err := launchctlPrint(domain)
 		if err != nil {
 			return nil
 		}
-		return parseDomainJobs(string(out))
+		return parseDomainJobs(out)
 	})
+}
+
+var printedDomains = newCache[[]domainJob]()
+
+// launchctlPrint is `launchctl print <target>`, for a domain or a job. A
+// variable for tests.
+var launchctlPrint = func(target string) (string, error) {
+	out, err := sysbin.Command("launchctl", "print", target).Output()
+	return string(out), err
 }
 
 // jobByPID finds the job pid runs as in the launchd domains it can belong to:
@@ -637,10 +659,18 @@ func processUID(pid int) (int, bool) {
 	return int(kp.Eproc.Ucred.Uid), true
 }
 
+// domainJob is a job loaded in a domain, with its process's PID, 0 when it
+// isn't running.
+type domainJob struct {
+	pid   int
+	label string
+}
+
 // parseDomainJobs reads the services block of `launchctl print <domain>`,
-// lines of "pid status label", keeping the jobs that run (pid above 0).
-func parseDomainJobs(out string) map[int]string {
-	jobs := map[int]string{}
+// lines of "pid status label", where pid is 0 or - for a job that isn't
+// running.
+func parseDomainJobs(out string) []domainJob {
+	var jobs []domainJob
 	depth := 0
 	for line := range strings.Lines(out) {
 		t := strings.TrimSpace(line)
@@ -663,8 +693,8 @@ func parseDomainJobs(out string) map[int]string {
 		if depth != 1 || len(f) < 3 {
 			continue
 		}
-		if pid, err := strconv.Atoi(f[0]); err == nil && pid > 0 {
-			jobs[pid] = afterFields(t, 2)
+		if pid, err := strconv.Atoi(f[0]); err == nil || f[0] == "-" {
+			jobs = append(jobs, domainJob{max(pid, 0), afterFields(t, 2)})
 		}
 	}
 	return jobs

@@ -81,8 +81,10 @@ func TestReadDarwinFDsCountsAll(t *testing.T) {
 	if after < before+300 {
 		t.Errorf("descriptor count %d after opening 300 more than %d", after, before)
 	}
-	if len(descs) != 10 {
-		t.Errorf("descriptions = %d, want the first 10", len(descs))
+	// All of them, as on Linux: the report shows ten and says how many more
+	// there are.
+	if len(descs) != after {
+		t.Errorf("descriptions = %d, want all %d", len(descs), after)
 	}
 }
 

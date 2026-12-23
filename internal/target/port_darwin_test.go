@@ -137,3 +137,30 @@ func TestDropLaunchd(t *testing.T) {
 		t.Errorf("netstat holders of 137 = %v (%v), want [702]", pids, err)
 	}
 }
+
+// The socket table names one worker of a forking server; the process that
+// opened the socket answers for the port.
+func TestSocketPortPIDsOpener(t *testing.T) {
+	pids, err := socketPortPIDs([]model.OpenPort{
+		{Protocol: "TCP", Port: 80, PID: 101, Opener: 100, State: "LISTEN"},
+		{Protocol: "TCP", Port: 80, PID: 102, Opener: 100, State: "LISTEN"}, // its IPv6 listener
+		{Protocol: "TCP", Port: 80, PID: 101, State: "ESTABLISHED", RemoteAddress: "10.0.0.9", RemotePort: 61000},
+	}, 80)
+	if err != nil || !slices.Equal(pids, []int{100}) {
+		t.Errorf("port 80 = %v (%v), want the master [100]", pids, err)
+	}
+}
+
+// A connection the server closed and the system is still finishing belongs to
+// no process, though the table names the one that last used it.
+func TestSocketPortPIDsClosed(t *testing.T) {
+	closed := model.OpenPort{Protocol: "TCP", Port: 443, PID: 700, State: "TIME_WAIT", RemoteAddress: "10.0.0.9", RemotePort: 61000, Closed: true}
+	if pids, err := socketPortPIDs([]model.OpenPort{closed}, 443); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a closed connection alone: %v (%v), want no process", pids, err)
+	}
+	open := closed
+	open.PID, open.State, open.Closed, open.RemotePort = 701, "CLOSE_WAIT", false, 61001
+	if pids, err := socketPortPIDs([]model.OpenPort{closed, open}, 443); err != nil || !slices.Equal(pids, []int{701}) {
+		t.Errorf("beside a connection a process still holds: %v (%v), want [701]", pids, err)
+	}
+}

@@ -5,14 +5,21 @@ package proc
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 // struct kinfo_file's descriptor types and a vnode's type (sys/user.h).
 const (
 	kfTypePipe    = 3   // KF_TYPE_PIPE
+	kfTypeKqueue  = 5   // KF_TYPE_KQUEUE
 	kfFileTypeOff = 32  // kf_file_type, the vnode's type
 	kfVTypeReg    = 1   // KF_VTYPE_VREG
 	kfPipeAddrOff = 304 // kf_un.kf_pipe.kf_pipe_addr, which tells one pipe from another
@@ -20,12 +27,13 @@ const (
 
 // fileRecord is what witr reads of one kinfo_file record.
 type fileRecord struct {
-	fd, typ, vtype int
-	write, locked  bool
-	dev, ino       uint64
-	path           string
-	pipe           uint64 // a pipe's address
-	gone           bool   // the file has no links left
+	fd, typ, vtype      int
+	read, write, append bool
+	locked              bool
+	dev, ino            uint64
+	path                string
+	pipe                uint64 // a pipe's address
+	gone                bool   // the file has no links left
 }
 
 // fileRecords reads the records of kern.proc.filedesc.
@@ -48,7 +56,9 @@ func fileRecords(buf []byte) []fileRecord {
 			fd:     readInt32(rec, kfFDOff),
 			typ:    readInt32(rec, kfTypeOff),
 			vtype:  readInt32(rec, kfFileTypeOff),
+			read:   flags&kfFlagRead != 0,
 			write:  flags&kfFlagWrite != 0,
+			append: flags&kfFlagAppend != 0,
 			locked: flags&kfFlagHasLock != 0,
 			dev:    binary.NativeEndian.Uint64(rec[kfFileFSIDOff:]),
 			ino:    binary.NativeEndian.Uint64(rec[kfFileIDOff:]),
@@ -61,16 +71,18 @@ func fileRecords(buf []byte) []fileRecord {
 
 // readStreams reads pid's descriptors 1 and 2 from its descriptor table
 // (kern.proc.filedesc); a user can read only their own processes'. Output
-// piped to daemon(8) goes where daemon writes it: its -o file.
-func readStreams(pid int, _ []string) Streams {
+// piped to daemon(8) goes where daemon writes it: its -o file. env is the
+// process's environment, which names folders its output may be in.
+func readStreams(pid int, env []string) Streams {
 	buf, err := readFiledesc(pid)
 	if err != nil {
 		return Streams{}
 	}
 	recs := fileRecords(buf)
+	nameFiles(recs, 1, 2, func() []string { return outputFolders(pid, env) })
 	s := Streams{Stdout: streamOf(recs, 1, statFile), Stderr: streamOf(recs, 2, statFile)}
 	if s.Stdout.Kind == StreamPipe || s.Stderr.Kind == StreamPipe {
-		if out, ok := daemonOutput(ParentPID(pid)); ok {
+		if out, ok := daemonOutput(ParentPID(pid), pid, recs, env); ok {
 			if s.Stdout.Kind == StreamPipe {
 				s.Stdout = out
 			}
@@ -82,10 +94,116 @@ func readStreams(pid int, _ []string) Streams {
 	return s
 }
 
+// nameFiles finds the paths of the files open for writing, at descriptors
+// from first to last, that the kernel has no name for: it names a file from
+// its name cache, which has no entry for one a shell just created until
+// something looks it up, and forgets those of files nobody looks up again.
+// The file is looked for by its device and inode in folders.
+func nameFiles(recs []fileRecord, first, last int, folders func() []string) {
+	for i, r := range recs {
+		if r.fd >= first && r.fd <= last && r.typ == kfTypeVnode && r.vtype == kfVTypeReg && r.write && !r.gone && r.path == "" {
+			recs[i].path = findFile(r.dev, r.ino, folders())
+		}
+	}
+}
+
+// outputFolders are the folders a process's output file is likely in: the
+// one it runs in, the one it was started from (PWD, as its shell set it),
+// its user's home, where nohup falls back to, and those for logs and
+// temporary files.
+func outputFolders(pid int, env []string) []string {
+	folders := []string{kernelCwd(pid)}
+	for _, key := range []string{"PWD=", "HOME="} {
+		for _, e := range env {
+			if v, ok := strings.CutPrefix(e, key); ok {
+				folders = append(folders, v)
+			}
+		}
+	}
+	folders = append(folders, "/var/log")
+	if name := kernelName(pid); name != "" {
+		folders = append(folders, filepath.Join("/var/log", name))
+	}
+	return append(folders, "/tmp", "/var/tmp")
+}
+
+// maxFolderRead is the most of a folder's entries findFile reads, around
+// 100,000 of them.
+const maxFolderRead = 4 << 20
+
+// findFile returns the path of the file with that device and inode in one of
+// folders, or "". A folder's entries carry their inodes, so no file needs
+// looking up but the one that matches.
+func findFile(dev, ino uint64, folders []string) string {
+	seen := map[string]bool{}
+	for _, dir := range folders {
+		dir = filepath.Clean(dir)
+		if !filepath.IsAbs(dir) || seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		if name := findInFolder(dir, dev, ino); name != "" {
+			path := filepath.Join(dir, name)
+			if d, i, err := statFile(path); err == nil && d == dev && i == ino {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
+func findInFolder(dir string, dev, ino uint64) string {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = unix.Close(fd) }()
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || uint64(st.Dev) != dev {
+		return ""
+	}
+	buf := make([]byte, 64<<10)
+	for read := 0; read < maxFolderRead; {
+		n, err := unix.Getdents(fd, buf)
+		if err != nil || n <= 0 {
+			return ""
+		}
+		read += n
+		if name := entryNamed(buf[:n], ino); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+// struct dirent (sys/dirent.h), as getdirentries(2) gives a folder's entries.
+const (
+	direntReclenOff = 16
+	direntNamlenOff = 20
+	direntNameOff   = 24
+)
+
+// entryNamed is the name of the entry for inode ino among a folder's
+// entries, or "".
+func entryNamed(buf []byte, ino uint64) string {
+	for len(buf) >= direntNameOff {
+		size := int(binary.NativeEndian.Uint16(buf[direntReclenOff:]))
+		end := direntNameOff + int(binary.NativeEndian.Uint16(buf[direntNamlenOff:]))
+		if size < direntNameOff || size > len(buf) || end > size {
+			return ""
+		}
+		if binary.NativeEndian.Uint64(buf) == ino {
+			return string(buf[direntNameOff:end])
+		}
+		buf = buf[size:]
+	}
+	return ""
+}
+
 // streamOf is descriptor fd's stream among recs: a file only when it's a
-// regular file open for writing. The kernel names a file from its name
-// cache, which can have no entry for it: a file a shell just created, until
-// something looks it up, and on UFS a deleted one, whose entry goes with it.
+// regular file open for writing. A file can have no name: one nameFiles
+// didn't find, and on UFS a deleted one, whose entry in the kernel's name
+// cache goes with it.
 func streamOf(recs []fileRecord, fd int, stat func(string) (dev, ino uint64, err error)) Stream {
 	for _, r := range recs {
 		if r.fd != fd {
@@ -126,24 +244,43 @@ func fileStream(r fileRecord, stat func(string) (dev, ino uint64, err error)) St
 	return s
 }
 
-// daemonOutput is the file daemon(8), when pid is one, writes its child's
-// output to (-o): its one regular file open for writing past the standard
-// descriptors that holds no lock, since its pidfile (-p, -P) is locked.
-func daemonOutput(pid int) (Stream, bool) {
-	if pid <= 1 || kernelName(pid) != "daemon" {
+// daemonOutput is the file daemon(8), when daemon is one, writes the output
+// of child, the process it started, to (-o). childRecs and env are the
+// child's descriptors and environment.
+func daemonOutput(daemon, child int, childRecs []fileRecord, env []string) (Stream, bool) {
+	if daemon <= 1 || kernelName(daemon) != "daemon" {
 		return Stream{}, false
 	}
-	buf, err := readFiledesc(pid)
+	buf, err := readFiledesc(daemon)
 	if err != nil {
 		return Stream{}, false
 	}
-	return daemonFile(fileRecords(buf), statFile)
+	recs := fileRecords(buf)
+	nameFiles(recs, 3, math.MaxInt, func() []string { return append(outputFolders(child, env), kernelCwd(daemon)) })
+	return daemonFile(recs, childRecs, statFile)
 }
 
-func daemonFile(recs []fileRecord, stat func(string) (dev, ino uint64, err error)) (Stream, bool) {
+// daemonFile picks daemon(8)'s -o file from its descriptors. daemon hides its
+// arguments, but opens that file one way: past the standard descriptors, for
+// appending only, closed in the child, and, where daemon waits on a kqueue,
+// which no process inherits, before that. So a file whoever started daemon
+// had open is told apart: the child has it too, it's open some other way, or
+// it comes after the kqueue. A pidfile (-p, -P) is locked. Two that fit leave
+// none sure.
+func daemonFile(recs, child []fileRecord, stat func(string) (dev, ino uint64, err error)) (Stream, bool) {
+	last := math.MaxInt
+	if i := slices.IndexFunc(recs, func(r fileRecord) bool { return r.typ == kfTypeKqueue }); i >= 0 {
+		last = recs[i].fd
+	}
 	var found []fileRecord
 	for _, r := range recs {
-		if r.fd > 2 && r.typ == kfTypeVnode && r.vtype == kfVTypeReg && r.write && !r.locked {
+		if r.fd <= 2 || r.fd > last || r.typ != kfTypeVnode || r.vtype != kfVTypeReg || r.locked || !r.write || r.read || !r.append {
+			continue
+		}
+		inherited := slices.ContainsFunc(child, func(c fileRecord) bool {
+			return c.fd == r.fd && c.typ == kfTypeVnode && c.dev == r.dev && c.ino == r.ino
+		})
+		if !inherited {
 			found = append(found, r)
 		}
 	}

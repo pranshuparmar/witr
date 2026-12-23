@@ -4,7 +4,10 @@ package target
 
 import (
 	"errors"
+	"slices"
 	"testing"
+
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
 // A port that only closed connections linger on (TIME_WAIT and the like) has
@@ -74,5 +77,63 @@ func TestPortNotFoundVnetJail(t *testing.T) {
 	want := "no process listening on port 18442 that you can see: jails with a network stack of their own (VNET) keep their sockets apart (sudo can check them)"
 	if err := portNotFound(18442); err == nil || err.Error() != want || !errors.Is(err, ErrNotFound) {
 		t.Errorf("portNotFound = %v, want %q", err, want)
+	}
+}
+
+// withSockstat has sockstat give each of answers in turn, then the last one
+// again, and netstat show a socket on the port or not.
+func withSockstat(t *testing.T, onNetstat error, answers ...func() ([]procpkg.SockstatRow, error)) {
+	t.Helper()
+	oldSockstat, oldNetstat, oldParent := sockstat, portWithoutHolder, parentPID
+	t.Cleanup(func() { sockstat, portWithoutHolder, parentPID = oldSockstat, oldNetstat, oldParent })
+	parentPID = func(int) int { return 1 }
+	portWithoutHolder = func(int) error { return onNetstat }
+	n := 0
+	sockstat = func(...string) ([]procpkg.SockstatRow, error) {
+		a := answers[min(n, len(answers)-1)]
+		n++
+		return a()
+	}
+}
+
+// A server that starts between sockstat's list and netstat's is only in the
+// second: it's asked for again before the kernel is said to hold its socket.
+func TestResolvePortServerJustStarted(t *testing.T) {
+	none := func() ([]procpkg.SockstatRow, error) { return nil, nil }
+	server := func() ([]procpkg.SockstatRow, error) {
+		return []procpkg.SockstatRow{{PID: 4242, Proto: "tcp4", Local: "*:8080", ID: "9"}}, nil
+	}
+	withSockstat(t, ErrSocketOwnerUnknown, none, none, server) // the listeners, then every socket
+	if pids, err := ResolvePort(8080); err != nil || !slices.Equal(pids, []int{4242}) {
+		t.Errorf("a server just started: %v, %v, want [4242]", pids, err)
+	}
+	withSockstat(t, ErrSocketOwnerUnknown, none)
+	if pids, err := ResolvePort(8080); !errors.Is(err, ErrSocketOwnerUnknown) {
+		t.Errorf("a socket the kernel holds: %v, %v", pids, err)
+	}
+	withSockstat(t, NotFound("no process listening on port 8080"), none, none, server)
+	if pids, err := ResolvePort(8080); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a free port: %v, %v, want not found", pids, err)
+	}
+}
+
+// A port may be in a jail whose sockets couldn't be listed: that's said,
+// rather than that nothing listens. A port found elsewhere is answered.
+func TestResolvePortJailUnread(t *testing.T) {
+	jail := &procpkg.JailSocketsError{Jails: []string{"7"}, Err: errors.New("no answer within 10s")}
+	withSockstat(t, NotFound("no process listening on port 8080"), func() ([]procpkg.SockstatRow, error) { return nil, jail })
+	const want = "can't tell which process holds port 8080: sockstat couldn't list the sockets of jail 7: no answer within 10s"
+	if pids, err := ResolvePort(8080); err == nil || err.Error() != want || errors.Is(err, ErrNotFound) {
+		t.Errorf("%v, %v, want %q", pids, err, want)
+	}
+	withSockstat(t, nil, func() ([]procpkg.SockstatRow, error) {
+		return []procpkg.SockstatRow{{PID: 4242, Proto: "tcp4", Local: "*:8080", ID: "9"}}, jail
+	})
+	if pids, err := ResolvePort(8080); err != nil || !slices.Equal(pids, []int{4242}) {
+		t.Errorf("found on the host: %v, %v, want [4242]", pids, err)
+	}
+	withSockstat(t, nil, func() ([]procpkg.SockstatRow, error) { return nil, errors.New("exit status 1") })
+	if _, err := ResolvePort(8080); err == nil || err.Error() != "can't tell which process holds port 8080: sockstat failed: exit status 1" {
+		t.Errorf("sockstat failing: %v", err)
 	}
 }

@@ -13,6 +13,10 @@ func readUser(pid int) string {
 	return "unknown"
 }
 
+// UserName returns the name of the user with uid, or the uid itself when the
+// system can't name it.
+func UserName(uid int) string { return resolveUID(uid) }
+
 func readUserByUID(uid int) string {
 	return resolveUID(uid)
 }

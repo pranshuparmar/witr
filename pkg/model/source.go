@@ -36,6 +36,9 @@ type Source struct {
 	StderrTo string `json:"-"`
 	// StderrLogs is the manager's command for the process's stderr when it
 	// keeps stderr apart from stdout (supervisord's stderr log), and the two
-	// go to it separately.
+	// go to it separately; "" when it keeps no log of stderr.
 	StderrLogs string `json:"-"`
+	// OtherLogs is the line for a process that writes to neither of the
+	// files Logs names: a launchd job that sent its own output elsewhere.
+	OtherLogs string `json:"-"`
 }

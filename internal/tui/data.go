@@ -657,6 +657,10 @@ func exactMatch(procs []model.Process, name string) func(model.Process) bool {
 // and pgrep show it cut: Linux's TASK_COMM_LEN - 1, FreeBSD's MAXCOMLEN.
 var commLen = map[string]int{"linux": 15, "freebsd": 19}
 
+// pathIsName is whether a name lookup matches a program's whole path. A
+// variable for tests.
+var pathIsName = runtime.GOOS == "darwin"
+
 // nameMatch returns the index of the first process named name (ignoring
 // case), or else of the first whose name contains it, or -1.
 func nameMatch(procs []model.Process, name string) int {
@@ -670,14 +674,21 @@ func nameMatch(procs []model.Process, name string) int {
 // namedProcess is the process `witr -i <name>` opens on, among shown: the one
 // `witr <name>` explains, which started the other matches of its program
 // (target.GroupMatches). When several programs match it is the first one's,
-// as nameMatch picks, by command line only when no process has the name.
-// all is every process, for what started each.
+// as nameMatch picks, by command line only when no process has the name. On
+// macOS a program's whole path counts as its name, as the CLI matches what ps
+// calls it. all is every process, for what started each.
 func namedProcess(shown, all []model.Process, name string) (int, bool) {
-	named := func(p model.Process) bool { return strings.Contains(strings.ToLower(p.Command), strings.ToLower(name)) }
+	lower := strings.ToLower(name)
+	named := func(p model.Process) bool {
+		return strings.Contains(strings.ToLower(p.Command), lower) || pathIsName && strings.Contains(strings.ToLower(p.Exe), lower)
+	}
 	first := nameMatch(shown, name)
 	if first < 0 {
+		first = slices.IndexFunc(shown, named)
+	}
+	if first < 0 {
 		named = func(p model.Process) bool {
-			return p.PID != os.Getpid() && !witrAncestors()[p.PID] && strings.Contains(strings.ToLower(p.Cmdline), strings.ToLower(name))
+			return p.PID != os.Getpid() && !witrAncestors()[p.PID] && strings.Contains(strings.ToLower(p.Cmdline), lower)
 		}
 		if first = slices.IndexFunc(shown, named); first < 0 {
 			return 0, false
@@ -899,10 +910,21 @@ func rowKey(row table.Row) string {
 }
 
 // setRowsKeepingSelection replaces t's rows and keeps the selected row
-// selected wherever it moved to, by key. A row that is gone leaves the cursor
+// selected wherever it moved to, by key: among rows that are alike (one file
+// open twice), the same one of them. A row that is gone leaves the cursor
 // where it was.
 func setRowsKeepingSelection(t *table.Model, rows []table.Row, key func(table.Row) string) {
 	selected := t.SelectedRow()
+	var want string
+	alike := 0 // rows like the selected one above it
+	if len(selected) > 0 {
+		want = key(selected)
+		for _, r := range t.Rows()[:t.Cursor()] {
+			if key(r) == want {
+				alike++
+			}
+		}
+	}
 	t.SetRows(rows)
 	if t.Cursor() < 0 {
 		t.SetCursor(0)
@@ -910,9 +932,17 @@ func setRowsKeepingSelection(t *table.Model, rows []table.Row, key func(table.Ro
 	if len(selected) == 0 {
 		return
 	}
-	want := key(selected)
-	if i := slices.IndexFunc(rows, func(r table.Row) bool { return key(r) == want }); i >= 0 {
-		t.SetCursor(i)
+	at := -1
+	for i, r := range rows {
+		if key(r) == want {
+			at = i
+			if alike--; alike < 0 {
+				break
+			}
+		}
+	}
+	if at >= 0 {
+		t.SetCursor(at)
 	}
 }
 

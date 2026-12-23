@@ -465,7 +465,8 @@ export class Engine {
   // goes under that one. Nothing goes under an init system, a process
   // manager, or a shell or wrapper, unless the shell runs a script of the
   // name looked up; one that only carries the name for the match it started
-  // (sh -c "devserver") is left out.
+  // (sh -c "devserver", flock /tmp/lock python3 app.py, conmon -n app) is left
+  // out.
   groupMatches(pids, query) {
     const matched = new Set(pids);
     const lower = query.toLowerCase();
@@ -479,9 +480,12 @@ export class Engine {
       const p = this.procByPid.get(pid);
       const name = programName(p.command);
       const cmdline = p.cmdline || '';
+      const named = lower === '' || name.includes(lower);
       if (!LAUNCHERS.has(name)) {
+        const matches = pids.filter((m) => parent(m) === pid);
         if (STARTS_OTHERS.has(name) || managesOthers(cmdline)) separate.add(pid);
-      } else if (lower === '' || name.includes(lower)) separate.add(pid);
+        else if (!named && (carriesName(name, cmdline) || (matches.length === 1 && runsCommand(cmdline, this.procByPid.get(matches[0]).cmdline || '')))) carrier.add(pid);
+      } else if (named) separate.add(pid);
       else if (!shellScript(name, cmdline).toLowerCase().includes(lower)) carrier.add(pid);
     }
     const top = (pid) => {
@@ -566,7 +570,7 @@ export class Engine {
     }
     let text;
     if (flags.warnings) text = renderWarnings(r, flags.color);
-    else if (flags.tree) text = renderTree(r, flags.color);
+    else if (flags.tree) text = renderTree(r, flags.color) + ((r.alsoMatched || []).some((m) => m.SharesSocket) ? alsoMatchedLine(r, flags.color) : '');
     else if (flags.short) text = renderShort(r, flags.color);
     else text = this.renderStandard(r, flags.color, flags.verbose);
     return { text, exit: exitFor(r) };
@@ -2180,6 +2184,49 @@ const STARTS_OTHERS = new Set([
   'supervisord', 'circusd', 'monit', 'god', 'nssm', 'pm2',
 ]);
 
+// CARRIERS mirrors target.carriers: programs told what to call the program
+// they start.
+const CARRIERS = new Set(['conmon', 'daemon', 'runsv', 's6-supervise', 'supervise', 'tmux', 'screen']);
+
+// carriesName mirrors target.carriesName: whether a program of CARRIERS only
+// carries the name a lookup matched.
+function carriesName(name, cmdline) {
+  return CARRIERS.has(name.split(':')[0]) || CARRIERS.has(firstProgram(splitWords(cmdline)));
+}
+
+const splitWords = (cmdline) => cmdline.split(/\s+/).filter(Boolean);
+
+// runsCommand mirrors target.runsCommand: whether the program with the
+// command line parent, another one than child's, was told to run child.
+function runsCommand(parent, child) {
+  const pw = splitWords(parent);
+  const cw = splitWords(child);
+  if (pw.length < 2 || cw.length < 2) return false;
+  if (!` ${pw.slice(1).join(' ')}`.endsWith(` ${cw.slice(1).join(' ')}`)) return false;
+  return firstProgram(pw) !== firstProgram(cw) || scriptOf(pw) !== scriptOf(cw);
+}
+
+// firstProgram mirrors target.firstProgram: a command line's program, without
+// its version.
+function firstProgram(words) {
+  if (words.length === 0) return '';
+  const name = programName(words[0]).replace(/:$/, '');
+  return name.replace(/[0-9.]+$/, '') || name;
+}
+
+// scriptOf mirrors target.scriptOf: the script or module an interpreter's
+// command line runs, or "".
+function scriptOf(words) {
+  const options = VALUE_OPTIONS[firstProgram(words)];
+  if (!options) return '';
+  for (let i = 1; i < words.length; i++) {
+    if (words[i] === '-m' && firstProgram(words) === 'python') return programName(words[i + 1] || '');
+    if (!words[i].startsWith('-')) return programName(words[i]);
+    if (options.includes(words[i])) i++;
+  }
+  return '';
+}
+
 // managesOthers mirrors target.managesOthers: a process manager's command
 // line, run by an interpreter or as pm2's daemon.
 function managesOthers(cmdline) {
@@ -2212,6 +2259,7 @@ function shellScript(shell, cmdline) {
 // next word as their value.
 const VALUE_OPTIONS = {
   python: ['-W', '-X', '--check-hash-based-pycs'],
+  node: ['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--env-file', '--env-file-if-exists', '--title'],
   ruby: ['-r', '-I', '-E', '-C'],
   perl: ['-I'],
 };

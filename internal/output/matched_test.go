@@ -59,6 +59,26 @@ func TestAlsoMatchedSharingSocket(t *testing.T) {
 	}
 }
 
+// --tree shows what a process started, not the processes that share its port,
+// so only those get the line there, below the tree.
+func TestRenderTreeAlsoMatched(t *testing.T) {
+	p := model.Process{PID: 10, PPID: 7, Command: "nginx", ParentExited: true}
+	kid := model.ProcessMatch{PID: 11, Command: "nginx"}
+	r := model.Result{Process: p, Ancestry: []model.Process{p}, AlsoMatched: []model.ProcessMatch{kid}}
+	var tree, under, shared strings.Builder
+	PrintTree(&tree, r.Ancestry, nil, false)
+	RenderTree(&under, r, false)
+	if under.String() != tree.String() {
+		t.Errorf("matches under the process: got\n%s\nwant the tree alone", under.String())
+	}
+	kid.SharesSocket = true
+	r.AlsoMatched = []model.ProcessMatch{kid}
+	RenderTree(&shared, r, false)
+	if want := tree.String() + "Also matched: 1 more orphaned nginx process sharing its socket (pid 11)\n"; shared.String() != want {
+		t.Errorf("workers sharing the port: got\n%s\nwant\n%s", shared.String(), want)
+	}
+}
+
 // The line follows the Process line in the views that have one.
 func TestAlsoMatchedLine(t *testing.T) {
 	p := model.Process{PID: 10, Command: "nginx", Cmdline: "nginx: master"}

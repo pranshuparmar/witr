@@ -2,10 +2,12 @@
 
 package proc
 
-// GetCmdline returns a best-effort identifier for a PID using the exe
-// basename from the ToolHelp32 snapshot. Used as a fallback in multi-match
-// output when ReadProcess itself failed.
+// GetCmdline returns a process's command line, or its program's file name
+// where witr may not open the process.
 func GetCmdline(pid int) string {
+	if cmdline := windowsProcessCmdline(pid); cmdline != "" {
+		return cmdline
+	}
 	procs, err := enumerateProcesses()
 	if err != nil {
 		return "(unknown)"

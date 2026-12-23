@@ -143,7 +143,10 @@ func hiddenPortError(err error, port int, hidden bool) error {
 
 // socketPortPIDs picks the processes behind port from the socket table:
 // listening TCP and bound UDP sockets first, connected TCP sockets only when
-// nothing listens. A listener without an owner means the owner isn't visible.
+// nothing listens, and never a closed one, which the table still credits to
+// the process that last used it. A listener is its opener's, the server's
+// master, where the table names one of its workers. A listener without an
+// owner means the owner isn't visible.
 func socketPortPIDs(socks []model.OpenPort, port int) ([]int, error) {
 	pidSet := make(map[int]bool)
 	fallbackSet := make(map[int]bool)
@@ -155,10 +158,13 @@ func socketPortPIDs(socks []model.OpenPort, port int) ([]int, error) {
 		}
 		listening := s.Protocol == "UDP" || s.State == "LISTEN"
 		switch {
+		case s.Closed:
 		case s.PID <= 0:
 			if s.State == "LISTEN" {
 				sawListenNoOwner = true
 			}
+		case listening && s.Opener > 0:
+			pidSet[s.Opener] = true
 		case listening:
 			pidSet[s.PID] = true
 		default:

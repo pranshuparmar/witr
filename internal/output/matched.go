@@ -2,6 +2,7 @@ package output
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -76,5 +77,15 @@ func printAlsoMatched(p Printer, r model.Result, colorEnabled bool) {
 		p.Printf("%sAlso matched%s: %s\n", ColorBlue, ColorReset, line)
 	default:
 		p.Printf("Also matched: %s\n", line)
+	}
+}
+
+// RenderTree prints r's process in the tree of what started it and what it
+// started, and below it the other processes holding its port, which the tree
+// can't show: they're beside it, not under it.
+func RenderTree(w io.Writer, r model.Result, colorEnabled bool) {
+	PrintTree(w, r.Ancestry, r.Children, colorEnabled)
+	if len(r.AlsoMatched) > 0 && r.AlsoMatched[0].SharesSocket {
+		printAlsoMatched(NewPrinter(w), r, colorEnabled)
 	}
 }

@@ -11,8 +11,9 @@ import (
 
 // kinfo_file's kf_flags for a descriptor opened for reading or writing.
 const (
-	kfFlagRead  = 0x01
-	kfFlagWrite = 0x02
+	kfFlagRead   = 0x01
+	kfFlagWrite  = 0x02
+	kfFlagAppend = 0x04
 )
 
 // openDescriptor is a file on disk a process has open through a descriptor.
