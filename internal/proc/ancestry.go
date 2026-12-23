@@ -110,6 +110,7 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 		chain[i], chain[j] = chain[j], chain[i]
 	}
 
+	markConmonContainers(chain)
 	return chain, nil
 }
 

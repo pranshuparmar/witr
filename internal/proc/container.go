@@ -3,6 +3,7 @@ package proc
 import (
 	"context"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, erro
 func podMember(bin string, publishers []*model.ContainerMatch) *model.ContainerMatch {
 	if len(publishers) > 1 && bin == "podman" {
 		for _, m := range publishers {
-			if !isInfra(bin, m.ID) {
+			if !isInfra(bin, m) {
 				return m
 			}
 		}
@@ -68,12 +69,17 @@ func podMember(bin string, publishers []*model.ContainerMatch) *model.ContainerM
 	return publishers[0]
 }
 
-// isInfra reports whether a container is a Podman pod's placeholder, from its
-// inspect document. A variable for tests.
-var isInfra = func(bin, id string) bool {
-	doc, ok := inspectContainer(bin, id)
-	return ok && doc.IsInfra
+// isInfra reports whether a container is a Podman pod's placeholder: from its
+// inspect document, or when that can't be had, by the name Podman gives one,
+// <pod's short ID>-infra. A variable for tests.
+var isInfra = func(bin string, m *model.ContainerMatch) bool {
+	if doc, ok := inspectContainer(bin, m.ID); ok {
+		return doc.IsInfra
+	}
+	return infraName.MatchString(m.Name)
 }
+
+var infraName = regexp.MustCompile(`^[0-9a-f]{12}-infra$`)
 
 // listRuntimeContainers lists the running containers of a docker-compatible
 // runtime, or nothing when witr can't ask it (runtimeAvailable). A variable

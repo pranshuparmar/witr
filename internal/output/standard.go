@@ -115,7 +115,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	proc.Command = SanitizeTerminal(proc.Command)
 	proc.Cmdline = SanitizeTerminal(CommandLine(proc.Cmdline))
 	proc.User = SanitizeTerminal(proc.User)
-	proc.Container = SanitizeTerminal(proc.Container)
+	proc.Container = SanitizeTerminal(containerLine(proc))
 	proc.Service = SanitizeTerminal(proc.Service)
 	proc.WorkingDir = SanitizeTerminal(proc.WorkingDir)
 	proc.GitRepo = SanitizeTerminal(proc.GitRepo)

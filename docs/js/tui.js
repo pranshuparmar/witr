@@ -171,18 +171,21 @@ export class TUI {
   }
 
   // withTargets: the first target of each type picks the tab, the search and
-  // the selection the TUI opens on; any others are named in the status line.
+  // the selection the TUI opens on; the status line names the ones in other
+  // tabs and any others.
   _withTargets(targets, exact, cwd) {
+    const opened = [];
     const skipped = [];
     let initialPid = 0;
     let initialName = '';
     for (const t of targets) {
       const value = String(t.value);
       let used = false;
+      const opensIn = (tab) => { opened.push({ t, tab }); used = true; };
       switch (t.type) {
         case 'pid': {
           const pid = atoi(value);
-          if (pid !== null && initialPid === 0) { initialPid = pid; used = true; }
+          if (pid !== null && initialPid === 0) { initialPid = pid; opensIn(PROCS); }
           break;
         }
         case 'name': {
@@ -192,7 +195,7 @@ export class TUI {
             setInputValue(this.inputs[PROCS], name);
             this.exactName = exact;
             initialName = name;
-            used = true;
+            opensIn(PROCS);
           }
           break;
         }
@@ -205,14 +208,14 @@ export class TUI {
             setInputValue(this.inputs[PORTS], port);
             this.exactPort = true;
             this.tab = PORTS;
-            used = true;
+            opensIn(PORTS);
           }
           break;
         case 'container':
           if (this.inputs[CONTAINERS].value === '') {
             setInputValue(this.inputs[CONTAINERS], value);
             this.tab = CONTAINERS;
-            used = true;
+            opensIn(CONTAINERS);
           }
           break;
         case 'file':
@@ -223,27 +226,40 @@ export class TUI {
             this.exactFile = true;
             this.showAllFiles = true;
             this.tab = LOCKS;
-            used = true;
+            opensIn(LOCKS);
           }
           break;
         default: break;
       }
       if (!used) skipped.push(`${t.type} ${value}`);
     }
-    if (skipped.length) this.statusMsg = 'Interactive mode shows one target of each type; not shown: ' + skipped.join(', ');
 
     // handleProcessList: the first list opens on the PID, or else on a
     // process of the name, centred.
     const rows = this._procRows();
-    let pid = initialPid > 0 ? initialPid : null;
-    if (initialName && !(initialPid > 0)) {
+    // notShown: why the list can't open on the PID.
+    let missing = '';
+    if (initialPid > 0 && !rows.some((p) => p.pid === initialPid)) {
+      missing = this.engine.procByPid.has(initialPid)
+        ? `process ${initialPid} doesn't match the search`
+        : `process ${initialPid} does not exist`;
+    }
+    let pid = initialPid > 0 && !missing ? initialPid : null;
+    if (initialName && pid == null) {
       const i = nameMatch(rows, initialName);
       if (i >= 0) pid = rows[i].pid;
     }
-    if (pid != null && rows.some((p) => p.pid === pid)) {
+    if (pid != null) {
       this.selPid = pid;
       this._center = true;
     }
+
+    // targetNotes.status.
+    const parts = missing ? [missing] : [];
+    const elsewhere = opened.filter((o) => o.tab !== this.tab && !(missing && o.t.type === 'pid'));
+    if (elsewhere.length) parts.push('In other tabs: ' + elsewhere.map((o) => `${o.t.type} ${o.t.value} (${TABS[o.tab]})`).join(', '));
+    if (skipped.length) parts.push('Interactive mode shows one target of each type; not shown: ' + skipped.join(', '));
+    if (parts.length) this.statusMsg = parts.join(' | ');
   }
 
   // ---- data ------------------------------------------------------------
@@ -680,8 +696,7 @@ export class TUI {
       }
       return;
     }
-    // Ports: Enter focuses the owners, and then opens the selected one.
-    if (this.listFocus === 'main') this.listFocus = 'side';
+    if (this.listFocus === 'main') this._openPort();
     else this._openPortOwner();
   }
 
@@ -955,6 +970,12 @@ export class TUI {
     this._enterDetail({ kind: pid ? 'process' : 'container', pid, container: c });
   }
 
+  // openPort: a port's only owner opens; several get the focus, to pick one.
+  _openPort() {
+    if (this._owners(this._selectedPort()).length === 1) this._openPortOwner();
+    if (this.state !== 'detail') this.listFocus = 'side';
+  }
+
   // openPortOwner / fetchPortOwnerDetail: the container whose port a
   // forwarder publishes, or else the owner analysed for the port, as --port
   // does.
@@ -1067,8 +1088,7 @@ export class TUI {
     if (col) this._setSort(this.tab, col);
   }
 
-  // A click selects the row; a double-click opens it (on Ports, focuses its
-  // owners).
+  // A click selects the row; a double-click opens it.
   _rowClick(i, dbl) {
     this.listFocus = 'main';
     const rows = this._rows(this.tab);
@@ -1077,7 +1097,7 @@ export class TUI {
     this._setCursor(this.tab, rows, i);
     if (!dbl) return;
     if (this.tab === PROCS && r.pid > 0) this._openProcess(r.pid);
-    else if (this.tab === PORTS) this.listFocus = 'side';
+    else if (this.tab === PORTS) this._openPort();
     else if (this.tab === CONTAINERS) this._openContainer(r.c);
     else if (this.tab === LOCKS && r.l.pid > 0) this._openProcess(r.l.pid);
   }

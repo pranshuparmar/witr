@@ -11,9 +11,11 @@ import (
 )
 
 // PIDBelongsToContainer verifies that the host process at pid actually belongs
-// to the given container by checking its cgroup membership. Guards against
-// the case where docker inspect returns a PID that's namespaced to a Docker
-// VM (macOS, Windows) and happens to coincide with an unrelated host PID.
+// to the given container by checking its cgroup membership, or that it runs
+// below the Podman conmon watching the container, whose cgroup doesn't name it
+// under --cgroups=disabled. Guards against the case where docker inspect
+// returns a PID that's namespaced to a Docker VM (macOS, Windows) and happens
+// to coincide with an unrelated host PID.
 func PIDBelongsToContainer(pid int, containerID string) bool {
 	if pid <= 0 || containerID == "" {
 		return false
@@ -22,7 +24,24 @@ func PIDBelongsToContainer(pid int, containerID string) bool {
 	if err != nil {
 		return false
 	}
-	return cgroupHasContainer(string(data), containerID)
+	return cgroupHasContainer(string(data), containerID) || belowConmonOf(pid, containerID)
+}
+
+// belowConmonOf reports whether one of pid's ancestors is the Podman conmon
+// watching the container with id.
+func belowConmonOf(pid int, id string) bool {
+	if findLongHexID(id) != id {
+		return false
+	}
+	seen := map[int]bool{pid: true}
+	for p := ParentPID(pid); p > 1 && !seen[p]; p = ParentPID(p) {
+		seen[p] = true
+		comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", p))
+		if err == nil && strings.TrimSpace(string(comm)) == "conmon" && conmonContainer("conmon", GetCmdline(p)) == id {
+			return true
+		}
+	}
+	return false
 }
 
 // cgroupHasContainer reports whether a /proc/PID/cgroup file puts the process

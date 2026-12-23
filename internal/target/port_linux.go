@@ -122,7 +122,7 @@ func ResolvePort(port int) ([]int, error) {
 	// runs. A container's PID 1 is its own program, often a server whose
 	// workers share its listener.
 	dropPassers(holders, socketActivator)
-	result := socketOwners(holders, statPPID)
+	result := socketOwners(holders, procpkg.ParentPID)
 
 	if len(result) == 0 {
 		return nil, ownerUnknownError(inodes)
@@ -138,21 +138,6 @@ var socketActivator = func(pid int) bool {
 	comm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
 	name := strings.TrimSpace(string(comm))
 	return err == nil && (name == "systemd" || pid == 1 && name == "init") || passesSocket(pid)
-}
-
-// statPPID is pid's parent from /proc/<pid>/stat, or 0 when unreadable.
-func statPPID(pid int) int {
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return 0
-	}
-	s := string(data)
-	fields := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
-	if len(fields) < 2 {
-		return 0
-	}
-	ppid, _ := strconv.Atoi(fields[1])
-	return ppid
 }
 
 // ownerUnknownError is ErrSocketOwnerUnknown naming the users the port's

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -752,6 +753,14 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 	m.processes = msg
 	m.sortProcesses()
 	m.filterProcesses()
+	if initial {
+		if why := m.notShown(currentPID); why != "" {
+			m.notes.missing = why
+			m.statusMsg = m.notes.status(m.activeTab)
+			// A name given too picks the row then.
+			initial, hasCurrent = false, false
+		}
+	}
 	// The ports can arrive first; their owners are named from this list.
 	if len(m.ports) > 0 {
 		m.updatePortDetails()
@@ -797,6 +806,25 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 		return m, m.fetchTree(p)
 	}
 	return m, nil
+}
+
+// processExited is proc.Gone; a variable for tests.
+var processExited = proc.Gone
+
+// notShown says why the process list can't open on pid, as `witr -i --pid`
+// asks: no process has it, the list leaves it out, or the search, seeded from
+// a name given too, does. "" when it can.
+func (m MainModel) notShown(pid int) string {
+	isPID := func(p model.Process) bool { return p.PID == pid }
+	switch {
+	case slices.ContainsFunc(m.filtered, isPID):
+		return ""
+	case slices.ContainsFunc(m.processes, isPID):
+		return fmt.Sprintf("process %d doesn't match the search", pid)
+	case processExited(pid):
+		return proc.NoSuchProcess(pid)
+	}
+	return fmt.Sprintf("process %d isn't in the list", pid)
 }
 
 func (m MainModel) handleDebounce(msg debounceMsg) (tea.Model, tea.Cmd) {
@@ -1166,12 +1194,9 @@ func (m MainModel) handlePortAreaMouse(msg tea.Mouse, contentX int, isClick bool
 			m.updatePortDetails()
 		}
 
-		// Double Click (Ports): Focus Attached Processes
 		if isDoubleClick && hit >= 0 {
-			m.listFocus = focusSide
-			m.portTable.Blur()
-			m.portDetailTable.Focus()
-			return m, cmd
+			opened, openCmd := m.openPort()
+			return opened, openCmd
 		}
 
 		return m, cmd
@@ -1325,9 +1350,8 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		} else if m.activeTab == tabPorts {
 			switch m.listFocus {
 			case focusMain:
-				m.listFocus = focusSide
-				m.portTable.Blur()
-				m.portDetailTable.Focus()
+				opened, openCmd := m.openPort()
+				return opened, openCmd
 			case focusSide:
 				if opened, openCmd, ok := m.openPortOwner(); ok {
 					return opened, openCmd

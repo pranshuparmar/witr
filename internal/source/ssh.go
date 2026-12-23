@@ -17,7 +17,7 @@ func isSSHDaemon(command string) bool {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSuffix(filepath.Base(fields[0]), ":")) {
-	case "sshd", "sshd.exe", "sshd-session", "sshd-session.exe":
+	case "sshd", "sshd.exe", "sshd-session", "sshd-session.exe", "sshd-auth", "sshd-auth.exe":
 		return true
 	}
 	return false

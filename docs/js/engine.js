@@ -548,7 +548,8 @@ export class Engine {
     const security = securityLabel(proc);
     if (security) o += color ? `${ESC.blue}Security${ESC.reset}    : ${security}\n` : `Security    : ${security}\n`;
     if (proc.container) {
-      o += color ? `${ESC.blue}Container${ESC.reset}   : ${proc.container}\n` : `Container   : ${proc.container}\n`;
+      const line = containerLine(proc);
+      o += color ? `${ESC.blue}Container${ESC.reset}   : ${line}\n` : `Container   : ${line}\n`;
     }
     if (r.container) {
       const c = r.container;
@@ -1235,6 +1236,15 @@ function formatContainerLine(m) {
   const tag = containerStateTag(m);
   if (tag) s += ` [${tag}]`;
   return s;
+}
+
+// containerLine mirrors output.containerLine: the container's name with the
+// ID, unless the name already holds it.
+function containerLine(p) {
+  const id = shortContainerID(p.containerId || '');
+  if (!id || p.containerRuntime === 'lxc' || p.container.split(/[ (),]+/).includes(id)) return p.container;
+  if (p.container.endsWith(')')) return `${p.container.slice(0, -1)}, id ${id})`;
+  return `${p.container} (id ${id})`;
 }
 
 // failure mirrors app.reportFailure: JSON gets the {Target, Error} entry with

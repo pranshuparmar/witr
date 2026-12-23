@@ -3,7 +3,7 @@
 [94mProcess[0m     : [92mnode[0m ([90mpid 3560[0m)
 [94mUser[0m        : pranshu
 [94mCommand[0m     : node /home/pranshu/.vscode/extensions/typescript/tsserver.js
-[95mStarted[0m     : 22 hours ago (Mon 2026-12-21 12:44:20 +00:00)
+[95mStarted[0m     : 22 hours ago (Tue 2026-12-22 11:57:01 +00:00)
 
 [95mWhy It Exists[0m :
   systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m code[0m ([90mpid 3400[0m) [95m→[0m code[0m ([90mpid 3520[0m) [95m→[0m [92mnode[0m ([90mpid 3560[0m)

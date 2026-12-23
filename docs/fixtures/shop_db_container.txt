@@ -5,8 +5,8 @@ Image       : postgres:16-alpine
 Compose File: /home/pranshu/projects/shop/docker-compose.yml
 Compose Dir : /home/pranshu/projects/shop
 Command     : postgres
-Started     : 2 hours ago (Tue 2026-12-22 08:44:20 +00:00)
-Created     : Tue 2026-12-22 08:42:40 +00:00
+Started     : 2 hours ago (Wed 2026-12-23 07:57:01 +00:00)
+Created     : Wed 2026-12-23 07:55:21 +00:00
 Network     : shop_default
 
 Why It Exists :

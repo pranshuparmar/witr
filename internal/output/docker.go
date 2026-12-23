@@ -3,6 +3,7 @@ package output
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,6 +79,22 @@ func FormatContainerLine(match *model.ContainerMatch) string {
 		parts += " [" + tag + "]"
 	}
 	return parts
+}
+
+// containerLine is a process's Container line: its container's name with the
+// ID, as FormatContainerLine shows it, unless the name already holds it. LXC,
+// LXD and Incus have no ID but the name.
+func containerLine(p model.Process) string {
+	id := ShortContainerID(p.ContainerID)
+	words := strings.FieldsFunc(p.Container, func(r rune) bool { return strings.ContainsRune(" (),", r) })
+	if p.Container == "" || id == "" || p.ContainerRuntime == "lxc" || slices.Contains(words, id) {
+		return p.Container
+	}
+	// A Compose service's line ends with the container's name in brackets.
+	if name, ok := strings.CutSuffix(p.Container, ")"); ok {
+		return name + ", id " + id + ")"
+	}
+	return p.Container + " (id " + id + ")"
 }
 
 // RenderContainerFallback renders a container whose owning process witr

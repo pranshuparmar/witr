@@ -338,6 +338,20 @@ func (m MainModel) fetchPublishingContainer(port int, proto string) tea.Cmd {
 	}
 }
 
+// openPort opens the selected port, as Enter and a double click do: its owner
+// when it has one, else the owners' pane, to pick one from.
+func (m MainModel) openPort() (MainModel, tea.Cmd) {
+	if len(m.portDetailTable.Rows()) == 1 {
+		if opened, cmd, ok := m.openPortOwner(); ok {
+			return opened, cmd
+		}
+	}
+	m.listFocus = focusSide
+	m.portTable.Blur()
+	m.portDetailTable.Focus()
+	return m, nil
+}
+
 // openPortOwner opens the selected owner row of the selected port. The row of
 // an owner that isn't visible ("-") opens the container publishing the port,
 // if any. ok is false when the row has nothing to open.

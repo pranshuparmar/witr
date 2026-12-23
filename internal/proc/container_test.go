@@ -276,7 +276,7 @@ func TestResolveContainerByPortPod(t *testing.T) {
 		}
 		return nil, nil
 	}
-	isInfra = func(_, id string) bool { return id == "i1" || id == "i2" }
+	isInfra = func(_ string, m *model.ContainerMatch) bool { return m.ID == "i1" || m.ID == "i2" }
 	for port, want := range map[int]string{28093: "web", 28094: "lonely-infra"} {
 		if m, err := ResolveContainerByPort(port, "tcp"); m == nil || m.Name != want || err != nil {
 			t.Errorf("ResolveContainerByPort(%d) = %+v, %v; want %s", port, m, err, want)

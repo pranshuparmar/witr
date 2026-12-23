@@ -742,11 +742,11 @@ setup-witr's README has more recipes, such as keeping a snapshot of every proces
 
 ## 5. Interactive Mode (TUI)
 
-Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard with tabs for processes, ports, containers and file locks (no Locks tab on Windows). Add a target to open it focused: `witr -i -p 1234` selects that PID, `witr -i nginx` filters the process list, `-o 5432` and `-c web` open the Ports or Containers tab filtered to it (with `-o`, every socket on the port when nothing listens there, as `--port` finds them), and `-f <path>` opens the Locks tab on the processes holding that file, as `--file` finds them.
+Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard with tabs for processes, ports, containers and file locks (no Locks tab on Windows). Add a target to open it focused: `witr -i -p 1234` selects that PID, `witr -i nginx` filters the process list, `-o 5432` and `-c web` open the Ports or Containers tab filtered to it (with `-o`, every socket on the port when nothing listens there, as `--port` finds them), and `-f <path>` opens the Locks tab on the processes holding that file, as `--file` finds them. With several targets, the status line names the ones waiting in other tabs, and says when a PID doesn't exist.
 
 ### Key Features:
 - **Processes Tab**: Live, sortable, filterable list of every process, with the highlighted one's ancestry in a side panel.
-- **Ports Tab**: Listening (or, with `a`, all) ports, with their owning processes in a side panel. Listening means what `witr all --listening` counts: a TCP listener or a UDP socket with no fixed peer, not a program's outgoing UDP socket. Enter opens an owner, or the container the port is published for.
+- **Ports Tab**: Listening (or, with `a`, all) ports, with their owning processes in a side panel. Listening means what `witr all --listening` counts: a TCP listener or a UDP socket with no fixed peer, not a program's outgoing UDP socket. Enter opens the port's owner, or the container it's published for; a port with several owners moves to them first, to pick one.
 - **Containers Tab**: Running containers from every runtime witr finds (Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, FreeBSD jails, Apple's `container`) in one list, each with a detail view.
 - **Locks Tab**: File locks across the system; `a` adds every open file, the programs processes run included (Linux, macOS, FreeBSD). A note says what the scan couldn't cover, such as other users' locks without sudo, or in a FreeBSD jail, locks on file systems the jail can't see.
 - **Process Details**: The full ancestry tree, child processes, environment variables, working directory, sockets, open files and more.
@@ -1298,7 +1298,7 @@ Only **one primary source** is selected. If the original parent has exited and n
 - Working directory
 - Git repository name and branch (none for a working folder that was deleted, which may have been a repository of its own)
 - Sockets: listeners first, each with the number of connections it accepted, then other sockets; a connection shows `local → remote`. Each socket is listed as the system lists it: an IPv6 listener on `::` is one entry, whether or not it also takes IPv4
-- Socket state, for a port with `--verbose`: its listener's, or without one, that of a closed connection on the port (`CLOSE_WAIT`, `TIME_WAIT`), with what the state means. When only `TIME_WAIT` connections are left, the port belongs to no process, and witr says none is listening on it
+- Socket state, for a port with `--verbose`: its listener's, or without one, that of a closed connection on the port (`CLOSE_WAIT`, `TIME_WAIT`), with what the state means. When only `TIME_WAIT` connections are left, the port belongs to no process: witr says so, and that a closed connection still holds it
 - Whether a socket listens on all interfaces (`0.0.0.0` or `::`)
 
 #### Warnings
@@ -1314,7 +1314,7 @@ Non‑blocking observations:
 - No known supervisor or service manager detected
 - Original parent process has exited, so what started the process can't be traced (shown instead of the one above)
 - Process has been running for over 90 days
-- Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started)
+- Process is running from a suspicious working directory (`/tmp` or `/var/tmp`, or `/` for one no service manager started, sshd's own processes aside)
 - Process is running an executable from a temporary directory (`/tmp`, `/var/tmp`, `/dev/shm` or macOS's per-user `/var/folders/…/T`; not an AppImage's own mount, or an app macOS runs from its App Translocation mount after it was opened from Downloads)
 - Container has no healthcheck configured
 - Process is running from a deleted binary

@@ -783,6 +783,74 @@ func TestWithTargetsSeedsInitialState(t *testing.T) {
 	})
 }
 
+// `witr -i` says in the status line which of its targets the tab it opened on
+// doesn't show: the ones in other tabs, and a PID it couldn't select.
+func TestWithTargetsNamesWhatIsNotShown(t *testing.T) {
+	orig := processExited
+	defer func() { processExited = orig }()
+	target := func(typ model.TargetType, v string) model.Target { return model.Target{Type: typ, Value: v} }
+	procs := []model.Process{{PID: 1, Command: "init"}, {PID: 2, Command: "nginx"}, {PID: 3, Command: "nginx-debug"}}
+	for _, c := range []struct {
+		name    string
+		targets []model.Target
+		exited  bool
+		opens   string // the status line before the first list
+		listed  string // and after it
+		row     string // the PID selected then
+	}{
+		{"a PID that is there", []model.Target{target(model.TargetPID, "2")}, false, "", "", "2"},
+		{"a PID nothing has", []model.Target{target(model.TargetPID, "99")}, true, "", "process 99 does not exist", ""},
+		{"a PID the list leaves out", []model.Target{target(model.TargetPID, "99")}, false, "", "process 99 isn't in the list", ""},
+		{"a PID the search leaves out", []model.Target{target(model.TargetName, "nginx"), target(model.TargetPID, "1")}, false,
+			"", "process 1 doesn't match the search", "2"},
+		{"a PID beside a port", []model.Target{target(model.TargetPort, "80"), target(model.TargetPID, "2")}, false,
+			"In other tabs: pid 2 (Processes)", "In other tabs: pid 2 (Processes)", "2"},
+		{"a missing PID beside a port", []model.Target{target(model.TargetPort, "80"), target(model.TargetPID, "99"), target(model.TargetPID, "5")}, true,
+			"In other tabs: pid 99 (Processes) | Interactive mode shows one target of each type; not shown: pid 5",
+			"process 99 does not exist | Interactive mode shows one target of each type; not shown: pid 5", ""},
+		{"a port beside a container", []model.Target{target(model.TargetPort, "80"), target(model.TargetContainer, "web")}, false,
+			"In other tabs: port 80 (Ports)", "In other tabs: port 80 (Ports)", ""},
+	} {
+		processExited = func(int) bool { return c.exited }
+		m := InitialModel("test").withTargets(c.targets, false)
+		if m.statusMsg != c.opens {
+			t.Errorf("%s: opens with status %q, want %q", c.name, m.statusMsg, c.opens)
+		}
+		m, _ = step(t, m, slices.Clone(procs))
+		// Where the system hides others' processes, the message goes on to
+		// say so (NoSuchProcess).
+		if got := m.statusMsg; got != c.listed && (!c.exited || !strings.HasPrefix(got, "process 99 does not exist, or ")) {
+			t.Errorf("%s: status after the first list %q, want %q", c.name, got, c.listed)
+		}
+		if row := m.table.SelectedRow(); c.row != "" && (len(row) == 0 || strings.TrimSpace(row[0]) != c.row) {
+			t.Errorf("%s: selected %v, want PID %s", c.name, row, c.row)
+		}
+	}
+}
+
+// Enter on a port opens its owner when it has one; with several it moves to
+// their pane, to pick one from.
+func TestPortsTabEnterOnPort(t *testing.T) {
+	for _, c := range []struct {
+		owners []int
+		state  modelState
+		focus  focusState
+	}{{[]int{4321}, stateDetail, focusMain}, {[]int{4321, 4322}, stateList, focusSide}} {
+		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+		m.activeTab = tabPorts
+		for _, pid := range c.owners {
+			m.processes = append(m.processes, model.Process{PID: pid, Command: "nginx"})
+			m.ports = append(m.ports, model.OpenPort{Port: 18090, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN", PID: pid})
+		}
+		m.updatePortTable()
+		m.updatePortDetails()
+		m, cmd := step(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		if m.state != c.state || m.listFocus != c.focus || (cmd != nil) != (c.state == stateDetail) {
+			t.Errorf("%d owners: state %v, focus %v, cmd %v; want state %v, focus %v", len(c.owners), m.state, m.listFocus, cmd != nil, c.state, c.focus)
+		}
+	}
+}
+
 // Enter on a port's owner row opens it: a visible process by its PID (read
 // from the right-justified cell), and an owner that isn't visible ("-") through
 // the container publishing the port, as --port does.

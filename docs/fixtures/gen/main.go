@@ -1015,6 +1015,7 @@ func cmdCases() []cmdCase {
 		// Containers: the main process's analysis, or the runtime's view.
 		{"api_container", "webbox", cont("expense-manager-api-1"), nil},
 		{"api_container_json", "webbox", cont("expense-manager-api-1"), []string{j}},
+		{"api_container_pid", "webbox", pid("3141"), nil},
 		{"redis_container", "webbox", cont("expense-manager-cache-1"), nil},
 		{"redis_container_json", "webbox", cont("expense-manager-cache-1"), []string{j}},
 		{"container_ambiguous_json", "webbox", cont("expense"), []string{j}},

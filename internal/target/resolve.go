@@ -1,6 +1,7 @@
 package target
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -142,7 +143,8 @@ func Resolve(t model.Target, exact bool) ([]int, error) {
 		return []int{pid}, nil
 	case model.TargetPort:
 		port, _ := strconv.Atoi(val)
-		return ResolvePort(port)
+		pids, err := ResolvePort(port)
+		return pids, heldByClosed(port, err)
 	case model.TargetName:
 		return ResolveName(val, exact)
 	case model.TargetFile:
@@ -150,6 +152,28 @@ func Resolve(t model.Target, exact bool) ([]int, error) {
 	default:
 		return nil, fmt.Errorf("unknown target")
 	}
+}
+
+// socketState is procpkg.GetSocketStateForPort; a variable for tests.
+var socketState = procpkg.GetSocketStateForPort
+
+// heldByClosed adds to err, a port lookup that found no process, that a
+// closed connection still holds the port, when one does. No process has such
+// a socket: the system keeps it until the connection is over, and until then
+// a server may fail to bind the port ("address already in use").
+func heldByClosed(port int, err error) error {
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	s := socketState(port)
+	if s == nil {
+		return err
+	}
+	switch s.State {
+	case "TIME_WAIT", "FIN_WAIT_1", "FIN_WAIT_2", "LAST_ACK", "CLOSING":
+		return NotFound("%s; a closed connection still holds it (%s)", err, s.State)
+	}
+	return err
 }
 
 // Validate checks a target's value as Resolve does, without looking anything

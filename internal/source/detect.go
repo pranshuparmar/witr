@@ -440,8 +440,11 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 	}
 
 	// A container's working directory is a path inside the container's own
-	// filesystem (usually "/"), so this host-path check doesn't apply.
-	if suspiciousWorkingDir(last.WorkingDir, st) && last.ContainerID == "" {
+	// filesystem (usually "/"), so this host-path check doesn't apply. sshd's
+	// own processes for a session stay in "/", as the daemon does; only what
+	// the login starts moves to the user's folder.
+	if suspiciousWorkingDir(last.WorkingDir, st) && last.ContainerID == "" &&
+		(last.WorkingDir != "/" || !isSSHDaemon(last.Command)) {
 		w = append(w, "Process is running from a suspicious working directory: "+last.WorkingDir)
 	}
 	// The same holds for its executable's path.

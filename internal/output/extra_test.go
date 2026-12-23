@@ -43,6 +43,29 @@ func TestFormatContainerLine(t *testing.T) {
 	}
 }
 
+// A process's Container line has the container's ID, as the line for -c does,
+// once.
+func TestContainerLine(t *testing.T) {
+	const id = "3af45d27900a4b1fd46ecdcd3a2cbbb5cb7d9d8bcd2b7a1c1c1ad3a4ac1a5f01"
+	for _, c := range []struct{ container, id, runtime, want string }{
+		{"docker: web", id, "docker", "docker: web (id 3af45d27900a)"},
+		{"docker: shop/web (shop-web-1)", id, "docker", "docker: shop/web (shop-web-1, id 3af45d27900a)"},
+		{"docker (3af45d27900a)", id, "docker", "docker (3af45d27900a)"},
+		{"podman: web (id 3af45d27900a) [healthy]", id, "podman", "podman: web (id 3af45d27900a) [healthy]"},
+		{"jail: web5", "5", "jail", "jail: web5 (id 5)"},
+		{"jail (5)", "5", "jail", "jail (5)"},
+		{"incus: web", "web", "lxc", "incus: web"},
+		{"lxc", "lxc", "lxc", "lxc"},
+		{"snap: firefox", "", "", "snap: firefox"},
+		{"", "", "", ""},
+	} {
+		p := model.Process{Container: c.container, ContainerID: c.id, ContainerRuntime: c.runtime}
+		if got := containerLine(p); got != c.want {
+			t.Errorf("containerLine(%q, %.12s) = %q, want %q", c.container, c.id, got, c.want)
+		}
+	}
+}
+
 func TestFormatDetailLabel(t *testing.T) {
 	// A known key maps to its padded display label.
 	if got := formatDetailLabel("type"); !strings.Contains(got, "Type") {

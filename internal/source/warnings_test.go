@@ -214,6 +214,20 @@ func TestWarningsRootWorkingDir(t *testing.T) {
 			t.Errorf("source %s, working dir /: warned %v, want %v", st, got, want)
 		}
 	}
+	// sshd's own processes for a session stay in "/"; what the login runs
+	// there is still worth a warning, and so is an sshd run from /tmp.
+	for command, want := range map[string]bool{"sshd": false, "sshd-session": false, "sshd-session: alice@pts/0": false, "sshd-auth": false, "bash": true} {
+		p.Command, p.WorkingDir = command, "/"
+		got := contains(Warnings([]model.Process{parent, p}, 0, model.SourceSSH), "suspicious working directory")
+		if got != want {
+			t.Errorf("%s in /: warned %v, want %v", command, got, want)
+		}
+		p.WorkingDir = "/tmp"
+		if !contains(Warnings([]model.Process{parent, p}, 0, model.SourceSSH), "suspicious working directory") {
+			t.Errorf("%s in /tmp: no warning", command)
+		}
+	}
+	p = baseProc()
 	for _, dir := range []string{"/private", "/srv/tmp", ""} {
 		p.WorkingDir = dir
 		if contains(wrap(p), "suspicious working directory") {
