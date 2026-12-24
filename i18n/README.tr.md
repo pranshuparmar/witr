@@ -1404,7 +1404,7 @@ sudo witr [your arguments]
 
 - **sudo altında `witr: command not found`:** sudo, witr'ın bulunduğu klasörde (çoğu zaman `~/go/bin`) arama yapmaz. Tam yolu verin: `sudo "$(command -v witr)" [your arguments]`.
 - **Bir konteynerin içinde** root da genellikle diğer kullanıcıların süreçlerini göremez. Konteyneri `--cap-add SYS_PTRACE` ile başlatın.
-- **macOS'ta** bazı sistem süreçleri sudo ile bile gizli kalır. macOS 27 ayrıca diğer kullanıcıların soketlerini, kendi derlediğiniz bir witr'dan (`go install`) gizler; sürüm derlemesi ise bunları normalde sudo olmadan da görür.
+- **macOS'ta** bazı sistem süreçleri sudo ile bile gizli kalır. macOS 27 ayrıca diğer kullanıcıların soketlerini, yeniden imzalanmış bir witr kopyasından veya Homebrew ile derlenmiş bir tmux içinde çalıştırılan witr'dan gizler. witr bu durumda bunu belirtir; sudo ile soketler görünür.
 - **sudo altında konteynerler:** witr, root'unkinin yanı sıra sizin kendi rootless Podman'ınıza veya nerdctl'inize de sorar.
 
 > [!WARNING]

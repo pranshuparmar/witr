@@ -1404,7 +1404,7 @@ sudo witr [your arguments]
 
 - **sudo で `witr: command not found` と表示される場合**：sudo は、witr のあるフォルダー（多くの場合 `~/go/bin`）を検索しません。フルパスを指定してください：`sudo "$(command -v witr)" [your arguments]`。
 - **コンテナ内**では、root でも通常は他のユーザーのプロセスを見られません。`--cap-add SYS_PTRACE` を付けてコンテナを起動してください。
-- **macOS** では、sudo を使っても一部のシステムプロセスの情報は非公開のままです。また macOS 27 は、自分でビルドした witr（`go install`）に対して他のユーザーのソケットを隠します。リリース版のビルドなら、通常は sudo なしでも見えます。
+- **macOS** では、sudo を使っても一部のシステムプロセスの情報は非公開のままです。また macOS 27 は、署名し直した witr や、Homebrew でビルドされた tmux の中で実行した witr に対して、他のユーザーのソケットを隠します。その場合は witr がそのことを表示し、sudo を使えば見えます。
 - **sudo 使用時のコンテナ**：witr は、root の Podman や nerdctl だけでなく、ユーザー自身の rootless の Podman や nerdctl にも問い合わせます。
 
 > [!WARNING]

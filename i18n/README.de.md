@@ -1404,7 +1404,7 @@ sudo witr [your arguments]
 
 - **`witr: command not found` unter sudo:** sudo durchsucht den Ordner nicht, in dem witr liegt (oft `~/go/bin`). Geben Sie den vollständigen Pfad an: `sudo "$(command -v witr)" [your arguments]`.
 - **In einem Container** kann root die Prozesse anderer Benutzer meist ebenfalls nicht sehen. Starten Sie den Container mit `--cap-add SYS_PTRACE`.
-- **Unter macOS** bleiben manche Systemprozesse selbst mit sudo privat. macOS 27 verbirgt außerdem die Sockets anderer Benutzer vor einem witr, das Sie selbst gebaut haben (`go install`), während ein Release-Build sie normalerweise auch ohne sudo sieht.
+- **Unter macOS** bleiben manche Systemprozesse selbst mit sudo privat. macOS 27 verbirgt außerdem die Sockets anderer Benutzer vor einer Kopie von witr, die neu signiert wurde oder in einem von Homebrew gebauten tmux läuft. witr weist dann darauf hin, und mit sudo sind sie sichtbar.
 - **Container unter sudo:** witr fragt sowohl Ihr eigenes rootless Podman oder nerdctl als auch das von root ab.
 
 > [!WARNING]

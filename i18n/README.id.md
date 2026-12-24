@@ -1404,7 +1404,7 @@ sudo witr [your arguments]
 
 - **`witr: command not found` dengan sudo:** sudo tidak mencari di folder tempat witr berada (sering kali `~/go/bin`). Berikan path lengkapnya: `sudo "$(command -v witr)" [your arguments]`.
 - **Di dalam container,** root biasanya juga tidak dapat melihat proses milik user lain. Jalankan container dengan `--cap-add SYS_PTRACE`.
-- **Di macOS,** beberapa proses sistem tetap tidak dapat diakses bahkan dengan sudo. macOS 27 juga menyembunyikan socket milik user lain dari witr yang Anda build sendiri (`go install`), sedangkan build rilis biasanya dapat melihatnya tanpa sudo.
+- **Di macOS,** beberapa proses sistem tetap tidak dapat diakses bahkan dengan sudo. macOS 27 juga menyembunyikan socket milik user lain dari salinan witr yang ditandatangani ulang, atau yang dijalankan di dalam tmux hasil build Homebrew. witr akan memberi tahu hal itu, dan dengan sudo socket tersebut terlihat.
 - **Container dengan sudo:** witr menanyakan Podman atau nerdctl rootless milik Anda sendiri selain milik root.
 
 > [!WARNING]

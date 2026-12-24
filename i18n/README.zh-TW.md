@@ -1404,7 +1404,7 @@ sudo witr [your arguments]
 
 - **在 sudo 下出現 `witr: command not found`**：sudo 不會搜尋 witr 所在的資料夾（通常是 `~/go/bin`）。請指定完整路徑：`sudo "$(command -v witr)" [your arguments]`。
 - **在容器中**，root 通常也看不到其他使用者的行程。請以 `--cap-add SYS_PTRACE` 啟動容器。
-- **在 macOS 上**，即使使用 sudo，某些系統行程的資訊仍不公開。macOS 27 也會對你自行建置的 witr（`go install`）隱藏其他使用者的 socket，而正式發行的版本通常不用 sudo 就看得到。
+- **在 macOS 上**，即使使用 sudo，某些系統行程的資訊仍不公開。macOS 27 也會對重新簽署過的 witr 副本，以及在 Homebrew 建置的 tmux 中執行的 witr，隱藏其他使用者的 socket。這時 witr 會說明這一點，使用 sudo 就看得到。
 - **sudo 下的容器**：除了 root 的 Podman 或 nerdctl，witr 也會查詢你自己的 rootless Podman 或 nerdctl。
 
 > [!WARNING]

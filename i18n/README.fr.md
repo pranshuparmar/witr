@@ -1404,7 +1404,7 @@ sudo witr [your arguments]
 
 - **`witr: command not found` avec sudo :** sudo ne cherche pas dans le dossier où se trouve witr (souvent `~/go/bin`). Donnez le chemin complet : `sudo "$(command -v witr)" [your arguments]`.
 - **Dans un conteneur,** root ne voit généralement pas non plus les processus des autres utilisateurs. Démarrez le conteneur avec `--cap-add SYS_PTRACE`.
-- **Sous macOS,** certains processus système restent privés même avec sudo. macOS 27 masque aussi les sockets des autres utilisateurs à un witr que vous avez compilé vous-même (`go install`), alors qu'un binaire publié les voit normalement sans sudo.
+- **Sous macOS,** certains processus système restent privés même avec sudo. macOS 27 masque aussi les sockets des autres utilisateurs à une copie de witr qui a été re-signée, ou lancée dans un tmux compilé par Homebrew. witr le signale alors, et sudo les affiche.
 - **Conteneurs avec sudo :** witr interroge votre propre Podman ou nerdctl rootless en plus de celui de root.
 
 > [!WARNING]

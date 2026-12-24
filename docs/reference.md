@@ -217,7 +217,7 @@ About single fields:
 
 - System Integrity Protection keeps some details of system processes private, even with sudo. macOS also keeps its own programs' environments (such as `/bin/zsh`) private, and `--env` says so.
 - Without root, witr reads macOS's socket tables itself, so it sees every user's listeners. macOS 27 hides those tables from:
-  - a copy of witr that's only ad-hoc or self-signed (from `go install` or `go build`, or re-signed)
+  - a copy of witr that was re-signed (ad-hoc or with a self-signed certificate)
   - a witr run under an ad-hoc-signed program, such as a Homebrew-built tmux
   - the Intel build under Rosetta (use the arm64 build)
 

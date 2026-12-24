@@ -1404,7 +1404,7 @@ sudo witr [your arguments]
 
 - **sudo에서 `witr: command not found`가 나오는 경우:** sudo는 witr가 있는 폴더(대개 `~/go/bin`)를 검색하지 않습니다. 전체 경로를 지정하세요: `sudo "$(command -v witr)" [your arguments]`.
 - **컨테이너 안에서는** root도 대개 다른 사용자의 프로세스를 볼 수 없습니다. 컨테이너를 `--cap-add SYS_PTRACE`로 시작하세요.
-- **macOS에서는** sudo를 사용해도 일부 시스템 프로세스가 비공개로 유지됩니다. 또한 macOS 27은 직접 빌드한 witr(`go install`)에게 다른 사용자의 소켓을 숨기지만, 릴리스 빌드는 보통 sudo 없이도 볼 수 있습니다.
+- **macOS에서는** sudo를 사용해도 일부 시스템 프로세스가 비공개로 유지됩니다. 또한 macOS 27은 다시 서명된 witr 사본이나 Homebrew로 빌드된 tmux 안에서 실행한 witr에게 다른 사용자의 소켓을 숨깁니다. 이 경우 witr가 이를 알려 주며, sudo를 사용하면 볼 수 있습니다.
 - **sudo 사용 시 컨테이너:** witr는 root의 Podman이나 nerdctl뿐 아니라 사용자 본인의 rootless Podman이나 nerdctl도 조회합니다.
 
 > [!WARNING]
