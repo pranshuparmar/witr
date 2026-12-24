@@ -49,13 +49,18 @@ func markLeftWorkers(chain []model.Process) {
 		if !p.ParentExited && !mayBeAdopted(*p, parent) {
 			continue
 		}
+		program := strings.TrimPrefix(CommandProgram(parent.Cmdline), "-") // a login shell's "-sh"
+		// On macOS most processes are launchd's own, many with the same name,
+		// and forkedBelow tells them without the lsof runs listenerHolders needs.
+		if runtime.GOOS == "darwin" && !p.ParentExited && !onlyStarts[program] && !forkedApart(*p, parent, nil) {
+			continue
+		}
 		workers := sameProgram(*p, parent.PID)
 		if len(workers) == 0 {
 			continue
 		}
 		holders, unknown := listenerHolders(*p, append(workers, parent.PID))
 		if !p.ParentExited {
-			program := strings.TrimPrefix(CommandProgram(parent.Cmdline), "-") // a login shell's "-sh"
 			if slices.Contains(holders, parent.PID) || slices.Contains(unknown, parent.PID) ||
 				!onlyStarts[program] && !forkedApart(*p, parent, holders) {
 				continue
