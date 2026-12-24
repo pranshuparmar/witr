@@ -4,6 +4,7 @@ package target
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,8 +18,8 @@ import (
 // each with the uid that owns it: listeners, or with listenersOnly false any
 // socket using the port. A connection to the port on another machine doesn't
 // count, as that port isn't this machine's.
-func findSocketInodes(port int, listenersOnly bool) (map[string]int, error) {
-	inodes := make(map[string]int)
+func findSocketInodes(port int, listenersOnly bool) (map[string]uint32, error) {
+	inodes := make(map[string]uint32)
 	for _, f := range []struct {
 		path  string
 		isTCP bool
@@ -42,10 +43,13 @@ func findSocketInodes(port int, listenersOnly bool) (map[string]int, error) {
 	return inodes, nil
 }
 
+// noUID stands for an owner /proc/net gives no uid for: -1, which is no user's.
+const noUID = math.MaxUint32
+
 // matchProcNet adds to inodes the sockets in a /proc/net table whose local
 // end is port, each with its owner's uid. A socket with inode 0 belongs to no
 // process: a closed connection the kernel keeps until it times out.
-func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes map[string]int) {
+func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes map[string]uint32) {
 	targetHex := fmt.Sprintf("%04X", port)
 	lines := strings.Split(table, "\n")
 	for _, line := range lines[1:] {
@@ -72,7 +76,7 @@ func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes
 		}
 		uid, err := procpkg.ParseUID(fields[7])
 		if err != nil {
-			uid = -1
+			uid = noUID
 		}
 		inodes[fields[9]] = uid
 	}
@@ -98,7 +102,7 @@ func portHolders(port int) map[string][]int {
 
 // socketHolders finds port's sockets, with the uid each belongs to, and the
 // processes holding each one, both by inode.
-func socketHolders(port int) (map[string][]int, map[string]int, error) {
+func socketHolders(port int) (map[string][]int, map[string]uint32, error) {
 	inodes, err := findSocketInodes(port, true)
 	if err != nil {
 		fallbackInodes, fallbackErr := findSocketInodes(port, false)
@@ -157,10 +161,10 @@ var socketActivator = func(pid int) bool {
 // ownerUnknownError is ErrSocketOwnerUnknown naming the users the port's
 // sockets belong to: /proc/net records them even when the processes are
 // hidden from this user.
-func ownerUnknownError(inodes map[string]int) error {
+func ownerUnknownError(inodes map[string]uint32) error {
 	var users []string
 	for _, uid := range inodes {
-		if uid == -1 {
+		if uid == noUID {
 			continue
 		}
 		if name := procpkg.UserName(uid); !slices.Contains(users, name) {

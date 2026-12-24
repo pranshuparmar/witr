@@ -71,9 +71,9 @@ func socketState(proto, stateHex string) string {
 // readSockets reads a network's TCP and UDP sockets by inode, with the uid
 // owning each socket, from dir: /proc/net, or /proc/<pid>/net for the network
 // pid is in.
-func readSockets(dir string) (map[string]model.Socket, map[string]int) {
+func readSockets(dir string) (map[string]model.Socket, map[string]uint32) {
 	sockets := make(map[string]model.Socket)
-	uids := make(map[string]int)
+	uids := make(map[string]uint32)
 	for _, t := range []struct {
 		file, proto string
 		ipv6        bool
@@ -95,7 +95,7 @@ func readSockets(dir string) (map[string]model.Socket, map[string]int) {
 
 // parseProcNet reads one /proc/net table (sl, local, remote, state, queues,
 // timer, retransmits, uid, timeout, inode, ...) into sockets and uids.
-func parseProcNet(r io.Reader, proto string, ipv6 bool, sockets map[string]model.Socket, uids map[string]int) {
+func parseProcNet(r io.Reader, proto string, ipv6 bool, sockets map[string]model.Socket, uids map[string]uint32) {
 	scanner := bufio.NewScanner(r)
 	scanner.Scan() // skip header
 	for scanner.Scan() {
@@ -172,7 +172,7 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 }
 
 // openPorts is sockets with the processes of pids that hold each.
-func openPorts(pids []int, sockets map[string]model.Socket, uids map[string]int) []model.OpenPort {
+func openPorts(pids []int, sockets map[string]model.Socket, uids map[string]uint32) []model.OpenPort {
 	var openPorts []model.OpenPort
 	owned := make(map[string]bool)
 

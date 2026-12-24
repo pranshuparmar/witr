@@ -168,7 +168,7 @@ func TestParseProcNet(t *testing.T) {
    2: short line
 `
 	sockets := map[string]model.Socket{}
-	uids := map[string]int{}
+	uids := map[string]uint32{}
 	parseProcNet(strings.NewReader(table), "TCP", false, sockets, uids)
 	if len(sockets) != 2 {
 		t.Fatalf("parsed %d sockets, want 2", len(sockets))
@@ -194,7 +194,7 @@ func TestUserName(t *testing.T) {
 func TestLargeUID(t *testing.T) {
 	for _, uid := range []string{"2147483647", "2147483648", "4294967290"} {
 		n, err := ParseUID(uid)
-		if err != nil || n == -1 {
+		if err != nil {
 			t.Errorf("ParseUID(%s) = %d, %v", uid, n, err)
 		}
 		if got := UserName(n); got != uid {

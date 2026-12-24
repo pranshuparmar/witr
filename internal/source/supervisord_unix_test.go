@@ -68,7 +68,7 @@ func serveSupervisord(t *testing.T, reply string) string {
 // supervisord is asked, over the socket the program's environment names,
 // which logs it keeps; what it doesn't answer isn't known.
 func TestKeptLogs(t *testing.T) {
-	me := model.Process{PID: 5, User: procpkg.UserName(os.Geteuid())}
+	me := model.Process{PID: 5, User: procpkg.UserName(uint32(os.Geteuid()))}
 	const ok = "HTTP/1.0 200 OK\r\nContent-Type: text/xml\r\n\r\n"
 	path := serveSupervisord(t, ok+supervisordReply(
 		supervisordProgram("both", "both", "/log/both.out", "/log/both.err"),

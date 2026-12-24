@@ -105,7 +105,7 @@ func listenerOn(port int) func(model.Socket) bool {
 // ownNetworkPorts lists the wanted sockets of the other networks.
 func ownNetworkPorts(wanted func(model.Socket) bool) []model.OpenPort {
 	pids := processIDs()
-	sockets, uids := make(map[string]model.Socket), make(map[string]int)
+	sockets, uids := make(map[string]model.Socket), make(map[string]uint32)
 	seen := map[uint64]bool{}
 	for _, pid := range pids {
 		id, own := inOwnNetwork(pid)

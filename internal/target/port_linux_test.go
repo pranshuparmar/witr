@@ -8,10 +8,10 @@ import (
 
 // A hidden owner is still named by the user its socket belongs to.
 func TestOwnerUnknownError(t *testing.T) {
-	if err := ownerUnknownError(map[string]int{"1": -1}); err != ErrSocketOwnerUnknown {
+	if err := ownerUnknownError(map[string]uint32{"1": noUID}); err != ErrSocketOwnerUnknown {
 		t.Errorf("no known owner: %v, want the plain error", err)
 	}
-	err := ownerUnknownError(map[string]int{"1": 0, "2": 0, "3": 987654321})
+	err := ownerUnknownError(map[string]uint32{"1": 0, "2": 0, "3": 987654321})
 	if !errors.Is(err, ErrSocketOwnerUnknown) {
 		t.Fatalf("%v doesn't wrap ErrSocketOwnerUnknown", err)
 	}
@@ -39,18 +39,18 @@ func TestMatchProcNet(t *testing.T) {
 		isTCP         bool
 		port          int
 		listenersOnly bool
-		want          map[string]int
+		want          map[string]uint32
 	}{
-		{"TCP listener", tcp, true, 8080, true, map[string]int{"101": 1000}},
-		{"TCP sockets using the port", tcp, true, 8080, false, map[string]int{"101": 1000, "102": 1000}},
-		{"a client of :443 elsewhere", tcp, true, 443, false, map[string]int{}},
-		{"a connection's own local port", tcp, true, 0xC351, false, map[string]int{"103": 1001}},
-		{"a closed connection no process holds", tcp, true, 0xB814, false, map[string]int{}},
-		{"UDP bound", udp, false, 5353, true, map[string]int{"201": 107}},
-		{"a QUIC client of :443 elsewhere", udp, false, 443, false, map[string]int{}},
+		{"TCP listener", tcp, true, 8080, true, map[string]uint32{"101": 1000}},
+		{"TCP sockets using the port", tcp, true, 8080, false, map[string]uint32{"101": 1000, "102": 1000}},
+		{"a client of :443 elsewhere", tcp, true, 443, false, map[string]uint32{}},
+		{"a connection's own local port", tcp, true, 0xC351, false, map[string]uint32{"103": 1001}},
+		{"a closed connection no process holds", tcp, true, 0xB814, false, map[string]uint32{}},
+		{"UDP bound", udp, false, 5353, true, map[string]uint32{"201": 107}},
+		{"a QUIC client of :443 elsewhere", udp, false, 443, false, map[string]uint32{}},
 	}
 	for _, tc := range tests {
-		got := map[string]int{}
+		got := map[string]uint32{}
 		matchProcNet(tc.table, tc.isTCP, tc.port, tc.listenersOnly, got)
 		if !maps.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)

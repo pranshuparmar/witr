@@ -11,12 +11,12 @@ import (
 )
 
 var (
-	userCache     map[int]string
+	userCache     map[uint32]string
 	userCacheOnce sync.Once
 )
 
-func loadUserCache() map[int]string {
-	cache := make(map[int]string)
+func loadUserCache() map[uint32]string {
+	cache := make(map[uint32]string)
 	cache[0] = "root"
 
 	data, err := os.ReadFile("/etc/passwd")
@@ -48,25 +48,24 @@ func readUser(pid int) string {
 		return "unknown"
 	}
 
-	return UserName(int(stat.Uid))
+	return UserName(stat.Uid)
 }
 
-// ParseUID reads a uid from /etc/passwd or /proc. Uids go up to 2^32-2, so on a
-// 32-bit system an int holds the upper half as negative numbers, which
-// UserName turns back; only -1 is no uid anywhere.
-func ParseUID(s string) (int, error) {
+// ParseUID reads a uid from /etc/passwd or /proc. Uids go up to 2^32-2, past
+// what an int holds on a 32-bit system.
+func ParseUID(s string) (uint32, error) {
 	n, err := strconv.ParseUint(s, 10, 32)
-	return int(uint32(n)), err
+	return uint32(n), err
 }
 
 // UserName returns the name of the user with uid, or the uid itself when
 // /etc/passwd doesn't list it.
-func UserName(uid int) string {
+func UserName(uid uint32) string {
 	userCacheOnce.Do(func() {
 		userCache = loadUserCache()
 	})
 	if name, ok := userCache[uid]; ok {
 		return name
 	}
-	return strconv.FormatUint(uint64(uint32(uid)), 10)
+	return strconv.FormatUint(uint64(uid), 10)
 }

@@ -85,7 +85,7 @@ func ownedBy(path, user string) bool {
 		return false
 	}
 	sys, ok := st.Sys().(*syscall.Stat_t)
-	return ok && procpkg.UserName(int(sys.Uid)) == user
+	return ok && procpkg.UserName(sys.Uid) == user
 }
 
 // askSupervisord asks the supervisord listening on the socket at path about
