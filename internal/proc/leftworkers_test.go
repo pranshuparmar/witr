@@ -1,4 +1,4 @@
-//go:build linux || freebsd
+//go:build !windows
 
 package proc
 
@@ -10,9 +10,11 @@ import (
 )
 
 func TestMarkLeftWorkers(t *testing.T) {
-	defer func(l func() ([]model.Process, error), h func(model.Process, []int) ([]int, []int)) {
-		allProcesses, listenerHolders = l, h
-	}(allProcesses, listenerHolders)
+	defer func(l func() ([]model.Process, error), h func(model.Process, []int) ([]int, []int), f func(p, parent model.Process, siblings []int) bool) {
+		allProcesses, listenerHolders, forkedApart = l, h, f
+	}(allProcesses, listenerHolders, forkedApart)
+	// Of these PID 1s, only launchd is known not to have forked the workers.
+	forkedApart = func(_, parent model.Process, _ []int) bool { return parent.Cmdline == "/sbin/launchd" }
 
 	// Two nginx workers, 11 and 12, below PID 1. holders are the processes
 	// with the workers' listener open.
@@ -37,6 +39,8 @@ func TestMarkLeftWorkers(t *testing.T) {
 		{"PID 1's sockets can't be read", "/sbin/tini -- /start.sh", 1, false, []int{12}, []int{1}, false, 0},
 		{"a script that ends in sleep", "sleep infinity", 1, false, []int{12}, nil, true, 1},
 		{"a server of its own", "/usr/bin/python3 /srv/app.py", 1, false, []int{12}, nil, false, 0},
+		{"launchd, in whose session a job runs", "/sbin/launchd", 1, false, []int{12}, nil, true, 1},
+		{"launchd, two jobs' programs", "/sbin/launchd", 1, false, nil, nil, false, 0},
 		{"two programs with a socket each", "sh /entrypoint.sh", 1, false, nil, nil, false, 0},
 		{"a program started on its own", "sh /entrypoint.sh", 11, false, []int{12}, nil, false, 0},
 		// 12 leads the session: it can be what started 11.

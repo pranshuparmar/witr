@@ -1,4 +1,4 @@
-//go:build linux || freebsd
+//go:build !windows
 
 package proc
 
@@ -33,6 +33,7 @@ var onlyStarts = map[string]bool{
 // They aren't PID 1's when it doesn't hold their socket and can't have
 // opened it: it's a program that opens none for others (onlyStarts), or the
 // workers were forked by another program than the one it runs (forkedBelow).
+// On macOS a job and what it starts stay in launchd's session the same way.
 func markLeftWorkers(chain []model.Process) {
 	for i := 1; i < len(chain); i++ {
 		p, parent := &chain[i], chain[i-1]
@@ -47,7 +48,7 @@ func markLeftWorkers(chain []model.Process) {
 		if !p.ParentExited {
 			program := strings.TrimPrefix(CommandProgram(parent.Cmdline), "-") // a login shell's "-sh"
 			if slices.Contains(holders, parent.PID) || slices.Contains(unknown, parent.PID) ||
-				!onlyStarts[program] && !forkedBelow(*p, parent, holders) {
+				!onlyStarts[program] && !forkedApart(*p, parent, holders) {
 				continue
 			}
 		}
@@ -58,6 +59,9 @@ func markLeftWorkers(chain []model.Process) {
 		}
 	}
 }
+
+// forkedApart is forkedBelow; a variable for tests.
+var forkedApart = forkedBelow
 
 // mayBeAdopted reports whether child can be an orphan that parent adopted
 // though both are in one session. A session leader is a program started on

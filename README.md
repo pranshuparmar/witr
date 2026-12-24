@@ -1364,7 +1364,7 @@ Signs that something is wrong. Any of them makes witr exit `1` (or `6` when what
 - Service or container has restarted more than 5 times
 - No known supervisor or service manager detected
 - Original parent process has exited, so what started the process can't be traced (shown instead of the one above)
-- Original parent process has exited, leaving this process and others that share its socket: the workers of a killed server whose service or container is still known (Linux and FreeBSD)
+- Original parent process has exited, leaving this process and others that share its socket: the workers of a killed server whose service or container is still known (not on Windows)
 - Process is running an executable from a temporary directory (`/tmp`, `/var/tmp`, `/dev/shm` or macOS's per-user `/var/folders/…/T`; not an AppImage's own mount, or an app macOS runs from its App Translocation mount after it was opened from Downloads)
 - Process is running from a deleted binary
 - Library injection indicators (`LD_PRELOAD` on Linux and FreeBSD, `DYLD_*` on macOS)
