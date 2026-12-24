@@ -170,7 +170,7 @@ func forOrphan(src model.Source, ancestry []model.Process) model.Source {
 // orphanDescription explains an unknown source whose chain was cut where the
 // process that started the target exited, or one of its ancestors: then it
 // names that ancestor. With nothing above the cut (Windows doesn't reparent
-// orphans), nothing adopted it either.
+// orphans), nothing adopted it either, or a PID 1 that witr can't read did.
 func orphanDescription(ancestry []model.Process, cut int) string {
 	own := cut == len(ancestry)-1
 	name := procName(ancestry[cut])
@@ -179,9 +179,9 @@ func orphanDescription(ancestry []model.Process, cut int) string {
 		return orphanedDescription
 	case cut > 0:
 		return fmt.Sprintf("The process that started %s has exited; what remains above %s only adopted it", name, ancestry[cut].Command)
-	case ancestry[0].PPID > 0 && own:
+	case ancestry[0].PPID > 1 && own:
 		return fmt.Sprintf("The process that started it (pid %d) has exited", ancestry[0].PPID)
-	case ancestry[0].PPID > 0:
+	case ancestry[0].PPID > 1:
 		return fmt.Sprintf("The process (pid %d) that started %s has exited", ancestry[0].PPID, name)
 	case own:
 		return "The process that started it has exited"

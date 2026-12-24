@@ -75,3 +75,25 @@ func TestMarkLeftWorkers(t *testing.T) {
 		}
 	}
 }
+
+// Where witr can't read PID 1, the chain starts at the worker it adopted.
+func TestMarkLeftWorkersBelowHiddenInit(t *testing.T) {
+	defer func(l func() ([]model.Process, error), h func(model.Process, []int) ([]int, []int)) {
+		allProcesses, listenerHolders = l, h
+	}(allProcesses, listenerHolders)
+	allProcesses = func() ([]model.Process, error) {
+		return []model.Process{{PID: 11, PPID: 1, Command: "nginx"}, {PID: 12, PPID: 1, Command: "nginx"}}, nil
+	}
+	listenerHolders = func(model.Process, []int) (holders, unknown []int) { return []int{12}, []int{1} }
+	for _, tt := range []struct {
+		ppid     int
+		orphaned bool
+		left     int
+	}{{1, true, 1}, {1, false, 0}, {9, true, 0}} {
+		chain := []model.Process{{PID: 11, PPID: tt.ppid, Command: "nginx", Session: 9, ParentExited: tt.orphaned}}
+		markLeftWorkers(chain)
+		if p := chain[0]; p.ParentExited != tt.orphaned || p.LeftWorkers != tt.left {
+			t.Errorf("parent %d, orphaned %v: ParentExited %v, LeftWorkers %d, want %d", tt.ppid, tt.orphaned, p.ParentExited, p.LeftWorkers, tt.left)
+		}
+	}
+}

@@ -1680,7 +1680,7 @@ function mergeLocksAndOpenFiles(locks, opens) {
 function parentGap(chain, i) {
   const p = chain[i];
   if (!p.parentExited) return '';
-  if (i === 0 && p.ppid > 0) return `? (parent pid ${p.ppid} exited)`;
+  if (i === 0 && p.ppid > 1) return `? (parent pid ${p.ppid} exited)`;
   return '? (original parent exited)';
 }
 

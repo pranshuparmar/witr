@@ -292,16 +292,17 @@ func renderSnapshotTree(w io.Writer, roots []*snapshot.Node, color bool) {
 		c = treeColors{ColorMagenta, ColorDim, ColorCyan, ColorRed, ColorDimYellow, ColorReset}
 	}
 	// Processes whose shared parent has exited stand together under one
-	// marker for it, where the first of them would be.
+	// marker for it, where the first of them would be. PID 1 is no such
+	// parent: it adopted them, and only is out of witr's sight.
 	orphans := map[int][]*snapshot.Node{}
 	for _, n := range roots {
-		if n.ParentExited && n.PPID > 0 {
+		if n.ParentExited && n.PPID > 1 {
 			orphans[n.PPID] = append(orphans[n.PPID], n)
 		}
 	}
 	for _, n := range roots {
 		switch {
-		case n.ParentExited && n.PPID > 0:
+		case n.ParentExited && n.PPID > 1:
 			group := orphans[n.PPID]
 			if group == nil {
 				continue

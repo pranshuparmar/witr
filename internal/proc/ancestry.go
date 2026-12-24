@@ -69,8 +69,12 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			// The walk ends here either way, but only a parent that no longer
 			// exists means the one that started the child has exited. One that
 			// exists but can't be read (hidden /proc, another jail) does not.
-			if len(chain) > 0 && gone(current) {
-				markParentExited(&chain[len(chain)-1])
+			// PID 1 never exits, and hidden or not it adopts orphans.
+			if len(chain) > 0 {
+				child := &chain[len(chain)-1]
+				if gone(current) || current == 1 && adoptedByHiddenInit(*child) {
+					markParentExited(child)
+				}
 			}
 			break
 		}
@@ -155,6 +159,13 @@ func adopted(child, parent model.Process) bool {
 	known := parent.Session > 0 || runtime.GOOS == "linux"
 	return child.Session > 0 && child.Session != child.PID &&
 		known && parent.Session != child.Session && adopts(parent)
+}
+
+// adoptedByHiddenInit is adopted for a child of a PID 1 that witr can't read:
+// a FreeBSD jail hides it, as do see_other_uids=0 and Linux's hidepid.
+func adoptedByHiddenInit(child model.Process) bool {
+	session, known := initSession()
+	return known && adopted(child, model.Process{PID: 1, Session: session})
 }
 
 // windowsSessionProcesses are started through launchers that always exit

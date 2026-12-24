@@ -115,6 +115,34 @@ func TestResolveAncestryExplainsUnreadableTarget(t *testing.T) {
 	}
 }
 
+// A FreeBSD jail and Linux's hidepid hide PID 1. A process it adopted still
+// shows as one, unless it leads its own session (a daemon, or a service PID 1
+// started) or its session can't be read.
+func TestResolveAncestryBelowHiddenInit(t *testing.T) {
+	if _, known := initSession(); !known {
+		t.Skip("PID 1's session isn't known here")
+	}
+	for _, tt := range []struct {
+		name          string
+		ppid, session int
+		want          bool
+	}{
+		{"adopted", 1, 299, true},
+		{"session leader", 1, 300, false},
+		{"unknown session", 1, 0, false},
+		{"hidden parent that isn't PID 1", 250, 299, false},
+	} {
+		processes := map[int]model.Process{300: {PID: 300, PPID: tt.ppid, Command: "worker", Session: tt.session}}
+		chain, err := resolveAncestry(300, processMapReader(processes), func(int) bool { return false })
+		if err != nil {
+			t.Fatalf("%s: resolveAncestry: %v", tt.name, err)
+		}
+		if len(chain) != 1 || chain[0].ParentExited != tt.want {
+			t.Errorf("%s: chain = %+v, want [300] with ParentExited %v", tt.name, chain, tt.want)
+		}
+	}
+}
+
 func TestResolveAncestryDoesNotClaimHiddenParentExited(t *testing.T) {
 	// The parent exists but can't be read (another user's under a hidden /proc).
 	processes := map[int]model.Process{300: {PID: 300, PPID: 250, Command: "worker"}}

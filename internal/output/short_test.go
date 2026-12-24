@@ -45,6 +45,11 @@ func TestRenderChainShowsExitedParent(t *testing.T) {
 		{PID: 300, PPID: 100, Command: "worker", ParentExited: true},
 	}}
 
+	// PID 1 is out of witr's sight, as in a FreeBSD jail: it didn't exit.
+	hiddenInit := model.Result{Ancestry: []model.Process{
+		{PID: 300, PPID: 1, Command: "worker", ParentExited: true},
+	}}
+
 	tests := []struct {
 		name   string
 		render func(*bytes.Buffer, model.Result)
@@ -55,6 +60,8 @@ func TestRenderChainShowsExitedParent(t *testing.T) {
 			"systemd (pid 1) → ? (original parent exited) → sleep (pid 300)"},
 		{"short, truncated", func(b *bytes.Buffer, r model.Result) { RenderShort(b, r, false) }, truncated,
 			"? (parent pid 100 exited) → worker (pid 300)"},
+		{"short, adopted by a hidden PID 1", func(b *bytes.Buffer, r model.Result) { RenderShort(b, r, false) }, hiddenInit,
+			"? (original parent exited) → worker (pid 300)"},
 		{"standard, adopted", func(b *bytes.Buffer, r model.Result) { RenderStandard(b, r, false, false) }, adopted,
 			"systemd (pid 1) → ? (original parent exited) → sleep (pid 300)"},
 		{"tree, adopted", func(b *bytes.Buffer, r model.Result) { PrintTree(b, r.Ancestry, nil, false) }, adopted,

@@ -35,8 +35,17 @@ var onlyStarts = map[string]bool{
 // workers were forked by another program than the one it runs (forkedBelow).
 // On macOS a job and what it starts stay in launchd's session the same way.
 func markLeftWorkers(chain []model.Process) {
-	for i := 1; i < len(chain); i++ {
-		p, parent := &chain[i], chain[i-1]
+	for i := range chain {
+		p := &chain[i]
+		var parent model.Process
+		switch {
+		case i > 0:
+			parent = chain[i-1]
+		case p.ParentExited && p.PPID == 1:
+			parent.PID = 1 // it adopted p, but witr can't read it
+		default:
+			continue
+		}
 		if !p.ParentExited && !mayBeAdopted(*p, parent) {
 			continue
 		}

@@ -1046,7 +1046,7 @@ function exitFor(r) {
 function parentGap(chain, i) {
   const p = chain[i];
   if (!p.parentExited) return '';
-  if (i === 0 && p.ppid > 0) return `? (parent pid ${p.ppid} exited)`;
+  if (i === 0 && p.ppid > 1) return `? (parent pid ${p.ppid} exited)`;
   return '? (original parent exited)';
 }
 
@@ -2588,14 +2588,14 @@ function renderSnapshotTree(roots, color) {
   // Processes whose shared parent has exited stand together under one marker.
   const orphans = new Map();
   for (const n of roots) {
-    if (n.parentExited && n.ppid > 0) {
+    if (n.parentExited && n.ppid > 1) {
       if (!orphans.has(n.ppid)) orphans.set(n.ppid, []);
       orphans.get(n.ppid).push(n);
     }
   }
   let o = '';
   for (const n of roots) {
-    if (n.parentExited && n.ppid > 0) {
+    if (n.parentExited && n.ppid > 1) {
       const group = orphans.get(n.ppid);
       if (!group) continue;
       orphans.delete(n.ppid);

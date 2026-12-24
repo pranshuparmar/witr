@@ -492,6 +492,11 @@ func TestDetectOrphanAncestorAtTopOfChain(t *testing.T) {
 	if want := "The process that started app (pid 28220) has exited"; src.Description != want {
 		t.Errorf("description without a parent pid = %q, want %q", src.Description, want)
 	}
+	// PID 1 can be out of witr's sight (a FreeBSD jail); it didn't exit.
+	src = Detect([]model.Process{{PID: 28220, PPID: 1, Command: "app", ParentExited: true}})
+	if want := "The process that started it has exited"; src.Description != want {
+		t.Errorf("description below a hidden PID 1 = %q, want %q", src.Description, want)
+	}
 }
 
 // A kernel thread is the kernel's own: its source is the kernel's process at
