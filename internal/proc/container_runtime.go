@@ -3,6 +3,7 @@ package proc
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
@@ -68,13 +69,22 @@ func toolListing(name, bin string, args ...string) ([]byte, error) {
 // RuntimeDeniedError for those that refused.
 func ResolveContainer(query string, exact bool) ([]*model.ContainerMatch, error) {
 	q := strings.ToLower(query)
-	out, err := listContainers(func(c *model.ContainerMatch) bool { return matchContainer(c, q, exact) })
-	return byJID(out, q), err
+	all, err := listContainers()
+	if jail := byJID(all, q); jail != nil {
+		return []*model.ContainerMatch{jail}, err
+	}
+	var out []*model.ContainerMatch
+	for _, c := range withoutEngineJails(all) {
+		if matchContainer(c, q, exact) {
+			out = append(out, c)
+		}
+	}
+	return dedupeContainers(out), err
 }
 
-// listContainers is every available runtime's containers that wanted keeps,
-// one entry per container, with ResolveContainer's error.
-func listContainers(wanted func(*model.ContainerMatch) bool) ([]*model.ContainerMatch, error) {
+// listContainers is every available runtime's containers, as each runtime
+// lists them, with ResolveContainer's error.
+func listContainers() ([]*model.ContainerMatch, error) {
 	var out []*model.ContainerMatch
 	var errs []error
 	seen := make(map[string]bool)
@@ -95,25 +105,40 @@ func listContainers(wanted func(*model.ContainerMatch) bool) ([]*model.Container
 		}
 		for _, c := range listed() {
 			key := rt.Name() + "|" + c.ID
-			if !wanted(c) || seen[key] {
+			if seen[key] {
 				continue
 			}
 			seen[key] = true
 			out = append(out, c)
 		}
 	}
-	return dedupeContainers(out), unanswered(errs...)
+	return out, unanswered(errs...)
 }
 
-// byJID narrows matches to the jail whose JID is query, when there is one: a
-// JID names one jail, where other jails' names may merely contain the digits.
-func byJID(matches []*model.ContainerMatch, query string) []*model.ContainerMatch {
-	for _, c := range matches {
+// byJID is the jail whose JID is query, or nil: a JID names one jail, where
+// other jails' names may merely contain the digits.
+func byJID(list []*model.ContainerMatch, query string) *model.ContainerMatch {
+	for _, c := range list {
 		if c.Runtime == "jail" && c.ID == query {
-			return []*model.ContainerMatch{c}
+			return c
 		}
 	}
-	return matches
+	return nil
+}
+
+// withoutEngineJails leaves out the jails that an engine in list runs its
+// containers in, as Podman does on FreeBSD: such a jail is named after the
+// container's ID, and the engine's own entry says more.
+func withoutEngineJails(list []*model.ContainerMatch) []*model.ContainerMatch {
+	engines := make(map[string]bool, len(list))
+	for _, c := range list {
+		if _, ranked := runtimeRank[c.Runtime]; ranked && c.ID != "" {
+			engines[strings.ToLower(c.ID)] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(c *model.ContainerMatch) bool {
+		return c.Runtime == "jail" && engines[strings.ToLower(c.Name)]
+	})
 }
 
 // runtimeRank orders the runtimes that can list one engine's containers under
@@ -205,7 +230,8 @@ func matchContainerID(id, query string, exact bool) bool {
 // runtime, one entry per container, with ResolveContainer's error for the
 // runtimes whose containers are missing. Used by the TUI's Containers tab.
 func ListAllContainers() ([]*model.ContainerMatch, error) {
-	return listContainers(func(*model.ContainerMatch) bool { return true })
+	all, err := listContainers()
+	return dedupeContainers(withoutEngineJails(all)), err
 }
 
 // ResolveContainerHostPID returns the PID of the container's main process on

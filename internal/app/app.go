@@ -151,6 +151,7 @@ func withExitCode(code int, err error) error {
 
 func Execute() {
 	applyPOSIXTZ()
+	procpkg.UseFullAccess()
 	out := &stdoutWriter{w: os.Stdout}
 	rootCmd.SetOut(out)
 	err := rootCmd.Execute()

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -35,6 +37,34 @@ func startSleeper(t *testing.T) *exec.Cmd {
 		t.Skipf("cannot spawn child process: %v", err)
 	}
 	return c
+}
+
+// startReady starts a shell script and waits until it prints a line. The
+// shell is killed at the end of the test.
+func startReady(t *testing.T, script string) *exec.Cmd {
+	t.Helper()
+	c := exec.Command("sh", "-c", script)
+	out, err := c.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		t.Skipf("cannot spawn child process: %v", err)
+	}
+	t.Cleanup(func() { _ = c.Process.Kill() })
+	if _, err := out.Read(make([]byte, 6)); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// defaultSignals has programs the test starts react to a hangup and an
+// interrupt also when the tests run where these are ignored (nohup, a shell's
+// &): a program inherits what its starter ignores, but not what it handles.
+func defaultSignals(t *testing.T) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGHUP, syscall.SIGINT)
+	t.Cleanup(func() { signal.Stop(c) })
 }
 
 // waitExit reports whether the child reaps within the timeout (i.e. the signal
@@ -229,22 +259,11 @@ func TestDetailViewReloadsAfterAction(t *testing.T) {
 // The menu's h and i send SIGHUP and SIGINT, which only end a program that
 // doesn't handle them.
 func TestHangupAndInterrupt(t *testing.T) {
+	defaultSignals(t)
 	for key, sig := range map[string]string{"h": "HUP", "i": "INT"} {
 		t.Run(sig, func(t *testing.T) {
-			// The shell says it is ready, and exits with 7 on the signal alone.
-			c := exec.Command("sh", "-c", "trap 'exit 7' "+sig+"; echo ready; while :; do sleep 0.05; done")
-			out, err := c.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := c.Start(); err != nil {
-				t.Skipf("cannot spawn child process: %v", err)
-			}
-			defer func() { _ = c.Process.Kill() }()
-			if _, err := out.Read(make([]byte, 6)); err != nil {
-				t.Fatal(err)
-			}
-
+			// The shell exits with 7 on the signal alone.
+			c := startReady(t, "trap 'exit 7' "+sig+"; echo ready; while :; do sleep 0.05; done")
 			m := listWith(t, readChild(t, c))
 			var cmd tea.Cmd
 			for _, k := range []string{"a", key, "y"} {
@@ -261,21 +280,78 @@ func TestHangupAndInterrupt(t *testing.T) {
 }
 
 // A signal that ends the process whose detail is open goes back to the list
-// and says so, not that something failed.
+// and says so, not that something failed, however long the process takes to
+// exit.
 func TestSignalEndsTheOpenProcess(t *testing.T) {
-	c := startSleeper(t)
-	go func() { _ = c.Wait() }() // reaped as it exits
-	p := readChild(t, c)
-	m := openedWith(t, listWith(t, p), model.Result{Process: p, Ancestry: []model.Process{p}})
-	var cmd tea.Cmd
-	for _, k := range []string{"a", "i", "y"} {
-		m, cmd = step(t, m, keyRunes(k))
+	defaultSignals(t)
+	for name, script := range map[string]string{
+		"at once": "echo ready; exec sleep 60",
+		"later":   "trap 'sleep 1; exit' INT; echo ready; while :; do sleep 0.05; done",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := startReady(t, script)
+			go func() { _ = c.Wait() }() // reaped as it exits
+			p := readChild(t, c)
+			m := openedWith(t, listWith(t, p), model.Result{Process: p, Ancestry: []model.Process{p}})
+			var cmd tea.Cmd
+			for _, k := range []string{"a", "i", "y"} {
+				m, cmd = step(t, m, keyRunes(k))
+			}
+			m, _ = step(t, m, keyRunes("a")) // the menu is open as it exits
+			m = runUntil(t, m, cmd, 20*time.Second, func(m MainModel) bool { return m.state == stateList })
+			if want := actionTargetLabel(p) + " has exited"; m.statusMsg != want || m.actionActive() {
+				t.Errorf("status %q, menu open %v; want %q and no menu", m.statusMsg, m.actionActive(), want)
+			}
+		})
 	}
-	if cmd == nil {
-		t.Fatal("the detail isn't read again after the signal")
+}
+
+// A process that lives through the signal keeps its view, and nothing looks
+// for its exit any more once the view is closed or another signal is sent.
+func TestExitWatchEnds(t *testing.T) {
+	p := model.Process{PID: os.Getpid(), Command: "server"}
+	m := openedWith(t, listWith(t, p), model.Result{Process: p})
+	m.exitWatch = 2
+	drawn := m.screen
+
+	next, cmd := step(t, m, exitCheck{watch: 2, target: p})
+	if cmd == nil || next.state != stateDetail || next.screen != drawn {
+		t.Errorf("still running: looks again %v, state %v, drawn again %v", cmd != nil, next.state, next.screen != drawn)
 	}
-	m, _ = step(t, m, cmd())
-	if want := actionTargetLabel(p) + " has exited"; m.state != stateList || m.statusMsg != want {
-		t.Errorf("state %v, status %q; want the list and %q", m.state, m.statusMsg, want)
+	if next, cmd := step(t, m, exitCheck{watch: 1, target: p, exited: true}); cmd != nil || next.state != stateDetail {
+		t.Error("an earlier signal's look isn't dropped")
 	}
+	m.closeDetail()
+	if next, cmd := step(t, m, exitCheck{watch: 2, target: p, exited: true}); cmd != nil || next.statusMsg != "" {
+		t.Error("a look for a closed view isn't dropped")
+	}
+}
+
+// runUntil runs cmd and what follows from it, as the program does, until done.
+func runUntil(t *testing.T, m MainModel, cmd tea.Cmd, limit time.Duration, done func(MainModel) bool) MainModel {
+	t.Helper()
+	msgs := make(chan tea.Msg, 64)
+	run := func(cmd tea.Cmd) {
+		if cmd != nil {
+			go func() { msgs <- cmd() }()
+		}
+	}
+	run(cmd)
+	for timeout := time.After(limit); !done(m); {
+		select {
+		case msg := <-msgs:
+			if batch, ok := msg.(tea.BatchMsg); ok {
+				for _, c := range batch {
+					run(c)
+				}
+				continue
+			}
+			var next tea.Cmd
+			m, next = step(t, m, msg)
+			run(next)
+		case <-timeout:
+			t.Fatalf("not done after %v: state %v, status %q", limit, m.state, m.statusMsg)
+		}
+	}
+	return m
 }

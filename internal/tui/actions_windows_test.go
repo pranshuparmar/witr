@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -86,6 +87,55 @@ func TestWindowsKillAndTerminate(t *testing.T) {
 		// TerminateProcess returns before the process has fully exited.
 		if ev, err := windows.WaitForSingleObject(h, 5000); err != nil || ev != windows.WAIT_OBJECT_0 {
 			t.Errorf("%s: process still running (wait = %#x, %v)", name, ev, err)
+		}
+	}
+}
+
+// A process Windows can't run without is neither ended nor paused: as
+// administrator witr can open some of them, and the system would crash.
+func TestWindowsCriticalProcessesAreRefused(t *testing.T) {
+	pid := startPing(t).Process.Pid
+
+	old := critical
+	defer func() { critical = old }()
+	if err := withLiveProcess(pid, 0, func(h windows.Handle) error {
+		if critical(h) {
+			t.Error("an ordinary process counts as critical")
+		}
+		// Windows does answer, so false isn't a question that failed.
+		var marked uint32
+		return windows.NtQueryInformationProcess(h, windows.ProcessBreakOnTermination,
+			unsafe.Pointer(&marked), uint32(unsafe.Sizeof(marked)), nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	critical = func(windows.Handle) bool { return true }
+	for name, act := range map[string]func(int) error{"kill": killProcess, "terminate": termProcess, "pause": pauseProcess} {
+		if err := act(pid); !errors.Is(err, errCritical) {
+			t.Errorf("%s of a critical process: %v, want it refused", name, err)
+		}
+	}
+	if proc.Gone(pid) || proc.Suspended(pid) {
+		t.Error("a refused action reached the process")
+	}
+
+	// Windows marks its session processes; only an administrator can ask.
+	proc.UseFullAccess()
+	list, err := proc.ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range list {
+		if !strings.EqualFold(p.Command, "csrss.exe") {
+			continue
+		}
+		if err := withLiveProcess(p.PID, 0, func(h windows.Handle) error {
+			if !old(h) {
+				t.Errorf("csrss.exe (pid %d) doesn't count as critical", p.PID)
+			}
+			return nil
+		}); err != nil {
+			t.Logf("csrss.exe: %v", err)
 		}
 	}
 }

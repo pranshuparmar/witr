@@ -767,7 +767,7 @@ Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard 
 - **Containers Tab**: Running containers from every runtime witr finds (Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, FreeBSD jails, Apple's `container`) in one list, each with a detail view.
 - **Locks Tab**: File locks across the system; `a` adds every open file, the programs processes run included (Linux, macOS, FreeBSD). A note says what the scan couldn't cover, such as other users' locks without sudo, or in a FreeBSD jail, locks on file systems the jail can't see.
 - **Process Details**: The full ancestry tree, child processes, environment variables, working directory, sockets, open files and more.
-- **Process Actions**: Kill, terminate, hang up, interrupt (these two not on Windows), pause, resume or renice from the list or the details (`a`); the confirmation names the exact process first. witr won't act on itself or on the shell, `sudo`, tmux or terminal it runs under.
+- **Process Actions**: Kill, terminate, hang up, interrupt (these two not on Windows), pause, resume or renice from the list or the details (`a`); the confirmation names the exact process first. witr won't act on itself or on the shell, `sudo`, tmux or terminal it runs under, nor end or pause a process Windows would crash without.
 - **Adaptive Theme**: Colors follow a light or dark terminal background; `NO_COLOR` or `--no-color` turns them off.
 - **Auto-Refresh**: Every tab refreshes on its own, every 3 seconds, backing off under load.
 
@@ -1237,7 +1237,7 @@ Color is used only when the output is a terminal. `--no-color`, or a `NO_COLOR` 
 - Positional arguments are process names, matched as in the main command.
 - Repeating a filter matches any of its values (`--user root --user www-data`); different filters must all match. An empty value (`--pid "$PID"` with `PID` unset) is an error (exit `4`), never a filter that quietly matches everything.
 - Names, `--pid`, `--port`, `--file` and `--container` pick the processes up front, so `witr all nginx` costs about as much as `witr nginx`.
-- `--container` takes every process in the container. It needs them to run on this host (Linux, FreeBSD jails); for a container in a VM (Docker Desktop, macOS, Windows), use `witr --container <name>`. On macOS and Windows, where witr ties no process to a container (process-isolated Windows containers included), the error says so.
+- `--container` takes every process in the container. It needs them to run on this host (Linux, FreeBSD); for a container in a VM (Docker Desktop, macOS, Windows), use `witr --container <name>`. On macOS and Windows, where witr ties no process to a container (process-isolated Windows containers included), the error says so.
 - `--port` finds what `witr --port` finds, including the container behind a published port.
 - `--warnings` always narrows to processes with warnings, whatever the view; `--summary --tree` draws one tree.
 - witr itself and kernel threads are left out. Processes that can't be read are listed at the end (`Not read`), and a `Note` says when a filter may miss processes for lack of access, or names a `--user` that doesn't exist or a `--parent` that isn't running.

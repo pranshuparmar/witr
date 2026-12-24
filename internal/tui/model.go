@@ -269,6 +269,9 @@ type MainModel struct {
 	// detailReq numbers the detail view's reads; only the reply to the
 	// latest is shown.
 	detailReq int
+	// exitWatch numbers the signals after which witr looks whether the
+	// process has exited; only the latest one's looks go on.
+	exitWatch int
 
 	// Ancestry navigation in the side panel. treeRows maps each tree line
 	// below the label to its treePIDs index, or -1 for a line that isn't a

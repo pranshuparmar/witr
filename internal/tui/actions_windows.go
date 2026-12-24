@@ -87,8 +87,24 @@ func consoleHost() int {
 	return int(host &^ 3)
 }
 
+// errCritical refuses an action that would take the whole system down.
+var errCritical = errors.New("it's critical to Windows, which would crash")
+
+// critical reports whether Windows stops with a blue screen when the process
+// ends (csrss, some service hosts): Windows marks those itself. A variable for
+// tests.
+var critical = func(h windows.Handle) bool {
+	var marked uint32
+	err := windows.NtQueryInformationProcess(h, windows.ProcessBreakOnTermination,
+		unsafe.Pointer(&marked), uint32(unsafe.Sizeof(marked)), nil)
+	return err == nil && marked != 0
+}
+
 func terminate(pid int) error {
 	return withLiveProcess(pid, windows.PROCESS_TERMINATE, func(h windows.Handle) error {
+		if critical(h) {
+			return fmt.Errorf("PID %d can't be ended: %w", pid, errCritical)
+		}
 		if err := windows.TerminateProcess(h, 1); err != nil {
 			return fmt.Errorf("terminating PID %d failed: %w", pid, err)
 		}
@@ -107,6 +123,9 @@ func terminate(pid int) error {
 // suspended stack another suspension, which Resume undoes too.
 func pauseProcess(pid int) error {
 	return withLiveProcess(pid, windows.PROCESS_SUSPEND_RESUME, func(h windows.Handle) error {
+		if critical(h) {
+			return fmt.Errorf("PID %d can't be paused: %w", pid, errCritical)
+		}
 		if proc.Suspended(pid) {
 			return nil
 		}

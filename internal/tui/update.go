@@ -142,6 +142,8 @@ func (m MainModel) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleTree(msg)
 	case detailReply:
 		return m.handleDetailReply(msg)
+	case exitCheck:
+		return m.handleExitCheck(msg)
 	case error: // the process list's scan
 		return m.handleProcessListError(msg)
 	}
@@ -993,6 +995,7 @@ func (m MainModel) handleProcessListError(err error) (tea.Model, tea.Cmd) {
 // handleError shows a failed read for the detail view, and goes back to the
 // list it was opened from.
 func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
+	m.closeAction() // it was for the process whose view closes
 	m.closeDetail()
 	m.statusMsg = fmt.Sprintf("Error: %v", msg)
 	var exited exitedError
@@ -1710,6 +1713,44 @@ type exitedError struct{ label string }
 
 func (e exitedError) Error() string { return e.label + " has exited" }
 
+// exitPoll is how often witr looks whether a process it sent a hangup or an
+// interrupt has exited.
+const exitPoll = 250 * time.Millisecond
+
+// exitCheck is one such look. watch is the number of the signal it is for.
+type exitCheck struct {
+	watch  int
+	target model.Process
+	exited bool
+}
+
+// watchExit looks once more, after exitPoll, whether t has exited. Shutting
+// down can take a program any time, so handleExitCheck goes on looking while
+// t's detail view is open.
+func (m MainModel) watchExit(t model.Process) tea.Cmd {
+	watch := m.exitWatch
+	return func() tea.Msg {
+		time.Sleep(exitPoll)
+		return exitCheck{watch: watch, target: t, exited: proc.Gone(t.PID)}
+	}
+}
+
+// handleExitCheck leaves the detail view of a process that has exited, and
+// says so. A look for an earlier signal, or for a view no longer open, ends
+// there.
+func (m MainModel) handleExitCheck(msg exitCheck) (tea.Model, tea.Cmd) {
+	open := m.state == stateDetail && m.selectedDetail != nil && m.selectedDetail.Process.PID == msg.target.PID
+	switch {
+	case msg.watch != m.exitWatch || !open:
+		m.sameScreen = true
+		return m, nil
+	case msg.exited:
+		return m.handleError(exitedError{actionTargetLabel(msg.target)})
+	}
+	m.sameScreen = true
+	return m, m.watchExit(msg.target)
+}
+
 // executeAction runs the confirmed action on t.
 func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 	action := m.pendingAction
@@ -1745,10 +1786,14 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 		return m, m.refreshProcesses()
 	}
 	cmd := m.refreshDetailAfterAction(t.PID)
-	if cmd == nil && (action == actionHangup || action == actionInterrupt) {
+	if action == actionHangup || action == actionInterrupt {
 		// Many programs exit on either signal: the list shows whether this
-		// one did.
-		cmd = m.refreshProcesses()
+		// one did, and its detail view closes once it has.
+		if cmd == nil {
+			return m, m.refreshProcesses()
+		}
+		m.exitWatch++
+		cmd = tea.Batch(cmd, m.watchExit(t))
 	}
 	return m, cmd
 }
