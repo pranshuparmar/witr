@@ -357,7 +357,7 @@ func scriptOf(words []string) string {
 // ...\pm2\lib\Daemon.js.
 func managesOthers(cmdline string) bool {
 	lower := strings.ToLower(cmdline)
-	return startsOthers[strings.ToLower(commandProgram(cmdline))] ||
+	return startsOthers[strings.ToLower(procpkg.CommandProgram(cmdline))] ||
 		strings.HasPrefix(lower, "pm2 v") ||
 		strings.Contains(strings.ReplaceAll(lower, `\`, "/"), "/pm2/lib/daemon.js")
 }

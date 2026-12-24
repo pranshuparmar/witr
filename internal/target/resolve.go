@@ -3,7 +3,6 @@ package target
 import (
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,31 +52,7 @@ var socketPassers = map[string]bool{"inetd": true, "xinetd": true, "supervisord"
 // passesSocket reports whether pid runs one of socketPassers, as its command
 // line names it. A variable for tests.
 var passesSocket = func(pid int) bool {
-	return socketPassers[commandProgram(procpkg.GetCmdline(pid))]
-}
-
-// commandProgram is the program a command line runs: its first word's file
-// name, or for an interpreter the script it's given (python3
-// /usr/bin/supervisord) or the module (python3 -m supervisor.supervisord).
-func commandProgram(cmdline string) string {
-	words := strings.Fields(cmdline)
-	if len(words) == 0 {
-		return ""
-	}
-	name := path.Base(words[0])
-	// macOS's framework Python runs as Python.app's "Python".
-	interp := strings.ToLower(name)
-	if !strings.HasPrefix(interp, "python") && !strings.HasPrefix(interp, "ruby") && !strings.HasPrefix(interp, "perl") {
-		return name
-	}
-	i, module, ok := procpkg.ScriptArg(interp, words[1:])
-	switch {
-	case !ok:
-		return name
-	case module: // python3 -m supervisor.supervisord
-		return words[1+i][strings.LastIndex(words[1+i], ".")+1:]
-	}
-	return path.Base(words[1+i])
+	return socketPassers[procpkg.CommandProgram(procpkg.GetCmdline(pid))]
 }
 
 // dropPassers leaves out of each socket's holders the ones passes reports,

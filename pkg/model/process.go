@@ -60,6 +60,10 @@ type Process struct {
 	// top of a chain, its parent PID now names nothing or a newer process.
 	ParentExited bool `json:",omitempty"`
 
+	// LeftWorkers is how many other processes that exited parent left behind
+	// holding a listening socket this one holds too: a server's workers.
+	LeftWorkers int `json:"-"`
+
 	// Environment variables (key=value). Kept out of the full --json report,
 	// which would otherwise print the environment of every process in the
 	// chain; --env --json prints the target's own through ToEnvJSON.

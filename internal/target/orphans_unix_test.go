@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -95,5 +97,21 @@ func TestOrphanedWorkersLive(t *testing.T) {
 	groups := Group(port, pids)
 	if len(groups) != 1 || !groups[0].SharesSocket || groups[0].Process.PID != workers[0] || len(groups[0].Under) != 2 {
 		t.Errorf("with the master killed: %s (%+v), want one answer, %d with the other two", groupsText(groups), groups, workers[0])
+	}
+	// What adopted them didn't start them, whichever init this system has. The
+	// socket table may be one another test read up to 2 s ago.
+	left := map[string]int{"linux": 2, "freebsd": 2}[runtime.GOOS]
+	var worker model.Process
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		chain, err := procpkg.ResolveAncestry(workers[0])
+		if err != nil || len(chain) == 0 {
+			t.Fatalf("ancestry of worker %d: %v, %v", workers[0], chain, err)
+		}
+		if worker = chain[len(chain)-1]; worker.LeftWorkers == left {
+			break
+		}
+	}
+	if !worker.ParentExited || worker.LeftWorkers != left {
+		t.Errorf("worker %d: ParentExited %v, LeftWorkers %d, want true, %d", worker.PID, worker.ParentExited, worker.LeftWorkers, left)
 	}
 }

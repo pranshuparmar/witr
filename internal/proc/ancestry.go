@@ -12,7 +12,9 @@ import (
 )
 
 func ResolveAncestry(pid int) ([]model.Process, error) {
-	return resolveAncestry(pid, readProcessShared, processGone)
+	chain, err := resolveAncestry(pid, readProcessShared, processGone)
+	markLeftWorkers(chain)
+	return chain, err
 }
 
 type readResult struct {

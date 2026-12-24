@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -42,6 +43,14 @@ func wslRelay(command string) bool {
 // namespaceInit reports whether pid is PID 1 of a PID namespace below this
 // one: the last of its NSpid values. A variable for tests.
 var namespaceInit = func(pid int) bool {
+	return namespaceInits.Get(pid, func() bool { return readNamespaceInit(pid) })
+}
+
+// namespaceInits shares the answers across a batch run, where most processes
+// have the same few above them.
+var namespaceInits batch.Memo[int, bool]
+
+func readNamespaceInit(pid int) bool {
 	f, err := os.Open(fmt.Sprintf("/proc/%d/status", pid))
 	if err != nil {
 		return false

@@ -1,6 +1,9 @@
 package proc
 
-import "strings"
+import (
+	"path"
+	"strings"
+)
 
 // valueOptions are the options of interpreters that take the next word as
 // their value, by how the interpreter's name begins.
@@ -37,4 +40,28 @@ func ScriptArg(interpreter string, args []string) (i int, module, ok bool) {
 		}
 	}
 	return 0, false, false
+}
+
+// CommandProgram is the program a command line runs: its first word's file
+// name, or for an interpreter the script it's given (python3
+// /usr/bin/supervisord) or the module (python3 -m supervisor.supervisord).
+func CommandProgram(cmdline string) string {
+	words := strings.Fields(cmdline)
+	if len(words) == 0 {
+		return ""
+	}
+	name := path.Base(words[0])
+	// macOS's framework Python runs as Python.app's "Python".
+	interp := strings.ToLower(name)
+	if !strings.HasPrefix(interp, "python") && !strings.HasPrefix(interp, "ruby") && !strings.HasPrefix(interp, "perl") {
+		return name
+	}
+	i, module, ok := ScriptArg(interp, words[1:])
+	switch {
+	case !ok:
+		return name
+	case module: // python3 -m supervisor.supervisord
+		return words[1+i][strings.LastIndex(words[1+i], ".")+1:]
+	}
+	return path.Base(words[1+i])
 }

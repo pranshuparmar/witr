@@ -21,8 +21,17 @@ echo
 section "witr (https://github.com/pranshuparmar/witr)" LICENSE
 
 goroot=$(go env GOROOT)
-[ -s "$goroot/LICENSE" ] || fail "no LICENSE in $goroot"
-section "Go $(go env GOVERSION | sed 's/^go//') (https://go.dev)" "$goroot/LICENSE"
+# Homebrew keeps the file in the folder above GOROOT, which elsewhere may hold
+# another program's.
+golicense=
+for f in "$goroot/LICENSE" "$goroot/../LICENSE"; do
+  if grep -qs "The Go Authors" "$f"; then
+    golicense=$f
+    break
+  fi
+done
+[ -n "$golicense" ] || fail "no LICENSE of Go's in $goroot or the folder above it"
+section "Go $(go env GOVERSION | sed 's/^go//') (https://go.dev)" "$golicense"
 
 shopt -s nullglob nocaseglob
 printed=0

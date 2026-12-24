@@ -2,6 +2,7 @@ package source
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,42 @@ func TestForOrphan(t *testing.T) {
 	}
 	if got := forOrphan(model.Source{Type: model.SourceSystemd, Name: "session-2.scope"}, orphan); got.Name != "session-2.scope" {
 		t.Errorf("a login session scope still says where the process came from, got %+v", got)
+	}
+}
+
+// The workers a killed server left are no daemons, so init isn't their source
+// as it is a lone daemon's; a source that still says where they came from is
+// kept, with a warning.
+func TestLeftWorkers(t *testing.T) {
+	t.Parallel()
+
+	left := []model.Process{{PID: 1, Command: "init"}, {PID: 300, PPID: 1, Command: "nginx", ParentExited: true, LeftWorkers: 3}}
+	for _, name := range []string{"init", "openrc-init"} {
+		if got := forOrphan(model.Source{Type: model.SourceInit, Name: name}, left); got.Type != model.SourceUnknown || got.Description != orphanedDescription {
+			t.Errorf("%s only adopted the workers, so the source should be unknown, got %+v", name, got)
+		}
+	}
+	// What one of them started since is no more init's than it is.
+	child := append(slices.Clone(left), model.Process{PID: 400, PPID: 300, Command: "sh"})
+	if got := forOrphan(model.Source{Type: model.SourceInit, Name: "init"}, child); got.Type != model.SourceUnknown {
+		t.Errorf("a left worker's child: %+v, want an unknown source", got)
+	}
+
+	for _, tt := range []struct {
+		source model.SourceType
+		want   string
+	}{
+		{model.SourceUnknown, "Original parent process has exited, so what started this process can't be traced"},
+		{model.SourceContainer, "Original parent process has exited, leaving this process and 3 more that share its socket"},
+		{model.SourceBsdRc, "Original parent process has exited, leaving this process and 3 more that share its socket"},
+	} {
+		if got := Warnings(left, 0, tt.source); !slices.Equal(got, []string{tt.want}) {
+			t.Errorf("%s: warnings %q, want only %q", tt.source, got, tt.want)
+		}
+	}
+	alone := []model.Process{left[0], {PID: 300, PPID: 1, Command: "dnsmasq", ParentExited: true}}
+	if got := Warnings(alone, 0, model.SourceInit); len(got) != 0 {
+		t.Errorf("a daemon init adopted: warnings %q, want none", got)
 	}
 }
 

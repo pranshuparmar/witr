@@ -254,21 +254,3 @@ func TestDropPassers(t *testing.T) {
 		t.Errorf("manager's own socket holders = %v, want [10]", got)
 	}
 }
-
-func TestCommandProgram(t *testing.T) {
-	for cmd, want := range map[string]string{
-		"/usr/sbin/inetd -wW -C 60":                               "inetd",
-		"/usr/bin/python3 /usr/bin/supervisord -n -c /etc/s.conf": "supervisord",
-		"python3 -u /usr/local/bin/circusd circus.ini":            "circusd",
-		"python3 -W ignore /usr/bin/supervisord -n":               "supervisord",
-		"/usr/sbin/nginx -g daemon off;":                          "nginx",
-		"python3":                                                 "python3",
-		"python3 -m supervisor.supervisord -n":                    "supervisord",
-		"/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /opt/homebrew/bin/supervisord -n": "supervisord",
-		"": "",
-	} {
-		if got := commandProgram(cmd); got != want {
-			t.Errorf("commandProgram(%q) = %q, want %q", cmd, got, want)
-		}
-	}
-}

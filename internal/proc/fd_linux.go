@@ -10,13 +10,20 @@ import (
 )
 
 func socketsForPID(pid int) []string {
+	inodes, _ := socketInodes(pid)
+	return inodes
+}
+
+// socketInodes is socketsForPID with the reason when pid's descriptors can't
+// be read.
+func socketInodes(pid int) ([]string, error) {
 	var inodes []string
 	seen := make(map[string]bool)
 	fdPath := "/proc/" + strconv.Itoa(pid) + "/fd"
 
 	entries, err := os.ReadDir(fdPath)
 	if err != nil {
-		return inodes
+		return nil, err
 	}
 
 	for _, e := range entries {
@@ -34,5 +41,5 @@ func socketsForPID(pid int) []string {
 		}
 	}
 
-	return inodes
+	return inodes, nil
 }

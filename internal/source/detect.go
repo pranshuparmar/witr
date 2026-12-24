@@ -152,9 +152,10 @@ func forOrphan(src model.Source, ancestry []model.Process) model.Source {
 	switch {
 	case cut < 0:
 		return src
-	case src.Type == model.SourceInit:
+	case src.Type == model.SourceInit && ancestry[cut].LeftWorkers == 0:
 		// Without a richer service manager, daemons are routinely adopted by
 		// init, so keep init as the source but say it only adopted the process.
+		// Not for the workers a killed server left: those are no daemons.
 		src.Description = adoptedByInitDescription
 		if cut < len(ancestry)-1 {
 			src.Description = fmt.Sprintf("%s was adopted by init after the process that started it exited", procName(ancestry[cut]))
@@ -404,6 +405,10 @@ func Warnings(p []model.Process, restartCount int, srcType ...model.SourceType) 
 		} else {
 			w = append(w, "No known supervisor or service manager detected")
 		}
+	} else if last.LeftWorkers > 0 {
+		// The source still says where the server came from (its service or
+		// container), but the server itself is gone.
+		w = append(w, fmt.Sprintf("Original parent process has exited, leaving this process and %d more that share its socket", last.LeftWorkers))
 	}
 
 	// Installed software doesn't run from a temporary folder. A container's
