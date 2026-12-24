@@ -82,20 +82,23 @@
   <div id="scenario-modal" class="modal" aria-hidden="true">
     <div class="modal-card">
       <h2 data-i18n>Pick a machine</h2>
-      <p class="modal-sub" data-i18n>Every scenario is a self-contained, simulated system. Switching resets the screen.</p>
+      <p class="modal-sub" data-i18n>The first two are simulated; switching between them resets the screen. The third opens in a new tab.</p>
       <div class="scenario-grid">
         <button class="scenario-card" data-scenario="webbox">
           <span class="sc-name" data-i18n>Web server box</span>
           <span class="sc-host">deploy@webbox · Ubuntu 24.04</span>
-          <span class="sc-desc" data-i18n>Nginx, a PM2-managed Node app, Postgres, a Redis container and a stuck apt lock. Ships with the guided tutorial.</span>
-          <span class="sc-tag" data-i18n>tutorial</span>
+          <span class="sc-desc" data-i18n>Nginx, a PM2-managed Node app, Postgres, a Redis container and a stuck apt lock.</span>
         </button>
         <button class="scenario-card" data-scenario="devbox">
           <span class="sc-name" data-i18n>Developer laptop</span>
           <span class="sc-host">pranshu@devbox · Arch Linux</span>
           <span class="sc-desc" data-i18n>VS Code, a Vite dev server, a docker-compose stack, a zombie, a runaway ffmpeg and a git lock nobody released.</span>
-          <span class="sc-tag" data-i18n>sandbox</span>
         </button>
+        <a class="scenario-card scenario-real" href="https://pranshuparmar.github.io/tabserver/?machine=witr" target="_blank" rel="noopener">
+          <span class="sc-name" data-i18n>Real Linux machine</span>
+          <span class="sc-host">root@linuxbox · Alpine Linux</span>
+          <span class="sc-desc" data-i18n>Run the real witr on a real Linux machine, inside your browser tab.</span>
+        </a>
       </div>
       <button class="modal-close" data-close-scenario data-i18n>Close</button>
     </div>
@@ -110,7 +113,7 @@
           <div class="io-name">🐧 Linux</div>
           <button class="io-cmd" data-copy="curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash"><span class="io-label" data-i18n>Install script</span><code>curl -fsSL …/install.sh | bash</code><span class="io-copyicon">⧉</span></button>
           <button class="io-cmd" data-copy="brew install witr"><span class="io-label">Homebrew</span><code>brew install witr</code><span class="io-copyicon">⧉</span></button>
-          <button class="io-cmd" data-copy="sudo apt install witr"><span class="io-label">APT · Debian/Ubuntu</span><code>sudo apt install witr</code><span class="io-copyicon">⧉</span></button>
+          <button class="io-cmd" data-copy="sudo apt install witr"><span class="io-label">APT · Ubuntu 26.04+</span><code>sudo apt install witr</code><span class="io-copyicon">⧉</span></button>
         </div>
         <div class="install-os">
           <div class="io-name">🍎 macOS</div>

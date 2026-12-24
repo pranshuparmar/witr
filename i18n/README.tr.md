@@ -22,9 +22,10 @@ Tek komut, makine tarafından okunabilir JSON ya da [etkileşimli bir TUI](#5-et
 🖥️ [**`witr all`**](#69-tüm-süreçler-witr-all) ile tüm süreçler &nbsp;·&nbsp; 🤖 [**Yapay zeka ajanları**](#3-witrı-yapay-zeka-kodlama-ajanlarıyla-kullanma) için JSON ve beceri &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-witrı-github-actionsta-kullanma) için setup-witr
 
 ### 🎮 [**witr'ı tarayıcınızda deneyin →**](https://pranshuparmar.github.io/witr/?lang=tr)
-*Simüle edilmiş bir Linux makinesini rehberli bir eğitimle ya da serbest modda kendi başınıza inceleyin; kurulum gerekmez.*
+*Simüle edilmiş bir Linux makinesini rehberli bir eğitimle ya da serbest modda kendi başınıza inceleyin; kurulum gerekmez.*<br>
+*Ya da gerçek witr'ı [**tarayıcı sekmenizin içindeki gerçek bir Linux makinesinde**](https://pranshuparmar.github.io/tabserver/?machine=witr) çalıştırın.*
 
-<a href="https://pranshuparmar.github.io/witr/?lang=tr"><img width="1232" alt="witr'ın etkileşimli TUI'si, dinleyen her süreci ve onu neyin çalışır tuttuğunu açıklayan witr all --listening --summary --tree ve bir portu PM2 üzerinden node'a kadar izleyen witr --port 5000 --short" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
+<a href="https://pranshuparmar.github.io/witr/?lang=tr"><img width="1232" alt="witr'ın etkileşimli TUI'si, dinleyen her süreci neyin başlattığını gösteren witr all --listening --summary --tree, bir portu PM2 üzerinden node'a kadar izleyen witr --port 5000 --short ve setup-witr kullanan bir GitHub Actions iş akışı" src="https://github.com/user-attachments/assets/cd3beeca-6a89-4477-a6b7-9522b3160a25" /></a>
 
 </div>
 
@@ -46,15 +47,15 @@ Tek komut, makine tarafından okunabilir JSON ya da [etkileşimli bir TUI](#5-et
 
 > **Bu neden çalışıyor?**
 
-Bir sistemde bir şey çalışıyorsa, bu ister bir süreç, ister bir servis, ister bir porta bağlı herhangi bir şey olsun, bunun her zaman bir nedeni vardır. Bu neden çoğu zaman dolaylıdır, kolayca görülmez ya da denetleyiciler (supervisor), konteynerler, servisler veya kabuklar gibi birden fazla katmana dağılmıştır.
+Bir sistemde bir şey çalışıyorsa bunun her zaman bir nedeni vardır. Bu neden çoğu zaman dolaylıdır ya da denetleyicilere (supervisor), konteynerlere, servislere ve kabuklara dağılmıştır.
 
-Mevcut araçlar (`ps`, `top`, `lsof`, `ss`, `systemctl`, `docker ps`) durumu ve meta verileri gösterir. _Neyin_ çalıştığını gösterirler, ama _neden_ çalıştığını kullanıcının, farklı araçların çıktılarını elle birbirine bağlayarak çıkarmasına bırakırlar.
+Mevcut araçlar (`ps`, `top`, `lsof`, `ss`, `systemctl`, `docker ps`) _neyin_ çalıştığını gösterir; _neden_ çalıştığını ise çıktılarını birleştirerek sizin çıkarmanız gerekir.
 
-**witr** bu nedenselliği açıkça ortaya koyar. Portların, servislerin, konteynerlerin ve dosyaların hepsi sonunda bir **PID**'ye çıkar ve witr şu soruları yanıtlar:
+**witr** bu nedeni açıkça ortaya koyar. Portların, servislerin, konteynerlerin ve dosyaların hepsi sonunda bir **PID**'ye çıkar ve witr şu soruları yanıtlar:
 
 1. Ne çalışıyor?
-2. Nasıl başladı?
-3. Onu ne çalışır durumda tutuyor?
+2. Onu ne başlattı?
+3. Onu ne yönetiyor?
 4. Hangi bağlama ait?
 5. Bu sistemde başka neler çalışıyor ve neden?
 
@@ -69,6 +70,8 @@ witr all --summary --tree # makinedeki tüm süreçler ve her birinin neden çal
 witr --port 8080 --json   # aynı yanıt, betikler ve yapay zeka ajanları için
 witr                      # her şeye etkileşimli TUI'de göz atın
 ```
+
+witr yalnızca okur ve telemetri içermez. Bir süreci ancak etkileşimli görünümde siz istediğinizde durdurur veya değiştirir.
 
 > 📖 witr'ın nasıl ortaya çıktığını merak mı ediyorsunuz? [Hikâyesini okuyun](https://medium.com/@pranshu.parmar/witr-why-is-this-running-a9a97cbedd18).
 
@@ -98,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 Betik şunları yapar:
 - İşletim sisteminizi algılar (`linux`, `darwin` veya `freebsd`)
-- CPU mimarinizi algılar (`amd64`, `arm64` veya Linux'ta `loong64`)
+- CPU mimarinizi algılar (`amd64` veya `arm64`; Linux'ta ayrıca `loong64`, 32 bit x86 için `386` ve ARMv7 dahil 32 bit ARM için `armv6`)
 - En son yayımlanan ikili dosyayı ve man sayfalarını indirir
 - Bunları sürümün `SHA256SUMS` dosyasıyla doğrular, eşleşmezlerse durur
 - İkili dosyayı `/usr/local/bin/witr` konumuna kurar
@@ -141,7 +144,19 @@ Betik şunları yapar:
 <br>
 
 
-**witr**'ı resmî Debian ve Ubuntu depolarından (Ubuntu 26.04+, Debian sid ve sonrası) ve Kali Linux, Devuan, Raspbian gibi türev dağıtımlardan kurabilirsiniz:
+**witr**'ı, her yeni sürümün hemen yer aldığı kendi apt deposundan kurun (Debian 11, Ubuntu 20.04 ve sonrası ile türevleri; amd64, arm64, loong64, i386 ve armhf):
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+Sonrasında `sudo apt upgrade` onu güncel tutar. Depo, witr'ın GitHub sürümlerinin bir parçasıdır ve yalnızca en son sürümü içerir. apt, indirilen her dosyayı sürümün imzalı paket listesiyle doğrular.
+
+Debian ve Ubuntu da **witr**'ı kendi depolarında paketler (Ubuntu 26.04+, Debian testing ve sid); Kali Linux, Devuan ve Raspbian gibi türev dağıtımlar da öyle. Bir dağıtım sürümü, yayımlandığı sıradaki witr sürümünde kalır; bu yüzden buradaki paket birkaç sürüm geride olabilir:
 
 ```bash
 sudo apt install witr
@@ -402,7 +417,7 @@ pkgm install witr
 <summary><strong>Hazır Paketler (deb, rpm, apk)</strong></summary>
 <br>
 
-**witr**, başlıca Linux dağıtımları için yerel paketler sunar: [GitHub sürümler sayfasında](https://github.com/pranshuparmar/witr/releases/latest) amd64, arm64 ve loong64 için `.deb`, `.rpm` ve `.apk` dosyaları bulunur. Dosya adları sürümü içerdiğinden bu komutlar en son paketi sürümün `SHA256SUMS` dosyasında bulur ve indirilen dosyayı onunla doğrular:
+**witr**, başlıca Linux dağıtımları için yerel paketler sunar: [GitHub sürümler sayfasında](https://github.com/pranshuparmar/witr/releases/latest) amd64, arm64, loong64, 32 bit x86 (`386`) ve 32 bit ARM (`armv6`; ARMv7'de de çalışır) için `.deb`, `.rpm` ve `.apk` dosyaları bulunur. Dosya adları sürümü içerdiğinden bu komutlar en son paketi sürümün `SHA256SUMS` dosyasında bulur ve indirilen dosyayı onunla doğrular:
 
 ```bash
 FORMAT=deb   # deb, rpm veya apk
@@ -410,6 +425,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -431,6 +447,11 @@ Ardından kurun:
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+32 bit ARM ve x86'da:
+
+- 32 bit bir sistem, 32 bit Raspberry Pi OS'in yeni modellerde yaptığı gibi 64 bit bir çekirdek üzerinde çalışabilir. Bu durumda `uname -m` çekirdeğin mimarisini verir; bu yüzden `ARCH="armv6"` veya `ARCH="386"` değerini kendiniz ayarlayın.
+- Alpine yalnızca tam olarak kendi mimarisi için hazırlanmış paketleri kabul eder; bu yüzden ARMv7 sürümü `armv6` paketini reddeder. Orada kurulum betiğini kullanın.
 </details>
 
 ---
@@ -465,6 +486,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. İkili dosyayı SHA256SUMS'taki adıyla indirin, SHA256SUMS dosyasını da indirin
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -492,6 +514,8 @@ done
 # 6. Temizlik
 rm SHA256SUMS
 ```
+
+witr'ı kendi ürününüzün içinde dağıtıyorsanız aynı sürümün `witr-licenses.txt` dosyasını da yanında dağıtın: bu dosya witr'ın ve içine derlenen her şeyin lisans metinlerini içerir. Paketlerde ve Windows zip dosyalarında zaten bulunur.
 
 **Windows (PowerShell)**
 
@@ -634,15 +658,24 @@ witr completion fish > ~/.config/fish/completions/witr.fish
 **PowerShell**
 ```powershell
 witr completion powershell | Out-String | Invoke-Expression
-# Kalıcı hâle getirmek için yukarıdaki satırı $PROFILE dosyanıza ekleyin
+# Kalıcı hâle getirmek için:
+if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'witr completion powershell | Out-String | Invoke-Expression'
 ```
+
+Bundan sonra yeni pencereler betik çalıştırmanın devre dışı olduğunu söylerse kendi profilinize `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser` ile izin verin.
 </details>
 
 <details>
 <summary><strong>Kaldırma</strong></summary>
 <br>
 
-Bir paket yöneticisiyle (Homebrew, Conda vb.) kurduysanız lütfen o paket yöneticisinin kaldırma komutunu kullanın (örneğin `brew uninstall witr`).
+Bir paket yöneticisiyle (Homebrew, Conda vb.) kurduysanız lütfen o paket yöneticisinin kaldırma komutunu kullanın (örneğin `brew uninstall witr`). witr'ın apt deposunu kullandıysanız deponun iki dosyasını da kaldırın:
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 Betikle veya elle kurulmuş **witr**'ı tamamen kaldırmak için:
 
@@ -671,10 +704,11 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ## 3. witr'ı Yapay Zeka Kodlama Ajanlarıyla Kullanma
 
-Yapay zeka kodlama ajanları (Claude Code, Codex, Cursor ve diğerleri) sık sık zaten kullanımda olan portlarla, geride unutulmuş geliştirme sunucularıyla ve kafa karıştırıcı konteynerlerle karşılaşır; bunları da `lsof`, `ps`, `netstat` ve `docker ps` komutlarını art arda zincirleyerek aşmaya çalışır. witr aynı soruları tek komutla yanıtlar ve iki özelliği sayesinde bir ajan onu kolayca kullanabilir:
+Yapay zeka kodlama ajanları (Claude Code, Codex, Cursor ve diğerleri) sık sık meşgul portlarla, geride unutulmuş geliştirme sunucularıyla ve kafa karıştırıcı konteynerlerle karşılaşır; bunları çözmek için de `lsof`, `ps`, `netstat` ve `docker ps` komutlarını art arda zincirler. witr ise tek komutla yanıt verir:
 
-- **`--json`** tam raporu (süreç, ata zinciri, onu başlatan kaynak ve varsa uyarılar), başarısız bir aramayı ise `{Target, Error}` olarak yazdırır. `witr all --json` aynısını tüm süreçler için tek seferde ya da bir adla veya filtreyle eşleşen her süreç için yapar. Tüm biçimler [8.3 JSON Çıktısı](#83-json-çıktısı) bölümünde listelenir.
-- **Çıkış kodları**, hiçbir metni ayrıştırmaya gerek bırakmadan ne olduğunu söyler (bkz. [8.1 Çıkış Kodları](#81-çıkış-kodları)). `1` çıkış kodu, sürecin bulunduğu ve uyarıları olduğu anlamına gelir; bir hata değildir.
+- **`--json`** tam raporu, başarısız bir aramayı ise `{Target, Error}` olarak yazdırır. `witr all --json` aynısını tüm süreçler için ya da bir adla veya filtreyle eşleşen her süreç için yapar. Bkz. [8.3 JSON Çıktısı](#83-json-çıktısı).
+- **Çıkış kodları**, hiçbir metni ayrıştırmaya gerek bırakmadan ne olduğunu söyler. `1` çıkış kodu, sürecin bulunduğu ve uyarıları olduğu anlamına gelir; witr'ın başarısız olduğu anlamına gelmez. Bkz. [8.1 Çıkış Kodları](#81-çıkış-kodları).
+- **Ajanlar için belgeler:** [llms.txt](../llms.txt) her sayfayı düz Markdown olarak listeler; [Ayrıntılarıyla witr](../docs/reference.md) ise kesin kuralları, tüm JSON biçimlerini ve her sistemin neleri gizlediğini içerir.
 
 Projenizin ajan talimatlarına (`AGENTS.md`, `CLAUDE.md` veya benzeri) bunun gibi kısa bir not ekleyin:
 
@@ -708,9 +742,9 @@ Daha kapsamlı yönlendirme için resmî beceriyi (skill) kurun: bu beceri ajana
 
 ## 4. witr'ı GitHub Actions'ta Kullanma&nbsp;[![setup-witr action](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
-CI işleri çoğu zaman witr'ın tek komutla açıklayabildiği nedenlerle başarısız olur: bir servis konteynerinin ya da önceki bir adımın çalışır hâlde bıraktığı bir sunucunun zaten tuttuğu bir port, kendi barındırdığınız bir runner'da birikip duran süreçler veya beklenmedik bir şey başlatan bir derleme.
+CI işleri çoğu zaman witr'ın tek komutla açıklayabildiği nedenlerle başarısız olur: örneğin önceki bir adımda başlatılan sunucunun hâlâ tuttuğu bir port veya kendi barındırdığınız bir runner'da birikip duran süreçler.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr), witr'ı Linux, macOS ve Windows runner'larına sürümün sağlama toplamlarıyla ve 0.4.0'dan itibaren derleme kanıtlarıyla (build attestations) doğrulayarak kurar. Örneğin bir adım başarısız olduğunda meşgul bir portu açıklamak için:
+[setup-witr](https://github.com/pranshuparmar/setup-witr), witr'ı Linux, macOS ve Windows runner'larına kurar ve doğrular. Örneğin bir adım başarısız olduğunda meşgul bir portu açıklamak için:
 
 ```yaml
 steps:
@@ -725,7 +759,7 @@ steps:
 
 `|| true`, witr'ın kendi çıkış kodunun adımı başarısız saymasını önler (bkz. [8.1 Çıkış Kodları](#81-çıkış-kodları)).
 
-Kendi barındırdığınız bir runner'da `witr all`, bir işin çalışır hâlde bıraktığı her şeyi ve her sürecin neden hâlâ orada olduğunu listeler. Çalıştığı her durumda 0 ile çıktığı için `|| true` gerektirmez:
+Kendi barındırdığınız bir runner'da `witr all`, bir işin çalışır hâlde bıraktığı süreçleri ve her birini neyin başlattığını listeler. Çalıştığı her durumda 0 ile çıktığı için `|| true` gerektirmez:
 
 ```yaml
 steps:
@@ -738,41 +772,40 @@ steps:
     run: witr all --user "$(id -un)" --since 30m --short
 ```
 
-setup-witr'ın README dosyasında, işin sonuçlarıyla birlikte tüm süreçlerin anlık görüntüsünü saklamak gibi başka tarifler de bulunur.
+[setup-witr'ın README dosyasında](https://github.com/pranshuparmar/setup-witr#recipes), işin sonuçlarıyla birlikte tüm süreçlerin anlık görüntüsünü saklamak gibi başka tarifler de bulunur.
 
 ---
 
 ## 5. Etkileşimli Mod (TUI)
 
-`witr`'ı argümansız ya da `-i` ile çalıştırdığınızda süreçler, portlar, konteynerler ve dosya kilitleri için sekmeleri olan canlı bir terminal gösterge paneli açılır (Windows'ta Locks sekmesi yoktur). Paneli belirli bir hedefe odaklanmış olarak açmak için komuta o hedefi ekleyin: `witr -i -p 1234` o PID'yi seçer, `witr -i nginx` süreç listesini filtreler; `-o 5432`, `-c web` veya `-f /path` ise Ports, Containers veya Locks sekmesini o hedefe göre filtrelenmiş olarak açar.
+`witr`'ı argümansız ya da `-i` ile çalıştırdığınızda canlı bir terminal gösterge paneli açılır. Paneli doğrudan bir hedefte açmak için komuta o hedefi ekleyin: `witr -i nginx`, `witr -i --port 5432`, `witr -i --container web` veya `witr -i --file <path>`.
 
-### Temel Özellikler:
-- **Processes sekmesi**: Tüm süreçlerin canlı, sıralanabilir ve filtrelenebilir listesi; vurgulanan sürecin ataları yan panelde gösterilir.
-- **Ports sekmesi**: Dinleyen (ya da `a` ile tüm) portlar; sahibi olan süreçler yan panelde gösterilir. Enter, sahip süreci ya da portun yayımlandığı konteyneri açar.
-- **Containers sekmesi**: witr'ın bulduğu tüm çalışma zamanlarındaki (Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, FreeBSD jail'leri, Apple'ın `container` aracı) çalışan konteynerler tek listede; her birinin bir ayrıntı görünümü vardır.
-- **Locks sekmesi**: Sistem genelindeki dosya kilitleri; `a` tüm açık dosyaları da ekler. Bir not, taramanın neleri kapsayamadığını söyler; örneğin sudo olmadan diğer kullanıcıların kilitleri.
-- **Süreç ayrıntıları**: Tam ata ağacı, alt süreçler, ortam değişkenleri, çalışma dizini, soketler, açık dosyalar ve dahası.
-- **Süreç eylemleri**: Listeden veya ayrıntılardan (`a`) süreci öldürme (kill), sonlandırma (terminate), duraklatma, sürdürme ya da önceliğini değiştirme (renice); onay ekranı önce hedeflenen süreci tam olarak adlandırır. witr kendisine ya da altında çalıştığı kabuğa, `sudo`'ya, tmux'a veya terminale dokunmaz.
-- **Uyarlanabilir tema**: Renkler açık veya koyu terminal arka planına uyum sağlar; `NO_COLOR` veya `--no-color` renkleri kapatır.
-- **Otomatik yenileme**: Her sekme kendiliğinden, 3 saniyede bir yenilenir; sistem yük altındayken daha seyrek yenilenir.
+- **Processes:** sıralanabilir ve aranabilir biçimde tüm süreçler; vurgulanan sürecin kaynağı ve ataları yan tarafta gösterilir.
+- **Ports:** dinleyen portlar ve bu portların sahibi olan süreçler; `a` tüm soketleri gösterir.
+- **Containers:** witr'ın bulduğu tüm çalışma zamanlarındaki çalışan konteynerler, tek listede.
+- **Locks:** sistem genelindeki dosya kilitleri; `a` tüm açık dosyaları da ekler. Windows'ta yoktur.
+- **Ayrıntılar:** Enter; alt süreçler, açık dosyalar ve ortam değişkenleriyle birlikte tam raporu açar.
+- **Eylemler:** bir süreci öldürme (kill), sonlandırma (terminate), duraklatma, sürdürme, önceliğini değiştirme (renice) ya da ona hangup veya interrupt sinyali gönderme; öncesinde süreci adıyla belirten bir onay istenir. witr kendisine ya da içinde çalıştığı kabuğa ve terminale dokunmaz. Windows'ta hangup ve interrupt yoktur.
+
+Her sekme 3 saniyede bir kendiliğinden yenilenir; makine yetişemeyecek kadar meşgulse daha seyrek yenilenir. Renkler açık veya koyu terminale uyum sağlar.
 
 ### Tuşlar
 
 | Nerede | Tuşlar |
 |-------|------|
-| Her yerde | `1`–`4` sekmeler arasında geçiş yapar (Windows'ta `1`–`3`); `/` geçerli sekmede arama yapar (Enter veya Esc arama kutusundan çıkar); `q` veya Esc programdan çıkar, Ctrl+C ise her durumda çıkar |
-| Listeler | ↑/↓ hareket eder; Enter vurgulanan süreci, bir portun sahibini veya bir konteyneri açar; Tab, Shift+Tab, ←/→ veya `h`/`l` liste ile yan paneli arasında geçiş yapar (Processes ve Ports sekmeleri); `a` eylemleri açar (Processes), LISTEN/ALL arasında geçiş yapar (Ports) ya da tüm açık dosyaları gösterip gizler (Locks) |
+| Her yerde | `1`–`4` sekmeler arasında geçiş yapar (Windows'ta `1`–`3`); `/` geçerli sekmede, yazılan tüm kelimeleri herhangi bir sırayla içeren satırları arar (`python 8000`); `q` veya Esc geri döner ya da programdan çıkar; Ctrl+C ise her zaman çıkar |
+| Listeler | ↑/↓ veya `j`/`k` hareket eder; Enter satırı açar; Tab, ←/→ veya `h`/`l` liste ile yan paneli arasında geçiş yapar; `a` eylemleri açar (Processes) ya da tüm soketleri (Ports) veya tüm açık dosyaları (Locks) gösterir |
 | Sıralama (tersine çevirmek için tekrar basın) | Processes: `p` PID, `n` ad, `u` kullanıcı, `c` CPU, `m` bellek, `t` başlangıç zamanı · Ports: `p` port, `t` protokol, `n` adres, `s` durum · Containers: `i` ID, `n` ad, `r` çalışma zamanı, `g` imaj, `s` durum · Locks: `p` PID, `n` süreç, `t` tür, `m` mod, `f` yol |
-| Süreç ayrıntıları | ↑/↓ kaydırır; ←/→, `h`/`l` veya Tab ayrıntılar ile ortam değişkenleri arasında geçiş yapar; `a` eylemleri açar; Esc, `q` veya Backspace geri döner |
-| Eylemler (`a`'dan sonra) | `k` kill, `t` terminate, `p` pause, `r` resume, `n` renice; ardından `y` onaylar, `n` veya Esc iptal eder. Renice bunun yerine bir nice değeri ister (−20 ile 19 arası): Enter uygular, Esc iptal eder |
+| Süreç ayrıntıları | ↑/↓ kaydırır; Tab, ←/→ veya `h`/`l` rapor ile ortam değişkenleri arasında geçiş yapar; `a` eylemleri açar |
+| Eylemler (`a`'dan sonra) | `k` kill, `t` terminate, `h` hangup (SIGHUP), `i` interrupt (SIGINT, Ctrl+C gibi), `p` pause, `r` resume, `n` renice; ardından `y` onaylar, `n` veya Esc iptal eder. Renice bunun yerine bir nice değeri ister (−20 ile 19 arası) |
 
-Fare de çalışır: seçmek için bir satıra tıklayın, açmak için çift tıklayın, sıralamak için bir sütun başlığına tıklayın ve tekerlekle kaydırın.
+Fare de çalışır: seçmek için tıklayın, açmak için çift tıklayın, sıralamak için bir sütun başlığına tıklayın.
 
 ---
 
 ## 6. Örnek Çıktılar
 
-> 💡 Yaparak öğrenmeyi mi tercih ediyorsunuz? Bu örnekler, [tarayıcıdaki etkileşimli eğitimde](https://pranshuparmar.github.io/witr/?lang=tr) yer alan simüle edilmiş makineden alınmıştır; orada bunları kendiniz çalıştırabilirsiniz, kurulum gerekmez.
+> 💡 Yaparak öğrenmeyi mi tercih ediyorsunuz? Bu örnekler, [tarayıcıdaki etkileşimli eğitimde](https://pranshuparmar.github.io/witr/?lang=tr) yer alan simüle edilmiş makineden alınmıştır; orada bunları kendiniz çalıştırabilirsiniz. Gerçek witr için de [tarayıcı sekmenizde gerçek bir Linux makinesi](https://pranshuparmar.github.io/tabserver/?machine=witr) var.
 
 ### 6.1 Süreç Adıyla Sorgulama
 
@@ -792,7 +825,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -831,7 +864,7 @@ systemd (pid 1)
           └─ ngrok (pid 14290)
 ```
 
-Not: _Ağaç görünümü hedefin doğrudan alt süreçlerini (en fazla 10 tane) içerir ve hedef süreci vurgular._
+Ağaç, hedefin doğrudan alt süreçlerini de içerir (en fazla 10 tane).
 
 ---
 
@@ -844,14 +877,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -860,7 +889,16 @@ Or explain every match:
   witr all ssh
 ```
 
-Adlar alt dize olarak eşleşir; bu yüzden `ssh` her `sshd`'yi de bulur. `witr ssh -x` yalnızca adın tamamıyla (veya bir argümanın tamamıyla) eşleşir, `witr all ssh` ise her eşleşmeyi açıklar (bkz. [6.9](#69-tüm-süreçler-witr-all)).
+witr yalnızca eşleşmeler ayrı programlar olduğunda size sorar. Bir sunucunun işçi süreçlerini (worker) başlatması gibi, eşleşmelerden biri diğerlerini başlatmışsa witr onu açıklar ve kalanları belirtir:
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+`--port` ve `--file` için de aynısı geçerlidir. `witr all nginx` ise her birini ayrı ayrı açıklar.
+
+Adlar alt dize olarak eşleşir; bu yüzden `ssh` her `sshd`'yi de bulur. `witr ssh -x` ise yalnızca adın tamamıyla eşleşir. Kesin kurallar için bkz. [Bir süreci bulma](../docs/reference.md#finding-a-process).
 
 ---
 
@@ -885,9 +923,11 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Notes       : running as root
 ```
 
-`--file`, bir dosyayı açık tutan süreçleri bulur: bir kilit dosyası, bir log dosyası, adlandırılmış bir kanal (named pipe) ya da bir Unix soketinin arkasındaki sunucu (istemcileri değil; sunucu ve onun kabul ettiği bağlantılar).
+`--file`, bir dosyayı açık tutan süreçleri bulur: bir kilit dosyası, bir log dosyası, çalışan bir program ("Text file busy" hatasının nedeni budur) ya da bir Unix soketinin arkasındaki sunucu.
 
 ---
 
@@ -919,9 +959,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 Bir konteyneri; adına, ID'sine, imajına, komutuna veya Compose projesine/servisine göre witr'ın bulduğu tüm çalışma zamanlarında arar. Konteyner bir sanal makinenin içinde çalışıyorsa (Docker Desktop, bir Podman makinesi, Apple'ın `container` aracı) witr bunun yerine çalışma zamanının o konteynere ilişkin görünümünü gösterir.
@@ -954,24 +992,33 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-Hedef bayrakları tekrarlanabilir ve birlikte kullanılabilir; sonuçlar sizin yazdığınız sırayı izler ve her çıktı modu birden fazla hedefle çalışır. Başarısız olan bir hedef, hatasını kendi bölümünde gösterir.
+Hedef bayrakları tekrarlanabilir ve birlikte kullanılabilir; her çıktı modu da birden fazla hedefle çalışır. Başarısız olan bir hedef, hatasını kendi bölümünde gösterir.
 
 ---
 
 ### 6.8 Uyarılar, Ayrıntılı Çıktı ve JSON
 
-Uyarılar standart raporun sonunda yer alır (bkz. 6.6). `--warnings` yalnızca uyarıları gösterir:
+Standart rapor, varsa notlar (Notes) ve uyarılarla (Warnings) biter. Notlar, root olarak çalışmak gibi (bkz. 6.6), birçok süreç için olağan olan ama bilmeye değer bilgilerdir. Uyarılar ise bir sorun olduğuna işaret eder ve witr'ın `1` ile çıkmasına yol açar. `--warnings` yalnızca bu ikisini gösterir:
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on a public interface
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+Burada PM2 çalışmaya devam ederken Node.js güncellenmiş; bu yüzden PM2 hâlâ eski kopyayla çalışıyor.
 
 <details>
 <summary><strong><code>--verbose</code></strong>: standart rapora CPU, bellek, I/O, açık dosyalar ve kilitler, dosya tanımlayıcıları, iş parçacıkları ve alt süreçleri ekler</summary>
@@ -1040,7 +1087,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1050,14 +1097,14 @@ witr --port 5000 --json
 }
 ```
 
-Tüm JSON biçimleri [8.3 JSON Çıktısı](#83-json-çıktısı) bölümünde listelenir.
+Betiklerin nelere güvenebileceği [8.3 JSON Çıktısı](#83-json-çıktısı) bölümünde açıklanır.
 </details>
 
 ---
 
 ### 6.9 Tüm Süreçler (`witr all`)
 
-`witr all`, tek bir anda çalışan tüm süreçleri, witr'ın tek bir süreç için verdiği yanıtın aynısıyla açıklar. Adlar ve filtreler bunu eşleşen süreçlerle sınırlar; tüm çıktı modları da onunla çalışır. `--summary`, süreçleri her birini neyin çalışır tuttuğuna göre gruplayarak tüm makineyi tek bakışta gösterir:
+`witr all`, tek bir anda çalışan tüm süreçleri ya da bir adla veya filtreyle eşleşen her süreci açıklar. `--summary`, süreçleri her birini neyin başlattığına göre gruplayarak tüm makineyi tek bakışta gösterir:
 
 ```bash
 witr all --summary
@@ -1075,25 +1122,25 @@ systemd · 20 processes
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
-  pm2-deploy.service              1  PM2 v5.3.1: God
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
   systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
-`--summary --tree` tüm süreçleri tek bir ağaç olarak çizer ve başlatıcının değiştiği yerlerde her süreci onu neyin başlattığıyla etiketler:
+<details>
+<summary><strong><code>--summary --tree</code></strong>: tüm süreçler tek bir ağaçta, her biri onu neyin başlattığıyla etiketlenmiş</summary>
+<br>
 
 ```bash
 witr all --summary --tree
@@ -1110,8 +1157,8 @@ systemd (pid 1)  init: systemd
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
+│           ├─ python3 (pid 8123)
+│           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
@@ -1122,8 +1169,8 @@ systemd (pid 1)  init: systemd
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
@@ -1131,13 +1178,14 @@ systemd (pid 1)  init: systemd
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
+</details>
 
-`--summary` olmadan, birden fazla girdide olduğu gibi her süreç bir ayırıcının altında ana komutun çıktısını alır: tam rapor ya da `--short` (her biri tek satır), `--tree`, `--warnings` (yalnızca uyarısı olan süreçler) veya `--env`. Bazı kullanım örnekleri:
+`--summary` olmadan her süreç için kendi raporu ya da `--short`, `--tree`, `--warnings` (yalnızca uyarısı olan süreçler) veya `--env` çıktısı gösterilir. Bazı kullanım örnekleri:
 
 ```bash
-witr all nginx                      # tüm nginx süreçleri (witr nginx ise birini seçmenizi isterdi)
+witr all nginx                      # yalnızca diğerlerini başlatan değil, tüm nginx süreçleri
 witr all --source unknown --short   # hiçbir şeyin açıklamadığı süreçler, her biri tek satır
 witr all --listening                # dinleyen her şey ve neden çalıştığı
 witr all --user postgres --since 1h # bir kullanıcının son bir saatte başlamış süreçleri
@@ -1156,6 +1204,7 @@ witr geçmiş tutmaz: anlık görüntüleri saklamak ve karşılaştırmak size 
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1166,18 +1215,13 @@ witr geçmiş tutmaz: anlık görüntüleri saklamak ve karşılaştırmak size 
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
-Konumsal argümanlar süreç adlarıdır ve alt dize olarak eşleşir. Bir süreç önce kendi adıyla aranır; komut satırıyla (bir betiğin adı, bir argüman) ise yalnızca o ada sahip hiçbir süreç yoksa bulunur. `--exact` adın tamamıyla ya da bir argümanın veya yol bileşeninin tamamıyla eşleşir (`/srv/app.py` içindeki `app.py` gibi).
-
-`--pid`, `--port` ve `--container` virgülle ayrılmış listeler de alır (`--pid 1234,5678`); `--file` ise her bayrakta tek bir yol alır, çünkü bir yol virgül içerebilir.
-
-`--container` bir konteynerin adıyla, imajıyla, komutuyla, Compose projesi veya servisiyle ya da ID'siyle (veya en az 4 karakterlik bir önekiyle) eşleşir. Yalnızca durdurulmuş konteynerler eşleşirse witr onları adlarıyla belirtir (çıkış kodu `2`). Her çalışma zamanına yanıt vermesi için 10 saniye tanınır; biri yanıt vermezse ve başka hiçbir şey eşleşmezse witr, hiç konteyner olmadığını söylemek yerine bunu bilemediğini söyler (çıkış kodu `5`).
-
-Hedef verilmezse witr TUI'yi açar. Terminal yoksa (bir betik, bir pipe, CI) ya da `--json` gibi bir çıktı modu verilip hedef verilmezse bunun yerine `4` ile çıkar ve bir hedef ister; bir çıktı moduyla birlikte `-i` verildiğinde de `4` ile çıkar.
-
-Renk yalnızca çıktı bir terminale gidiyorsa kullanılır. `--no-color` ya da herhangi bir değere sahip `NO_COLOR` ortam değişkeni, TUI dahil renkleri kapatır.
+- **Adlar** alt dize olarak eşleşir: önce süreç adlarında aranır, komut satırlarında ise yalnızca o ada sahip hiçbir süreç yoksa aranır.
+- **Listeler:** `--pid`, `--port` ve `--container` virgülle ayrılmış değerler de alır (`--pid 1234,5678`). `--file` ise her bayrakta tek bir yol alır, çünkü bir yol virgül içerebilir.
+- **Hedef verilmezse** TUI açılır. Bir betikte, bir pipe'ta veya CI'da ya da `--json` gibi bir çıktı moduyla ise bu bir hatadır (çıkış kodu `4`).
+- **Renk** yalnızca bir terminalde kullanılır. `--no-color` ya da bir `NO_COLOR` ortam değişkeni renkleri kapatır. `--force-color` ise bir sayfalayıcı (`witr nginx --force-color | less -R`) ya da [fzf veya skim](../docs/reference.md#fzf-and-skim) önizlemesi için renkleri pipe'ta da korur.
 
 ### 7.1 `witr all`
 
@@ -1186,6 +1230,7 @@ Renk yalnızca çıktı bir terminale gidiyorsa kullanılır. `--no-color` ya da
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1203,13 +1248,10 @@ Renk yalnızca çıktı bir terminale gidiyorsa kullanılır. `--no-color` ya da
       --warnings            show only processes with warnings
 ```
 
-- Konumsal argümanlar süreç adlarıdır ve ana komuttaki gibi eşleşir.
-- Tekrarlanan bir filtre, değerlerinden herhangi biriyle eşleşir (`--user root --user www-data`); farklı filtrelerin ise hepsinin eşleşmesi gerekir. Boş bir değer (`PID` ayarlı değilken `--pid "$PID"`) bir hatadır (çıkış kodu `4`); asla sessizce her şeyle eşleşen bir filtre olarak işlenmez.
-- Adlar, `--pid`, `--port`, `--file` ve `--container` süreçleri baştan seçer; bu yüzden `witr all nginx` aşağı yukarı `witr nginx` kadar maliyetlidir.
-- `--container` konteynerdeki tüm süreçleri alır. Bunun için süreçlerin bu ana makinede çalışması gerekir (Linux, FreeBSD jail'leri); bir sanal makinedeki konteyner için (Docker Desktop, macOS, Windows) `witr --container <name>` kullanın.
-- `--port`, yayımlanmış bir portun arkasındaki konteyner dahil, `witr --port`'un bulduğu her şeyi bulur.
-- `--warnings`, görünüm ne olursa olsun her zaman uyarısı olan süreçlerle sınırlar; `--summary --tree` tek bir ağaç çizer.
-- witr'ın kendisi ve çekirdek iş parçacıkları dışarıda bırakılır. Okunamayan süreçler sonda listelenir (`Not read`); bir `Note` da erişim eksikliği nedeniyle bir filtrenin süreçleri kaçırabileceği durumları bildirir ya da var olmayan bir `--user` değerini veya çalışmayan bir `--parent` değerini adlandırır.
+- Tekrarlanan bir filtre, değerlerinden herhangi biriyle eşleşir (`--user root --user www-data`); farklı filtrelerin ise hepsinin eşleşmesi gerekir.
+- Boş bir değer (`PID` ayarlı değilken `--pid "$PID"`) bir hatadır; asla sessizce her şeyle eşleşen bir filtre olarak işlenmez.
+- `--container` için konteynerin süreçlerinin bu ana makinede çalışması gerekir (Linux, FreeBSD). Bir sanal makinedeki konteyner için (Docker Desktop, macOS, Windows) `witr --container <name>` kullanın.
+- witr'ın kendisi ve çekirdek iş parçacıkları dışarıda bırakılır. Okunamayan süreçler sonda listelenir.
 
 ---
 
@@ -1217,105 +1259,71 @@ Renk yalnızca çıktı bir terminale gidiyorsa kullanılır. `--no-color` ya da
 
 ### 8.1 Çıkış Kodları
 
-witr; betiklerde, CI hatlarında ve izlemede kullanılmak üzere anlamlı çıkış kodları döndürür:
-
 | Kod | Anlamı |
 |------|---------|
-| 0 | Temiz: süreç bulundu, uyarı yok |
+| 0 | Temiz: süreç bulundu, uyarı yok (notlar olabilir) |
 | 1 | Uyarılar: süreç bulundu ama bir veya daha fazla uyarısı var |
-| 2 | Bulunamadı: eşleşen süreç, servis veya konteyner yok |
-| 3 | İzin reddedildi: yetkiler yetersiz (sudo ile yeniden deneyin; bkz. [9.2](#92-yetkiler-hakkında-not)) |
-| 4 | Geçersiz girdi: hatalı argümanlar veya belirsiz eşleşme |
+| 2 | Bulunamadı: eşleşen süreç, servis veya konteyner yok ya da görmenize izin verilen bir eşleşme yok (bu durumda mesaj bunu belirtir) |
+| 3 | İzin reddedildi: yetkiler yetersiz ya da bir konteyner çalışma zamanı sizi reddediyor (sudo ile yeniden deneyin; bkz. [9.2](#92-yetkiler-hakkında-not)) |
+| 4 | Geçersiz girdi: hatalı argümanlar ya da birden fazla ayrı program eşleşiyor |
 | 5 | İç hata: beklenmeyen bir hata oluştu ya da bir konteyner çalışma zamanı vaktinde yanıt vermedi |
-| 6 | Nedeni bilinmiyor: süreç bulundu ama onu neyin başlattığı izlenemiyor (uyarıları nedenini söyler). Bunun olağan olduğu Windows'ta kullanılmaz |
+| 6 | Nedeni bilinmiyor: süreç bulundu ama onu neyin başlattığı izlenemiyor (uyarıları nedenini söyler) |
 
 Birden fazla hedef varsa en ciddi sonuç geçerli olur. "Nedeni bilinmiyor", uyarılardan üstte ama tüm hatalardan (2 ile 5 arası) altta yer alır.
 
-Neredeyse her makinede uyarısı olan bir süreç bulunduğundan `witr all` çalıştığı her durumda `0` ile çıkar. Adlar, `--pid`, `--port`, `--file` veya `--container` hiçbir süreçle eşleşmezse `2` (süreç sizden gizlenmiş olabilecekse `3`), hatalı girdide `4`, süreç listesini okuyamazsa `5` (veya `3`) ile çıkar. `--json` ile stdout her zaman anlık görüntü belgesidir; nedeni `Errors` alanında yer alır.
-
-#### Kullanım Örneği:
-
-```bash
-witr nginx --short
-case $? in
-  0) echo "All clear" ;;
-  1) echo "Warnings detected" ;;
-  2) echo "Process not running" ;;
-  3) echo "Need elevated privileges" ;;
-  4) echo "Invalid input or ambiguous match" ;;
-  5) echo "Internal error" ;;
-  6) echo "Cannot tell what started it" ;;
-esac
-```
+`witr all`, uyarı olsun ya da olmasın, çalıştığı her durumda `0` ile çıkar. Adlar, `--pid`, `--port`, `--file` veya `--container` hiçbir şeyle eşleşmezse `2` (aradığınız şey sizden gizlenmiş olabilecekse `3`), hatalı girdide `4`, süreç listesini okuyamazsa `5` veya `3` ile çıkar.
 
 ---
 
 ### 8.2 Standart Çıktının Bölümleri
 
-#### Hedef (Target)
-
-Kullanıcının sorduğu şey.
-
-#### Süreç (Process)
-
-Çalıştırılabilir dosya, PID, kullanıcı, komut, başlangıç zamanı ve yeniden başlatma sayısı (systemd'den veya konteyner çalışma zamanından, konteynerin yeniden başlatma ilkesiyle birlikte); konteynerdeki bir süreç için ayrıca konteyneri, imajı, yayımlanan portları ve Compose projesi. Windows'ta kullanıcı bilgisi, bütünlük düzeyi olağan Medium değilse bu düzeyi de gösterir (yönetici için `(elevated)`); Linux'ta bir `Security` satırı, kısıtlanmış bir sürecin AppArmor profilini veya SELinux bağlamını gösterir.
-
-Zamanlar yerel saat diliminde gösterilir; Windows dışında `TZ` ile başka bir saat dilimi seçilebilir (`Europe/Berlin` ya da `UTC+3` gibi bir POSIX kuralı).
-
-#### Neden Var (Why It Exists)
-
-Sürecin nasıl var olduğunu gösteren nedensel ata zinciri.
-witr'ın asıl değeri budur.
-
-Süreci başlatan süreç sonlanmışsa zincir, onu sahiplenen süreci başlatıcı saymak yerine kopukluğu `? (original parent exited)` ile işaretler.
+| Bölüm | Ne gösterir |
+|---------|---------------|
+| **Süreç (Process)** | Ad, PID, kullanıcı, komut, başlangıç zamanı ve sağlık durumu (`zombie`, `stopped`, `high-cpu`, `high-mem`). Geçerli olduğu durumlarda: yeniden başlatma ilkesiyle birlikte yeniden başlatmalar; imajı, portları ve Compose projesiyle birlikte konteyner; ve sürecin nasıl kısıtlandığı (AppArmor, SELinux, App Sandbox, elevated, …) |
+| **Neden Var (Why It Exists)** | Bu sürece yol açan süreç zinciri. `? (original parent exited)`, süreci sahiplenen süreci başlatıcı saymak yerine zincirin koptuğu yeri işaretler |
+| **Kaynak (Source)** | Süreci neyin başlattığı veya yönettiği; varsa birim dosyası, zamanlaması ve yeniden başlatma ayarıyla birlikte |
+| **Loglar (Logs)** | Loglarının nerede okunacağı: çıktısının gittiği dosyalar ya da logları gösteren komut, örneğin `journalctl -u nginx.service` |
+| **Bağlam** | Çalışma dizini, Git deposu ve dalı ile soketler: önce dinleyiciler, sonra `local → remote` biçiminde bağlantılar |
+| **Notlar (Notes)** | Birçok süreç için olağan olan bilgiler |
+| **Uyarılar (Warnings)** | Bir sorun olduğuna dair belirtiler |
 
 #### Kaynak (Source)
 
-Süreci başlatmaktan veya denetlemekten sorumlu birincil sistem (mümkün olduğunca).
+witr tek bir birincil kaynak belirtir:
 
-Örnekler:
-
-- zamanlayıcıyla tetiklenen servisler için zamanlama bilgisiyle birlikte systemd birimi (Linux)
-- zamanlama/tetikleme ayrıntılarıyla birlikte launchd servisi (macOS)
-- SSH oturumu (uzak IP ve terminal ile)
-- docker konteyneri
+- systemd birimi, launchd işi, Windows servisi veya FreeBSD rc.d servisi
+- konteyner (Docker, Podman, Kubernetes ve diğerleri) veya Snap/Flatpak korumalı alanı (Linux)
 - süreç yöneticisi (pm2, supervisord, runit, s6, circus, monit, god, nssm)
 - cron görevi
-- etkileşimli kabuk (tmux/screen oturumlarını algılar)
-- Snap/Flatpak korumalı alanı (Linux)
+- SSH oturumu, uzak IP ve terminal ile
+- etkileşimli kabuk, tmux veya screen oturumuyla
+- süreci başlatan süreç sonlanmışsa ve onu başka hiçbir şey açıklamıyorsa `unknown`
 
-Bir cron görevi ya da bir süreç yöneticisinin çalışır tuttuğu bir program, cron'a veya o yöneticiye atfedilir; açıklama, yöneticiyi neyin çalıştırdığını söyler (örneğin `which systemd runs as cron.service`).
-
-Bir **Logs** satırı, kaynağın loglarının nerede okunacağını söyler: systemd için `journalctl`, bir konteyner için çalışma zamanının `logs` komutu, bir launchd işinin çıktı dosyaları veya birleşik log (unified log), Windows servisleri için Olay Görüntüleyicisi, rc.d için `/var/log/messages`, cron'un logu, `pm2 logs <app>` veya `supervisorctl tail <program>`.
-
-Yalnızca **tek bir birincil kaynak** seçilir. Asıl üst süreç sonlanmışsa ve sürecin kendisine ait hiçbir şey (konteyneri, servis birimi, oturumu veya launchd işi) onu açıklamıyorsa, kaynak tahmin yürütülmek yerine `unknown` olur; kaynağın init olduğu durumlarda ise init'in süreci yalnızca sahiplendiği belirtilerek kaynak `init` olarak kalır.
-
-#### Bağlam (Context, mümkün olduğunca)
-
-- Çalışma dizini
-- Git deposunun adı ve dalı
-- Soketler: önce dinleyiciler (her biri kabul ettiği bağlantı sayısıyla), ardından diğer soketler; bir bağlantı `local → remote` biçiminde gösterilir
-- Genel veya özel adrese bağlanma (bind)
+Yeniden başlatma ayarları (systemd'nin `Restart=` ayarı, launchd'nin KeepAlive ayarı, bir Windows servisinin kurtarma eylemleri, bir konteynerin ilkesi) kayıtlı oldukları gibi gösterilir. Öldürülen bir sürecin geri geleceğini garanti etmezler.
 
 #### Uyarılar (Warnings)
 
-Engelleyici olmayan gözlemler:
+Bunların herhangi biri witr'ın `1` ile (süreci neyin başlattığı izlenemiyorsa `6` ile) çıkmasına yol açar:
 
-- Süreç zombi (defunct) ya da durdurulmuş (T durumu; Windows'ta askıya alınmış)
-- Süreç yüksek CPU (toplamda 2 saatten fazla CPU süresi) veya yüksek bellek (>1GB RSS) kullanıyor
-- Süreç genel bir arayüzde dinliyor (0.0.0.0 veya ::)
-- Süreç root olarak çalışıyor
-- Root olmayan bir süreçte tehlikeli Linux yetenekleri (capabilities: CAP_SYS_ADMIN, CAP_SYS_PTRACE vb.)
+- Zombi (defunct) ya da durdurulmuş süreç
 - Servis veya konteyner 5 kereden fazla yeniden başlatılmış
-- Bilinen bir denetleyici veya servis yöneticisi algılanmadı
-- Asıl üst süreç sonlanmış, bu nedenle süreci neyin başlattığı izlenemiyor (bir üstteki uyarının yerine gösterilir)
-- Süreç 90 günden uzun süredir çalışıyor
-- Süreç şüpheli bir çalışma dizininden çalışıyor (`/tmp` veya `/var/tmp`; hiçbir servis yöneticisinin başlatmadığı bir süreç için `/`)
-- Süreç geçici bir dizindeki (`/tmp`, `/var/tmp` veya `/dev/shm`) bir çalıştırılabilir dosyayı çalıştırıyor
-- Konteynerde yapılandırılmış bir sağlık denetimi (healthcheck) yok
-- Servis adı ile süreç adı eşleşmiyor (adları program adı olmayan Windows servisleri için geçerli değil)
-- Süreç silinmiş bir ikili dosyadan çalışıyor
-- Kütüphane enjeksiyonu belirtileri (Linux ve FreeBSD'de `LD_PRELOAD`, macOS'ta `DYLD_*`)
+- Bilinen bir denetleyici veya servis yöneticisi yok
+- Asıl üst süreç sonlanmış
+- Çalıştırılabilir dosya geçici bir dizinde ya da süreç başladıktan sonra silinmiş
+- `LD_PRELOAD` (Linux, FreeBSD) veya `DYLD_*` (macOS) ayarlanmış; bunlar bir kütüphane enjekte edebilir
+
+#### Notlar (Notes)
+
+Bunlar çıkış kodunu değiştirmez:
+
+- Root olarak ya da yükseltilmiş yeteneklerle (capabilities) çalışıyor (Linux)
+- Tüm arayüzlerde dinliyor
+- Olağan dışı çalışma dizini (`/tmp`, `/var/tmp` ya da servis yöneticisi olmadan `/`)
+- 2 saatten fazla CPU süresi harcamış, 1 GB'tan fazla bellek kullanıyor ya da 90 günden uzun süredir çalışıyor
+- Konteyneri için yapılandırılmış bir sağlık denetimi (healthcheck) yok
+- Askıya alınmış (Windows)
+
+Her bölüm, [Raporu okuma](../docs/reference.md#reading-the-report) başlığı altında ayrıntılı olarak açıklanır.
 
 ---
 
@@ -1324,137 +1332,85 @@ Engelleyici olmayan gözlemler:
 `--json` betikler ve araçlar için tasarlanmıştır ve çıktısı bir sözleşmedir:
 
 - **Kararlı:** alan adları, anlamları ve türleri. Yeni sürümler alan ekleyebilir; tanımadığınız alanları yok sayın.
-- **Sözleşmenin parçası değil:** alan sırası, boşluklar ve insanların okuması için yazılmış metinlerin ifadesi (`Error`, `Note`, `Description` ve uyarı mesajları). Cümlelere göre değil, alanlara ve çıkış kodlarına göre eşleştirme yapın.
-- **Boş değerler** `null` veya boş bir liste olabilir ya da hiç yer almayabilir.
-- **Uyumluluğu bozan değişiklikler** (bir alanı yeniden adlandırmak, kaldırmak veya türünü değiştirmek) yalnızca sürüm notlarında açıkça belirtildikleri bir sürümde yayımlanır. Bir test her biçimin her alanını sabitler; bu yüzden yanlışlıkla yapılan bir yeniden adlandırma derlemeyi başarısız kılar.
+- **Sözleşmenin parçası değil:** alan sırası, boşluklar ve mesajların ifadesi (`Error`, `Note`, `Notes`, `Description`, uyarılar). Cümlelere göre değil, alanlara ve çıkış kodlarına göre eşleştirme yapın.
+- **Boş değerler** `null` veya boş bir liste olabilir ya da hiç yer almayabilir. Yer almayan bir sayı, witr'ın okuyamadığı ya da sistemin vermediği bir sayıdır; 0 ise gerçek bir 0'dır.
+- **Uyumluluğu bozan değişiklikler** yalnızca sürüm notlarında açıkça belirtildikleri bir sürümde yayımlanır.
 
 | Komut | Çıktı |
 |---------|--------|
-| `witr <target> --json` | Tam rapor: `Target`, `Process`, `Ancestry`, `Source`, `Warnings` ve diğerleri. Ortam değişkenleri dahil edilmez: bunlar için `--env --json` kullanın |
-| `--short --json` | Zincirin tepesinden sürece kadar `{PID, Command}` girdilerinden oluşan bir liste; süreci başlatan süreç sonlanmışsa `PPID` ve `ParentExited` de eklenir; sürecin kendi girdisi ayrıca yanıtladığı `Target` değerini de belirtir |
-| `--tree --json` | `{Target, Ancestry, Children}`; her biri aynı girdilerden oluşan bir liste |
-| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
-| `--env --json` | `{Target, PID, Process, Command, Env}` |
-| Süreçleri görünmeyen bir konteyner | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`; burada `Target` bir `{Type, Value}` değil, metin etiketidir (`container <name>` veya `port <n>`) |
-| Başarısız bir arama | `{Target, Error}`; hedef belirsizse ayrıca `Matches` |
-| Birden fazla hedef | Yukarıdakilerin bir listesi; verilen sırayla, hedef başına bir girdi |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes`, PID sırasıyla süreç başına bir girdi içerir ve kullanılan modun biçimindedir (`--short`, `--tree`, `--warnings` ve `--env` biçimleri `Target` olmadan; tam raporda `Target` PID'dir). `Total`, filtrelemeden önceki tüm süreçleri sayar; `Errors` okunamayan süreçleri (`{PID, Command, Error}`), hiçbir şey bulamayan hedefleri (`{Target, Error}`) veya çalıştırmanın neden başlayamadığını listeler; `Notes` erişim eksikliği nedeniyle sonuçların neleri kaçırmış olabileceğini söyler |
-| `witr all --summary --json` | Aynısı, ancak `Processes` yerine `Sources` ile: kaynak başına bir `{Type, Name, Count, PIDs, WarningPIDs, Commands}` |
-| `witr all --summary --tree --json` | Aynısı, ancak `Processes` yerine `Tree` ile: iç içe `{PID, Command, Source, Warnings, Children}`; üst süreç sonlanmışsa `PPID` ve `ParentExited` ile, yalnızca eşleşen süreçleri birbirine bağlamak için gösterilen atalarda ise `Context` ile |
+| `witr <target> --json` | Tam rapor: `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` ve diğerleri. Ortam değişkenleri dahil edilmez: bunlar için `--env --json` kullanın |
+| `--json` ile birlikte `--short`, `--tree`, `--warnings` veya `--env` | Raporun yalnızca o kısmı |
+| Başarısız bir arama | `{Target, Error}`; birden fazla program eşleşiyorsa ayrıca `Matches` |
+| Birden fazla hedef | Verilen sırayla, hedef başına bir girdi içeren bir liste |
+| `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}`; `--summary` ile `Processes` yerine `Sources`, `--summary --tree` ile ise `Tree` yer alır |
+
+Hepsi [JSON biçimleri](../docs/reference.md#json-shapes) başlığı altında eksiksiz olarak listelenir.
 
 ---
 
 ## 9. Platform Desteği
 
-- **Linux** (x86_64, arm64, loong64) - Tam özellik desteği (`/proc`).
-- **macOS** (x86_64, arm64) - `ps`, `lsof`, `netstat`, `sysctl`, `launchctl` kullanır.
-- **Windows** (x86_64, arm64) - Yerel Win32 API'leri (ToolHelp32, PSAPI, Service Control Manager). PowerShell veya WMI bağımlılığı yoktur.
-- **FreeBSD** (x86_64, arm64) - Çekirdeğin süreç tablolarını (`kern.proc.*`, `kern.lockf`) okur; `ps`, `sockstat`, `netstat`, `jls`, `service` kullanır.
-
----
+- **Linux:** x86_64, arm64, loong64, 32 bit x86, 32 bit ARM (ARMv6 ve sonrası)
+- **macOS, Windows, FreeBSD:** x86_64, arm64
 
 ### 9.1 Özellik Uyumluluk Matrisi
 
+#### Tüm sistemlerde
+
 | Özellik | Linux | macOS | Windows | FreeBSD | Notlar |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
-| **Süreç Seçimi** |
-| Ada göre | ✅ | ✅ | ✅ | ✅ | |
-| PID'ye göre | ✅ | ✅ | ✅ | ✅ | |
-| Porta göre | ✅ | ✅ | ✅ | ✅ | |
-| Dosyaya göre | ✅ | ✅ | ✅ | ✅ | |
-| Konteynere göre | ✅ | ✅ | ✅ | ✅ | Çalışma zamanının CLI aracının PATH üzerinde olması gerekir. |
-| Birden fazla/karma girdi | ✅ | ✅ | ✅ | ✅ | |
-| Tam eşleşme | ✅ | ✅ | ✅ | ✅ | |
-| Tam komut satırı | ✅ | ✅ | ✅ | ✅ | |
-| Süreç başlangıç zamanı | ✅ | ✅ | ✅ | ✅ | |
-| Çalışma dizini | ✅ | ✅ | ✅ | ✅ | |
-| Ortam değişkenleri | ✅ | ⚠️ | ⚠️ | ✅ | macOS kendi programlarınınkini (`/bin/zsh`) gizli tutar; Windows korumalı süreçlerinkini yöneticilerden bile gizler. |
-| **Ağ** |
-| Dinleyen portlar | ✅ | ✅ | ✅ | ✅ | |
-| Bağlantılar (uzak uç) | ✅ | ✅ | ✅ | ✅ | |
-| Bağlanılan (bind) adresler | ✅ | ✅ | ✅ | ✅ | |
-| Port → PID çözümleme | ✅ | ✅ | ✅ | ✅ | |
-| Port → konteyner (yedek çözümleme) | ✅ | ✅ | ✅ | ✅ | PID 1'in (soket etkinleştirme), bir konteyner port yönlendiricisinin (`docker-proxy`, Docker Desktop, Podman, RootlessKit) tuttuğu ya da hiçbir sürecin tutmadığı bir port, arkasındaki servise veya konteynere kadar izlenir. |
-| **Servis Algılama** |
-| Servis yöneticisi | ✅ | ✅ | ✅ | ✅ | Linux: systemd, macOS: launchd, Windows: Hizmetler, FreeBSD: rc.d |
-| Servis açıklaması | ✅ | ✅ | ✅ | ✅ | Linux: `Description`, macOS: `Comment`, Windows: `Display Name`, FreeBSD: `rc` başlığı |
-| Yapılandırma kaynağı | ✅ | ✅ | ✅ | ✅ | Linux: birim dosyası, macOS: plist, Windows: Kayıt Defteri anahtarı, FreeBSD: rc betiği |
-| Log konumu | ✅ | ✅ | ✅ | ✅ | Linux: journalctl, macOS: launchd çıktı dosyaları veya birleşik log, Windows: Olay Görüntüleyicisi, FreeBSD: `/var/log/messages`; konteynerler ve PM2 her yerde. |
-| Denetleyici (supervisor) | ✅ | ✅ | ✅ | ✅ | |
-| Konteynerler | ✅ | ✅ | ✅ | ✅ | Docker (Compose ile), Podman, nerdctl, Kubernetes (crictl), containerd; macOS ve Linux'ta Colima; Linux'ta Incus, LXC ve LXD; FreeBSD'de jail'ler; macOS'ta Apple'ın `container` aracı. |
-| SSH oturumu algılama | ✅ | ✅ | ✅ | ✅ | Uzak IP'yi ve terminali algılar. |
-| tmux/screen algılama | ✅ | ✅ | ❌ | ✅ | Oturum adını kaynakta gösterir. |
-| Zamanlama algılama | ✅ | ✅ | ❌ | ❌ | Linux: systemd zamanlayıcıları, macOS: launchd aralıkları/takvimi. |
-| Yeniden başlatma sayısı | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux'ta systemd servisleri; Docker, Podman, nerdctl veya Kubernetes'in çalıştığı her yerde konteynerler. FreeBSD'de yalnızca `--container` ile aranan, root'a ait Podman konteynerleri. |
-| Sonlanmış üst süreç algılama | ✅ | ✅ | ⚠️ | ✅ | Windows'ta kopukluk işaretlenir ama uyarı verilmez, çünkü oradaki başlatıcılar sıklıkla sonlanır. |
-| Snap/Flatpak algılama | ✅ | ❌ | ❌ | ❌ | |
-| **Sağlık ve Tanılama** |
-| CPU kullanımı algılama | ✅ | ✅ | ✅ | ✅ | |
-| Bellek kullanımı algılama | ✅ | ✅ | ✅ | ✅ | |
-| Sağlık durumu algılama | ✅ | ✅ | ✅ | ✅ | |
-| Açık dosyalar / tanıtıcılar | ✅ | ⚠️ | ⚠️ | ✅ | macOS ve Windows: yalnızca sayı. |
-| Dosya kilitleri | ✅ | ✅ | ❌ | ✅ | macOS: Tam Disk Erişimi olmadan gizlilik korumalı klasörlerdeki (Masaüstü, Belgeler, İndirilenler, iCloud), diğer birimlerdeki veya ağ dosya sistemlerindeki dosyalar denetlenmez; bir not bunları sayar. FreeBSD: 13.2 ve sonrası. |
-| Silinmiş ikili dosya algılama | ✅ | ✅ | ✅ | ✅ | Çalıştırılabilir dosya yoksa uyarır. |
-| Yetenek (capability) uyarıları | ✅ | ❌ | ❌ | ❌ | Root olmayan süreçlerdeki tehlikeli yetenekler hakkında uyarır. |
-| Güvenlik bağlamı | ✅ | ❌ | ✅ | ❌ | Linux: AppArmor profili veya SELinux bağlamı; Windows: bütünlük düzeyi (elevated, system, low). |
-| **Bağlam** |
-| Git deposu/dalı algılama | ✅ | ✅ | ✅ | ✅ | |
-| **Etkileşimli Mod (TUI)** |
-| Processes sekmesi | ✅ | ✅ | ✅ | ✅ | |
-| Ports sekmesi | ✅ | ✅ | ✅ | ✅ | |
-| Containers sekmesi | ✅ | ✅ | ✅ | ✅ | |
-| Locks sekmesi | ✅ | ✅ | ❌ | ✅ | Geçiş tuşu (`a`) tüm açık dosyaları gösterir. |
-| Süreç ayrıntıları | ✅ | ✅ | ✅ | ✅ | |
-| Süreç eylemleri | ✅ | ✅ | ✅ | ✅ | Windows: Terminate, Kill ile aynıdır; Renice öncelik sınıfını ayarlar. |
+| Ada, PID'ye, porta, dosyaya veya konteynere göre arama | ✅ | ✅ | ✅ | ✅ | Aynı anda birden fazla hedef, istenen birleşimde |
+| Tüm süreçler tek seferde (`witr all`) | ✅ | ✅ | ✅ | ✅ | |
+| Ata zinciri, sonlanmış üst süreçler | ✅ | ✅ | ✅ | ✅ | |
+| Komut satırı, başlangıç zamanı, çalışma dizini | ✅ | ✅ | ✅ | ✅ | |
+| Git deposu ve dalı | ✅ | ✅ | ✅ | ✅ | |
+| Dinleyen portlar, bağlantılar | ✅ | ✅ | ✅ | ✅ | |
+| Yayımlanan konteyner portları | ✅ | ✅ | ✅ | ✅ | Arkalarındaki konteynere kadar izlenir |
+| Servis yöneticisi | ✅ | ✅ | ✅ | ✅ | systemd, launchd, Windows Hizmetleri, rc.d; birim dosyası, plist, Kayıt Defteri anahtarı veya rc betiğiyle birlikte |
+| Süreç yöneticileri | ✅ | ✅ | ✅ | ✅ | PM2, supervisord, runit, s6, NSSM ve diğerleri |
+| Konteynerler | ✅ | ✅ | ✅ | ✅ | Kendi komutları üzerinden Docker, Podman, nerdctl ve Kubernetes (crictl); Linux ve macOS'ta Colima; Linux'ta Incus, LXC ve LXD; FreeBSD'de jail'ler; macOS'ta Apple'ın `container` aracı |
+| SSH oturumları | ✅ | ✅ | ✅ | ✅ | |
+| CPU, bellek, sağlık durumu | ✅ | ✅ | ✅ | ✅ | |
+| Bir sürecin nasıl kısıtlandığı | ✅ | ✅ | ✅ | ✅ | AppArmor veya SELinux; App Sandbox, hardened runtime; bütünlük düzeyi; Capsicum, MAC etiketi |
+| Uyarılar ve notlar, JSON çıktısı | ✅ | ✅ | ✅ | ✅ | |
+| Processes, Ports ve Containers sekmeleri (TUI) | ✅ | ✅ | ✅ | ✅ | |
 
-**Açıklama:** ✅ Tam destek | ⚠️ Kısmi/sınırlı destek | ❌ Mevcut değil
+#### Sisteme göre değişenler
 
----
+| Özellik | Linux | macOS | Windows | FreeBSD | Notlar |
+|---------|:-----:|:-----:|:-------:|:-------:|-------|
+| Cron görevleri | ✅ | ✅ | ❌ | ✅ | |
+| Zamanlamalar | ✅ | ✅ | ❌ | ❌ | systemd zamanlayıcıları, launchd aralıkları ve takvimleri |
+| Yeniden başlatma ayarı | ✅ | ✅ | ✅ | ❌ | systemd'nin `Restart=` ayarı, launchd'nin KeepAlive ayarı, Windows'un kurtarma eylemleri. Konteynerlerin yeniden başlatma ilkesi her yerde |
+| Yeniden başlatma sayısı | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux'ta systemd servisleri, her yerde konteynerler. FreeBSD'de yalnızca `--container` ile aranan, root'a ait Podman konteynerleri |
+| Log konumu | ✅ | ✅ | ⚠️ | ✅ | Windows: servisler için Olay Görüntüleyicisi gösterilir, ancak bir sürecin yazdığı dosyalar gösterilmez |
+| Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
+| tmux/screen oturum adı | ✅ | ✅ | ❌ | ✅ | |
+| Ortam değişkenleri | ✅ | ⚠️ | ⚠️ | ✅ | macOS kendi programlarınınkini, Windows ise korumalı süreçlerinkini gizli tutar |
+| Yükseltilmiş yetenekler (capabilities) | ✅ | ❌ | ❌ | ❌ | |
+| Açık dosyalar (`--verbose`) | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS: dosya sayısı ve ilk on dosya. Windows ve FreeBSD: dosya sayısı |
+| Dosya kilitleri, Locks sekmesi | ✅ | ✅ | ❌ | ✅ | macOS: bazı klasörler için Tam Disk Erişimi gerekir. FreeBSD: 13.2 ve sonrası |
+| Süreç eylemleri (TUI) | ✅ | ✅ | ⚠️ | ✅ | Windows: Terminate, Kill ile aynıdır; hangup ve interrupt yoktur |
+
+✅ Tam destek | ⚠️ Kısmi destek | ❌ Mevcut değil
 
 ### 9.2 Yetkiler Hakkında Not
 
-#### Linux/FreeBSD
-
-witr, yükseltilmiş yetkiler gerektirebilecek sistem dizinlerini inceler.
-
-Beklediğiniz bilgileri göremiyorsanız witr'ı sudo ile çalıştırmayı deneyin:
+witr root olmadan da çalışır, ancak sistem diğer kullanıcıların süreçlerini ondan gizleyebilir. Bu durum yanıtı etkilediğinde witr bunu belirtir (çoğu zaman `3` çıkış koduyla); witr'ı `sudo` ile ya da Windows'ta bir **Yönetici** terminalinden çalıştırdığınızda geri kalanı da görürsünüz:
 
 ```bash
 sudo witr [your arguments]
 ```
 
-Linux'ta root olmadan, başka bir kullanıcının sürecinin tuttuğu bir port için sürecin kendisi değil, yalnızca hangi kullanıcıya ait olduğu gösterilir; size ait olmayan bir dosyayı görebildiğiniz hiçbir süreç tutmuyorsa witr, dosyayı başka bir kullanıcının sürecinin tutuyor olabileceğini söyler (çıkış kodu `3`). FreeBSD, root olmadan da tüm kullanıcıların soketlerini gösterir; ancak `security.bsd.see_other_uids` veya `see_other_gids` 0 ise ya da bir jail çalışırken `see_jail_proc` 0 ise witr hangi soketleri göremediğini söyler ve `2` ile çıkar (sudo ile kontrol edebilirsiniz). Root olarak çalışırken, hiçbir sürecin tutmadığı bir port bulunamadı olarak bildirilir (çıkış kodu `2`): WSL'de bu genellikle başka bir dağıtımdaki bir süreçtir, çünkü tüm dağıtımlar tek bir ağı paylaşır. Rootless Podman ve nerdctl konteynerleri onları çalıştıran kullanıcıya aittir: witr, `sudo` altında root'un çalışma zamanının yanı sıra o kullanıcınınkine de sorar; `sudo` olmadan root olarak çalıştığında ise rootless konteynerleri çalışan her kullanıcının çalışma zamanına sorar. Podman'ın rootless modu olmayan FreeBSD'de witr, Podman'ı yalnızca root olarak çalıştırır.
+- **sudo altında `witr: command not found`:** sudo, witr'ın bulunduğu klasörde (çoğu zaman `~/go/bin`) arama yapmaz. Tam yolu verin: `sudo "$(command -v witr)" [your arguments]`.
+- **Bir konteynerin içinde** root da genellikle diğer kullanıcıların süreçlerini göremez. Konteyneri `--cap-add SYS_PTRACE` ile başlatın.
+- **macOS'ta** bazı sistem süreçleri sudo ile bile gizli kalır. macOS 27 ayrıca diğer kullanıcıların soketlerini, kendi derlediğiniz bir witr'dan (`go install`) gizler; sürüm derlemesi ise bunları normalde sudo olmadan da görür.
+- **sudo altında konteynerler:** witr, root'unkinin yanı sıra sizin kendi rootless Podman'ınıza veya nerdctl'inize de sorar.
 
-Bir konteynerin içinde root genellikle `CAP_SYS_PTRACE` olmadan çalışır; bu yüzden Linux, diğer kullanıcıların süreçlerinin ayrıntılarını herkesten olduğu gibi ondan da gizler. witr bu durumda sudo yerine o yeteneği adlandırır (çıkış kodu `3`). witr'ın tüm süreçleri görebilmesi için konteyneri `--cap-add SYS_PTRACE` ile başlatın.
+> [!WARNING]
+> Root yetkisini emanet etmeyeceğiniz hiç kimsenin witr'ı parolasız `sudo` ile çalıştırmasına izin vermeyin: etkileşimli modu herhangi bir süreci durdurabilir veya duraklatabilir.
 
-#### macOS
-
-Bazı işlemler yükseltilmiş yetkiler gerektirebilir:
-
-```bash
-sudo witr [your arguments]
-```
-
-Not: macOS'un Sistem Bütünlüğü Koruması (SIP) nedeniyle bazı sistem süreçlerinin ayrıntılarına sudo ile bile erişilemeyebilir.
-
-witr, root olmadan macOS'un soket tablolarını kendisi okur; bu sayede tüm kullanıcıların dinleyicilerini görür. macOS 27 bunları yalnızca ad-hoc ya da kendinden imzalı bir witr kopyasından (`go install` veya `go build` ile elde edilmiş ya da yeniden imzalanmış bir kopya), ad-hoc imzalı bir programın (örneğin Homebrew ile derlenmiş bir tmux) altında çalışan bir kopyadan ve Rosetta altında çalışan Intel derlemesinden (arm64 derlemesini kullanın) gizler; witr bu durumda diğer kullanıcıların soketlerinin gizli olduğunu söyler (çıkış kodu `3`). macOS kendi programlarının ortam değişkenlerini de (örneğin `/bin/zsh`) gizli tutar; `--env` bunu belirtir.
-
-#### witr'ı root Olarak Çalıştırma (Linux, macOS, FreeBSD)
-
-witr root olarak çalışırken `docker`, `crictl` veya `tmux` gibi yardımcı programları ancak yalnızca root'un değiştirebildiği klasörlerde bulunuyorlarsa root olarak çalıştırır; Homebrew'un klasöründeki veya ev dizininizdeki kopyaları atlar. Böyle bir kopya yoksa bunları `sudo`'yu çalıştıran kullanıcı olarak çalıştırır (`sudo` yoksa hiç çalıştırmaz). Mac'te bu, `sudo` altında Docker Desktop'un `docker` aracının sizin kullanıcınız olarak çalışacağı anlamına gelir; konteynerleriniz de zaten oradadır.
-
-Root yetkisini emanet etmeyeceğiniz hiç kimsenin witr'ı parolasız `sudo` ile çalıştırmasına izin vermeyin: etkileşimli modu herhangi bir süreci durdurabilir veya duraklatabilir.
-
-#### Windows
-
-Diğer kullanıcıların süreçlerinin ve sistem servislerinin ayrıntılarını görmek için terminali **Yönetici** olarak çalıştırın.
-
-```powershell
-# Yönetici olarak açılmış PowerShell'de çalıştırın
-.\witr.exe [your arguments]
-```
-
-Windows bir UDP soketinin bağlı olup olmadığını bildirmez; bu yüzden Windows'un istemcilere ayırdığı aralıktaki, yani 49152 ve üzerindeki bir porttaki UDP soketi dinleyen olarak sayılmaz (genel arayüz uyarısı verilmez, `witr all --listening` ile eşleşmez).
+Her sistemin neleri gizlediği ve witr'ın yardımcı programları root olarak nasıl çalıştırdığı [witr neleri görebilir](../docs/reference.md#what-witr-can-see) başlığı altında açıklanır.
 
 ---
 

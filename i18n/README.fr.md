@@ -22,9 +22,10 @@ Une seule commande, du JSON exploitable par des machines, ou une [TUI interactiv
 🖥️ [**`witr all`**](#69-tous-les-processus-witr-all) pour tous les processus &nbsp;·&nbsp; 🤖 [**Agents IA**](#3-utiliser-witr-avec-les-agents-de-codage-ia) avec JSON et un skill &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-utiliser-witr-dans-github-actions) avec setup-witr
 
 ### 🎮 [**Essayez witr dans votre navigateur →**](https://pranshuparmar.github.io/witr/?lang=fr)
-*Enquêtez sur une machine Linux simulée, dans un tutoriel guidé ou un bac à sable en accès libre, sans rien installer.*
+*Enquêtez sur une machine Linux simulée, dans un tutoriel guidé ou un bac à sable en accès libre, sans rien installer.*<br>
+*Ou lancez le vrai witr sur une [**vraie machine Linux dans l'onglet de votre navigateur**](https://pranshuparmar.github.io/tabserver/?machine=witr).*
 
-<a href="https://pranshuparmar.github.io/witr/?lang=fr"><img width="1232" alt="La TUI interactive de witr, witr all --listening --summary --tree qui explique chaque processus en écoute et ce qui le maintient en exécution, et witr --port 5000 --short qui remonte d'un port jusqu'à node via PM2" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
+<a href="https://pranshuparmar.github.io/witr/?lang=fr"><img width="1232" alt="La TUI interactive de witr, witr all --listening --summary --tree qui montre ce qui a lancé chaque processus en écoute, witr --port 5000 --short qui remonte d'un port jusqu'à node via PM2, et un workflow GitHub Actions qui utilise setup-witr" src="https://github.com/user-attachments/assets/cd3beeca-6a89-4477-a6b7-9522b3160a25" /></a>
 
 </div>
 
@@ -46,15 +47,15 @@ Une seule commande, du JSON exploitable par des machines, ou une [TUI interactiv
 
 > **Pourquoi cela tourne-t-il ?**
 
-Quand quelque chose tourne sur un système, qu'il s'agisse d'un processus, d'un service ou de quelque chose lié à un port, il y a toujours une cause. Cette cause est souvent indirecte, peu évidente, ou répartie sur plusieurs couches : superviseurs, conteneurs, services ou shells.
+Quand quelque chose tourne sur un système, il y a toujours une cause. Elle est souvent indirecte, ou répartie entre superviseurs, conteneurs, services et shells.
 
-Les outils existants (`ps`, `top`, `lsof`, `ss`, `systemctl`, `docker ps`) exposent l'état et les métadonnées. Ils montrent _ce qui_ tourne, mais laissent l'utilisateur deviner _pourquoi_ en recoupant à la main les sorties de plusieurs outils.
+Les outils existants (`ps`, `top`, `lsof`, `ss`, `systemctl`, `docker ps`) montrent _ce qui_ tourne et vous laissent trouver _pourquoi_ en recoupant leurs sorties.
 
-**witr** rend cette causalité explicite. Ports, services, conteneurs et fichiers se ramènent tous à un **PID**, et witr répond à ces questions :
+**witr** rend cette cause explicite. Ports, services, conteneurs et fichiers se ramènent tous à un **PID**, et witr répond à ces questions :
 
 1. Qu'est-ce qui tourne ?
-2. Comment cela a-t-il démarré ?
-3. Qu'est-ce qui le maintient en exécution ?
+2. Qu'est-ce qui l'a lancé ?
+3. Qu'est-ce qui le gère ?
 4. À quel contexte appartient-il ?
 5. Qu'est-ce qui tourne d'autre sur ce système, et pourquoi ?
 
@@ -69,6 +70,8 @@ witr all --summary --tree # tous les processus de la machine, et pourquoi chacun
 witr --port 8080 --json   # la même réponse pour les scripts et les agents IA
 witr                      # tout parcourir dans la TUI interactive
 ```
+
+witr ne fait que lire, et n'envoie aucune télémétrie. Il n'arrête ou ne modifie un processus que si vous le lui demandez dans la vue interactive.
 
 > 📖 Vous vous demandez comment witr est né ? [Lisez son histoire](https://medium.com/@pranshu.parmar/witr-why-is-this-running-a9a97cbedd18).
 
@@ -98,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 Le script va :
 - Détecter votre système d'exploitation (`linux`, `darwin` ou `freebsd`)
-- Détecter l'architecture de votre CPU (`amd64`, `arm64` ou `loong64` sous Linux)
+- Détecter l'architecture de votre CPU (`amd64` ou `arm64` ; sous Linux, aussi `loong64`, `386` pour le x86 32 bits et `armv6` pour l'ARM 32 bits, ARMv7 compris)
 - Télécharger le dernier binaire publié et les pages de manuel
 - Les vérifier par rapport au fichier `SHA256SUMS` de la version, et s'arrêter s'ils ne correspondent pas
 - L'installer dans `/usr/local/bin/witr`
@@ -141,7 +144,19 @@ Le script va :
 <br>
 
 
-Vous pouvez installer **witr** depuis les dépôts officiels de Debian et d'Ubuntu (Ubuntu 26.04+, Debian sid et versions ultérieures), ainsi que sur des distributions dérivées comme Kali Linux, Devuan et Raspbian :
+Installez **witr** depuis son propre dépôt apt, qui propose chaque nouvelle version dès sa sortie (Debian 11, Ubuntu 20.04 et versions ultérieures, et dérivées ; amd64, arm64, loong64, i386 et armhf) :
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+`sudo apt upgrade` le met ensuite à jour. Le dépôt fait partie des versions de witr publiées sur GitHub et ne contient que la plus récente. apt vérifie chaque téléchargement par rapport à la liste de paquets signée de la version.
+
+Debian et Ubuntu empaquettent aussi **witr** elles-mêmes (Ubuntu 26.04+, Debian testing et sid), tout comme des distributions dérivées telles que Kali Linux, Devuan et Raspbian. Une version de distribution conserve le witr avec lequel elle est sortie ; ce paquet peut donc avoir plusieurs versions de retard :
 
 ```bash
 sudo apt install witr
@@ -402,7 +417,7 @@ pkgm install witr
 <summary><strong>Paquets précompilés (deb, rpm, apk)</strong></summary>
 <br>
 
-**witr** fournit des paquets natifs pour les principales distributions Linux : des fichiers `.deb`, `.rpm` et `.apk` pour amd64, arm64 et loong64 sur la [page des versions sur GitHub](https://github.com/pranshuparmar/witr/releases/latest). Leur nom contient la version, donc ces commandes cherchent le dernier paquet dans le fichier `SHA256SUMS` de la version et vérifient le téléchargement par rapport à lui :
+**witr** fournit des paquets natifs pour les principales distributions Linux : des fichiers `.deb`, `.rpm` et `.apk` pour amd64, arm64, loong64, x86 32 bits (`386`) et ARM 32 bits (`armv6`, qui fonctionne aussi sur ARMv7) sur la [page des versions sur GitHub](https://github.com/pranshuparmar/witr/releases/latest). Leur nom contient la version, donc ces commandes cherchent le dernier paquet dans le fichier `SHA256SUMS` de la version et vérifient le téléchargement par rapport à lui :
 
 ```bash
 FORMAT=deb   # deb, rpm ou apk
@@ -410,6 +425,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -431,6 +447,11 @@ Puis installez-le :
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+Sur ARM et x86 32 bits :
+
+- Un système 32 bits peut tourner sur un noyau 64 bits, comme le fait Raspberry Pi OS 32 bits sur les modèles récents. `uname -m` indique alors l'architecture du noyau ; définissez donc vous-même `ARCH="armv6"` ou `ARCH="386"`.
+- Alpine n'accepte que les paquets construits pour son architecture exacte ; son édition ARMv7 refuse donc le paquet `armv6`. Utilisez-y le script d'installation.
 </details>
 
 ---
@@ -465,6 +486,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. Télécharger le binaire, sous le nom qu'utilise SHA256SUMS, ainsi que SHA256SUMS
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -492,6 +514,8 @@ done
 # 6. Nettoyage
 rm SHA256SUMS
 ```
+
+Si vous distribuez witr au sein d'un de vos propres produits, joignez-y le fichier `witr-licenses.txt` de la même version : il contient les textes de licence de witr et de tout ce qui y est intégré. Les paquets et les zips Windows le contiennent déjà.
 
 **Windows (PowerShell)**
 
@@ -634,15 +658,24 @@ witr completion fish > ~/.config/fish/completions/witr.fish
 **PowerShell**
 ```powershell
 witr completion powershell | Out-String | Invoke-Expression
-# Pour le rendre permanent, ajoutez la ligne ci-dessus à votre $PROFILE
+# Pour le rendre permanent :
+if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'witr completion powershell | Out-String | Invoke-Expression'
 ```
+
+Si les nouvelles fenêtres signalent ensuite que l'exécution de scripts est désactivée, autorisez votre propre profil avec `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`.
 </details>
 
 <details>
 <summary><strong>Désinstallation</strong></summary>
 <br>
 
-Si vous avez installé witr avec un gestionnaire de paquets (Homebrew, Conda, etc.), utilisez la commande de désinstallation correspondante (par exemple `brew uninstall witr`).
+Si vous avez installé witr avec un gestionnaire de paquets (Homebrew, Conda, etc.), utilisez la commande de désinstallation correspondante (par exemple `brew uninstall witr`). Avec le dépôt apt de witr, supprimez aussi ses deux fichiers :
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 Pour supprimer complètement une installation de **witr** faite par script ou à la main :
 
@@ -671,10 +704,11 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ## 3. Utiliser witr avec les agents de codage IA
 
-Les agents de codage IA (Claude Code, Codex, Cursor et d'autres) tombent régulièrement sur des ports déjà utilisés, des serveurs de développement oubliés et des conteneurs déroutants, qu'ils contournent en enchaînant `lsof`, `ps`, `netstat` et `docker ps`. witr répond aux mêmes questions en une seule commande, et deux choses le rendent facile à utiliser pour un agent :
+Les agents de codage IA (Claude Code, Codex, Cursor et d'autres) tombent régulièrement sur des ports occupés, des serveurs de développement oubliés et des conteneurs déroutants, et enchaînent `lsof`, `ps`, `netstat` et `docker ps` pour y voir clair. witr répond en une seule commande :
 
-- **`--json`** affiche le rapport complet (le processus, sa chaîne d'ascendance, la source qui l'a lancé et les éventuels avertissements), et un échec de recherche sous la forme `{Target, Error}`. `witr all --json` fait de même pour tous les processus à la fois, ou pour tous ceux qui correspondent à un nom ou à un filtre. Toutes les structures sont listées dans [8.3 Sortie JSON](#83-sortie-json).
-- **Les codes de sortie** indiquent ce qui s'est passé sans qu'il faille analyser de texte (voir [8.1 Codes de sortie](#81-codes-de-sortie)). Le code de sortie `1` signifie que le processus a été trouvé et présente des avertissements ; ce n'est pas un échec.
+- **`--json`** affiche le rapport complet, et un échec de recherche sous la forme `{Target, Error}`. `witr all --json` fait de même pour tous les processus, ou pour tous ceux qui correspondent à un nom ou à un filtre. Voir [8.3 Sortie JSON](#83-sortie-json).
+- **Les codes de sortie** indiquent ce qui s'est passé sans qu'il faille analyser de texte. Le code de sortie `1` signifie que le processus a été trouvé et présente des avertissements ; ce n'est pas un échec de witr. Voir [8.1 Codes de sortie](#81-codes-de-sortie).
+- **Documentation pour les agents :** [llms.txt](../llms.txt) liste toutes les pages en Markdown brut, et [witr en détail](../docs/reference.md) donne les règles exactes, toutes les structures JSON et ce que chaque système masque.
 
 Ajoutez une courte note comme celle-ci aux instructions pour agents de votre projet (`AGENTS.md`, `CLAUDE.md` ou équivalent) :
 
@@ -708,9 +742,9 @@ Pour des consignes plus complètes, installez le skill officiel : il indique à 
 
 ## 4. Utiliser witr dans GitHub Actions&nbsp;[![Action setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
-Les jobs de CI échouent souvent pour des raisons que witr explique en une commande : un port déjà pris par un conteneur de service ou par un serveur qu'une étape précédente a laissé tourner, des processus qui s'accumulent sur un runner auto-hébergé, ou un build qui lance quelque chose d'inattendu.
+Les jobs de CI échouent souvent pour des raisons que witr explique en une commande, comme un port que le serveur d'une étape précédente occupe encore, ou des processus qui s'accumulent sur un runner auto-hébergé.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) installe witr sur les runners Linux, macOS et Windows, en le vérifiant avec les sommes de contrôle de la version et, à partir de 0.4.0, avec ses attestations de build. Par exemple, pour expliquer un port occupé quand une étape échoue :
+[setup-witr](https://github.com/pranshuparmar/setup-witr) installe et vérifie witr sur les runners Linux, macOS et Windows. Par exemple, pour expliquer un port occupé quand une étape échoue :
 
 ```yaml
 steps:
@@ -725,7 +759,7 @@ steps:
 
 `|| true` empêche le code de sortie de witr lui-même de faire échouer l'étape (voir [8.1 Codes de sortie](#81-codes-de-sortie)).
 
-Sur un runner auto-hébergé, `witr all` liste ce qu'un job a laissé tourner, et pourquoi chaque processus est toujours là. Il renvoie 0 dès qu'il s'exécute, il n'a donc pas besoin de `|| true` :
+Sur un runner auto-hébergé, `witr all` liste ce qu'un job a laissé tourner, et ce qui a lancé chaque processus. Il renvoie 0 dès qu'il s'exécute, il n'a donc pas besoin de `|| true` :
 
 ```yaml
 steps:
@@ -738,41 +772,40 @@ steps:
     run: witr all --user "$(id -un)" --since 30m --short
 ```
 
-Le README de setup-witr propose d'autres recettes, comme conserver un instantané de tous les processus avec les résultats du job.
+[Le README de setup-witr](https://github.com/pranshuparmar/setup-witr#recipes) propose d'autres recettes, comme conserver un instantané de tous les processus avec les résultats du job.
 
 ---
 
 ## 5. Mode interactif (TUI)
 
-Lancer `witr` sans argument, ou avec `-i`, ouvre un tableau de bord en direct dans le terminal, avec des onglets pour les processus, les ports, les conteneurs et les verrous de fichiers (pas d'onglet Locks sous Windows). Ajoutez une cible pour l'ouvrir directement dessus : `witr -i -p 1234` sélectionne ce PID, `witr -i nginx` filtre la liste des processus, et `-o 5432`, `-c web` ou `-f /path` ouvrent l'onglet Ports, Containers ou Locks filtré sur cette cible.
+Lancer `witr` sans argument, ou avec `-i`, ouvre un tableau de bord en direct dans le terminal. Ajoutez une cible pour l'ouvrir directement dessus : `witr -i nginx`, `witr -i --port 5432`, `witr -i --container web` ou `witr -i --file <path>`.
 
-### Fonctionnalités principales :
-- **Onglet Processes** : liste en direct, triable et filtrable, de tous les processus, avec l'ascendance du processus sélectionné dans un panneau latéral.
-- **Onglet Ports** : les ports en écoute (ou, avec `a`, tous les ports), avec leurs processus propriétaires dans un panneau latéral. Entrée ouvre un propriétaire, ou le conteneur pour lequel le port est publié.
-- **Onglet Containers** : les conteneurs en cours d'exécution de tous les runtimes que witr trouve (Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, jails FreeBSD, `container` d'Apple) dans une seule liste, chacun avec une vue détaillée.
-- **Onglet Locks** : les verrous de fichiers de tout le système ; `a` ajoute tous les fichiers ouverts. Une note indique ce que l'analyse n'a pas pu couvrir, par exemple les verrous des autres utilisateurs sans sudo.
-- **Détails du processus** : l'arbre d'ascendance complet, les processus enfants, les variables d'environnement, le répertoire de travail, les sockets, les fichiers ouverts, et plus encore.
-- **Actions sur les processus** : tuer, terminer, mettre en pause, reprendre ou modifier la priorité (renice) depuis la liste ou les détails (`a`) ; la confirmation nomme d'abord le processus exact. witr refuse d'agir sur lui-même ou sur le shell, le `sudo`, le tmux ou le terminal sous lequel il s'exécute.
-- **Thème adaptatif** : les couleurs s'adaptent à un fond de terminal clair ou sombre ; `NO_COLOR` ou `--no-color` les désactive.
-- **Rafraîchissement automatique** : chaque onglet se rafraîchit tout seul, toutes les 3 secondes, en ralentissant sous forte charge.
+- **Processes :** tous les processus, avec tri et recherche, et, à côté, la source et l'ascendance du processus sélectionné.
+- **Ports :** les ports en écoute et les processus auxquels ils appartiennent ; `a` affiche tous les sockets.
+- **Containers :** les conteneurs en cours d'exécution de tous les runtimes que witr trouve, dans une seule liste.
+- **Locks :** les verrous de fichiers de tout le système ; `a` ajoute tous les fichiers ouverts. Absent sous Windows.
+- **Détails :** Entrée ouvre le rapport complet, avec les processus enfants, les fichiers ouverts et les variables d'environnement.
+- **Actions :** tuer, terminer, raccrocher (hang up), interrompre, mettre en pause ou reprendre un processus, ou modifier sa priorité (renice), après une confirmation qui le nomme. witr refuse d'agir sur lui-même ou sur le shell et le terminal dans lesquels il s'exécute. Raccrocher et interrompre n'existent pas sous Windows.
+
+Chaque onglet se rafraîchit tout seul toutes les 3 secondes, moins souvent quand la machine est trop chargée pour suivre. Les couleurs s'adaptent à un terminal clair ou sombre.
 
 ### Touches
 
 | Où | Touches |
 |-------|------|
-| Partout | `1`–`4` changent d'onglet (`1`–`3` sous Windows) ; `/` lance une recherche dans l'onglet courant (Entrée ou Échap quitte le champ de recherche) ; `q` ou Échap quitte, et Ctrl+C fonctionne toujours |
-| Listes | ↑/↓ déplacent la sélection ; Entrée ouvre le processus sélectionné, le propriétaire d'un port ou un conteneur ; Tab, Maj+Tab, ←/→ ou `h`/`l` passent de la liste à son panneau latéral (onglets Processes et Ports) ; `a` ouvre les actions (Processes), bascule entre LISTEN et ALL (Ports) ou affiche tous les fichiers ouverts (Locks) |
+| Partout | `1`–`4` changent d'onglet (`1`–`3` sous Windows) ; `/` cherche dans l'onglet courant les lignes qui contiennent tous les mots saisis, dans n'importe quel ordre (`python 8000`) ; `q` ou Échap revient en arrière ou quitte ; Ctrl+C quitte toujours |
+| Listes | ↑/↓ ou `j`/`k` déplacent la sélection ; Entrée ouvre la ligne ; Tab, ←/→ ou `h`/`l` passent de la liste à son panneau latéral et inversement ; `a` ouvre les actions (Processes), ou affiche tous les sockets (Ports) ou les fichiers ouverts (Locks) |
 | Tri (une seconde fois pour inverser) | Processes : `p` PID, `n` nom, `u` utilisateur, `c` CPU, `m` mémoire, `t` heure de démarrage · Ports : `p` port, `t` protocole, `n` adresse, `s` état · Containers : `i` ID, `n` nom, `r` runtime, `g` image, `s` statut · Locks : `p` PID, `n` processus, `t` type, `m` mode, `f` chemin |
-| Détails du processus | ↑/↓ font défiler ; ←/→, `h`/`l` ou Tab basculent entre les détails et les variables d'environnement ; `a` ouvre les actions ; Échap, `q` ou Retour arrière reviennent en arrière |
-| Actions (après `a`) | `k` tuer, `t` terminer, `p` mettre en pause, `r` reprendre, `n` renice ; puis `y` confirme, et `n` ou Échap annule. Renice demande à la place une valeur de nice (de −20 à 19) : Entrée l'applique, Échap annule |
+| Détails du processus | ↑/↓ font défiler ; Tab, ←/→ ou `h`/`l` basculent entre le rapport et les variables d'environnement ; `a` ouvre les actions |
+| Actions (après `a`) | `k` tuer, `t` terminer, `h` raccrocher (SIGHUP), `i` interrompre (SIGINT, comme Ctrl+C), `p` mettre en pause, `r` reprendre, `n` renice ; puis `y` confirme, et `n` ou Échap annule. Renice demande à la place une valeur de nice (de −20 à 19) |
 
-La souris fonctionne aussi : cliquez sur une ligne pour la sélectionner, double-cliquez pour l'ouvrir, cliquez sur un en-tête de colonne pour trier, et faites défiler avec la molette.
+La souris fonctionne aussi : cliquez pour sélectionner, double-cliquez pour ouvrir, cliquez sur un en-tête de colonne pour trier.
 
 ---
 
 ## 6. Exemples de sortie
 
-> 💡 Vous préférez apprendre en pratiquant ? Ces exemples proviennent de la machine simulée du [tutoriel interactif dans le navigateur](https://pranshuparmar.github.io/witr/?lang=fr), où vous pouvez les exécuter vous-même, sans rien installer.
+> 💡 Vous préférez apprendre en pratiquant ? Ces exemples proviennent de la machine simulée du [tutoriel interactif dans le navigateur](https://pranshuparmar.github.io/witr/?lang=fr), où vous pouvez les exécuter vous-même. Pour le vrai witr, il y a une [vraie machine Linux dans l'onglet de votre navigateur](https://pranshuparmar.github.io/tabserver/?machine=witr).
 
 ### 6.1 Requête par nom
 
@@ -792,7 +825,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -831,7 +864,7 @@ systemd (pid 1)
           └─ ngrok (pid 14290)
 ```
 
-Remarque : _la vue en arbre inclut les processus enfants directs de la cible (jusqu'à 10) et met en évidence le processus cible._
+L'arbre inclut les processus enfants directs de la cible (jusqu'à 10).
 
 ---
 
@@ -844,14 +877,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -860,7 +889,16 @@ Or explain every match:
   witr all ssh
 ```
 
-Les noms sont recherchés comme sous-chaînes, donc `ssh` trouve aussi chaque `sshd`. `witr ssh -x` ne retient que le nom complet (ou un argument complet), et `witr all ssh` explique chaque correspondance (voir [6.9](#69-tous-les-processus-witr-all)).
+witr ne vous demande de choisir que lorsque les correspondances sont des programmes distincts. Quand l'un d'eux a lancé les autres, comme un serveur lance ses workers, witr explique celui-là et indique les autres :
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+`--port` et `--file` font de même. `witr all nginx` les explique un par un.
+
+Les noms sont recherchés comme sous-chaînes, donc `ssh` trouve aussi chaque `sshd` ; `witr ssh -x` ne retient que le nom complet. [Trouver un processus](../docs/reference.md#finding-a-process) donne les règles exactes.
 
 ---
 
@@ -885,9 +923,11 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Notes       : running as root
 ```
 
-`--file` trouve les processus qui gardent un fichier ouvert : un fichier de verrou, un journal, un tube nommé, ou le serveur derrière un socket Unix (le serveur et les connexions qu'il a acceptées, pas ses clients).
+`--file` trouve les processus qui gardent un fichier ouvert : un fichier de verrou, un journal, un programme en cours d'exécution (la cause de l'erreur « Text file busy »), ou le serveur derrière un socket Unix.
 
 ---
 
@@ -919,9 +959,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 Recherche un conteneur par nom, ID, image, commande ou projet/service Compose dans tous les runtimes que witr trouve. Quand le conteneur tourne dans une VM (Docker Desktop, une machine Podman, `container` d'Apple), witr affiche à la place la vue qu'en a le runtime.
@@ -954,24 +992,33 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-Les flags de cible peuvent être répétés et combinés, les résultats suivent l'ordre dans lequel vous les avez saisis, et tous les modes de sortie fonctionnent avec plusieurs cibles. Une cible en échec affiche son erreur dans sa propre section.
+Les flags de cible peuvent être répétés et combinés, et tous les modes de sortie fonctionnent avec plusieurs cibles. Une cible en échec affiche son erreur dans sa propre section.
 
 ---
 
 ### 6.8 Avertissements, mode verbeux et JSON
 
-Les avertissements terminent le rapport standard (voir 6.6). `--warnings` n'affiche qu'eux :
+Le rapport standard se termine par les notes et les avertissements, quand il y en a. Les notes sont des faits bons à savoir, mais normaux pour beaucoup de processus, comme l'exécution en tant que root (voir 6.6). Les avertissements sont le signe que quelque chose ne va pas, et witr quitte alors avec le code `1`. `--warnings` n'affiche que les notes et les avertissements :
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on a public interface
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+Ici, Node.js a été mis à jour pendant que PM2 tournait ; PM2 exécute donc toujours l'ancienne copie.
 
 <details>
 <summary><strong><code>--verbose</code></strong> : ajoute au rapport standard le CPU, la mémoire, les E/S, les fichiers ouverts et les verrous, les descripteurs de fichiers, les threads et les processus enfants</summary>
@@ -1040,7 +1087,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1050,14 +1097,14 @@ witr --port 5000 --json
 }
 ```
 
-Toutes les structures JSON sont listées dans [8.3 Sortie JSON](#83-sortie-json).
+[8.3 Sortie JSON](#83-sortie-json) précise ce sur quoi les scripts peuvent compter.
 </details>
 
 ---
 
 ### 6.9 Tous les processus (`witr all`)
 
-`witr all` explique tous les processus en cours d'exécution à un instant donné, avec la même réponse que celle que witr donne pour un seul processus. Des noms et des filtres le restreignent aux processus correspondants, et tous les modes de sortie fonctionnent avec lui. `--summary` montre toute la machine d'un coup d'œil, en regroupant les processus selon ce qui les maintient en exécution :
+`witr all` explique tous les processus en cours d'exécution à un instant donné, ou tous ceux qui correspondent à un nom ou à un filtre. `--summary` montre toute la machine d'un coup d'œil, en regroupant les processus selon ce qui les a lancés :
 
 ```bash
 witr all --summary
@@ -1075,25 +1122,25 @@ systemd · 20 processes
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
-  pm2-deploy.service              1  PM2 v5.3.1: God
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
   systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
-`--summary --tree` dessine tous les processus sous la forme d'un seul arbre, en indiquant ce qui a lancé chacun d'eux là où cela change :
+<details>
+<summary><strong><code>--summary --tree</code></strong> : tous les processus dans un seul arbre, étiquetés avec ce qui les a lancés</summary>
+<br>
 
 ```bash
 witr all --summary --tree
@@ -1110,8 +1157,8 @@ systemd (pid 1)  init: systemd
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
+│           ├─ python3 (pid 8123)
+│           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
@@ -1122,8 +1169,8 @@ systemd (pid 1)  init: systemd
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
@@ -1131,13 +1178,14 @@ systemd (pid 1)  init: systemd
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
+</details>
 
-Sans `--summary`, chaque processus reçoit, sous un séparateur, la sortie de la commande principale, comme avec des entrées multiples : le rapport complet, ou `--short` (une ligne par processus), `--tree`, `--warnings` (seulement les processus avec des avertissements) ou `--env`. Quelques usages :
+Sans `--summary`, chaque processus a son propre rapport, ou `--short`, `--tree`, `--warnings` (seulement les processus avec des avertissements) ou `--env`. Quelques usages :
 
 ```bash
-witr all nginx                      # tous les processus nginx, là où witr nginx vous demanderait d'en choisir un
+witr all nginx                      # tous les processus nginx, pas seulement celui qui a lancé les autres
 witr all --source unknown --short   # ce que rien n'explique, une ligne par processus
 witr all --listening                # tout ce qui écoute, et pourquoi cela tourne
 witr all --user postgres --since 1h # les processus d'un utilisateur lancés dans la dernière heure
@@ -1145,7 +1193,7 @@ witr all --parent 1234 --tree       # tout ce qu'un processus a lancé, directem
 witr all --json | gzip > snapshot.json.gz   # un instantané à conserver et à examiner plus tard
 ```
 
-witr ne conserve aucun historique : stocker et comparer les instantanés vous revient. Voir [7.1](#71-witr-all) pour les filtres.
+witr ne conserve aucun historique : stocker et comparer les instantanés vous revient. Les filtres sont décrits en [7.1](#71-witr-all).
 
 ---
 
@@ -1156,6 +1204,7 @@ witr ne conserve aucun historique : stocker et comparer les instantanés vous re
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1166,18 +1215,13 @@ witr ne conserve aucun historique : stocker et comparer les instantanés vous re
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
-Les arguments positionnels sont des noms de processus, recherchés comme sous-chaînes. Un processus est d'abord recherché par son propre nom, et par sa ligne de commande (le nom d'un script, un argument) seulement si aucun processus ne porte ce nom. `--exact` ne retient qu'un nom complet, ou un argument ou un segment de chemin complet (`app.py` dans `/srv/app.py`).
-
-`--pid`, `--port` et `--container` acceptent aussi des listes séparées par des virgules (`--pid 1234,5678`) ; `--file` prend un seul chemin par flag, car un chemin peut contenir une virgule.
-
-`--container` cherche une correspondance avec le nom, l'image, la commande, le projet ou le service Compose d'un conteneur, ou avec son ID (ou un préfixe d'au moins 4 caractères). Quand seuls des conteneurs arrêtés correspondent, witr les nomme (code de sortie `2`). Chaque runtime dispose de 10 secondes pour répondre ; si l'un d'eux ne répond pas et que rien d'autre ne correspond, witr indique qu'il ne peut pas conclure (code de sortie `5`) plutôt que d'affirmer qu'aucun conteneur n'existe.
-
-Sans cible, witr ouvre la TUI. Sans terminal (un script, un pipe, la CI), ou avec un mode de sortie comme `--json` mais sans cible, il quitte avec le code `4` et demande une cible ; `-i` combiné à un mode de sortie quitte aussi avec le code `4`.
-
-La couleur n'est utilisée que lorsque la sortie est un terminal. `--no-color`, ou une variable d'environnement `NO_COLOR` de valeur quelconque, la désactive, y compris dans la TUI.
+- **Les noms** sont recherchés comme sous-chaînes, d'abord dans les noms de processus, et dans les lignes de commande seulement si aucun processus ne porte ce nom.
+- **Listes :** `--pid`, `--port` et `--container` acceptent aussi des valeurs séparées par des virgules (`--pid 1234,5678`). `--file` prend un seul chemin par flag, car un chemin peut contenir une virgule.
+- **Sans cible**, witr ouvre la TUI. Dans un script, un pipe ou la CI, ou avec un mode de sortie comme `--json`, c'est en revanche une erreur (code de sortie `4`).
+- **La couleur** n'est utilisée que dans un terminal. `--no-color` ou une variable d'environnement `NO_COLOR` la désactive. `--force-color` la conserve dans un pipe, pour un pager (`witr nginx --force-color | less -R`) ou pour l'aperçu de [fzf ou skim](../docs/reference.md#fzf-and-skim).
 
 ### 7.1 `witr all`
 
@@ -1186,6 +1230,7 @@ La couleur n'est utilisée que lorsque la sortie est un terminal. `--no-color`, 
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1203,13 +1248,10 @@ La couleur n'est utilisée que lorsque la sortie est un terminal. `--no-color`, 
       --warnings            show only processes with warnings
 ```
 
-- Les arguments positionnels sont des noms de processus, recherchés comme dans la commande principale.
-- Un filtre répété retient les processus qui correspondent à l'une de ses valeurs (`--user root --user www-data`) ; des filtres différents doivent tous correspondre. Une valeur vide (`--pid "$PID"` avec `PID` non défini) est une erreur (code de sortie `4`), jamais un filtre qui correspondrait silencieusement à tout.
-- Les noms, `--pid`, `--port`, `--file` et `--container` sélectionnent les processus en amont, donc `witr all nginx` coûte à peu près autant que `witr nginx`.
-- `--container` prend tous les processus du conteneur. Ceux-ci doivent tourner sur cet hôte (Linux, jails FreeBSD) ; pour un conteneur dans une VM (Docker Desktop, macOS, Windows), utilisez `witr --container <name>`.
-- `--port` trouve ce que `witr --port` trouve, y compris le conteneur derrière un port publié.
-- `--warnings` restreint toujours aux processus avec des avertissements, quelle que soit la vue ; `--summary --tree` dessine un seul arbre.
-- witr lui-même et les threads du noyau sont exclus. Les processus illisibles sont listés à la fin (`Not read`), et une `Note` signale quand un filtre risque de manquer des processus faute d'accès, ou nomme un `--user` qui n'existe pas ou un `--parent` qui ne tourne pas.
+- Un filtre répété retient les processus qui correspondent à l'une de ses valeurs (`--user root --user www-data`) ; des filtres différents doivent tous correspondre.
+- Une valeur vide (`--pid "$PID"` avec `PID` non défini) est une erreur, jamais un filtre qui correspondrait silencieusement à tout.
+- `--container` exige que les processus du conteneur tournent sur cet hôte (Linux, FreeBSD). Pour un conteneur dans une VM (Docker Desktop, macOS, Windows), utilisez `witr --container <name>`.
+- witr lui-même et les threads du noyau sont exclus. Les processus illisibles sont listés à la fin.
 
 ---
 
@@ -1217,105 +1259,71 @@ La couleur n'est utilisée que lorsque la sortie est un terminal. `--no-color`, 
 
 ### 8.1 Codes de sortie
 
-witr renvoie des codes de sortie significatifs, utilisables dans les scripts, les pipelines de CI et la supervision :
-
 | Code | Signification |
 |------|---------|
-| 0 | OK : processus trouvé, aucun avertissement |
+| 0 | OK : processus trouvé, aucun avertissement (il peut avoir des notes) |
 | 1 | Avertissements : processus trouvé, mais avec un ou plusieurs avertissements |
-| 2 | Introuvable : aucun processus, service ou conteneur correspondant |
-| 3 | Permission refusée : privilèges insuffisants (réessayez avec sudo ; voir [9.2](#92-remarque-sur-les-permissions)) |
-| 4 | Entrée invalide : arguments incorrects ou correspondance ambiguë |
+| 2 | Introuvable : aucun processus, service ou conteneur correspondant, ou aucun que vous ayez le droit de voir (le message le précise alors) |
+| 3 | Permission refusée : privilèges insuffisants, ou runtime de conteneurs qui vous refuse l'accès (réessayez avec sudo ; voir [9.2](#92-remarque-sur-les-permissions)) |
+| 4 | Entrée invalide : arguments incorrects, ou plusieurs programmes distincts correspondent |
 | 5 | Erreur interne : une défaillance inattendue s'est produite, ou un runtime de conteneurs n'a pas répondu à temps |
-| 6 | Cause inconnue : processus trouvé, mais ce qui l'a lancé ne peut pas être retracé (ses avertissements expliquent pourquoi). Non utilisé sous Windows, où cette situation est courante |
+| 6 | Cause inconnue : processus trouvé, mais ce qui l'a lancé ne peut pas être retracé (ses avertissements expliquent pourquoi) |
 
 Avec plusieurs cibles, le résultat le plus grave l'emporte. « Cause inconnue » se classe au-dessus des avertissements, mais en dessous de tous les échecs (2 à 5).
 
-`witr all` renvoie `0` dès qu'il s'est exécuté, car presque toutes les machines ont un processus avec des avertissements. Il renvoie `2` quand ses noms, `--pid`, `--port`, `--file` ou `--container` ne correspondent à aucun processus (`3` quand ce processus vous est peut-être masqué), `4` en cas d'entrée invalide, et `5` (ou `3`) quand il ne peut pas lire la liste des processus. Avec `--json`, stdout contient toujours le document d'instantané, avec la raison dans `Errors`.
-
-#### Exemple d'utilisation :
-
-```bash
-witr nginx --short
-case $? in
-  0) echo "All clear" ;;
-  1) echo "Warnings detected" ;;
-  2) echo "Process not running" ;;
-  3) echo "Need elevated privileges" ;;
-  4) echo "Invalid input or ambiguous match" ;;
-  5) echo "Internal error" ;;
-  6) echo "Cannot tell what started it" ;;
-esac
-```
+`witr all` renvoie `0` dès qu'il s'est exécuté, avec ou sans avertissements. Il renvoie `2` quand ses noms, `--pid`, `--port`, `--file` ou `--container` ne correspondent à rien (`3` quand ce que vous avez demandé vous est peut-être masqué), `4` en cas d'entrée invalide, et `5` ou `3` quand il ne peut pas lire la liste des processus.
 
 ---
 
 ### 8.2 Sections du rapport standard
 
-#### Cible
-
-Ce que l'utilisateur a demandé.
-
-#### Processus
-
-L'exécutable, le PID, l'utilisateur, la commande, l'heure de démarrage et le nombre de redémarrages (fourni par systemd ou par le runtime du conteneur, avec la politique de redémarrage du conteneur), et, pour un processus dans un conteneur, son conteneur, son image, ses ports publiés et son projet Compose. Sous Windows, l'utilisateur est suivi du niveau d'intégrité lorsque celui-ci n'est pas le niveau normal Medium (`(elevated)` pour un administrateur) ; sous Linux, une ligne `Security` indique le profil AppArmor ou le contexte SELinux d'un processus confiné.
-
-Les heures sont affichées dans le fuseau horaire local ; `TZ` permet d'en choisir un autre (`Europe/Berlin`, ou une règle POSIX comme `UTC+3`), sauf sous Windows.
-
-#### Pourquoi il existe
-
-Une chaîne d'ascendance causale qui montre comment le processus en est venu à exister.
-C'est l'apport central de witr.
-
-Quand le processus qui l'a lancé s'est terminé, la chaîne marque la rupture par `? (original parent exited)` au lieu d'attribuer le lancement au processus qui l'a adopté.
+| Section | Ce qu'elle montre |
+|---------|---------------|
+| **Process** | Nom, PID, utilisateur, commande, heure de démarrage et état de santé (`zombie`, `stopped`, `high-cpu`, `high-mem`). Selon le cas : les redémarrages avec la politique de redémarrage, le conteneur avec son image, ses ports et son projet Compose, et la façon dont le processus est confiné (AppArmor, SELinux, App Sandbox, elevated, …) |
+| **Why It Exists** | La chaîne de processus qui a mené à celui-ci. `? (original parent exited)` indique où un maillon a disparu, au lieu d'attribuer le lancement à ce qui a adopté le processus |
+| **Source** | Ce qui a lancé le processus ou le gère, avec le fichier d'unité, la planification et le réglage de redémarrage s'il y en a |
+| **Logs** | Où lire ses journaux : les fichiers dans lesquels va sa sortie, ou la commande qui les affiche, comme `journalctl -u nginx.service` |
+| **Contexte** | Répertoire de travail, dépôt et branche Git, et sockets : d'abord ceux en écoute, puis les connexions sous la forme `local → remote` |
+| **Notes** | Des faits normaux pour beaucoup de processus |
+| **Warnings** | Des signes que quelque chose ne va pas |
 
 #### Source
 
-Le système principal responsable du lancement ou de la supervision du processus (au mieux).
+witr désigne une seule source principale :
 
-Exemples :
-
-- unité systemd, avec les informations de planification pour les services déclenchés par un timer (Linux)
-- service launchd, avec les détails de planification ou de déclenchement (macOS)
-- session SSH (avec l'IP distante et le terminal)
-- conteneur docker
+- unité systemd, job launchd, service Windows ou service rc.d de FreeBSD
+- conteneur (Docker, Podman, Kubernetes et d'autres), ou bac à sable Snap/Flatpak (Linux)
 - gestionnaire de processus (pm2, supervisord, runit, s6, circus, monit, god, nssm)
 - tâche cron
-- shell interactif (détecte les sessions tmux/screen)
-- bac à sable Snap/Flatpak (Linux)
+- session SSH, avec l'IP distante et le terminal
+- shell interactif, avec sa session tmux ou screen
+- `unknown`, quand le processus qui l'a lancé s'est terminé et que rien d'autre ne l'explique
 
-Une tâche cron, ou un programme qu'un gestionnaire de processus maintient en exécution, est attribué à cron ou à ce gestionnaire ; la description indique ce qui exécute le gestionnaire (par exemple `which systemd runs as cron.service`).
-
-Une ligne **Logs** indique où lire les journaux de la source : `journalctl` pour systemd, la commande `logs` du runtime pour un conteneur, les fichiers de sortie d'un job launchd ou le journal unifié, l'Observateur d'événements pour les services Windows, `/var/log/messages` pour rc.d, le journal de cron, `pm2 logs <app>` ou `supervisorctl tail <program>`.
-
-Une seule **source principale** est retenue. Si le parent d'origine s'est terminé et que rien dans le processus lui-même (son conteneur, son unité de service, sa session ou son job launchd) ne l'explique, la source est `unknown` plutôt qu'une supposition ; lorsque init est la source, elle reste `init`, avec la précision qu'init n'a fait que l'adopter.
-
-#### Contexte (au mieux)
-
-- Répertoire de travail
-- Nom et branche du dépôt Git
-- Sockets : d'abord les sockets en écoute, chacun avec le nombre de connexions qu'il a acceptées, puis les autres sockets ; une connexion s'affiche sous la forme `local → remote`
-- Liaison publique ou privée
+Les réglages de redémarrage (`Restart=` de systemd, KeepAlive de launchd, les actions de récupération d'un service Windows, la politique d'un conteneur) sont affichés tels qu'ils sont enregistrés. Ils ne garantissent pas qu'un processus tué revienne.
 
 #### Avertissements
 
-Observations non bloquantes :
+Un seul d'entre eux suffit pour que witr quitte avec le code `1` (ou `6` quand ce qui a lancé le processus ne peut pas être retracé) :
 
-- Le processus est un zombie (defunct) ou est arrêté (état T ; suspendu sous Windows)
-- Le processus consomme beaucoup de CPU (plus de 2 heures de temps CPU au total) ou de mémoire (> 1 Go de RSS)
-- Le processus écoute sur une interface publique (0.0.0.0 ou ::)
-- Le processus s'exécute en tant que root
-- Capacités Linux dangereuses sur un processus non root (CAP_SYS_ADMIN, CAP_SYS_PTRACE, etc.)
-- Le service ou le conteneur a redémarré plus de 5 fois
-- Aucun superviseur ni gestionnaire de services connu n'a été détecté
-- Le processus parent d'origine s'est terminé, donc ce qui a lancé le processus ne peut pas être retracé (affiché à la place de l'avertissement précédent)
-- Le processus tourne depuis plus de 90 jours
-- Le processus s'exécute depuis un répertoire de travail suspect (`/tmp` ou `/var/tmp`, ou `/` pour un processus qu'aucun gestionnaire de services n'a lancé)
-- Le processus exécute un binaire situé dans un répertoire temporaire (`/tmp`, `/var/tmp` ou `/dev/shm`)
-- Aucun healthcheck n'est configuré pour le conteneur
-- Le nom du service et le nom du processus ne correspondent pas (sauf pour les services Windows, dont les noms ne sont pas des noms de programmes)
-- Le processus s'exécute à partir d'un binaire supprimé
-- Indices d'injection de bibliothèque (`LD_PRELOAD` sous Linux et FreeBSD, `DYLD_*` sous macOS)
+- Processus zombie (defunct) ou arrêté
+- Service ou conteneur redémarré plus de 5 fois
+- Aucun superviseur ni gestionnaire de services connu
+- Processus parent d'origine terminé
+- Exécutable situé dans un répertoire temporaire, ou supprimé depuis le lancement
+- Variable `LD_PRELOAD` (Linux, FreeBSD) ou `DYLD_*` (macOS) définie, ce qui peut servir à injecter une bibliothèque
+
+#### Notes
+
+Elles ne changent pas le code de sortie :
+
+- Exécution en tant que root, ou avec des capacités élevées (Linux)
+- Écoute sur toutes les interfaces
+- Répertoire de travail inhabituel (`/tmp`, `/var/tmp`, ou `/` sans gestionnaire de services)
+- Plus de 2 heures de temps CPU consommées, plus de 1 Go de mémoire utilisée, ou plus de 90 jours d'exécution
+- Aucun healthcheck configuré pour son conteneur
+- Processus suspendu (Windows)
+
+[Lire le rapport](../docs/reference.md#reading-the-report) explique chaque partie en détail.
 
 ---
 
@@ -1324,137 +1332,85 @@ Observations non bloquantes :
 `--json` est destiné aux scripts et aux outils, et sa sortie constitue un contrat :
 
 - **Stable :** les noms des champs, leur signification et leurs types. Les nouvelles versions peuvent ajouter des champs ; ignorez donc ceux que vous ne reconnaissez pas.
-- **Hors contrat :** l'ordre des champs, les espaces et la formulation du texte destiné aux humains (`Error`, `Note`, `Description` et messages d'avertissement). Fiez-vous aux champs et aux codes de sortie, pas aux phrases.
-- **Les valeurs vides** peuvent être `null`, une liste vide, ou absentes.
-- **Les changements incompatibles** (renommer, supprimer un champ ou en changer le type) ne sont publiés que dans une version dont les notes de version les signalent. Un test fige chaque champ de chaque structure, si bien qu'un renommage accidentel fait échouer le build.
+- **Hors contrat :** l'ordre des champs, les espaces et la formulation des messages (`Error`, `Note`, `Notes`, `Description`, avertissements). Fiez-vous aux champs et aux codes de sortie, pas aux phrases.
+- **Les valeurs vides** peuvent être `null`, une liste vide, ou absentes. Un nombre absent est un nombre que witr n'a pas pu lire ou que le système ne fournit pas ; 0 est un vrai 0.
+- **Les changements incompatibles** ne sont publiés que dans une version dont les notes de version les signalent.
 
 | Commande | Sortie |
 |---------|--------|
-| `witr <target> --json` | Le rapport complet : `Target`, `Process`, `Ancestry`, `Source`, `Warnings` et le reste. Les variables d'environnement sont omises : utilisez `--env --json` |
-| `--short --json` | Une liste de `{PID, Command}` du haut de la chaîne jusqu'au processus, avec `PPID` et `ParentExited` là où le processus qui l'a lancé s'est terminé ; l'entrée du processus lui-même indique aussi la `Target` à laquelle elle répond |
-| `--tree --json` | `{Target, Ancestry, Children}`, chacun étant une liste des mêmes entrées |
-| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
-| `--env --json` | `{Target, PID, Process, Command, Env}` |
-| Un conteneur dont les processus ne sont pas visibles | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}` ; ici, `Target` est un libellé texte (`container <name>` ou `port <n>`), et non `{Type, Value}` |
-| Une recherche en échec | `{Target, Error}`, plus `Matches` quand la cible était ambiguë |
-| Plusieurs cibles | Une liste des structures ci-dessus, une entrée par cible, dans l'ordre donné |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes` contient une entrée par processus, dans l'ordre des PID, avec la structure du mode utilisé (celles de `--short`, `--tree`, `--warnings` et `--env` sans `Target` ; dans le rapport complet, `Target` est le PID). `Total` compte tous les processus avant filtrage ; `Errors` liste les processus qui n'ont pas pu être lus (`{PID, Command, Error}`), les cibles qui n'ont rien trouvé (`{Target, Error}`), ou la raison pour laquelle l'exécution n'a pas pu démarrer ; `Notes` indique ce que les résultats peuvent manquer faute d'accès |
-| `witr all --summary --json` | La même chose, avec `Sources` à la place de `Processes` : un `{Type, Name, Count, PIDs, WarningPIDs, Commands}` par source |
-| `witr all --summary --tree --json` | La même chose, avec `Tree` à la place de `Processes` : des `{PID, Command, Source, Warnings, Children}` imbriqués, avec `PPID` et `ParentExited` là où le parent s'est terminé, et `Context` sur les ancêtres affichés uniquement pour relier les processus correspondants |
+| `witr <target> --json` | Le rapport complet : `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` et le reste. Les variables d'environnement sont omises : utilisez `--env --json` |
+| `--short`, `--tree`, `--warnings` ou `--env` avec `--json` | Seulement cette partie du rapport |
+| Une recherche en échec | `{Target, Error}`, plus `Matches` quand plusieurs programmes correspondent |
+| Plusieurs cibles | Une liste, une entrée par cible, dans l'ordre donné |
+| `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}` ; avec `--summary`, `Sources` à la place de `Processes`, et avec `--summary --tree`, `Tree` |
+
+[Structures JSON](../docs/reference.md#json-shapes) les détaille toutes.
 
 ---
 
 ## 9. Plateformes prises en charge
 
-- **Linux** (x86_64, arm64, loong64) - Prise en charge complète des fonctionnalités (`/proc`).
-- **macOS** (x86_64, arm64) - Utilise `ps`, `lsof`, `netstat`, `sysctl`, `launchctl`.
-- **Windows** (x86_64, arm64) - API Win32 natives (ToolHelp32, PSAPI, Service Control Manager). Aucune dépendance à PowerShell ni à WMI.
-- **FreeBSD** (x86_64, arm64) - Lit les tables de processus du noyau (`kern.proc.*`, `kern.lockf`) et utilise `ps`, `sockstat`, `netstat`, `jls`, `service`.
-
----
+- **Linux :** x86_64, arm64, loong64, x86 32 bits, ARM 32 bits (ARMv6 et versions ultérieures)
+- **macOS, Windows, FreeBSD :** x86_64, arm64
 
 ### 9.1 Matrice de compatibilité des fonctionnalités
 
+#### Sur tous les systèmes
+
 | Fonctionnalité | Linux | macOS | Windows | FreeBSD | Remarques |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
-| **Sélection des processus** |
-| Par nom | ✅ | ✅ | ✅ | ✅ | |
-| Par PID | ✅ | ✅ | ✅ | ✅ | |
-| Par port | ✅ | ✅ | ✅ | ✅ | |
-| Par fichier | ✅ | ✅ | ✅ | ✅ | |
-| Par conteneur | ✅ | ✅ | ✅ | ✅ | Nécessite la CLI du runtime dans le PATH. |
-| Entrées multiples ou mixtes | ✅ | ✅ | ✅ | ✅ | |
-| Correspondance exacte | ✅ | ✅ | ✅ | ✅ | |
-| Ligne de commande complète | ✅ | ✅ | ✅ | ✅ | |
-| Heure de démarrage du processus | ✅ | ✅ | ✅ | ✅ | |
-| Répertoire de travail | ✅ | ✅ | ✅ | ✅ | |
-| Variables d'environnement | ✅ | ⚠️ | ⚠️ | ✅ | macOS garde privées celles de ses propres programmes (`/bin/zsh`) ; Windows garde celles des processus protégés, même vis-à-vis des administrateurs. |
-| **Réseau** |
-| Ports en écoute | ✅ | ✅ | ✅ | ✅ | |
-| Connexions (extrémité distante) | ✅ | ✅ | ✅ | ✅ | |
-| Adresses de liaison | ✅ | ✅ | ✅ | ✅ | |
-| Résolution port → PID | ✅ | ✅ | ✅ | ✅ | |
-| Repli port → conteneur | ✅ | ✅ | ✅ | ✅ | Un port détenu par le PID 1 (activation par socket), par un redirecteur de ports de conteneurs (`docker-proxy`, Docker Desktop, Podman, RootlessKit) ou par aucun processus est rattaché au service ou au conteneur qui se trouve derrière. |
-| **Détection des services** |
-| Gestionnaire de services | ✅ | ✅ | ✅ | ✅ | Linux : systemd, macOS : launchd, Windows : Services, FreeBSD : rc.d |
-| Description du service | ✅ | ✅ | ✅ | ✅ | Linux : `Description`, macOS : `Comment`, Windows : `Display Name`, FreeBSD : en-tête `rc` |
-| Source de configuration | ✅ | ✅ | ✅ | ✅ | Linux : fichier d'unité, macOS : plist, Windows : clé de registre, FreeBSD : script rc |
-| Emplacement des journaux | ✅ | ✅ | ✅ | ✅ | Linux : journalctl, macOS : fichiers de sortie launchd ou journal unifié, Windows : Observateur d'événements, FreeBSD : `/var/log/messages` ; conteneurs et PM2 partout. |
-| Superviseur | ✅ | ✅ | ✅ | ✅ | |
-| Conteneurs | ✅ | ✅ | ✅ | ✅ | Docker (avec Compose), Podman, nerdctl, Kubernetes (crictl), containerd ; Colima sur macOS et Linux ; Incus, LXC et LXD sur Linux ; jails sur FreeBSD ; `container` d'Apple sur macOS. |
-| Détection des sessions SSH | ✅ | ✅ | ✅ | ✅ | Détecte l'IP distante et le terminal. |
-| Détection tmux/screen | ✅ | ✅ | ❌ | ✅ | Affiche le nom de la session dans la source. |
-| Détection des planifications | ✅ | ✅ | ❌ | ❌ | Linux : timers systemd, macOS : intervalles et calendrier launchd. |
-| Nombre de redémarrages | ✅ | ⚠️ | ⚠️ | ⚠️ | Services systemd sous Linux ; conteneurs partout où tournent Docker, Podman, nerdctl ou Kubernetes. Sous FreeBSD, uniquement les conteneurs Podman de root recherchés avec `--container`. |
-| Détection du parent terminé | ✅ | ✅ | ⚠️ | ✅ | Windows marque la rupture sans émettre d'avertissement, car ses lanceurs se terminent couramment. |
-| Détection Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
-| **Santé et diagnostic** |
-| Détection de l'utilisation CPU | ✅ | ✅ | ✅ | ✅ | |
-| Détection de l'utilisation mémoire | ✅ | ✅ | ✅ | ✅ | |
-| Détection de l'état de santé | ✅ | ✅ | ✅ | ✅ | |
-| Fichiers ouverts / handles | ✅ | ⚠️ | ⚠️ | ✅ | macOS et Windows : nombre uniquement. |
-| Verrous de fichiers | ✅ | ✅ | ❌ | ✅ | macOS : sans l'accès complet au disque, les fichiers des dossiers protégés (Bureau, Documents, Téléchargements, iCloud), d'autres volumes ou de systèmes de fichiers réseau ne sont pas vérifiés ; une note les compte. FreeBSD : 13.2 et versions ultérieures. |
-| Détection des binaires supprimés | ✅ | ✅ | ✅ | ✅ | Avertit si l'exécutable a disparu. |
-| Avertissements sur les capacités | ✅ | ❌ | ❌ | ❌ | Avertit des capacités dangereuses sur les processus non root. |
-| Contexte de sécurité | ✅ | ❌ | ✅ | ❌ | Linux : profil AppArmor ou contexte SELinux ; Windows : niveau d'intégrité (elevated, system, low). |
-| **Contexte** |
-| Détection du dépôt et de la branche Git | ✅ | ✅ | ✅ | ✅ | |
-| **Mode interactif (TUI)** |
-| Onglet Processes | ✅ | ✅ | ✅ | ✅ | |
-| Onglet Ports | ✅ | ✅ | ✅ | ✅ | |
-| Onglet Containers | ✅ | ✅ | ✅ | ✅ | |
-| Onglet Locks | ✅ | ✅ | ❌ | ✅ | La bascule (`a`) affiche tous les fichiers ouverts. |
-| Détails du processus | ✅ | ✅ | ✅ | ✅ | |
-| Actions sur les processus | ✅ | ✅ | ✅ | ✅ | Windows : terminer revient à tuer ; renice définit la classe de priorité. |
+| Recherche par nom, PID, port, fichier ou conteneur | ✅ | ✅ | ✅ | ✅ | Plusieurs à la fois, dans n'importe quelle combinaison |
+| Tous les processus à la fois (`witr all`) | ✅ | ✅ | ✅ | ✅ | |
+| Ascendance, parents terminés | ✅ | ✅ | ✅ | ✅ | |
+| Ligne de commande, heure de démarrage, répertoire de travail | ✅ | ✅ | ✅ | ✅ | |
+| Dépôt et branche Git | ✅ | ✅ | ✅ | ✅ | |
+| Ports en écoute, connexions | ✅ | ✅ | ✅ | ✅ | |
+| Ports de conteneurs publiés | ✅ | ✅ | ✅ | ✅ | Rattachés au conteneur qui se trouve derrière |
+| Gestionnaire de services | ✅ | ✅ | ✅ | ✅ | systemd, launchd, Services Windows, rc.d ; avec le fichier d'unité, le plist, la clé de registre ou le script rc |
+| Gestionnaires de processus | ✅ | ✅ | ✅ | ✅ | PM2, supervisord, runit, s6, NSSM et d'autres |
+| Conteneurs | ✅ | ✅ | ✅ | ✅ | Docker, Podman, nerdctl et Kubernetes (crictl) via leurs propres commandes ; Colima sur Linux et macOS ; Incus, LXC et LXD sur Linux ; jails sur FreeBSD ; `container` d'Apple sur macOS |
+| Sessions SSH | ✅ | ✅ | ✅ | ✅ | |
+| CPU, mémoire, état de santé | ✅ | ✅ | ✅ | ✅ | |
+| Confinement du processus | ✅ | ✅ | ✅ | ✅ | AppArmor ou SELinux ; App Sandbox, hardened runtime ; niveau d'intégrité ; Capsicum, étiquette MAC |
+| Avertissements et notes, sortie JSON | ✅ | ✅ | ✅ | ✅ | |
+| Onglets Processes, Ports et Containers (TUI) | ✅ | ✅ | ✅ | ✅ | |
 
-**Légende :** ✅ Prise en charge complète | ⚠️ Prise en charge partielle ou limitée | ❌ Non disponible
+#### Selon le système
 
----
+| Fonctionnalité | Linux | macOS | Windows | FreeBSD | Remarques |
+|---------|:-----:|:-----:|:-------:|:-------:|-------|
+| Tâches cron | ✅ | ✅ | ❌ | ✅ | |
+| Planifications | ✅ | ✅ | ❌ | ❌ | Timers systemd, intervalles et calendriers launchd |
+| Réglage de redémarrage | ✅ | ✅ | ✅ | ❌ | `Restart=` de systemd, KeepAlive de launchd, actions de récupération de Windows. La politique de redémarrage d'un conteneur, partout |
+| Nombre de redémarrages | ✅ | ⚠️ | ⚠️ | ⚠️ | Services systemd sous Linux, conteneurs partout. Sous FreeBSD, uniquement les conteneurs Podman de root recherchés avec `--container` |
+| Emplacement des journaux | ✅ | ✅ | ⚠️ | ✅ | Windows : l'Observateur d'événements pour les services, mais pas les fichiers dans lesquels un processus écrit |
+| Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
+| Nom de la session tmux/screen | ✅ | ✅ | ❌ | ✅ | |
+| Variables d'environnement | ✅ | ⚠️ | ⚠️ | ✅ | macOS garde privées celles de ses propres programmes, Windows celles des processus protégés |
+| Capacités élevées | ✅ | ❌ | ❌ | ❌ | |
+| Fichiers ouverts (`--verbose`) | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS : le nombre et les dix premiers. Windows et FreeBSD : le nombre |
+| Verrous de fichiers, onglet Locks | ✅ | ✅ | ❌ | ✅ | macOS : certains dossiers nécessitent l'accès complet au disque. FreeBSD : 13.2 et versions ultérieures |
+| Actions sur les processus (TUI) | ✅ | ✅ | ⚠️ | ✅ | Windows : terminer revient à tuer, et raccrocher et interrompre n'existent pas |
+
+✅ Prise en charge complète | ⚠️ Prise en charge partielle | ❌ Non disponible
 
 ### 9.2 Remarque sur les permissions
 
-#### Linux/FreeBSD
-
-witr inspecte des répertoires système dont l'accès peut nécessiter des permissions élevées.
-
-Si vous ne voyez pas les informations attendues, essayez d'exécuter witr avec sudo :
+witr fonctionne sans root, mais le système peut lui masquer les processus des autres utilisateurs. Quand cela affecte la réponse, witr le dit (souvent avec le code de sortie `3`), et l'exécuter avec `sudo`, ou depuis un terminal lancé en tant qu'**administrateur** sous Windows, montre le reste :
 
 ```bash
 sudo witr [your arguments]
 ```
 
-Sous Linux sans root, pour un port détenu par le processus d'un autre utilisateur, witr indique à quel utilisateur il appartient, mais pas le processus ; et quand aucun processus visible pour vous ne détient un fichier qui ne vous appartient pas, witr indique que le processus d'un autre utilisateur le détient peut-être (code de sortie `3`). FreeBSD montre les sockets de tous les utilisateurs sans root, sauf si `security.bsd.see_other_uids` ou `see_other_gids` vaut 0, ou si `see_jail_proc` vaut 0 pendant qu'une jail tourne : witr indique alors quels sockets il ne peut pas voir et quitte avec le code `2` (sudo permet de vérifier). Avec root, un port qu'aucun processus ne détient est signalé comme introuvable (code de sortie `2`) : sous WSL, il s'agit généralement d'un processus d'une autre distribution, puisque toutes les distributions partagent le même réseau. Les conteneurs Podman et nerdctl rootless appartiennent à l'utilisateur qui les exécute : sous `sudo`, witr interroge le runtime de cet utilisateur en plus de celui de root, et, en tant que root sans `sudo`, le runtime de chaque utilisateur qui a des conteneurs rootless en cours d'exécution. Sous FreeBSD, où Podman n'a pas de mode rootless, witr n'exécute Podman qu'en tant que root.
+- **`witr: command not found` avec sudo :** sudo ne cherche pas dans le dossier où se trouve witr (souvent `~/go/bin`). Donnez le chemin complet : `sudo "$(command -v witr)" [your arguments]`.
+- **Dans un conteneur,** root ne voit généralement pas non plus les processus des autres utilisateurs. Démarrez le conteneur avec `--cap-add SYS_PTRACE`.
+- **Sous macOS,** certains processus système restent privés même avec sudo. macOS 27 masque aussi les sockets des autres utilisateurs à un witr que vous avez compilé vous-même (`go install`), alors qu'un binaire publié les voit normalement sans sudo.
+- **Conteneurs avec sudo :** witr interroge votre propre Podman ou nerdctl rootless en plus de celui de root.
 
-Dans un conteneur, root s'exécute généralement sans `CAP_SYS_PTRACE` ; Linux lui masque donc les détails des processus des autres utilisateurs, comme à n'importe qui d'autre. witr nomme alors cette capacité au lieu de sudo (code de sortie `3`). Démarrez le conteneur avec `--cap-add SYS_PTRACE` pour que witr voie tous les processus.
+> [!WARNING]
+> Ne laissez personne exécuter witr avec `sudo` sans mot de passe, à moins d'être prêt à lui confier les droits root : son mode interactif peut arrêter ou mettre en pause n'importe quel processus.
 
-#### macOS
-
-Certaines opérations peuvent nécessiter des permissions élevées :
-
-```bash
-sudo witr [your arguments]
-```
-
-Remarque : en raison de la protection de l'intégrité du système (SIP) de macOS, certains détails des processus système peuvent rester inaccessibles, même avec sudo.
-
-Sans root, witr lit lui-même les tables de sockets de macOS ; il voit donc les sockets en écoute de tous les utilisateurs. macOS 27 les masque à une copie de witr dont la signature est seulement ad hoc ou auto-signée (une copie issue de `go install` ou de `go build`, ou re-signée), à une copie lancée sous un programme signé ad hoc (comme un tmux compilé par Homebrew), et au build Intel exécuté sous Rosetta (utilisez le build arm64) ; witr indique alors que les sockets des autres utilisateurs sont masqués (code de sortie `3`). macOS garde aussi privés les environnements de ses propres programmes (comme `/bin/zsh`), et `--env` le signale.
-
-#### Exécuter witr en tant que root (Linux, macOS, FreeBSD)
-
-En tant que root, witr n'exécute des programmes auxiliaires comme `docker`, `crictl` ou `tmux` en tant que root que depuis des dossiers que seul root peut modifier, en ignorant les copies situées dans le dossier de Homebrew ou dans votre répertoire personnel. À défaut d'une telle copie, il les exécute sous l'identité de l'utilisateur qui a lancé `sudo` (et, sans `sudo`, ne les exécute pas du tout). Sur un Mac, cela signifie qu'avec `sudo`, le `docker` de Docker Desktop s'exécute sous votre identité, celle à laquelle appartiennent vos conteneurs.
-
-Ne laissez personne exécuter witr avec `sudo` sans mot de passe, à moins d'être prêt à lui confier les droits root : son mode interactif peut arrêter ou mettre en pause n'importe quel processus.
-
-#### Windows
-
-Pour voir les détails des processus des autres utilisateurs et des services système, lancez le terminal en tant qu'**administrateur**.
-
-```powershell
-# À exécuter dans un PowerShell administrateur
-.\witr.exe [your arguments]
-```
-
-Windows n'indique pas si un socket UDP est connecté ; un socket UDP sur le port 49152 ou au-delà, la plage que Windows attribue aux clients, n'est donc pas compté comme en écoute (pas d'avertissement d'interface publique, pas de correspondance avec `witr all --listening`).
+[Ce que witr peut voir](../docs/reference.md#what-witr-can-see) décrit ce que chaque système masque et la façon dont witr exécute des programmes auxiliaires en tant que root.
 
 ---
 

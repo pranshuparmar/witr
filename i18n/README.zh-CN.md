@@ -22,9 +22,10 @@
 🖥️ [**`witr all`**](#69-所有进程witr-all) 一次查看所有进程 &nbsp;·&nbsp; 🤖 [**AI 智能体**](#3-在-ai-编程智能体中使用-witr)可用 JSON 和技能 &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-在-github-actions-中使用-witr)可用 setup-witr
 
 ### 🎮 [**在浏览器中试用 witr →**](https://pranshuparmar.github.io/witr/?lang=zh-CN)
-*在引导式教程或自由模式沙盒中排查一台模拟的 Linux 主机，无需安装。*
+*在引导式教程或自由模式沙盒中排查一台模拟的 Linux 主机，无需安装。*<br>
+*或者在[**浏览器标签页中的真实 Linux 机器**](https://pranshuparmar.github.io/tabserver/?machine=witr)上运行真实的 witr。*
 
-<a href="https://pranshuparmar.github.io/witr/?lang=zh-CN"><img width="1232" alt="witr 的交互式 TUI；witr all --listening --summary --tree 解释每个正在监听的进程及其持续运行的原因；witr --port 5000 --short 将一个端口经由 PM2 追溯到 node" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
+<a href="https://pranshuparmar.github.io/witr/?lang=zh-CN"><img width="1232" alt="witr 的交互式 TUI；witr all --listening --summary --tree 显示是什么启动了每个正在监听的进程；witr --port 5000 --short 将一个端口经由 PM2 追溯到 node；以及一个使用 setup-witr 的 GitHub Actions 工作流" src="https://github.com/user-attachments/assets/cd3beeca-6a89-4477-a6b7-9522b3160a25" /></a>
 
 </div>
 
@@ -46,15 +47,15 @@
 
 > **它为什么在运行？**
 
-系统上运行的任何东西，无论是进程、服务，还是绑定到某个端口的程序，背后总有原因。这个原因往往是间接的、不明显的，或者分散在多个层次中，例如进程管理器、容器、服务或 shell。
+系统上运行的任何东西，背后总有原因。这个原因往往是间接的，或者分散在进程管理器、容器、服务和 shell 之中。
 
-现有工具（`ps`、`top`、`lsof`、`ss`、`systemctl`、`docker ps`）展示的是状态和元数据。它们告诉你*什么*在运行，却要你手动对照多个工具的输出，自己推断*为什么*。
+现有工具（`ps`、`top`、`lsof`、`ss`、`systemctl`、`docker ps`）告诉你*什么*在运行，却要你综合它们的输出，自己弄清*为什么*。
 
-**witr** 让这种因果关系一目了然。端口、服务、容器和文件最终都对应到一个 **PID**，而 witr 会回答：
+**witr** 让这个原因一目了然。端口、服务、容器和文件最终都对应到一个 **PID**，而 witr 会回答：
 
 1. 什么在运行？
-2. 它是如何启动的？
-3. 是什么让它保持运行？
+2. 是什么启动了它？
+3. 是什么在管理它？
 4. 它属于什么上下文？
 5. 这个系统上还有哪些东西在运行，原因是什么？
 
@@ -69,6 +70,8 @@ witr all --summary --tree # 机器上的每个进程，以及各自运行的原�
 witr --port 8080 --json   # 同样的答案，供脚本和 AI 智能体使用
 witr                      # 在交互式 TUI 中浏览一切
 ```
+
+witr 只做读取，也没有任何遥测。只有当你在交互视图中要求时，它才会停止或更改进程。
 
 > 📖 想知道 witr 是怎么诞生的？[阅读背后的故事](https://medium.com/@pranshu.parmar/witr-why-is-this-running-a9a97cbedd18)。
 
@@ -98,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 该脚本会：
 - 检测你的操作系统（`linux`、`darwin` 或 `freebsd`）
-- 检测你的 CPU 架构（`amd64`、`arm64`，Linux 上还有 `loong64`）
+- 检测你的 CPU 架构（`amd64` 或 `arm64`；Linux 上还有 `loong64`、对应 32 位 x86 的 `386`，以及对应 32 位 ARM（包括 ARMv7）的 `armv6`）
 - 下载最新发布的二进制文件和 man 手册页
 - 根据该版本的 `SHA256SUMS` 进行校验，不匹配则停止
 - 将其安装到 `/usr/local/bin/witr`
@@ -141,7 +144,19 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <br>
 
 
-你可以从 Debian 和 Ubuntu 官方仓库（Ubuntu 26.04+、Debian sid 及之后的版本）安装 **witr**，Kali Linux、Devuan、Raspbian 等衍生发行版同样适用：
+从 witr 自己的 apt 仓库安装 **witr**，每个新版本一发布即可获取（Debian 11、Ubuntu 20.04 及更高版本，以及衍生发行版；支持 amd64、arm64、loong64、i386 和 armhf）：
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+之后运行 `sudo apt upgrade` 就能让它保持最新。该仓库是 witr 的 GitHub Releases 的一部分，只包含最新版本。apt 会根据该版本经过签名的软件包列表校验每次下载。
+
+Debian 和 Ubuntu 也自行打包了 **witr**（Ubuntu 26.04+、Debian testing 和 sid），Kali Linux、Devuan、Raspbian 等衍生发行版也是如此。发行版的每个版本都会停留在其发布时所带的 witr 版本，因此这个软件包可能会落后好几个版本：
 
 ```bash
 sudo apt install witr
@@ -402,7 +417,7 @@ pkgm install witr
 <summary><strong>预构建软件包（deb、rpm、apk）</strong></summary>
 <br>
 
-**witr** 为主流 Linux 发行版提供原生软件包：[GitHub Releases 页面](https://github.com/pranshuparmar/witr/releases/latest)上提供适用于 amd64、arm64 和 loong64 的 `.deb`、`.rpm` 和 `.apk` 文件。文件名中带有版本号，因此下面的命令会先在该版本的 `SHA256SUMS` 中查找最新的文件名，再据此校验下载的文件：
+**witr** 为主流 Linux 发行版提供原生软件包：[GitHub Releases 页面](https://github.com/pranshuparmar/witr/releases/latest)上提供适用于 amd64、arm64、loong64、32 位 x86（`386`）和 32 位 ARM（`armv6`，也可在 ARMv7 上运行）的 `.deb`、`.rpm` 和 `.apk` 文件。文件名中带有版本号，因此下面的命令会先在该版本的 `SHA256SUMS` 中查找最新的文件名，再据此校验下载的文件：
 
 ```bash
 FORMAT=deb   # deb、rpm 或 apk
@@ -410,6 +425,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -431,6 +447,11 @@ grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+在 32 位 ARM 和 x86 上：
+
+- 32 位系统可以运行在 64 位内核上，较新型号上的 32 位 Raspberry Pi OS 就是如此。此时 `uname -m` 给出的是内核的架构，因此请自行设置 `ARCH="armv6"` 或 `ARCH="386"`。
+- Alpine 只接受为其确切架构制作的软件包，因此它的 ARMv7 版会拒绝 `armv6` 软件包。在该系统上请使用安装脚本。
 </details>
 
 ---
@@ -465,6 +486,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. 下载二进制文件（使用 SHA256SUMS 中列出的文件名）以及 SHA256SUMS
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -492,6 +514,8 @@ done
 # 6. 清理
 rm SHA256SUMS
 ```
+
+如果你在自己的产品中附带 witr，请一并附带同一版本的 `witr-licenses.txt`：其中包含 witr 及其所有内置组件的许可证文本。软件包和 Windows zip 文件中已包含该文件。
 
 **Windows（PowerShell）**
 
@@ -634,15 +658,24 @@ witr completion fish > ~/.config/fish/completions/witr.fish
 **PowerShell**
 ```powershell
 witr completion powershell | Out-String | Invoke-Expression
-# 若要永久生效，请将上面这行添加到你的 $PROFILE 中
+# 若要永久生效：
+if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'witr completion powershell | Out-String | Invoke-Expression'
 ```
+
+如果之后新打开的窗口提示禁止运行脚本，请用 `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser` 允许运行你自己的配置文件。
 </details>
 
 <details>
 <summary><strong>卸载</strong></summary>
 <br>
 
-如果你是通过包管理器（Homebrew、Conda 等）安装的，请使用相应的卸载命令（例如 `brew uninstall witr`）。
+如果你是通过包管理器（Homebrew、Conda 等）安装的，请使用相应的卸载命令（例如 `brew uninstall witr`）。如果使用的是 witr 的 apt 仓库，还要删除它的两个文件：
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 要彻底移除通过脚本或手动安装的 **witr**：
 
@@ -671,10 +704,11 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ## 3. 在 AI 编程智能体中使用 witr
 
-AI 编程智能体（Claude Code、Codex、Cursor 等）经常遇到端口已被占用、开发服务器残留、容器状况不明等问题，往往要串联 `lsof`、`ps`、`netstat` 和 `docker ps` 来应对。witr 用一条命令就能回答同样的问题，并且有两点让智能体用起来很方便：
+AI 编程智能体（Claude Code、Codex、Cursor 等）经常遇到端口被占用、开发服务器残留、容器状况不明等问题，往往要串联 `lsof`、`ps`、`netstat` 和 `docker ps` 才能弄清楚。witr 用一条命令就能给出答案：
 
-- **`--json`** 会输出完整报告（进程、其祖先链、启动它的来源以及所有警告），查找失败时则输出 `{Target, Error}`。`witr all --json` 会一次性对所有进程做同样的事，也可以只针对匹配某个名称或过滤条件的进程。所有结构见 [8.3 JSON 输出](#83-json-输出)。
-- **退出码**无需解析任何文本就能说明发生了什么（见 [8.1 退出码](#81-退出码)）。退出码 `1` 表示找到了进程且存在警告，并不代表失败。
+- **`--json`** 会输出完整报告，查找失败时则输出 `{Target, Error}`。`witr all --json` 会对所有进程做同样的事，也可以只针对匹配某个名称或过滤条件的进程。见 [8.3 JSON 输出](#83-json-输出)。
+- **退出码**无需解析任何文本就能说明发生了什么。退出码 `1` 表示找到了进程且存在警告，并不代表 witr 运行失败。见 [8.1 退出码](#81-退出码)。
+- **面向智能体的文档**：[llms.txt](../llms.txt) 列出了每个页面的纯 Markdown 版本，[witr 详解](../docs/reference.md)则包含确切的规则、每种 JSON 结构，以及每个系统会隐藏什么。
 
 在项目的智能体指令文件（`AGENTS.md`、`CLAUDE.md` 或类似文件）中加入类似这样的简短说明：
 
@@ -708,9 +742,9 @@ options.
 
 ## 4. 在 GitHub Actions 中使用 witr&nbsp;[![setup-witr Action](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
-CI 任务经常因为一些 witr 用一条命令就能解释的原因而失败：端口已被服务容器或之前某个步骤遗留的服务器占用、自托管 runner 上的进程不断堆积，或者构建过程启动了意料之外的东西。
+CI 任务经常因为一些 witr 用一条命令就能解释的原因而失败，例如某个端口仍被之前步骤的服务器占用，或者自托管 runner 上的进程不断堆积。
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) 会在 Linux、macOS 和 Windows runner 上安装 witr，并根据发布版本的校验和进行验证，从 0.4.0 起还会验证其构建证明。例如，在某个步骤失败时解释被占用的端口：
+[setup-witr](https://github.com/pranshuparmar/setup-witr) 会在 Linux、macOS 和 Windows runner 上安装并验证 witr。例如，在某个步骤失败时解释被占用的端口：
 
 ```yaml
 steps:
@@ -725,7 +759,7 @@ steps:
 
 `|| true` 可以防止 witr 自身的退出码导致该步骤失败（见 [8.1 退出码](#81-退出码)）。
 
-在自托管 runner 上，`witr all` 会列出某个任务遗留下来、仍在运行的东西，以及每个进程仍然存在的原因。它只要运行就会以 0 退出，因此不需要 `|| true`：
+在自托管 runner 上，`witr all` 会列出某个任务遗留下来、仍在运行的东西，以及是什么启动了每个进程。它只要运行就会以 0 退出，因此不需要 `|| true`：
 
 ```yaml
 steps:
@@ -738,41 +772,40 @@ steps:
     run: witr all --user "$(id -un)" --since 30m --short
 ```
 
-setup-witr 的 README 中还有更多用法示例，例如将所有进程的快照随任务结果一起保存。
+[setup-witr 的 README](https://github.com/pranshuparmar/setup-witr#recipes) 中还有更多用法示例，例如将所有进程的快照随任务结果一起保存。
 
 ---
 
 ## 5. 交互模式（TUI）
 
-不带参数运行 `witr`，或者使用 `-i`，会打开一个实时终端仪表盘，其中有分别显示进程、端口、容器和文件锁的标签页（Windows 上没有 Locks 标签页）。加上目标即可直接定位：`witr -i -p 1234` 会选中该 PID，`witr -i nginx` 会过滤进程列表，而 `-o 5432`、`-c web` 或 `-f /path` 会打开 Ports、Containers 或 Locks 标签页，并按该目标过滤。
+不带参数运行 `witr`，或者使用 `-i`，会打开一个实时终端仪表盘。加上目标即可直接定位到它：`witr -i nginx`、`witr -i --port 5432`、`witr -i --container web` 或 `witr -i --file <path>`。
 
-### 主要功能：
-- **Processes 标签页**：实时列出所有进程，支持排序和过滤，并在侧边面板中显示当前高亮进程的祖先链。
-- **Ports 标签页**：列出监听中的端口（按 `a` 可显示全部端口），并在侧边面板中显示占用它们的进程。按 Enter 可打开占用端口的进程，或打开发布了该端口的容器。
-- **Containers 标签页**：将 witr 找到的所有运行时（Docker、Podman、nerdctl、Kubernetes、Incus、LXC、LXD、FreeBSD jail、Apple 的 `container`）中正在运行的容器汇总到一个列表中，每个容器都有详情视图。
-- **Locks 标签页**：显示整个系统的文件锁；按 `a` 可加入所有打开的文件。扫描未能覆盖的部分会有提示说明，例如没有 sudo 时其他用户持有的锁。
-- **进程详情**：完整的祖先树、子进程、环境变量、工作目录、套接字、打开的文件等。
-- **进程操作**：在列表或详情中按 `a`，可强制结束（kill）、终止（terminate）、暂停、恢复进程或调整其优先级（renice）；确认提示会先明确给出目标进程。witr 不会对自身执行这些操作，也不会对运行它的 shell、`sudo`、tmux 或终端执行这些操作。
-- **自适应主题**：颜色会跟随终端的浅色或深色背景；`NO_COLOR` 或 `--no-color` 可关闭颜色。
-- **自动刷新**：每个标签页每 3 秒自动刷新一次，负载较高时会降低刷新频率。
+- **Processes**：所有进程，可排序、可搜索，旁边显示当前高亮进程的来源和祖先链。
+- **Ports**：监听中的端口以及占用它们的进程；按 `a` 可显示所有套接字。
+- **Containers**：将 witr 找到的所有运行时中正在运行的容器汇总到一个列表中。
+- **Locks**：整个系统的文件锁；按 `a` 可加入所有打开的文件。Windows 上不提供。
+- **详情**：按 Enter 打开完整报告，其中包括子进程、打开的文件和环境变量。
+- **操作**：强制结束（kill）、终止（terminate）、挂断（hang up）、中断（interrupt）、暂停、恢复进程或调整其优先级（renice），执行前会有确认提示，并指明目标进程。witr 不会对自身执行操作，也不会对运行它的 shell 和终端执行操作。Windows 上没有挂断和中断。
+
+每个标签页每 3 秒自动刷新一次，机器太忙而跟不上时会降低刷新频率。颜色会跟随终端的浅色或深色背景。
 
 ### 按键
 
 | 位置 | 按键 |
 |-------|------|
-| 任意位置 | `1`–`4` 切换标签页（Windows 上为 `1`–`3`）；`/` 在当前标签页中搜索（按 Enter 或 Esc 离开搜索框）；`q` 或 Esc 退出，Ctrl+C 任何时候都能退出 |
-| 列表 | ↑/↓ 移动；Enter 打开高亮的进程、端口的占用进程或容器；Tab、Shift+Tab、←/→ 或 `h`/`l` 在列表和侧边面板之间切换（Processes 和 Ports 标签页）；`a` 打开操作菜单（Processes）、在 LISTEN/ALL 之间切换（Ports）或显示所有打开的文件（Locks） |
+| 任意位置 | `1`–`4` 切换标签页（Windows 上为 `1`–`3`）；`/` 在当前标签页中搜索，找出包含所输入的每个词的行，顺序不限（`python 8000`）；`q` 或 Esc 返回或退出；Ctrl+C 任何时候都能退出 |
+| 列表 | ↑/↓ 或 `j`/`k` 移动；Enter 打开所选行；Tab、←/→ 或 `h`/`l` 在列表和侧边面板之间切换；`a` 打开操作菜单（Processes）、显示所有套接字（Ports）或所有打开的文件（Locks） |
 | 排序（再按一次反向排序） | Processes：`p` PID、`n` 名称、`u` 用户、`c` CPU、`m` 内存、`t` 启动时间 · Ports：`p` 端口、`t` 协议、`n` 地址、`s` 状态 · Containers：`i` ID、`n` 名称、`r` 运行时、`g` 镜像、`s` 状态 · Locks：`p` PID、`n` 进程、`t` 类型、`m` 模式、`f` 路径 |
-| 进程详情 | ↑/↓ 滚动；←/→、`h`/`l` 或 Tab 在详情和环境变量之间切换；`a` 打开操作菜单；Esc、`q` 或 Backspace 返回 |
-| 操作（按 `a` 之后） | `k` 强制结束（kill）、`t` 终止（terminate）、`p` 暂停、`r` 恢复、`n` 调整优先级（renice）；然后按 `y` 确认，按 `n` 或 Esc 取消。调整优先级时会改为要求输入 nice 值（−20 到 19）：按 Enter 应用，按 Esc 取消 |
+| 进程详情 | ↑/↓ 滚动；Tab、←/→ 或 `h`/`l` 在报告和环境变量之间切换；`a` 打开操作菜单 |
+| 操作（按 `a` 之后） | `k` 强制结束（kill）、`t` 终止（terminate）、`h` 挂断（SIGHUP）、`i` 中断（SIGINT，与 Ctrl+C 相同）、`p` 暂停、`r` 恢复、`n` 调整优先级（renice）；然后按 `y` 确认，按 `n` 或 Esc 取消。调整优先级时会改为要求输入 nice 值（−20 到 19） |
 
-也可以使用鼠标：单击某一行将其选中，双击将其打开，单击列标题进行排序，用滚轮滚动。
+也可以使用鼠标：单击选中，双击打开，单击列标题进行排序。
 
 ---
 
 ## 6. 输出示例
 
-> 💡 更喜欢边做边学？这些示例来自[交互式浏览器教程](https://pranshuparmar.github.io/witr/?lang=zh-CN)中的模拟主机，你可以在那里亲自运行它们，无需安装。
+> 💡 更喜欢边做边学？这些示例来自[交互式浏览器教程](https://pranshuparmar.github.io/witr/?lang=zh-CN)中的模拟主机，你可以在那里亲自运行它们。想用真实的 witr，可以试试[浏览器标签页中的真实 Linux 机器](https://pranshuparmar.github.io/tabserver/?machine=witr)。
 
 ### 6.1 按名称查询
 
@@ -792,7 +825,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -831,7 +864,7 @@ systemd (pid 1)
           └─ ngrok (pid 14290)
 ```
 
-注意：*树状视图会包含目标的直接子进程（最多 10 个），并高亮显示目标进程。*
+树中包含目标的直接子进程（最多 10 个）。
 
 ---
 
@@ -844,14 +877,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -860,7 +889,16 @@ Or explain every match:
   witr all ssh
 ```
 
-名称按子串匹配，因此 `ssh` 也会找到所有 `sshd`。`witr ssh -x` 只匹配完整名称（或完整参数），而 `witr all ssh` 会解释每个匹配项（见 [6.9](#69-所有进程witr-all)）。
+只有当匹配到的是各自独立的程序时，witr 才会让你选择。如果是其中一个启动了其他几个，就像服务器启动它的工作进程那样，witr 会解释这一个，并列出其余的：
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+`--port` 和 `--file` 也是如此。`witr all nginx` 会逐一解释每个进程。
+
+名称按子串匹配，因此 `ssh` 也会找到所有 `sshd`；`witr ssh -x` 只匹配完整名称。确切的规则见[查找进程](../docs/reference.md#finding-a-process)。
 
 ---
 
@@ -885,9 +923,11 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Notes       : running as root
 ```
 
-`--file` 用于查找打开了某个文件的进程：可以是锁文件、日志、命名管道，或 Unix 套接字背后的服务器（即服务器及其接受的连接，而不是其客户端）。
+`--file` 用于查找打开了某个文件的进程：可以是锁文件、日志、正在运行的程序（“Text file busy”说的就是这种情况），或 Unix 套接字背后的服务器。
 
 ---
 
@@ -919,9 +959,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 在 witr 找到的所有运行时中，按名称、ID、镜像、命令或 Compose 项目/服务查找容器。如果容器运行在虚拟机中（Docker Desktop、Podman machine、Apple 的 `container`），witr 会改为显示运行时所看到的容器信息。
@@ -954,24 +992,33 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-目标标志可以重复使用、混合使用，结果按你输入的顺序显示，并且所有输出模式都支持多个目标。某个目标失败时，会在它自己的分段中显示错误。
+目标标志可以重复使用、混合使用，并且所有输出模式都支持多个目标。某个目标失败时，会在它自己的分段中显示错误。
 
 ---
 
 ### 6.8 警告、详细输出与 JSON
 
-警告位于标准报告的末尾（见 6.6）。`--warnings` 只显示警告：
+如果有备注（Notes）和警告（Warnings），它们会出现在标准报告的末尾。备注是值得了解、但对许多进程来说很正常的事实，例如以 root 身份运行（见 6.6）。警告则是出现问题的迹象，会使 witr 以 `1` 退出。`--warnings` 只显示这两部分：
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on a public interface
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+这里 Node.js 在 PM2 持续运行期间更新了，因此 PM2 运行的仍是旧的副本。
 
 <details>
 <summary><strong><code>--verbose</code></strong>：在标准报告中加入 CPU、内存、I/O、打开的文件和锁、文件描述符、线程以及子进程信息</summary>
@@ -1040,7 +1087,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1050,14 +1097,14 @@ witr --port 5000 --json
 }
 ```
 
-所有 JSON 结构见 [8.3 JSON 输出](#83-json-输出)。
+脚本可以依赖哪些内容，见 [8.3 JSON 输出](#83-json-输出)。
 </details>
 
 ---
 
 ### 6.9 所有进程（`witr all`）
 
-`witr all` 会在某一时刻解释所有正在运行的进程，给出的答案与 witr 针对单个进程给出的相同。名称和过滤条件可以将范围缩小到匹配的进程，所有输出模式也都适用。`--summary` 让你一眼看清整台机器，进程按“是什么让它保持运行”分组：
+`witr all` 会在某一时刻解释所有正在运行的进程，也可以只解释匹配某个名称或过滤条件的进程。`--summary` 让你一眼看清整台机器，进程按“是什么启动了它”分组：
 
 ```bash
 witr all --summary
@@ -1075,25 +1122,25 @@ systemd · 20 processes
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
-  pm2-deploy.service              1  PM2 v5.3.1: God
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
   systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
-`--summary --tree` 将所有进程绘制成一棵树，并在启动来源发生变化的地方标注是什么启动了该进程：
+<details>
+<summary><strong><code>--summary --tree</code></strong>：将所有进程绘制成一棵树，并标注是什么启动了它们</summary>
+<br>
 
 ```bash
 witr all --summary --tree
@@ -1110,8 +1157,8 @@ systemd (pid 1)  init: systemd
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
+│           ├─ python3 (pid 8123)
+│           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
@@ -1122,8 +1169,8 @@ systemd (pid 1)  init: systemd
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
@@ -1131,13 +1178,14 @@ systemd (pid 1)  init: systemd
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
+</details>
 
-不加 `--summary` 时，每个进程都会在一条分隔线下显示与主命令相同的输出，和多个输入时一样：可以是完整报告，也可以是 `--short`（每个进程一行）、`--tree`、`--warnings`（只显示有警告的进程）或 `--env`。一些用法：
+不加 `--summary` 时，每个进程都有自己的报告，也可以使用 `--short`、`--tree`、`--warnings`（只显示有警告的进程）或 `--env`。一些用法：
 
 ```bash
-witr all nginx                      # 所有 nginx 进程（而 witr nginx 会让你从中选一个）
+witr all nginx                      # 所有 nginx 进程，而不只是启动其余进程的那一个
 witr all --source unknown --short   # 没有任何来源能解释的进程，每个一行
 witr all --listening                # 所有正在监听的进程，以及它们运行的原因
 witr all --user postgres --since 1h # 某个用户在过去一小时内启动的进程
@@ -1156,6 +1204,7 @@ witr 不保存历史记录：快照的存储和比较需要你自行处理。过
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1166,18 +1215,13 @@ witr 不保存历史记录：快照的存储和比较需要你自行处理。过
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
-位置参数是进程名，按子串匹配。witr 会先按进程自身的名称查找，只有当没有进程叫这个名字时，才会按命令行（脚本名、参数）查找。`--exact` 匹配完整名称，或者完整的参数或路径片段（例如 `/srv/app.py` 中的 `app.py`）。
-
-`--pid`、`--port` 和 `--container` 也接受逗号分隔的列表（`--pid 1234,5678`）；`--file` 每个标志只接受一个路径，因为路径中可能包含逗号。
-
-`--container` 匹配容器的名称、镜像、命令、Compose 项目或服务，或者其 ID（或至少 4 个字符的 ID 前缀）。如果只有已停止的容器匹配，witr 会列出它们的名称（退出码 `2`）。每个运行时有 10 秒的响应时间；如果某个运行时未及时响应且没有其他匹配项，witr 会说明无法判断（退出码 `5`），而不是报告容器不存在。
-
-不指定目标时，witr 会打开 TUI。如果没有终端（脚本、管道、CI），或者指定了 `--json` 等输出模式却没有指定目标，witr 会以 `4` 退出并要求提供目标；`-i` 与输出模式同时使用时也会以 `4` 退出。
-
-只有输出到终端时才会使用颜色。`--no-color`，或者设置了 `NO_COLOR` 环境变量（任意值），都会关闭颜色，TUI 中也是如此。
+- **名称**按子串匹配，先匹配进程名，只有当没有进程叫这个名字时才匹配命令行。
+- **列表**：`--pid`、`--port` 和 `--container` 也接受逗号分隔的多个值（`--pid 1234,5678`）。`--file` 每个标志只接受一个路径，因为路径中可能包含逗号。
+- **不指定目标**时会打开 TUI。但在脚本、管道或 CI 中，或者使用 `--json` 等输出模式时，则会报错（退出码 `4`）。
+- **颜色**只在终端中使用。`--no-color` 或 `NO_COLOR` 环境变量可将其关闭。`--force-color` 会在管道中保留颜色，供分页器（`witr nginx --force-color | less -R`）或 [fzf、skim](../docs/reference.md#fzf-and-skim) 的预览使用。
 
 ### 7.1 `witr all`
 
@@ -1186,6 +1230,7 @@ witr 不保存历史记录：快照的存储和比较需要你自行处理。过
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1203,13 +1248,10 @@ witr 不保存历史记录：快照的存储和比较需要你自行处理。过
       --warnings            show only processes with warnings
 ```
 
-- 位置参数是进程名，匹配方式与主命令相同。
-- 重复使用同一个过滤条件时，匹配其中任意一个值即可（`--user root --user www-data`）；不同的过滤条件必须全部匹配。空值（例如 `PID` 未设置时的 `--pid "$PID"`）会报错（退出码 `4`），绝不会变成一个悄悄匹配所有进程的过滤条件。
-- 名称、`--pid`、`--port`、`--file` 和 `--container` 会预先选出进程，因此 `witr all nginx` 的开销与 `witr nginx` 大致相当。
-- `--container` 会选取容器中的所有进程。这要求这些进程运行在本机上（Linux、FreeBSD jail）；对于运行在虚拟机中的容器（Docker Desktop、macOS、Windows），请使用 `witr --container <name>`。
-- `--port` 的查找结果与 `witr --port` 相同，包括已发布端口背后的容器。
-- 无论使用哪种视图，`--warnings` 都只保留有警告的进程；`--summary --tree` 会绘制一棵树。
-- witr 自身和内核线程不会被列出。无法读取的进程会列在最后（`Not read`）；当过滤条件可能因权限不足而遗漏进程，或者 `--user` 指定的用户不存在、`--parent` 指定的进程未在运行时，会有一条 `Note` 加以说明。
+- 重复使用同一个过滤条件时，匹配其中任意一个值即可（`--user root --user www-data`）；不同的过滤条件必须全部匹配。
+- 空值（例如 `PID` 未设置时的 `--pid "$PID"`）会报错，绝不会变成一个悄悄匹配所有进程的过滤条件。
+- `--container` 要求容器的进程运行在本机上（Linux、FreeBSD）。对于运行在虚拟机中的容器（Docker Desktop、macOS、Windows），请使用 `witr --container <name>`。
+- witr 自身和内核线程不会被列出。无法读取的进程会列在最后。
 
 ---
 
@@ -1217,105 +1259,71 @@ witr 不保存历史记录：快照的存储和比较需要你自行处理。过
 
 ### 8.1 退出码
 
-witr 会返回含义明确的退出码，便于在脚本、CI 流水线和监控中使用：
-
 | 退出码 | 含义 |
 |------|---------|
-| 0 | 正常：找到进程，没有警告 |
+| 0 | 正常：找到进程，没有警告（可能有备注） |
 | 1 | 警告：找到进程，但有一条或多条警告 |
-| 2 | 未找到：没有匹配的进程、服务或容器 |
-| 3 | 权限被拒绝：权限不足（请用 sudo 重试；见 [9.2](#92-权限说明)） |
-| 4 | 输入无效：参数错误或匹配有歧义 |
+| 2 | 未找到：没有匹配的进程、服务或容器，或者没有你可以查看的（此时消息会说明这一点） |
+| 3 | 权限被拒绝：权限不足，或容器运行时拒绝了你的访问（请用 sudo 重试；见 [9.2](#92-权限说明)） |
+| 4 | 输入无效：参数错误，或匹配到多个各自独立的程序 |
 | 5 | 内部错误：发生了意外故障，或容器运行时未及时响应 |
-| 6 | 原因未知：找到了进程，但无法追溯是什么启动了它（其警告会说明原因）。Windows 上不使用此退出码，因为这种情况在 Windows 上很常见 |
+| 6 | 原因未知：找到了进程，但无法追溯是什么启动了它（其警告会说明原因） |
 
 有多个目标时，以最严重的结果为准。“原因未知”的严重程度高于警告，但低于所有失败情况（2 到 5）。
 
-`witr all` 只要运行了就以 `0` 退出，因为几乎每台机器上都有带警告的进程。当其名称、`--pid`、`--port`、`--file` 或 `--container` 没有匹配到任何进程时，它以 `2` 退出（如果进程可能对你不可见，则为 `3`）；输入错误时以 `4` 退出；无法读取进程列表时以 `5`（或 `3`）退出。使用 `--json` 时，stdout 始终是快照文档，原因写在 `Errors` 中。
-
-#### 用法示例：
-
-```bash
-witr nginx --short
-case $? in
-  0) echo "All clear" ;;
-  1) echo "Warnings detected" ;;
-  2) echo "Process not running" ;;
-  3) echo "Need elevated privileges" ;;
-  4) echo "Invalid input or ambiguous match" ;;
-  5) echo "Internal error" ;;
-  6) echo "Cannot tell what started it" ;;
-esac
-```
+`witr all` 只要运行了就以 `0` 退出，无论是否有警告。当其名称、`--pid`、`--port`、`--file` 或 `--container` 没有匹配到任何结果时，它以 `2` 退出（如果你查询的对象可能对你不可见，则为 `3`）；输入错误时以 `4` 退出；无法读取进程列表时以 `5` 或 `3` 退出。
 
 ---
 
 ### 8.2 标准报告的各个部分
 
-#### 目标（Target）
-
-用户查询的对象。
-
-#### 进程（Process）
-
-可执行文件、PID、用户、命令、启动时间和重启次数（来自 systemd 或容器运行时，并附带容器的重启策略）；对于容器中的进程，还包括其所在的容器、镜像、已发布端口和 Compose 项目。在 Windows 上，如果完整性级别不是常规的 Medium，用户字段会显示该级别（管理员显示为 `(elevated)`）；在 Linux 上，受限进程会多出一行 `Security`，显示其 AppArmor 配置文件或 SELinux 上下文。
-
-时间使用本地时区；可通过 `TZ` 指定其他时区（如 `Europe/Berlin`，或 `UTC+3` 这样的 POSIX 规则），Windows 除外。
-
-#### 存在原因（Why It Exists）
-
-一条因果祖先链，展示该进程是如何产生的。
-这正是 witr 的核心价值所在。
-
-如果启动它的进程已经退出，链条会用 `? (original parent exited)` 标出断点，而不是将其归于收养它的进程。
+| 部分 | 显示内容 |
+|---------|---------------|
+| **进程（Process）** | 名称、PID、用户、命令、启动时间和健康状态（`zombie`、`stopped`、`high-cpu`、`high-mem`）。适用时还包括：重启次数及重启策略，容器及其镜像、端口和 Compose 项目，以及进程受到怎样的限制（AppArmor、SELinux、App Sandbox、elevated 等） |
+| **存在原因（Why It Exists）** | 一步步启动该进程的进程链。`? (original parent exited)` 标出链条缺失的一环，而不是将其归于收养该进程的进程 |
+| **来源（Source）** | 是什么启动或管理该进程，以及其单元文件、调度和重启设置（如果有） |
+| **日志（Logs）** | 在哪里查看它的日志：其输出写入的文件，或用来显示日志的命令，例如 `journalctl -u nginx.service` |
+| **上下文** | 工作目录、Git 仓库和分支，以及套接字：先列出监听套接字，然后是连接，显示为 `local → remote` |
+| **备注（Notes）** | 对许多进程来说都很正常的事实 |
+| **警告（Warnings）** | 出现问题的迹象 |
 
 #### 来源（Source）
 
-负责启动或监管该进程的主要系统（尽力而为）。
+witr 会给出一个主要来源：
 
-示例：
-
-- systemd 单元，由定时器触发的服务还会附带调度信息（Linux）
-- launchd 服务，附带调度/触发详情（macOS）
-- SSH 会话（含远程 IP 和终端）
-- docker 容器
+- systemd 单元、launchd 任务、Windows 服务或 FreeBSD rc.d 服务
+- 容器（Docker、Podman、Kubernetes 等），或 Snap/Flatpak 沙盒（Linux）
 - 进程管理器（pm2、supervisord、runit、s6、circus、monit、god、nssm）
 - cron 任务
-- 交互式 shell（可检测 tmux/screen 会话）
-- Snap/Flatpak 沙盒（Linux）
+- SSH 会话，附带远程 IP 和终端
+- 交互式 shell，附带其 tmux 或 screen 会话
+- `unknown`，即启动它的进程已退出，且没有其他信息能够解释它
 
-cron 任务，或由进程管理器保持运行的程序，会归于 cron 或该进程管理器；描述中会说明是什么在运行这个管理器（例如 `which systemd runs as cron.service`）。
-
-**Logs** 行会说明在哪里查看该来源的日志：systemd 为 `journalctl`，容器为运行时的 `logs` 命令，launchd 任务为其输出文件或统一日志，Windows 服务为事件查看器，rc.d 为 `/var/log/messages`，此外还有 cron 的日志、`pm2 logs <app>` 或 `supervisorctl tail <program>`。
-
-只会选出**一个主要来源**。如果原始父进程已经退出，而进程自身的信息（其容器、服务单元、会话或 launchd 任务）也无法解释它，来源会是 `unknown`，而不是凭猜测给出；如果来源是 init，则保持为 `init`，并注明 init 只是收养了它。
-
-#### 上下文（尽力而为）
-
-- 工作目录
-- Git 仓库名称和分支
-- 套接字：先列出监听套接字，每个都附带它已接受的连接数，然后是其他套接字；连接显示为 `local → remote`
-- 公网绑定与私有绑定
+重启设置（systemd 的 `Restart=`、launchd 的 KeepAlive、Windows 服务的恢复操作、容器的重启策略）按存储的原样显示，并不保证被杀掉的进程会重新启动。
 
 #### 警告（Warnings）
 
-非阻断性的观察结果：
+出现其中任何一项，witr 都会以 `1` 退出（如果无法追溯是什么启动了该进程，则为 `6`）：
 
-- 进程是僵尸进程（defunct）或已停止（T 状态；在 Windows 上为已挂起）
-- 进程 CPU 占用高（累计 CPU 时间超过 2 小时）或内存占用高（RSS 超过 1GB）
-- 进程在公网接口上监听（0.0.0.0 或 ::）
-- 进程以 root 身份运行
-- 非 root 进程拥有危险的 Linux capability（CAP_SYS_ADMIN、CAP_SYS_PTRACE 等）
+- 僵尸进程（defunct）或已停止的进程
 - 服务或容器已重启超过 5 次
-- 未检测到已知的进程管理器或服务管理器
-- 原始父进程已退出，因此无法追溯是什么启动了该进程（显示此条，取代上一条）
-- 进程已运行超过 90 天
-- 进程在可疑的工作目录中运行（`/tmp` 或 `/var/tmp`；对于不是由服务管理器启动的进程，还包括 `/`）
-- 进程运行的可执行文件位于临时目录（`/tmp`、`/var/tmp` 或 `/dev/shm`）
-- 容器未配置健康检查
-- 服务名与进程名不一致（不适用于 Windows 服务，因为其名称并非程序名）
-- 进程运行的是已被删除的二进制文件
-- 库注入迹象（Linux 和 FreeBSD 上的 `LD_PRELOAD`，macOS 上的 `DYLD_*`）
+- 没有已知的进程管理器或服务管理器
+- 原始父进程已退出
+- 可执行文件位于临时目录，或在进程启动后已被删除
+- 设置了 `LD_PRELOAD`（Linux、FreeBSD）或 `DYLD_*`（macOS），它们可以注入库
+
+#### 备注（Notes）
+
+它们不会改变退出码：
+
+- 以 root 身份运行，或拥有高权限 capability（Linux）
+- 在所有网络接口上监听
+- 不寻常的工作目录（`/tmp`、`/var/tmp`，或没有服务管理器时的 `/`）
+- 累计使用的 CPU 时间超过 2 小时、占用的内存超过 1 GB，或已运行超过 90 天
+- 所在容器未配置健康检查
+- 已挂起（Windows）
+
+[阅读报告](../docs/reference.md#reading-the-report)详细解释了每个部分。
 
 ---
 
@@ -1324,137 +1332,85 @@ cron 任务，或由进程管理器保持运行的程序，会归于 cron 或该
 `--json` 面向脚本和工具，其输出是一份契约：
 
 - **稳定的部分**：字段名、字段含义及其类型。新版本可能会增加字段，因此请忽略你不认识的字段。
-- **不属于契约的部分**：字段顺序、空白，以及人类可读文本的措辞（`Error`、`Note`、`Description` 和警告消息）。请依据字段和退出码进行匹配，而不是依据句子。
-- **空值**可能是 `null`、空列表，或者直接省略。
-- **破坏性变更**（重命名、删除字段或更改字段类型）只会出现在发布说明中明确指出这些变更的版本里。有测试固定了每种结构的每个字段，因此意外的重命名会导致构建失败。
+- **不属于契约的部分**：字段顺序、空白，以及消息的措辞（`Error`、`Note`、`Notes`、`Description` 和警告）。请依据字段和退出码进行匹配，而不是依据句子。
+- **空值**可能是 `null`、空列表，或者直接省略。被省略的数字表示 witr 无法读取它，或者系统没有提供；0 就是真正的 0。
+- **破坏性变更**只会出现在发布说明中明确指出这些变更的版本里。
 
 | 命令 | 输出 |
 |---------|--------|
-| `witr <target> --json` | 完整报告：`Target`、`Process`、`Ancestry`、`Source`、`Warnings` 等。不包含环境变量：如需环境变量，请使用 `--env --json` |
-| `--short --json` | 从链条顶端到该进程的 `{PID, Command}` 列表；当启动它的进程已退出时，会带有 `PPID` 和 `ParentExited`；该进程自身的条目还会注明它所对应的 `Target` |
-| `--tree --json` | `{Target, Ancestry, Children}`，其中每一项都是同样条目的列表 |
-| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
-| `--env --json` | `{Target, PID, Process, Command, Env}` |
-| 进程不可见的容器 | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`；此时 `Target` 是文本标签（`container <name>` 或 `port <n>`），而不是 `{Type, Value}` |
-| 查找失败 | `{Target, Error}`，目标有歧义时还会附带 `Matches` |
-| 多个目标 | 由上述结果组成的列表，每个目标一项，按给定顺序排列 |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`。`Processes` 中每个进程一项，按 PID 排序，结构与所用模式一致（`--short`、`--tree`、`--warnings` 和 `--env` 的结构不含 `Target`；完整报告的 `Target` 为 PID）。`Total` 统计过滤前的全部进程数；`Errors` 列出无法读取的进程（`{PID, Command, Error}`）、没有找到任何结果的目标（`{Target, Error}`），或者运行无法开始的原因；`Notes` 说明结果可能因权限不足而遗漏的内容 |
-| `witr all --summary --json` | 同上，但用 `Sources` 代替 `Processes`：每个来源一个 `{Type, Name, Count, PIDs, WarningPIDs, Commands}` |
-| `witr all --summary --tree --json` | 同上，但用 `Tree` 代替 `Processes`：嵌套的 `{PID, Command, Source, Warnings, Children}`；父进程已退出时带有 `PPID` 和 `ParentExited`；仅为连接匹配进程而显示的祖先进程上带有 `Context` |
+| `witr <target> --json` | 完整报告：`Target`、`Process`、`Ancestry`、`Source`、`Warnings`、`Notes` 等。不包含环境变量：如需环境变量，请使用 `--env --json` |
+| `--short`、`--tree`、`--warnings` 或 `--env` 加上 `--json` | 只包含报告中的相应部分 |
+| 查找失败 | `{Target, Error}`，匹配到多个程序时还会附带 `Matches` |
+| 多个目标 | 一个列表，每个目标一项，按给定顺序排列 |
+| `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}`；使用 `--summary` 时用 `Sources` 代替 `Processes`，使用 `--summary --tree` 时则用 `Tree` 代替 |
+
+[JSON 结构](../docs/reference.md#json-shapes)完整列出了每一种结构。
 
 ---
 
 ## 9. 平台支持
 
-- **Linux**（x86_64、arm64、loong64）：完整功能支持（`/proc`）。
-- **macOS**（x86_64、arm64）：使用 `ps`、`lsof`、`netstat`、`sysctl`、`launchctl`。
-- **Windows**（x86_64、arm64）：原生 Win32 API（ToolHelp32、PSAPI、Service Control Manager）。不依赖 PowerShell 或 WMI。
-- **FreeBSD**（x86_64、arm64）：读取内核的进程表（`kern.proc.*`、`kern.lockf`），并使用 `ps`、`sockstat`、`netstat`、`jls`、`service`。
-
----
+- **Linux**：x86_64、arm64、loong64、32 位 x86、32 位 ARM（ARMv6 及更高版本）
+- **macOS、Windows、FreeBSD**：x86_64、arm64
 
 ### 9.1 功能兼容性矩阵
 
+#### 所有系统均支持
+
 | 功能 | Linux | macOS | Windows | FreeBSD | 说明 |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
-| **进程选择** |
-| 按名称 | ✅ | ✅ | ✅ | ✅ | |
-| 按 PID | ✅ | ✅ | ✅ | ✅ | |
-| 按端口 | ✅ | ✅ | ✅ | ✅ | |
-| 按文件 | ✅ | ✅ | ✅ | ✅ | |
-| 按容器 | ✅ | ✅ | ✅ | ✅ | 需要运行时的 CLI 位于 PATH 中。 |
-| 多个/混合输入 | ✅ | ✅ | ✅ | ✅ | |
-| 精确匹配 | ✅ | ✅ | ✅ | ✅ | |
-| 完整命令行 | ✅ | ✅ | ✅ | ✅ | |
-| 进程启动时间 | ✅ | ✅ | ✅ | ✅ | |
-| 工作目录 | ✅ | ✅ | ✅ | ✅ | |
-| 环境变量 | ✅ | ⚠️ | ⚠️ | ✅ | macOS 会对其自带程序（`/bin/zsh`）的环境变量保密；Windows 即使对管理员也会隐藏受保护进程的环境变量。 |
-| **网络** |
-| 监听端口 | ✅ | ✅ | ✅ | ✅ | |
-| 连接（远端） | ✅ | ✅ | ✅ | ✅ | |
-| 绑定地址 | ✅ | ✅ | ✅ | ✅ | |
-| 端口 → PID 解析 | ✅ | ✅ | ✅ | ✅ | |
-| 端口 → 容器回退 | ✅ | ✅ | ✅ | ✅ | 对于被 PID 1 占用（套接字激活）、被容器端口转发程序（`docker-proxy`、Docker Desktop、Podman、RootlessKit）占用或没有进程占用的端口，会追溯到其背后的服务或容器。 |
-| **服务检测** |
-| 服务管理器 | ✅ | ✅ | ✅ | ✅ | Linux：systemd，macOS：launchd，Windows：Services，FreeBSD：rc.d |
-| 服务描述 | ✅ | ✅ | ✅ | ✅ | Linux：`Description`，macOS：`Comment`，Windows：`Display Name`，FreeBSD：`rc` 头部 |
-| 配置来源 | ✅ | ✅ | ✅ | ✅ | Linux：Unit 文件，macOS：Plist，Windows：注册表项，FreeBSD：rc 脚本 |
-| 日志位置 | ✅ | ✅ | ✅ | ✅ | Linux：journalctl，macOS：launchd 输出文件或统一日志，Windows：事件查看器，FreeBSD：`/var/log/messages`；容器和 PM2 在所有平台上均支持。 |
-| 进程管理器 | ✅ | ✅ | ✅ | ✅ | |
-| 容器 | ✅ | ✅ | ✅ | ✅ | Docker（含 Compose）、Podman、nerdctl、Kubernetes（crictl）、containerd；macOS 和 Linux 上的 Colima；Linux 上的 Incus、LXC 和 LXD；FreeBSD 上的 jail；macOS 上 Apple 的 `container`。 |
-| SSH 会话检测 | ✅ | ✅ | ✅ | ✅ | 检测远程 IP 和终端。 |
-| tmux/screen 检测 | ✅ | ✅ | ❌ | ✅ | 在来源中显示会话名称。 |
-| 调度检测 | ✅ | ✅ | ❌ | ❌ | Linux：systemd 定时器，macOS：launchd 间隔/日历。 |
-| 重启次数 | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux 上的 systemd 服务；以及任何运行 Docker、Podman、nerdctl 或 Kubernetes 的平台上的容器。在 FreeBSD 上，仅限通过 `--container` 查询的 root 用户的 Podman 容器。 |
-| 已退出父进程检测 | ✅ | ✅ | ⚠️ | ✅ | Windows 会标出断点但不发出警告，因为其启动程序通常都会退出。 |
-| Snap/Flatpak 检测 | ✅ | ❌ | ❌ | ❌ | |
-| **健康与诊断** |
-| CPU 使用率检测 | ✅ | ✅ | ✅ | ✅ | |
-| 内存使用检测 | ✅ | ✅ | ✅ | ✅ | |
-| 健康状态检测 | ✅ | ✅ | ✅ | ✅ | |
-| 打开的文件/句柄 | ✅ | ⚠️ | ⚠️ | ✅ | macOS 和 Windows：仅计数。 |
-| 文件锁 | ✅ | ✅ | ❌ | ✅ | macOS：没有“完全磁盘访问权限”时，不会检查隐私保护文件夹（桌面、文稿、下载、iCloud）中、其他卷上或网络文件系统上的文件，并会有提示说明其数量。FreeBSD：13.2 及更高版本。 |
-| 已删除二进制文件检测 | ✅ | ✅ | ✅ | ✅ | 可执行文件缺失时发出警告。 |
-| Capability 警告 | ✅ | ❌ | ❌ | ❌ | 对非 root 进程拥有的危险 capability 发出警告。 |
-| 安全上下文 | ✅ | ❌ | ✅ | ❌ | Linux：AppArmor 配置文件或 SELinux 上下文；Windows：完整性级别（elevated、system、low）。 |
-| **上下文** |
-| Git 仓库/分支检测 | ✅ | ✅ | ✅ | ✅ | |
-| **交互模式（TUI）** |
-| Processes 标签页 | ✅ | ✅ | ✅ | ✅ | |
-| Ports 标签页 | ✅ | ✅ | ✅ | ✅ | |
-| Containers 标签页 | ✅ | ✅ | ✅ | ✅ | |
-| Locks 标签页 | ✅ | ✅ | ❌ | ✅ | 切换键（`a`）可显示所有打开的文件。 |
-| 进程详情 | ✅ | ✅ | ✅ | ✅ | |
-| 进程操作 | ✅ | ✅ | ✅ | ✅ | Windows：Terminate 与 Kill 效果相同；Renice 设置的是优先级类别。 |
+| 按名称、PID、端口、文件或容器查找 | ✅ | ✅ | ✅ | ✅ | 可一次查找多个，任意混合 |
+| 一次查看所有进程（`witr all`） | ✅ | ✅ | ✅ | ✅ | |
+| 祖先链、已退出的父进程 | ✅ | ✅ | ✅ | ✅ | |
+| 命令行、启动时间、工作目录 | ✅ | ✅ | ✅ | ✅ | |
+| Git 仓库和分支 | ✅ | ✅ | ✅ | ✅ | |
+| 监听端口、连接 | ✅ | ✅ | ✅ | ✅ | |
+| 已发布的容器端口 | ✅ | ✅ | ✅ | ✅ | 追溯到端口背后的容器 |
+| 服务管理器 | ✅ | ✅ | ✅ | ✅ | systemd、launchd、Windows 服务、rc.d；附带单元文件、plist、注册表项或 rc 脚本 |
+| 进程管理器 | ✅ | ✅ | ✅ | ✅ | PM2、supervisord、runit、s6、NSSM 等 |
+| 容器 | ✅ | ✅ | ✅ | ✅ | Docker、Podman、nerdctl 和 Kubernetes（crictl），通过它们各自的命令；Linux 和 macOS 上的 Colima；Linux 上的 Incus、LXC 和 LXD；FreeBSD 上的 jail；macOS 上 Apple 的 `container` |
+| SSH 会话 | ✅ | ✅ | ✅ | ✅ | |
+| CPU、内存、健康状态 | ✅ | ✅ | ✅ | ✅ | |
+| 进程受到怎样的限制 | ✅ | ✅ | ✅ | ✅ | AppArmor 或 SELinux；App Sandbox、hardened runtime；完整性级别；Capsicum、MAC 标签 |
+| 警告和备注、JSON 输出 | ✅ | ✅ | ✅ | ✅ | |
+| Processes、Ports 和 Containers 标签页（TUI） | ✅ | ✅ | ✅ | ✅ | |
 
-**图例**：✅ 完全支持 | ⚠️ 部分支持/有限支持 | ❌ 不可用
+#### 因系统而异
 
----
+| 功能 | Linux | macOS | Windows | FreeBSD | 说明 |
+|---------|:-----:|:-----:|:-------:|:-------:|-------|
+| cron 任务 | ✅ | ✅ | ❌ | ✅ | |
+| 调度 | ✅ | ✅ | ❌ | ❌ | systemd 定时器、launchd 间隔和日历 |
+| 重启设置 | ✅ | ✅ | ✅ | ❌ | systemd 的 `Restart=`、launchd 的 KeepAlive、Windows 的恢复操作。容器的重启策略在所有系统上都会显示 |
+| 重启次数 | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux 上的 systemd 服务，以及所有系统上的容器。在 FreeBSD 上，仅限通过 `--container` 查询的 root 用户的 Podman 容器 |
+| 日志位置 | ✅ | ✅ | ⚠️ | ✅ | Windows：对于服务会指向事件查看器，但不包括进程写入的文件 |
+| Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
+| tmux/screen 会话名称 | ✅ | ✅ | ❌ | ✅ | |
+| 环境变量 | ✅ | ⚠️ | ⚠️ | ✅ | macOS 会对其自带程序的环境变量保密，Windows 则对受保护进程的环境变量保密 |
+| 高权限 capability | ✅ | ❌ | ❌ | ❌ | |
+| 打开的文件（`--verbose`） | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS：数量和前十个文件。Windows 和 FreeBSD：仅数量 |
+| 文件锁、Locks 标签页 | ✅ | ✅ | ❌ | ✅ | macOS：某些文件夹需要“完全磁盘访问权限”。FreeBSD：13.2 及更高版本 |
+| 进程操作（TUI） | ✅ | ✅ | ⚠️ | ✅ | Windows：终止（terminate）与强制结束（kill）相同，并且没有挂断和中断 |
+
+✅ 完全支持 | ⚠️ 部分支持 | ❌ 不可用
 
 ### 9.2 权限说明
 
-#### Linux/FreeBSD
-
-witr 会检查系统目录，这可能需要更高的权限。
-
-如果没有看到预期的信息，请尝试使用 sudo 运行 witr：
+witr 无需 root 即可工作，但系统可能会对它隐藏其他用户的进程。如果这影响到答案，witr 会加以说明（通常以 `3` 退出）；用 `sudo` 运行它，或在 Windows 上从**管理员**终端运行，即可看到其余内容：
 
 ```bash
 sudo witr [your arguments]
 ```
 
-在 Linux 上不以 root 运行时，对于被其他用户进程占用的端口，witr 会显示它属于哪个用户，但不显示具体进程；对于不属于你的文件，如果你能看到的进程都没有打开它，witr 会提示它可能被其他用户的进程占用（退出码 `3`）。FreeBSD 无需 root 即可显示所有用户的套接字，除非 `security.bsd.see_other_uids` 或 `see_other_gids` 为 0，或者有 jail 运行时 `see_jail_proc` 为 0：此时 witr 会说明它看不到哪些套接字，并以 `2` 退出（可用 sudo 确认）。以 root 运行时，没有任何进程占用的端口会报告为未找到（退出码 `2`）：在 WSL 上，这通常是另一个发行版中的进程，因为所有发行版共享同一个网络。Rootless 模式的 Podman 和 nerdctl 容器属于运行它们的用户：在 `sudo` 下，witr 除了查询 root 的运行时，还会查询该用户的运行时；以 root 身份直接运行（不通过 `sudo`）时，则会查询所有正在运行 rootless 容器的用户的运行时。在 FreeBSD 上，由于 Podman 没有 rootless 模式，witr 只以 root 身份运行 Podman。
+- **sudo 下出现 `witr: command not found`**：sudo 不会搜索 witr 所在的目录（通常是 `~/go/bin`）。请给出完整路径：`sudo "$(command -v witr)" [your arguments]`。
+- **在容器中**，root 通常也看不到其他用户的进程。请使用 `--cap-add SYS_PTRACE` 启动容器。
+- **在 macOS 上**，即使使用 sudo，某些系统进程的信息仍然不公开。macOS 27 还会对你自行构建的 witr（`go install`）隐藏其他用户的套接字，而发布版本通常无需 sudo 就能看到它们。
+- **sudo 下的容器**：除了 root 的 Podman 或 nerdctl，witr 也会查询你自己的 rootless Podman 或 nerdctl。
 
-在容器中，root 通常不具备 `CAP_SYS_PTRACE`，因此 Linux 会像对待其他任何用户一样，对它隐藏其他用户进程的详细信息；此时 witr 会提示缺少该 capability，而不是建议使用 sudo（退出码 `3`）。使用 `--cap-add SYS_PTRACE` 启动容器，即可让 witr 看到所有进程。
+> [!WARNING]
+> 除非你愿意把 root 权限托付给对方，否则不要允许任何人免密码通过 `sudo` 运行 witr：它的交互模式可以停止或暂停任意进程。
 
-#### macOS
-
-某些操作可能需要更高的权限：
-
-```bash
-sudo witr [your arguments]
-```
-
-注意：由于 macOS 的系统完整性保护（SIP），即使使用 sudo，也可能无法访问某些系统进程的详细信息。
-
-不以 root 运行时，witr 会自行读取 macOS 的套接字表，因此能看到所有用户的监听套接字。但在以下情况下，macOS 27 会对 witr 隐藏这些信息：witr 仅经过 ad-hoc 签名或自签名（通过 `go install` 或 `go build` 得到的副本，或经过重新签名的副本）；witr 在 ad-hoc 签名的程序（例如由 Homebrew 构建的 tmux）下运行；或者在 Rosetta 下运行 Intel 版本（请改用 arm64 版本）。此时 witr 会提示其他用户的套接字已被隐藏（退出码 `3`）。macOS 还会对其自带程序（例如 `/bin/zsh`）的环境变量保密，`--env` 会对此加以说明。
-
-#### 以 root 身份运行 witr（Linux、macOS、FreeBSD）
-
-以 root 身份运行时，witr 只会以 root 身份运行位于仅 root 可修改的目录中的辅助程序（例如 `docker`、`crictl` 或 `tmux`），而跳过 Homebrew 目录或你的主目录中的副本。如果没有这样的副本，它会以执行 `sudo` 的用户身份运行这些程序（如果没有通过 `sudo`，则完全不运行）。在 Mac 上，这意味着在 `sudo` 下，Docker Desktop 的 `docker` 会以你的身份运行，而你的容器正是在你的用户下运行的。
-
-除非你愿意把 root 权限托付给对方，否则不要允许任何人免密码通过 `sudo` 运行 witr：它的交互模式可以停止或暂停任意进程。
-
-#### Windows
-
-要查看其他用户进程和系统服务的详细信息，请以**管理员**身份运行终端。
-
-```powershell
-# 在管理员 PowerShell 中运行
-.\witr.exe [your arguments]
-```
-
-Windows 不会报告 UDP 套接字是否已连接，因此端口号为 49152 及以上（Windows 分配给客户端的端口范围）的 UDP 套接字不会被视为在监听（不会产生公网接口警告，也不会被 `witr all --listening` 匹配）。
+每个系统会隐藏什么，以及 witr 以 root 身份运行时如何运行辅助程序，见 [witr 能看到什么](../docs/reference.md#what-witr-can-see)。
 
 ---
 

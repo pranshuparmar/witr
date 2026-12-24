@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # witr: why is this running?
 
-`witr` traces a process, port, container or open file back to what started it and keeps it running (a systemd unit, launchd job, container, cron job, shell, PM2 or supervisor, a Windows service, ...), and flags anything suspicious. The command line only reads: it never stops, kills or changes anything. Its interactive mode (`witr -i`) can kill, pause, resume or renice a process after asking for confirmation, so don't run that for the user.
+`witr` traces a process, port, container or open file back to what started and manages it (a systemd unit, launchd job, container, cron job, shell, PM2 or supervisor, a Windows service, ...), and flags anything suspicious. The command line only reads: it never stops, kills or changes anything. Its interactive mode (`witr -i`) can kill, pause, resume or renice a process after asking for confirmation, so don't run that for the user.
 
 Reach for it instead of chaining `lsof`, `ps`, `ss`, `netstat` and `docker ps`.
 
@@ -34,7 +34,7 @@ Always give a target and `--json`, or use `witr all`. Without a target, `--json`
 | Just the chain of parents | `witr --pid 1234 --short` (one line) or `--tree` |
 | Several things at once | `witr --port 3000 --port 5432 --json` (a JSON list, one entry per target, in order) |
 | Every process with a name (nginx and its workers) | `witr all nginx --json` |
-| The whole machine at a glance | `witr all --summary --json` (processes grouped by what keeps them running) |
+| The whole machine at a glance | `witr all --summary --json` (processes grouped by what started them) |
 | Everything matching a question | `witr all --json` with filters: `--user postgres`, `--source unknown` (nothing explains it), `--listening`, `--since 1h`, `--parent 1234` (everything it started), `--warnings` |
 | A process's environment, only when the user asks for it (environment variables may hold secrets) | `witr --pid 1234 --env --json` |
 | Colored output for the user's pager or fzf preview | add `--force-color`, never when you read the output yourself |
@@ -58,9 +58,11 @@ Check the exit code first:
 
 With several targets, the most severe result wins.
 
+When a result is 2 or 3 and you expected to find something, [What witr can see](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/reference.md#what-witr-can-see) says what each system hides from witr and what lets it see more.
+
 `witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden or a container runtime refused the user (suggest `sudo`, or `--cap-add SYS_PTRACE` when its `Errors` or `Notes` name that capability, and ask first), 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset), and 5 when the process list can't be read, or when nothing else matched and a container runtime didn't answer in time (a retry may pass). A `--pid` witr can't read also gives 3. With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
 
-Then the JSON (the full contract is in the README, section "8.3 JSON Output"):
+Then the JSON (what stays stable is in the README, section "8.3 JSON Output"; every shape is in [docs/reference.md](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/reference.md#json-shapes)):
 
 - **Found:** `Process` (`PID`, `Command`, `Cmdline`, `User`, `StartedAt`, `WorkingDir`, `Sockets`, ...; a socket with `OwnNetwork: true` is in a network of its own, a container's for example, so its port isn't this machine's), `Ancestry` (the chain from the top down to the process), `Source` (`Type`: `systemd`, `launchd`, `bsdrc`, `container`, `shell`, `ssh`, `cron`, `supervisor`, `windows_service`, `init` or `unknown`; `Name`; `Description`; `Logs`, where to read its logs, e.g. `journalctl -u nginx.service`, `docker logs web`, or the files its output goes to, each labelled with its stream (`/var/log/app.log (stdout, stderr)`; on stdout alone a file may be data, not a log), empty when unknown; `Details`, which holds a systemd service's `schedule` (its timers' settings as systemd writes them, e.g. `OnCalendar=*-*-* 06:00:00, next: in 3h`), a systemd unit's `Restart` setting, a launchd job's `keepalive` and a Windows service's `recovery` actions when known. These are stored settings: don't tell the user a killed process will or won't come back from them alone), `Warnings` (signs that something is wrong: a deleted binary, many restarts, a zombie or stopped process, `LD_PRELOAD`, ...), `Notes` when there are any (facts normal for many processes: running as root, listening on all interfaces, long uptime; not problems by themselves), and `Container` when it runs in one. Environment variables aren't included: only `--env --json` prints them, and they may hold secrets.
 - **One program with several matching processes** (`witr nginx`, `witr --file ...`): the process that started the rest, plus `AlsoMatched`, a list of `{PID, Command, Cmdline}` for the others. Warnings and notes are only about the process shown; `witr all <name> --json` checks each one. For a port, entries with `SharesSocket: true` weren't started by the process shown: they hold the same socket, usually workers left by a server that was killed, so the port is free only once all of them have stopped.

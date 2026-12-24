@@ -10,7 +10,7 @@ witr - Why is this running?
 
 
 .SH DESCRIPTION
-witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.
+witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
 
 
 .SH OPTIONS
@@ -87,19 +87,19 @@ Clean: process found, no warnings (it may have notes)
 Warnings: process found but has one or more warnings
 .TP
 \fB2\fP
-Not found: no matching process, service or container
+Not found: no matching process, service or container, or none you may see (the message then says so)
 .TP
 \fB3\fP
-Permission denied: insufficient privileges (retry with sudo)
+Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo)
 .TP
 \fB4\fP
-Invalid input: bad arguments or ambiguous match
+Invalid input: bad arguments, or several separate programs match
 .TP
 \fB5\fP
 Internal error: an unexpected failure occurred, or a container runtime didn't answer in time
 .TP
 \fB6\fP
-Cause unknown: process found, but what started it can't be traced
+Cause unknown: process found, but what started it can't be traced (its warnings say why)
 .PP
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).
 

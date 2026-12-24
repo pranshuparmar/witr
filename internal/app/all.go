@@ -32,7 +32,7 @@ var allCmd = &cobra.Command{
 	Use:   "all [process name...]",
 	Short: "Explain every running process, or every one that matches",
 	Long: "witr all explains every running process at one moment, with the same answer witr gives for one process: " +
-		"what started it and what keeps it running. Names and the filter flags narrow it to the processes that match. " +
+		"what started it and what manages it. Names and the filter flags narrow it to the processes that match. " +
 		"Every output mode of witr works here too, and --summary shows the whole set at a glance.",
 	Args:    cobra.ArbitraryArgs,
 	Example: allExamples,
@@ -43,13 +43,13 @@ const allExamples = `
   # Explain every running process
   witr all
 
-  # The whole machine at a glance, grouped by what keeps each process running
+  # The whole machine at a glance, grouped by what started each process
   witr all --summary
 
   # One tree of every process, labelled with what started each one
   witr all --summary --tree
 
-  # Every process named nginx, where witr nginx would ask you to pick one
+  # Every nginx process, where witr nginx explains the one that started the rest
   witr all nginx
 
   # Every process with warnings

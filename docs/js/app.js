@@ -22,6 +22,9 @@ const INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/pranshuparmar/
 // Shown (middle trimmed so it fits without a scrollbar); the full command is copied.
 const INSTALL_CMD_SHORT = 'curl -fsSL …/install.sh | bash';
 const README_URL = 'https://github.com/pranshuparmar/witr';
+// The real witr on a real Linux machine in a browser tab (the tabserver
+// project), also linked from index.html's scenario cards.
+const REAL_MACHINE_URL = 'https://pranshuparmar.github.io/tabserver/?machine=witr';
 // forward is the "go on" arrow, which points left in a right-to-left language.
 const forward = () => (isRTL() ? '←' : '→');
 
@@ -552,6 +555,7 @@ class App {
       <div class="welcome-logo">witr <span>· ${t('why is this running?')}</span></div>
       <div class="welcome-sub">${t('Free play on {machine} — a <span class="sim-badge">simulated</span> {distro}. Nothing here touches your real computer; it’s a recreation, so the real witr may look and behave slightly differently.', { machine: `<b>${escapeHtml(w.promptUser)}@${escapeHtml(w.hostname)}</b>`, distro: escapeHtml(w.distro) })}</div>
       <div class="welcome-hint">${hints} ${t('Explore with <code>ls</code> / <code>ps</code>, and type <code>help</code> anytime.')}</div>
+      <div class="welcome-hint"><a href="${REAL_MACHINE_URL}" target="_blank" rel="noopener">${t('Run the real witr on a real Linux machine, inside your browser tab.')}</a></div>
     </div>`);
   }
 
@@ -629,6 +633,7 @@ class App {
     document.getElementById('btn-install').addEventListener('click', () => { track('install-modal-opened'); install.classList.add('open'); });
     document.querySelectorAll('a.brand-mark, a.btn-star').forEach((a) =>
       a.addEventListener('click', () => track(a.classList.contains('btn-star') ? 'outbound-star' : 'outbound-repo')));
+    document.addEventListener('click', (e) => { if (e.target.closest(`a[href="${REAL_MACHINE_URL}"]`)) track('outbound-real-machine'); });
     install.addEventListener('click', (e) => { if (e.target === install) install.classList.remove('open'); });
     document.querySelector('[data-close-install]').addEventListener('click', () => install.classList.remove('open'));
     install.querySelectorAll('[data-copy]').forEach((b) =>

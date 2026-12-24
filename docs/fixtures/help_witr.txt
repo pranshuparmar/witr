@@ -1,4 +1,4 @@
-witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.
+witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
 
 Usage:
   witr [process name...] [flags]

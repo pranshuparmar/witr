@@ -35,7 +35,7 @@ var (
 var rootCmd = &cobra.Command{
 	Use:   "witr [process name...]",
 	Short: "Why is this running?",
-	Long:  "witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.",
+	Long:  "witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.",
 	Args:  cobra.ArbitraryArgs,
 	CompletionOptions: cobra.CompletionOptions{
 		HiddenDefaultCmd:  false,

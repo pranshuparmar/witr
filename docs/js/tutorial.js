@@ -38,11 +38,11 @@ export const INCIDENTS = {
       },
       {
         id: 'sweep', severity: 'warn', title: 'What else is running on this box?',
-        blurb: "So far you've asked about one process at a time. What else is running on <b>webbox</b>, and what keeps each one alive? Ask witr for the whole machine in one tree: <code>witr all --summary --tree</code>.",
+        blurb: "So far you've asked about one process at a time. What else is running on <b>webbox</b>, and what started each one? Ask witr for the whole machine in one tree: <code>witr all --summary --tree</code>.",
         find: 'witr all --summary --tree',
         touched: (c) => c.command === 'all' && !!c.flags.summary && !!c.flags.tree,
         resolveOnFind: true,
-        done: "The whole box in one tree, each process labelled with what keeps it running: systemd services, the PM2-supervised app, the API container — and, under a teammate's SSH shell, that <code>http.server</code> plus an <code>ngrok</code> tunnel. <b>⚠</b> marks what witr flags; <code>witr all --warnings</code> says why.",
+        done: "The whole box in one tree, each process labelled with what started it: systemd services, the PM2-supervised app, the API container — and, under a teammate's SSH shell, that <code>http.server</code> plus an <code>ngrok</code> tunnel. <b>⚠</b> marks what witr flags; <code>witr all --warnings</code> says why.",
       },
       {
         id: 'lock', severity: 'warn', title: 'apt won’t run — who holds the dpkg lock?',
@@ -77,10 +77,10 @@ export const INCIDENTS = {
       {
         id: 'gitlock', severity: 'high', title: 'git index.lock blocking every commit',
         blurb: "Every <code>git</code> command in <code>shop</code> dies with <i>Unable to create '.git/index.lock': File exists</i>. Some process is holding that lock — <code>witr --file …/.git/index.lock</code> will name it.",
-        foundBlurb: "There it is — a crashed <code>git commit</code> (pid 7300) still clutching <code>.git/index.lock</code>. It's doing no work; clearing the stale lock unblocks every git command.",
+        foundBlurb: "There it is — a hung <code>git commit</code> (pid 7300) still clutching <code>.git/index.lock</code>. It's doing no work; clearing the stale lock unblocks every git command.",
         find: 'witr --file /home/pranshu/projects/shop/.git/index.lock', fixHint: 'kill 7300', fixLabel: 'Clear the stale lock',
         touched: (c) => targetsPid(7300)(c.targets) || c.targets.some((t) => t.type === 'file' && t.value.includes('index.lock')),
-        resolved: gone(7300), done: "Lock released — git works again. witr traced it to a crashed <code>git commit</code> that never let go; clearing the stale lock was all it needed.",
+        resolved: gone(7300), done: "Lock released — git works again. witr traced it to a hung <code>git commit</code> that never let go; clearing the stale lock was all it needed.",
       },
       {
         id: 'zombie', severity: 'warn', title: 'Zombie process nobody reaped',
@@ -106,7 +106,7 @@ export const INCIDENTS = {
       { id: 'verbose', cmd: 'witr --port 5173 --verbose', label: 'the deep dive', test: (c) => c.command === 'witr' && !!c.flags.verbose, note: '<b>--verbose</b> adds CPU, memory, I/O, open files and descriptors, threads and child processes — and a port\'s socket state.' },
       { id: 'env', cmd: 'witr --port 5173 --env', label: 'environment variables', test: (c) => c.command === 'witr' && !!c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
       { id: 'containers', cmd: 'witr --container shop', label: 'the docker-compose stack', test: (c) => c.targets.some((t) => t.type === 'container'), note: '<b>--container</b> matches every container in a compose project — pass the exact name to pick one.' },
-      { id: 'all', cmd: 'witr all --summary', label: 'the whole machine at a glance', test: (c) => c.command === 'all', note: '<b>witr all</b> explains every process at once — <b>--summary</b> groups them by what keeps them running, and <b>--summary --tree</b> draws one tree of the machine.' },
+      { id: 'all', cmd: 'witr all --summary', label: 'the whole machine at a glance', test: (c) => c.command === 'all', note: '<b>witr all</b> explains every process at once — <b>--summary</b> groups them by what started them, and <b>--summary --tree</b> draws one tree of the machine.' },
       { id: 'tui', cmd: 'witr', label: 'the live TUI dashboard', test: (c) => c.action === 'tui', note: '<b>witr</b> with no arguments opens the live TUI — Processes / Ports / Containers / Locks.' },
     ],
   },

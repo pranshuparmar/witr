@@ -20,7 +20,7 @@ Check all that apply:
 - [ ] Features that exist in both the CLI and the TUI are updated in both
 - [ ] Output changes are mirrored in the playground (`docs/js/engine.js`, fixtures regenerated)
 - [ ] New `--json` fields are recorded in the JSON contract golden file
-- [ ] I have made corresponding changes to the documentation (README, agent skill)
+- [ ] I have made corresponding changes to the documentation (README, `docs/reference.md`, agent skill)
 
 ## Thank you for your contribution! 🎉
 

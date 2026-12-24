@@ -10,9 +10,13 @@ lock is authored data; the terminal simulates witr, not a real shell.
 **Live:** this folder *is* the site — GitHub Pages serves it directly (see
 [Deployment](#deployment)) at <https://pranshuparmar.github.io/witr/>.
 
-> This directory also holds `cli/` — the generated witr man pages and markdown
-> reference (produced by `make docs`). That's unrelated to the playground; it
-> just shares the Pages folder.
+For the real witr there's a [real Linux machine in a browser tab](https://pranshuparmar.github.io/tabserver/?machine=witr),
+from the [tabserver](https://github.com/pranshuparmar/tabserver) project. The
+playground links to it from the scenario picker and the welcome text.
+
+> This directory also holds `cli/`, the generated witr man pages and markdown
+> reference (produced by `make docs`), and [`reference.md`](reference.md), the
+> README's fine print. Neither is part of the playground.
 
 ---
 
@@ -102,13 +106,14 @@ docs/
     shell.js            command routing + flavour commands
     terminal.js         dependency-free terminal widget
     map.js              three.js process constellation
+    tree.js             the same view as an indented process tree
     tui.js              interactive TUI dashboard
     tutorial.js         mission definitions + progression
     app.js              wires it all together
   locales/              translations, one <code>.json per language
   worlds/               the simulated machines (single source of truth)
-    webbox.json         production box (tutorial)
-    devbox.json         dev laptop (sandbox)
+    webbox.json         production box
+    devbox.json         dev laptop
   fixtures/             golden output rendered with witr's own code
     gen/main.go         generator (build-tagged: `-tags fixtures`)
   scripts/
@@ -117,6 +122,7 @@ docs/
   vendor/
     three.module.min.js three.js r160 (vendored, MIT)
   cli/                  generated witr man pages + markdown (from `make docs`)
+  reference.md          the README's details: matching rules, JSON shapes, permissions
   llms.txt              copy of the root llms.txt, made on push to main by update-docs.yml (edit the root one)
   .nojekyll             serve files as-is (no Jekyll processing)
 ```
@@ -141,7 +147,7 @@ clock, so it stays deterministic.
 The site counts visits and a handful of anonymous events (tutorial started /
 completed, tasks resolved, side quests tried, free play entered, scenario
 switched, TUI opened, install dialog opened, install command copied, GitHub
-star and repo links clicked, language picked) via
+star, repo and real-machine links clicked, language picked) via
 [GoatCounter](https://www.goatcounter.com/) — cookieless, no identifier stored
 in the browser, and the dashboard is public:
 <https://witr.goatcounter.com>. `js/analytics.js` is a thin wrapper that

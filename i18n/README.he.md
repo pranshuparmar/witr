@@ -22,9 +22,10 @@
 🖥️ כל התהליכים בבת אחת עם [**‎`witr all`‎**](#69-כל-התהליכים-witr-all) &nbsp;·&nbsp; 🤖 [**סוכני AI**](#3-שימוש-ב-witr-עם-סוכני-ai-לכתיבת-קוד) עם JSON ומיומנות &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-שימוש-ב-witr-ב-github-actions) עם setup-witr
 
 ### 🎮 [**נסו את witr בדפדפן ←**](https://pranshuparmar.github.io/witr/?lang=he)
-*חקרו שרת Linux מדומה במדריך צעד אחר צעד או בארגז חול חופשי, בלי צורך בהתקנה.*
+*חקרו שרת Linux מדומה במדריך צעד אחר צעד או בארגז חול חופשי, בלי צורך בהתקנה.*<br>
+*או הריצו את witr האמיתי על [**מכונת Linux אמיתית בתוך לשונית הדפדפן שלכם**](https://pranshuparmar.github.io/tabserver/?machine=witr).*
 
-<a href="https://pranshuparmar.github.io/witr/?lang=he"><img width="1232" alt="ממשק ה-TUI האינטראקטיבי של witr; הפקודה witr all --listening --summary --tree, שמסבירה כל תהליך מאזין ומה גורם לו להמשיך לרוץ; והפקודה witr --port 5000 --short, שמתחקה אחר פורט עד node דרך PM2" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
+<a href="https://pranshuparmar.github.io/witr/?lang=he"><img width="1232" alt="ממשק ה-TUI האינטראקטיבי של witr; הפקודה witr all --listening --summary --tree, שמראה מה הפעיל כל תהליך מאזין; הפקודה witr --port 5000 --short, שמתחקה אחר פורט עד node דרך PM2; ו-workflow של GitHub Actions שמשתמש ב-setup-witr" src="https://github.com/user-attachments/assets/cd3beeca-6a89-4477-a6b7-9522b3160a25" /></a>
 
 </div>
 
@@ -46,15 +47,15 @@
 
 > **למה זה רץ?**
 
-כשמשהו רץ במערכת, בין אם זה תהליך, שירות או משהו שתופס פורט, תמיד יש לכך סיבה. לעיתים קרובות הסיבה הזו עקיפה, לא מובנת מאליה, או מפוזרת על פני כמה שכבות, כמו מנהלי תהליכים (supervisors), קונטיינרים, שירותים או מעטפות (shells).
+כשמשהו רץ במערכת, תמיד יש לכך סיבה. לעיתים קרובות היא עקיפה, או מפוזרת על פני מנהלי תהליכים (supervisors), קונטיינרים, שירותים ומעטפות (shells).
 
-הכלים הקיימים (‎`ps`‎, ‎`top`‎, ‎`lsof`‎, ‎`ss`‎, ‎`systemctl`‎, ‎`docker ps`‎) חושפים מצב ומטא-דאטה. הם מראים _מה_ רץ, אבל משאירים למשתמש להסיק _למה_, על ידי הצלבה ידנית של הפלט מכמה כלים.
+הכלים הקיימים (‎`ps`‎, ‎`top`‎, ‎`lsof`‎, ‎`ss`‎, ‎`systemctl`‎, ‎`docker ps`‎) מראים _מה_ רץ, ומשאירים לכם להסיק _למה_ מתוך שילוב הפלטים שלהם.
 
-הכלי **witr** הופך את הקשר הסיבתי הזה למפורש. פורטים, שירותים, קונטיינרים וקבצים ממופים כולם בחזרה ל-**PID**, ו-witr עונה על השאלות:
+הכלי **witr** הופך את הסיבה הזו למפורשת. פורטים, שירותים, קונטיינרים וקבצים ממופים כולם בחזרה ל-**PID**, ו-witr עונה על השאלות:
 
 1. מה רץ?
-2. איך זה הופעל?
-3. מה גורם לזה להמשיך לרוץ?
+2. מה הפעיל את זה?
+3. מה מנהל את זה?
 4. לאיזה הקשר זה שייך?
 5. מה עוד רץ במערכת הזו, ולמה?
 
@@ -69,6 +70,8 @@ witr all --summary --tree # every process on the machine, and why each one runs
 witr --port 8080 --json   # the same answer for scripts and AI agents
 witr                      # browse everything in the interactive TUI
 ```
+
+הכלי witr רק קורא מידע, ואין בו טלמטריה. הוא עוצר או משנה תהליך רק כשאתם מורים לו לעשות זאת בתצוגה האינטראקטיבית.
 
 > 📖 סקרנים לדעת איך נולד witr? [קראו את הסיפור](https://medium.com/@pranshu.parmar/witr-why-is-this-running-a9a97cbedd18).
 
@@ -98,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 הסקריפט יבצע את הפעולות הבאות:
 - יזהה את מערכת ההפעלה (‎`linux`‎, ‎`darwin`‎ או ‎`freebsd`‎)
-- יזהה את ארכיטקטורת המעבד (‎`amd64`‎, ‎`arm64`‎, או ‎`loong64`‎ ב-Linux)
+- יזהה את ארכיטקטורת המעבד (‎`amd64`‎ או ‎`arm64`‎; ב-Linux גם ‎`loong64`‎, ‎`386`‎ עבור x86 של 32 סיביות, ו-‎`armv6`‎ עבור ARM של 32 סיביות, כולל ARMv7)
 - יוריד את הקובץ הבינארי ואת דפי ה-man מהגרסה האחרונה
 - יאמת אותם מול קובץ ה-‎`SHA256SUMS`‎ של הגרסה, ויעצור אם אין התאמה
 - יתקין את הקובץ הבינארי ב-‎`/usr/local/bin/witr`‎
@@ -141,7 +144,19 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <br>
 
 
-אפשר להתקין את **witr** מהמאגרים הרשמיים של Debian ו-Ubuntu (Ubuntu 26.04 ומעלה, Debian sid ואילך), וגם בהפצות נגזרות כמו Kali Linux, Devuan ו-Raspbian:
+אפשר להתקין את **witr** ממאגר ה-apt שלו עצמו, שבו כל גרסה חדשה זמינה מיד (Debian 11 ו-Ubuntu 20.04 ואילך, והפצות נגזרות; amd64, arm64, loong64, i386 ו-armhf):
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+לאחר מכן, ‎`sudo apt upgrade`‎ שומר אותו מעודכן. המאגר הוא חלק מהגרסאות של witr ב-GitHub, והוא מכיל רק את הגרסה האחרונה. הכלי apt בודק כל הורדה מול רשימת החבילות החתומה של הגרסה.
+
+גם Debian ו-Ubuntu עצמן אורזות את **witr** (Ubuntu 26.04 ומעלה, Debian testing ו-sid), וכך גם הפצות נגזרות כמו Kali Linux, Devuan ו-Raspbian. כל מהדורה של הפצה נשארת עם גרסת witr שאיתה יצאה, ולכן החבילה הזו עשויה לפגר בכמה גרסאות:
 
 ```bash
 sudo apt install witr
@@ -402,7 +417,7 @@ pkgm install witr
 <summary><strong>חבילות בנויות מראש (deb, rpm, apk)</strong></summary>
 <br>
 
-הכלי **witr** מספק חבילות בפורמטים המקוריים של הפצות Linux המרכזיות: קובצי ‎`.deb`‎, ‎`.rpm`‎ ו-‎`.apk`‎ עבור amd64, arm64 ו-loong64 ב[דף הגרסאות ב-GitHub](https://github.com/pranshuparmar/witr/releases/latest). שמות הקבצים כוללים את מספר הגרסה, ולכן הפקודות הבאות מאתרות את העדכני ביותר בקובץ ה-‎`SHA256SUMS`‎ של הגרסה ובודקות מולו את הקובץ שהורד:
+הכלי **witr** מספק חבילות בפורמטים המקוריים של הפצות Linux המרכזיות: קובצי ‎`.deb`‎, ‎`.rpm`‎ ו-‎`.apk`‎ עבור amd64, arm64, loong64, x86 של 32 סיביות (‎`386`‎) ו-ARM של 32 סיביות (‎`armv6`‎, שרץ גם על ARMv7) ב[דף הגרסאות ב-GitHub](https://github.com/pranshuparmar/witr/releases/latest). שמות הקבצים כוללים את מספר הגרסה, ולכן הפקודות הבאות מאתרות את העדכני ביותר בקובץ ה-‎`SHA256SUMS`‎ של הגרסה ובודקות מולו את הקובץ שהורד:
 
 ```bash
 FORMAT=deb   # deb, rpm or apk
@@ -410,6 +425,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -431,6 +447,11 @@ grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+ב-ARM וב-x86 של 32 סיביות:
+
+- מערכת של 32 סיביות יכולה לרוץ על קרנל של 64 סיביות, כמו Raspberry Pi OS של 32 סיביות בדגמים חדשים יותר. במקרה כזה ‎`uname -m`‎ מציג את הארכיטקטורה של הקרנל, ולכן הגדירו בעצמכם ‎`ARCH="armv6"`‎ או ‎`ARCH="386"`‎.
+- הפצת Alpine מקבלת רק חבילות שנבנו בדיוק לארכיטקטורה שלה, ולכן מהדורת ה-ARMv7 שלה דוחה את חבילת ה-‎`armv6`‎. השתמשו שם בסקריפט ההתקנה.
 </details>
 
 ---
@@ -465,6 +486,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. Download the binary, under the name SHA256SUMS lists it by, and SHA256SUMS
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -492,6 +514,8 @@ done
 # 6. Cleanup
 rm SHA256SUMS
 ```
+
+אם אתם מפיצים את witr כחלק ממוצר משלכם, צרפו אליו את ‎`witr-licenses.txt`‎ מאותה גרסה: הקובץ מכיל את נוסחי הרישיונות של witr ושל כל מה שמובנה בו. החבילות וקובצי ה-zip של Windows כבר כוללים אותו.
 
 **Windows (PowerShell)**
 
@@ -634,15 +658,24 @@ witr completion fish > ~/.config/fish/completions/witr.fish
 עבור **PowerShell**
 ```powershell
 witr completion powershell | Out-String | Invoke-Expression
-# To make it permanent, add the above line to your $PROFILE
+# To make it permanent:
+if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'witr completion powershell | Out-String | Invoke-Expression'
 ```
+
+אם לאחר מכן מופיעה בחלונות חדשים הודעה שלפיה הרצת סקריפטים מושבתת, אפשרו את הפרופיל שלכם באמצעות ‎`Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`‎.
 </details>
 
 <details>
 <summary><strong>הסרת ההתקנה</strong></summary>
 <br>
 
-אם התקנתם באמצעות מנהל חבילות (Homebrew, Conda וכו'), השתמשו בפקודת ההסרה שלו (למשל ‎`brew uninstall witr`‎).
+אם התקנתם באמצעות מנהל חבילות (Homebrew, Conda וכו'), השתמשו בפקודת ההסרה שלו (למשל ‎`brew uninstall witr`‎). אם התקנתם ממאגר ה-apt של witr, הסירו גם את שני הקבצים שלו:
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 כדי להסיר לחלוטין התקנה של **witr** שבוצעה בסקריפט או ידנית:
 
@@ -671,10 +704,11 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ## 3. שימוש ב-witr עם סוכני AI לכתיבת קוד
 
-סוכני AI לכתיבת קוד (Claude Code, Codex, Cursor ואחרים) נתקלים שוב ושוב בפורטים שכבר תפוסים, בשרתי פיתוח שנשארו רצים ובקונטיינרים מבלבלים, ועוקפים אותם בשרשור של ‎`lsof`‎, ‎`ps`‎, ‎`netstat`‎ ו-‎`docker ps`‎. הכלי witr עונה על אותן שאלות בפקודה אחת, ושני דברים הופכים אותו לנוח לשימוש עבור סוכן:
+סוכני AI לכתיבת קוד (Claude Code, Codex, Cursor ואחרים) נתקלים שוב ושוב בפורטים תפוסים, בשרתי פיתוח שנשארו רצים ובקונטיינרים מבלבלים, ומשרשרים ‎`lsof`‎, ‎`ps`‎, ‎`netstat`‎ ו-‎`docker ps`‎ כדי להבין מה קורה. הכלי witr עונה בפקודה אחת:
 
-- הדגל **‎`--json`‎** מדפיס את הדוח המלא (התהליך, שרשרת השושלת שלו, המקור שהפעיל אותו וכל האזהרות), וחיפוש שנכשל מודפס כ-‎`{Target, Error}`‎. הפקודה ‎`witr all --json`‎ עושה את אותו הדבר לכל התהליכים בבת אחת, או לכל אלה שתואמים שם או מסנן. כל מבני הפלט מפורטים ב-[8.3 פלט JSON](#83-פלט-json).
-- **קודי היציאה** מראים מה קרה בלי צורך לנתח טקסט (ראו [8.1 קודי יציאה](#81-קודי-יציאה)). קוד יציאה ‎`1`‎ פירושו שהתהליך נמצא ויש לו אזהרות; זה לא כישלון.
+- הדגל **‎`--json`‎** מדפיס את הדוח המלא, וחיפוש שנכשל מודפס כ-‎`{Target, Error}`‎. הפקודה ‎`witr all --json`‎ עושה את אותו הדבר לכל התהליכים, או לכל אלה שתואמים שם או מסנן. ראו [8.3 פלט JSON](#83-פלט-json).
+- **קודי היציאה** מראים מה קרה בלי צורך לנתח טקסט. קוד יציאה ‎`1`‎ פירושו שהתהליך נמצא ויש לו אזהרות; זה לא כישלון של witr. ראו [8.1 קודי יציאה](#81-קודי-יציאה).
+- **תיעוד לסוכנים:** הקובץ [llms.txt](../llms.txt) מפרט את כל הדפים כ-Markdown פשוט, והדף [witr לעומק](../docs/reference.md) מכיל את הכללים המדויקים, את כל מבני ה-JSON ואת מה שכל מערכת מסתירה.
 
 הוסיפו הערה קצרה כמו זו להנחיות הסוכן בפרויקט שלכם (‎`AGENTS.md`‎, ‎`CLAUDE.md`‎ או קובץ דומה):
 
@@ -708,9 +742,9 @@ options.
 
 ## 4. שימוש ב-witr ב-GitHub Actions&nbsp;[![פעולת setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
-משימות CI נכשלות לעיתים קרובות מסיבות ש-witr מסביר בפקודה אחת: פורט שכבר תפוס על ידי קונטיינר שירות (service container) או על ידי שרת ששלב קודם השאיר רץ, תהליכים שמצטברים על runner באירוח עצמי, או תהליך בנייה שמפעיל משהו לא צפוי.
+משימות CI נכשלות לעיתים קרובות מסיבות ש-witr מסביר בפקודה אחת, כמו פורט ששרת משלב קודם עדיין תופס, או תהליכים שמצטברים על runner באירוח עצמי.
 
-הפעולה [setup-witr](https://github.com/pranshuparmar/setup-witr) מתקינה את witr ב-runners של Linux, macOS ו-Windows, ומאמתת אותו מול סכומי הביקורת של הגרסה, ומגרסה 0.4.0 ואילך גם מול אישורי הבנייה החתומים שלה. לדוגמה, כדי להסביר פורט תפוס כששלב נכשל:
+הפעולה [setup-witr](https://github.com/pranshuparmar/setup-witr) מתקינה ומאמתת את witr ב-runners של Linux, macOS ו-Windows. לדוגמה, כדי להסביר פורט תפוס כששלב נכשל:
 
 ```yaml
 steps:
@@ -725,7 +759,7 @@ steps:
 
 התוספת ‎`|| true`‎ מונעת מקוד היציאה של witr עצמו להכשיל את השלב (ראו [8.1 קודי יציאה](#81-קודי-יציאה)).
 
-ב-runner באירוח עצמי, הפקודה ‎`witr all`‎ מציגה אילו תהליכים המשימה השאירה רצים, ולמה כל אחד מהם עדיין שם. היא מסתיימת בקוד 0 בכל פעם שהיא רצה, ולכן אין צורך ב-‎`|| true`‎:
+ב-runner באירוח עצמי, הפקודה ‎`witr all`‎ מציגה אילו תהליכים המשימה השאירה רצים, ומה הפעיל כל אחד מהם. היא מסתיימת בקוד 0 בכל פעם שהיא רצה, ולכן אין צורך ב-‎`|| true`‎:
 
 ```yaml
 steps:
@@ -738,41 +772,40 @@ steps:
     run: witr all --user "$(id -un)" --since 30m --short
 ```
 
-בקובץ ה-README של setup-witr יש מתכונים נוספים, כמו שמירת תמונת מצב של כל התהליכים יחד עם תוצאות המשימה.
+ב[קובץ ה-README של setup-witr](https://github.com/pranshuparmar/setup-witr#recipes) יש מתכונים נוספים, כמו שמירת תמונת מצב של כל התהליכים יחד עם תוצאות המשימה.
 
 ---
 
 ## 5. מצב אינטראקטיבי (TUI)
 
-הרצת ‎`witr`‎ בלי ארגומנטים, או עם ‎`-i`‎, פותחת לוח בקרה חי בטרמינל, עם לשוניות לתהליכים, לפורטים, לקונטיינרים ולנעילות קבצים (ב-Windows אין לשונית Locks). הוסיפו יעד כדי לפתוח אותו ממוקד ביעד הזה: ‎`witr -i -p 1234`‎ בוחר את ה-PID הזה, ‎`witr -i nginx`‎ מסנן את רשימת התהליכים, והדגלים ‎`-o 5432`‎, ‎`-c web`‎ או ‎`-f /path`‎ פותחים את הלשונית Ports, Containers או Locks, מסוננת לפי היעד.
+הרצת ‎`witr`‎ בלי ארגומנטים, או עם ‎`-i`‎, פותחת לוח בקרה חי בטרמינל. הוסיפו יעד כדי לפתוח אותו שם: ‎`witr -i nginx`‎, ‎`witr -i --port 5432`‎, ‎`witr -i --container web`‎ או ‎`witr -i --file <path>`‎.
 
-### תכונות עיקריות:
-- **לשונית Processes**: רשימה חיה של כל התהליכים, עם מיון וסינון, והשושלת של התהליך המסומן בחלונית צד.
-- **לשונית Ports**: הפורטים המאזינים (או, עם ‎`a`‎, כל הפורטים), והתהליכים שמחזיקים בהם בחלונית צד. מקש Enter פותח את התהליך הבעלים, או את הקונטיינר שהפורט ממופה אליו.
-- **לשונית Containers**: קונטיינרים רצים מכל סביבות הריצה ש-witr מוצא (Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, ה-jails של FreeBSD, ה-‎`container`‎ של Apple) ברשימה אחת, ולכל אחד תצוגת פרטים.
-- **לשונית Locks**: נעילות קבצים בכל המערכת; ‎`a`‎ מוסיף את כל הקבצים הפתוחים. הערה מציינת מה הסריקה לא הצליחה לכסות, כמו נעילות של משתמשים אחרים כשאין sudo.
-- **פרטי תהליך**: עץ השושלת המלא, תהליכי בן, משתני סביבה, תיקיית עבודה, סוקטים, קבצים פתוחים ועוד.
-- **פעולות על תהליכים**: הריגה (kill), סיום (terminate), השהיה, חידוש או renice, מהרשימה או ממסך הפרטים (‎`a`‎); חלון האישור מציין קודם את התהליך המדויק. הכלי witr לא יפעל על עצמו, וגם לא על המעטפת, ה-‎`sudo`‎, ה-tmux או הטרמינל שהוא רץ תחתם.
-- **ערכת צבעים מסתגלת**: הצבעים מותאמים לרקע בהיר או כהה של הטרמינל; ‎`NO_COLOR`‎ או ‎`--no-color`‎ מכבים אותם.
-- **רענון אוטומטי**: כל לשונית מתרעננת מעצמה כל 3 שניות, ובתדירות נמוכה יותר כשהמערכת בעומס.
+- **לשונית Processes**: כל התהליכים, עם מיון וחיפוש, ולצידם המקור והשושלת של התהליך המסומן.
+- **לשונית Ports**: פורטים מאזינים והתהליכים שמחזיקים בהם; ‎`a`‎ מציג את כל הסוקטים.
+- **לשונית Containers**: קונטיינרים רצים מכל סביבות הריצה ש-witr מוצא, ברשימה אחת.
+- **לשונית Locks**: נעילות קבצים בכל המערכת; ‎`a`‎ מוסיף את כל הקבצים הפתוחים. לא זמינה ב-Windows.
+- **פרטים**: מקש Enter פותח את הדוח המלא, עם תהליכי בן, קבצים פתוחים ומשתני סביבה.
+- **פעולות**: הריגה (kill), סיום (terminate), ניתוק (hang up), קטיעה (interrupt), השהיה, חידוש או renice של תהליך, אחרי אישור שמציין את שמו. הכלי witr לא יפעל על עצמו, וגם לא על המעטפת והטרמינל שהוא רץ בהם. ב-Windows אין ניתוק או קטיעה.
+
+כל לשונית מתרעננת מעצמה כל 3 שניות, ולעיתים רחוקות יותר כשהמכונה עמוסה מכדי לעמוד בקצב. הצבעים מתאימים את עצמם לטרמינל בהיר או כהה.
 
 ### מקשים
 
 | היכן | מקשים |
 |-------|------|
-| בכל מקום | `1`–`4` מעבר בין לשוניות (‎`1`‎–‎`3`‎ ב-Windows); ‎`/`‎ חיפוש בלשונית הנוכחית (Enter או Esc יוצאים מתיבת החיפוש); ‎`q`‎ או Esc ליציאה, ו-Ctrl+C תמיד יוצא |
-| רשימות | ↑/↓ תזוזה; Enter פותח את התהליך המסומן, את התהליך שמחזיק בפורט, או את הקונטיינר; Tab, Shift+Tab, ←/→ או ‎`h`‎/‎`l`‎ מעבר בין הרשימה לחלונית הצד שלה (בלשוניות Processes ו-Ports); ‎`a`‎ פותח את הפעולות (Processes), מחליף בין LISTEN ל-ALL (Ports) או מציג את כל הקבצים הפתוחים (Locks) |
+| בכל מקום | ‎`1`‎–‎`4`‎ מעבר בין לשוניות (‎`1`‎–‎`3`‎ ב-Windows); ‎`/`‎ חיפוש בלשונית הנוכחית אחר שורות שמכילות את כל המילים שהוקלדו, בכל סדר (‎`python 8000`‎); ‎`q`‎ או Esc חזרה או יציאה; Ctrl+C תמיד יוצא |
+| רשימות | ↑/↓ או ‎`j`‎/‎`k`‎ תזוזה; Enter פותח את השורה; Tab, ←/→ או ‎`h`‎/‎`l`‎ מעבר בין הרשימה לחלונית הצד שלה; ‎`a`‎ פותח את הפעולות (Processes), או מציג את כל הסוקטים (Ports) או את כל הקבצים הפתוחים (Locks) |
 | מיון (לחיצה נוספת הופכת את הסדר) | ב-Processes: ‎`p`‎ PID, ‎`n`‎ שם, ‎`u`‎ משתמש, ‎`c`‎ מעבד, ‎`m`‎ זיכרון, ‎`t`‎ זמן התחלה · ב-Ports: ‎`p`‎ פורט, ‎`t`‎ פרוטוקול, ‎`n`‎ כתובת, ‎`s`‎ מצב · ב-Containers: ‎`i`‎ מזהה, ‎`n`‎ שם, ‎`r`‎ סביבת ריצה, ‎`g`‎ אימג', ‎`s`‎ סטטוס · ב-Locks: ‎`p`‎ PID, ‎`n`‎ תהליך, ‎`t`‎ סוג, ‎`m`‎ מצב, ‎`f`‎ נתיב |
-| פרטי תהליך | ↑/↓ גלילה; ←/→, ‎`h`‎/‎`l`‎ או Tab מעבר בין הפרטים למשתני הסביבה; ‎`a`‎ פותח את הפעולות; Esc, ‎`q`‎ או Backspace חזרה |
-| פעולות (אחרי ‎`a`‎) | `k` הריגה (kill), ‎`t`‎ סיום (terminate), ‎`p`‎ השהיה, ‎`r`‎ חידוש, ‎`n`‎ renice; ואז ‎`y`‎ מאשר, ו-‎`n`‎ או Esc מבטלים. פעולת renice מבקשת במקום זאת ערך nice (בין −20 ל-19): Enter מחיל אותו, Esc מבטל |
+| פרטי תהליך | ↑/↓ גלילה; Tab, ←/→ או ‎`h`‎/‎`l`‎ מעבר בין הדוח למשתני הסביבה; ‎`a`‎ פותח את הפעולות |
+| פעולות (אחרי ‎`a`‎) | ‎`k`‎ הריגה (kill), ‎`t`‎ סיום (terminate), ‎`h`‎ ניתוק (hang up, SIGHUP), ‎`i`‎ קטיעה (interrupt, SIGINT, כמו Ctrl+C), ‎`p`‎ השהיה, ‎`r`‎ חידוש, ‎`n`‎ renice; ואז ‎`y`‎ מאשר, ו-‎`n`‎ או Esc מבטלים. פעולת renice מבקשת במקום זאת ערך nice (בין −20 ל-19) |
 
-גם העכבר עובד: לחיצה על שורה בוחרת אותה, לחיצה כפולה פותחת אותה, לחיצה על כותרת עמודה ממיינת לפיה, וגלגלת העכבר גוללת.
+גם העכבר עובד: לחיצה בוחרת, לחיצה כפולה פותחת, ולחיצה על כותרת עמודה ממיינת לפיה.
 
 ---
 
 ## 6. דוגמאות פלט
 
-> 💡 מעדיפים ללמוד תוך כדי עשייה? הדוגמאות האלה לקוחות מהשרת המדומה ב[מדריך האינטראקטיבי בדפדפן](https://pranshuparmar.github.io/witr/?lang=he), שבו אפשר להריץ אותן בעצמכם, בלי צורך בהתקנה.
+> 💡 מעדיפים ללמוד תוך כדי עשייה? הדוגמאות האלה לקוחות מהשרת המדומה ב[מדריך האינטראקטיבי בדפדפן](https://pranshuparmar.github.io/witr/?lang=he), שבו אפשר להריץ אותן בעצמכם. ואם אתם רוצים את witr האמיתי, יש [מכונת Linux אמיתית בלשונית הדפדפן שלכם](https://pranshuparmar.github.io/tabserver/?machine=witr).
 
 ### 6.1 שאילתה לפי שם
 
@@ -792,7 +825,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -831,7 +864,7 @@ systemd (pid 1)
           └─ ngrok (pid 14290)
 ```
 
-הערה: _תצוגת העץ כוללת את תהליכי הבן הישירים של היעד (עד 10) ומדגישה את תהליך היעד._
+העץ כולל את תהליכי הבן הישירים של היעד (עד 10).
 
 ---
 
@@ -844,14 +877,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -860,7 +889,16 @@ Or explain every match:
   witr all ssh
 ```
 
-שמות מותאמים כתת-מחרוזות, ולכן ‎`ssh`‎ מוצא גם כל ‎`sshd`‎. הפקודה ‎`witr ssh -x`‎ מתאימה רק לשם המלא (או לארגומנט שלם), ו-‎`witr all ssh`‎ מסבירה כל התאמה (ראו [6.9](#69-כל-התהליכים-witr-all)).
+הכלי witr שואל רק כשההתאמות הן תוכנות נפרדות. כשאחת מהן הפעילה את האחרות, כמו שרת שמפעיל את תהליכי ה-worker שלו, הוא מסביר אותה ומציין את השאר:
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+הדגלים ‎`--port`‎ ו-‎`--file`‎ עושים את אותו הדבר. הפקודה ‎`witr all nginx`‎ מסבירה כל אחד מהתהליכים.
+
+שמות מותאמים כתת-מחרוזות, ולכן ‎`ssh`‎ מוצא גם כל ‎`sshd`‎; הפקודה ‎`witr ssh -x`‎ מתאימה רק לשם המלא. הכללים המדויקים מופיעים בחלק [איתור תהליך](../docs/reference.md#finding-a-process).
 
 ---
 
@@ -885,9 +923,11 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Notes       : running as root
 ```
 
-הדגל ‎`--file`‎ מוצא את התהליכים שמחזיקים קובץ פתוח: קובץ נעילה, קובץ לוג, צינור בעל שם (named pipe), או השרת שמאחורי סוקט Unix (השרת והחיבורים שהוא קיבל, לא הלקוחות שלו).
+הדגל ‎`--file`‎ מוצא את התהליכים שמחזיקים קובץ פתוח: קובץ נעילה, קובץ לוג, תוכנה שרצה (זו הסיבה להודעה "Text file busy"), או השרת שמאחורי סוקט Unix.
 
 ---
 
@@ -919,9 +959,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 הפקודה מחפשת קונטיינר לפי שם, מזהה, אימג', פקודה או פרויקט/שירות של Compose, בכל סביבות הריצה ש-witr מוצא. כשהקונטיינר רץ בתוך מכונה וירטואלית (Docker Desktop, מכונת Podman, ה-‎`container`‎ של Apple), witr מציג במקום זאת את המידע כפי שסביבת הריצה רואה אותו.
@@ -954,24 +992,33 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-אפשר לחזור על דגלי יעד ולשלב ביניהם, התוצאות מוצגות בסדר שבו הקלדתם אותם, וכל מצבי הפלט עובדים עם כמה יעדים. יעד שנכשל מציג את השגיאה שלו בחלק משלו.
+אפשר לחזור על דגלי יעד ולשלב ביניהם, וכל מצבי הפלט עובדים עם כמה יעדים. יעד שנכשל מציג את השגיאה שלו בחלק משלו.
 
 ---
 
 ### 6.8 אזהרות, פלט מפורט ו-JSON
 
-האזהרות מופיעות בסוף הדוח הרגיל (ראו 6.6). הדגל ‎`--warnings`‎ מציג רק אותן:
+הדוח הרגיל מסתיים בהערות ובאזהרות, אם יש כאלה. הערות הן עובדות שכדאי לדעת ושהן רגילות בתהליכים רבים, כמו ריצה כ-root (ראו 6.6). אזהרות הן סימנים לכך שמשהו לא תקין, ובגללן witr מסתיים בקוד ‎`1`‎. הדגל ‎`--warnings`‎ מציג רק את ההערות והאזהרות:
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on a public interface
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+כאן Node.js עודכן בזמן ש-PM2 המשיך לרוץ, ולכן PM2 עדיין רץ על העותק הישן.
 
 <details>
 <summary><strong><code>--verbose</code></strong>: מוסיף לדוח הרגיל נתוני מעבד, זיכרון וקלט/פלט, קבצים פתוחים ונעילות, מתארי קבצים, תהליכונים ותהליכי בן</summary>
@@ -1040,7 +1087,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1050,14 +1097,14 @@ witr --port 5000 --json
 }
 ```
 
-כל מבני ה-JSON מפורטים ב-[8.3 פלט JSON](#83-פלט-json).
+החלק [8.3 פלט JSON](#83-פלט-json) מפרט על מה סקריפטים יכולים להסתמך.
 </details>
 
 ---
 
 ### 6.9 כל התהליכים (`witr all`)
 
-הפקודה ‎`witr all`‎ מסבירה את כל התהליכים שרצים ברגע נתון, עם אותה תשובה ש-witr נותן לתהליך יחיד. שמות ומסננים מצמצמים אותה לתהליכים התואמים, וכל מצבי הפלט עובדים איתה. הדגל ‎`--summary`‎ מציג את כל המכונה במבט אחד, ומקבץ את התהליכים לפי מה שגורם לכל אחד מהם להמשיך לרוץ:
+הפקודה ‎`witr all`‎ מסבירה את כל התהליכים שרצים ברגע נתון, או את כל אלה שתואמים שם או מסנן. הדגל ‎`--summary`‎ מציג את כל המכונה במבט אחד, ומקבץ את התהליכים לפי מה שהפעיל כל אחד מהם:
 
 ```bash
 witr all --summary
@@ -1075,25 +1122,25 @@ systemd · 20 processes
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
-  pm2-deploy.service              1  PM2 v5.3.1: God
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
   systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
-השילוב ‎`--summary --tree`‎ משרטט את כל התהליכים כעץ אחד, ומציין מה הפעיל כל תהליך בכל מקום שבו זה משתנה:
+<details>
+<summary><strong><code>--summary --tree</code></strong>: כל התהליכים כעץ אחד, עם ציון של מה שהפעיל אותם</summary>
+<br>
 
 ```bash
 witr all --summary --tree
@@ -1110,8 +1157,8 @@ systemd (pid 1)  init: systemd
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
+│           ├─ python3 (pid 8123)
+│           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
@@ -1122,8 +1169,8 @@ systemd (pid 1)  init: systemd
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
@@ -1131,13 +1178,14 @@ systemd (pid 1)  init: systemd
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
+</details>
 
-בלי ‎`--summary`‎, כל תהליך מקבל את הפלט של הפקודה הראשית מתחת לקו מפריד, כמו בקלטים מרובים: הדוח המלא, או ‎`--short`‎ (שורה אחת לכל תהליך), ‎`--tree`‎, ‎`--warnings`‎ (רק תהליכים עם אזהרות) או ‎`--env`‎. כמה שימושים:
+בלי ‎`--summary`‎, כל תהליך מקבל דוח משלו, או ‎`--short`‎, ‎`--tree`‎, ‎`--warnings`‎ (רק תהליכים עם אזהרות) או ‎`--env`‎. כמה שימושים:
 
 ```bash
-witr all nginx                      # every nginx process, where witr nginx would ask you to pick one
+witr all nginx                      # every nginx process, not only the one that started the rest
 witr all --source unknown --short   # what nothing explains, one line each
 witr all --listening                # everything listening, and why it runs
 witr all --user postgres --since 1h # a user's processes started in the last hour
@@ -1156,6 +1204,7 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1166,18 +1215,13 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
-ארגומנטים מיקומיים הם שמות של תהליכים, שמותאמים כתת-מחרוזות. תהליך נמצא קודם לפי השם שלו, ולפי שורת הפקודה שלו (שם של סקריפט, ארגומנט) רק כשאין תהליך בשם הזה. הדגל ‎`--exact`‎ מתאים לשם שלם, או לארגומנט שלם או לרכיב שלם בנתיב (‎`app.py`‎ ב-‎`/srv/app.py`‎).
-
-הדגלים ‎`--pid`‎, ‎`--port`‎ ו-‎`--container`‎ מקבלים גם רשימות מופרדות בפסיקים (‎`--pid 1234,5678`‎); הדגל ‎`--file`‎ מקבל נתיב אחד לכל דגל, כי נתיב עשוי להכיל פסיק.
-
-הדגל ‎`--container`‎ מתאים לשם של קונטיינר, לאימג', לפקודה, לפרויקט או לשירות של Compose, או למזהה שלו (או לתחילית של 4 תווים לפחות). כשרק קונטיינרים עצורים תואמים, witr מציין את שמותיהם (קוד יציאה ‎`2`‎). כל סביבת ריצה מקבלת 10 שניות לענות; כשאחת מהן לא עונה ושום דבר אחר לא תואם, witr מודיע שאינו יכול לקבוע (קוד יציאה ‎`5`‎), ולא שאין קונטיינר כזה.
-
-בלי יעד, witr פותח את ה-TUI. בלי טרמינל (סקריפט, צינור, CI), או עם מצב פלט כמו ‎`--json`‎ אבל בלי יעד, הוא מסתיים בקוד ‎`4`‎ ומבקש יעד במקום זאת; גם ‎`-i`‎ יחד עם מצב פלט מסתיים בקוד ‎`4`‎.
-
-צבע משמש רק כשהפלט הוא טרמינל. הדגל ‎`--no-color`‎, או משתנה סביבה ‎`NO_COLOR`‎ עם ערך כלשהו, מכבים אותו, גם ב-TUI.
+- **שמות** מותאמים כתת-מחרוזות, קודם בשמות התהליכים, ובשורות הפקודה רק כשאין תהליך בשם הזה.
+- **רשימות**: הדגלים ‎`--pid`‎, ‎`--port`‎ ו-‎`--container`‎ מקבלים גם ערכים מופרדים בפסיקים (‎`--pid 1234,5678`‎). הדגל ‎`--file`‎ מקבל נתיב אחד לכל דגל, כי נתיב עשוי להכיל פסיק.
+- **בלי יעד** נפתח ה-TUI. בסקריפט, בצינור או ב-CI, או עם מצב פלט כמו ‎`--json`‎, מתקבלת במקום זאת שגיאה (קוד יציאה ‎`4`‎).
+- **צבע** משמש רק בטרמינל. הדגל ‎`--no-color`‎ או משתנה הסביבה ‎`NO_COLOR`‎ מכבים אותו. הדגל ‎`--force-color`‎ משאיר אותו גם בצינור, עבור תוכנת דפדוף (‎`witr nginx --force-color | less -R`‎) או עבור התצוגה המקדימה של [fzf או skim](../docs/reference.md#fzf-and-skim).
 
 ### 7.1 `witr all`
 
@@ -1186,6 +1230,7 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1203,13 +1248,10 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
       --warnings            show only processes with warnings
 ```
 
-- ארגומנטים מיקומיים הם שמות של תהליכים, ומותאמים כמו בפקודה הראשית.
-- חזרה על מסנן מתאימה לכל אחד מהערכים שלו (‎`--user root --user www-data`‎); מסננים שונים חייבים להתאים כולם. ערך ריק (‎`--pid "$PID"`‎ כש-‎`PID`‎ לא מוגדר) הוא שגיאה (קוד יציאה ‎`4`‎), ואף פעם לא מסנן שמתאים בשקט לכל דבר.
-- שמות, ‎`--pid`‎, ‎`--port`‎, ‎`--file`‎ ו-‎`--container`‎ בוחרים את התהליכים מראש, כך ש-‎`witr all nginx`‎ עולה בערך כמו ‎`witr nginx`‎.
-- הדגל ‎`--container`‎ לוקח את כל התהליכים בקונטיינר. הוא דורש שהם ירוצו על המארח הזה (Linux, jails של FreeBSD); לקונטיינר בתוך מכונה וירטואלית (Docker Desktop, macOS, Windows) השתמשו ב-‎`witr --container <name>`‎.
-- הדגל ‎`--port`‎ מוצא את מה ש-‎`witr --port`‎ מוצא, כולל הקונטיינר שמאחורי פורט ממופה.
-- הדגל ‎`--warnings`‎ תמיד מצמצם לתהליכים עם אזהרות, בכל תצוגה; ‎`--summary --tree`‎ משרטט עץ אחד.
-- הכלי witr עצמו ותהליכוני הקרנל לא נכללים. תהליכים שלא ניתן לקרוא מפורטים בסוף (‎`Not read`‎), והערת ‎`Note`‎ מציינת מתי מסנן עשוי לפספס תהליכים בגלל היעדר הרשאות גישה, או מציינת ‎`--user`‎ שלא קיים או ‎`--parent`‎ שלא רץ.
+- חזרה על מסנן מתאימה לכל אחד מהערכים שלו (‎`--user root --user www-data`‎); מסננים שונים חייבים להתאים כולם.
+- ערך ריק (‎`--pid "$PID"`‎ כש-‎`PID`‎ לא מוגדר) הוא שגיאה, ואף פעם לא מסנן שמתאים בשקט לכל דבר.
+- הדגל ‎`--container`‎ דורש שתהליכי הקונטיינר ירוצו על המארח הזה (Linux, FreeBSD). לקונטיינר בתוך מכונה וירטואלית (Docker Desktop, macOS, Windows) השתמשו ב-‎`witr --container <name>`‎.
+- הכלי witr עצמו ותהליכוני הקרנל לא נכללים. תהליכים שלא ניתן לקרוא מפורטים בסוף.
 
 ---
 
@@ -1217,105 +1259,71 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
 
 ### 8.1 קודי יציאה
 
-הכלי witr מחזיר קודי יציאה בעלי משמעות לשימוש בסקריפטים, בצינורות CI ובניטור:
-
 | קוד | משמעות |
 |------|---------|
-| 0 | תקין: התהליך נמצא, ללא אזהרות |
+| 0 | תקין: התהליך נמצא, ללא אזהרות (ייתכן שיש לו הערות) |
 | 1 | אזהרות: התהליך נמצא, אבל יש לו אזהרה אחת או יותר |
-| 2 | לא נמצא: אין תהליך, שירות או קונטיינר תואם |
-| 3 | הרשאה נדחתה: אין מספיק הרשאות (נסו שוב עם sudo; ראו [9.2](#92-הערה-על-הרשאות)) |
-| 4 | קלט לא תקין: ארגומנטים שגויים או התאמה לא חד-משמעית |
+| 2 | לא נמצא: אין תהליך, שירות או קונטיינר תואם, או שאין כזה שמותר לכם לראות (במקרה כזה ההודעה מציינת זאת) |
+| 3 | הרשאה נדחתה: אין מספיק הרשאות, או שסביבת ריצה של קונטיינרים מסרבת לתת לכם גישה (נסו שוב עם sudo; ראו [9.2](#92-הערה-על-הרשאות)) |
+| 4 | קלט לא תקין: ארגומנטים שגויים, או שכמה תוכנות נפרדות תואמות |
 | 5 | שגיאה פנימית: אירע כשל לא צפוי, או שסביבת ריצה של קונטיינרים לא ענתה בזמן |
-| 6 | הסיבה לא ידועה: התהליך נמצא, אבל אי אפשר להתחקות אחר מה שהפעיל אותו (האזהרות שלו מסבירות למה). לא בשימוש ב-Windows, שבה זה מצב שגרתי |
+| 6 | הסיבה לא ידועה: התהליך נמצא, אבל אי אפשר להתחקות אחר מה שהפעיל אותו (האזהרות שלו מסבירות למה) |
 
 כשיש כמה יעדים, התוצאה החמורה ביותר קובעת. המצב "הסיבה לא ידועה" מדורג מעל אזהרות, אבל מתחת לכל כישלון (2 עד 5).
 
-הפקודה ‎`witr all`‎ מסתיימת בקוד ‎`0`‎ בכל פעם שהיא רצה, כי כמעט בכל מכונה יש תהליך עם אזהרות. היא מסתיימת בקוד ‎`2`‎ כשהשמות, ‎`--pid`‎, ‎`--port`‎, ‎`--file`‎ או ‎`--container`‎ שלה לא תואמים אף תהליך (‎`3`‎ כשייתכן שהתהליך מוסתר מכם), ‎`4`‎ בקלט שגוי, ו-‎`5`‎ (או ‎`3`‎) כשאינה יכולה לקרוא את רשימת התהליכים. עם ‎`--json`‎, הפלט הסטנדרטי (stdout) הוא תמיד מסמך תמונת המצב, והסיבה מופיעה ב-‎`Errors`‎.
-
-#### דוגמת שימוש:
-
-```bash
-witr nginx --short
-case $? in
-  0) echo "All clear" ;;
-  1) echo "Warnings detected" ;;
-  2) echo "Process not running" ;;
-  3) echo "Need elevated privileges" ;;
-  4) echo "Invalid input or ambiguous match" ;;
-  5) echo "Internal error" ;;
-  6) echo "Cannot tell what started it" ;;
-esac
-```
+הפקודה ‎`witr all`‎ מסתיימת בקוד ‎`0`‎ בכל פעם שהיא רצה, עם אזהרות או בלעדיהן. היא מסתיימת בקוד ‎`2`‎ כשהשמות, ‎`--pid`‎, ‎`--port`‎, ‎`--file`‎ או ‎`--container`‎ שלה לא תואמים שום דבר (‎`3`‎ כשייתכן שמה שביקשתם מוסתר מכם), ‎`4`‎ בקלט שגוי, ו-‎`5`‎ או ‎`3`‎ כשאינה יכולה לקרוא את רשימת התהליכים.
 
 ---
 
 ### 8.2 חלקי הפלט הרגיל
 
-#### יעד (Target)
-
-מה שהמשתמש שאל עליו.
-
-#### תהליך (Process)
-
-קובץ ההפעלה, PID, משתמש, פקודה, זמן התחלה ומספר ההפעלות מחדש (מ-systemd או מסביבת הריצה של הקונטיינר, יחד עם מדיניות ההפעלה מחדש של הקונטיינר), ולתהליך שרץ בקונטיינר גם הקונטיינר, האימג', הפורטים הממופים ופרויקט ה-Compose שלו. ב-Windows, לצד המשתמש מוצגת רמת השלמות (integrity level) כשהיא אינה הרמה הרגילה, Medium (‎`(elevated)`‎ עבור מנהל מערכת); ב-Linux, שורת ‎`Security`‎ מציגה את פרופיל ה-AppArmor או את הקשר ה-SELinux של תהליך מוגבל.
-
-הזמנים מוצגים באזור הזמן המקומי; המשתנה ‎`TZ`‎ בוחר אזור אחר (‎`Europe/Berlin`‎, או כלל POSIX כמו ‎`UTC+3`‎), למעט ב-Windows.
-
-#### למה הוא קיים (Why It Exists)
-
-שרשרת שושלת סיבתית שמראה איך התהליך נוצר.
-זה הערך המרכזי של witr.
-
-כשהתהליך שהפעיל אותו כבר הסתיים, השרשרת מסמנת את השבר ב-‎`? (original parent exited)`‎, במקום לייחס את הפעלתו לתהליך שאימץ אותו.
+| חלק | מה הוא מציג |
+|---------|---------------|
+| **תהליך (Process)** | שם, PID, משתמש, פקודה, זמן התחלה ומצב תקינות (‎`zombie`‎, ‎`stopped`‎, ‎`high-cpu`‎, ‎`high-mem`‎). כשזה רלוונטי: הפעלות מחדש עם מדיניות ההפעלה מחדש, הקונטיינר עם האימג', הפורטים ופרויקט ה-Compose שלו, ואיך התהליך מוגבל (AppArmor, SELinux, App Sandbox, elevated, …) |
+| **למה הוא קיים (Why It Exists)** | שרשרת התהליכים שהובילה לתהליך הזה. הסימון ‎`? (original parent exited)`‎ מראה היכן חסרה חוליה, במקום לייחס את ההפעלה לתהליך שאימץ אותו |
+| **מקור (Source)** | מה הפעיל או מנהל את התהליך, עם קובץ היחידה, התזמון והגדרת ההפעלה מחדש, אם יש כאלה |
+| **לוגים (Logs)** | היכן לקרוא את הלוגים שלו: הקבצים שהפלט שלו נכתב אליהם, או הפקודה שמציגה אותם, כמו ‎`journalctl -u nginx.service`‎ |
+| **הקשר** | תיקיית העבודה, מאגר ה-Git והענף, והסוקטים: קודם המאזינים, ואחריהם החיבורים בצורה ‎`local → remote`‎ |
+| **הערות (Notes)** | עובדות שהן רגילות בתהליכים רבים |
+| **אזהרות (Warnings)** | סימנים לכך שמשהו לא תקין |
 
 #### מקור (Source)
 
-המערכת העיקרית שאחראית להפעלת התהליך או לפיקוח עליו (במידת האפשר).
+הכלי witr מציין מקור עיקרי אחד:
 
-דוגמאות:
-
-- יחידת systemd, עם פרטי תזמון לשירותים שמופעלים על ידי טיימר (Linux)
-- שירות launchd, עם פרטי תזמון/טריגר (macOS)
-- סשן SSH (עם כתובת ה-IP המרוחקת והטרמינל)
-- קונטיינר docker
+- יחידת systemd, משימת launchd, שירות של Windows או שירות rc.d של FreeBSD
+- קונטיינר (Docker, Podman, Kubernetes ואחרים), או ארגז חול של Snap/Flatpak (Linux)
 - מנהל תהליכים (pm2, supervisord, runit, s6, circus, monit, god, nssm)
 - משימת cron
-- מעטפת אינטראקטיבית (מזהה סשנים של tmux/screen)
-- ארגז חול של Snap/Flatpak (Linux)
+- סשן SSH, עם כתובת ה-IP המרוחקת והטרמינל
+- מעטפת אינטראקטיבית, עם סשן ה-tmux או ה-screen שלה
+- הערך ‎`unknown`‎, כשהתהליך שהפעיל אותו כבר הסתיים ושום דבר אחר לא מסביר אותו
 
-משימת cron, או תוכנה שמנהל תהליכים דואג שתמשיך לרוץ, מיוחסת ל-cron או לאותו מנהל; התיאור מציין מה מריץ את המנהל (למשל ‎`which systemd runs as cron.service`‎).
-
-שורת **Logs** מציינת היכן לקרוא את הלוגים של המקור: ‎`journalctl`‎ עבור systemd, פקודת ‎`logs`‎ של סביבת הריצה עבור קונטיינר, קובצי הפלט של משימת launchd או ה-unified log, Event Viewer עבור שירותי Windows, ‎`/var/log/messages`‎ עבור rc.d, הלוג של cron, ‎`pm2 logs <app>`‎ או ‎`supervisorctl tail <program>`‎.
-
-נבחר **מקור עיקרי אחד** בלבד. אם תהליך האב המקורי כבר הסתיים ושום דבר בתהליך עצמו (הקונטיינר שלו, יחידת השירות, הסשן או משימת ה-launchd) לא מסביר אותו, המקור הוא ‎`unknown`‎ ולא ניחוש; כשה-init הוא המקור, הוא נשאר ‎`init`‎, עם ציון שה-init רק אימץ את התהליך.
-
-#### הקשר (במידת האפשר)
-
-- תיקיית העבודה
-- שם מאגר ה-Git והענף
-- סוקטים: קודם המאזינים, כל אחד עם מספר החיבורים שקיבל, ואחריהם שאר הסוקטים; חיבור מוצג כ-‎`local → remote`‎
-- האזנה בכתובת ציבורית לעומת פרטית
+הגדרות ההפעלה מחדש (‎`Restart=`‎ של systemd, ה-KeepAlive של launchd, פעולות השחזור של שירות Windows, המדיניות של קונטיינר) מוצגות כפי שהן שמורות. הן לא מבטיחות שתהליך שנהרג יחזור לפעול.
 
 #### אזהרות (Warnings)
 
-ממצאים שאינם חוסמים:
+כל אחת מהן גורמת ל-witr להסתיים בקוד ‎`1`‎ (או ‎`6`‎ כשאי אפשר להתחקות אחר מה שהפעיל את התהליך):
 
-- התהליך הוא זומבי (defunct) או עצור (מצב T; מושהה ב-Windows)
-- התהליך צורך הרבה מעבד (יותר משעתיים של זמן CPU בסך הכול) או הרבה זיכרון (מעל 1GB של RSS)
-- התהליך מאזין בממשק ציבורי (0.0.0.0 או ::)
-- התהליך רץ כ-root
-- יכולות (capabilities) מסוכנות של Linux בתהליך שאינו root (CAP_SYS_ADMIN, CAP_SYS_PTRACE וכו')
-- השירות או הקונטיינר הופעלו מחדש יותר מ-5 פעמים
-- לא זוהה מנהל תהליכים או מנהל שירותים מוכר
-- תהליך האב המקורי הסתיים, ולכן אי אפשר להתחקות אחר מה שהפעיל את התהליך (מוצגת במקום האזהרה הקודמת)
-- התהליך רץ כבר יותר מ-90 יום
-- התהליך רץ מתיקיית עבודה חשודה (‎`/tmp`‎ או ‎`/var/tmp`‎, או ‎`/`‎ לתהליך שלא הופעל על ידי מנהל שירותים)
-- התהליך מריץ קובץ הפעלה מתיקייה זמנית (‎`/tmp`‎, ‎`/var/tmp`‎ או ‎`/dev/shm`‎)
-- לקונטיינר לא מוגדרת בדיקת תקינות (healthcheck)
-- שם השירות ושם התהליך אינם תואמים (לא חל על שירותי Windows, ששמותיהם אינם שמות של תוכנות)
-- התהליך רץ מקובץ בינארי שנמחק
-- סימנים להזרקת ספריות (‎`LD_PRELOAD`‎ ב-Linux וב-FreeBSD, ‎`DYLD_*`‎ ב-macOS)
+- תהליך זומבי (defunct) או תהליך עצור
+- שירות או קונטיינר שהופעלו מחדש יותר מ-5 פעמים
+- אין מנהל תהליכים או מנהל שירותים מוכר
+- תהליך האב המקורי הסתיים
+- קובץ ההפעלה נמצא בתיקייה זמנית, או נמחק מאז שהתהליך התחיל
+- מוגדר ‎`LD_PRELOAD`‎ (Linux, FreeBSD) או ‎`DYLD_*`‎ (macOS), שיכולים להזריק ספרייה
+
+#### הערות (Notes)
+
+הן לא משנות את קוד היציאה:
+
+- ריצה כ-root, או עם יכולות מוגברות (capabilities) (Linux)
+- האזנה בכל הממשקים
+- תיקיית עבודה חריגה (‎`/tmp`‎, ‎`/var/tmp`‎, או ‎`/`‎ בלי מנהל שירותים)
+- ניצול של יותר משעתיים של זמן מעבד, שימוש ביותר מ-1 GB של זיכרון, או ריצה של יותר מ-90 יום
+- לקונטיינר שלו לא מוגדרת בדיקת תקינות (healthcheck)
+- תהליך מושהה (Windows)
+
+ב[קריאת הדוח](../docs/reference.md#reading-the-report) מוסבר כל חלק בפירוט.
 
 ---
 
@@ -1324,137 +1332,85 @@ esac
 הדגל ‎`--json`‎ מיועד לסקריפטים ולכלים, והפלט שלו הוא חוזה:
 
 - **יציב:** שמות השדות, המשמעות שלהם והטיפוסים שלהם. גרסאות חדשות עשויות להוסיף שדות, לכן התעלמו משדות שאינכם מכירים.
-- **לא חלק מהחוזה:** סדר השדות, רווחים, והניסוח של טקסט המיועד לבני אדם (‎`Error`‎, ‎`Note`‎, ‎`Description`‎ והודעות אזהרה). הסתמכו על שדות ועל קודי יציאה, לא על משפטים.
-- **ערכים ריקים** עשויים להופיע כ-‎`null`‎, כרשימה ריקה, או להיות מושמטים.
-- **שינויים שוברים** (שינוי שם, הסרה או שינוי טיפוס של שדה) נכללים רק בגרסה שהערות השחרור שלה מציינות אותם במפורש. בדיקה מקבעת כל שדה בכל מבנה, כך ששינוי שם בטעות מכשיל את ה-build.
+- **לא חלק מהחוזה:** סדר השדות, רווחים, וניסוח ההודעות (‎`Error`‎, ‎`Note`‎, ‎`Notes`‎, ‎`Description`‎, אזהרות). הסתמכו על שדות ועל קודי יציאה, לא על משפטים.
+- **ערכים ריקים** עשויים להופיע כ-‎`null`‎, כרשימה ריקה, או להיות מושמטים. מספר שהושמט הוא מספר ש-witr לא הצליח לקרוא או שהמערכת לא מספקת; 0 הוא 0 אמיתי.
+- **שינויים שוברים** נכללים רק בגרסה שהערות השחרור שלה מציינות אותם במפורש.
 
 | פקודה | פלט |
 |---------|--------|
-| `witr <target> --json` | הדוח המלא: ‎`Target`‎, ‎`Process`‎, ‎`Ancestry`‎, ‎`Source`‎, ‎`Warnings`‎ ושאר השדות. משתני הסביבה לא נכללים: השתמשו ב-‎`--env --json`‎ |
-| `--short --json` | רשימה של ‎`{PID, Command}`‎ מראש השרשרת ועד התהליך, עם ‎`PPID`‎ ו-‎`ParentExited`‎ במקומות שבהם התהליך שהפעיל אותו כבר הסתיים; הרשומה של התהליך עצמו מציינת גם את ה-‎`Target`‎ שהיא עונה עליו |
-| `--tree --json` | `{Target, Ancestry, Children}`, כל אחד מהם רשימה של אותן רשומות |
-| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
-| `--env --json` | `{Target, PID, Process, Command, Env}` |
-| קונטיינר שהתהליכים שלו אינם גלויים | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`; כאן ‎`Target`‎ הוא תווית טקסט (‎`container <name>`‎ או ‎`port <n>`‎), ולא ‎`{Type, Value}`‎ |
-| חיפוש שנכשל | `{Target, Error}`, ובנוסף ‎`Matches`‎ כשהיעד היה לא חד-משמעי |
-| כמה יעדים | רשימה של המבנים שלעיל, רשומה אחת לכל יעד, בסדר שבו ניתנו |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. השדה ‎`Processes`‎ מכיל רשומה אחת לכל תהליך, לפי סדר ה-PID, במבנה של המצב שבו השתמשתם (המבנים של ‎`--short`‎, ‎`--tree`‎, ‎`--warnings`‎ ו-‎`--env`‎ בלי ‎`Target`‎; ה-‎`Target`‎ של הדוח המלא הוא ה-PID). השדה ‎`Total`‎ סופר את כל התהליכים לפני הסינון; ‎`Errors`‎ מפרט תהליכים שלא ניתן היה לקרוא (‎`{PID, Command, Error}`‎), יעדים שלא נמצא להם דבר (‎`{Target, Error}`‎), או למה ההרצה לא הצליחה להתחיל; ‎`Notes`‎ מציין מה התוצאות עלולות לפספס בגלל היעדר הרשאות גישה |
-| `witr all --summary --json` | אותו מבנה, עם ‎`Sources`‎ במקום ‎`Processes`‎: אובייקט ‎`{Type, Name, Count, PIDs, WarningPIDs, Commands}`‎ אחד לכל מקור |
-| `witr all --summary --tree --json` | אותו מבנה, עם ‎`Tree`‎ במקום ‎`Processes`‎: אובייקטים מקוננים מסוג ‎`{PID, Command, Source, Warnings, Children}`‎, עם ‎`PPID`‎ ו-‎`ParentExited`‎ כשתהליך האב הסתיים, ועם ‎`Context`‎ בתהליכי אב שמוצגים רק כדי לחבר בין התהליכים שתאמו |
+| ‎`witr <target> --json`‎ | הדוח המלא: ‎`Target`‎, ‎`Process`‎, ‎`Ancestry`‎, ‎`Source`‎, ‎`Warnings`‎, ‎`Notes`‎ ושאר השדות. משתני הסביבה לא נכללים: השתמשו ב-‎`--env --json`‎ |
+| ‎`--short`‎, ‎`--tree`‎, ‎`--warnings`‎ או ‎`--env`‎ עם ‎`--json`‎ | רק החלק הזה של הדוח |
+| חיפוש שנכשל | ‎`{Target, Error}`‎, ובנוסף ‎`Matches`‎ כשכמה תוכנות תואמות |
+| כמה יעדים | רשימה, רשומה אחת לכל יעד, בסדר שבו ניתנו |
+| ‎`witr all --json`‎ | ‎`{CapturedAt, Hostname, …, Processes, Errors, Notes}`‎; עם ‎`--summary`‎ מופיע ‎`Sources`‎ במקום ‎`Processes`‎, ועם ‎`--summary --tree`‎ מופיע ‎`Tree`‎ |
+
+ב[מבני JSON](../docs/reference.md#json-shapes) מפורטים כולם במלואם.
 
 ---
 
 ## 9. תמיכה בפלטפורמות
 
-- ב-**Linux** (x86_64, arm64, loong64) - תמיכה מלאה בכל התכונות (‎`/proc`‎).
-- ב-**macOS** (x86_64, arm64) - שימוש ב-‎`ps`‎, ‎`lsof`‎, ‎`netstat`‎, ‎`sysctl`‎ ו-‎`launchctl`‎.
-- ב-**Windows** (x86_64, arm64) - ממשקי Win32 API מקוריים (ToolHelp32, PSAPI, Service Control Manager). ללא תלות ב-PowerShell או ב-WMI.
-- ב-**FreeBSD** (x86_64, arm64) - קריאה של טבלאות התהליכים של הקרנל (‎`kern.proc.*`‎, ‎`kern.lockf`‎) ושימוש ב-‎`ps`‎, ‎`sockstat`‎, ‎`netstat`‎, ‎`jls`‎ ו-‎`service`‎.
-
----
+- ב-**Linux**: x86_64, arm64, loong64, x86 של 32 סיביות, ARM של 32 סיביות (ARMv6 ואילך)
+- ב-**macOS, Windows ו-FreeBSD**: x86_64, arm64
 
 ### 9.1 טבלת תאימות תכונות
 
+#### בכל המערכות
+
 | תכונה | Linux | macOS | Windows | FreeBSD | הערות |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
-| **בחירת תהליך** |
-| לפי שם | ✅ | ✅ | ✅ | ✅ | |
-| לפי PID | ✅ | ✅ | ✅ | ✅ | |
-| לפי פורט | ✅ | ✅ | ✅ | ✅ | |
-| לפי קובץ | ✅ | ✅ | ✅ | ✅ | |
-| לפי קונטיינר | ✅ | ✅ | ✅ | ✅ | נדרש ה-CLI של סביבת הריצה ב-PATH. |
-| קלטים מרובים/משולבים | ✅ | ✅ | ✅ | ✅ | |
-| התאמה מדויקת | ✅ | ✅ | ✅ | ✅ | |
-| שורת פקודה מלאה | ✅ | ✅ | ✅ | ✅ | |
-| זמן התחלת התהליך | ✅ | ✅ | ✅ | ✅ | |
-| תיקיית עבודה | ✅ | ✅ | ✅ | ✅ | |
-| משתני סביבה | ✅ | ⚠️ | ⚠️ | ✅ | ב-macOS, המשתנים של התוכנות של המערכת עצמה (‎`/bin/zsh`‎) נשמרים פרטיים; ב-Windows, המשתנים של תהליכים מוגנים חסומים גם בפני מנהלי מערכת. |
-| **רשת** |
-| פורטים מאזינים | ✅ | ✅ | ✅ | ✅ | |
-| חיבורים (הצד המרוחק) | ✅ | ✅ | ✅ | ✅ | |
-| כתובות האזנה | ✅ | ✅ | ✅ | ✅ | |
-| מיפוי פורט ל-PID | ✅ | ✅ | ✅ | ✅ | |
-| חלופה: מיפוי פורט לקונטיינר | ✅ | ✅ | ✅ | ✅ | פורט שמוחזק על ידי PID 1 (socket activation), על ידי מעביר פורטים של קונטיינרים (‎`docker-proxy`‎, Docker Desktop, Podman, RootlessKit), או שאף תהליך לא מחזיק בו, witr מתחקה אחריו עד לשירות או לקונטיינר שמאחוריו. |
-| **זיהוי שירותים** |
-| מנהל שירותים | ✅ | ✅ | ✅ | ✅ | Linux: systemd, macOS: launchd, Windows: Services, FreeBSD: rc.d |
-| תיאור השירות | ✅ | ✅ | ✅ | ✅ | Linux: `Description`, macOS: `Comment`, Windows: `Display Name`, FreeBSD: כותרת ה-‎`rc`‎ |
-| מקור התצורה | ✅ | ✅ | ✅ | ✅ | Linux: קובץ יחידה (Unit File), macOS: Plist, Windows: מפתח רישום (Registry Key), FreeBSD: סקריפט rc |
-| מיקום הלוגים | ✅ | ✅ | ✅ | ✅ | Linux: journalctl, macOS: קובצי הפלט של launchd או ה-unified log, Windows: Event Viewer, FreeBSD: ‎`/var/log/messages`‎; קונטיינרים ו-PM2 בכל הפלטפורמות. |
-| מנהל תהליכים (supervisor) | ✅ | ✅ | ✅ | ✅ | |
-| קונטיינרים | ✅ | ✅ | ✅ | ✅ | Docker (עם Compose), Podman, nerdctl, Kubernetes (crictl), containerd; Colima ב-macOS וב-Linux; Incus, LXC ו-LXD ב-Linux; jails ב-FreeBSD; ה-‎`container`‎ של Apple ב-macOS. |
-| זיהוי סשן SSH | ✅ | ✅ | ✅ | ✅ | מזהה את כתובת ה-IP המרוחקת ואת הטרמינל. |
-| זיהוי tmux/screen | ✅ | ✅ | ❌ | ✅ | מציג את שם הסשן במקור. |
-| זיהוי תזמון | ✅ | ✅ | ❌ | ❌ | Linux: טיימרים של systemd, macOS: מרווחי זמן ולוח זמנים של launchd. |
-| מספר הפעלות מחדש | ✅ | ⚠️ | ⚠️ | ⚠️ | שירותי systemd ב-Linux; קונטיינרים בכל מקום שבו רצים Docker, Podman, nerdctl או Kubernetes. ב-FreeBSD, רק קונטיינרי Podman של root שמחפשים עם ‎`--container`‎. |
-| זיהוי תהליך אב שהסתיים | ✅ | ✅ | ⚠️ | ✅ | ב-Windows השבר מסומן אבל בלי אזהרה, כי תוכנות ההפעלה (launchers) שם מסתיימות באופן שגרתי. |
-| זיהוי Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
-| **בריאות ואבחון** |
-| זיהוי שימוש במעבד | ✅ | ✅ | ✅ | ✅ | |
-| זיהוי שימוש בזיכרון | ✅ | ✅ | ✅ | ✅ | |
-| זיהוי מצב תקינות | ✅ | ✅ | ✅ | ✅ | |
-| קבצים פתוחים / handles | ✅ | ⚠️ | ⚠️ | ✅ | macOS ו-Windows: ספירה בלבד. |
-| נעילות קבצים | ✅ | ✅ | ❌ | ✅ | macOS: ללא גישה מלאה לדיסק (Full Disk Access), קבצים בתיקיות שמוגנות מטעמי פרטיות (Desktop, Documents, Downloads, iCloud), בכרכים אחרים או במערכות קבצים ברשת לא נבדקים; הערה מציינת כמה כאלה יש. FreeBSD: גרסה 13.2 ואילך. |
-| זיהוי קובץ בינארי שנמחק | ✅ | ✅ | ✅ | ✅ | מזהיר אם קובץ ההפעלה חסר. |
-| אזהרות על יכולות (capabilities) | ✅ | ❌ | ❌ | ❌ | מזהיר על יכולות מסוכנות בתהליכים שאינם root. |
-| הקשר אבטחה | ✅ | ❌ | ✅ | ❌ | Linux: פרופיל AppArmor או הקשר SELinux; Windows: רמת שלמות (elevated, system, low). |
-| **הקשר** |
-| זיהוי מאגר/ענף Git | ✅ | ✅ | ✅ | ✅ | |
-| **מצב אינטראקטיבי (TUI)** |
-| לשונית Processes | ✅ | ✅ | ✅ | ✅ | |
-| לשונית Ports | ✅ | ✅ | ✅ | ✅ | |
-| לשונית Containers | ✅ | ✅ | ✅ | ✅ | |
-| לשונית Locks | ✅ | ✅ | ❌ | ✅ | המקש ‎`a`‎ מחליף לתצוגה של כל הקבצים הפתוחים. |
-| פרטי תהליך | ✅ | ✅ | ✅ | ✅ | |
-| פעולות על תהליכים | ✅ | ✅ | ✅ | ✅ | Windows: Terminate פועל כמו Kill; Renice קובע את מחלקת העדיפות (priority class). |
+| חיפוש לפי שם, PID, פורט, קובץ או קונטיינר | ✅ | ✅ | ✅ | ✅ | כמה בבת אחת, בכל שילוב |
+| כל התהליכים בבת אחת (‎`witr all`‎) | ✅ | ✅ | ✅ | ✅ | |
+| שושלת, תהליכי אב שהסתיימו | ✅ | ✅ | ✅ | ✅ | |
+| שורת פקודה, זמן התחלה, תיקיית עבודה | ✅ | ✅ | ✅ | ✅ | |
+| מאגר Git וענף | ✅ | ✅ | ✅ | ✅ | |
+| פורטים מאזינים, חיבורים | ✅ | ✅ | ✅ | ✅ | |
+| פורטים ממופים של קונטיינרים | ✅ | ✅ | ✅ | ✅ | משויכים לקונטיינר שמאחוריהם |
+| מנהל שירותים | ✅ | ✅ | ✅ | ✅ | systemd, launchd, Windows Services, rc.d; עם קובץ היחידה, קובץ ה-plist, מפתח הרישום (registry) או סקריפט ה-rc |
+| מנהלי תהליכים | ✅ | ✅ | ✅ | ✅ | PM2, supervisord, runit, s6, NSSM ואחרים |
+| קונטיינרים | ✅ | ✅ | ✅ | ✅ | Docker, Podman, nerdctl ו-Kubernetes (crictl) באמצעות הפקודות שלהם עצמם; Colima ב-Linux וב-macOS; Incus, LXC ו-LXD ב-Linux; jails ב-FreeBSD; ה-‎`container`‎ של Apple ב-macOS |
+| סשני SSH | ✅ | ✅ | ✅ | ✅ | |
+| מעבד, זיכרון, מצב תקינות | ✅ | ✅ | ✅ | ✅ | |
+| איך התהליך מוגבל | ✅ | ✅ | ✅ | ✅ | AppArmor או SELinux; App Sandbox, hardened runtime; רמת שלמות (integrity level); Capsicum, תווית MAC |
+| אזהרות והערות, פלט JSON | ✅ | ✅ | ✅ | ✅ | |
+| הלשוניות Processes, Ports ו-Containers (TUI) | ✅ | ✅ | ✅ | ✅ | |
 
-**מקרא:** ✅ תמיכה מלאה | ⚠️ תמיכה חלקית/מוגבלת | ❌ לא זמין
+#### תלוי במערכת
 
----
+| תכונה | Linux | macOS | Windows | FreeBSD | הערות |
+|---------|:-----:|:-----:|:-------:|:-------:|-------|
+| משימות cron | ✅ | ✅ | ❌ | ✅ | |
+| תזמונים | ✅ | ✅ | ❌ | ❌ | טיימרים של systemd, מרווחי זמן ולוחות זמנים של launchd |
+| הגדרת הפעלה מחדש | ✅ | ✅ | ✅ | ❌ | ההגדרה ‎`Restart=`‎ של systemd, ה-KeepAlive של launchd, פעולות השחזור של Windows. מדיניות ההפעלה מחדש של קונטיינר מוצגת בכל המערכות |
+| מספר הפעלות מחדש | ✅ | ⚠️ | ⚠️ | ⚠️ | שירותי systemd ב-Linux, קונטיינרים בכל המערכות. ב-FreeBSD, רק קונטיינרי Podman של root שמחפשים עם ‎`--container`‎ |
+| מיקום הלוגים | ✅ | ✅ | ⚠️ | ✅ | ב-Windows: ה-Event Viewer עבור שירותים, אבל לא הקבצים שתהליך כותב אליהם |
+| ארגז חול של Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
+| שם הסשן של tmux/screen | ✅ | ✅ | ❌ | ✅ | |
+| משתני סביבה | ✅ | ⚠️ | ⚠️ | ✅ | ב-macOS, המשתנים של התוכנות של המערכת עצמה נשמרים פרטיים, וב-Windows אלה של תהליכים מוגנים |
+| יכולות מוגברות (capabilities) | ✅ | ❌ | ❌ | ❌ | |
+| קבצים פתוחים (‎`--verbose`‎) | ✅ | ⚠️ | ⚠️ | ⚠️ | ב-macOS: המספר ועשרת הראשונים. ב-Windows וב-FreeBSD: המספר בלבד |
+| נעילות קבצים, לשונית Locks | ✅ | ✅ | ❌ | ✅ | ב-macOS: חלק מהתיקיות דורשות גישה מלאה לדיסק (Full Disk Access). ב-FreeBSD: גרסה 13.2 ואילך |
+| פעולות על תהליכים (TUI) | ✅ | ✅ | ⚠️ | ✅ | ב-Windows: הפעולה Terminate זהה ל-Kill, ואין ניתוק (hang up) או קטיעה (interrupt) |
+
+✅ תמיכה מלאה | ⚠️ תמיכה חלקית | ❌ לא זמין
 
 ### 9.2 הערה על הרשאות
 
-#### Linux/FreeBSD
-
-הכלי witr בודק תיקיות מערכת שהגישה אליהן עשויה לדרוש הרשאות מוגברות.
-
-אם אינכם רואים את המידע הצפוי, נסו להריץ את witr עם sudo:
+הכלי witr עובד גם בלי root, אבל המערכת עשויה להסתיר ממנו תהליכים של משתמשים אחרים. כשזה משפיע על התשובה, witr מודיע על כך (לעיתים קרובות עם קוד יציאה ‎`3`‎), והרצה שלו עם ‎`sudo`‎, או מטרמינל שפועל **כמנהל מערכת** (Administrator) ב-Windows, מציגה את השאר:
 
 ```bash
 sudo witr [your arguments]
 ```
 
-ב-Linux ללא root, עבור פורט שמוחזק על ידי תהליך של משתמש אחר מוצג לאיזה משתמש הוא שייך, אבל לא התהליך עצמו; וכשאף תהליך שאתם יכולים לראות לא מחזיק קובץ שאינו בבעלותכם, witr מודיע שייתכן שתהליך של משתמש אחר מחזיק בו (קוד יציאה ‎`3`‎). ב-FreeBSD הסוקטים של כל המשתמשים גלויים גם ללא root, אלא אם ‎`security.bsd.see_other_uids`‎ או ‎`see_other_gids`‎ מוגדרים ל-0, או ש-‎`see_jail_proc`‎ מוגדר ל-0 בזמן ש-jail פועל: במקרה כזה witr מודיע אילו סוקטים אינו יכול לראות ומסתיים בקוד ‎`2`‎ (עם sudo אפשר לבדוק). עם root, פורט שאף תהליך לא מחזיק מדווח כלא נמצא (קוד יציאה ‎`2`‎): ב-WSL זה בדרך כלל תהליך בהפצה אחרת, כי כל ההפצות חולקות רשת אחת. קונטיינרים של Podman ו-nerdctl במצב rootless שייכים למשתמש שמריץ אותם: תחת ‎`sudo`‎ הכלי witr פונה לסביבת הריצה של אותו משתמש וגם לזו של root, וכ-root ללא ‎`sudo`‎, לסביבת הריצה של כל משתמש שיש לו קונטיינרים rootless רצים. ב-FreeBSD, שבה ל-Podman אין מצב rootless, witr מריץ את Podman רק כ-root.
+- **השגיאה ‎`witr: command not found`‎ עם sudo:** הפקודה sudo לא מחפשת בתיקייה שבה נמצא witr (לעיתים קרובות ‎`~/go/bin`‎). ציינו את הנתיב המלא: ‎`sudo "$(command -v witr)" [your arguments]`‎.
+- **בתוך קונטיינר**, גם root בדרך כלל לא יכול לראות תהליכים של משתמשים אחרים. הפעילו את הקונטיינר עם ‎`--cap-add SYS_PTRACE`‎.
+- **ב-macOS**, חלק מתהליכי המערכת נשארים פרטיים גם עם sudo. בנוסף, macOS 27 מסתירה סוקטים של משתמשים אחרים מ-witr שבניתם בעצמכם (‎`go install`‎), ואילו גרסה רשמית רואה אותם בדרך כלל גם בלי sudo.
+- **קונטיינרים תחת sudo**: הכלי witr פונה ל-Podman או ל-nerdctl במצב rootless שלכם, וגם לאלה של root.
 
-בתוך קונטיינר, root רץ בדרך כלל ללא ‎`CAP_SYS_PTRACE`‎, ולכן Linux מסתירה ממנו את פרטי התהליכים של משתמשים אחרים, כמו מכל משתמש אחר; במקרה כזה witr מציין את היכולת הזו במקום להציע sudo (קוד יציאה ‎`3`‎). הפעילו את הקונטיינר עם ‎`--cap-add SYS_PTRACE`‎ כדי לאפשר ל-witr לראות את כל התהליכים.
+> [!WARNING]
+> אל תאפשרו לאף אחד להריץ את witr עם ‎`sudo`‎ בלי סיסמה, אלא אם הייתם סומכים עליו עם הרשאות root: המצב האינטראקטיבי שלו יכול לעצור או להשהות כל תהליך.
 
-#### macOS
-
-חלק מהפעולות עשויות לדרוש הרשאות מוגברות:
-
-```bash
-sudo witr [your arguments]
-```
-
-הערה: בגלל מנגנון System Integrity Protection (SIP) של macOS, ייתכן שחלק מהפרטים של תהליכי מערכת לא יהיו נגישים גם עם sudo.
-
-ללא root, הכלי witr קורא בעצמו את טבלאות הסוקטים של macOS, ולכן הוא רואה את המאזינים של כל המשתמשים. גרסה 27 של macOS מסתירה אותם מעותק של witr שחתום רק בחתימת ad-hoc או בחתימה עצמית (עותק שנוצר ב-‎`go install`‎ או ב-‎`go build`‎, או עותק שנחתם מחדש), מעותק שרץ תחת תוכנה בחתימת ad-hoc (כמו tmux שנבנה ב-Homebrew), ומגרסת ה-Intel שרצה תחת Rosetta (השתמשו בגרסת ה-arm64); במקרה כזה witr מודיע שהסוקטים של משתמשים אחרים מוסתרים (קוד יציאה ‎`3`‎). בנוסף, macOS שומרת את משתני הסביבה של התוכנות שלה (כמו ‎`/bin/zsh`‎) פרטיים, ו-‎`--env`‎ מציין זאת.
-
-#### הרצת witr כ-root (Linux, macOS, FreeBSD)
-
-כ-root, הכלי witr מריץ תוכנות עזר כמו ‎`docker`‎, ‎`crictl`‎ או ‎`tmux`‎ כ-root רק מתיקיות שרק root יכול לשנות, ומדלג על עותקים בתיקייה של Homebrew או בתיקיית הבית שלכם. אם אין עותק כזה, הוא מריץ אותן כמשתמש שהריץ את ‎`sudo`‎ (וללא ‎`sudo`‎, לא מריץ אותן כלל). ב-Mac, המשמעות היא שה-‎`docker`‎ של Docker Desktop רץ תחת ‎`sudo`‎ כמשתמש שלכם, ושם בדיוק נמצאים הקונטיינרים שלכם.
-
-אל תאפשרו לאף אחד להריץ את witr עם ‎`sudo`‎ בלי סיסמה, אלא אם הייתם סומכים עליו עם הרשאות root: המצב האינטראקטיבי שלו יכול לעצור או להשהות כל תהליך.
-
-#### Windows
-
-כדי לראות פרטים של תהליכים של משתמשים אחרים ושל שירותי מערכת, הריצו את הטרמינל **כמנהל מערכת** (Administrator).
-
-```powershell
-# Run in Administrator PowerShell
-.\witr.exe [your arguments]
-```
-
-מערכת Windows לא מציינת אם סוקט UDP מחובר, ולכן סוקט UDP בפורט 49152 ומעלה, הטווח ש-Windows מקצה ללקוחות, לא נחשב כמאזין (אין אזהרה על ממשק ציבורי, ואין התאמה ב-‎`witr all --listening`‎).
+מה שכל מערכת מסתירה, והאופן שבו witr מריץ תוכנות עזר כ-root, מתוארים בחלק [מה witr יכול לראות](../docs/reference.md#what-witr-can-see).
 
 ---
 

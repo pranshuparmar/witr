@@ -4,7 +4,7 @@ Why is this running?
 
 ### Synopsis
 
-witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.
+witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
 
 ```
 witr [process name...] [flags]
@@ -106,10 +106,10 @@ witr [process name...] [flags]
 |------|---------|
 | 0 | Clean: process found, no warnings (it may have notes) |
 | 1 | Warnings: process found but has one or more warnings |
-| 2 | Not found: no matching process, service or container |
-| 3 | Permission denied: insufficient privileges (retry with sudo) |
-| 4 | Invalid input: bad arguments or ambiguous match |
+| 2 | Not found: no matching process, service or container, or none you may see (the message then says so) |
+| 3 | Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo) |
+| 4 | Invalid input: bad arguments, or several separate programs match |
 | 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
-| 6 | Cause unknown: process found, but what started it can't be traced |
+| 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why) |
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).

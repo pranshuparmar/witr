@@ -40,7 +40,7 @@ ${bidi(t('Type {cmd} to start, or open the tutorial with the Tutorial button at 
 
 // witr --help and witr all --help, exactly as cobra prints them;
 // scripts/check-fixtures.mjs compares them with docs/fixtures/help_*.txt.
-export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.
+export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
 
 Usage:
   witr [process name...] [flags]
@@ -132,7 +132,7 @@ Flags:
 Use "witr [command] --help" for more information about a command.
 `;
 
-export const WITR_ALL_HELP = `witr all explains every running process at one moment, with the same answer witr gives for one process: what started it and what keeps it running. Names and the filter flags narrow it to the processes that match. Every output mode of witr works here too, and --summary shows the whole set at a glance.
+export const WITR_ALL_HELP = `witr all explains every running process at one moment, with the same answer witr gives for one process: what started it and what manages it. Names and the filter flags narrow it to the processes that match. Every output mode of witr works here too, and --summary shows the whole set at a glance.
 
 Usage:
   witr all [process name...] [flags]
@@ -142,13 +142,13 @@ Examples:
   # Explain every running process
   witr all
 
-  # The whole machine at a glance, grouped by what keeps each process running
+  # The whole machine at a glance, grouped by what started each process
   witr all --summary
 
   # One tree of every process, labelled with what started each one
   witr all --summary --tree
 
-  # Every process named nginx, where witr nginx would ask you to pick one
+  # Every nginx process, where witr nginx explains the one that started the rest
   witr all nginx
 
   # Every process with warnings
