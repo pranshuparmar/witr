@@ -18,6 +18,10 @@ func TestSplitQuoted(t *testing.T) {
 		{"apostrophe in an earlier argument is literal", `cmd.exe /c "C:\Users\O'Brien\app.exe" --arg`, []string{"cmd.exe", "/c", `C:\Users\O'Brien\app.exe`, "--arg"}},
 		{"tabs separate too", "a\tb", []string{"a", "b"}},
 		{"empty", "", nil},
+		// An empty quoted argument is one, as CommandLineToArgvW reads it.
+		{"empty quoted argument", `cmd.exe "" /c`, []string{"cmd.exe", "", "/c"}},
+		{"empty quoted last", `app.exe --name ""`, []string{"app.exe", "--name", ""}},
+		{"quotes inside a word", `a"b c"d e`, []string{"ab cd", "e"}},
 	}
 	for _, tt := range tests {
 		if got := splitQuoted(tt.cmdline); !reflect.DeepEqual(got, tt.want) {

@@ -1,8 +1,8 @@
 {
-  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "webbox",
-  "Version": "v0.4.0",
-  "BootedAt": "2026-11-14T13:59:32.436Z",
+  "Version": "v0.5.0",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
   "Total": 26,
   "Processes": [
     {
@@ -60,7 +60,14 @@
       "PID": 40141,
       "Process": "bash",
       "Command": "-bash",
-      "Env": null
+      "Env": [
+        "USER=deploy",
+        "HOME=/home/deploy",
+        "SHELL=/bin/bash",
+        "TERM=xterm-256color",
+        "SSH_CONNECTION=203.0.113.24 51514 10.0.0.12 22",
+        "SSH_TTY=/dev/pts/0"
+      ]
     }
   ],
   "Errors": [

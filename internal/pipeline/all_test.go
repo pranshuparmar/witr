@@ -299,6 +299,8 @@ func TestAnalyzeAllFilters(t *testing.T) {
 
 func TestAnalyzeAllContainerWithNothingVisible(t *testing.T) {
 	newFake().install(t)
+	defer func(os string) { hostOS = os }(hostOS)
+	hostOS = "linux"
 	snap, targeted, _ := AnalyzeAll(AllConfig{Containers: inContainer(&model.ContainerMatch{ID: "gone", Name: "db"})})
 	db := model.Target{Type: model.TargetContainer, Value: "db"}
 	want := model.SnapshotError{Target: &db, Error: "container db has no process visible from here; witr --container db shows the container"}
@@ -319,6 +321,34 @@ func TestAnalyzeAllContainerWithNothingVisible(t *testing.T) {
 	snap, _, _ = AnalyzeAll(AllConfig{Containers: inContainer(&model.ContainerMatch{ID: id})})
 	if len(snap.Errors) != 1 || snap.Errors[0].Error != "container abababababab has no process visible from here; witr --container abababababab shows the container" {
 		t.Errorf("unnamed container: %+v", snap.Errors)
+	}
+}
+
+// macOS and Windows tie no process to a container: the error says why.
+func TestHiddenContainerSaysWhy(t *testing.T) {
+	defer func(os string) { hostOS = os }(hostOS)
+	db := ContainerTarget{Match: &model.ContainerMatch{ID: "x", Name: "db"}, Target: model.Target{Type: model.TargetContainer, Value: "db"}}
+	redis := ContainerTarget{Match: &model.ContainerMatch{ID: "y", Name: "redis"}, Target: model.Target{Type: model.TargetPort, Value: "6379"}}
+	for _, tc := range []struct {
+		os, container, port string
+	}{
+		{"darwin",
+			"container db runs in a virtual machine, as containers do on macOS, so its processes aren't visible from here; witr --container db shows the container",
+			"port 6379 is published by container redis, which runs in a virtual machine, as containers do on macOS; witr --port 6379 shows the container"},
+		{"windows",
+			"container db has no process witr can tie to it on Windows (Linux containers run in a virtual machine there); witr --container db shows the container",
+			"port 6379 is published by container redis, which has no process witr can tie to it on Windows (Linux containers run in a virtual machine there); witr --port 6379 shows the container"},
+		{"freebsd",
+			"container db has no process visible from here; witr --container db shows the container",
+			"port 6379 is published by container redis, whose processes aren't visible from here; witr --port 6379 shows the container"},
+	} {
+		hostOS = tc.os
+		if got := hiddenContainer(db).Error; got != tc.container {
+			t.Errorf("%s container:\n got %q\nwant %q", tc.os, got, tc.container)
+		}
+		if got := hiddenContainer(redis).Error; got != tc.port {
+			t.Errorf("%s port:\n got %q\nwant %q", tc.os, got, tc.port)
+		}
 	}
 }
 
@@ -538,5 +568,31 @@ func TestAnalyzeAllNotesNoSuchUserOnlyWhenTheLookupSaysSo(t *testing.T) {
 	want = append(want, `--user "nis-user": can't ask the system's name services (getent didn't answer within 5s), so processes shown by its uid don't match`)
 	if !reflect.DeepEqual(snap.Notes, want) {
 		t.Errorf("notes = %q, want %q", snap.Notes, want)
+	}
+}
+
+// A port launchd holds for a job is explained as witr --port explains it, not
+// as launchd, which is listed itself only when something else asked for it.
+func TestAnalyzeAllJobPorts(t *testing.T) {
+	f := newFake()
+	f.install(t)
+	run := func(cfg AllConfig) []model.Target {
+		snap, _, err := AnalyzeAll(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []model.Target
+		for _, r := range snap.Results {
+			got = append(got, r.Target)
+		}
+		return got
+	}
+	ssh, vnc := model.Target{Type: model.TargetPort, Value: "22"}, model.Target{Type: model.TargetPort, Value: "5900"}
+	pid := func(n string) model.Target { return model.Target{Type: model.TargetPID, Value: n} }
+	if got, want := run(AllConfig{Only: map[int]bool{100: true}, JobPorts: []int{22, 5900}}), []model.Target{ssh, vnc, pid("100")}; !slices.Equal(got, want) {
+		t.Errorf("ports: %v, want %v", got, want)
+	}
+	if got, want := run(AllConfig{Only: map[int]bool{1: true}, JobPorts: []int{22}}), []model.Target{pid("1"), ssh}; !slices.Equal(got, want) {
+		t.Errorf("--pid 1 --port 22: %v, want %v", got, want)
 	}
 }

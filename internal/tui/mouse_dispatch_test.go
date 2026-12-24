@@ -230,6 +230,31 @@ func TestDoubleClickOffRowsOpensNothing(t *testing.T) {
 	}
 }
 
+// Two clicks on one row are a double click only when the second comes within
+// doubleClickThreshold of the first.
+func TestDoubleClickNeedsBothClicksInTime(t *testing.T) {
+	orig := clickNow
+	defer func() { clickNow = orig }()
+	for _, tc := range []struct {
+		gap  time.Duration
+		open bool
+	}{{doubleClickThreshold - time.Millisecond, true}, {doubleClickThreshold, false}} {
+		at := time.Now()
+		clickNow = func() time.Time { return at }
+		m := listWith(t, model.Process{PID: 1, Command: "init"}, model.Process{PID: 42, Command: "web"})
+		y := screenRow(m, 2, 2+int(float64(m.width-6)*listPaneRatio), func(f []string) bool { return len(f) > 1 && f[1] == "web" })
+		if y < 0 {
+			t.Fatal("the row of PID 42 isn't on screen")
+		}
+		m, _ = step(t, m, click(20, y))
+		at = at.Add(tc.gap)
+		m, _ = step(t, m, click(20, y))
+		if opened := m.state == stateDetail; opened != tc.open {
+			t.Errorf("clicks %v apart: opened the detail view = %v, want %v", tc.gap, opened, tc.open)
+		}
+	}
+}
+
 // fieldAt returns the first field drawn on screen row y between columns x0
 // and x1, or "".
 func fieldAt(m MainModel, y, x0, x1 int) string {
@@ -314,6 +339,33 @@ func TestClickInAScrolledTableKeepsItsRows(t *testing.T) {
 		if opened := strings.TrimSpace(got.portDetailTable.SelectedRow()[0]); got.state != stateDetail || opened != drawn {
 			t.Errorf("a double click on owner %s (row %d) opened %s (state %v)", drawn, y, opened, got.state)
 		}
+	}
+}
+
+// The wheel over the owners pane scrolls it a row a turn, as over every other
+// pane, wherever the pointer is: it used to jump the cursor to the row under
+// the pointer and stay there, so owners below the pane couldn't be reached.
+func TestWheelScrollsPortOwners(t *testing.T) {
+	m := listWith(t)
+	for i := 1; i <= 40; i++ {
+		m.ports = append(m.ports, model.OpenPort{Port: 80, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN", PID: 1000 + i})
+	}
+	m.updatePortTable()
+	m, _ = step(t, m, keyRunes("2"))
+	x := 2 + int(float64(m.width-6)*portPaneRatio) + 5
+	turn := func(button tea.MouseButton, y int) {
+		m, _ = step(t, m, tea.MouseWheelMsg{Button: button, X: x, Y: y})
+		m, _ = step(t, m, wheelFlushMsg{})
+	}
+	for _, y := range []int{9, 15, 15, 30} { // the header, a row twice, below the rows
+		turn(tea.MouseWheelDown, y)
+	}
+	if got := m.portDetailTable.Cursor(); got != 4 {
+		t.Fatalf("after 4 turns down: cursor %d, want 4", got)
+	}
+	turn(tea.MouseWheelUp, 15)
+	if got := m.portDetailTable.Cursor(); got != 3 {
+		t.Errorf("after a turn up: cursor %d, want 3", got)
 	}
 }
 

@@ -14,6 +14,9 @@ func ResolvePort(port int) ([]int, error) {
 	return portOwnerPIDs(socks, port)
 }
 
+// portHolders is nil on Windows, whose tables name one process per socket.
+func portHolders(int) map[string][]int { return nil }
+
 // portOwnerPIDs picks the processes behind port from the socket tables: those
 // listening on it (TCP) or bound to it (UDP), else those with a connection
 // from it. A connection to the port on another machine doesn't count. A

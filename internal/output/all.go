@@ -80,7 +80,11 @@ func RenderAllEntry(w io.Writer, r model.Result, i int, opts AllOptions) {
 		RenderShort(w, r, opts.Color)
 		return
 	}
-	PrintDivider(w, "pid: "+strconv.Itoa(r.Process.PID), opts.Color, i > 0)
+	label := "pid: " + strconv.Itoa(r.Process.PID)
+	if r.Target.Type == model.TargetPort { // a port launchd holds for a job
+		label = "port: " + r.Target.Value
+	}
+	PrintDivider(w, label, opts.Color, i > 0)
 	switch opts.View {
 	case AllTree:
 		PrintTree(w, r.Ancestry, r.Children, opts.Color)
@@ -288,16 +292,17 @@ func renderSnapshotTree(w io.Writer, roots []*snapshot.Node, color bool) {
 		c = treeColors{ColorMagenta, ColorDim, ColorCyan, ColorRed, ColorDimYellow, ColorReset}
 	}
 	// Processes whose shared parent has exited stand together under one
-	// marker for it, where the first of them would be.
+	// marker for it, where the first of them would be. PID 1 is no such
+	// parent: it adopted them, and only is out of witr's sight.
 	orphans := map[int][]*snapshot.Node{}
 	for _, n := range roots {
-		if n.ParentExited && n.PPID > 0 {
+		if n.ParentExited && n.PPID > 1 {
 			orphans[n.PPID] = append(orphans[n.PPID], n)
 		}
 	}
 	for _, n := range roots {
 		switch {
-		case n.ParentExited && n.PPID > 0:
+		case n.ParentExited && n.PPID > 1:
 			group := orphans[n.PPID]
 			if group == nil {
 				continue

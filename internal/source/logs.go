@@ -5,20 +5,19 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/safefile"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// windowsServiceLogs is where Windows records a service's starts, stops and
-// crashes.
-const windowsServiceLogs = "Event Viewer → Windows Logs → System (Service Control Manager)"
-
-// bsdRcLogs is where syslog writes on FreeBSD by default, including what rc.d
-// services log; a service with a log file of its own may say so in its rc.conf.
-const bsdRcLogs = "/var/log/messages"
+// windowsServiceLogs is where Windows records what happens to a service:
+// crashes and changes to its settings (installs, start types). Its starts and
+// stops, and what the program itself prints, aren't there.
+const windowsServiceLogs = "Event Viewer → Windows Logs → System (Service Control Manager: crashes and setting changes only)"
 
 // bsdCronLogs is where FreeBSD's default syslog.conf sends cron's messages
 // (cron.*), including the line cron logs for each job it runs, which
@@ -131,12 +130,14 @@ func pm2AppID(home string, pid int) string {
 	return ""
 }
 
-// supervisordLogs is supervisorctl's command for the program's output (below
-// is the chain from the program down to the target), from what supervisord
-// puts in the program's environment: its name and group, and the URL of the
-// supervisord to ask. "" when no environment says, as for another user's
-// program without root.
-func supervisordLogs(below []model.Process) string {
+// supervisordLogs is supervisorctl's command for the program's stdout, and
+// the one for its stderr (below is the chain from the program, which daemon
+// started, down to the target), from what supervisord puts in the program's
+// environment: its name and group, and the URL of the supervisord to ask. A
+// stream supervisord says it keeps no log of has none, as supervisorctl would
+// only answer "no log file". Both are "" when no environment says, as for
+// another user's program without root.
+func supervisordLogs(daemon model.Process, below []model.Process) (stdout, stderr string) {
 	for _, p := range below {
 		var name, group, url string
 		for _, e := range p.Env {
@@ -152,17 +153,33 @@ func supervisordLogs(below []model.Process) string {
 		if name == "" {
 			continue
 		}
-		// A program of several processes, or in a group, is group:name.
-		if group != "" && group != name {
-			name = group + ":" + name
-		}
 		cmd := "supervisorctl"
 		if url != "" {
 			cmd += " -s " + shellWord(url)
 		}
-		return cmd + " tail " + shellWord(name)
+		name = supervisordName(group, name)
+		cmd += " tail " + shellWord(name)
+		stdout, stderr = cmd, cmd+" stderr"
+		if kept, ok := keptLogs(daemon, url, name); ok {
+			if !kept.stdout {
+				stdout = ""
+			}
+			if !kept.stderr {
+				stderr = ""
+			}
+		}
+		return stdout, stderr
 	}
-	return ""
+	return "", ""
+}
+
+// supervisordName is what supervisorctl calls a program: group:name for one
+// of several processes, or in a group.
+func supervisordName(group, name string) string {
+	if group != "" && group != name {
+		return group + ":" + name
+	}
+	return name
 }
 
 // envValue is the value of key in env, a process's environment.
@@ -222,11 +239,15 @@ func shellWord(s string) string {
 }
 
 // launchdLogs names the files a job's output goes to. Without them, launchd
-// discards the output, and what the job logs is in the unified log. The log
-// tool is named by its path: in zsh, macOS's default shell, "log" is a
-// builtin. The process's name is a string in the predicate, which is one word
-// for the shell, so any name pastes as it is.
-func launchdLogs(stdout, stderr, process string) string {
+// discards the output, and what the job logs is in the unified log: the
+// running process's own messages by its PID, since a name is shared by every
+// program of its kind (every Python script logs as "Python"), else, for a
+// job with no process, its program's. The log tool is named by its path: in
+// zsh, macOS's default shell, "log" is a builtin. A name is a string in the
+// predicate, which is one word for the shell, so any name pastes as it is.
+// whose goes before each stream's name: "its job's " for a process the job's
+// own started, whose streams they needn't be.
+func launchdLogs(stdout, stderr, whose, process string, pid int) string {
 	// Output sent to /dev/null is discarded, and the console isn't a file
 	// to read: neither says where to look.
 	if stdout == "/dev/null" || stdout == "/dev/console" {
@@ -237,13 +258,15 @@ func launchdLogs(stdout, stderr, process string) string {
 	}
 	switch {
 	case stdout != "" && stdout == stderr:
-		return stdout
+		return stdout + " (" + whose + "stdout, stderr)"
 	case stdout != "" && stderr != "":
-		return stdout + " (stdout), " + stderr + " (stderr)"
+		return stdout + " (" + whose + "stdout), " + stderr + " (" + whose + "stderr)"
 	case stdout != "":
-		return stdout + " (stdout)"
+		return stdout + " (" + whose + "stdout)"
 	case stderr != "":
-		return stderr + " (stderr)"
+		return stderr + " (" + whose + "stderr)"
+	case pid > 0:
+		return "/usr/bin/log show --last 1h --predicate " + shellWord("processIdentifier == "+strconv.Itoa(pid))
 	case process != "":
 		return "/usr/bin/log show --last 1h --predicate " + shellWord("process == "+predicateString(process))
 	}
@@ -255,3 +278,130 @@ func launchdLogs(stdout, stderr, process string) string {
 func predicateString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
+
+// OutputLogs is the Logs line for src once it's known where the process's
+// stdout and stderr go: the files they write to, each labelled with its
+// stream (a file on stdout may be data, not a log), and the manager's line
+// for a stream that goes where the manager keeps it (systemd's journal,
+// supervisord's pipes). With no file the manager's line stays as it was:
+// output sent to /dev/null or a terminal doesn't mean the program keeps no
+// logs, as daemons log through syslog. Where that line names files the
+// process no longer writes to (a launchd job's), it's src.OtherLogs instead.
+// For a container, kept is its main process's streams, which the runtime
+// keeps as the container's logs.
+func OutputLogs(src model.Source, s, kept proc.Streams) string {
+	// pm2 takes an app's output itself (pipes in fork mode, its own messages
+	// in cluster mode, whose workers keep the daemon's pm2.log descriptors
+	// unused): its line is the app's logs whatever the descriptors say.
+	if src.Type == model.SourceSupervisor && src.Name == "pm2" {
+		return src.Logs
+	}
+	type part struct {
+		key, where, note string
+		file             bool
+		streams          []string
+	}
+	var parts []part
+	labelled := false
+	for _, st := range []struct {
+		name string
+		s    proc.Stream
+	}{{"stdout", s.Stdout}, {"stderr", s.Stderr}} {
+		where, note, file := streamPlace(src, s, kept, st.name, st.s)
+		if where == "" {
+			continue
+		}
+		key := where
+		if st.s.Kind == proc.StreamFile {
+			key = "file " + st.s.ID
+		}
+		labelled = labelled || file
+		if i := slices.IndexFunc(parts, func(p part) bool { return p.key == key }); i >= 0 {
+			parts[i].streams = append(parts[i].streams, st.name)
+			continue
+		}
+		parts = append(parts, part{key: key, where: where, note: note, file: file, streams: []string{st.name}})
+	}
+	switch {
+	case len(parts) == 0 && src.OtherLogs != "" && s.Stdout.Kind != proc.StreamUnknown && s.Stderr.Kind != proc.StreamUnknown:
+		return src.OtherLogs
+	case len(parts) == 0:
+		return src.Logs
+	case len(parts) == 1 && !labelled:
+		return parts[0].where
+	}
+	lines := make([]string, len(parts))
+	for i, p := range parts {
+		label := strings.Join(p.streams, ", ")
+		if p.note != "" {
+			label += "; " + p.note
+		}
+		lines[i] = p.where + " (" + label + ")"
+	}
+	return strings.Join(lines, ", ")
+}
+
+// streamPlace is where one of the process's streams (named stream) can be
+// read: a file, with a note when its path doesn't reach it here, or the
+// manager's line. file is set for a file, which is always labelled. "" for a
+// stream that goes nowhere to read later: a terminal, /dev/null, a pipe to
+// something other than the manager.
+func streamPlace(src model.Source, s, kept proc.Streams, stream string, st proc.Stream) (where, note string, file bool) {
+	switch st.Kind {
+	case proc.StreamFile:
+		switch {
+		case st.Deleted && st.Via == "" && st.Path == "":
+			return "a deleted file", "", true
+		case st.Deleted && st.Via == "":
+			// No path reaches a deleted file here (macOS and FreeBSD have
+			// no /proc/PID/fd): its old name, said to be gone.
+			return st.Path, "deleted", true
+		case st.Deleted:
+			return st.Via, st.Path + ", deleted", true
+		case st.Via != "":
+			return st.Via, "its own " + st.Path, true
+		}
+		return st.Path, "", true
+	case proc.StreamJournal:
+		if src.Type == model.SourceSystemd {
+			return src.Logs, "", false
+		}
+	case proc.StreamPipe, proc.StreamTerminal:
+		if src.Type == model.SourceContainer && keptBy(kept, st) {
+			return src.Logs, "", false
+		}
+		if src.Type == model.SourceSupervisor && st.Kind == proc.StreamPipe {
+			if stream == "stderr" && s.Stdout.ID != s.Stderr.ID {
+				return src.StderrLogs, "", false
+			}
+			return src.Logs, "", false
+		}
+	case proc.StreamUnknown:
+		if src.Type == model.SourceSystemd {
+			setting, key := src.StdoutTo, "StandardOutput="
+			if stream == "stderr" && src.StderrTo != "inherit" {
+				setting, key = src.StderrTo, "StandardError="
+			}
+			if fileOutput[setting] {
+				return "the file set by " + key, "", true
+			}
+		}
+		return src.Logs, "", false
+	}
+	return "", "", false
+}
+
+// keptBy reports whether st is one of the container's own streams, kept. A
+// pipe or terminal of its own (app | tee, docker exec) isn't, and the
+// runtime's logs don't have it. Streams that can't be read count as the
+// container's, as the process's own do.
+func keptBy(kept proc.Streams, st proc.Stream) bool {
+	if kept.Stdout.Kind == proc.StreamUnknown && kept.Stderr.Kind == proc.StreamUnknown {
+		return true
+	}
+	return st.ID != "" && (st.ID == kept.Stdout.ID || st.ID == kept.Stderr.ID)
+}
+
+// fileOutput are systemd's StandardOutput and StandardError values for a
+// file; it doesn't say which.
+var fileOutput = map[string]bool{"file": true, "append": true, "truncate": true}

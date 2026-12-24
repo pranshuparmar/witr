@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/user"
-	"strconv"
 	"syscall"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -28,7 +26,7 @@ func noHolderError(path string) error {
 		return fmt.Errorf("%w: %s", ErrFileHolderHidden, path)
 	case err == nil:
 		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
-			return fmt.Errorf("%w: %s; it belongs to %s", ErrFileHolderHidden, path, userName(int(st.Uid)))
+			return fmt.Errorf("%w: %s; it belongs to %s", ErrFileHolderHidden, path, procpkg.UserName(st.Uid))
 		}
 	}
 	return NotFound("no process found holding file: %s", path)
@@ -37,11 +35,3 @@ func noHolderError(path string) error {
 // rootLacksPtrace reports whether witr runs as root without CAP_SYS_PTRACE,
 // as in a container by default. A variable for tests.
 var rootLacksPtrace = procpkg.RootLacksPtrace
-
-// userName is the name of the user with uid, or the uid itself.
-func userName(uid int) string {
-	if u, err := user.LookupId(strconv.Itoa(uid)); err == nil {
-		return u.Username
-	}
-	return strconv.Itoa(uid)
-}

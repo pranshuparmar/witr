@@ -22,9 +22,10 @@
 🖥️ كل العمليات معًا عبر [**‎`witr all`‎**](#69-كل-العمليات-witr-all) &nbsp;·&nbsp; 🤖 [**وكلاء الذكاء الاصطناعي**](#3-استخدام-witr-مع-وكلاء-البرمجة-بالذكاء-الاصطناعي) مع JSON ومهارة &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-استخدام-witr-في-github-actions) عبر setup-witr
 
 ### 🎮 [**جرّب witr في متصفحك ←**](https://pranshuparmar.github.io/witr/?lang=ar)
-*حقّق في جهاز Linux مُحاكى من خلال درس تعليمي موجَّه أو في بيئة معزولة للاستكشاف الحر، دون الحاجة إلى أي تثبيت.*
+*حقّق في جهاز Linux مُحاكى من خلال درس تعليمي موجَّه أو في بيئة معزولة للاستكشاف الحر، دون الحاجة إلى أي تثبيت.*<br>
+*أو شغّل witr الحقيقي على [**جهاز Linux حقيقي داخل تبويب متصفحك**](https://pranshuparmar.github.io/tabserver/?machine=witr).*
 
-<a href="https://pranshuparmar.github.io/witr/?lang=ar"><img width="1232" alt="واجهة TUI التفاعلية في witr، والأمر witr all --listening --summary --tree يشرح كل عملية مُستمِعة وما يُبقيها قيد التشغيل، والأمر witr --port 5000 --short يتتبّع منفذًا وصولًا إلى node عبر PM2" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
+<a href="https://pranshuparmar.github.io/witr/?lang=ar"><img width="1232" alt="واجهة TUI التفاعلية في witr، والأمر witr all --listening --summary --tree يُظهر ما شغّل كل عملية مُستمِعة، والأمر witr --port 5000 --short يتتبّع منفذًا وصولًا إلى node عبر PM2، وسير عمل على GitHub Actions يستخدم setup-witr" src="https://github.com/user-attachments/assets/cd3beeca-6a89-4477-a6b7-9522b3160a25" /></a>
 
 </div>
 
@@ -46,15 +47,15 @@
 
 > **لماذا يعمل هذا؟**
 
-عندما يعمل شيء ما على النظام، سواء كان عملية أو خدمة أو شيئًا مرتبطًا بمنفذ، فهناك دائمًا سبب. وكثيرًا ما يكون هذا السبب غير مباشر أو غير واضح، أو موزعًا على عدة طبقات مثل مُشرفي العمليات (supervisors) والحاويات والخدمات والصدفات (shells).
+عندما يعمل شيء ما على النظام، فهناك دائمًا سبب. وكثيرًا ما يكون هذا السبب غير مباشر، أو موزعًا بين مُشرفي العمليات (supervisors) والحاويات والخدمات والصدفات (shells).
 
-تعرض الأدوات الموجودة (‎`ps`‎ و‎`top`‎ و‎`lsof`‎ و‎`ss`‎ و‎`systemctl`‎ و‎`docker ps`‎) الحالة والبيانات الوصفية. فهي تُظهر _ما_ الذي يعمل، لكنها تترك للمستخدم أن يستنتج _لماذا_ بالربط يدويًا بين مخرجات أدوات مختلفة.
+تُظهر الأدوات الموجودة (‎`ps`‎ و‎`top`‎ و‎`lsof`‎ و‎`ss`‎ و‎`systemctl`‎ و‎`docker ps`‎) _ما_ الذي يعمل، وتترك لك أن تستنتج _لماذا_ بالجمع بين مخرجاتها.
 
-يجعل **witr** هذه العلاقة السببية صريحة. فالمنافذ والخدمات والحاويات والملفات كلها تعود في النهاية إلى **PID**، ويجيب witr عن الأسئلة التالية:
+يجعل **witr** هذا السبب صريحًا. فالمنافذ والخدمات والحاويات والملفات كلها تعود في النهاية إلى **PID**، ويجيب witr عن الأسئلة التالية:
 
 1. ما الذي يعمل؟
-2. كيف بدأ؟
-3. ما الذي يُبقيه قيد التشغيل؟
+2. ما الذي شغّله؟
+3. ما الذي يديره؟
 4. إلى أي سياق ينتمي؟
 5. ما الذي يعمل أيضًا على هذا النظام، ولماذا؟
 
@@ -69,6 +70,8 @@ witr all --summary --tree # every process on the machine, and why each one runs
 witr --port 8080 --json   # the same answer for scripts and AI agents
 witr                      # browse everything in the interactive TUI
 ```
+
+يكتفي witr بالقراءة، ولا يجمع أي بيانات قياس عن بُعد (telemetry). ولا يوقف عملية أو يغيّرها إلا عندما تطلب منه ذلك في العرض التفاعلي.
 
 > 📖 هل تتساءل كيف وُلد witr؟ [اقرأ القصة](https://medium.com/@pranshu.parmar/witr-why-is-this-running-a9a97cbedd18).
 
@@ -98,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 يقوم السكربت بما يلي:
 - يكتشف نظام التشغيل لديك (‎`linux`‎ أو ‎`darwin`‎ أو ‎`freebsd`‎)
-- يكتشف معمارية المعالج (‎`amd64`‎ أو ‎`arm64`‎، أو ‎`loong64`‎ على Linux)
+- يكتشف معمارية المعالج (‎`amd64`‎ أو ‎`arm64`‎؛ وعلى Linux أيضًا ‎`loong64`‎، و‎`386`‎ لمعمارية x86 ذات 32 بت، و‎`armv6`‎ لمعمارية ARM ذات 32 بت، بما فيها ARMv7)
 - ينزّل أحدث ملف ثنائي صادر وصفحات الدليل (man)
 - يتحقق منها مقابل ملف ‎`SHA256SUMS`‎ الخاص بالإصدار، ويتوقف إذا لم تتطابق
 - يثبّته في ‎`/usr/local/bin/witr`‎
@@ -141,7 +144,19 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <br>
 
 
-يمكنك تثبيت **witr** من مستودعات Debian وUbuntu الرسمية (Ubuntu 26.04 فما بعده، وDebian sid وما بعده)، وكذلك من التوزيعات المشتقة مثل Kali Linux وDevuan وRaspbian:
+يمكنك تثبيت **witr** من مستودع apt الخاص به، الذي يتوفر فيه كل إصدار جديد فورًا (Debian 11 وUbuntu 20.04 فما بعدهما، والتوزيعات المشتقة؛ لمعماريات amd64 وarm64 وloong64 وi386 وarmhf):
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+بعد ذلك يُبقيه ‎`sudo apt upgrade`‎ محدّثًا. المستودع جزء من إصدارات witr على GitHub، ولا يحتوي إلا على أحدث إصدار. ويتحقق apt من كل ملف ينزّله مقابل قائمة الحزم الموقّعة الخاصة بالإصدار.
+
+توفّر Debian وUbuntu أيضًا حزمة **witr** خاصة بهما (Ubuntu 26.04 فما بعده، وDebian testing وsid)، وكذلك توزيعات مشتقة مثل Kali Linux وDevuan وRaspbian. ويبقى كل إصدار من التوزيعة على نسخة witr التي صدر بها، لذا قد تكون هذه الحزمة متأخرة بعدة إصدارات:
 
 ```bash
 sudo apt install witr
@@ -402,7 +417,7 @@ pkgm install witr
 <summary><strong>حزم جاهزة (deb, rpm, apk)</strong></summary>
 <br>
 
-يوفّر **witr** حزمًا أصلية لتوزيعات Linux الرئيسية: ملفات ‎`.deb`‎ و‎`.rpm`‎ و‎`.apk`‎ لمعماريات amd64 وarm64 وloong64 على [صفحة الإصدارات على GitHub](https://github.com/pranshuparmar/witr/releases/latest). تحمل أسماؤها رقم الإصدار، لذا تبحث الأوامر التالية عن أحدثها في ملف ‎`SHA256SUMS`‎ الخاص بالإصدار وتتحقق من الملف المنزَّل مقابله:
+يوفّر **witr** حزمًا أصلية لتوزيعات Linux الرئيسية: ملفات ‎`.deb`‎ و‎`.rpm`‎ و‎`.apk`‎ لمعماريات amd64 وarm64 وloong64 وx86 ذات 32 بت (‎`386`‎) وARM ذات 32 بت (‎`armv6`‎، التي تعمل أيضًا على ARMv7) على [صفحة الإصدارات على GitHub](https://github.com/pranshuparmar/witr/releases/latest). تحمل أسماؤها رقم الإصدار، لذا تبحث الأوامر التالية عن أحدثها في ملف ‎`SHA256SUMS`‎ الخاص بالإصدار وتتحقق من الملف المنزَّل مقابله:
 
 ```bash
 FORMAT=deb   # deb, rpm or apk
@@ -410,6 +425,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -431,6 +447,11 @@ grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+على أنظمة ARM وx86 ذات 32 بت:
+
+- يمكن أن يعمل نظام 32 بت على نواة 64 بت، كما يفعل Raspberry Pi OS بنسخة 32 بت على الطرازات الأحدث. عندئذٍ يعرض ‎`uname -m`‎ معمارية النواة، لذا اضبط ‎`ARCH="armv6"`‎ أو ‎`ARCH="386"`‎ بنفسك.
+- لا تقبل Alpine إلا الحزم المبنية لمعماريتها بالضبط، لذا ترفض نسختها الخاصة بـ ARMv7 حزمة ‎`armv6`‎. استخدم سكربت التثبيت هناك.
 </details>
 
 ---
@@ -465,6 +486,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. Download the binary, under the name SHA256SUMS lists it by, and SHA256SUMS
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -492,6 +514,8 @@ done
 # 6. Cleanup
 rm SHA256SUMS
 ```
+
+إذا كنت توزّع witr ضمن منتج خاص بك، فأرفق معه ‎`witr-licenses.txt`‎ من الإصدار نفسه: فهو يضم نصوص تراخيص witr وكل ما بُني داخله. وتحتوي عليه بالفعل الحزم وملفات zip الخاصة بـ Windows.
 
 **Windows (PowerShell)**
 
@@ -634,15 +658,24 @@ witr completion fish > ~/.config/fish/completions/witr.fish
 صدفة **PowerShell**
 ```powershell
 witr completion powershell | Out-String | Invoke-Expression
-# To make it permanent, add the above line to your $PROFILE
+# To make it permanent:
+if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'witr completion powershell | Out-String | Invoke-Expression'
 ```
+
+إذا ظهرت بعد ذلك في النوافذ الجديدة رسالة تفيد بأن تشغيل السكربتات معطّل، فاسمح بتشغيل ملفك الشخصي (profile) باستخدام ‎`Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`‎.
 </details>
 
 <details>
 <summary><strong>إلغاء التثبيت</strong></summary>
 <br>
 
-إذا ثبّته عبر مدير حزم (Homebrew أو Conda وغيرهما)، فاستخدم أمر إلغاء التثبيت الخاص به (مثل ‎`brew uninstall witr`‎).
+إذا ثبّته عبر مدير حزم (Homebrew أو Conda وغيرهما)، فاستخدم أمر إلغاء التثبيت الخاص به (مثل ‎`brew uninstall witr`‎). وإذا ثبّته من مستودع apt الخاص بـ witr، فاحذف ملفَّي المستودع أيضًا:
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 لإزالة تثبيت **witr** الذي تم بالسكربت أو يدويًا إزالةً كاملة:
 
@@ -671,10 +704,11 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ## 3. استخدام witr مع وكلاء البرمجة بالذكاء الاصطناعي
 
-كثيرًا ما يصطدم وكلاء البرمجة بالذكاء الاصطناعي (Claude Code وCodex وCursor وغيرهم) بمنافذ مستخدمة بالفعل، وخوادم تطوير منسية لا تزال تعمل، وحاويات محيّرة، فيلتفّون عليها بسلسلة من أوامر ‎`lsof`‎ و‎`ps`‎ و‎`netstat`‎ و‎`docker ps`‎. يجيب witr عن الأسئلة نفسها بأمر واحد، وهناك ميزتان تسهّلان على الوكيل استخدامه:
+كثيرًا ما يصطدم وكلاء البرمجة بالذكاء الاصطناعي (Claude Code وCodex وCursor وغيرهم) بمنافذ مشغولة، وخوادم تطوير منسية لا تزال تعمل، وحاويات محيّرة، فيلجؤون إلى سلسلة من أوامر ‎`lsof`‎ و‎`ps`‎ و‎`netstat`‎ و‎`docker ps`‎ لفهم ما يجري. أما witr فيجيب بأمر واحد:
 
-- تطبع الراية **‎`--json`‎** التقرير الكامل (العملية، وسلسلة أسلافها، والمصدر الذي شغّلها، وأي تحذيرات)، وتطبع البحث الفاشل على شكل ‎`{Target, Error}`‎. ويفعل ‎`witr all --json`‎ الشيء نفسه لكل العمليات دفعة واحدة، أو لكل عملية تطابق اسمًا أو مُرشِّحًا. كل الأشكال مدرجة في [8.3 مخرجات JSON](#83-مخرجات-json).
-- تخبرك **رموز الخروج** بما حدث دون الحاجة إلى تحليل أي نص (انظر [8.1 رموز الخروج](#81-رموز-الخروج)). ويعني رمز الخروج ‎`1`‎ أن العملية وُجدت ولديها تحذيرات؛ فهو لا يعني الفشل.
+- تطبع الراية **‎`--json`‎** التقرير الكامل، وتطبع البحث الفاشل على شكل ‎`{Target, Error}`‎. ويفعل ‎`witr all --json`‎ الشيء نفسه لكل العمليات، أو لكل عملية تطابق اسمًا أو مُرشِّحًا. انظر [8.3 مخرجات JSON](#83-مخرجات-json).
+- تخبرك **رموز الخروج** بما حدث دون الحاجة إلى تحليل أي نص. ويعني رمز الخروج ‎`1`‎ أن العملية وُجدت ولديها تحذيرات؛ فهو لا يعني فشل witr. انظر [8.1 رموز الخروج](#81-رموز-الخروج).
+- **مستندات للوكلاء:** يسرد ملف [llms.txt](../llms.txt) كل الصفحات بصيغة Markdown بسيطة، وتضم صفحة [witr بالتفصيل](../docs/reference.md) القواعد الدقيقة، وكل أشكال JSON، وما يُخفيه كل نظام.
 
 أضف ملاحظة قصيرة كهذه إلى تعليمات الوكلاء في مشروعك (‎`AGENTS.md`‎ أو ‎`CLAUDE.md`‎ أو ما شابه):
 
@@ -708,9 +742,9 @@ options.
 
 ## 4. استخدام witr في GitHub Actions&nbsp;[![إجراء setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
-كثيرًا ما تفشل مهام CI لأسباب يشرحها witr بأمر واحد: منفذ تشغله بالفعل حاوية خدمة أو خادم تركته خطوة سابقة يعمل، أو عمليات تتراكم على مُشغِّل مُستضاف ذاتيًا (self-hosted runner)، أو عملية بناء تشغّل شيئًا غير متوقع.
+كثيرًا ما تفشل مهام CI لأسباب يشرحها witr بأمر واحد، مثل منفذ لا يزال يشغله خادم من خطوة سابقة، أو عمليات تتراكم على مُشغِّل مُستضاف ذاتيًا (self-hosted runner).
 
-يثبّت [setup-witr](https://github.com/pranshuparmar/setup-witr) أداة witr على مُشغِّلات Linux وmacOS وWindows، بعد التحقق منها مقابل المجاميع الاختبارية للإصدار، وابتداءً من الإصدار 0.4.0 مقابل شهادات البناء (build attestations) الخاصة به أيضًا. على سبيل المثال، لشرح سبب انشغال منفذ عند فشل إحدى الخطوات:
+يثبّت [setup-witr](https://github.com/pranshuparmar/setup-witr) أداة witr ويتحقق منها على مُشغِّلات Linux وmacOS وWindows. على سبيل المثال، لشرح سبب انشغال منفذ عند فشل إحدى الخطوات:
 
 ```yaml
 steps:
@@ -725,7 +759,7 @@ steps:
 
 يمنع ‎`|| true`‎ رمزَ خروج witr نفسه من إفشال الخطوة (انظر [8.1 رموز الخروج](#81-رموز-الخروج)).
 
-على المُشغِّل المُستضاف ذاتيًا، يسرد ‎`witr all`‎ ما تركته المهمة قيد التشغيل، وسبب بقاء كل عملية. وبما أنه يخرج بالرمز 0 كلما عمل، فلا حاجة إلى ‎`|| true`‎:
+على المُشغِّل المُستضاف ذاتيًا، يسرد ‎`witr all`‎ ما تركته المهمة قيد التشغيل، وما شغّل كل عملية. وبما أنه يخرج بالرمز 0 كلما عمل، فلا حاجة إلى ‎`|| true`‎:
 
 ```yaml
 steps:
@@ -738,41 +772,40 @@ steps:
     run: witr all --user "$(id -un)" --since 30m --short
 ```
 
-يضم ملف README الخاص بـ setup-witr وصفات أخرى، مثل حفظ لقطة لكل العمليات مع نتائج المهمة.
+يضم [ملف README الخاص بـ setup-witr](https://github.com/pranshuparmar/setup-witr#recipes) وصفات أخرى، مثل حفظ لقطة لكل العمليات مع نتائج المهمة.
 
 ---
 
 ## 5. الوضع التفاعلي (TUI)
 
-يؤدي تشغيل ‎`witr`‎ دون وسائط، أو مع ‎`-i`‎، إلى فتح لوحة تحكم حية في الطرفية، فيها تبويبات للعمليات والمنافذ والحاويات وأقفال الملفات (لا يوجد تبويب Locks على Windows). أضف هدفًا لفتحها مركّزة عليه: يحدد ‎`witr -i -p 1234`‎ العملية ذات هذا المعرّف، ويرشّح ‎`witr -i nginx`‎ قائمة العمليات، وتفتح ‎`-o 5432`‎ أو ‎`-c web`‎ أو ‎`-f /path`‎ تبويب Ports أو Containers أو Locks مُرشَّحًا بحسب الهدف.
+يؤدي تشغيل ‎`witr`‎ دون وسائط، أو مع ‎`-i`‎، إلى فتح لوحة تحكم حية في الطرفية. أضف هدفًا لفتحه فيها: ‎`witr -i nginx`‎ أو ‎`witr -i --port 5432`‎ أو ‎`witr -i --container web`‎ أو ‎`witr -i --file <path>`‎.
 
-### الميزات الرئيسية:
-- **تبويب Processes**: قائمة حية بكل العمليات، قابلة للفرز والتصفية، مع أسلاف العملية المحددة في لوحة جانبية.
-- **تبويب Ports**: المنافذ المُستمِعة (أو كل المنافذ، مع ‎`a`‎)، مع العمليات المالكة لها في لوحة جانبية. يفتح Enter العملية المالكة، أو الحاوية التي نُشر المنفذ لها.
-- **تبويب Containers**: الحاويات العاملة من كل بيئات التشغيل التي يعثر عليها witr (Docker وPodman وnerdctl وKubernetes وIncus وLXC وLXD، وjails في FreeBSD، و‎`container`‎ من Apple) في قائمة واحدة، ولكل منها عرض تفصيلي.
-- **تبويب Locks**: أقفال الملفات في النظام كله؛ ويضيف ‎`a`‎ كل الملفات المفتوحة. وتوضح ملاحظة ما لم يستطع الفحص تغطيته، مثل أقفال المستخدمين الآخرين عند العمل دون sudo.
-- **تفاصيل العملية**: شجرة الأسلاف الكاملة، والعمليات الفرعية، ومتغيرات البيئة، ومجلد العمل، والمقابس، والملفات المفتوحة، وغير ذلك.
-- **إجراءات العمليات**: القتل (kill) أو الإنهاء (terminate) أو الإيقاف المؤقت أو الاستئناف أو تغيير الأولوية (renice) من القائمة أو من التفاصيل (‎`a`‎)؛ وتذكر رسالة التأكيد العملية المقصودة بالتحديد أولًا. ولن يُنفّذ witr أي إجراء على نفسه، ولا في الصدفة أو ‎`sudo`‎ أو tmux أو الطرفية التي يعمل تحتها.
-- **سمة متكيّفة**: تتبع الألوان خلفية الطرفية الفاتحة أو الداكنة؛ ويُطفئها ‎`NO_COLOR`‎ أو ‎`--no-color`‎.
-- **التحديث التلقائي**: يُحدَّث كل تبويب تلقائيًا كل 3 ثوانٍ، وتقلّ وتيرة التحديث عند ارتفاع الحِمل.
+- **تبويب Processes**: كل العمليات، مع إمكانية الفرز والبحث، وإلى جانبها مصدر العملية المحددة وأسلافها.
+- **تبويب Ports**: المنافذ المُستمِعة والعمليات التي تملكها؛ ويعرض ‎`a`‎ كل المقابس.
+- **تبويب Containers**: الحاويات العاملة من كل بيئات التشغيل التي يعثر عليها witr، في قائمة واحدة.
+- **تبويب Locks**: أقفال الملفات في النظام كله؛ ويضيف ‎`a`‎ كل الملفات المفتوحة. غير متاح على Windows.
+- **التفاصيل**: يفتح Enter التقرير الكامل، مع العمليات الفرعية والملفات المفتوحة ومتغيرات البيئة.
+- **الإجراءات**: القتل (kill) أو الإنهاء (terminate) أو قطع الاتصال (hang up) أو المقاطعة (interrupt) أو الإيقاف المؤقت أو الاستئناف أو تغيير الأولوية (renice)، بعد رسالة تأكيد تذكر العملية بالاسم. ولن يُنفّذ witr أي إجراء على نفسه، ولا على الصدفة والطرفية اللتين يعمل فيهما. ولا يتوفر على Windows قطع الاتصال ولا المقاطعة.
+
+يتحدّث كل تبويب تلقائيًا كل 3 ثوانٍ، وبوتيرة أقل عندما يكون الجهاز مشغولًا إلى حد لا يستطيع معه مجاراة ذلك. وتتكيّف الألوان مع الطرفية، فاتحة كانت أو داكنة.
 
 ### المفاتيح
 
 | المكان | المفاتيح |
 |-------|------|
-| في كل مكان | التبديل بين التبويبات بـ ‎`1`‎–‎`4`‎ (‎`1`‎–‎`3`‎ على Windows)؛ البحث في التبويب الحالي بـ ‎`/`‎ (يغادر Enter أو Esc مربع البحث)؛ الخروج بـ ‎`q`‎ أو Esc، ويخرج Ctrl+C دائمًا |
-| القوائم | التنقل بـ ↑/↓؛ يفتح Enter العملية المحددة، أو مالك المنفذ، أو الحاوية؛ التنقل بين القائمة ولوحتها الجانبية بـ Tab أو Shift+Tab أو ←/→ أو ‎`h`‎/‎`l`‎ (في تبويبَي Processes وPorts)؛ يفتح ‎`a`‎ الإجراءات (Processes)، أو يبدّل بين LISTEN/ALL (Ports)، أو يعرض كل الملفات المفتوحة (Locks) |
+| في كل مكان | التبديل بين التبويبات بـ ‎`1`‎–‎`4`‎ (‎`1`‎–‎`3`‎ على Windows)؛ البحث بـ ‎`/`‎ في التبويب الحالي عن الصفوف التي تحتوي على كل الكلمات المكتوبة، بأي ترتيب (‎`python 8000`‎)؛ الرجوع أو الخروج بـ ‎`q`‎ أو Esc؛ ويخرج Ctrl+C دائمًا |
+| القوائم | التنقل بـ ↑/↓ أو ‎`j`‎/‎`k`‎؛ يفتح Enter الصف؛ التنقل بين القائمة ولوحتها الجانبية بـ Tab أو ←/→ أو ‎`h`‎/‎`l`‎؛ يفتح ‎`a`‎ الإجراءات (Processes)، أو يعرض كل المقابس (Ports) أو كل الملفات المفتوحة (Locks) |
 | الفرز (كرّر لعكس الترتيب) | في Processes: ‎`p`‎ المعرّف PID، ‎`n`‎ الاسم، ‎`u`‎ المستخدم، ‎`c`‎ المعالج، ‎`m`‎ الذاكرة، ‎`t`‎ وقت البدء · في Ports: ‎`p`‎ المنفذ، ‎`t`‎ البروتوكول، ‎`n`‎ العنوان، ‎`s`‎ الحالة · في Containers: ‎`i`‎ المعرّف، ‎`n`‎ الاسم، ‎`r`‎ بيئة التشغيل، ‎`g`‎ الصورة، ‎`s`‎ الوضع · في Locks: ‎`p`‎ المعرّف PID، ‎`n`‎ العملية، ‎`t`‎ النوع، ‎`m`‎ النمط، ‎`f`‎ المسار |
-| تفاصيل العملية | التمرير بـ ↑/↓؛ التبديل بين التفاصيل ومتغيرات البيئة بـ ←/→ أو ‎`h`‎/‎`l`‎ أو Tab؛ يفتح ‎`a`‎ الإجراءات؛ الرجوع بـ Esc أو ‎`q`‎ أو Backspace |
-| الإجراءات (بعد ‎`a`‎) | اضغط ‎`k`‎ للقتل (kill)، و‎`t`‎ للإنهاء (terminate)، و‎`p`‎ للإيقاف المؤقت، و‎`r`‎ للاستئناف، و‎`n`‎ لتغيير الأولوية (renice)؛ ثم يؤكد ‎`y`‎، ويُلغي ‎`n`‎ أو Esc. أما renice فيطلب بدلًا من ذلك قيمة nice (من −20 إلى 19): يطبّقها Enter، ويُلغي Esc |
+| تفاصيل العملية | التمرير بـ ↑/↓؛ التبديل بين التقرير ومتغيرات البيئة بـ Tab أو ←/→ أو ‎`h`‎/‎`l`‎؛ يفتح ‎`a`‎ الإجراءات |
+| الإجراءات (بعد ‎`a`‎) | اضغط ‎`k`‎ للقتل (kill)، و‎`t`‎ للإنهاء (terminate)، و‎`h`‎ لقطع الاتصال (hang up، أي SIGHUP)، و‎`i`‎ للمقاطعة (interrupt، أي SIGINT، مثل Ctrl+C)، و‎`p`‎ للإيقاف المؤقت، و‎`r`‎ للاستئناف، و‎`n`‎ لتغيير الأولوية (renice)؛ ثم يؤكد ‎`y`‎، ويُلغي ‎`n`‎ أو Esc. أما renice فيطلب بدلًا من ذلك قيمة nice (من −20 إلى 19) |
 
-تعمل الفأرة أيضًا: انقر صفًا لتحديده، وانقر نقرًا مزدوجًا لفتحه، وانقر عنوان عمود للفرز، ومرّر بالعجلة.
+تعمل الفأرة أيضًا: انقر للتحديد، وانقر نقرًا مزدوجًا للفتح، وانقر عنوان عمود للفرز.
 
 ---
 
 ## 6. أمثلة على المخرجات
 
-> 💡 هل تفضّل التعلّم بالممارسة؟ هذه الأمثلة مأخوذة من الجهاز المُحاكى في [الدرس التعليمي التفاعلي في المتصفح](https://pranshuparmar.github.io/witr/?lang=ar)، حيث يمكنك تشغيلها بنفسك دون الحاجة إلى أي تثبيت.
+> 💡 هل تفضّل التعلّم بالممارسة؟ هذه الأمثلة مأخوذة من الجهاز المُحاكى في [الدرس التعليمي التفاعلي في المتصفح](https://pranshuparmar.github.io/witr/?lang=ar)، حيث يمكنك تشغيلها بنفسك. ولتجربة witr الحقيقي، هناك [جهاز Linux حقيقي في تبويب متصفحك](https://pranshuparmar.github.io/tabserver/?machine=witr).
 
 ### 6.1 الاستعلام بالاسم
 
@@ -792,7 +825,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -831,7 +864,7 @@ systemd (pid 1)
           └─ ngrok (pid 14290)
 ```
 
-ملاحظة: _يتضمن عرض الشجرة العمليات الفرعية المباشرة للهدف (حتى 10 عمليات) ويُبرز العملية الهدف._
+تتضمن الشجرة العمليات الفرعية المباشرة للهدف (حتى 10 عمليات).
 
 ---
 
@@ -844,14 +877,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -860,7 +889,16 @@ Or explain every match:
   witr all ssh
 ```
 
-تُطابَق الأسماء كسلاسل جزئية، لذا يعثر ‎`ssh`‎ أيضًا على كل ‎`sshd`‎. أما ‎`witr ssh -x`‎ فلا يطابق إلا الاسم الكامل (أو وسيطًا كاملًا)، ويشرح ‎`witr all ssh`‎ كل تطابق (انظر [6.9](#69-كل-العمليات-witr-all)).
+لا يسأل witr إلا عندما تكون التطابقات برامج منفصلة. وعندما يكون أحدها هو الذي شغّل البقية، كما يشغّل الخادم عملياته العاملة (workers)، يشرح witr ذلك البرنامج ويذكر البقية:
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+تعمل ‎`--port`‎ و‎`--file`‎ بالطريقة نفسها. ويشرح ‎`witr all nginx`‎ كل عملية على حدة.
+
+تُطابَق الأسماء كسلاسل جزئية، لذا يعثر ‎`ssh`‎ أيضًا على كل ‎`sshd`‎؛ أما ‎`witr ssh -x`‎ فلا يطابق إلا الاسم الكامل. وتجد القواعد الدقيقة في قسم [العثور على عملية](../docs/reference.md#finding-a-process).
 
 ---
 
@@ -885,9 +923,11 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Notes       : running as root
 ```
 
-تعثر الراية ‎`--file`‎ على العمليات التي تُبقي ملفًا مفتوحًا: ملف قفل، أو ملف سجل، أو أنبوب مسمّى (named pipe)، أو الخادم الذي يقف خلف مقبس Unix (الخادم والاتصالات التي قبلها، لا عملاؤه).
+تعثر الراية ‎`--file`‎ على العمليات التي تُبقي ملفًا مفتوحًا: ملف قفل، أو ملف سجل، أو برنامج قيد التشغيل (وهو سبب رسالة «Text file busy»)، أو الخادم الذي يقف خلف مقبس Unix.
 
 ---
 
@@ -919,9 +959,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 يبحث witr عن الحاوية بالاسم أو المعرّف أو الصورة أو الأمر أو مشروع/خدمة Compose في كل بيئات التشغيل التي يعثر عليها. وعندما تعمل الحاوية داخل آلة افتراضية (Docker Desktop، أو آلة Podman، أو ‎`container`‎ من Apple)، يعرض witr بدلًا من ذلك ما تراه بيئة التشغيل عنها.
@@ -954,24 +992,33 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-يمكن تكرار رايات الأهداف والمزج بينها، وتأتي النتائج بالترتيب الذي كتبتها به، وتعمل كل أوضاع المخرجات مع عدة أهداف. والهدف الذي يفشل يعرض خطأه في قسمه الخاص.
+يمكن تكرار رايات الأهداف والمزج بينها، وتعمل كل أوضاع المخرجات مع عدة أهداف. والهدف الذي يفشل يعرض خطأه في قسمه الخاص.
 
 ---
 
 ### 6.8 التحذيرات والمخرجات المفصّلة وJSON
 
-تأتي التحذيرات في ختام التقرير القياسي (انظر 6.6). وتعرض الراية ‎`--warnings`‎ التحذيرات وحدها:
+يُختتم التقرير القياسي بالملاحظات والتحذيرات، إن وُجدت. الملاحظات حقائق تستحق أن تعرفها، وهي طبيعية لدى كثير من العمليات، مثل العمل بصلاحيات root (انظر 6.6). أما التحذيرات فهي علامات على وجود خلل، وتجعل witr يخرج بالرمز ‎`1`‎. وتعرض الراية ‎`--warnings`‎ الملاحظات والتحذيرات وحدها:
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on a public interface
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+في هذا المثال، حُدّث Node.js بينما ظل PM2 يعمل، لذا لا يزال PM2 يعمل بالنسخة القديمة.
 
 <details>
 <summary>الراية <strong><code>--verbose</code></strong>: تضيف إلى التقرير القياسي استخدام المعالج والذاكرة والإدخال/الإخراج، والملفات المفتوحة والأقفال، وواصفات الملفات، والخيوط، والعمليات الفرعية</summary>
@@ -1040,7 +1087,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1050,14 +1097,14 @@ witr --port 5000 --json
 }
 ```
 
-كل أشكال JSON مدرجة في [8.3 مخرجات JSON](#83-مخرجات-json).
+يوضح القسم [8.3 مخرجات JSON](#83-مخرجات-json) ما يمكن للسكربتات الاعتماد عليه.
 </details>
 
 ---
 
 ### 6.9 كل العمليات (`witr all`)
 
-يشرح ‎`witr all`‎ كل العمليات الجارية في لحظة واحدة، بالإجابة نفسها التي يقدمها witr لعملية واحدة. وتحصره الأسماء والمُرشِّحات في العمليات المطابقة، وتعمل معه كل أوضاع المخرجات. وتعرض ‎`--summary`‎ الجهاز كله في لمحة واحدة، مجمّعًا حسب ما يُبقي كل عملية قيد التشغيل:
+يشرح ‎`witr all`‎ كل العمليات الجارية في لحظة واحدة، أو كل عملية تطابق اسمًا أو مُرشِّحًا. وتعرض ‎`--summary`‎ الجهاز كله في لمحة واحدة، مجمّعًا حسب ما شغّل كل عملية:
 
 ```bash
 witr all --summary
@@ -1075,25 +1122,25 @@ systemd · 20 processes
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
-  pm2-deploy.service              1  PM2 v5.3.1: God
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
   systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
-ترسم ‎`--summary --tree`‎ كل العمليات في شجرة واحدة، مع وسمٍ يبيّن ما شغّل كل عملية حيثما يتغيّر ذلك:
+<details>
+<summary>الرايتان <strong><code>--summary --tree</code></strong>: كل العمليات في شجرة واحدة، مع وسمٍ يبيّن ما شغّلها</summary>
+<br>
 
 ```bash
 witr all --summary --tree
@@ -1110,8 +1157,8 @@ systemd (pid 1)  init: systemd
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
+│           ├─ python3 (pid 8123)
+│           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
@@ -1122,8 +1169,8 @@ systemd (pid 1)  init: systemd
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
@@ -1131,13 +1178,14 @@ systemd (pid 1)  init: systemd
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
+</details>
 
-ودون ‎`--summary`‎، تحصل كل عملية على مخرجات الأمر الرئيسي تحت فاصل، كما في المدخلات المتعددة: التقرير الكامل، أو ‎`--short`‎ (سطر واحد لكل عملية)، أو ‎`--tree`‎، أو ‎`--warnings`‎ (العمليات التي لها تحذيرات فقط)، أو ‎`--env`‎. بعض الاستخدامات:
+ودون ‎`--summary`‎، تحصل كل عملية على تقريرها الخاص، أو على ‎`--short`‎ أو ‎`--tree`‎ أو ‎`--warnings`‎ (العمليات التي لها تحذيرات فقط) أو ‎`--env`‎. بعض الاستخدامات:
 
 ```bash
-witr all nginx                      # every nginx process, where witr nginx would ask you to pick one
+witr all nginx                      # every nginx process, not only the one that started the rest
 witr all --source unknown --short   # what nothing explains, one line each
 witr all --listening                # everything listening, and why it runs
 witr all --user postgres --since 1h # a user's processes started in the last hour
@@ -1145,7 +1193,7 @@ witr all --parent 1234 --tree       # everything a process started, directly or 
 witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review later
 ```
 
-لا يحتفظ witr بأي سجل تاريخي: حفظ اللقطات ومقارنتها متروك لك. انظر [7.1](#71-witr-all) لمعرفة المُرشِّحات.
+لا يحتفظ witr بأي سجل تاريخي: حفظ اللقطات ومقارنتها متروك لك. وتجد المُرشِّحات في [7.1](#71-witr-all).
 
 ---
 
@@ -1156,6 +1204,7 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1166,18 +1215,13 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
-الوسائط الموضعية هي أسماء عمليات، وتُطابَق كسلاسل جزئية. يُبحث عن العملية باسمها أولًا، ولا يُبحث في سطر أوامرها (اسم سكربت، أو وسيط) إلا إذا لم تكن هناك عملية بذلك الاسم. وتطابق ‎`--exact`‎ اسمًا كاملًا، أو وسيطًا كاملًا أو جزءًا كاملًا من مسار (‎`app.py`‎ في ‎`/srv/app.py`‎).
-
-تقبل ‎`--pid`‎ و‎`--port`‎ و‎`--container`‎ أيضًا قوائم مفصولة بفواصل (‎`--pid 1234,5678`‎)؛ أما ‎`--file`‎ فتأخذ مسارًا واحدًا لكل راية، لأن المسار قد يحتوي على فاصلة.
-
-تطابق ‎`--container`‎ اسم الحاوية أو صورتها أو أمرها أو مشروع Compose أو خدمته، أو معرّفها (أو بادئة منه لا تقل عن 4 أحرف). وعندما لا تطابق إلا حاويات متوقفة، يذكرها witr بأسمائها (رمز الخروج ‎`2`‎). تحصل كل بيئة تشغيل على 10 ثوانٍ للرد؛ وإذا لم ترد إحداها ولم يطابق شيء آخر، يقول witr إنه لا يستطيع الجزم (رمز الخروج ‎`5`‎) بدلًا من القول إنه لا توجد حاوية.
-
-دون هدف، يفتح witr واجهة TUI. ودون طرفية (في سكربت أو أنبوب أو CI)، أو مع وضع مخرجات مثل ‎`--json`‎ دون هدف، يخرج بالرمز ‎`4`‎ ويطلب هدفًا بدلًا من ذلك؛ وكذلك يخرج ‎`-i`‎ مع وضع مخرجات بالرمز ‎`4`‎.
-
-لا تُستخدم الألوان إلا عندما تكون المخرجات موجهة إلى طرفية. وتُطفئها ‎`--no-color`‎، أو متغير البيئة ‎`NO_COLOR`‎ بأي قيمة، في واجهة TUI أيضًا.
+- **الأسماء** تُطابَق كسلاسل جزئية، في أسماء العمليات أولًا، ولا تُطابَق في أسطر الأوامر إلا إذا لم تكن هناك عملية بذلك الاسم.
+- **القوائم**: تقبل ‎`--pid`‎ و‎`--port`‎ و‎`--container`‎ أيضًا قيمًا مفصولة بفواصل (‎`--pid 1234,5678`‎). أما ‎`--file`‎ فتأخذ مسارًا واحدًا لكل راية، لأن المسار قد يحتوي على فاصلة.
+- **دون هدف** تُفتح واجهة TUI. أما في سكربت أو أنبوب أو CI، أو مع وضع مخرجات مثل ‎`--json`‎، فيكون ذلك خطأً (رمز الخروج ‎`4`‎).
+- **الألوان** لا تُستخدم إلا في الطرفية. وتُطفئها ‎`--no-color`‎ أو متغير البيئة ‎`NO_COLOR`‎. وتُبقيها ‎`--force-color`‎ عبر الأنبوب، من أجل برنامج عرض بالصفحات (‎`witr nginx --force-color | less -R`‎) أو المعاينة في [fzf أو skim](../docs/reference.md#fzf-and-skim).
 
 ### 7.1 `witr all`
 
@@ -1186,6 +1230,7 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1203,13 +1248,10 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
       --warnings            show only processes with warnings
 ```
 
-- الوسائط الموضعية هي أسماء عمليات، وتُطابَق كما في الأمر الرئيسي.
-- تكرار المُرشِّح يطابق أيًّا من قيمه (‎`--user root --user www-data`‎)؛ أما المُرشِّحات المختلفة فيجب أن تتطابق كلها. والقيمة الفارغة (‎`--pid "$PID"`‎ و‎`PID`‎ غير مضبوط) خطأ (رمز الخروج ‎`4`‎)، ولا تكون أبدًا مُرشِّحًا يطابق كل شيء بصمت.
-- تختار الأسماء و‎`--pid`‎ و‎`--port`‎ و‎`--file`‎ و‎`--container`‎ العمليات من البداية، لذا تكون كلفة ‎`witr all nginx`‎ قريبة من كلفة ‎`witr nginx`‎.
-- تأخذ ‎`--container`‎ كل العمليات داخل الحاوية. ويتطلب ذلك أن تعمل على هذا المضيف (Linux، أو jails في FreeBSD)؛ أما للحاوية داخل آلة افتراضية (Docker Desktop، macOS، Windows)، فاستخدم ‎`witr --container <name>`‎.
-- تعثر ‎`--port`‎ على ما يعثر عليه ‎`witr --port`‎، بما في ذلك الحاوية التي تقف خلف منفذ منشور.
-- تحصر ‎`--warnings`‎ النتائج دائمًا في العمليات التي لها تحذيرات، أيًّا كان العرض؛ وترسم ‎`--summary --tree`‎ شجرة واحدة.
-- يُستبعد witr نفسه وخيوط النواة. وتُدرج العمليات التي تتعذر قراءتها في النهاية (‎`Not read`‎)، وتوضح ملاحظة ‎`Note`‎ متى قد يُغفل مُرشِّحٌ عمليات بسبب نقص صلاحيات الوصول، أو تذكر قيمة ‎`--user`‎ لمستخدم غير موجود أو قيمة ‎`--parent`‎ لعملية لا تعمل.
+- تكرار المُرشِّح يطابق أيًّا من قيمه (‎`--user root --user www-data`‎)؛ أما المُرشِّحات المختلفة فيجب أن تتطابق كلها.
+- القيمة الفارغة (‎`--pid "$PID"`‎ و‎`PID`‎ غير مضبوط) خطأ، ولا تكون أبدًا مُرشِّحًا يطابق كل شيء بصمت.
+- تتطلب ‎`--container`‎ أن تعمل عمليات الحاوية على هذا المضيف (Linux، FreeBSD). أما للحاوية داخل آلة افتراضية (Docker Desktop، macOS، Windows)، فاستخدم ‎`witr --container <name>`‎.
+- يُستبعد witr نفسه وخيوط النواة. وتُدرج العمليات التي تتعذر قراءتها في النهاية.
 
 ---
 
@@ -1217,105 +1259,71 @@ witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review late
 
 ### 8.1 رموز الخروج
 
-يُرجع witr رموز خروج ذات دلالة لاستخدامها في السكربتات وخطوط CI وأدوات المراقبة:
-
 | الرمز | المعنى |
 |------|---------|
-| 0 | سليم: عُثر على العملية، دون تحذيرات |
+| 0 | سليم: عُثر على العملية، دون تحذيرات (قد تكون لها ملاحظات) |
 | 1 | تحذيرات: عُثر على العملية ولكن لديها تحذير واحد أو أكثر |
-| 2 | غير موجود: لا توجد عملية أو خدمة أو حاوية مطابقة |
-| 3 | رُفض الإذن: صلاحيات غير كافية (أعد المحاولة باستخدام sudo؛ انظر [9.2](#92-ملاحظة-حول-الأذونات)) |
-| 4 | مدخلات غير صالحة: وسائط خاطئة أو تطابق ملتبس |
+| 2 | غير موجود: لا توجد عملية أو خدمة أو حاوية مطابقة، أو لا يوجد منها ما يُسمح لك برؤيته (وعندها تذكر الرسالة ذلك) |
+| 3 | رُفض الإذن: صلاحيات غير كافية، أو بيئة تشغيل حاويات ترفض وصولك إليها (أعد المحاولة باستخدام sudo؛ انظر [9.2](#92-ملاحظة-حول-الأذونات)) |
+| 4 | مدخلات غير صالحة: وسائط خاطئة، أو تطابق عدة برامج منفصلة |
 | 5 | خطأ داخلي: حدث فشل غير متوقع، أو لم تستجب بيئة تشغيل حاويات في الوقت المحدد |
-| 6 | السبب مجهول: عُثر على العملية، لكن تعذّر تتبّع ما شغّلها (توضح تحذيراتها السبب). لا يُستخدم على Windows، حيث يُعدّ هذا أمرًا معتادًا |
+| 6 | السبب مجهول: عُثر على العملية، لكن تعذّر تتبّع ما شغّلها (توضح تحذيراتها السبب) |
 
 مع وجود عدة أهداف، تكون الغلبة للنتيجة الأشد. وتأتي حالة «السبب مجهول» في مرتبة أعلى من التحذيرات، لكن أدنى من كل حالات الفشل (من 2 إلى 5).
 
-يخرج ‎`witr all`‎ بالرمز ‎`0`‎ كلما اكتمل تشغيله، لأن كل جهاز تقريبًا فيه عملية لها تحذيرات. ويخرج بالرمز ‎`2`‎ عندما لا تطابق أسماؤه أو ‎`--pid`‎ أو ‎`--port`‎ أو ‎`--file`‎ أو ‎`--container`‎ أي عملية (و‎`3`‎ عندما قد تكون العملية مخفية عنك)، و‎`4`‎ عند المدخلات الخاطئة، و‎`5`‎ (أو ‎`3`‎) عندما يتعذر عليه قراءة قائمة العمليات. ومع ‎`--json`‎، يكون stdout دائمًا مستند اللقطة، مع السبب في ‎`Errors`‎.
-
-#### مثال على الاستخدام:
-
-```bash
-witr nginx --short
-case $? in
-  0) echo "All clear" ;;
-  1) echo "Warnings detected" ;;
-  2) echo "Process not running" ;;
-  3) echo "Need elevated privileges" ;;
-  4) echo "Invalid input or ambiguous match" ;;
-  5) echo "Internal error" ;;
-  6) echo "Cannot tell what started it" ;;
-esac
-```
+يخرج ‎`witr all`‎ بالرمز ‎`0`‎ كلما اكتمل تشغيله، سواء وُجدت تحذيرات أم لا. ويخرج بالرمز ‎`2`‎ عندما لا تطابق أسماؤه أو ‎`--pid`‎ أو ‎`--port`‎ أو ‎`--file`‎ أو ‎`--container`‎ أي شيء (و‎`3`‎ عندما قد يكون ما طلبته مخفيًا عنك)، و‎`4`‎ عند المدخلات الخاطئة، و‎`5`‎ أو ‎`3`‎ عندما يتعذر عليه قراءة قائمة العمليات.
 
 ---
 
 ### 8.2 أقسام المخرجات القياسية
 
-#### الهدف (Target)
-
-ما سأل عنه المستخدم.
-
-#### العملية (Process)
-
-الملف التنفيذي، وPID، والمستخدم، والأمر، ووقت البدء، وعدد مرات إعادة التشغيل (من systemd أو من بيئة تشغيل الحاويات، مع سياسة إعادة التشغيل الخاصة بالحاوية)، وللعملية داخل حاوية: حاويتها وصورتها ومنافذها المنشورة ومشروع Compose. على Windows يُظهر حقل المستخدم مستوى التكامل (integrity level) عندما لا يكون هو المستوى العادي (Medium) (‎`(elevated)`‎ للمسؤول)؛ وعلى Linux، يُظهر سطر ‎`Security`‎ ملف تعريف AppArmor أو سياق SELinux للعملية المقيّدة.
-
-تُعرض الأوقات بالمنطقة الزمنية المحلية؛ ويختار ‎`TZ`‎ منطقة أخرى (‎`Europe/Berlin`‎، أو قاعدة POSIX مثل ‎`UTC+3`‎)، إلا على Windows.
-
-#### سبب الوجود (Why It Exists)
-
-سلسلة أسلاف سببية تُظهر كيف نشأت العملية.
-وهذا هو جوهر القيمة التي يقدمها witr.
-
-عندما تكون العملية التي شغّلتها قد انتهت، تُعلّم السلسلة موضع الانقطاع بـ ‎`? (original parent exited)`‎ بدلًا من نسبتها إلى أي عملية تبنّتها.
+| القسم | ما يعرضه |
+|---------|---------------|
+| **العملية (Process)** | الاسم، وPID، والمستخدم، والأمر، ووقت البدء، والحالة الصحية (‎`zombie`‎، ‎`stopped`‎، ‎`high-cpu`‎، ‎`high-mem`‎). وحيثما ينطبق ذلك: مرات إعادة التشغيل مع سياسة إعادة التشغيل، والحاوية مع صورتها ومنافذها ومشروع Compose، وكيفية تقييد العملية (AppArmor، SELinux، App Sandbox، elevated، …) |
+| **سبب الوجود (Why It Exists)** | سلسلة العمليات التي أدّت إلى هذه العملية. وتشير ‎`? (original parent exited)`‎ إلى موضع الحلقة المفقودة، بدلًا من نسبة تشغيل العملية إلى ما تبنّاها |
+| **المصدر (Source)** | ما شغّل العملية أو ما يديرها، مع ملف الوحدة والجدولة وإعداد إعادة التشغيل إن وُجدت |
+| **السجلات (Logs)** | أين تُقرأ سجلاتها: الملفات التي تُكتب فيها مخرجاتها، أو الأمر الذي يعرضها، مثل ‎`journalctl -u nginx.service`‎ |
+| **السياق** | مجلد العمل، ومستودع Git والفرع، والمقابس: المُستمِعة أولًا، ثم الاتصالات على شكل ‎`local → remote`‎ |
+| **الملاحظات (Notes)** | حقائق طبيعية لدى كثير من العمليات |
+| **التحذيرات (Warnings)** | علامات على وجود خلل |
 
 #### المصدر (Source)
 
-النظام الأساسي المسؤول عن تشغيل العملية أو الإشراف عليها (قدر الإمكان).
+يذكر witr مصدرًا أساسيًا واحدًا:
 
-أمثلة:
-
-- وحدة systemd مع معلومات الجدولة للخدمات التي تُشغّلها المؤقّتات (Linux)
-- خدمة launchd مع تفاصيل الجدولة/التشغيل (macOS)
-- جلسة SSH (مع عنوان IP البعيد والطرفية)
-- حاوية docker
+- وحدة systemd، أو مهمة launchd، أو خدمة Windows، أو خدمة rc.d في FreeBSD
+- حاوية (Docker وPodman وKubernetes وغيرها)، أو بيئة Snap/Flatpak المعزولة (Linux)
 - مدير عمليات (pm2، supervisord، runit، s6، circus، monit، god، nssm)
 - مهمة cron
-- صدفة تفاعلية (يكتشف جلسات tmux/screen)
-- بيئة Snap/Flatpak المعزولة (Linux)
+- جلسة SSH، مع عنوان IP البعيد والطرفية
+- صدفة تفاعلية، مع جلسة tmux أو screen الخاصة بها
+- القيمة ‎`unknown`‎، عندما تكون العملية التي شغّلتها قد انتهت ولا يفسّرها شيء آخر
 
-تُنسب مهمة cron، أو البرنامج الذي يُبقيه مدير عمليات قيد التشغيل، إلى cron أو إلى ذلك المدير؛ ويذكر الوصف ما الذي يشغّل المدير (مثل ‎`which systemd runs as cron.service`‎).
-
-يوضح سطر **Logs** أين تُقرأ سجلات المصدر: ‎`journalctl`‎ لـ systemd، وأمر ‎`logs`‎ الخاص ببيئة التشغيل للحاوية، وملفات مخرجات مهمة launchd أو السجل الموحّد (unified log)، وEvent Viewer لخدمات Windows، و‎`/var/log/messages`‎ لـ rc.d، وسجل cron، و‎`pm2 logs <app>`‎ أو ‎`supervisorctl tail <program>`‎.
-
-لا يُختار إلا **مصدر أساسي واحد**. وإذا كانت العملية الأم الأصلية قد انتهت ولم يكن في العملية نفسها ما يفسّرها (حاويتها، أو وحدة الخدمة، أو الجلسة، أو مهمة launchd)، يكون المصدر ‎`unknown`‎ بدلًا من التخمين؛ وحيث يكون init هو المصدر، يبقى ‎`init`‎ مع ملاحظة أن init تبنّاها فقط.
-
-#### السياق (قدر الإمكان)
-
-- مجلد العمل
-- اسم مستودع Git والفرع
-- المقابس: المُستمِعة أولًا، ولكل منها عدد الاتصالات التي قبلها، ثم المقابس الأخرى؛ ويظهر الاتصال على شكل ‎`local → remote`‎
-- الربط العام مقابل الخاص
+تُعرض إعدادات إعادة التشغيل (‎`Restart=`‎ في systemd، وKeepAlive في launchd، وإجراءات الاسترداد لخدمة Windows، وسياسة الحاوية) كما هي مخزّنة. وهي لا تضمن أن تعود عملية قُتلت إلى العمل.
 
 #### التحذيرات (Warnings)
 
-ملاحظات غير مانعة:
+أيٌّ منها يجعل witr يخرج بالرمز ‎`1`‎ (أو ‎`6`‎ عندما يتعذر تتبّع ما شغّل العملية):
 
-- العملية زومبي (defunct) أو متوقفة (الحالة T؛ أو معلّقة على Windows)
-- العملية تستهلك المعالج بكثافة (أكثر من ساعتين من وقت المعالج إجمالًا) أو الذاكرة بكثافة (RSS أكبر من 1GB)
-- العملية تستمع على واجهة عامة (0.0.0.0 أو ::)
-- العملية تعمل بصلاحيات root
-- قدرات Linux خطيرة على عملية ليست root (CAP_SYS_ADMIN، CAP_SYS_PTRACE، إلخ)
-- أُعيد تشغيل الخدمة أو الحاوية أكثر من 5 مرات
-- لم يُكتشف أي مُشرف أو مدير خدمات معروف
-- العملية الأم الأصلية انتهت، لذا يتعذر تتبّع ما شغّل العملية (يظهر بدلًا من التحذير السابق)
-- العملية تعمل منذ أكثر من 90 يومًا
-- العملية تعمل من مجلد عمل مريب (‎`/tmp`‎ أو ‎`/var/tmp`‎، أو ‎`/`‎ لعملية لم يشغّلها أي مدير خدمات)
-- العملية تشغّل ملفًا تنفيذيًا من مجلد مؤقت (‎`/tmp`‎ أو ‎`/var/tmp`‎ أو ‎`/dev/shm`‎)
-- الحاوية ليس لها فحص سلامة (healthcheck) مُهيّأ
-- اسم الخدمة لا يطابق اسم العملية (لا ينطبق على خدمات Windows، فأسماؤها ليست أسماء برامج)
-- العملية تعمل من ملف ثنائي محذوف
-- مؤشرات حقن المكتبات (‎`LD_PRELOAD`‎ على Linux وFreeBSD، و‎`DYLD_*`‎ على macOS)
+- عملية زومبي (defunct) أو متوقفة
+- خدمة أو حاوية أُعيد تشغيلها أكثر من 5 مرات
+- لا يوجد مُشرف أو مدير خدمات معروف
+- العملية الأم الأصلية انتهت
+- الملف التنفيذي موجود في مجلد مؤقت، أو حُذف بعد بدء العملية
+- المتغير ‎`LD_PRELOAD`‎ (Linux، FreeBSD) أو ‎`DYLD_*`‎ (macOS) مضبوط، ويمكنه حقن مكتبة
+
+#### الملاحظات (Notes)
+
+لا تغيّر الملاحظات رمز الخروج:
+
+- العمل بصلاحيات root، أو بقدرات مرتفعة (capabilities) (Linux)
+- الاستماع على كل الواجهات
+- مجلد عمل غير معتاد (‎`/tmp`‎ أو ‎`/var/tmp`‎، أو ‎`/`‎ دون مدير خدمات)
+- استهلاك أكثر من ساعتين من وقت المعالج، أو استخدام أكثر من 1 GB من الذاكرة، أو العمل منذ أكثر من 90 يومًا
+- عدم وجود فحص سلامة (healthcheck) مُهيّأ لحاويتها
+- عملية معلّقة (Windows)
+
+يشرح قسم [قراءة التقرير](../docs/reference.md#reading-the-report) كل جزء بالتفصيل.
 
 ---
 
@@ -1324,137 +1332,85 @@ esac
 صُمّمت ‎`--json`‎ للسكربتات والأدوات، ومخرجاتها بمثابة عقد:
 
 - **ثابت:** أسماء الحقول ومعانيها وأنواعها. قد تضيف الإصدارات حقولًا جديدة، لذا تجاهل أي حقل لا تعرفه.
-- **ليس جزءًا من العقد:** ترتيب الحقول، والمسافات البيضاء، وصياغة النصوص المقروءة للبشر (‎`Error`‎ و‎`Note`‎ و‎`Description`‎ ورسائل التحذير). اعتمد في المطابقة على الحقول ورموز الخروج، لا على الجمل.
-- **القيم الفارغة** قد تكون ‎`null`‎، أو قائمة فارغة، أو قد تُحذف.
-- **التغييرات الكاسرة للتوافق** (إعادة تسمية حقل أو حذفه أو تغيير نوعه) لا تصدر إلا في إصدار تنص ملاحظاته عليها صراحة. ويثبّت اختبارٌ كل حقل في كل شكل، لذا تؤدي إعادة التسمية غير المقصودة إلى فشل البناء.
+- **ليس جزءًا من العقد:** ترتيب الحقول، والمسافات البيضاء، وصياغة الرسائل (‎`Error`‎ و‎`Note`‎ و‎`Notes`‎ و‎`Description`‎ والتحذيرات). اعتمد في المطابقة على الحقول ورموز الخروج، لا على الجمل.
+- **القيم الفارغة** قد تكون ‎`null`‎، أو قائمة فارغة، أو قد تُحذف. والرقم المحذوف هو رقم لم يستطع witr قراءته أو لا يوفّره النظام؛ أما 0 فهو 0 حقيقي.
+- **التغييرات الكاسرة للتوافق** لا تصدر إلا في إصدار تنص ملاحظاته عليها صراحة.
 
 | الأمر | المخرجات |
 |---------|--------|
-| `witr <target> --json` | التقرير الكامل: ‎`Target`‎ و‎`Process`‎ و‎`Ancestry`‎ و‎`Source`‎ و‎`Warnings`‎ وغيرها. تُستبعد متغيرات البيئة: استخدم ‎`--env --json`‎ |
-| `--short --json` | قائمة من ‎`{PID, Command}`‎ من أعلى السلسلة حتى العملية، مع ‎`PPID`‎ و‎`ParentExited`‎ حيث تكون العملية التي شغّلتها قد انتهت؛ ويذكر مُدخل العملية نفسها أيضًا ‎`Target`‎ الذي يجيب عنه |
-| `--tree --json` | كائن ‎`{Target, Ancestry, Children}`‎، وكل قائمة فيه تتكون من المُدخلات نفسها |
-| `--warnings --json` | كائن ‎`{Target, PID, Process, Command, Warnings}`‎ |
-| `--env --json` | كائن ‎`{Target, PID, Process, Command, Env}`‎ |
-| حاوية لا تظهر عملياتها | كائن ‎`{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`‎؛ و‎`Target`‎ هنا وسم نصي (‎`container <name>`‎ أو ‎`port <n>`‎)، وليس ‎`{Type, Value}`‎ |
-| بحث فاشل | كائن ‎`{Target, Error}`‎، بالإضافة إلى ‎`Matches`‎ عندما يكون الهدف ملتبسًا |
-| عدة أهداف | قائمة مما سبق، مُدخل واحد لكل هدف، بالترتيب المُعطى |
-| `witr all --json` | كائن ‎`{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`‎. يحتوي ‎`Processes`‎ على مُدخل واحد لكل عملية، بترتيب PID، بشكل الوضع المستخدم (أشكال ‎`--short`‎ و‎`--tree`‎ و‎`--warnings`‎ و‎`--env`‎ دون ‎`Target`‎؛ و‎`Target`‎ في التقرير الكامل هو PID). يعدّ ‎`Total`‎ كل العمليات قبل التصفية؛ ويسرد ‎`Errors`‎ العمليات التي تعذرت قراءتها (‎`{PID, Command, Error}`‎)، والأهداف التي لم تعثر على شيء (‎`{Target, Error}`‎)، أو سبب تعذّر بدء التشغيل؛ ويذكر ‎`Notes`‎ ما قد تُغفله النتائج بسبب نقص صلاحيات الوصول |
-| `witr all --summary --json` | الشكل نفسه، مع ‎`Sources`‎ بدلًا من ‎`Processes`‎: كائن ‎`{Type, Name, Count, PIDs, WarningPIDs, Commands}`‎ واحد لكل مصدر |
-| `witr all --summary --tree --json` | الشكل نفسه، مع ‎`Tree`‎ بدلًا من ‎`Processes`‎: كائنات ‎`{PID, Command, Source, Warnings, Children}`‎ متداخلة، مع ‎`PPID`‎ و‎`ParentExited`‎ حيث تكون العملية الأم قد انتهت، و‎`Context`‎ على الأسلاف التي لا تظهر إلا لربط العمليات المطابقة |
+| ‎`witr <target> --json`‎ | التقرير الكامل: ‎`Target`‎ و‎`Process`‎ و‎`Ancestry`‎ و‎`Source`‎ و‎`Warnings`‎ و‎`Notes`‎ وغيرها. تُستبعد متغيرات البيئة: استخدم ‎`--env --json`‎ |
+| ‎`--short`‎ أو ‎`--tree`‎ أو ‎`--warnings`‎ أو ‎`--env`‎ مع ‎`--json`‎ | ذلك الجزء من التقرير فقط |
+| بحث فاشل | كائن ‎`{Target, Error}`‎، بالإضافة إلى ‎`Matches`‎ عندما تتطابق عدة برامج |
+| عدة أهداف | قائمة، مُدخل واحد لكل هدف، بالترتيب المُعطى |
+| ‎`witr all --json`‎ | كائن ‎`{CapturedAt, Hostname, …, Processes, Errors, Notes}`‎؛ ومع ‎`--summary`‎ يحل ‎`Sources`‎ محل ‎`Processes`‎، ومع ‎`--summary --tree`‎ يحل محله ‎`Tree`‎ |
+
+يسرد قسم [أشكال JSON](../docs/reference.md#json-shapes) كل الأشكال كاملةً.
 
 ---
 
 ## 9. دعم المنصات
 
-- نظام **Linux** (x86_64, arm64, loong64) - دعم كامل للميزات (‎`/proc`‎).
-- نظام **macOS** (x86_64, arm64) - يستخدم ‎`ps`‎ و‎`lsof`‎ و‎`netstat`‎ و‎`sysctl`‎ و‎`launchctl`‎.
-- نظام **Windows** (x86_64, arm64) - واجهات Win32 البرمجية الأصلية (ToolHelp32 وPSAPI وService Control Manager). دون اعتماد على PowerShell أو WMI.
-- نظام **FreeBSD** (x86_64, arm64) - يقرأ جداول العمليات في النواة (‎`kern.proc.*`‎ و‎`kern.lockf`‎) ويستخدم ‎`ps`‎ و‎`sockstat`‎ و‎`netstat`‎ و‎`jls`‎ و‎`service`‎.
-
----
+- نظام **Linux**: معماريات x86_64 وarm64 وloong64، وx86 ذات 32 بت، وARM ذات 32 بت (ARMv6 وما بعده)
+- أنظمة **macOS وWindows وFreeBSD**: معماريتا x86_64 وarm64
 
 ### 9.1 جدول توافق الميزات
 
+#### على كل الأنظمة
+
 | الميزة | Linux | macOS | Windows | FreeBSD | ملاحظات |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
-| **اختيار العملية** |
-| حسب الاسم | ✅ | ✅ | ✅ | ✅ | |
-| حسب PID | ✅ | ✅ | ✅ | ✅ | |
-| حسب المنفذ | ✅ | ✅ | ✅ | ✅ | |
-| حسب الملف | ✅ | ✅ | ✅ | ✅ | |
-| حسب الحاوية | ✅ | ✅ | ✅ | ✅ | يتطلب وجود أداة CLI الخاصة ببيئة التشغيل في PATH. |
-| مدخلات متعددة/مختلطة | ✅ | ✅ | ✅ | ✅ | |
-| التطابق التام | ✅ | ✅ | ✅ | ✅ | |
-| سطر الأوامر الكامل | ✅ | ✅ | ✅ | ✅ | |
-| وقت بدء العملية | ✅ | ✅ | ✅ | ✅ | |
-| مجلد العمل | ✅ | ✅ | ✅ | ✅ | |
-| متغيرات البيئة | ✅ | ⚠️ | ⚠️ | ✅ | يُبقي macOS متغيرات برامجه الخاصة (‎`/bin/zsh`‎) سرية؛ ويحجب Windows متغيرات العمليات المحمية حتى عن المسؤولين. |
-| **الشبكة** |
-| المنافذ المُستمِعة | ✅ | ✅ | ✅ | ✅ | |
-| الاتصالات (الطرف البعيد) | ✅ | ✅ | ✅ | ✅ | |
-| عناوين الربط | ✅ | ✅ | ✅ | ✅ | |
-| تحديد PID من المنفذ | ✅ | ✅ | ✅ | ✅ | |
-| الاحتياط: من المنفذ إلى الحاوية | ✅ | ✅ | ✅ | ✅ | يُتتبَّع المنفذ الذي يشغله PID 1 (تفعيل المقابس، socket activation)، أو يشغله مُعيد توجيه لمنافذ الحاويات (‎`docker-proxy`‎، Docker Desktop، Podman، RootlessKit)، أو الذي لا تشغله أي عملية، وصولًا إلى الخدمة أو الحاوية التي تقف خلفه. |
-| **اكتشاف الخدمات** |
-| مدير الخدمات | ✅ | ✅ | ✅ | ✅ | في Linux: systemd، وفي macOS: launchd، وفي Windows: Services، وفي FreeBSD: rc.d |
-| وصف الخدمة | ✅ | ✅ | ✅ | ✅ | في Linux: ‎`Description`‎، وفي macOS: ‎`Comment`‎، وفي Windows: ‎`Display Name`‎، وفي FreeBSD: ترويسة ‎`rc`‎ |
-| مصدر الإعدادات | ✅ | ✅ | ✅ | ✅ | في Linux: ملف الوحدة (Unit File)، وفي macOS: ملف Plist، وفي Windows: مفتاح السجل (Registry Key)، وفي FreeBSD: سكربت rc |
-| موقع السجلات | ✅ | ✅ | ✅ | ✅ | في Linux: journalctl، وفي macOS: ملفات مخرجات launchd أو السجل الموحّد، وفي Windows: Event Viewer، وفي FreeBSD: ‎`/var/log/messages`‎؛ وللحاويات وPM2 في كل المنصات. |
-| المُشرف (Supervisor) | ✅ | ✅ | ✅ | ✅ | |
-| الحاويات | ✅ | ✅ | ✅ | ✅ | يدعم Docker (مع Compose) وPodman وnerdctl وKubernetes (crictl) وcontainerd؛ وColima على macOS وLinux؛ وIncus وLXC وLXD على Linux؛ وjails على FreeBSD؛ و‎`container`‎ من Apple على macOS. |
-| اكتشاف جلسات SSH | ✅ | ✅ | ✅ | ✅ | يكتشف عنوان IP البعيد والطرفية. |
-| اكتشاف tmux/screen | ✅ | ✅ | ❌ | ✅ | يُظهر اسم الجلسة في المصدر. |
-| اكتشاف الجدولة | ✅ | ✅ | ❌ | ❌ | في Linux: مؤقّتات systemd، وفي macOS: فواصل launchd الزمنية وتقويمه. |
-| عدد مرات إعادة التشغيل | ✅ | ⚠️ | ⚠️ | ⚠️ | خدمات systemd على Linux؛ والحاويات أينما يعمل Docker أو Podman أو nerdctl أو Kubernetes. وعلى FreeBSD، حاويات Podman الخاصة بـ root فقط التي يُبحث عنها باستخدام ‎`--container`‎. |
-| اكتشاف انتهاء العملية الأم | ✅ | ✅ | ⚠️ | ✅ | يُعلّم Windows موضع الانقطاع دون تحذير، لأن برامج الإطلاق (launchers) فيه تنتهي عادةً. |
-| اكتشاف Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
-| **الصحة والتشخيص** |
-| اكتشاف استخدام المعالج | ✅ | ✅ | ✅ | ✅ | |
-| اكتشاف استخدام الذاكرة | ✅ | ✅ | ✅ | ✅ | |
-| اكتشاف الحالة الصحية | ✅ | ✅ | ✅ | ✅ | |
-| الملفات المفتوحة / المقابض (Handles) | ✅ | ⚠️ | ⚠️ | ✅ | على macOS وWindows: العدد فقط. |
-| أقفال الملفات | ✅ | ✅ | ❌ | ✅ | على macOS: دون صلاحية «الوصول الكامل إلى القرص» (Full Disk Access)، لا تُفحص الملفات الموجودة في المجلدات المحمية بالخصوصية (سطح المكتب والمستندات والتنزيلات وiCloud)، ولا تلك الموجودة على وحدات تخزين أخرى أو أنظمة ملفات شبكية؛ وتذكر ملاحظةٌ عددها. على FreeBSD: الإصدار 13.2 وما بعده. |
-| اكتشاف الملف الثنائي المحذوف | ✅ | ✅ | ✅ | ✅ | يحذّر إذا كان الملف التنفيذي مفقودًا. |
-| تحذيرات القدرات (capabilities) | ✅ | ❌ | ❌ | ❌ | يحذّر من القدرات الخطيرة على العمليات التي ليست root. |
-| سياق الأمان | ✅ | ❌ | ✅ | ❌ | على Linux: ملف تعريف AppArmor أو سياق SELinux؛ وعلى Windows: مستوى التكامل (elevated، system، low). |
-| **السياق** |
-| اكتشاف مستودع/فرع Git | ✅ | ✅ | ✅ | ✅ | |
-| **الوضع التفاعلي (TUI)** |
-| تبويب Processes | ✅ | ✅ | ✅ | ✅ | |
-| تبويب Ports | ✅ | ✅ | ✅ | ✅ | |
-| تبويب Containers | ✅ | ✅ | ✅ | ✅ | |
-| تبويب Locks | ✅ | ✅ | ❌ | ✅ | يعرض مفتاح التبديل (‎`a`‎) كل الملفات المفتوحة. |
-| تفاصيل العملية | ✅ | ✅ | ✅ | ✅ | |
-| إجراءات العمليات | ✅ | ✅ | ✅ | ✅ | على Windows: الإجراء Terminate مماثل لـ Kill؛ ويضبط Renice فئة الأولوية. |
+| البحث بالاسم أو PID أو المنفذ أو الملف أو الحاوية | ✅ | ✅ | ✅ | ✅ | عدة أهداف معًا، بأي مزيج |
+| كل العمليات دفعة واحدة (‎`witr all`‎) | ✅ | ✅ | ✅ | ✅ | |
+| سلسلة الأسلاف، والعمليات الأم المنتهية | ✅ | ✅ | ✅ | ✅ | |
+| سطر الأوامر، ووقت البدء، ومجلد العمل | ✅ | ✅ | ✅ | ✅ | |
+| مستودع Git والفرع | ✅ | ✅ | ✅ | ✅ | |
+| المنافذ المُستمِعة، والاتصالات | ✅ | ✅ | ✅ | ✅ | |
+| منافذ الحاويات المنشورة | ✅ | ✅ | ✅ | ✅ | يُتتبَّع كل منها إلى الحاوية التي تقف خلفه |
+| مدير الخدمات | ✅ | ✅ | ✅ | ✅ | يدعم systemd وlaunchd وWindows Services وrc.d؛ مع ملف الوحدة أو ملف plist أو مفتاح السجل (Registry Key) أو سكربت rc |
+| مديرو العمليات | ✅ | ✅ | ✅ | ✅ | يدعم PM2 وsupervisord وrunit وs6 وNSSM وغيرها |
+| الحاويات | ✅ | ✅ | ✅ | ✅ | يدعم Docker وPodman وnerdctl وKubernetes (crictl) عبر أوامرها الخاصة؛ وColima على Linux وmacOS؛ وIncus وLXC وLXD على Linux؛ وjails على FreeBSD؛ و‎`container`‎ من Apple على macOS |
+| جلسات SSH | ✅ | ✅ | ✅ | ✅ | |
+| المعالج والذاكرة والحالة الصحية | ✅ | ✅ | ✅ | ✅ | |
+| كيفية تقييد العملية | ✅ | ✅ | ✅ | ✅ | عبر AppArmor أو SELinux؛ وApp Sandbox وhardened runtime؛ ومستوى التكامل (integrity level)؛ وCapsicum ووسم MAC |
+| التحذيرات والملاحظات، ومخرجات JSON | ✅ | ✅ | ✅ | ✅ | |
+| تبويبات Processes وPorts وContainers (TUI) | ✅ | ✅ | ✅ | ✅ | |
 
-**دليل الرموز:** ✅ دعم كامل | ⚠️ دعم جزئي/محدود | ❌ غير متاح
+#### حسب النظام
 
----
+| الميزة | Linux | macOS | Windows | FreeBSD | ملاحظات |
+|---------|:-----:|:-----:|:-------:|:-------:|-------|
+| مهام cron | ✅ | ✅ | ❌ | ✅ | |
+| الجدولة | ✅ | ✅ | ❌ | ❌ | مؤقّتات systemd، وفواصل launchd الزمنية وتقويماته |
+| إعداد إعادة التشغيل | ✅ | ✅ | ✅ | ❌ | يعرض ‎`Restart=`‎ في systemd، وKeepAlive في launchd، وإجراءات الاسترداد في Windows. وتُعرض سياسة إعادة تشغيل الحاوية على كل الأنظمة |
+| عدد مرات إعادة التشغيل | ✅ | ⚠️ | ⚠️ | ⚠️ | خدمات systemd على Linux، والحاويات على كل الأنظمة. وعلى FreeBSD، حاويات Podman الخاصة بـ root فقط التي يُبحث عنها باستخدام ‎`--container`‎ |
+| موقع السجلات | ✅ | ✅ | ⚠️ | ✅ | على Windows: برنامج Event Viewer للخدمات، لكن دون الملفات التي تكتب فيها العملية |
+| بيئة Snap/Flatpak المعزولة | ✅ | ❌ | ❌ | ❌ | |
+| اسم جلسة tmux/screen | ✅ | ✅ | ❌ | ✅ | |
+| متغيرات البيئة | ✅ | ⚠️ | ⚠️ | ✅ | يُبقي macOS متغيرات برامجه الخاصة سرية، ويفعل Windows ذلك مع متغيرات العمليات المحمية |
+| القدرات المرتفعة (capabilities) | ✅ | ❌ | ❌ | ❌ | |
+| الملفات المفتوحة (‎`--verbose`‎) | ✅ | ⚠️ | ⚠️ | ⚠️ | على macOS: العدد وأول عشرة ملفات. وعلى Windows وFreeBSD: العدد فقط |
+| أقفال الملفات، وتبويب Locks | ✅ | ✅ | ❌ | ✅ | على macOS: تتطلب بعض المجلدات صلاحية «الوصول الكامل إلى القرص» (Full Disk Access). وعلى FreeBSD: الإصدار 13.2 وما بعده |
+| إجراءات العمليات (TUI) | ✅ | ✅ | ⚠️ | ✅ | على Windows: الإجراء Terminate مطابق للإجراء Kill، ولا يتوفر قطع الاتصال (hang up) ولا المقاطعة (interrupt) |
+
+✅ دعم كامل | ⚠️ دعم جزئي | ❌ غير متاح
 
 ### 9.2 ملاحظة حول الأذونات
 
-#### Linux/FreeBSD
-
-يفحص witr مجلدات النظام، وقد يتطلب ذلك صلاحيات مرتفعة.
-
-إذا لم تظهر لك المعلومات المتوقعة، فجرّب تشغيل witr باستخدام sudo:
+يعمل witr دون صلاحيات root، لكن النظام قد يُخفي عنه عمليات المستخدمين الآخرين. وعندما يؤثر ذلك في الإجابة، يصرّح witr به (غالبًا مع رمز الخروج ‎`3`‎)، ويؤدي تشغيله باستخدام ‎`sudo`‎، أو من طرفية تعمل **كمسؤول (Administrator)** على Windows، إلى إظهار البقية:
 
 ```bash
 sudo witr [your arguments]
 ```
 
-على Linux دون صلاحيات root، يُظهر المنفذ الذي تشغله عملية مستخدم آخر المستخدمَ الذي ينتمي إليه، لا العملية نفسها؛ وعندما لا تكون هناك عملية مرئية لك تفتح ملفًا لا تملكه، يقول witr إن عملية لمستخدم آخر قد تكون هي التي تفتحه (رمز الخروج ‎`3`‎). أما FreeBSD فيُظهر مقابس كل المستخدمين دون root، إلا إذا كانت قيمة ‎`security.bsd.see_other_uids`‎ أو ‎`see_other_gids`‎ تساوي 0، أو كانت ‎`see_jail_proc`‎ تساوي 0 أثناء عمل jail: عندها يذكر witr المقابس التي لا يستطيع رؤيتها ويخرج بالرمز ‎`2`‎ (ويمكن التحقق باستخدام sudo). ومع صلاحيات root، يُبلَّغ عن المنفذ الذي لا تشغله أي عملية بأنه غير موجود (رمز الخروج ‎`2`‎): وعلى WSL يكون ذلك عادةً عملية في توزيعة أخرى، لأن كل التوزيعات تتشارك شبكة واحدة. وحاويات Podman وnerdctl التي تعمل دون root (rootless) ملك للمستخدم الذي يشغّلها: تحت ‎`sudo`‎ يسأل witr بيئة تشغيل ذلك المستخدم إلى جانب بيئة تشغيل root، وعند العمل بصلاحيات root دون ‎`sudo`‎ يسأل بيئة تشغيل كل مستخدم لديه حاويات rootless قيد التشغيل. وعلى FreeBSD، حيث لا يوجد في Podman وضع rootless، لا يشغّل witr الأداة Podman إلا بصلاحيات root.
+- **ظهور ‎`witr: command not found`‎ مع sudo:** لا يبحث sudo في المجلد الذي يوجد فيه witr (غالبًا ‎`~/go/bin`‎). اكتب المسار الكامل: ‎`sudo "$(command -v witr)" [your arguments]`‎.
+- **داخل الحاوية**، لا يستطيع حتى root عادةً رؤية عمليات المستخدمين الآخرين. شغّل الحاوية مع ‎`--cap-add SYS_PTRACE`‎.
+- **على macOS**، تبقى بعض عمليات النظام سرية حتى مع sudo. كما يُخفي macOS 27 مقابس المستخدمين الآخرين عن نسخة witr أُعيد توقيعها، أو عن نسخة تعمل داخل tmux مبني بواسطة Homebrew. وعندئذٍ ينبّه witr إلى ذلك، ويُظهرها sudo.
+- **الحاويات مع sudo**: يسأل witr بيئة Podman أو nerdctl الخاصة بك التي تعمل دون root (rootless)، إلى جانب تلك الخاصة بـ root.
 
-داخل الحاوية، يعمل root عادةً دون ‎`CAP_SYS_PTRACE`‎، لذا يُخفي Linux عنه تفاصيل عمليات المستخدمين الآخرين كما يُخفيها عن أي مستخدم آخر؛ وعندها يذكر witr تلك القدرة بدلًا من sudo (رمز الخروج ‎`3`‎). شغّل الحاوية مع ‎`--cap-add SYS_PTRACE`‎ ليتمكن witr من رؤية كل العمليات.
+> [!WARNING]
+> لا تسمح لأي شخص بتشغيل witr باستخدام ‎`sudo`‎ دون كلمة مرور ما لم تكن تأتمنه على صلاحيات root: فوضعه التفاعلي يستطيع إيقاف أي عملية أو إيقافها مؤقتًا.
 
-#### macOS
-
-قد تتطلب بعض الإجراءات صلاحيات مرتفعة:
-
-```bash
-sudo witr [your arguments]
-```
-
-ملاحظة: بسبب ميزة حماية سلامة النظام (SIP) في macOS، قد يتعذر الوصول إلى بعض تفاصيل عمليات النظام حتى مع sudo.
-
-دون root، يقرأ witr جداول المقابس في macOS بنفسه، فيرى المقابس المُستمِعة لكل المستخدمين. لكن macOS 27 يُخفيها عن نسخة witr الموقّعة توقيعًا مخصصًا (ad-hoc) أو ذاتيًا فقط (نسخة من ‎`go install`‎ أو ‎`go build`‎، أو نسخة أُعيد توقيعها)، وعن النسخة التي تعمل تحت برنامج موقّع توقيعًا مخصصًا (مثل tmux المبني عبر Homebrew)، وعن نسخة Intel التي تعمل تحت Rosetta (استخدم نسخة arm64)؛ وعندها يقول witr إن مقابس المستخدمين الآخرين مخفية (رمز الخروج ‎`3`‎). كما يُبقي macOS بيئات برامجه الخاصة (مثل ‎`/bin/zsh`‎) سرية، وتُشير ‎`--env`‎ إلى ذلك.
-
-#### تشغيل witr بصلاحيات root (Linux, macOS, FreeBSD)
-
-عند العمل بصلاحيات root، لا يشغّل witr البرامج المساعدة مثل ‎`docker`‎ أو ‎`crictl`‎ أو ‎`tmux`‎ بصلاحيات root إلا من مجلدات لا يستطيع تعديلها إلا root، متجاوزًا النسخ الموجودة في مجلد Homebrew أو في مجلدك الرئيسي. وإن لم توجد نسخة كهذه، يشغّلها باسم المستخدم الذي نفّذ ‎`sudo`‎ (ودون ‎`sudo`‎ لا يشغّلها إطلاقًا). وعلى جهاز Mac، يعني ذلك أن ‎`docker`‎ الخاص بـ Docker Desktop يعمل باسمك تحت ‎`sudo`‎، وهو الحساب الذي توجد فيه حاوياتك.
-
-لا تسمح لأي شخص بتشغيل witr باستخدام ‎`sudo`‎ دون كلمة مرور ما لم تكن تأتمنه على صلاحيات root: فوضعه التفاعلي يستطيع إيقاف أي عملية أو إيقافها مؤقتًا.
-
-#### Windows
-
-لرؤية تفاصيل عمليات المستخدمين الآخرين وخدمات النظام، شغّل الطرفية **كمسؤول (Administrator)**.
-
-```powershell
-# Run in Administrator PowerShell
-.\witr.exe [your arguments]
-```
-
-لا يوضح Windows ما إذا كان مقبس UDP متصلًا، لذا لا يُحتسب مقبس UDP على المنفذ 49152 أو ما فوقه، وهو النطاق الذي يخصصه Windows للعملاء، مقبسًا مُستمِعًا (فلا يظهر تحذير الواجهة العامة، ولا يطابقه ‎`witr all --listening`‎).
+تجد ما يُخفيه كل نظام، وكيف يشغّل witr البرامج المساعدة بصلاحيات root، في قسم [ما يستطيع witr رؤيته](../docs/reference.md#what-witr-can-see).
 
 ---
 

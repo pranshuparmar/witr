@@ -83,12 +83,12 @@ func readProcessListEntry(pid, ticks int, boot time.Time, totalMem, pageSize flo
 		memPercent = memBytes / totalMem * 100.0
 	}
 
-	cmdline, argv0 := "", ""
+	cmdline, full := "", comm
 	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid)); err == nil {
 		cmdline = strings.TrimSpace(strings.ReplaceAll(string(b), "\x00", " "))
-		argv0 = argv0Of(b)
+		full = FullComm(comm, b)
 	}
-	displayName := deriveDisplayCommand(ProgramComm(comm, argv0), cmdline)
+	displayName := deriveDisplayCommand(full, cmdline)
 	if displayName == "" {
 		displayName = comm
 	}

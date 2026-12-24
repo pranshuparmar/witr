@@ -62,7 +62,7 @@ func TestClassifyError(t *testing.T) {
 func TestClassifyErrorRuntimeTimeout(t *testing.T) {
 	t.Parallel()
 	for _, query := range []string{"invalid-db", "api-not-found", "not-running", "db"} {
-		err := containerTimeoutError(query, &procpkg.RuntimeTimeoutError{Runtimes: []string{"podman"}})
+		err := unansweredError(query, &procpkg.RuntimeTimeoutError{Runtimes: []string{"podman"}})
 		if got := classifyError(err); got != ExitInternalError {
 			t.Errorf("classifyError(%q) = %d, want %d", err, got, ExitInternalError)
 		}

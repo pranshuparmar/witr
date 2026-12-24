@@ -48,9 +48,18 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 		}
 	}
 
-	source := jobSource(info, target.Command)
+	source := jobSource(info, target.Command, target.PID)
 	if via.PID != 0 {
 		source.Details["job process"] = fmt.Sprintf("%s (pid %d)", via.Command, via.PID)
+		// The output files are the job's; this process's own output may go
+		// elsewhere (OutputLogs names its files when it can), which says
+		// nothing about the job's.
+		source.Logs = launchdLogs(info.StandardOutPath, info.StandardErrorPath, "its job's ", target.Command, target.PID)
+		source.OtherLogs = ""
+		// The setting is for the job's own process, not what that started.
+		if k := source.Details["keepalive"]; k != "" {
+			source.Details["keepalive"] = fmt.Sprintf("%s, for its job's process %s (pid %d)", k, via.Command, via.PID)
+		}
 	}
 	return source
 }
@@ -68,8 +77,8 @@ func SocketJobSource(port int) (*model.Source, string) {
 	if job.Program != "" {
 		process, starts = filepath.Base(job.Program), job.Program
 	}
-	source := jobSource(job.Info, process)
-	trigger := fmt.Sprintf("Sockets: port %d (launchd starts %s on a connection)", port, starts)
+	source := jobSource(job.Info, process, 0)
+	trigger := fmt.Sprintf("Sockets: port %d (launchd holds it for %s)", port, starts)
 	if t := source.Details["triggers"]; t != "" {
 		trigger += "; " + t
 	}
@@ -78,20 +87,25 @@ func SocketJobSource(port int) (*model.Source, string) {
 }
 
 // jobSource describes a launchd job from its plist and launchd's view of it.
-// process is the name the job's own log messages carry.
-func jobSource(info *launchd.LaunchdInfo, process string) *model.Source {
+// pid is the process whose log messages the Logs line finds, 0 for a job
+// with none running, whose program's name, process, they carry.
+func jobSource(info *launchd.LaunchdInfo, process string, pid int) *model.Source {
 	source := &model.Source{
 		Type:        model.SourceLaunchd,
 		Name:        launchd.CleanLabel(info.Label),
 		Description: info.Comment,
-		Logs:        launchdLogs(info.StandardOutPath, info.StandardErrorPath, process),
+		Logs:        launchdLogs(info.StandardOutPath, info.StandardErrorPath, "", process, pid),
 		Details:     make(map[string]string),
+	}
+	if pid > 0 {
+		// The job's own process may have sent its output elsewhere since.
+		source.OtherLogs = launchdLogs("", "", "", process, pid)
 	}
 	if source.Name != info.Label {
 		source.Details["label"] = info.Label
 	}
 
-	// Add domain description (Launch Agent vs Launch Daemon)
+	// What kind of job: an app, a Launch Agent or Daemon, an XPC service
 	source.Details["type"] = info.DomainDescription()
 
 	// Add plist path if found
@@ -116,12 +130,8 @@ func jobSource(info *launchd.LaunchdInfo, process string) *model.Source {
 		source.Details["triggers"] = strings.Join(triggerParts, "; ")
 	}
 
-	// Add KeepAlive status
-	switch {
-	case info.KeepAliveConditional:
-		source.Details["keepalive"] = "While its KeepAlive conditions hold"
-	case info.KeepAlive:
-		source.Details["keepalive"] = "Yes (restarts if killed)"
+	if info.KeepAlive != "" {
+		source.Details["keepalive"] = info.KeepAlive
 	}
 
 	return source

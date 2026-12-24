@@ -3,13 +3,125 @@
     "Type": "file",
     "Value": "/var/log/nginx/access.log"
   },
-  "Error": "multiple processes matched (3 results)",
-  "Matches": [
+  "ResolvedTarget": "nginx",
+  "Process": {
+    "PID": 1201,
+    "PPID": 1,
+    "Command": "nginx",
+    "Cmdline": "nginx: master process /usr/sbin/nginx -g daemon off;",
+    "Exe": "",
+    "StartedAt": "2026-12-17T10:52:49.13Z",
+    "User": "root",
+    "CPUPercent": 0,
+    "MemoryRSS": 12582912,
+    "MemoryPercent": 0.29296875,
+    "WorkingDir": "",
+    "GitRepo": "",
+    "GitBranch": "",
+    "Container": "",
+    "Service": "",
+    "Sockets": [
+      {
+        "Inode": "",
+        "Port": 80,
+        "Address": "0.0.0.0",
+        "State": "LISTEN",
+        "Protocol": "TCP"
+      },
+      {
+        "Inode": "",
+        "Port": 443,
+        "Address": "0.0.0.0",
+        "State": "LISTEN",
+        "Protocol": "TCP"
+      }
+    ],
+    "Health": "healthy",
+    "Forked": "not-forked",
+    "ExeDeleted": false,
+    "Capabilities": [
+      "CAP_NET_BIND_SERVICE"
+    ]
+  },
+  "RestartCount": 0,
+  "Ancestry": [
+    {
+      "PID": 1,
+      "PPID": 0,
+      "Command": "systemd",
+      "Cmdline": "/sbin/init",
+      "Exe": "",
+      "StartedAt": "2026-12-02T10:52:49.13Z",
+      "User": "root",
+      "CPUPercent": 0.1,
+      "MemoryRSS": 13631488,
+      "MemoryPercent": 0.3173828125,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "",
+      "Sockets": null,
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false
+    },
     {
       "PID": 1201,
+      "PPID": 1,
       "Command": "nginx",
-      "Cmdline": "nginx: master process /usr/sbin/nginx -g daemon off;"
-    },
+      "Cmdline": "nginx: master process /usr/sbin/nginx -g daemon off;",
+      "Exe": "",
+      "StartedAt": "2026-12-17T10:52:49.13Z",
+      "User": "root",
+      "CPUPercent": 0,
+      "MemoryRSS": 12582912,
+      "MemoryPercent": 0.29296875,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "",
+      "Sockets": [
+        {
+          "Inode": "",
+          "Port": 80,
+          "Address": "0.0.0.0",
+          "State": "LISTEN",
+          "Protocol": "TCP"
+        },
+        {
+          "Inode": "",
+          "Port": 443,
+          "Address": "0.0.0.0",
+          "State": "LISTEN",
+          "Protocol": "TCP"
+        }
+      ],
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false,
+      "Capabilities": [
+        "CAP_NET_BIND_SERVICE"
+      ]
+    }
+  ],
+  "Source": {
+    "Type": "systemd",
+    "Name": "nginx.service",
+    "Description": "A high performance web server and a reverse proxy server",
+    "UnitFile": "/lib/systemd/system/nginx.service",
+    "Logs": "journalctl -u nginx.service",
+    "Details": {
+      "Restart": "no"
+    }
+  },
+  "Warnings": null,
+  "Notes": [
+    "running as root",
+    "listening on all interfaces"
+  ],
+  "AlsoMatched": [
     {
       "PID": 1202,
       "Command": "nginx",
@@ -20,5 +132,8 @@
       "Command": "nginx",
       "Cmdline": "nginx: worker process"
     }
-  ]
+  ],
+  "SocketInfo": null,
+  "ResourceContext": null,
+  "FileContext": null
 }

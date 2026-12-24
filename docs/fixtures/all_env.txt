@@ -1,4 +1,4 @@
-Snapshot    : webbox · Sat 2026-12-05 13:59:32 +00:00
+Snapshot    : webbox · Wed 2026-12-23 10:52:49 +00:00
 
 ----- [pid: 5034] -----
 Process     : PM2 v5.3.1: God (pid 5034)
@@ -46,7 +46,13 @@ Environment : No environment variables found.
 ----- [pid: 40141] -----
 Process     : bash (pid 40141)
 Command     : -bash
-Environment : No environment variables found.
+Environment :
+  USER=deploy
+  HOME=/home/deploy
+  SHELL=/bin/bash
+  TERM=xterm-256color
+  SSH_CONNECTION=203.0.113.24 51514 10.0.0.12 22
+  SSH_TTY=/dev/pts/0
 
 Processes   : 8
 Not read    : 18

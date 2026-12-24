@@ -1,0 +1,38 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "nginx"
+  },
+  "Ancestry": [
+    {
+      "PID": 1,
+      "Command": "systemd"
+    },
+    {
+      "PID": 1201,
+      "Command": "nginx"
+    }
+  ],
+  "Children": [
+    {
+      "PID": 1202,
+      "Command": "nginx"
+    },
+    {
+      "PID": 1203,
+      "Command": "nginx"
+    }
+  ],
+  "AlsoMatched": [
+    {
+      "PID": 1202,
+      "Command": "nginx",
+      "Cmdline": "nginx: worker process"
+    },
+    {
+      "PID": 1203,
+      "Command": "nginx",
+      "Cmdline": "nginx: worker process"
+    }
+  ]
+}

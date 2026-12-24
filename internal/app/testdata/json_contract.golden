@@ -1,4 +1,8 @@
 # --json (full report)
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
 Ancestry[].CPUPercent number
 Ancestry[].Capabilities[] string
 Ancestry[].Children[] number
@@ -42,6 +46,7 @@ Ancestry[].SecurityModule string
 Ancestry[].Service string
 Ancestry[].Sockets[].Address string
 Ancestry[].Sockets[].Inode string
+Ancestry[].Sockets[].OwnNetwork bool
 Ancestry[].Sockets[].Port number
 Ancestry[].Sockets[].Protocol string
 Ancestry[].Sockets[].RemoteAddress string
@@ -94,6 +99,7 @@ Children[].SecurityModule string
 Children[].Service string
 Children[].Sockets[].Address string
 Children[].Sockets[].Inode string
+Children[].Sockets[].OwnNetwork bool
 Children[].Sockets[].Port number
 Children[].Sockets[].Protocol string
 Children[].Sockets[].RemoteAddress string
@@ -126,6 +132,7 @@ FileContext.FileLimit number
 FileContext.LockNote string
 FileContext.LockedFiles[] string
 FileContext.OpenFiles number
+Notes[] string
 Process.CPUPercent number
 Process.Capabilities[] string
 Process.Children[] number
@@ -169,6 +176,7 @@ Process.SecurityModule string
 Process.Service string
 Process.Sockets[].Address string
 Process.Sockets[].Inode string
+Process.Sockets[].OwnNetwork bool
 Process.Sockets[].Port number
 Process.Sockets[].Protocol string
 Process.Sockets[].RemoteAddress string
@@ -203,6 +211,10 @@ Target.Value string
 Warnings[] string
 
 # --short --json
+[].AlsoMatched[].Cmdline string
+[].AlsoMatched[].Command string
+[].AlsoMatched[].PID number
+[].AlsoMatched[].SharesSocket bool
 [].Command string
 [].PID number
 [].PPID number
@@ -211,6 +223,10 @@ Warnings[] string
 [].Target.Value string
 
 # --tree --json
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
 Ancestry[].Command string
 Ancestry[].PID number
 Ancestry[].PPID number
@@ -223,7 +239,12 @@ Target.Type string
 Target.Value string
 
 # --warnings --json
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
 Command string
+Notes[] string
 PID number
 Process string
 Target.Type string
@@ -231,6 +252,10 @@ Target.Value string
 Warnings[] string
 
 # --env --json
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
 Command string
 Env[] string
 PID number
@@ -254,6 +279,7 @@ Logs string
 Mounts string
 Networks string
 Note string
+Notes[] string
 Ports string
 RestartCount number
 RestartPolicy string
@@ -275,6 +301,7 @@ Error string
 Matches[].Cmdline string
 Matches[].Command string
 Matches[].PID number
+Matches[].Under number
 Target.Type string
 Target.Value string
 
@@ -367,6 +394,7 @@ Processes[].Ancestry[].SecurityModule string
 Processes[].Ancestry[].Service string
 Processes[].Ancestry[].Sockets[].Address string
 Processes[].Ancestry[].Sockets[].Inode string
+Processes[].Ancestry[].Sockets[].OwnNetwork bool
 Processes[].Ancestry[].Sockets[].Port number
 Processes[].Ancestry[].Sockets[].Protocol string
 Processes[].Ancestry[].Sockets[].RemoteAddress string
@@ -419,6 +447,7 @@ Processes[].Children[].SecurityModule string
 Processes[].Children[].Service string
 Processes[].Children[].Sockets[].Address string
 Processes[].Children[].Sockets[].Inode string
+Processes[].Children[].Sockets[].OwnNetwork bool
 Processes[].Children[].Sockets[].Port number
 Processes[].Children[].Sockets[].Protocol string
 Processes[].Children[].Sockets[].RemoteAddress string
@@ -451,6 +480,7 @@ Processes[].FileContext.FileLimit number
 Processes[].FileContext.LockNote string
 Processes[].FileContext.LockedFiles[] string
 Processes[].FileContext.OpenFiles number
+Processes[].Notes[] string
 Processes[].Process.CPUPercent number
 Processes[].Process.Capabilities[] string
 Processes[].Process.Children[] number
@@ -494,6 +524,7 @@ Processes[].Process.SecurityModule string
 Processes[].Process.Service string
 Processes[].Process.Sockets[].Address string
 Processes[].Process.Sockets[].Inode string
+Processes[].Process.Sockets[].OwnNetwork bool
 Processes[].Process.Sockets[].Port number
 Processes[].Process.Sockets[].Protocol string
 Processes[].Process.Sockets[].RemoteAddress string
@@ -614,6 +645,7 @@ Filters.Warnings bool
 Hostname string
 Notes[] string
 Processes[].Command string
+Processes[].Notes[] string
 Processes[].PID number
 Processes[].Process string
 Processes[].Warnings[] string

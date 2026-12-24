@@ -25,8 +25,7 @@ All types of contributions are encouraged and valued. See the [Table of Contents
 
 ## Building from source
 
-When you need to verify a change locally, compile the CLI with Go 1.26+
-so that the embedded version data stays accurate:
+You need Go 1.26 or later:
 
 ```bash
 git clone https://github.com/pranshuparmar/witr.git
@@ -44,7 +43,7 @@ This project and everyone participating in it is governed by the [witr Code of C
 
 ## I Have a Question
 
-> If you want to ask a question, we assume that you have read the available [Documentation](README.md).
+> If you want to ask a question, we assume that you have read the available [documentation](README.md) and its [details](docs/reference.md).
 
 Before you ask a question, it is best to search for existing [Issues](https://github.com/pranshuparmar/witr/issues) that might help you. In case you have found a suitable issue and still need clarification, you can write your question in this issue. It is also advisable to search the internet for answers first.
 
@@ -98,10 +97,11 @@ Dependencies are vendored in `vendor/`, so there is nothing to download.
 - Use `gofmt` to format your code.
 - Write unit tests for new functionality.
 - Ensure all tests pass: `go test ./...`
+- Changing how witr finds what started a process? `WITR_TEST_MANAGERS=1 go test ./internal/managertest -v` checks it against real services, containers and scheduled jobs. It starts them on your machine and removes them again, skipping what you can't run; CI runs all of them.
 - Fixing or adding something in a platform file (`_linux.go`)? Check its `_darwin.go`, `_freebsd.go` and `_windows.go` counterparts for the same gap. Each platform reads processes differently, but features should match.
 - Many features exist twice: once for the CLI (`internal/target`, `internal/output`) and once for the TUI (`internal/tui`, `internal/proc`). Update both.
 - Don't add symlinks: Git for Windows checks them out as plain text files, and CI rejects them.
-- Changing flags, JSON fields or exit codes? Update the README and the agent skill (`plugins/witr/skills/witr/SKILL.md`) too, and regenerate the man pages and CLI reference in `docs/cli` with `make docs`. The exit-code tables in those pages are kept by hand in `internal/tools/docgen/main.go`: update them with the README's. On every push to main, CI regenerates `docs/cli` and copies `llms.txt` to `docs/llms.txt`.
+- Changing flags, JSON fields or exit codes? Update the README, its details in `docs/reference.md` and the agent skill (`plugins/witr/skills/witr/SKILL.md`) too, and regenerate the man pages and CLI reference in `docs/cli` with `make docs`. The exit-code tables in those pages are kept by hand in `internal/tools/docgen/main.go`: update them with the README's. On every push to main, CI regenerates `docs/cli` and copies `llms.txt` to `docs/llms.txt`.
 - A version bump edits four files: `internal/version/VERSION`, the root `VERSION`, the plugin's `version` in `plugins/witr/.claude-plugin/plugin.json` (tests fail until these three match) and the playground's `WITR_VERSION_FALLBACK` in `docs/js/shell.js`, which no test checks.
 - Changing what witr prints (`internal/output`)? Mirror it in the playground engine (`docs/js/engine.js`), regenerate its fixtures with `go run -tags fixtures ./docs/fixtures/gen` and check them with `node docs/scripts/check-fixtures.mjs`; CI does the same.
 - Adding a `--json` field? Record it with `go test ./internal/app -run TestJSONContract -update` and commit the updated golden file. Renaming, removing or retyping a field breaks the JSON contract.
@@ -129,7 +129,7 @@ make lint
 make test
 
 # golangci-lint, once per platform as CI does (CI uses v2.15.0)
-for t in linux/amd64 linux/loong64 darwin/amd64 windows/amd64 freebsd/amd64; do
+for t in linux/amd64 linux/loong64 linux/386 linux/arm darwin/amd64 windows/amd64 freebsd/amd64; do
   GOOS=${t%/*} GOARCH=${t#*/} golangci-lint run ./...
 done
 
@@ -137,9 +137,12 @@ done
 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
 # Every release target still builds
-for t in linux/amd64 linux/arm64 linux/loong64 darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64; do
-  CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/witr
+for t in linux/amd64 linux/arm64 linux/loong64 linux/386 linux/arm darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64; do
+  CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} GO386=softfloat GOARM=6 go build -o /dev/null ./cmd/witr
 done
+
+# Tests of the 32-bit x86 build, on any x86 Linux machine
+GOARCH=386 GO386=softfloat go test ./...
 ```
 
 **Option 2: Using `act` (Docker required)**
@@ -156,6 +159,8 @@ act pull_request
 ### Improving Documentation
 
 Documentation improvements are always welcome! If you find a typo or want to clarify a section, feel free to open a PR.
+
+Edit the English `README.md` only. Its translations in `i18n/` are brought up to date together, once the English text has settled; a mistake in a translation itself is worth a PR of its own.
 
 ## Styleguides
 

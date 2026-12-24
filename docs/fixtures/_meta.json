@@ -116,7 +116,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -127,7 +127,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -137,7 +137,7 @@
       "world": "webbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".txt",
         ".ansi"
@@ -145,6 +145,17 @@
       "kind": "cmd",
       "line": "witr --pid 5034",
       "name": "pm2_standard",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 5034 --warnings",
+      "name": "pm2_warnings",
       "world": "webbox"
     },
     {
@@ -157,6 +168,17 @@
       "line": "witr --pid 27310",
       "name": "rsync_standard",
       "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 3560",
+      "name": "editor_child",
+      "world": "devbox"
     },
     {
       "exit": 0,
@@ -202,7 +224,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -244,7 +266,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -317,7 +339,7 @@
       "world": "webbox"
     },
     {
-      "exit": 4,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -336,6 +358,27 @@
       "line": "witr --file .pm2/logs/expense-manager-out.log --short",
       "name": "open_file_relative",
       "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /usr/bin/python3.12 --short",
+      "name": "program_file",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /usr/share/code/code --json",
+      "name": "program_file_shared_json",
+      "world": "devbox"
     },
     {
       "exit": 2,
@@ -359,7 +402,7 @@
       "world": "devbox"
     },
     {
-      "exit": 0,
+      "exit": 1,
       "exts": [
         ".txt",
         ".ansi"
@@ -397,6 +440,17 @@
         ".ansi"
       ],
       "kind": "cmd",
+      "line": "witr systemd-journal --exact --short",
+      "name": "exact_cut_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
       "line": "witr --container redis:7-alpine --exact",
       "name": "container_exact_image",
       "world": "webbox"
@@ -412,7 +466,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -434,7 +488,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -445,13 +499,24 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
       "kind": "cmd",
       "line": "witr --container expense-manager-api-1 --json",
       "name": "api_container_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 3141",
+      "name": "api_container_pid",
       "world": "webbox"
     },
     {
@@ -506,7 +571,7 @@
       "world": "webbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -526,7 +591,91 @@
       "world": "webbox"
     },
     {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr nginx",
+      "name": "nginx_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr nginx --json --tree",
+      "name": "nginx_name_tree_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr nginx --json --short",
+      "name": "nginx_name_short_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr postgres --warnings",
+      "name": "postgres_warnings",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr postgres --json --warnings",
+      "name": "postgres_warnings_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --file /var/log/nginx/access.log",
+      "name": "open_file_shared",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr code --env",
+      "name": "code_env",
+      "world": "devbox"
+    },
+    {
       "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr ssh --json",
+      "name": "ssh_ambiguous_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -536,7 +685,7 @@
       "world": "devbox"
     },
     {
-      "exit": 4,
+      "exit": 0,
       "exts": [
         ".json"
       ],
@@ -567,7 +716,7 @@
       "world": "devbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -621,7 +770,7 @@
       "world": "devbox"
     },
     {
-      "exit": 1,
+      "exit": 0,
       "exts": [
         ".txt",
         ".ansi"
@@ -650,6 +799,38 @@
       "kind": "cmd",
       "line": "witr --container shop-db-1",
       "name": "shop_db_container",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container shop-web-1",
+      "name": "shop_web_container",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --container shop-web-1 --warnings",
+      "name": "shop_web_warnings",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --container shop-web-1 --json",
+      "name": "shop_web_json",
       "world": "devbox"
     },
     {
@@ -811,7 +992,7 @@
         ".ansi"
       ],
       "kind": "all",
-      "line": "witr all --port 5432 --pid 8123 --source systemd,shell",
+      "line": "witr all --port 5432 --pid 8123 --source systemd,ssh",
       "name": "all_port_pid",
       "world": "webbox"
     },
@@ -1199,6 +1380,26 @@
         ".txt"
       ],
       "kind": "usage",
+      "line": "witr --pid 1 --no-color --force-color",
+      "name": "usage_color_flags",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --force-color --no-color",
+      "name": "usage_all_color_flags",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
       "line": "witr --pid abc --port 0 --json",
       "name": "usage_several_json",
       "world": "webbox"
@@ -1424,5 +1625,15 @@
       "world": "webbox"
     }
   ],
-  "generatedAtMs": 1796479172436
+  "generatedAtMs": 1798023169130,
+  "sizes": {
+    "1023": "1023 B",
+    "1048524": "1023.9 KB",
+    "1048525": "1.0 MB",
+    "1048575": "1.0 MB",
+    "1073741823": "1.0 GB",
+    "1099511627775": "1.0 TB",
+    "5376": "5.2 KB",
+    "5888": "5.8 KB"
+  }
 }

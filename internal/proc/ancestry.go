@@ -1,7 +1,9 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 
@@ -10,7 +12,9 @@ import (
 )
 
 func ResolveAncestry(pid int) ([]model.Process, error) {
-	return resolveAncestry(pid, readProcessShared, processGone)
+	chain, err := resolveAncestry(pid, readProcessShared, processGone)
+	markLeftWorkers(chain)
+	return chain, err
 }
 
 type readResult struct {
@@ -65,8 +69,12 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			// The walk ends here either way, but only a parent that no longer
 			// exists means the one that started the child has exited. One that
 			// exists but can't be read (hidden /proc, another jail) does not.
-			if len(chain) > 0 && gone(current) {
-				markParentExited(&chain[len(chain)-1])
+			// PID 1 never exits, and hidden or not it adopts orphans.
+			if len(chain) > 0 {
+				child := &chain[len(chain)-1]
+				if gone(current) || current == 1 && adoptedByHiddenInit(*child) {
+					markParentExited(child)
+				}
 			}
 			break
 		}
@@ -100,7 +108,7 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 		if pid > 0 && !gone(pid) {
 			return nil, &unreadableError{pid: pid, cause: readErr}
 		}
-		return nil, fmt.Errorf("process %d does not exist", pid)
+		return nil, errors.New(NoSuchProcess(pid))
 	}
 
 	// Reverse the chain to get root
@@ -108,6 +116,7 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 		chain[i], chain[j] = chain[j], chain[i]
 	}
 
+	markConmonContainers(chain)
 	return chain, nil
 }
 
@@ -137,10 +146,26 @@ func windowsKernel(p model.Process) bool {
 // subreaper) after the process that started it exited. A forked process
 // inherits its parent's session, so a parent from another session means the
 // original parent is gone, unless the child started a session of its own (a
-// session leader, such as a service or a deliberately detached daemon).
+// session leader, such as a service or a deliberately detached daemon), or
+// the parent isn't one that adopts orphans: a parent that starts a child and
+// then a session of its own (setsid) leaves the two in different sessions
+// too.
+//
+// On Linux a parent's session is always known, and 0 is a real one: that of a
+// PID 1 that never started its own (a small init in a VM or a container). It
+// can't be the session of a child that has another. A child in session 0 is
+// left alone, since PID 1 can have started it before its own session.
 func adopted(child, parent model.Process) bool {
+	known := parent.Session > 0 || runtime.GOOS == "linux"
 	return child.Session > 0 && child.Session != child.PID &&
-		parent.Session > 0 && parent.Session != child.Session
+		known && parent.Session != child.Session && adopts(parent)
+}
+
+// adoptedByHiddenInit is adopted for a child of a PID 1 that witr can't read:
+// a FreeBSD jail hides it, as do see_other_uids=0 and Linux's hidepid.
+func adoptedByHiddenInit(child model.Process) bool {
+	session, known := initSession()
+	return known && adopted(child, model.Process{PID: 1, Session: session})
 }
 
 // windowsSessionProcesses are started through launchers that always exit
@@ -152,23 +177,67 @@ var windowsSessionProcesses = map[string]bool{
 	"explorer.exe": true,
 }
 
+// WindowsSessionProcess reports whether p is one of the processes Windows
+// starts for each session through a launcher that exits: the Session
+// Manager's session instance (smss.exe) starts csrss, wininit and winlogon,
+// and userinit.exe starts explorer at sign-in. When its path is known it
+// must be Windows' own copy (System32, or the Windows folder for explorer),
+// so a program that only takes one of the names isn't vouched for.
+func WindowsSessionProcess(p model.Process) bool {
+	name := strings.ToLower(p.Command)
+	return windowsSessionProcesses[name] && inWindowsFolder(p.Exe, name)
+}
+
+// inWindowsFolder reports whether exe, a process's executable, is the copy of
+// name Windows keeps: in System32, or for explorer.exe the Windows folder
+// itself. A bare name (a process witr may not open) says nothing either way.
+func inWindowsFolder(exe, name string) bool {
+	i := strings.LastIndexAny(exe, `\/`)
+	if i < 0 {
+		return true
+	}
+	root := strings.TrimRight(os.Getenv("SystemRoot"), `\`)
+	if root == "" {
+		root = `C:\Windows`
+	}
+	want := root + `\System32`
+	if name == "explorer.exe" {
+		want = root
+	}
+	return strings.EqualFold(exe[:i], want)
+}
+
 // unverifiedSessionParent reports whether child is a Windows session process
 // whose recorded parent can't be checked against it. Their launchers always
 // exit, so when either start time is unreadable (protected processes, without
 // elevation), whatever holds the parent PID now is most likely a process that
 // reused it.
 func unverifiedSessionParent(child, parent model.Process) bool {
-	return runtime.GOOS == "windows" && windowsSessionProcesses[strings.ToLower(child.Command)] &&
+	return runtime.GOOS == "windows" && WindowsSessionProcess(child) &&
 		(child.StartedAt.IsZero() || parent.StartedAt.IsZero())
 }
 
 // markParentExited records that the process that started p has exited,
 // except where the OS launches p that way by design.
 func markParentExited(p *model.Process) {
-	if runtime.GOOS == "windows" && windowsSessionProcesses[strings.ToLower(p.Command)] {
+	if runtime.GOOS == "windows" && WindowsSessionProcess(*p) {
 		return
 	}
 	p.ParentExited = true
+}
+
+// NoSuchProcess says that pid doesn't exist, and, where the system hides
+// other users' processes from witr (Linux's hidepid, FreeBSD's
+// see_other_uids=0), that it may only be hidden.
+func NoSuchProcess(pid int) string {
+	switch setting := OthersHiddenSetting(); setting {
+	case "":
+		return fmt.Sprintf("process %d does not exist", pid)
+	case "hidepid":
+		return fmt.Sprintf("process %d does not exist, or /proc's hidepid hides it (sudo can check)", pid)
+	default:
+		return fmt.Sprintf("process %d does not exist, or %s=0 hides it (sudo can check)", pid, setting)
+	}
 }
 
 // unreadableError is a process that exists but can't be read. Its cause stays

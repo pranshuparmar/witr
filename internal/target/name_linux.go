@@ -38,12 +38,15 @@ func ResolveName(name string, exact bool) ([]int, error) {
 
 		comm, err := os.ReadFile("/proc/" + e.Name() + "/comm")
 		if err == nil {
-			commLower := strings.ToLower(programNameOf(e.Name(), strings.TrimSpace(string(comm))))
+			raw := strings.TrimSpace(string(comm))
+			commLower := strings.ToLower(programNameOf(e.Name(), raw))
 			var match bool
 			if exact {
-				match = commLower == lowerName
+				// The name cut at CommLen, as ps, top and pgrep show it,
+				// names the process too.
+				match = commLower == lowerName || len(raw) == procpkg.CommLen && strings.ToLower(raw) == lowerName
 			} else {
-				match = strings.Contains(commLower, lowerName)
+				match = strings.Contains(OwnName(commLower), lowerName)
 			}
 			if match {
 				byName = append(byName, pid)
@@ -60,7 +63,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			cmdLower := strings.ToLower(cmd)
 			var match bool
 			if exact {
-				match = matchesExactToken(cmdLower, lowerName)
+				match = MatchesExactToken(cmdLower, lowerName)
 			} else {
 				match = strings.Contains(cmdLower, lowerName)
 			}
@@ -102,27 +105,23 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	pids = append(pids, procUnique...)
 
 	if len(pids) == 0 {
-		return nil, NotFound("no running process or service named %q", name)
+		return nil, nameNotFound(name)
 	}
 	return pids, nil
 }
 
-// commLen is the longest name the kernel keeps for a process (TASK_COMM_LEN - 1).
-const commLen = 15
-
-// programNameOf is a process's name: its comm, or the program name from its
-// argv[0] when the kernel cut comm short (comm begins it) or comm is only the
-// main thread's name.
+// programNameOf is a process's name: its comm, or its whole name from its
+// command line when the kernel cut comm short or comm is only the main
+// thread's name (proc.FullComm).
 func programNameOf(pid, comm string) string {
-	if len(comm) < commLen && !procpkg.MainThreadNamed(comm) {
+	if len(comm) < procpkg.CommLen && !procpkg.MainThreadNamed(comm) {
 		return comm
 	}
 	cmdline, err := os.ReadFile("/proc/" + pid + "/cmdline")
 	if err != nil {
 		return comm
 	}
-	argv0, _, _ := strings.Cut(string(cmdline), "\x00")
-	return untruncated(procpkg.ProgramComm(comm, argv0), argv0, commLen)
+	return procpkg.FullComm(comm, cmdline)
 }
 
 // resolveSystemdServiceMainPID tries to resolve a systemd service and returns

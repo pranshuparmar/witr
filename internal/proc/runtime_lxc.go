@@ -25,8 +25,7 @@ func (lxcRuntime) List() []*model.ContainerMatch {
 	return ms
 }
 
-// listChecked is List with a RuntimeTimeoutError when lxc-ls didn't answer
-// in time.
+// listChecked is List with ResolveContainer's error.
 func (lxcRuntime) listChecked() ([]*model.ContainerMatch, error) {
 	all, err := lxcListAll()
 	up, _ := instancesByState(all)
@@ -44,7 +43,7 @@ func (lxcRuntime) listStopped() []*model.ContainerMatch {
 func lxcListAll() ([]*model.ContainerMatch, error) {
 	out, err := toolListing("lxc-ls", "lxc-ls", "--fancy", "--fancy-format", "NAME,STATE,IPV4,IPV6")
 	if err != nil {
-		return nil, timeoutOf(err)
+		return nil, unanswered(err)
 	}
 	return parseLXCList(out), nil
 }

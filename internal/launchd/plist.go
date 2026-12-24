@@ -4,10 +4,12 @@ package launchd
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/xml"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,10 +27,17 @@ type LaunchdInfo struct {
 	PlistPath string
 	Domain    string // user, system, or gui/<uid>
 
+	// JobType is the job's type as launchctl print gives it (LaunchAgent,
+	// LaunchDaemon, LaunchAngel, XPCService, Submitted), "" when unknown;
+	// App says launchd spawned it as an app (its spawn type).
+	JobType string
+	App     bool
+
 	// Triggers
-	RunAtLoad             bool
-	KeepAlive             bool
-	KeepAliveConditional  bool   // KeepAlive is a dict of conditions, not just true
+	RunAtLoad bool
+	// KeepAlive is the loaded job's KeepAlive setting as launchctl print
+	// reports it ("true", "after a crash", …), "" when it reports none.
+	KeepAlive             string
 	StartInterval         int    // seconds
 	StartCalendarInterval string // human-readable schedule
 	WatchPaths            []string
@@ -132,15 +141,23 @@ func findServiceByPID(pid int) (string, string) {
 		return "", ""
 	}
 
+	if label := listedJob(string(out), pid); label != "" {
+		return label, listDomain(pid, os.Geteuid())
+	}
+	return "", ""
+}
+
+// listedJob returns the label `launchctl list` gives pid. Its columns, PID,
+// status and label, are separated by tabs, and a label may hold spaces.
+func listedJob(out string, pid int) string {
 	pidStr := strconv.Itoa(pid)
-	for line := range strings.Lines(string(out)) {
-		fields := strings.Fields(line)
-		if len(fields) >= 3 && fields[0] == pidStr {
-			return fields[2], listDomain(pid, os.Geteuid())
+	for line := range strings.Lines(out) {
+		fields := strings.SplitN(strings.TrimRight(line, "\r\n"), "\t", 3)
+		if len(fields) == 3 && strings.TrimSpace(fields[0]) == pidStr {
+			return strings.TrimSpace(fields[2])
 		}
 	}
-
-	return "", ""
+	return ""
 }
 
 // listDomain is the domain of pid's job, found by `launchctl list` run as
@@ -229,11 +246,6 @@ func parsePlistXML(data []byte, info *LaunchdInfo) error {
 					// of the root dictionary is still parsed.
 					dictDepth--
 					continue
-				}
-				// KeepAlive given as conditions ({SuccessfulExit: false}, …):
-				// launchd keeps the job running while they hold.
-				if dictDepth == 2 && currentKey == "KeepAlive" {
-					info.KeepAlive, info.KeepAliveConditional = true, true
 				}
 				// Skip other nested dicts by clearing currentKey
 				if dictDepth > 1 {
@@ -391,42 +403,63 @@ func parseCalendarArray(decoder *xml.Decoder) string {
 	return strings.Join(intervals, "; ")
 }
 
-// formatCalendarInterval converts a calendar dict into a human-readable string.
-// Keys: Month, Day, Weekday (0=Sun), Hour, Minute
+// formatCalendarInterval converts a calendar dict into a human-readable
+// string, by launchd's rule: a key missing below the smallest one given is
+// 0 (the 1st, for a day), and one missing above it matches any value. So
+// Weekday-only fires at 00:00 that day, Month-only on its 1st at 00:00,
+// Minute-only every hour, and an empty dict every minute.
 func formatCalendarInterval(cal map[string]int) string {
 	if len(cal) == 0 {
-		return ""
+		return "every minute"
 	}
-
 	weekdays := []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
-
-	var parts []string
-	// launchd counts both 0 and 7 as Sunday.
-	if w, ok := cal["Weekday"]; ok && w >= 0 && w <= 7 {
-		parts = append(parts, weekdays[w%7])
-	}
-	if m, ok := cal["Month"]; ok {
-		parts = append(parts, fmt.Sprintf("month %d", m))
-	}
-	if d, ok := cal["Day"]; ok {
-		parts = append(parts, fmt.Sprintf("day %d", d))
-	}
-
+	w, hasWeekday := cal["Weekday"]
+	hasWeekday = hasWeekday && w >= 0 && w <= 7 // launchd counts 0 and 7 as Sunday
+	month, hasMonth := cal["Month"]
+	day, hasDay := cal["Day"]
 	h, hasHour := cal["Hour"]
 	min, hasMin := cal["Minute"]
-	switch {
-	case hasHour && hasMin:
-		parts = append(parts, fmt.Sprintf("at %02d:%02d", h, min))
-	case hasHour:
-		parts = append(parts, fmt.Sprintf("at %02d:00", h))
-	case hasMin:
-		parts = append(parts, fmt.Sprintf("at *:%02d", min))
-	}
-
-	if len(parts) == 0 {
+	if !hasWeekday && !hasMonth && !hasDay && !hasHour && !hasMin {
 		return ""
 	}
-	return strings.Join(parts, " ")
+
+	var date string
+	switch {
+	case hasMonth && hasDay:
+		date = fmt.Sprintf("month %d, day %d", month, day)
+	case hasMonth && !hasWeekday && !hasHour && !hasMin:
+		date = fmt.Sprintf("month %d, day 1", month)
+	case hasMonth:
+		date = fmt.Sprintf("month %d", month)
+	case hasDay:
+		date = fmt.Sprintf("day %d", day)
+	}
+	if hasWeekday {
+		switch {
+		case date == "":
+			date = weekdays[w%7]
+		case hasDay:
+			date = weekdays[w%7] + ", " + date
+		default:
+			date = weekdays[w%7] + " in " + date
+		}
+	}
+
+	var at string
+	switch {
+	case hasHour && hasMin:
+		at = fmt.Sprintf("at %02d:%02d", h, min)
+	case hasHour:
+		at = fmt.Sprintf("at %02d:00", h)
+	case hasMin:
+		at = fmt.Sprintf("at *:%02d", min)
+	default:
+		at = "at 00:00"
+	}
+	if date == "" {
+		return at
+	}
+	return date + " " + at
 }
 
 func handleStringValue(info *LaunchdInfo, key, val string) {
@@ -455,8 +488,6 @@ func handleBoolValue(info *LaunchdInfo, key string, val bool) {
 	switch key {
 	case "RunAtLoad":
 		info.RunAtLoad = val
-	case "KeepAlive":
-		info.KeepAlive = val
 	}
 }
 
@@ -479,57 +510,83 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 	}
 
 	// launchd's own path wins: some labels are both a per-user agent and a
-	// system daemon, and the search paths find the agent first.
+	// system daemon, and the search paths find the agent first. They are
+	// searched only when launchd gave no path: beside one that is no plist
+	// file (an XPC service's bundle, a plist deleted since), a plist of the
+	// same label would be another job's.
 	files := jobFilesFor(pid, label, domain)
 	plistPath := ""
-	if files.plist != "" {
-		if _, err := os.Stat(files.plist); err == nil {
-			plistPath = files.plist
-		}
-	}
-	if plistPath == "" {
+	switch {
+	case isPlistFile(files.plist):
+		plistPath = files.plist
+	case files.plist == "":
 		plistPath = FindPlistPath(label)
 	}
 	return jobInfo(label, domain, plistPath, files), nil
 }
 
+// isPlistFile reports whether launchd's path for a job is a plist file: an
+// XPC service's is its bundle, a submitted job's a note ("(submitted by
+// runningboardd.462)").
+func isPlistFile(path string) bool {
+	if path == "" {
+		return false
+	}
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
+}
+
 // jobInfo is a job's information from its plist, when there is one, with
-// the output files launchd knows for it.
+// the output files, KeepAlive setting and type launchd knows for it.
 func jobInfo(label, domain, plistPath string, files jobFiles) *LaunchdInfo {
-	if plistPath == "" {
-		// Return basic info even if we can't find the plist
-		return &LaunchdInfo{
-			Label:             label,
-			Domain:            domain,
-			StandardOutPath:   files.stdout,
-			StandardErrorPath: files.stderr,
+	info := LaunchdInfo{Label: label}
+	if plistPath != "" {
+		parsed := plists.Get(plistPath, func() parsedPlist {
+			info, err := ParsePlist(plistPath)
+			return parsedPlist{info, err}
+		})
+		if parsed.err == nil {
+			info = *parsed.info
+			// The loaded job's name: launchd adds a UUID to each instance's,
+			// and the plist's can have been edited since.
+			info.Label = label
 		}
+		info.PlistPath = plistPath
 	}
-
-	parsed := plists.Get(plistPath, func() parsedPlist {
-		info, err := ParsePlist(plistPath)
-		return parsedPlist{info, err}
-	})
-	if parsed.err != nil {
-		// Return basic info on parse error
-		return &LaunchdInfo{
-			Label:             label,
-			Domain:            domain,
-			PlistPath:         plistPath,
-			StandardOutPath:   files.stdout,
-			StandardErrorPath: files.stderr,
-		}
-	}
-
-	info := *parsed.info
 	info.Domain = domain
-	if info.StandardOutPath == "" {
+	applyLoaded(&info, files)
+	return &info
+}
+
+// applyLoaded puts what launchd knows of the loaded job over its plist's
+// settings, which can have been edited, or the file deleted, since it was
+// loaded: its type, KeepAlive, output files, and, when launchd printed the
+// job's properties, RunAtLoad, its run interval, its calendar entries and
+// the paths it watches.
+func applyLoaded(info *LaunchdInfo, files jobFiles) {
+	info.JobType, info.App = files.kind, files.app
+	info.KeepAlive = files.keepAlive
+	if files.stdout != "" {
 		info.StandardOutPath = files.stdout
 	}
-	if info.StandardErrorPath == "" {
+	if files.stderr != "" {
 		info.StandardErrorPath = files.stderr
 	}
-	return &info
+	if files.loaded {
+		info.RunAtLoad = files.runAtLoad
+		info.StartInterval = files.runInterval
+		info.StartCalendarInterval = files.calendar
+		info.WatchPaths = splitLines(files.watchPaths)
+		info.QueueDirectories = splitLines(files.queueDirectories)
+	}
+}
+
+// splitLines is s's lines, none for "".
+func splitLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
 }
 
 // domainJobs maps the PIDs of a launchd domain's running jobs to their
@@ -539,12 +596,34 @@ var domainJobs = newCache[map[int]string]()
 
 func jobsIn(domain string) map[int]string {
 	return domainJobs.get(domain, func() map[int]string {
-		out, err := sysbin.Command("launchctl", "print", domain).Output()
+		jobs := map[int]string{}
+		for _, j := range printedDomain(domain) {
+			if j.pid > 0 {
+				jobs[j.pid] = j.label
+			}
+		}
+		return jobs
+	})
+}
+
+// printedDomain lists the jobs loaded in a launchd domain, running or not.
+func printedDomain(domain string) []domainJob {
+	return printedDomains.get(domain, func() []domainJob {
+		out, err := launchctlPrint(domain)
 		if err != nil {
 			return nil
 		}
-		return parseDomainJobs(string(out))
+		return parseDomainJobs(out)
 	})
+}
+
+var printedDomains = newCache[[]domainJob]()
+
+// launchctlPrint is `launchctl print <target>`, for a domain or a job. A
+// variable for tests.
+var launchctlPrint = func(target string) (string, error) {
+	out, err := sysbin.Command("launchctl", "print", target).Output()
+	return string(out), err
 }
 
 // jobByPID finds the job pid runs as in the launchd domains it can belong to:
@@ -580,10 +659,18 @@ func processUID(pid int) (int, bool) {
 	return int(kp.Eproc.Ucred.Uid), true
 }
 
+// domainJob is a job loaded in a domain, with its process's PID, 0 when it
+// isn't running.
+type domainJob struct {
+	pid   int
+	label string
+}
+
 // parseDomainJobs reads the services block of `launchctl print <domain>`,
-// lines of "pid status label", keeping the jobs that run (pid above 0).
-func parseDomainJobs(out string) map[int]string {
-	jobs := map[int]string{}
+// lines of "pid status label", where pid is 0 or - for a job that isn't
+// running.
+func parseDomainJobs(out string) []domainJob {
+	var jobs []domainJob
 	depth := 0
 	for line := range strings.Lines(out) {
 		t := strings.TrimSpace(line)
@@ -606,15 +693,42 @@ func parseDomainJobs(out string) map[int]string {
 		if depth != 1 || len(f) < 3 {
 			continue
 		}
-		if pid, err := strconv.Atoi(f[0]); err == nil && pid > 0 {
-			jobs[pid] = f[len(f)-1]
+		if pid, err := strconv.Atoi(f[0]); err == nil || f[0] == "-" {
+			jobs = append(jobs, domainJob{max(pid, 0), afterFields(t, 2)})
 		}
 	}
 	return jobs
 }
 
-// jobFiles are where a job's plist and output are, as launchd knows them.
-type jobFiles struct{ plist, stdout, stderr string }
+// afterFields returns what follows the first n blank-separated fields of s,
+// so a last field that holds blanks (a launchd label) stays whole.
+func afterFields(s string, n int) string {
+	for range n {
+		s = strings.TrimLeft(s, " \t")
+		if i := strings.IndexAny(s, " \t"); i >= 0 {
+			s = s[i:]
+		} else {
+			return ""
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+// jobFiles are where a job's plist and output are, and its KeepAlive
+// setting, as launchd knows them; for a job whose properties launchd
+// printed (loaded), also what starts it: RunAtLoad, its run interval, its
+// calendar entries and the paths it watches, which can differ from a plist
+// edited after it was loaded.
+type jobFiles struct {
+	plist, stdout, stderr, keepAlive string
+	kind                             string // launchd's type for the job
+	app                              bool   // its spawn type is app
+	loaded                           bool   // launchd printed its properties
+	runAtLoad                        bool
+	runInterval                      int    // seconds
+	calendar                         string // formatCalendarInterval's entries, "; "-joined
+	watchPaths, queueDirectories     string // the folders and files it waits on, a line each
+}
 
 var printedJobs = newCache[jobFiles]()
 
@@ -647,52 +761,228 @@ func jobFilesFor(pid int, label, domain string) jobFiles {
 	return jobFiles{}
 }
 
-// parseJobPrint reads a job's own path, stdout path and stderr path from
-// `launchctl print <domain>/<label>`; nested blocks (sockets, endpoints)
-// have paths of their own, so only the top level counts.
+// parseJobPrint reads a job's own path, stdout path, stderr path and
+// KeepAlive setting from `launchctl print <domain>/<label>`; nested blocks
+// (sockets, endpoints) have paths of their own, so only the top level counts.
 func parseJobPrint(out string) jobFiles {
 	var f jobFiles
+	var always, once bool
+	var conditions []string
+	var block, trigger string // the top-level block, and its event trigger
+	var cals calendarTriggers
+	var watch, queue []string
 	for line := range strings.Lines(out) {
-		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
+		if strings.HasPrefix(line, "\t\t") {
+			text := strings.TrimSpace(line)
+			var c string
+			switch {
+			case block == "semaphores":
+				if k, v, ok := strings.Cut(text, " => "); ok {
+					c = keepAliveCondition(k, v)
+				}
+			case block != "event triggers":
+			case !strings.HasPrefix(line, "\t\t\t"):
+				trigger, _, _ = strings.Cut(text, " => ")
+			case trigger == "com.apple.launchd.PathState":
+				c = pathStateCondition(text)
+			case trigger == "com.apple.launchd.WatchPaths":
+				watch = append(watch, listedPath(text)...)
+			case trigger == "com.apple.launchd.QueueDirectories":
+				queue = append(queue, listedPath(text)...)
+			default:
+				cals.add(trigger, text)
+			}
+			if c != "" {
+				conditions = append(conditions, c)
+			}
 			continue
 		}
+		if !strings.HasPrefix(line, "\t") {
+			continue
+		}
+		block = ""
 		k, v, ok := strings.Cut(strings.TrimSpace(line), " = ")
 		if !ok {
 			continue
 		}
+		if v == "{" {
+			block = k
+		}
 		switch k {
 		case "path":
 			f.plist = v
+		case "type":
+			f.kind = v
+		case "spawn type": // "app (1)"
+			f.app = strings.HasPrefix(v, "app ") || v == "app"
 		case "stdout path":
 			f.stdout = v
 		case "stderr path":
 			f.stderr = v
+		case "run interval": // "5400 seconds"
+			if n, unit, ok := strings.Cut(v, " "); ok && unit == "seconds" {
+				f.runInterval, _ = strconv.Atoi(n)
+			}
+		case "properties": // "keepalive | runatload | launch only once | inferred program"
+			f.loaded = true
+			for _, p := range strings.Split(v, "|") {
+				switch strings.TrimSpace(p) {
+				case "keepalive":
+					always = true
+				case "runatload":
+					f.runAtLoad = true
+				case "launch only once":
+					once = true
+				}
+			}
 		}
+	}
+	f.calendar = cals.schedule()
+	f.watchPaths, f.queueDirectories = strings.Join(watch, "\n"), strings.Join(queue, "\n")
+	if always {
+		conditions = []string{"true"}
+	}
+	// launchd keeps the job alive when any of its conditions holds.
+	f.keepAlive = strings.Join(conditions, " or ")
+	if f.keepAlive != "" && once {
+		f.keepAlive += ", launch only once"
 	}
 	return f
 }
 
+// listedPath is the path of a line of a list `launchctl print` writes
+// (`0 = "/path"`), or none for any other line.
+func listedPath(text string) []string {
+	n, v, ok := strings.Cut(text, " = ")
+	if _, err := strconv.Atoi(n); !ok || err != nil || len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+		return nil
+	}
+	return []string{v[1 : len(v)-1]}
+}
+
+// calendarTriggers collects the StartCalendarInterval entries of `launchctl
+// print`'s event triggers: each is a trigger on the
+// com.apple.launchd.calendarinterval stream, its descriptor the entry's keys
+// ("Minute" => 45).
+type calendarTriggers struct {
+	order  []string
+	stream map[string]string
+	keys   map[string]map[string]int
+}
+
+func (c *calendarTriggers) add(trigger, text string) {
+	if c.stream == nil {
+		c.stream, c.keys = map[string]string{}, map[string]map[string]int{}
+	}
+	if _, seen := c.keys[trigger]; !seen {
+		c.order = append(c.order, trigger)
+		c.keys[trigger] = map[string]int{}
+	}
+	if s, ok := strings.CutPrefix(text, "stream = "); ok {
+		c.stream[trigger] = s
+		return
+	}
+	k, v, ok := strings.Cut(text, " => ")
+	if !ok || len(k) < 2 || k[0] != '"' || k[len(k)-1] != '"' {
+		return
+	}
+	if n, err := strconv.Atoi(v); err == nil {
+		c.keys[trigger][k[1:len(k)-1]] = n
+	}
+}
+
+// schedule writes the entries as formatCalendarInterval does, in the order
+// the plist gives them: launchd numbers its triggers in that order
+// (label.268435481, label.268435482), and prints them last first.
+func (c *calendarTriggers) schedule() string {
+	var ids []string
+	for _, t := range c.order {
+		if c.stream[t] == "com.apple.launchd.calendarinterval" {
+			ids = append(ids, t)
+		}
+	}
+	slices.SortStableFunc(ids, func(a, b string) int { return cmp.Compare(triggerNumber(a), triggerNumber(b)) })
+	var entries []string
+	for _, t := range ids {
+		if s := formatCalendarInterval(c.keys[t]); s != "" {
+			entries = append(entries, s)
+		}
+	}
+	return strings.Join(entries, "; ")
+}
+
+// triggerNumber is the number launchd ends an event trigger's name with.
+func triggerNumber(name string) int {
+	n, _ := strconv.Atoi(name[strings.LastIndex(name, ".")+1:])
+	return n
+}
+
+// keepAliveCondition is how a KeepAlive condition of `launchctl print`'s
+// semaphores block ("successful exit => 0") reads, or "" for any other
+// entry there, such as "provides events" (the plist's PublishesEvents), which
+// restarts nothing.
+func keepAliveCondition(name, value string) string {
+	set := value == "1"
+	switch {
+	case name == "successful exit" && set:
+		return "after a successful exit"
+	case name == "successful exit":
+		return "after an unsuccessful exit"
+	case name == "after crash" && set:
+		return "after a crash"
+	case name == "after crash":
+		return "after an exit that isn't a crash"
+	}
+	if job, ok := strings.CutPrefix(name, "other service enabled: "); ok {
+		if set {
+			return "while " + job + " is loaded"
+		}
+		return "while " + job + " isn't loaded"
+	}
+	return ""
+}
+
+// pathStateCondition is how a KeepAlive PathState entry of `launchctl
+// print`'s com.apple.launchd.PathState event trigger (`"/path" => true`)
+// reads, or "" for any other line there. The path is shown as launchd gives
+// it, which may start with "~/" (launchd reads that as the home folder). The
+// trigger's own "keepalive = 0/1" only says whether a condition holds right
+// now, so it isn't used.
+func pathStateCondition(text string) string {
+	path, state, ok := strings.Cut(text, `" => `)
+	path, isPath := strings.CutPrefix(path, `"`)
+	if !ok || !isPath {
+		return ""
+	}
+	switch state {
+	case "true":
+		return "while " + path + " exists"
+	case "false":
+		return "while " + path + " doesn't exist"
+	}
+	return ""
+}
+
 // CleanLabel is how a job's label reads to a person: an app's launchd label
 // ("application.com.apple.Terminal.1152921500311915999.1152921500311916004")
-// loses its "application." prefix and instance parts, numbers and a UUID.
+// loses its "application." prefix and instance numbers, and any job's its
+// instance's UUID ("com.apple.mdworker.shared.0E000000-0700-0000-0000-000000000000").
 func CleanLabel(label string) string {
-	rest, ok := strings.CutPrefix(label, "application.")
-	if !ok {
-		return label
-	}
+	rest, app := strings.CutPrefix(label, "application.")
 	parts := strings.Split(rest, ".")
-	for len(parts) > 1 && isInstancePart(parts[len(parts)-1]) {
+	for len(parts) > 1 && (isUUID(parts[len(parts)-1]) || app && isNumber(parts[len(parts)-1])) {
 		parts = parts[:len(parts)-1]
 	}
 	return strings.Join(parts, ".")
 }
 
-// isInstancePart reports whether part of an app's label names one launch of
-// it: a number, or a UUID ("8B626215-8817-4D00-B9E7-0EB28D9A0536").
-func isInstancePart(part string) bool {
-	if _, err := strconv.ParseUint(part, 10, 64); err == nil {
-		return true
-	}
+func isNumber(part string) bool {
+	_, err := strconv.ParseUint(part, 10, 64)
+	return err == nil
+}
+
+// isUUID reports whether part reads "8B626215-8817-4D00-B9E7-0EB28D9A0536".
+func isUUID(part string) bool {
 	if len(part) != 36 {
 		return false
 	}
@@ -778,7 +1068,7 @@ func (info *LaunchdInfo) FormatTriggers() []string {
 	var triggers []string
 
 	if info.RunAtLoad {
-		triggers = append(triggers, "RunAtLoad (starts at login/boot)")
+		triggers = append(triggers, "RunAtLoad (starts when loaded)")
 	}
 
 	if info.StartInterval > 0 {
@@ -804,22 +1094,48 @@ func (info *LaunchdInfo) FormatTriggers() []string {
 	return triggers
 }
 
+// formatDuration writes an interval exactly, in days, hours, minutes and
+// seconds: 5400 is "1h 30m", never rounded down to "1h".
 func formatDuration(seconds int) string {
-	if seconds < 60 {
+	if seconds <= 0 {
 		return fmt.Sprintf("%ds", seconds)
 	}
-	if seconds < 3600 {
-		return fmt.Sprintf("%dm", seconds/60)
+	var parts []string
+	for _, u := range []struct {
+		size int
+		name string
+	}{{86400, "d"}, {3600, "h"}, {60, "m"}, {1, "s"}} {
+		if n := seconds / u.size; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d%s", n, u.name))
+			seconds %= u.size
+		}
 	}
-	if seconds < 86400 {
-		return fmt.Sprintf("%dh", seconds/3600)
-	}
-	return fmt.Sprintf("%dd", seconds/86400)
+	return strings.Join(parts, " ")
 }
 
-// DomainDescription returns a human-readable description of the domain,
-// or, when the domain isn't known, of the folder the job's plist is in.
+// DomainDescription says what kind of job it is: an app, or launchd's own
+// type for it; when launchd didn't say, its domain, or the folder its plist
+// is in. An app or a service another process submitted runs in the gui/ or
+// system domain without being an agent or a daemon.
 func (info *LaunchdInfo) DomainDescription() string {
+	if info.App {
+		return "App"
+	}
+	switch info.JobType {
+	case "":
+	case "LaunchAgent":
+		return "Launch Agent"
+	case "LaunchDaemon":
+		return "Launch Daemon"
+	case "LaunchAngel":
+		return "Launch Angel"
+	case "XPCService":
+		return "XPC service"
+	case "Submitted":
+		return "Submitted job"
+	default:
+		return info.JobType
+	}
 	switch {
 	case info.Domain == "system":
 		return "Launch Daemon"

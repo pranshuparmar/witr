@@ -1,4 +1,4 @@
-Snapshot    : webbox · Sat 2026-12-05 13:59:32 +00:00
+Snapshot    : webbox · Wed 2026-12-23 10:52:49 +00:00
 
 ----- [pid: 2010] -----
 Target      : postgres
@@ -6,7 +6,7 @@ Target      : postgres
 Process     : postgres (pid 2010)
 User        : postgres
 Command     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
-Started     : 6 days ago (Sun 2026-11-29 13:59:32 +00:00)
+Started     : 6 days ago (Thu 2026-12-17 10:52:49 +00:00)
 
 Why It Exists :
   systemd (pid 1) → postgres (pid 2010)
@@ -20,21 +20,20 @@ Sockets     : 127.0.0.1:5432 (TCP | LISTENING)
 ----- [pid: 8123] -----
 Target      : python3
 
-Process     : python3 (pid 8123) {forked}
+Process     : python3 (pid 8123)
 User        : deploy
 Command     : python3 -m http.server 8000
-Started     : 40 min ago (Sat 2026-12-05 13:19:32 +00:00)
+Started     : 40 min ago (Wed 2026-12-23 10:12:49 +00:00)
 
 Why It Exists :
   systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140) → bash (pid 40141) → python3 (pid 8123)
 
-Source      : bash (shell)
-Description : Backgrounded from an interactive shell (pid 40141)
+Source      : sshd (ssh)
+Description : SSH session from 203.0.113.24 (deploy@pts/0)
 
 Working Dir : /home/deploy/share
 Sockets     : 0.0.0.0:8000 (TCP | LISTENING)
 
-Warnings    :
-  • Process is listening on a public interface
+Notes       : listening on all interfaces
 
 Processes   : 2 of 26 match

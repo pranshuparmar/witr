@@ -16,7 +16,7 @@ func TestParsePlistXML_KeysAfterCalendarInterval(t *testing.T) {
 	<key>StartCalendarInterval</key>
 	<dict><key>Hour</key><integer>9</integer></dict>
 	<key>Comment</key><string>after-schedule</string>
-	<key>KeepAlive</key><true/>
+	<key>RunAtLoad</key><true/>
 	<key>ProgramArguments</key>
 	<array><string>/usr/bin/test</string></array>
 </dict></plist>`)
@@ -32,8 +32,8 @@ func TestParsePlistXML_KeysAfterCalendarInterval(t *testing.T) {
 	if info.Comment != "after-schedule" {
 		t.Errorf("Comment after StartCalendarInterval = %q, want %q", info.Comment, "after-schedule")
 	}
-	if !info.KeepAlive {
-		t.Error("KeepAlive after StartCalendarInterval was dropped")
+	if !info.RunAtLoad {
+		t.Error("RunAtLoad after StartCalendarInterval was dropped")
 	}
 	if len(info.ProgramArguments) != 1 || info.ProgramArguments[0] != "/usr/bin/test" {
 		t.Errorf("ProgramArguments after StartCalendarInterval = %q, want [/usr/bin/test]", info.ProgramArguments)

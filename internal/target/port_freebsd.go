@@ -3,7 +3,9 @@
 package target
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -12,22 +14,26 @@ import (
 )
 
 func ResolvePort(port int) ([]int, error) {
-	addressToPIDs, err := sockstatPortLookup(port, true)
-	if err == nil && len(addressToPIDs) == 0 {
-		err = fmt.Errorf("empty")
-	}
+	holders, err := socketHolders(port)
 	if err != nil {
-		if fallback, fbErr := sockstatPortLookup(port, false); fbErr == nil && len(fallback) > 0 {
-			addressToPIDs = fallback
+		return nil, err
+	}
+	if len(holders) == 0 {
+		// netstat names no process, but says whether a socket is there.
+		err := portWithoutHolder(port)
+		if !errors.Is(err, ErrSocketOwnerUnknown) {
+			return nil, err
 		}
+		// A server that started between the two lists is only in netstat's:
+		// sockstat, asked again, names it, unless no process holds the socket.
+		again, againErr := socketHolders(port)
+		if againErr != nil || len(again) == 0 {
+			return nil, err
+		}
+		holders = again
 	}
 
-	if len(addressToPIDs) == 0 {
-		// Try netstat as fallback
-		return resolvePortNetstat(port)
-	}
-
-	result := addressOwnerPIDs(addressToPIDs)
+	result := socketOwners(holders, parentPID)
 	if len(result) == 0 {
 		return nil, ErrSocketOwnerUnknown
 	}
@@ -35,13 +41,56 @@ func ResolvePort(port int) ([]int, error) {
 	return result, nil
 }
 
+// portHolders are the processes holding each of port's sockets, leaving out
+// sockets sockstat gave no ID: those are grouped by address, which servers
+// with sockets of their own can share.
+func portHolders(port int) map[string][]int {
+	holders, err := socketHolders(port)
+	if err != nil {
+		return nil
+	}
+	maps.DeleteFunc(holders, func(key string, _ []int) bool { return !strings.Contains(key, " #") })
+	return holders
+}
+
+// socketHolders are the processes sockstat shows on port, by socket: the
+// listeners, or every socket on it when there are none.
+func socketHolders(port int) (map[string][]int, error) {
+	holders, err := sockstatPortLookup(port, true)
+	if err != nil || len(holders) == 0 {
+		fallback, fbErr := sockstatPortLookup(port, false)
+		if err != nil && fbErr != nil {
+			// sockstat never answered: a socket netstat lists would have an
+			// owner nobody asked about, not one the kernel holds. Nor is the
+			// port free when a jail it couldn't ask may listen on it.
+			return nil, fmt.Errorf("can't tell which process holds port %d: %w", port, sockstatFailed(fbErr))
+		}
+		if fbErr == nil {
+			holders = fallback
+		}
+	}
+	dropPassers(holders, passesSocket)
+	return holders, nil
+}
+
+// sockstatFailed says that sockstat is what failed, where err doesn't.
+func sockstatFailed(err error) error {
+	if jails := (*procpkg.JailSocketsError)(nil); errors.As(err, &jails) {
+		return err
+	}
+	return fmt.Errorf("sockstat failed: %w", err)
+}
+
+// sockstat is procpkg.Sockstat; a variable for tests.
+var sockstat = procpkg.Sockstat
+
 // sockstatPortLookup queries sockstat for the given port. When listenersOnly
 // is true, only listening sockets are returned (the historical behavior). When
 // false, all sockets bound to or connected from the local port are returned so
 // processes with established connections become discoverable.
 //
 // The PIDs are grouped by socket: a master and the workers it shares its
-// socket with are one owner (addressOwnerPIDs keeps the master), but two
+// socket with are one owner (socketOwners keeps the master), but two
 // processes with sockets of their own on one address (SO_REUSEPORT) are
 // two. Where sockstat can't show socket IDs (before -i), the address groups.
 func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) {
@@ -49,8 +98,8 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 	if listenersOnly {
 		args = append([]string{"-l"}, args...)
 	}
-	rows, err := procpkg.Sockstat(args...)
-	if err != nil {
+	rows, err := sockstat(args...)
+	if jails := (*procpkg.JailSocketsError)(nil); err != nil && !errors.As(err, &jails) {
 		return nil, err
 	}
 	addressToPIDs := make(map[string][]int)
@@ -67,42 +116,53 @@ func sockstatPortLookup(port int, listenersOnly bool) (map[string][]int, error) 
 		}
 		addressToPIDs[key] = append(addressToPIDs[key], r.PID)
 	}
+	if len(addressToPIDs) == 0 {
+		return nil, err // a jail that couldn't be listed may have the port
+	}
 	return addressToPIDs, nil
 }
+
+// vnetHidden is procpkg.VnetSocketsHidden; a variable for tests.
+var vnetHidden = procpkg.VnetSocketsHidden
+
+// parentPID is procpkg.ParentPID; a variable for tests.
+var parentPID = procpkg.ParentPID
+
+// portWithoutHolder is resolvePortNetstat; a variable for tests.
+var portWithoutHolder = resolvePortNetstat
 
 // resolvePortNetstat looks for the port in netstat's tables when sockstat
 // showed no process for it. netstat names no processes (nor does fstat, which
 // shows a socket's control block, not its address), so a socket found there
 // has an owner witr can't tell.
-func resolvePortNetstat(port int) ([]int, error) {
+func resolvePortNetstat(port int) error {
 	for _, proto := range []string{"tcp", "udp"} {
 		out, err := sysbin.Command("netstat", "-an", "-p", proto).Output()
 		if err == nil && netstatHasOwnedPort(string(out), port) {
-			return nil, ErrSocketOwnerUnknown
+			return ErrSocketOwnerUnknown
 		}
 	}
-	return nil, portNotFound(port)
+	return portNotFound(port)
 }
 
 // portNotFound is the error for a port no socket witr can see is on. Where
 // the system hides other users' sockets, or those of processes in jails, from
 // this user, the kernel leaves them out of sockstat and netstat alike, so the
-// port may only look free: the message says so, and that sudo can check.
+// port may only look free: the message says so, and that sudo can check. A
+// jail with a network stack of its own (VNET) keeps its sockets out of the
+// host's list, and only root can read them.
 func portNotFound(port int) error {
-	switch setting := othersHidden(); setting {
-	case "":
+	switch setting := othersHidden(); {
+	case setting == "" && vnetHidden():
+		return NotFound("no process listening on port %d that you can see: jails with a network stack of their own (VNET) keep their sockets apart (sudo can check them)", port)
+	case setting == "":
 		return NotFound("no process listening on port %d", port)
-	case "security.bsd.see_jail_proc":
+	case setting == "security.bsd.see_jail_proc":
 		return NotFound("no process listening on port %d that you can see: %s=0 hides the sockets of processes in jails (sudo can check them)", port, setting)
 	default:
 		return NotFound("no process listening on port %d that you can see: %s=0 hides other users' sockets (sudo can check them)", port, setting)
 	}
 }
-
-// othersHidden names the setting that hides other users' processes and
-// sockets from this user, or "" when none does (and always as root). A
-// variable for tests.
-var othersHidden = procpkg.OthersHiddenSetting
 
 // ownedTCPStates are the TCP states of a socket some process still holds
 // open. After the process closes it, a connection lingers (TIME_WAIT,

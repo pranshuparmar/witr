@@ -35,10 +35,7 @@ func readSocketsCached() (map[string]model.Socket, error) {
 		return socketCache, nil
 	}
 
-	sockets, _, err := readSockets()
-	if err != nil {
-		return nil, err
-	}
+	sockets, _ := readSockets("/proc/net")
 	socketCache = sockets
 	socketCacheTime = time.Now()
 	return sockets, nil
@@ -71,33 +68,34 @@ func socketState(proto, stateHex string) string {
 	return state
 }
 
-// readSockets reads the system's TCP and UDP sockets by inode, with the uid
-// owning each socket.
-func readSockets() (map[string]model.Socket, map[string]int, error) {
+// readSockets reads a network's TCP and UDP sockets by inode, with the uid
+// owning each socket, from dir: /proc/net, or /proc/<pid>/net for the network
+// pid is in.
+func readSockets(dir string) (map[string]model.Socket, map[string]uint32) {
 	sockets := make(map[string]model.Socket)
-	uids := make(map[string]int)
+	uids := make(map[string]uint32)
 	for _, t := range []struct {
-		path, proto string
+		file, proto string
 		ipv6        bool
 	}{
-		{"/proc/net/tcp", "TCP", false},
-		{"/proc/net/tcp6", "TCP6", true},
-		{"/proc/net/udp", "UDP", false},
-		{"/proc/net/udp6", "UDP6", true},
+		{"tcp", "TCP", false},
+		{"tcp6", "TCP6", true},
+		{"udp", "UDP", false},
+		{"udp6", "UDP6", true},
 	} {
-		f, err := os.Open(t.path)
+		f, err := os.Open(dir + "/" + t.file)
 		if err != nil {
 			continue
 		}
 		parseProcNet(f, t.proto, t.ipv6, sockets, uids)
 		_ = f.Close()
 	}
-	return sockets, uids, nil
+	return sockets, uids
 }
 
 // parseProcNet reads one /proc/net table (sl, local, remote, state, queues,
 // timer, retransmits, uid, timeout, inode, ...) into sockets and uids.
-func parseProcNet(r io.Reader, proto string, ipv6 bool, sockets map[string]model.Socket, uids map[string]int) {
+func parseProcNet(r io.Reader, proto string, ipv6 bool, sockets map[string]model.Socket, uids map[string]uint32) {
 	scanner := bufio.NewScanner(r)
 	scanner.Scan() // skip header
 	for scanner.Scan() {
@@ -118,7 +116,7 @@ func parseProcNet(r io.Reader, proto string, ipv6 bool, sockets map[string]model
 			s.RemoteAddress, s.RemotePort = raddr, rport
 		}
 		sockets[inode] = s
-		if uid, err := strconv.Atoi(fields[7]); err == nil {
+		if uid, err := ParseUID(fields[7]); err == nil {
 			uids[inode] = uid
 		}
 	}
@@ -166,29 +164,19 @@ func parseAddr(raw string, ipv6 bool) (string, int) {
 }
 
 func ListOpenPorts() ([]model.OpenPort, error) {
-	sockets, uids, err := readSockets()
-	if err != nil {
+	if _, err := os.ReadDir("/proc"); err != nil {
 		return nil, err
 	}
+	sockets, uids := readSockets("/proc/net")
+	return openPorts(processIDs(), sockets, uids), nil
+}
 
+// openPorts is sockets with the processes of pids that hold each.
+func openPorts(pids []int, sockets map[string]model.Socket, uids map[string]uint32) []model.OpenPort {
 	var openPorts []model.OpenPort
 	owned := make(map[string]bool)
 
-	// Scan proc
-	procs, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, err
-	}
-
-	for _, p := range procs {
-		if !p.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(p.Name())
-		if err != nil {
-			continue
-		}
-
+	for _, pid := range pids {
 		// Scan fds
 		fdPath := fmt.Sprintf("/proc/%d/fd", pid)
 		fds, err := os.ReadDir(fdPath)
@@ -206,11 +194,12 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 				if s, ok := sockets[inode]; ok {
 					owned[inode] = true
 					openPorts = append(openPorts, model.OpenPort{
-						PID:      pid,
-						Port:     s.Port,
-						Address:  s.Address,
-						Protocol: s.Protocol,
-						State:    s.State,
+						PID:        pid,
+						Port:       s.Port,
+						Address:    s.Address,
+						Protocol:   s.Protocol,
+						State:      s.State,
+						OwnNetwork: s.OwnNetwork,
 					})
 				}
 			}
@@ -226,15 +215,16 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 			continue
 		}
 		op := model.OpenPort{
-			Port:     s.Port,
-			Address:  s.Address,
-			Protocol: s.Protocol,
-			State:    s.State,
+			Port:       s.Port,
+			Address:    s.Address,
+			Protocol:   s.Protocol,
+			State:      s.State,
+			OwnNetwork: s.OwnNetwork,
 		}
 		if uid, ok := uids[inode]; ok {
 			op.User = UserName(uid)
 		}
 		openPorts = append(openPorts, op)
 	}
-	return openPorts, nil
+	return openPorts
 }

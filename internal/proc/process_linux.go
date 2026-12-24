@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -29,7 +30,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 	// Verify process still exists before reading
 	if _, err := os.Stat(fmt.Sprintf("/proc/%d", pid)); os.IsNotExist(err) {
-		return model.Process{}, fmt.Errorf("process %d does not exist", pid)
+		return model.Process{}, errors.New(NoSuchProcess(pid))
 	}
 
 	// Read all proc files in a logical order to minimize TOCTOU issues
@@ -72,7 +73,9 @@ func ReadProcess(pid int) (model.Process, error) {
 		// helpers (dockerd, docker-proxy, containerd-shim), not containers. Only
 		// a container ID marks a process as inside a container.
 		switch {
-		case strings.Contains(cgroupStr, "docker"):
+		// A Podman container's unit can be named after docker too (Quadlet's
+		// docker-registry.service): then no docker ID follows the name.
+		case strings.Contains(cgroupStr, "docker") && (podmanCgroupID(cgroupStr) == "" || fullContainerID(cgroupStr, "docker-", "docker/") != ""):
 			containerID = fullContainerID(cgroupStr, "docker-", "docker/")
 			if containerID != "" {
 				containerRuntime = "docker"
@@ -84,7 +87,7 @@ func ReadProcess(pid int) (model.Process, error) {
 			}
 
 		case strings.Contains(cgroupStr, "podman"), strings.Contains(cgroupStr, "libpod"):
-			containerID = fullContainerID(cgroupStr, "libpod-", "libpod/")
+			containerID = podmanCgroupID(cgroupStr)
 			if containerID != "" {
 				containerRuntime = "podman"
 				if name := resolveContainerName(containerID, "podman"); name != "" {
@@ -142,18 +145,13 @@ func ReadProcess(pid int) (model.Process, error) {
 				containerID = "lxc"
 			}
 		}
-	}
-
-	// Snap/Flatpak sandbox detection via environment variables
-	if container == "" {
-		for _, e := range env {
-			if strings.HasPrefix(e, "SNAP_NAME=") {
-				container = "snap: " + e[len("SNAP_NAME="):]
-				break
-			}
-			if strings.HasPrefix(e, "FLATPAK_ID=") {
-				container = "flatpak: " + e[len("FLATPAK_ID="):]
-				break
+		// Rootless Podman under the cgroupfs manager (no systemd: Alpine,
+		// WSL without it) names a container's cgroup by its ID alone.
+		if container == "" {
+			if id := bareCgroupID(cgroupStr); id != "" {
+				if name := resolveContainerName(id, "podman"); name != "" {
+					container, containerID, containerRuntime = name, id, "podman"
+				}
 			}
 		}
 	}
@@ -182,6 +180,7 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	ppid, _ := strconv.Atoi(fields[1])
 	session, _ := strconv.Atoi(fields[3])
+	noTerminal := fields[4] == "0" // tty_nr
 	state := processState(fields)
 	startTicks, _ := strconv.ParseInt(fields[19], 10, 64)
 
@@ -203,13 +202,15 @@ func ReadProcess(pid int) (model.Process, error) {
 		health = "stopped"
 	}
 
-	// Flag high CPU (>2h total) and high memory (>1GB RSS).
+	// Flag high CPU (>2h total) and high memory (>1GB RSS). A kernel
+	// thread's CPU time is the kernel's own work, not a program's.
+	kernel := kernelThreadStat(raw)
 	utime, _ := strconv.ParseFloat(fields[11], 64)
 	stime, _ := strconv.ParseFloat(fields[12], 64)
 	rssPages, _ := strconv.ParseFloat(fields[21], 64)
 	clkTck := float64(ticksPerSecond())
 	totalCPU := (utime + stime) / clkTck
-	if health == "healthy" && totalCPU > 60*60*2 { // >2h CPU time
+	if health == "healthy" && !kernel && totalCPU > 60*60*2 { // >2h CPU time
 		health = "high-cpu"
 	}
 	pageSize := float64(os.Getpagesize())
@@ -232,41 +233,8 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	user := readUser(pid)
 
-	sockets, _ := readSocketsCached()
-	inodes := socketsForPID(pid)
+	procSockets := processSockets(pid)
 
-	var procSockets []model.Socket
-
-	// Check for IPv4 listeners first to avoid duplicates when synthesizing
-	ipv4Listeners := make(map[int]bool)
-	for _, inode := range inodes {
-		if s, ok := sockets[inode]; ok {
-			if s.State != "LISTEN" {
-				continue
-			}
-			if s.Address == "0.0.0.0" {
-				ipv4Listeners[s.Port] = true
-			}
-		}
-	}
-
-	dualStackAllowed := isDualStackEnabled()
-
-	for _, inode := range inodes {
-		if s, ok := sockets[inode]; ok {
-			procSockets = append(procSockets, s)
-
-			// Heuristic: If system allows dual-stack, we see a `::` listener,
-			// and there is NO explicit 0.0.0.0 listener, synthesize the implicit
-			// IPv4 mapping so users see what the kernel actually accepts.
-			if dualStackAllowed && s.State == "LISTEN" && s.Address == "::" && !ipv4Listeners[s.Port] {
-				v4 := s
-				v4.Address = "0.0.0.0"
-				v4.Protocol = strings.TrimSuffix(s.Protocol, "6")
-				procSockets = append(procSockets, v4)
-			}
-		}
-	}
 	// Full command line
 	cmdline := ""
 	cmdlineBytes, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
@@ -275,18 +243,28 @@ func ReadProcess(pid int) (model.Process, error) {
 		cmdline = strings.TrimSpace(cmd)
 	}
 
-	// Only root reads other users' environments; what anyone can read
-	// still tells a snap.
+	// A snap or Flatpak app is told by its sandbox, which anyone can read; its
+	// SNAP_NAME or FLATPAK_ID only names it, since every program it starts
+	// inherits them, inside the sandbox or not (a terminal in a classic snap).
 	if container == "" {
-		if name, ok := snapOf(pid, cmdline); ok && name != "" {
-			container = "snap: " + name
-		} else if ok {
+		if name, ok := snapOf(pid, cmdline); ok {
+			if name == "" {
+				name = envValue(env, "SNAP_NAME")
+			}
 			container = "snap"
+			if name != "" {
+				container = "snap: " + name
+			}
+		} else if app, ok := flatpakOf(pid, env); ok {
+			container = "flatpak"
+			if app != "" {
+				container = "flatpak: " + app
+			}
 		}
 	}
 
 	// Recover full process name when kernel comm field is truncated
-	displayName := deriveDisplayCommand(ProgramComm(comm, argv0Of(cmdlineBytes)), cmdline)
+	displayName := deriveDisplayCommand(FullComm(comm, cmdlineBytes), cmdline)
 	if displayName == "" {
 		displayName = comm
 	}
@@ -320,6 +298,8 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:           health,
 		Forked:           forked,
 		Session:          session,
+		NoTerminal:       noTerminal,
+		Kernel:           kernel,
 		Env:              env,
 		EnvUnreadable:    errEnv != nil,
 		Exe:              exe,
@@ -393,16 +373,6 @@ func processState(fields []string) string {
 	return state[:1]
 }
 
-// isDualStackEnabled checks if /proc/sys/net/ipv6/bindv6only is 0 (or missing),
-// which implies that IPv6 sockets can handle IPv4 traffic by default.
-func isDualStackEnabled() bool {
-	data, err := os.ReadFile("/proc/sys/net/ipv6/bindv6only")
-	if err != nil {
-		return true
-	}
-	return strings.TrimSpace(string(data)) == "0"
-}
-
 func extractContainerID(cgroup, dashPrefix, slashPrefix string) string {
 	// Pattern 1: .../prefix-<id>.scope
 	if idx := strings.Index(cgroup, dashPrefix); idx != -1 {
@@ -438,6 +408,32 @@ func containerdCgroupID(cgroup string) string {
 		return m[1]
 	}
 	return m[2]
+}
+
+// podmanCgroupPattern matches a Podman container's cgroup: libpod-<id>.scope
+// (systemd manager), <unit>/libpod-payload-<id> (--cgroups=split, Quadlet's
+// default) or /libpod_parent/libpod-<id> (cgroupfs manager). Its conmon
+// monitor's libpod-conmon-<id>.scope isn't one.
+var podmanCgroupPattern = regexp.MustCompile(`libpod-(?:payload-)?([0-9a-f]{64})(?:\.scope)?(?:/|\n|$)`)
+
+// bareCgroupPattern matches a cgroup named by a container ID and nothing
+// else, below any parent.
+var bareCgroupPattern = regexp.MustCompile(`(?m)/([0-9a-f]{64})$`)
+
+// bareCgroupID returns the ID a cgroup is named by, or "".
+func bareCgroupID(cgroup string) string {
+	if m := bareCgroupPattern.FindStringSubmatch(strings.TrimSpace(cgroup)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// podmanCgroupID returns the container ID from a Podman cgroup, or "".
+func podmanCgroupID(cgroup string) string {
+	if m := podmanCgroupPattern.FindStringSubmatch(cgroup); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // fullContainerID extracts a container ID and accepts it only when it is a

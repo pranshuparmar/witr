@@ -52,8 +52,9 @@ func ListProcesses() ([]model.Process, error) {
 }
 
 // ListProcessSnapshot collects a lightweight view of running processes for
-// child/descendant discovery. Backed by ToolHelp32 (no PowerShell, no WMI) so
-// it never blocks on a stalled CIM provider.
+// child/descendant discovery, with each one's start time: Windows never
+// updates a parent PID, so a process whose parent exited still names it, and
+// a newer process given that PID isn't its parent (ReusedParent).
 func ListProcessSnapshot() ([]model.Process, error) {
 	procs, err := enumerateProcesses()
 	if err != nil {
@@ -62,9 +63,10 @@ func ListProcessSnapshot() ([]model.Process, error) {
 	out := make([]model.Process, 0, len(procs))
 	for _, p := range procs {
 		out = append(out, model.Process{
-			PID:     p.PID,
-			PPID:    p.PPID,
-			Command: p.Exe,
+			PID:       p.PID,
+			PPID:      p.PPID,
+			Command:   p.Exe,
+			StartedAt: p.Started,
 		})
 	}
 	return out, nil

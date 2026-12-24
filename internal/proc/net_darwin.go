@@ -209,9 +209,10 @@ func parseLsofPorts(out string) []model.OpenPort {
 	return ports
 }
 
-// missingPorts returns the netstat sockets that no lsof port accounts for,
-// once each. TIME_WAIT sockets belong to no process and are left out, as on
-// Linux.
+// missingPorts returns the socket table's sockets that no lsof port accounts
+// for, once each, and once more for the process that opened one when the
+// table names another, so a server's master has its listener as its worker
+// does. Sockets no process holds any more are left out, as on Linux.
 func missingPorts(sockets, owned []model.OpenPort) []model.OpenPort {
 	key := func(p model.OpenPort) string {
 		return fmt.Sprintf("%s|%s|%d|%s|%s|%d", p.Protocol, p.Address, p.Port, p.State, p.RemoteAddress, p.RemotePort)
@@ -223,11 +224,17 @@ func missingPorts(sockets, owned []model.OpenPort) []model.OpenPort {
 
 	var ports []model.OpenPort
 	for _, p := range sockets {
-		if p.State == "TIME_WAIT" || seen[key(p)] {
+		if p.Closed || seen[key(p)] {
 			continue
 		}
 		seen[key(p)] = true
+		opener := p.Opener
+		p.Opener = 0
 		ports = append(ports, p)
+		if opener > 0 {
+			p.PID = opener
+			ports = append(ports, p)
+		}
 	}
 	return ports
 }
@@ -258,6 +265,7 @@ func parseNetstatSockets(out string) []model.OpenPort {
 				continue
 			}
 			p.Protocol, p.State = "TCP", fields[5]
+			p.Closed = p.State == "TIME_WAIT"
 			next++
 		case strings.HasPrefix(fields[0], "udp"):
 			p.Protocol, p.State = "UDP", "OPEN"

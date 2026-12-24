@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -11,25 +12,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
-
-func TestFormatBytes(t *testing.T) {
-	tests := []struct {
-		in   uint64
-		want string
-	}{
-		{0, "0 B"},
-		{512, "512 B"},
-		{1024, "1.0 KB"},
-		{1536, "1.5 KB"},
-		{1048576, "1.0 MB"},
-		{1073741824, "1.0 GB"},
-	}
-	for _, tt := range tests {
-		if got := formatBytes(tt.in); got != tt.want {
-			t.Errorf("formatBytes(%d) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
 
 func TestTruncate(t *testing.T) {
 	tests := []struct {
@@ -126,7 +108,7 @@ func TestMergeLocksAndOpenFiles(t *testing.T) {
 func TestProcessMatches(t *testing.T) {
 	p := model.Process{Command: "nginx", PID: 1234, User: "root", Cmdline: "nginx -g daemon off"}
 	tests := []struct {
-		filter string // already lowercased, as the caller passes it
+		search string
 		want   bool
 	}{
 		{"nginx", true},  // command
@@ -134,11 +116,16 @@ func TestProcessMatches(t *testing.T) {
 		{"root", true},   // user
 		{"daemon", true}, // cmdline
 		{"redis", false}, // no match
-		{"NGINX", false}, // caller lowercases; an uppercase filter never matches
+		{"NGINX", true},  // case doesn't matter
+		{"", true},
+		{"  ", true},
+		{"off nginx", true},      // both words, in any order
+		{"  root   1234 ", true}, // each in a column of its own
+		{"nginx redis", false},   // every word has to match
 	}
 	for _, tt := range tests {
-		if got := processMatches(p, tt.filter); got != tt.want {
-			t.Errorf("processMatches(p, %q) = %v, want %v", tt.filter, got, tt.want)
+		if got := processMatches(p, searchWords(tt.search)); got != tt.want {
+			t.Errorf("processMatches(p, %q) = %v, want %v", tt.search, got, tt.want)
 		}
 	}
 }
@@ -260,4 +247,122 @@ func equalInts(a, b []int) bool {
 		}
 	}
 	return true
+}
+
+// -i -x names a process as `witr -x` does: case ignored, on Linux also by
+// the 15 characters ps shows of a longer name, on Windows also without .exe.
+func TestNamedExactly(t *testing.T) {
+	tests := []struct {
+		command, name string
+		want          bool
+	}{
+		{"nginx", "NGINX", true},
+		{"nginx", "ngin", false},
+		{"systemd-resolved", "systemd-resolve", runtime.GOOS == "linux"},
+		{"systemd-resolved", "systemd-resolv", false},
+		{"notepad.exe", "notepad", runtime.GOOS == "windows"},
+	}
+	for _, tt := range tests {
+		if got := namedExactly(tt.command, tt.name); got != tt.want {
+			t.Errorf("namedExactly(%q, %q) = %v, want %v", tt.command, tt.name, got, tt.want)
+		}
+	}
+}
+
+// The Ports tab's default view lists what accepts connections or datagrams,
+// as witr all --listening does: not a program's outgoing UDP socket.
+func TestPortListListeningOnly(t *testing.T) {
+	m := listWith(t)
+	m.ports = []model.OpenPort{
+		{PID: 1, Port: 80, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"},
+		{PID: 2, Port: 53, Protocol: "udp", Address: "0.0.0.0", State: "OPEN"},
+		{PID: 3, Port: 5353, Protocol: "udp", Address: "192.168.1.5", State: "OPEN", RemoteAddress: "192.168.1.1", RemotePort: 53},
+		{PID: 4, Port: 40000, Protocol: "tcp", Address: "192.168.1.5", State: "ESTABLISHED", RemoteAddress: "1.1.1.1", RemotePort: 443},
+	}
+	m.updatePortTable()
+	var got []string
+	for _, r := range m.portTable.Rows() {
+		got = append(got, strings.TrimSpace(r[0]))
+	}
+	if want := []string{"53", "80"}; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+		t.Errorf("default view lists ports %v, want %v", got, want)
+	}
+	m.showAllPorts = true
+	m.updatePortTable()
+	if n := len(m.portTable.Rows()); n != 4 {
+		t.Errorf("the all view lists %d rows, want 4", n)
+	}
+}
+
+// An exact port (-i --port) with no listener shows its sockets, as --port
+// finds them: a connected UDP socket, or one Windows doesn't count. With a
+// listener, the default view stays the listeners, owners included.
+func TestExactPortWithoutListener(t *testing.T) {
+	m := listWith(t)
+	m.ports = []model.OpenPort{
+		{PID: 1, Port: 80, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"},
+		{PID: 5, Port: 80, Protocol: "tcp", Address: "10.0.0.2", State: "ESTABLISHED", RemoteAddress: "10.0.0.9", RemotePort: 5000},
+		{PID: 3, Port: 5353, Protocol: "udp", Address: "192.168.1.5", State: "OPEN", RemoteAddress: "192.168.1.1", RemotePort: 53},
+	}
+	m.exactPort = true
+	m.portInput.SetValue("5353")
+	m.updatePortTable()
+	if rows := m.portTable.Rows(); len(rows) != 1 || strings.TrimSpace(rows[0][0]) != "5353" {
+		t.Fatalf("exact port 5353 rows = %v, want its socket", rows)
+	}
+	m.updatePortDetails()
+	if rows := m.portDetailTable.Rows(); len(rows) != 1 || strings.TrimSpace(rows[0][0]) != "3" {
+		t.Errorf("exact port 5353 owners = %v, want pid 3", rows)
+	}
+	m.activeTab = tabPorts
+	if v := m.View().Content; !strings.Contains(v, "[ALL]") {
+		t.Error("the footer doesn't say the list has sockets that aren't listening")
+	}
+	m.portInput.SetValue("80")
+	m.updatePortTable()
+	if rows := m.portTable.Rows(); len(rows) != 1 || rows[0][3] != "LISTEN" {
+		t.Errorf("exact port 80 rows = %v, want its listener only", rows)
+	}
+}
+
+// Every tab's search finds the rows that have all of its words, wherever in
+// the row they are.
+func TestSearchWordsOnEveryTab(t *testing.T) {
+	m := listWith(t,
+		model.Process{PID: 10, Command: "python3", User: "ann", Cmdline: "python3 -m http.server 8000"},
+		model.Process{PID: 11, Command: "python3", User: "bob", Cmdline: "python3 app.py"},
+	)
+	m.ports = []model.OpenPort{
+		{PID: 10, Port: 8000, Protocol: "tcp", Address: "0.0.0.0", State: "LISTEN"},
+		{PID: 11, Port: 8000, Protocol: "tcp", Address: "127.0.0.1", State: "LISTEN"},
+	}
+	m.containers = []*model.ContainerMatch{
+		{ID: "a1", Name: "web", Runtime: "docker", Image: "nginx"},
+		{ID: "b2", Name: "web", Runtime: "podman", Image: "nginx"},
+	}
+	m.locks = []*model.LockedFile{
+		{PID: 10, Process: "python3", Type: "FLOCK", Mode: "WRITE", Path: "/run/a.lock"},
+		{PID: 11, Process: "python3", Type: "POSIX", Mode: "WRITE", Path: "/run/b.lock"},
+	}
+	m.input.SetValue("8000 Python")
+	m.portInput.SetValue("127.0 8000")
+	m.containerInput.SetValue("podman web")
+	m.lockInput.SetValue("write posix")
+	m.filterProcesses()
+	m.updatePortTable()
+	m.updateContainerTable()
+	m.updateLockTable()
+
+	if len(m.filtered) != 1 || m.filtered[0].PID != 10 {
+		t.Errorf("Processes: found %v, want pid 10", m.filtered)
+	}
+	if rows := m.portTable.Rows(); len(rows) != 1 || rows[0][2] != "127.0.0.1" {
+		t.Errorf("Ports: found %v, want the one on 127.0.0.1", rows)
+	}
+	if len(m.filteredContainers) != 1 || m.filteredContainers[0].ID != "b2" {
+		t.Errorf("Containers: found %d, want podman's", len(m.filteredContainers))
+	}
+	if len(m.filteredLocks) != 1 || m.filteredLocks[0].PID != 11 {
+		t.Errorf("Locks: found %d, want the POSIX lock", len(m.filteredLocks))
+	}
 }

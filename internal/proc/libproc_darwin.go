@@ -170,33 +170,37 @@ func unreadable(err error) bool {
 
 var le = binary.LittleEndian
 
-func readDarwinIO(pid int) (model.IOStats, error) {
-	var stats model.IOStats
+// readDarwinIO is the bytes pid read from and wrote to disk, nil when they
+// can't be read.
+func readDarwinIO(pid int) (*model.IOStats, error) {
 	buf := make([]byte, sizeofRusageInfoV2)
 	// proc_pid_rusage passes no buffer size: the flavor sets the record.
 	_, _, errno := syscall.Syscall6(sysProcInfo, procInfoCallPIDRusage, uintptr(pid), rusageInfoV2, 0, uintptr(unsafe.Pointer(&buf[0])), 0)
 	if errno != 0 {
 		if unreadable(errno) {
-			return stats, nil
+			return nil, nil
 		}
-		return stats, fmt.Errorf("proc_pid_rusage: %w", errno)
+		return nil, fmt.Errorf("proc_pid_rusage: %w", errno)
 	}
-	stats.ReadBytes = le.Uint64(buf[offRusageDiskRead:])
-	stats.WriteBytes = le.Uint64(buf[offRusageDiskWrite:])
-	return stats, nil
+	return &model.IOStats{
+		ReadBytes:  le.Uint64(buf[offRusageDiskRead:]),
+		WriteBytes: le.Uint64(buf[offRusageDiskWrite:]),
+	}, nil
 }
 
-func readDarwinTaskInfo(pid int) (model.MemoryInfo, int, error) {
+// readDarwinTaskInfo is pid's memory, nil when it can't be read, and its
+// number of threads.
+func readDarwinTaskInfo(pid int) (*model.MemoryInfo, int, error) {
 	buf := make([]byte, sizeofProcTaskInfo)
 	if err := pidInfo(pid, procPIDTaskInfo, buf, sizeofProcTaskInfo); err != nil {
 		if unreadable(err) {
-			return model.MemoryInfo{}, 0, nil
+			return nil, 0, nil
 		}
-		return model.MemoryInfo{}, 0, fmt.Errorf("proc_pidinfo taskinfo: %w", err)
+		return nil, 0, fmt.Errorf("proc_pidinfo taskinfo: %w", err)
 	}
 	vms := le.Uint64(buf[offTaskVirtualSize:])
 	rss := le.Uint64(buf[offTaskResidentSize:])
-	mem := model.MemoryInfo{
+	mem := &model.MemoryInfo{
 		VMS:   vms,
 		RSS:   rss,
 		VMSMB: float64(vms) / (1024 * 1024),
@@ -362,16 +366,13 @@ func readDarwinFDs(pid int) (int, []string, error) {
 	return len(entries), formatFDEntries(pid, entries), nil
 }
 
-// formatFDEntries describes the first ten descriptors: "fd -> path" for files,
+// formatFDEntries describes a process's descriptors: "fd -> path" for files,
 // "fd -> local -> remote" for internet sockets, "fd (kind)" otherwise.
 func formatFDEntries(pid int, entries []fdEntry) []string {
-	var out []string
+	out := make([]string, 0, len(entries))
 	vbuf := make([]byte, sizeofVnodeFDInfoWithPath)
 	sbuf := make([]byte, sizeofSocketFDInfo)
 	for _, e := range entries {
-		if len(out) >= 10 {
-			break
-		}
 		switch e.fdType {
 		case fdTypeVnode:
 			if v, err := readVnodeInfo(pid, e.fd, vbuf); err == nil {

@@ -12,12 +12,11 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// ContainerProcesses returns which of pids run in container m. Only jails run
-// their processes on this host.
+// ContainerProcesses returns which of pids run in container m: those in its
+// jail. A jail's ID is its JID, and Podman names a container's jail after the
+// container's ID; ps takes either. A container that runs elsewhere, as one of
+// a remote Docker does, has no jail here.
 func ContainerProcesses(m *model.ContainerMatch, pids []int) []int {
-	if m.Runtime != "jail" {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := sysbin.CommandContext(ctx, "ps", "-J", m.ID, "-o", "pid=").Output()

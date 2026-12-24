@@ -74,6 +74,67 @@ func timeoutOf(errs ...error) error {
 	return &RuntimeTimeoutError{Runtimes: names}
 }
 
+// RuntimeDeniedError names the container runtimes that don't let witr ask
+// them, such as Docker for a user outside the docker group: a lookup that
+// found nothing can't say that nothing matches.
+type RuntimeDeniedError struct {
+	Runtimes []string
+}
+
+func (e *RuntimeDeniedError) Error() string {
+	return "no access to " + strings.Join(e.Runtimes, " and ")
+}
+
+// deniedOf is timeoutOf for RuntimeDeniedErrors.
+func deniedOf(errs ...error) error {
+	var names []string
+	for _, err := range errs {
+		if de, ok := errors.AsType[*RuntimeDeniedError](err); ok {
+			for _, n := range de.Runtimes {
+				if !slices.Contains(names, n) {
+					names = append(names, n)
+				}
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return &RuntimeDeniedError{Runtimes: names}
+}
+
+// unanswered is what errs say of runtimes whose containers are missing: that
+// some didn't answer in time, else that some refused, or nil.
+func unanswered(errs ...error) error {
+	if err := timeoutOf(errs...); err != nil {
+		return err
+	}
+	return deniedOf(errs...)
+}
+
+// refused reports whether a runtime's command failed because witr's user may
+// not use it, by what it printed: "permission denied while trying to connect
+// to the Docker daemon socket", crictl's "connect: permission denied",
+// Incus's "You don't have the needed permissions". Docker's warning about a
+// config file it can't read isn't about the daemon.
+func refused(err error) bool {
+	ee, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return false
+	}
+	for line := range strings.Lines(strings.ToLower(string(ee.Stderr))) {
+		if strings.HasPrefix(line, "warning:") {
+			continue
+		}
+		for _, words := range []string{"permission denied", "access is denied", "needed permissions"} {
+			if strings.Contains(line, words) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var (
 	errTimedOut  = errors.New("timed out")
 	errNoCommand = errors.New("can't run it as that user")
@@ -81,8 +142,9 @@ var (
 
 // dockerLikeList lists containers via a docker-compatible CLI, narrowed by
 // any extra `ps` arguments (e.g. "--filter", "id=<id>"). The error is a
-// RuntimeTimeoutError when the runtime didn't answer in time; the containers
-// of the stores that did answer are still returned.
+// RuntimeTimeoutError when the runtime didn't answer in time, and a
+// RuntimeDeniedError when it refused; the containers of the stores that did
+// answer are still returned.
 func dockerLikeList(bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
 	return dockerLikeListWithin(runtimeQueryTimeout, bin, runtime, filters...)
 }
@@ -180,6 +242,8 @@ func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...s
 	switch {
 	case timedOut:
 		return matches, &RuntimeTimeoutError{Runtimes: []string{bin}}
+	case slices.ContainsFunc(errs, refused) && !answered:
+		return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
 	case !answered:
 		return nil, errs[0]
 	}
@@ -194,9 +258,7 @@ func listStore(limit time.Duration, s containerStore, args []string, runtime str
 	if cmd == nil {
 		return nil, errNoCommand
 	}
-	// A wrapper's child that outlives it would keep the output open.
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
+	out, err := runtimeOutput(cmd)
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, errTimedOut
@@ -241,12 +303,17 @@ func commandAsOwner(ctx context.Context, uid int, bin string, args ...string) *e
 // may be a wrapper whose program runs as its child (Rancher Desktop's
 // nerdctl, a Lima or WSL shim): when the context's deadline kills the
 // wrapper, the child keeps the output open, and without a WaitDelay the read
-// would wait for the child however long it hangs.
+// would wait for the child however long it hangs. A runtime that succeeded has
+// answered, even when something it started still holds the output open.
 func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
 	if cmd.WaitDelay == 0 {
 		cmd.WaitDelay = time.Second
 	}
-	return cmd.Output()
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) { // only after exit status 0
+		err = nil
+	}
+	return out, err
 }
 
 // runtimeOutputForID runs bin with args about container id: as the owner of
@@ -297,9 +364,13 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 			continue
 		}
 		labels := parseLabels(parts[10])
+		// nerdctl lists no state, and Podman 3 a sentence ("Up 3 minutes
+		// ago") where later releases print one word.
 		state := parts[4]
-		if state == "" {
-			state = stateFromStatus(parts[5])
+		if !stateWord(state) {
+			if s := stateFromStatus(parts[5]); s != "" {
+				state = s
+			}
 		}
 		matches = append(matches, &model.ContainerMatch{
 			Runtime:           runtime,
@@ -312,7 +383,7 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 			Health:            healthFromStatus(parts[5]),
 			CreatedAt:         parseDockerTime(parts[6]),
 			Networks:          parts[7],
-			Mounts:            parts[8],
+			Mounts:            goList(parts[8]),
 			Ports:             parts[9],
 			ComposeProject:    labels["com.docker.compose.project"],
 			ComposeService:    labels["com.docker.compose.service"],
@@ -321,6 +392,17 @@ func parseDockerLikeList(out, runtime string) []*model.ContainerMatch {
 		})
 	}
 	return matches
+}
+
+// goList is a field Podman prints as a Go list ("[/data /data2]", "[]" for
+// none) written as Docker writes it, "/data,/data2"; other values are kept.
+func goList(s string) string {
+	if inner, ok := strings.CutPrefix(s, "["); ok {
+		if inner, ok := strings.CutSuffix(inner, "]"); ok {
+			return strings.Join(strings.Fields(inner), ",")
+		}
+	}
+	return s
 }
 
 // listRows joins the lines of a `ps --format` listing back into one row per
@@ -358,9 +440,15 @@ func unquoteCommand(s string) string {
 	return strings.Trim(s, "\"")
 }
 
+// stateWord reports whether s is a state as runtimes name it: one lowercase
+// word (running, paused, exited).
+func stateWord(s string) bool {
+	return s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz") == ""
+}
+
 // stateFromStatus reads a container's state from its status, for nerdctl,
-// which lists no state: "Up 2 minutes" is running, "Exited (0) 1 hour ago"
-// exited, "Created" created.
+// which lists no state, and Podman 3, which lists a sentence: "Up 2 minutes"
+// is running, "Exited (0) 1 hour ago" exited, "Created" created.
 func stateFromStatus(status string) string {
 	s := strings.ToLower(strings.TrimSpace(status))
 	switch {
@@ -490,10 +578,16 @@ type containerInspect struct {
 		Healthcheck *inspectHealth
 	}
 	RestartCount int
-	HostConfig   struct {
+	// Podman's: the pod's placeholder container, which holds its namespaces
+	// and published ports for the containers in the pod.
+	IsInfra    bool
+	HostConfig struct {
 		RestartPolicy struct {
 			Name              string
 			MaximumRetryCount int
+		}
+		LogConfig struct {
+			Type string
 		}
 	}
 	Config struct {
@@ -572,8 +666,9 @@ type listing struct {
 
 // listedContainers is bin's running containers, listed once per batch run.
 // Every container of the run depends on this one listing, so a runtime that
-// fails gets a second try, unless it didn't answer in time: then it counts as
-// stalled for the run (runtimeStalled), and nothing more is asked of it.
+// fails gets a second try, unless it refused, or didn't answer in time: then
+// it counts as stalled for the run (runtimeStalled), and nothing more is
+// asked of it.
 func listedContainers(bin string) ([]*model.ContainerMatch, error) {
 	l := runtimeListings.Get(bin, func() listing {
 		label, ok := dockerLikeRuntimeLabels[bin]
@@ -587,6 +682,9 @@ func listedContainers(bin string) ([]*model.ContainerMatch, error) {
 			}
 			if _, timedOut := errors.AsType[*RuntimeTimeoutError](l.err); timedOut {
 				runtimeStalled(bin).Store(true)
+				break
+			}
+			if deniedOf(l.err) != nil {
 				break
 			}
 		}
@@ -704,8 +802,8 @@ func dockerLikeEnrich(bin string, match *model.ContainerMatch) {
 	}
 }
 
-// applyDockerInspect copies the start time, restart count and restart policy
-// from a container's inspect document. `ps` shows a health state only for a
+// applyDockerInspect copies the start time, restart count, restart policy and
+// Compose labels from a container's inspect document. `ps` shows a health state only for a
 // running container that isn't paused, so a paused or restarting one with a
 // healthcheck takes its last state from here, not read as having none.
 func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
@@ -721,6 +819,16 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 		match.StartedAt = t
 	}
 	match.RestartCount = c.RestartCount
+	match.LogDriver = c.HostConfig.LogConfig.Type
+	// Docker lists labels as one "k=v,k=v" string, which can't be split
+	// where a value holds a comma, as Compose's file list does with an
+	// override file ("compose.yml,compose.override.yml"); here they're whole.
+	if v, ok := c.Config.Labels["com.docker.compose.project.config_files"]; ok {
+		match.ComposeConfigFile = v
+	}
+	if v, ok := c.Config.Labels["com.docker.compose.project.working_dir"]; ok {
+		match.ComposeWorkingDir = v
+	}
 	policy := c.HostConfig.RestartPolicy
 	match.RestartPolicy = policy.Name
 	if policy.Name == "on-failure" && policy.MaximumRetryCount > 0 {

@@ -3,7 +3,9 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -12,6 +14,10 @@ import (
 )
 
 const actionsSupported = true
+
+// signalsSupported: Windows has no hangup or interrupt that one process can
+// send another, so the menu doesn't offer them.
+const signalsSupported = false
 
 // terminateNote is added to the Terminate prompt: Windows has no signal a
 // process can handle to shut down cleanly, so Terminate ends it like Kill.
@@ -23,6 +29,38 @@ const stillActive = 259
 // maxResumes bounds how many stacked suspensions Resume undoes.
 const maxResumes = 64
 
+// pauseRounds bounds how many times Pause suspends a process whose new
+// threads escaped the last suspension, waiting pauseRoundWait each time.
+const (
+	pauseRounds    = 5
+	pauseRoundWait = 100 * time.Millisecond
+)
+
+// suspendsIssued counts, per PID, the suspensions Pause stacked and Resume
+// hasn't undone yet. A thread waiting in the kernel takes each suspension
+// but may never show the suspended state, so Resume undoes at least these.
+var suspendsIssued = struct {
+	sync.Mutex
+	n map[int]int
+}{n: map[int]int{}}
+
+func addSuspends(pid, n int) {
+	suspendsIssued.Lock()
+	suspendsIssued.n[pid] += n
+	suspendsIssued.Unlock()
+}
+
+func takeSuspends(pid int) int {
+	suspendsIssued.Lock()
+	defer suspendsIssued.Unlock()
+	n := suspendsIssued.n[pid]
+	delete(suspendsIssued.n, pid)
+	return n
+}
+
+// someThreadSuspended is replaced by a test, to hide a suspended thread.
+var someThreadSuspended = proc.SomeThreadSuspended
+
 // NtSuspendProcess and NtResumeProcess are ntdll exports; Windows has no
 // documented API to suspend or resume every thread of another process.
 var (
@@ -33,6 +71,9 @@ var (
 
 func killProcess(pid int) error { return terminate(pid) }
 func termProcess(pid int) error { return terminate(pid) }
+
+func hangupProcess(int) error    { return errors.ErrUnsupported }
+func interruptProcess(int) error { return errors.ErrUnsupported }
 
 // consoleHost returns the PID of the process that hosts witr's console, as
 // Windows records it for the process; 0 when witr has no console or Windows
@@ -46,11 +87,28 @@ func consoleHost() int {
 	return int(host &^ 3)
 }
 
+// errCritical refuses an action that would take the whole system down.
+var errCritical = errors.New("it's critical to Windows, which would crash")
+
+// critical reports whether Windows stops with a blue screen when the process
+// ends (csrss, some service hosts): Windows marks those itself. A variable for
+// tests.
+var critical = func(h windows.Handle) bool {
+	var marked uint32
+	err := windows.NtQueryInformationProcess(h, windows.ProcessBreakOnTermination,
+		unsafe.Pointer(&marked), uint32(unsafe.Sizeof(marked)), nil)
+	return err == nil && marked != 0
+}
+
 func terminate(pid int) error {
 	return withLiveProcess(pid, windows.PROCESS_TERMINATE, func(h windows.Handle) error {
+		if critical(h) {
+			return fmt.Errorf("PID %d can't be ended: %w", pid, errCritical)
+		}
 		if err := windows.TerminateProcess(h, 1); err != nil {
 			return fmt.Errorf("terminating PID %d failed: %w", pid, err)
 		}
+		takeSuspends(pid)
 		return nil
 	})
 }
@@ -58,39 +116,59 @@ func terminate(pid int) error {
 // pauseProcess suspends every thread of pid. A process that is already
 // suspended is left alone: suspensions stack on Windows, and one Resume should
 // undo a Pause, as SIGCONT undoes any number of SIGSTOPs on Unix.
+//
+// NtSuspendProcess suspends the threads that exist when it runs, so a thread
+// the process starts meanwhile (a thread pool's new worker) keeps running.
+// While one does, the process is suspended again: the threads already
+// suspended stack another suspension, which Resume undoes too.
 func pauseProcess(pid int) error {
 	return withLiveProcess(pid, windows.PROCESS_SUSPEND_RESUME, func(h windows.Handle) error {
+		if critical(h) {
+			return fmt.Errorf("PID %d can't be paused: %w", pid, errCritical)
+		}
 		if proc.Suspended(pid) {
 			return nil
 		}
-		if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
-			return err
+		defer proc.ForgetSuspended()
+		for range pauseRounds {
+			if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
+				return err
+			}
+			addSuspends(pid, 1)
+			// Threads reach the suspended state asynchronously; wait briefly
+			// so what witr shows next reflects the pause.
+			for deadline := time.Now().Add(pauseRoundWait); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if proc.Suspended(pid) {
+					return nil
+				}
+			}
 		}
-		// Threads reach the suspended state asynchronously; wait briefly so
-		// what witr shows next reflects the pause.
-		for deadline := time.Now().Add(500 * time.Millisecond); !proc.Suspended(pid) && time.Now().Before(deadline); {
-			time.Sleep(10 * time.Millisecond)
-		}
-		proc.ForgetSuspended()
 		return nil
 	})
 }
 
 // resumeProcess resumes pid until none of its threads is suspended, which also
-// undoes suspensions stacked by other tools, as SIGCONT does.
+// undoes suspensions stacked by other tools, as SIGCONT does, and at least as
+// many times as Pause suspended it. Resuming a thread that isn't suspended
+// does nothing.
 func resumeProcess(pid int) error {
 	return withLiveProcess(pid, windows.PROCESS_SUSPEND_RESUME, func(h windows.Handle) error {
-		for range maxResumes {
+		issued := takeSuspends(pid)
+		limit := max(maxResumes, issued)
+		for i := range limit {
 			if err := ntCall(procNtResumeProcess, h, pid); err != nil {
 				return err
 			}
-			if !proc.SomeThreadSuspended(pid) {
+			if i+1 < issued {
+				continue
+			}
+			if !someThreadSuspended(pid) {
 				proc.ForgetSuspended()
 				return nil
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		return fmt.Errorf("PID %d is still suspended after %d resumes", pid, maxResumes)
+		return fmt.Errorf("PID %d is still suspended after %d resumes", pid, limit)
 	})
 }
 

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
+	"golang.org/x/sys/unix"
 )
 
 // dbusTimeout bounds each systemd D-Bus interaction so a hung bus can't stall
@@ -70,8 +72,8 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 // uid of the user whose manager it is). --user means the reader's own journal,
 // so another user's unit is named by what --user -u matches for that user: the
 // unit's own messages, and its manager's about it. Root, and members of the
-// adm or systemd-journal groups, can read them. A manager's own init.scope
-// has no logs line, whoever's manager it is (journalLogs).
+// adm or systemd-journal groups, can read them. PID 1's init.scope has no logs
+// line (journalLogs).
 func unitLogs(unit string, manager int) string {
 	if unit == "" || unit == "init.scope" {
 		return ""
@@ -97,11 +99,8 @@ func enrichFromSystemd(src *model.Source, unitName string, manager int) {
 	if unitName == "" {
 		return
 	}
-	key := unitName
-	if manager >= 0 {
-		key = strconv.Itoa(manager) + "/" + unitName
-	}
-	unit := unitMemo.Get(key, func() model.Source { return readUnit(unitName, manager) })
+	info := unitInfoOf(unitName, manager)
+	unit := info.src
 	if unit.Description != "" {
 		src.Description = unit.Description
 	}
@@ -111,37 +110,88 @@ func enrichFromSystemd(src *model.Source, unitName string, manager int) {
 	for k, v := range unit.Details {
 		src.Details[k] = v
 	}
+	src.StdoutTo, src.StderrTo = unit.StdoutTo, unit.StderrTo
+	src.Logs = inNamespace(src.Logs, info.logNamespace)
 }
 
-var unitMemo batch.Memo[string, model.Source]
+// inNamespace is journalctl's command logs for a unit whose journal is the
+// namespace ns (LogNamespace=), which plain journalctl doesn't read.
+func inNamespace(logs, ns string) string {
+	if rest, ok := strings.CutPrefix(logs, "journalctl "); ok && ns != "" {
+		return "journalctl --namespace=" + shellWord(ns) + " " + rest
+	}
+	return logs
+}
+
+// unitInfo is what readUnit reads of a unit: what witr shows, and the PID
+// systemd tracks as its main process.
+type unitInfo struct {
+	src          model.Source
+	mainPID      int
+	logNamespace string
+}
+
+var unitMemo batch.Memo[string, unitInfo]
+
+// unitInfoOf reads a unit of manager (-1 for the system's, else a user's
+// uid) once per run.
+func unitInfoOf(unitName string, manager int) unitInfo {
+	key := unitName
+	if manager >= 0 {
+		key = strconv.Itoa(manager) + "/" + unitName
+	}
+	return unitMemo.Get(key, func() unitInfo { return readUnit(unitName, manager) })
+}
+
+// unitMainPID is the main PID systemd tracks for the unit that p's cgroup
+// places it in, when that is p's service; 0 otherwise. A variable for tests.
+var unitMainPID = func(p model.Process) int {
+	data, err := readCgroup(p.PID)
+	if err != nil {
+		return 0
+	}
+	unit, manager := unitFromCgroup(data)
+	if unit == "" || unit != p.Service {
+		return 0
+	}
+	return unitInfoOf(unit, manager).mainPID
+}
 
 // readUnit reads what enrichFromSystemd shows of a unit.
-func readUnit(unitName string, manager int) model.Source {
+func readUnit(unitName string, manager int) unitInfo {
 	unit := model.Source{Details: map[string]string{}}
+	mainPID, logNamespace := 0, ""
 
 	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
 	defer cancel()
 
 	conn, release := systemdConn(ctx, manager)
 	if conn == nil {
-		return unit // no usable bus — keep the cgroup-derived unit name only
+		return unitInfo{src: unit} // no usable bus — keep the cgroup-derived unit name only
 	}
 	defer release()
 
+	var triggeredBy []string
 	if props, err := conn.GetUnitPropertiesContext(ctx, unitName); err == nil {
 		applyUnitProperties(&unit, unitName, props)
+		triggeredBy, _ = props["TriggeredBy"].([]string)
 	}
 
 	if strings.HasSuffix(unitName, ".service") {
 		if svc, err := conn.GetUnitTypePropertiesContext(ctx, unitName, "Service"); err == nil {
 			unit.Details["NRestarts"] = restartCount(svc)
+			if policy := stringProp(svc, "Restart"); policy != "" {
+				unit.Details["Restart"] = policy
+			}
+			mainPID = int(uint32Prop(svc, "MainPID"))
+			unit.StdoutTo, unit.StderrTo = stringProp(svc, "StandardOutput"), stringProp(svc, "StandardError")
+			logNamespace = stringProp(svc, "LogNamespace")
 		}
-		timerUnit := strings.TrimSuffix(unitName, ".service") + ".timer"
-		if sched := timerSchedule(ctx, conn, timerUnit); sched != "" {
+		if sched := timerSchedules(ctx, conn, triggeredBy); sched != "" {
 			unit.Details["schedule"] = sched
 		}
 	}
-	return unit
+	return unitInfo{src: unit, mainPID: mainPID, logNamespace: logNamespace}
 }
 
 // systemdConn connects to a service manager for one lookup: the system's, or
@@ -338,68 +388,109 @@ func restartCount(svc map[string]interface{}) string {
 	return strconv.FormatUint(uint64(uint32Prop(svc, "NRestarts")), 10)
 }
 
-// timerSchedule renders a "<spec>, last: …, next: …" line for a .timer unit,
-// or "" when the timer isn't loaded.
-func timerSchedule(ctx context.Context, conn *sd.Conn, timerUnit string) string {
-	tp, err := conn.GetUnitTypePropertiesContext(ctx, timerUnit, "Timer")
-	if err != nil {
+// timerSchedules is the schedule of the timers that start a service: the
+// active ones among its TriggeredBy (a timer's Unit= may name any service,
+// and a stopped one starts nothing), each named when there are several.
+func timerSchedules(ctx context.Context, conn *sd.Conn, triggeredBy []string) string {
+	var schedules []string
+	var timers []string
+	for _, u := range triggeredBy {
+		if !strings.HasSuffix(u, ".timer") {
+			continue
+		}
+		state, err := conn.GetUnitPropertyContext(ctx, u, "ActiveState")
+		if err != nil || state.Value.Value() != "active" {
+			continue
+		}
+		tp, err := conn.GetUnitTypePropertiesContext(ctx, u, "Timer")
+		if err != nil {
+			continue
+		}
+		if sched := timerSchedule(tp, time.Now(), monotonicNow()); sched != "" {
+			schedules = append(schedules, sched)
+			timers = append(timers, u)
+		}
+	}
+	if len(schedules) > 1 {
+		for i := range schedules {
+			schedules[i] = timers[i] + ": " + schedules[i]
+		}
+	}
+	return strings.Join(schedules, "; ")
+}
+
+// timerSchedule is a timer's settings in systemd's own words (OnBootSec=15min,
+// OnCalendar=*-*-* 06:00:00), with when it last started its unit and when it
+// next will. now and mono are the time and CLOCK_MONOTONIC's reading, which
+// a monotonic timer's next elapse counts on.
+func timerSchedule(tp map[string]interface{}, now time.Time, mono time.Duration) string {
+	specs := timerSpecs(tp)
+	if len(specs) == 0 {
 		return ""
 	}
-
-	spec := calendarSpec(tp["TimersCalendar"])
-	if spec == "" {
-		spec = monotonicSpec(tp["TimersMonotonic"])
-	}
-	if spec == "" {
-		return ""
-	}
-
-	parts := []string{spec}
+	parts := []string{strings.Join(specs, "; ")}
 	if last := usecToTime(uint64Prop(tp, "LastTriggerUSec")); !last.IsZero() {
-		parts = append(parts, "last: "+formatRelativeTime(last))
+		parts = append(parts, "last: "+formatRelativeTime(last, now))
 	}
-	if next := usecToTime(uint64Prop(tp, "NextElapseUSecRealtime")); !next.IsZero() {
-		parts = append(parts, "next: "+formatRelativeTime(next))
+	if next := nextElapse(tp, now, mono); !next.IsZero() {
+		parts = append(parts, "next: "+formatRelativeTime(next, now))
 	}
 	return strings.Join(parts, ", ")
 }
 
-// calendarSpec extracts the calendar expression from a TimersCalendar value,
-// which D-Bus delivers as an array of (base, spec, next): e.g. "*-*-* 06,18:00:00".
-func calendarSpec(v interface{}) string {
-	for _, e := range timerEntries(v) {
-		if len(e) >= 2 {
-			if spec, ok := e[1].(string); ok && spec != "" {
-				return spec
-			}
-		}
-	}
-	return ""
-}
-
-// monotonicSpec renders a TimersMonotonic value (base, usec, next) as a human
-// phrase like "every 1d" or "every boot + 15min".
-func monotonicSpec(v interface{}) string {
-	for _, e := range timerEntries(v) {
+// timerSpecs are a timer's settings as its unit file writes them. D-Bus
+// gives TimersMonotonic as (base, usec, next), base being the setting with
+// USec for Sec (OnUnitActiveUSec), and TimersCalendar as (base, spec, next),
+// each list last setting first.
+func timerSpecs(tp map[string]interface{}) []string {
+	var specs []string
+	for _, e := range slices.Backward(timerEntries(tp["TimersMonotonic"])) {
 		if len(e) < 2 {
 			continue
 		}
 		base, _ := e[0].(string)
-		usec, _ := e[1].(uint64)
-		if usec == 0 {
-			continue
-		}
-		human := humanDuration(time.Duration(usec) * time.Microsecond)
-		switch {
-		case strings.HasPrefix(base, "OnBoot"):
-			return "every boot + " + human
-		case strings.HasPrefix(base, "OnUnitInactive"):
-			return "every " + human + " after idle"
-		default: // OnUnitActive, OnActive, OnStartup
-			return "every " + human
+		usec, ok := e[1].(uint64)
+		if name, cut := strings.CutSuffix(base, "USec"); cut && ok {
+			span := "infinity"
+			if usec != math.MaxUint64 {
+				span = timeSpan(time.Duration(usec) * time.Microsecond)
+			}
+			specs = append(specs, name+"Sec="+span)
 		}
 	}
-	return ""
+	for _, e := range slices.Backward(timerEntries(tp["TimersCalendar"])) {
+		if len(e) < 2 {
+			continue
+		}
+		base, _ := e[0].(string)
+		if spec, ok := e[1].(string); ok && base != "" && spec != "" {
+			specs = append(specs, base+"="+spec)
+		}
+	}
+	return specs
+}
+
+// nextElapse is when a timer next starts its unit: the sooner of its next
+// calendar time and its next monotonic one, which counts on CLOCK_MONOTONIC
+// (mono now), as systemctl list-timers reads it.
+func nextElapse(tp map[string]interface{}, now time.Time, mono time.Duration) time.Time {
+	next := usecToTime(uint64Prop(tp, "NextElapseUSecRealtime"))
+	if m := uint64Prop(tp, "NextElapseUSecMonotonic"); m != 0 && m != math.MaxUint64 && mono > 0 {
+		at := now.Add(time.Duration(m)*time.Microsecond - mono)
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return next
+}
+
+// monotonicNow is CLOCK_MONOTONIC's reading, 0 when it can't be read.
+func monotonicNow() time.Duration {
+	var ts unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts) != nil {
+		return 0
+	}
+	return time.Duration(ts.Nano())
 }
 
 // timerEntries normalizes a TimersCalendar/TimersMonotonic D-Bus value into a
@@ -409,29 +500,29 @@ func timerEntries(v interface{}) [][]interface{} {
 	return entries
 }
 
-func humanDuration(d time.Duration) string {
-	switch {
-	case d >= 24*time.Hour:
-		days := int(d / (24 * time.Hour))
-		if hrs := int(d % (24 * time.Hour) / time.Hour); hrs > 0 {
-			return fmt.Sprintf("%dd %dh", days, hrs)
-		}
-		return fmt.Sprintf("%dd", days)
-	case d >= time.Hour:
-		hrs := int(d / time.Hour)
-		if mins := int(d % time.Hour / time.Minute); mins > 0 {
-			return fmt.Sprintf("%dh %dmin", hrs, mins)
-		}
-		return fmt.Sprintf("%dh", hrs)
-	case d >= time.Minute:
-		mins := int(d / time.Minute)
-		if secs := int(d % time.Minute / time.Second); secs > 0 {
-			return fmt.Sprintf("%dmin %ds", mins, secs)
-		}
-		return fmt.Sprintf("%dmin", mins)
-	default:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
+// timeSpan writes d as systemd writes a time span (systemctl show, and the
+// units a unit file takes): every unit from years down to microseconds, so
+// the value is exact, e.g. "1d 2h 30min", "1w", "1s 500ms".
+func timeSpan(d time.Duration) string {
+	if d <= 0 {
+		return "0"
 	}
+	units := []struct {
+		name string
+		size time.Duration
+	}{
+		{"y", 31557600 * time.Second}, {"month", 2629800 * time.Second}, {"w", 7 * 24 * time.Hour},
+		{"d", 24 * time.Hour}, {"h", time.Hour}, {"min", time.Minute}, {"s", time.Second},
+		{"ms", time.Millisecond}, {"us", time.Microsecond},
+	}
+	var parts []string
+	for _, u := range units {
+		if n := d / u.size; n > 0 {
+			parts = append(parts, strconv.FormatInt(int64(n), 10)+u.name)
+			d -= n * u.size
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 // usecToTime converts a systemd microseconds-since-epoch value to a time,
@@ -459,8 +550,8 @@ func uint64Prop(m map[string]interface{}, key string) uint64 {
 }
 
 // formatRelativeTime returns a human-friendly relative time string.
-func formatRelativeTime(t time.Time) string {
-	d := time.Since(t)
+func formatRelativeTime(t, now time.Time) string {
+	d := now.Sub(t)
 	if d < 0 {
 		d = -d
 		switch {
@@ -559,6 +650,15 @@ var trackedUnit = func(pid int) string {
 
 var trackedMemo batch.Memo[int, string]
 
+// processUnits are the unit types whose cgroup holds the processes they run:
+// a mount's helper (snapfuse, sshfs from fstab) runs in its .mount, swapon in
+// its .swap, a socket's ExecStartPre in its .socket.
+var processUnits = []string{".service", ".scope", ".mount", ".swap", ".socket"}
+
+// unitFromCgroup returns the nearest unit a process's cgroup places it in,
+// and the uid of the user manager running it (-1 for the system's). A user
+// manager keeps itself in an init.scope of its own, as PID 1 does; what runs
+// it is the system's user@<uid>.service around that.
 func unitFromCgroup(data string) (string, int) {
 	lines := strings.Split(data, "\n")
 	for _, line := range lines {
@@ -575,7 +675,10 @@ func unitFromCgroup(data string) (string, int) {
 
 			for i := len(pathParts) - 1; i >= 0; i-- {
 				part := pathParts[i]
-				if strings.HasSuffix(part, ".service") || strings.HasSuffix(part, ".scope") {
+				if part == "init.scope" && userManager(pathParts[:i]) >= 0 {
+					continue
+				}
+				if slices.ContainsFunc(processUnits, func(suffix string) bool { return strings.HasSuffix(part, suffix) }) {
 					return part, userManager(pathParts[:i])
 				}
 			}

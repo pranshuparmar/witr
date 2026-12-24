@@ -87,7 +87,11 @@ func ListProcesses() ([]model.Process, error) {
 		// ps's comm (the full path on macOS, read separately so spaces
 		// survive), then the args, which mis-split paths like
 		// "/Applications/Microsoft Teams.app/...".
-		displayName := binaryBasename(executablePath(pid, pathBuf))
+		exe := executablePath(pid, pathBuf)
+		displayName := binaryBasename(exe)
+		if exe == "" {
+			exe = commMap[pid]
+		}
 		if displayName == "" {
 			displayName = binaryBasename(commMap[pid])
 		}
@@ -109,6 +113,7 @@ func ListProcesses() ([]model.Process, error) {
 			PID:           pid,
 			PPID:          ppid,
 			Command:       displayName,
+			Exe:           exe,
 			User:          user,
 			StartedAt:     started,
 			CPUPercent:    cpu,

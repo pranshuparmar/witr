@@ -3,6 +3,8 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -64,8 +67,9 @@ func buildStyles() {
 
 	placeholderStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
 
-	// noteStyle is a one-line note above the footer, cut to fit.
-	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors).PaddingLeft(1).MaxHeight(1)
+	// noteStyle is a note above the footer, wrapped onto up to maxNoteLines
+	// lines (the Locks table gives up the rows it takes) and cut past them.
+	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors).PaddingLeft(1).MaxHeight(maxNoteLines)
 
 	// The layout reserves one line for the footer: text that doesn't fit is
 	// cut rather than wrapped onto a second line.
@@ -147,6 +151,9 @@ const (
 	tabLocks
 )
 
+// tabNames are the tabs as the header names them.
+var tabNames = map[tab]string{tabProcesses: "Processes", tabPorts: "Ports", tabContainers: "Containers", tabLocks: "Locks"}
+
 type modelState int
 
 const (
@@ -166,12 +173,14 @@ const (
 type actionKind int
 
 const (
-	actionNone   actionKind = iota
-	actionKill              // SIGKILL
-	actionTerm              // SIGTERM
-	actionPause             // SIGSTOP
-	actionResume            // SIGCONT
-	actionRenice            // setpriority
+	actionNone      actionKind = iota
+	actionKill                 // SIGKILL
+	actionTerm                 // SIGTERM
+	actionHangup               // SIGHUP
+	actionInterrupt            // SIGINT
+	actionPause                // SIGSTOP
+	actionResume               // SIGCONT
+	actionRenice               // setpriority
 )
 
 type MainModel struct {
@@ -196,6 +205,7 @@ type MainModel struct {
 	containerTable     table.Model
 	containerInput     textInput
 	containers         []*model.ContainerMatch
+	containersMissing  error // proc.ListAllContainers' error
 	filteredContainers []*model.ContainerMatch
 	selectedContainer  *model.ContainerMatch
 	lockTable          table.Model
@@ -203,6 +213,8 @@ type MainModel struct {
 	locks              []*model.LockedFile
 	filteredLocks      []*model.LockedFile
 	lockNote           string // what the lock scan couldn't cover (macOS, FreeBSD)
+	lockRows           int    // the Locks table's height without a note's extra lines
+	lockHeight         int    // the height the Locks table was last given
 	statusMsg          string // transient status/error message shown in status line
 	width              int
 	height             int
@@ -257,12 +269,16 @@ type MainModel struct {
 	// detailReq numbers the detail view's reads; only the reply to the
 	// latest is shown.
 	detailReq int
+	// exitWatch numbers the signals after which witr looks whether the
+	// process has exited; only the latest one's looks go on.
+	exitWatch int
 
 	// Ancestry navigation in the side panel. treeRows maps each tree line
 	// below the label to its treePIDs index, or -1 for a line that isn't a
-	// process.
+	// process; treeTop is how many of the pane's lines come before them.
 	treePIDs      []int
 	treeRows      []int
+	treeTop       int
 	treeCursor    int
 	treeResult    *model.Result
 	treeAncestry  []model.Process
@@ -280,15 +296,28 @@ type MainModel struct {
 
 	// PID to select once the first process list arrives
 	initialPID int
+	// notes is what the status line says about the CLI targets the tab opened
+	// on doesn't show.
+	notes targetNotes
 	// initialName is the name `witr -i <name>` searches for: the first list
 	// opens on a process of that name rather than on the first row, which
 	// may only mention it in its command line.
 	initialName string
+	// namedPID is the process that name stands for when the search itself
+	// misses it: a container's program, which only the container's conmon
+	// names. It's listed until the user edits the search.
+	namedPID int
 
-	// exactName and exactPort make filters seeded from CLI targets match
-	// exactly (names with -x, ports always) until the user edits them.
+	// exactName, exactPort and exactFile make filters seeded from CLI
+	// targets match exactly (names with -x, ports and files always) until
+	// the user edits them.
 	exactName bool
 	exactPort bool
+	exactFile bool
+	// file is the file exactFile means, which the search box only shows (cut
+	// at its length limit), and fileLocks its holders' rows.
+	file      fileTarget
+	fileLocks []*model.LockedFile
 }
 
 func InitialModel(version string) MainModel {
@@ -451,19 +480,63 @@ func runError(err error) error {
 	return fmt.Errorf("error running tui: %w", err)
 }
 
+// targetNotes are the CLI targets the tab the TUI opened on doesn't show.
+type targetNotes struct {
+	// missing says why the PID to select isn't selected.
+	missing string
+	// opened are the targets each tab opened on, skipped the ones none did.
+	opened  []openedTarget
+	skipped []model.Target
+}
+
+type openedTarget struct {
+	target model.Target
+	tab    tab
+}
+
+// status is the status line's text for a TUI that opened on the tab active.
+func (n targetNotes) status(active tab) string {
+	label := func(t model.Target) string {
+		return output.SanitizeTerminalLine(string(t.Type) + " " + t.Value)
+	}
+	var parts, elsewhere, skipped []string
+	if n.missing != "" {
+		parts = append(parts, n.missing)
+	}
+	for _, o := range n.opened {
+		// A PID that's missing isn't selected in its tab either.
+		if o.tab != active && (n.missing == "" || o.target.Type != model.TargetPID) {
+			elsewhere = append(elsewhere, label(o.target)+" ("+tabNames[o.tab]+")")
+		}
+	}
+	if len(elsewhere) > 0 {
+		parts = append(parts, "In other tabs: "+strings.Join(elsewhere, ", "))
+	}
+	for _, t := range n.skipped {
+		skipped = append(skipped, label(t))
+	}
+	if len(skipped) > 0 {
+		parts = append(parts, "Interactive mode shows one target of each type; not shown: "+strings.Join(skipped, ", "))
+	}
+	return strings.Join(parts, " | ")
+}
+
 // withTargets seeds the initial tab, filter and selection from the CLI
 // targets so `witr -i` opens where a non-interactive run would have looked.
-// The TUI shows one target of each type; any others are listed in the status
-// line rather than dropped silently.
+// The TUI shows one target of each type; the status line names the ones in
+// another tab and any others, rather than dropping them silently.
 func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
-	var skipped []string
 	for _, t := range targets {
 		used := false
+		opened := func(in tab) {
+			m.notes.opened = append(m.notes.opened, openedTarget{t, in})
+			used = true
+		}
 		switch t.Type {
 		case model.TargetPID:
 			if pid, err := strconv.Atoi(t.Value); err == nil && m.initialPID == 0 {
 				m.initialPID = pid
-				used = true
+				opened(tabProcesses)
 			}
 		case model.TargetName:
 			name := strings.TrimSpace(t.Value)
@@ -473,7 +546,7 @@ func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
 				m.input.SetValue(name)
 				m.exactName = exact
 				m.initialName = name
-				used = true
+				opened(tabProcesses)
 			}
 		case model.TargetPort:
 			if m.portInput.Value() == "" {
@@ -485,28 +558,30 @@ func (m MainModel) withTargets(targets []model.Target, exact bool) MainModel {
 				m.portInput.SetValue(port)
 				m.exactPort = true
 				m.activeTab = tabPorts
-				used = true
+				opened(tabPorts)
 			}
 		case model.TargetContainer:
 			if m.containerInput.Value() == "" {
 				m.containerInput.SetValue(t.Value)
 				m.activeTab = tabContainers
-				used = true
+				opened(tabContainers)
 			}
 		case model.TargetFile:
+			// The file's holders, as --file finds them (fileHolders).
 			if locksTabEnabled && m.lockInput.Value() == "" {
-				m.lockInput.SetValue(t.Value)
+				m.file = fileTarget{arg: t.Value, path: resolvedPath(t.Value)}
+				m.lockInput.SetValue(m.file.path)
+				m.exactFile = true
+				m.showAllFiles = true
 				m.activeTab = tabLocks
-				used = true
+				opened(tabLocks)
 			}
 		}
 		if !used {
-			skipped = append(skipped, string(t.Type)+" "+t.Value)
+			m.notes.skipped = append(m.notes.skipped, t)
 		}
 	}
-	if len(skipped) > 0 {
-		m.statusMsg = "Interactive mode shows one target of each type; not shown: " + strings.Join(skipped, ", ")
-	}
+	m.statusMsg = m.notes.status(m.activeTab)
 	return m
 }
 
@@ -521,4 +596,26 @@ func (m MainModel) Init() tea.Cmd {
 		return tick
 	}
 	return tea.Batch(tick, tea.RequestBackgroundColor)
+}
+
+// resolvedPath is path made absolute with its links followed, as the
+// systems list an open file; path as it is when it can't be.
+func resolvedPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	return abs
+}
+
+// samePath reports whether two paths are the same, case ignored where the
+// usual file systems ignore it (Windows, macOS).
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }

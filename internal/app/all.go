@@ -20,6 +20,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -31,7 +32,7 @@ var allCmd = &cobra.Command{
 	Use:   "all [process name...]",
 	Short: "Explain every running process, or every one that matches",
 	Long: "witr all explains every running process at one moment, with the same answer witr gives for one process: " +
-		"what started it and what keeps it running. Names and the filter flags narrow it to the processes that match. " +
+		"what started it and what manages it. Names and the filter flags narrow it to the processes that match. " +
 		"Every output mode of witr works here too, and --summary shows the whole set at a glance.",
 	Args:    cobra.ArbitraryArgs,
 	Example: allExamples,
@@ -42,13 +43,13 @@ const allExamples = `
   # Explain every running process
   witr all
 
-  # The whole machine at a glance, grouped by what keeps each process running
+  # The whole machine at a glance, grouped by what started each process
   witr all --summary
 
   # One tree of every process, labelled with what started each one
   witr all --summary --tree
 
-  # Every process named nginx, where witr nginx would ask you to pick one
+  # Every nginx process, where witr nginx explains the one that started the rest
   witr all nginx
 
   # Every process with warnings
@@ -128,16 +129,20 @@ func (s allSpec) hasTargets() bool {
 
 func runAll(cmd *cobra.Command, args []string) error {
 	flags := appFlags{
-		short:   boolFlag(cmd, "short"),
-		tree:    boolFlag(cmd, "tree"),
-		json:    boolFlag(cmd, "json"),
-		warn:    boolFlag(cmd, "warnings"),
-		noColor: boolFlag(cmd, "no-color"),
-		verbose: boolFlag(cmd, "verbose"),
-		exact:   boolFlag(cmd, "exact"),
-		env:     boolFlag(cmd, "env"),
+		short:      boolFlag(cmd, "short"),
+		tree:       boolFlag(cmd, "tree"),
+		json:       boolFlag(cmd, "json"),
+		warn:       boolFlag(cmd, "warnings"),
+		noColor:    boolFlag(cmd, "no-color"),
+		forceColor: boolFlag(cmd, "force-color"),
+		verbose:    boolFlag(cmd, "verbose"),
+		exact:      boolFlag(cmd, "exact"),
+		env:        boolFlag(cmd, "env"),
 	}
 	view := allView(flags, boolFlag(cmd, "summary"))
+	if err := setUpColor(cmd); err != nil {
+		return allFailed(cmd, flags, view, ExitInvalidInput, err)
+	}
 	spec, err := parseAllSpec(cmd, args, flags, time.Now())
 	if err != nil {
 		return allFailed(cmd, flags, view, ExitInvalidInput, err)
@@ -150,7 +155,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 	// finding them listed, such as each container runtime's containers.
 	end := batch.Begin()
 	defer end()
-	only, matches, targetErrs, targetCode, err := resolveAllTargets(spec, flags.exact)
+	only, jobPorts, matches, targetErrs, targetCode, err := resolveAllTargets(spec, flags.exact)
 	if err != nil {
 		return allFailed(cmd, flags, view, ExitInvalidInput, err)
 	}
@@ -160,6 +165,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 		Tree:       view == output.AllTree,
 		Env:        view == output.AllEnv,
 		Only:       only,
+		JobPorts:   jobPorts,
 		Containers: matches,
 		Filter:     spec.filter,
 	}
@@ -345,6 +351,8 @@ var hiddenListeners = func() (int, []string) {
 	if err != nil {
 		return 0, nil
 	}
+	// --listening explains listeners in networks of their own too.
+	ports = append(ports, procpkg.ListOwnNetworkPorts()...)
 	n, users := 0, map[string]bool{}
 	for _, p := range ports {
 		if p.PID == 0 && p.Port > 0 && (p.State == "LISTEN" || (p.State == "OPEN" && p.RemotePort == 0)) {
@@ -391,10 +399,12 @@ func hiddenListenersNote(n int, users []string) string {
 	if n == 1 {
 		what = "1 listening socket belongs to a process"
 	}
+	// May, not will: a socket held from outside this system (another WSL
+	// distro, a VM, the kernel) has no owner here even for root.
 	if rootLacksPtrace() {
-		return what + " witr can't see" + owners + "; run witr with CAP_SYS_PTRACE to include them"
+		return what + " witr can't see" + owners + "; running witr with CAP_SYS_PTRACE may include them"
 	}
-	return what + " witr can't see" + owners + "; run witr with sudo to include them"
+	return what + " witr can't see" + owners + "; running witr with sudo may include them"
 }
 
 // allView picks the view with the main command's precedence: --env first,
@@ -472,7 +482,7 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 		// A process's owner reads as a name, or as the uid where witr
 		// couldn't name it (a user known only to the system's name
 		// services), so each form of the user matches.
-		if _, err := strconv.Atoi(u); err == nil {
+		if _, err := strconv.ParseInt(u, 10, 64); err == nil {
 			if found, err := sysbin.LookupUserID(u); err == nil {
 				spec.filter.Users = append(spec.filter.Users, found.Username)
 			}
@@ -517,10 +527,24 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 // variable (--pid "$PID") must not quietly lose the filter and match every
 // process.
 func stringsFlag(cmd *cobra.Command, name string) []string {
-	if p, ok := cmd.Flags().Lookup(name).Value.(*pathsValue); ok {
+	flag := cmd.Flags().Lookup(name)
+	if p, ok := flag.Value.(*pathsValue); ok {
 		return slices.Clone(*p) // paths as given, empty ones included
 	}
-	values, _ := cmd.Flags().GetStringSlice(name)
+	// The values as parsed: GetStringSlice reads them back through the
+	// flag's CSV text, where a value of only empty fields ("" as typed, as jq
+	// prints an empty string) comes back as no value at all.
+	var values []string
+	switch v := flag.Value.(type) {
+	case *emptyAware:
+		if s, ok := v.Value.(pflag.SliceValue); ok {
+			values = s.GetSlice()
+		}
+	case pflag.SliceValue:
+		values = v.GetSlice()
+	default:
+		values, _ = cmd.Flags().GetStringSlice(name)
+	}
 	out := make([]string, 0, len(values)+1)
 	for _, v := range values {
 		out = append(out, strings.TrimSpace(v))
@@ -653,12 +677,13 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 }
 
 // resolveAllTargets finds the processes the name, PID, port and file filters
-// match, and the containers the container filter names. A filter that finds
-// nothing becomes an error entry; code is the exit code for when none of them
-// finds anything. err is a usage error, such as a filter this OS can't do.
-func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers []pipeline.ContainerTarget, errs []model.SnapshotError, code int, err error) {
+// match, the ports launchd holds for jobs, and the containers the container
+// filter names. A filter that finds nothing becomes an error entry; code is
+// the exit code for when none of them finds anything. err is a usage error,
+// such as a filter this OS can't do.
+func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []int, containers []pipeline.ContainerTarget, errs []model.SnapshotError, code int, err error) {
 	if !spec.hasTargets() {
-		return nil, nil, nil, ExitNotFound, nil
+		return nil, nil, nil, nil, ExitNotFound, nil
 	}
 	only = map[int]bool{}
 	code = ExitNotFound
@@ -690,14 +715,14 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 
 	for _, name := range spec.names {
 		if err := resolve(model.Target{Type: model.TargetName, Value: name}); err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, nil, nil, 0, err
 		}
 	}
 	var listed map[int]bool
 	for _, pid := range spec.pids {
 		t := model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}
 		if gonePID(pid) {
-			fail(t, fmt.Sprintf("process %d does not exist", pid), ExitNotFound)
+			fail(t, procpkg.NoSuchProcess(pid), ExitNotFound)
 			continue
 		}
 		// A process the run leaves out (a kernel thread), or can't list, would
@@ -717,7 +742,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 		// As with witr --port, a port published for a container stands for
 		// the container: its forwarders (docker-proxy, Docker Desktop,
 		// rootlessport) and a port no visible process holds are explained by it.
-		pids, rerr := target.Resolve(t, exact)
+		pids, rerr := portHolders(t, exact)
 		if rerr == nil && len(pids) > 0 {
 			match, names, perr := procpkg.PublishedContainer(port, pids)
 			if match != nil {
@@ -735,33 +760,39 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, containers 
 				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
 				continue
 			}
-			if cerr != nil {
+			if cerr != nil && !runtimeDenied(cerr) {
 				fail(t, fmt.Sprintf("can't tell which container publishes port %d: %v", port, cerr), ExitInternalError)
+				continue
+			}
+			rerr = maybePublished(rerr, cerr)
+		}
+		if slices.Contains(pids, 1) && heldForJob(port) {
+			jobPorts = append(jobPorts, port)
+			if pids = slices.DeleteFunc(pids, func(pid int) bool { return pid == 1 }); len(pids) == 0 {
 				continue
 			}
 		}
 		if err := record(t, pids, rerr); err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, nil, nil, 0, err
 		}
 	}
 	for _, file := range spec.files {
 		if err := resolve(model.Target{Type: model.TargetFile, Value: file}); err != nil {
-			return nil, nil, nil, 0, err
+			return nil, nil, nil, nil, 0, err
 		}
 	}
 	for _, name := range spec.containers {
 		found, rerr := procpkg.ResolveContainer(name, exact)
-		switch {
-		case len(found) == 0 && rerr != nil:
-			fail(model.Target{Type: model.TargetContainer, Value: name}, containerTimeoutError(name, rerr).Error(), ExitInternalError)
-		case len(found) == 0:
-			fail(model.Target{Type: model.TargetContainer, Value: name}, noContainerError(name, exact).Error(), ExitNotFound)
+		if len(found) == 0 {
+			t := model.Target{Type: model.TargetContainer, Value: name}
+			brief, _, code := resolveFailure(t, noContainerError(name, exact, rerr))
+			fail(t, brief, code)
 		}
 		for _, m := range found {
 			containers = append(containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})
 		}
 	}
-	return only, containers, errs, code, nil
+	return only, jobPorts, containers, errs, code, nil
 }
 
 // unlistedPID explains a --pid that exists but isn't among the processes the
@@ -778,14 +809,20 @@ func unlistedPID(pid int) (string, int) {
 		return fmt.Sprintf("%d is a thread of process %d, which witr all explains as a whole: witr all --pid %d", pid, tgid, tgid), ExitNotFound
 	}
 	if gonePID(pid) { // exited since
-		return fmt.Sprintf("process %d does not exist", pid), ExitNotFound
+		return procpkg.NoSuchProcess(pid), ExitNotFound
 	}
 	return fmt.Sprintf("process %d exists but can't be read (insufficient permissions)", pid), ExitPermission
 }
 
-// gonePID, listedPIDs, kernelPID and threadGroup read the system for
+// gonePID, listedPIDs, kernelPID, threadGroup, portHolders and heldForJob
+// (whether launchd holds a port for a job) read the system for
 // resolveAllTargets; variables so tests needn't.
 var (
+	portHolders = target.Resolve
+	heldForJob  = func(port int) bool {
+		job, _ := source.SocketJobSource(port)
+		return job != nil
+	}
 	kernelPID   = procpkg.KernelPID
 	threadGroup = procpkg.ThreadGroup
 	gonePID     = procpkg.Gone

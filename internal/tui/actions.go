@@ -13,11 +13,17 @@ import (
 
 const actionsSupported = true
 
+// signalsSupported says the system has the hangup and interrupt signals.
+const signalsSupported = true
+
 // terminateNote is added to the Terminate prompt; SIGTERM needs no note.
 const terminateNote = ""
 
 func killProcess(pid int) error { return sendSignal(pid, syscall.SIGKILL) }
 func termProcess(pid int) error { return sendSignal(pid, syscall.SIGTERM) }
+
+func hangupProcess(pid int) error    { return sendSignal(pid, syscall.SIGHUP) }
+func interruptProcess(pid int) error { return sendSignal(pid, syscall.SIGINT) }
 
 // consoleHost is Windows' console host process; a Unix terminal has none.
 func consoleHost() int { return 0 }

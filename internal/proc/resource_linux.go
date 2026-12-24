@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,9 @@ import (
 // GetResourceContext returns resource usage context for a process
 func GetResourceContext(pid int) *model.ResourceContext {
 	ctx := &model.ResourceContext{}
-	ctx.PreventsSleep = checkPreventsSleep(pid)
+	if held := checkPreventsSleep(pid); held != 0 {
+		ctx.PreventsSleep, ctx.SleepHeld = true, held.String()
+	}
 	ctx.ThermalState = getThermalState()
 	ctx.AppNapped = getAppNapped(pid)
 
@@ -32,62 +35,64 @@ func GetResourceContext(pid int) *model.ResourceContext {
 	return ctx
 }
 
-// thermal zone info from /sys/class/thermal
-func getThermalState() string {
+// thermalZone is the sensor the Thermal line reads; a variable for tests.
+var thermalZone = "/sys/class/thermal/thermal_zone0"
 
-	path := "/sys/class/thermal/thermal_zone0/temp"
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		return ""
-	}
-	readText, err := os.ReadFile(path)
+// getThermalState reports the first thermal zone's temperature with the
+// sensor's name, "thermal_zone0 (acpitz): 48 °C". It's one sensor, not
+// necessarily the CPU's, and the kernel sets no limit witr could judge it
+// by, so it isn't rated.
+func getThermalState() string {
+	data, err := os.ReadFile(filepath.Join(thermalZone, "temp"))
 	if err != nil {
 		return ""
 	}
-	tempstr := strings.TrimSpace(string(readText))
-	temp, err := strconv.Atoi(tempstr)
+	milli, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil {
 		return ""
 	}
-	tempC := temp / 1000
-	switch {
-	case tempC > 90:
-		return fmt.Sprintf("Critical thermal pressure %d", tempC)
-	case tempC > 70:
-		return fmt.Sprintf("High thermal pressure %d", tempC)
-	case tempC > 60:
-		return fmt.Sprintf("Warm thermal state %d", tempC)
-	default:
-		return fmt.Sprintf("Normal thermal state %d", tempC)
+	zone := filepath.Base(thermalZone)
+	if kind, err := os.ReadFile(filepath.Join(thermalZone, "type")); err == nil && strings.TrimSpace(string(kind)) != "" {
+		zone += " (" + strings.TrimSpace(string(kind)) + ")"
 	}
+	return fmt.Sprintf("%s: %d °C", zone, milli/1000)
 }
 
-// checkPreventsSleep checks if a process has sleep prevention assertions
-func checkPreventsSleep(pid int) bool {
+// checkPreventsSleep says what sleep pid holds off.
+func checkPreventsSleep(pid int) sleepHold {
 	return preventsSleep(pid, inhibitorMemo.Get(struct{}{}, listInhibitors), parentOf)
 }
 
-// preventsSleep reports whether pid keeps the machine awake: it holds a
-// sleep, idle or shutdown inhibitor, or systemd-inhibit holds one for it, as
-// the command it runs (the lock is the parent's, for the command's lifetime).
-func preventsSleep(pid int, inhibitors []inhibitor, parent func(int) (int, string)) bool {
-	if holdsSleepInhibitor(inhibitors, pid) {
-		return true
+// preventsSleep says what sleep pid holds off: the sleep or idle inhibitors
+// it holds, or systemd-inhibit holds for it, as the command it runs (the lock
+// is the parent's, for the command's lifetime).
+func preventsSleep(pid int, inhibitors []inhibitor, parent func(int) (int, string)) sleepHold {
+	held := sleepInhibitors(inhibitors, pid)
+	if ppid, comm := parent(pid); ppid > 0 && comm == "systemd-inhibit" {
+		held |= sleepInhibitors(inhibitors, ppid)
 	}
-	ppid, comm := parent(pid)
-	return ppid > 0 && comm == "systemd-inhibit" && holdsSleepInhibitor(inhibitors, ppid)
+	return held
 }
 
-func holdsSleepInhibitor(inhibitors []inhibitor, pid int) bool {
+// sleepInhibitors says what sleep pid's inhibitors hold off. Only a lock in
+// block mode prevents anything: a delay lock only gives the process a moment
+// before sleep, and a shutdown lock is about shutting down.
+func sleepInhibitors(inhibitors []inhibitor, pid int) sleepHold {
+	var held sleepHold
 	for _, in := range inhibitors {
-		if int(in.PID) != pid {
+		if int(in.PID) != pid || (in.Mode != "block" && in.Mode != "block-weak") {
 			continue
 		}
-		what := strings.ToLower(in.What)
-		if strings.Contains(what, "sleep") || strings.Contains(what, "idle") || strings.Contains(what, "shutdown") {
-			return true
+		for what := range strings.SplitSeq(in.What, ":") {
+			switch what {
+			case "sleep":
+				held |= holdSystem
+			case "idle":
+				held |= holdIdle
+			}
 		}
 	}
-	return false
+	return held
 }
 
 // parentOf returns pid's parent and the parent's name, or 0 when unreadable.

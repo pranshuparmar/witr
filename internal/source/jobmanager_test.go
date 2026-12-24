@@ -1,7 +1,6 @@
 package source
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +46,24 @@ func TestDetectJobManager(t *testing.T) {
 				{PID: jobPID, Command: "backup.sh", Cmdline: "/bin/bash /opt/backup.sh"},
 			},
 			wantType: model.SourceCron, wantName: "cron", wantPID: "5000001",
+		},
+		{
+			name: "supervisord run as a module by macOS's framework Python",
+			chain: []model.Process{
+				{PID: 1, Command: "launchd"},
+				{PID: cronPID, Command: "Python", Cmdline: "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python -m supervisor.supervisord -n"},
+				{PID: jobPID, Command: "node", Cmdline: "node app.js"},
+			},
+			wantType: model.SourceSupervisor, wantName: "supervisord", wantPID: "5000001",
+		},
+		{
+			name: "supervisord behind a Python option that takes a value",
+			chain: []model.Process{
+				{PID: 1, Command: "systemd"},
+				{PID: cronPID, Command: "python3", Cmdline: "python3 -W ignore /usr/bin/supervisord -n"},
+				{PID: jobPID, Command: "node", Cmdline: "node app.js"},
+			},
+			wantType: model.SourceSupervisor, wantName: "supervisord", wantPID: "5000001",
 		},
 		{
 			name: "macOS cron job run directly",
@@ -237,9 +254,11 @@ func TestRunBy(t *testing.T) {
 		{model.Source{Type: model.SourceSystemd, Name: "init.scope"}, "", ""},
 		{model.Source{Type: model.SourceLaunchd, Name: "com.vix.cron"}, "launchd runs as com.vix.cron", "com.vix.cron"},
 		{model.Source{Type: model.SourceLaunchd, Name: "launchd"}, "", ""},
-		{model.Source{Type: model.SourceBsdRc, Name: "cron"}, "rc.d runs as cron", "cron"},
+		{model.Source{Type: model.SourceBsdRc, Name: "cron", Details: map[string]string{"service": "cron"}}, "rc.d runs as cron", "cron"},
+		// Matched by its name alone: it may have been started by hand.
+		{model.Source{Type: model.SourceBsdRc, Name: "monit"}, "rc.d runs as monit, going by the name", "monit"},
 		{model.Source{Type: model.SourceWindowsService, Name: "MyApp"}, "runs as the Windows service MyApp", "MyApp"},
-		{model.Source{Type: model.SourceSupervisor, Name: "supervisord", Details: map[string]string{"pid": "900"}}, "supervisord (pid 900) keeps running", ""},
+		{model.Source{Type: model.SourceSupervisor, Name: "supervisord", Details: map[string]string{"pid": "900"}}, "supervisord (pid 900) started", ""},
 		{model.Source{Type: model.SourceShell, Name: "bash", Description: "tmux session 'work'"}, "was started from bash (tmux session 'work')", ""},
 		{model.Source{Type: model.SourceInit, Name: "init"}, "", ""},
 		// The generic detectors find the manager itself, with no pid, where
@@ -256,31 +275,24 @@ func TestRunBy(t *testing.T) {
 }
 
 // A cron job is credited to cron before its shell, the SSH session check or
-// the init system, and doesn't warn that it isn't named after cron's service.
+// the init system.
 func TestDetectCronJob(t *testing.T) {
 	chain := []model.Process{
 		{PID: 1, Command: "systemd"},
 		{PID: cronPID, Command: "cron", Cmdline: "/usr/sbin/cron -f"},
 		{PID: childPID, Command: "cron", Cmdline: "/usr/sbin/CRON -f"},
-		{PID: jobPID, Command: "backup.sh", Cmdline: "/bin/bash /opt/backup.sh", Service: "cron.service", WorkingDir: "/root"},
+		{PID: jobPID, Command: "backup.sh", Cmdline: "/bin/bash /opt/backup.sh", Exe: "/usr/bin/bash", Service: "cron.service", WorkingDir: "/root"},
 	}
 	src := Detect(chain)
 	if src.Type != model.SourceCron || !strings.HasPrefix(src.Description, "Started by cron (pid 5000001)") {
 		t.Fatalf("Detect = %+v, want cron", src)
 	}
-	const mismatch = "Service name and process name do not match"
-	if w := Warnings(chain, 0, src.Type); slices.Contains(w, mismatch) {
-		t.Errorf("a cron job shouldn't warn %q: %v", mismatch, w)
-	}
-	if w := Warnings(chain, 0, model.SourceSystemd); !slices.Contains(w, mismatch) {
-		t.Errorf("a systemd service named unlike its process should still warn: %v", w)
-	}
 }
 
 // A cron job on FreeBSD points to /var/log/cron, where syslog sends cron's
-// messages, not rc.d's /var/log/messages.
+// messages; rc.d itself names no logs.
 func TestCronLogsOnRcD(t *testing.T) {
-	runner := model.Source{Type: model.SourceBsdRc, Name: "cron", Logs: bsdRcLogs}
+	runner := model.Source{Type: model.SourceBsdRc, Name: "cron"}
 	got := cronLogs(runner)
 	if got != "/var/log/cron" {
 		t.Errorf("cron job logs under rc.d = %q, want /var/log/cron", got)
@@ -290,16 +302,16 @@ func TestCronLogsOnRcD(t *testing.T) {
 	}
 }
 
-// A program supervisord starts in "/" by default isn't suspicious for it.
-func TestWarningsSupervisorRootWorkingDir(t *testing.T) {
+// supervisord starts programs in "/" by default, so there it's no note.
+func TestNotesSupervisorRootWorkingDir(t *testing.T) {
 	chain := []model.Process{
 		{PID: 1, Command: "systemd"},
 		{PID: cronPID, Command: "supervisord", Cmdline: "/usr/bin/python3 /usr/bin/supervisord -n"},
 		{PID: jobPID, Command: "worker", Cmdline: "/srv/worker", WorkingDir: "/"},
 	}
-	for _, w := range Warnings(chain, 0, model.SourceSupervisor) {
+	for _, w := range Notes(chain, model.SourceSupervisor) {
 		if strings.Contains(w, "working directory") {
-			t.Errorf("unexpected warning %q", w)
+			t.Errorf("unexpected note %q", w)
 		}
 	}
 }

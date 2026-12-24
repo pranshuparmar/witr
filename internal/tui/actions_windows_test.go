@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -90,6 +91,55 @@ func TestWindowsKillAndTerminate(t *testing.T) {
 	}
 }
 
+// A process Windows can't run without is neither ended nor paused: as
+// administrator witr can open some of them, and the system would crash.
+func TestWindowsCriticalProcessesAreRefused(t *testing.T) {
+	pid := startPing(t).Process.Pid
+
+	old := critical
+	defer func() { critical = old }()
+	if err := withLiveProcess(pid, 0, func(h windows.Handle) error {
+		if critical(h) {
+			t.Error("an ordinary process counts as critical")
+		}
+		// Windows does answer, so false isn't a question that failed.
+		var marked uint32
+		return windows.NtQueryInformationProcess(h, windows.ProcessBreakOnTermination,
+			unsafe.Pointer(&marked), uint32(unsafe.Sizeof(marked)), nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	critical = func(windows.Handle) bool { return true }
+	for name, act := range map[string]func(int) error{"kill": killProcess, "terminate": termProcess, "pause": pauseProcess} {
+		if err := act(pid); !errors.Is(err, errCritical) {
+			t.Errorf("%s of a critical process: %v, want it refused", name, err)
+		}
+	}
+	if proc.Gone(pid) || proc.Suspended(pid) {
+		t.Error("a refused action reached the process")
+	}
+
+	// Windows marks its session processes; only an administrator can ask.
+	proc.UseFullAccess()
+	list, err := proc.ListAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range list {
+		if !strings.EqualFold(p.Command, "csrss.exe") {
+			continue
+		}
+		if err := withLiveProcess(p.PID, 0, func(h windows.Handle) error {
+			if !old(h) {
+				t.Errorf("csrss.exe (pid %d) doesn't count as critical", p.PID)
+			}
+			return nil
+		}); err != nil {
+			t.Logf("csrss.exe: %v", err)
+		}
+	}
+}
+
 func TestWindowsPauseResume(t *testing.T) {
 	c := startPing(t)
 	pid := c.Process.Pid
@@ -111,21 +161,61 @@ func TestWindowsPauseResume(t *testing.T) {
 		t.Fatal("one resume after two pauses left the process suspended")
 	}
 
-	// Suspensions stacked by another tool are undone by one Resume too.
+	// Suspensions stacked by another tool are undone by one Resume too. The
+	// stack starts with a Pause, which suspends the threads ping starts
+	// meanwhile; a bare NtSuspendProcess can miss one.
+	if err := pauseProcess(pid); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if !waitSuspended(pid, true) {
+		t.Fatal("pause didn't suspend the process")
+	}
 	h := openHandle(t, pid, windows.PROCESS_SUSPEND_RESUME)
-	for range 3 {
+	for range 2 {
 		if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
 			t.Fatalf("NtSuspendProcess: %v", err)
 		}
-	}
-	if !waitSuspended(pid, true) {
-		t.Fatal("NtSuspendProcess didn't suspend the process")
 	}
 	if err := resumeProcess(pid); err != nil {
 		t.Fatalf("resume after three suspensions: %v", err)
 	}
 	if !waitSuspended(pid, false) {
 		t.Error("resume left a process suspended three times still suspended")
+	}
+}
+
+// Resume undoes every suspension Pause issued, even when no thread shows the
+// suspended state, as one waiting in the kernel may not.
+func TestWindowsResumeUndoesEveryPauseRound(t *testing.T) {
+	c := startPing(t)
+	pid := c.Process.Pid
+	if err := pauseProcess(pid); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	// Two more rounds, as Pause makes while a thread seems to run.
+	h := openHandle(t, pid, windows.PROCESS_SUSPEND_RESUME)
+	for range 2 {
+		if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
+			t.Fatalf("NtSuspendProcess: %v", err)
+		}
+		addSuspends(pid, 1)
+	}
+	if !waitSuspended(pid, true) {
+		t.Fatal("pause didn't suspend the process")
+	}
+
+	someThreadSuspended = func(int) bool { return false }
+	t.Cleanup(func() { someThreadSuspended = proc.SomeThreadSuspended })
+	if err := resumeProcess(pid); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); proc.SomeThreadSuspended(pid); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("resume left a thread suspended")
+		}
+	}
+	if n := takeSuspends(pid); n != 0 {
+		t.Errorf("%d suspensions still counted after Resume", n)
 	}
 }
 
@@ -159,9 +249,8 @@ func TestWindowsResumeUndoesUnevenSuspensions(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = windows.CloseHandle(th) })
 
-	h := openHandle(t, pid, windows.PROCESS_SUSPEND_RESUME)
-	if err := ntCall(procNtSuspendProcess, h, pid); err != nil {
-		t.Fatalf("NtSuspendProcess: %v", err)
+	if err := pauseProcess(pid); err != nil {
+		t.Fatalf("pause: %v", err)
 	}
 	suspendThread := windows.NewLazySystemDLL("kernel32.dll").NewProc("SuspendThread")
 	if r, _, err := suspendThread.Call(uintptr(th)); r == 0xFFFFFFFF {

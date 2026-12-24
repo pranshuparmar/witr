@@ -26,6 +26,16 @@ func actionMenuSelect(key string) (pending actionKind, closeMenu bool) {
 		return actionKill, true
 	case "t", "T":
 		return actionTerm, true
+	case "h", "H":
+		if signalsSupported {
+			return actionHangup, true
+		}
+		return actionNone, false
+	case "i", "I":
+		if signalsSupported {
+			return actionInterrupt, true
+		}
+		return actionNone, false
 	case "p", "P":
 		return actionPause, true
 	case "r", "R":

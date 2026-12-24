@@ -10,7 +10,7 @@
     "Command": "postgres",
     "Cmdline": "/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main",
     "Exe": "",
-    "StartedAt": "2026-11-29T13:59:32.436Z",
+    "StartedAt": "2026-12-17T10:52:49.13Z",
     "User": "postgres",
     "CPUPercent": 0.5,
     "MemoryRSS": 27262976,
@@ -37,17 +37,7 @@
       "RSS": 27262976,
       "VMSMB": 220,
       "RSSMB": 26,
-      "Shared": 16777216,
-      "Text": 0,
-      "Lib": 0,
-      "Data": 0,
-      "Dirty": 0
-    },
-    "IO": {
-      "ReadBytes": 0,
-      "WriteBytes": 0,
-      "ReadOps": 0,
-      "WriteOps": 0
+      "Shared": 16777216
     },
     "Children": [
       2011,
@@ -63,7 +53,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-11-14T13:59:32.436Z",
+      "StartedAt": "2026-12-02T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -76,24 +66,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2010,
@@ -101,7 +74,7 @@
       "Command": "postgres",
       "Cmdline": "/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main",
       "Exe": "",
-      "StartedAt": "2026-11-29T13:59:32.436Z",
+      "StartedAt": "2026-12-17T10:52:49.13Z",
       "User": "postgres",
       "CPUPercent": 0.5,
       "MemoryRSS": 27262976,
@@ -128,17 +101,7 @@
         "RSS": 27262976,
         "VMSMB": 220,
         "RSSMB": 26,
-        "Shared": 16777216,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
+        "Shared": 16777216
       },
       "Children": [
         2011,
@@ -154,7 +117,7 @@
       "Command": "postgres",
       "Cmdline": "postgres: 16/main: checkpointer",
       "Exe": "",
-      "StartedAt": "2026-11-29T13:59:32.436Z",
+      "StartedAt": "2026-12-17T10:52:49.13Z",
       "User": "postgres",
       "CPUPercent": 0.3,
       "MemoryRSS": 18874368,
@@ -166,25 +129,8 @@
       "Service": "",
       "Sockets": null,
       "Health": "healthy",
-      "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "Forked": "forked",
+      "ExeDeleted": false
     },
     {
       "PID": 2012,
@@ -192,7 +138,7 @@
       "Command": "postgres",
       "Cmdline": "postgres: 16/main: background writer",
       "Exe": "",
-      "StartedAt": "2026-11-29T13:59:32.436Z",
+      "StartedAt": "2026-12-17T10:52:49.13Z",
       "User": "postgres",
       "CPUPercent": 0.2,
       "MemoryRSS": 12582912,
@@ -204,25 +150,8 @@
       "Service": "",
       "Sockets": null,
       "Health": "healthy",
-      "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "Forked": "forked",
+      "ExeDeleted": false
     },
     {
       "PID": 2013,
@@ -230,7 +159,7 @@
       "Command": "postgres",
       "Cmdline": "postgres: 16/main: walwriter",
       "Exe": "",
-      "StartedAt": "2026-11-29T13:59:32.436Z",
+      "StartedAt": "2026-12-17T10:52:49.13Z",
       "User": "postgres",
       "CPUPercent": 0.1,
       "MemoryRSS": 11534336,
@@ -242,25 +171,8 @@
       "Service": "",
       "Sockets": null,
       "Health": "healthy",
-      "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "Forked": "forked",
+      "ExeDeleted": false
     }
   ],
   "Source": {
@@ -269,7 +181,9 @@
     "Description": "PostgreSQL Cluster 16-main",
     "UnitFile": "/lib/systemd/system/postgresql@.service",
     "Logs": "journalctl -u postgresql@16-main.service",
-    "Details": null
+    "Details": {
+      "Restart": "no"
+    }
   },
   "Warnings": null,
   "SocketInfo": {
@@ -277,7 +191,7 @@
     "State": "LISTEN",
     "LocalAddr": "127.0.0.1",
     "RemoteAddr": "0.0.0.0",
-    "Explanation": "The process is actively waiting for incoming connections.",
+    "Explanation": "Listening for connections",
     "Workaround": ""
   },
   "ResourceContext": {
@@ -285,8 +199,7 @@
     "PreventsSleep": false,
     "ThermalState": "",
     "AppNapped": false,
-    "CPUUsage": 0.5,
-    "MemoryUsage": 0
+    "CPUUsage": 0.5
   },
   "FileContext": null
 }

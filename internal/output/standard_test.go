@@ -83,6 +83,16 @@ func TestFormatSocket(t *testing.T) {
 			want: "127.0.0.1:9999 (? | LISTENING)",
 		},
 		{
+			name: "a listener in a network of its own",
+			s:    model.Socket{Address: "0.0.0.0", Port: 80, Protocol: "TCP", State: "LISTEN", OwnNetwork: true},
+			want: "0.0.0.0:80 (TCP | LISTENING, own network)",
+		},
+		{
+			name: "a connection from a network of its own",
+			s:    model.Socket{Address: "172.17.0.2", Port: 40000, Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "10.0.4.20", RemotePort: 443, OwnNetwork: true},
+			want: "172.17.0.2:40000 → 10.0.4.20:443 (TCP | ESTABLISHED)",
+		},
+		{
 			name: "blank state renders as ?",
 			s:    model.Socket{Address: "127.0.0.1", Port: 9999, Protocol: "TCP", State: ""},
 			want: "127.0.0.1:9999 (TCP | ?)",
@@ -289,14 +299,14 @@ func TestRenderStandardStarted(t *testing.T) {
 	}
 }
 
-// The Process line carries the health and fork tags; the source's file gets
-// the label its manager uses.
+// The Process line carries the health tag, not Forked, which only says the
+// parent isn't PID 1; the source's file gets the label its manager uses.
 func TestRenderStandardTagsAndSourceFile(t *testing.T) {
 	t.Parallel()
 
 	got := renderPlain(model.Result{Ancestry: []model.Process{{PID: 5, Command: "worker", Health: "zombie", Forked: "forked"}}})
-	if !strings.Contains(got, "Process     : worker (pid 5) [zombie] {forked}\n") {
-		t.Errorf("health and fork tags:\n%s", got)
+	if !strings.Contains(got, "Process     : worker (pid 5) [zombie]\n") {
+		t.Errorf("health tag, no fork tag:\n%s", got)
 	}
 	got = renderPlain(model.Result{Ancestry: []model.Process{{PID: 5, Command: "worker", Health: "healthy", Forked: "not-forked"}}})
 	if !strings.Contains(got, "Process     : worker (pid 5)\n") {
@@ -385,7 +395,7 @@ func TestRenderStandardLaunchdDetails(t *testing.T) {
 			Logs: "/tmp/worker.log",
 			Details: map[string]string{
 				"type": "Launch Agent", "plist": "/Users/a/Library/LaunchAgents/com.example.worker.plist",
-				"schedule": "StartInterval (every 1h)", "triggers": "RunAtLoad", "keepalive": "Yes (restarts if killed)",
+				"schedule": "StartInterval (every 1h)", "triggers": "RunAtLoad", "keepalive": "after a crash, launch only once",
 			},
 		},
 	}
@@ -394,7 +404,7 @@ func TestRenderStandardLaunchdDetails(t *testing.T) {
 		"Plist File  : /Users/a/Library/LaunchAgents/com.example.worker.plist\n" +
 		"              Type : Launch Agent\n" +
 		"              Trigger : RunAtLoad\n" +
-		"              KeepAlive : Yes (restarts if killed)\n" +
+		"              KeepAlive : after a crash, launch only once\n" +
 		"Logs        : /tmp/worker.log\n"
 	if !strings.Contains(got, want) {
 		t.Errorf("launchd Source group: want\n%s\nin\n%s", want, got)
@@ -424,5 +434,61 @@ func TestRenderStandardLaunchdDetails(t *testing.T) {
 	if !strings.Contains(got, "Schedule    : daily (backup.timer)\n") ||
 		!strings.Contains(got, "Unit File   : /etc/systemd/system/backup.service\nLogs        : journalctl -u backup.service\n") {
 		t.Errorf("systemd Source group:\n%s", got)
+	}
+}
+
+// A unit's Restart= goes in the Restarts line, as a container's policy does;
+// Restart=no, the default, doesn't.
+func TestRenderStandardSystemdRestartPolicy(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		policy string
+		count  int
+		want   string
+	}{
+		{"on-failure", 0, "Restarts    : 0 (policy: on-failure)\n"},
+		{"always", 2, "Restarts    : 2 (policy: always)\n"},
+		{"no", 1, "Restarts    : 1\n"},
+	} {
+		r := model.Result{
+			Ancestry:     []model.Process{{PID: 5, Command: "nginx"}},
+			RestartCount: tt.count,
+			Source:       model.Source{Type: model.SourceSystemd, Name: "nginx.service", Details: map[string]string{"Restart": tt.policy}},
+		}
+		if got := renderPlain(r); !strings.Contains(got, tt.want) {
+			t.Errorf("Restart=%s, %d restarts: want %q in\n%s", tt.policy, tt.count, tt.want, got)
+		}
+	}
+}
+
+// A Windows service's recovery actions get their own line in the Source
+// group, before Logs.
+func TestRenderStandardWindowsRecovery(t *testing.T) {
+	t.Parallel()
+	r := model.Result{
+		Ancestry: []model.Process{{PID: 5, Command: "nginx.exe"}},
+		Source: model.Source{
+			Type: model.SourceWindowsService, Name: "nginx", Logs: "Get-WinEvent",
+			Details: map[string]string{"recovery": "restart, restart, none"},
+		},
+	}
+	want := "Recovery    : restart, restart, none\nLogs        : Get-WinEvent\n"
+	if got := renderPlain(r); !strings.Contains(got, want) {
+		t.Errorf("want %q in\n%s", want, got)
+	}
+}
+
+// A shell source's label, when it has one, says what its program is in place
+// of the type.
+func TestRenderStandardSourceLabel(t *testing.T) {
+	t.Parallel()
+	r := model.Result{Ancestry: []model.Process{{PID: 5, Command: "worker"}}}
+	r.Source = model.Source{Type: model.SourceShell, Name: "python3", Label: "script"}
+	if got := renderPlain(r); !strings.Contains(got, "Source      : python3 (script)\n") {
+		t.Errorf("labelled source:\n%s", got)
+	}
+	r.Source = model.Source{Type: model.SourceShell, Name: "bash"}
+	if got := renderPlain(r); !strings.Contains(got, "Source      : bash (shell)\n") {
+		t.Errorf("a shell:\n%s", got)
 	}
 }

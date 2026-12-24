@@ -12,7 +12,7 @@
 // over both worlds) against scripts/check-fixtures.mjs.
 
 import { ESC } from './ansi.js';
-import { goQuote } from './parser.js';
+import { goQuote, colorConflict } from './parser.js';
 
 const MAX_DISPLAY_ITEMS = 10;
 
@@ -88,8 +88,9 @@ export class Engine {
   }
 
   // resolveName mirrors target.ResolveName: processes by name, and by command
-  // line only when none has the name; --exact matches the whole name, or a
-  // whole command-line argument or path segment of one. witr's own shell
+  // line only when none has the name; --exact matches the whole name (or the
+  // 15 characters ps shows of a longer one), or a whole command-line argument
+  // or path segment of one. witr's own shell
   // isn't matched, nor the rest of its ancestry by command line. With no
   // process, a systemd unit of that name gives its main process.
   resolveName(name, exact) {
@@ -100,7 +101,7 @@ export class Engine {
     for (const p of this.world.processes) {
       if (lower === String(p.pid) || skip.has(p.pid)) continue;
       const comm = (p.command || '').toLowerCase();
-      if (exact ? comm === lower : comm.includes(lower)) { byName.push(p.pid); continue; }
+      if (exact ? comm === lower || cutName(comm) === lower : ownName(comm).includes(lower)) { byName.push(p.pid); continue; }
       if (byName.length > 0 || nameOnly.has(p.pid)) continue;
       const cmd = (p.cmdline || '').toLowerCase();
       if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
@@ -114,29 +115,57 @@ export class Engine {
     return [...out].sort((a, b) => a - b);
   }
 
-  // resolvePorts mirrors target.ResolvePort on Linux: every process listening
-  // on the port, else every one with any socket on it; PID 1 drops out when
-  // others hold it too.
-  resolvePorts(port) {
-    const pick = (listenersOnly) => {
-      const set = new Set();
+  // portHolders mirrors target.portHolders on Linux: the sockets listening
+  // on the port, else every socket on it, each with the processes holding
+  // it (the world names a socket by its addresses and state), leaving out
+  // those in a network of their own (a container's: ownNetwork). A manager that
+  // hands a socket on (systemd, PID 1 named init, socketPassers) drops out
+  // when another holder remains (dropPassers).
+  portHolders(port) {
+    const sockets = (listenersOnly) => {
+      const groups = new Map();
       for (const p of this.world.processes) {
         for (const s of p.sockets || []) {
-          if (s.port !== port) continue;
-          if (!listenersOnly || listeningSocket(s)) set.add(p.pid);
+          if (s.ownNetwork || s.port !== port || (listenersOnly && !listeningSocket(s))) continue;
+          const key = [s.protocol, s.address, s.state, s.remoteAddress || '', s.remotePort || ''].join('|');
+          if (!groups.has(key)) groups.set(key, []);
+          if (!groups.get(key).includes(p.pid)) groups.get(key).push(p.pid);
         }
       }
-      return set;
+      return groups;
     };
-    let set = pick(true);
-    if (set.size === 0) set = pick(false);
-    const out = [...set].filter((pid) => !(set.size > 1 && pid === 1));
-    return out.sort((a, b) => a - b);
+    let groups = sockets(true);
+    if (groups.size === 0) groups = sockets(false);
+    const passes = (pid) => {
+      const p = this.procByPid.get(pid) || {};
+      return p.command === 'systemd' || (pid === 1 && p.command === 'init') || SOCKET_PASSERS.has(commandProgram(p.cmdline || ''));
+    };
+    return [...groups.values()].map((group) => (group.some((pid) => !passes(pid)) ? group.filter((pid) => !passes(pid)) : group));
+  }
+
+  // resolvePorts mirrors target.ResolvePort: of each socket's holders, the
+  // ones no other holder of it started (socketOwners): a forking server's
+  // master, not its workers.
+  resolvePorts(port) {
+    const startedBy = (pid, group) => {
+      const seen = new Set([pid]);
+      for (let p = (this.procByPid.get(pid) || {}).ppid; p > 0 && !seen.has(p); p = (this.procByPid.get(p) || {}).ppid) {
+        if (group.includes(p)) return true;
+        seen.add(p);
+      }
+      return false;
+    };
+    const out = new Set();
+    for (const group of this.portHolders(port)) {
+      for (const pid of group) if (!startedBy(pid, group)) out.add(pid);
+    }
+    return [...out].sort((a, b) => a - b);
   }
 
   // resolveFile mirrors target.ResolveFile: the path made absolute against
-  // the working directory, every process holding it (a lock or any open
-  // descriptor, as /proc/*/fd shows), and why none does.
+  // the working directory, every process holding it (a lock, any open
+  // descriptor, as /proc/*/fd shows, or running it as its program), and why
+  // none does.
   // Returns { pids, abs, error }.
   resolveFile(path, cwd) {
     const abs = cleanPath(path.startsWith('/') ? path : `${cwd || `/home/${this.world.promptUser}`}/${path}`);
@@ -144,6 +173,7 @@ export class Engine {
     for (const l of this.world.locks || []) if (l.path === abs) set.add(l.pid);
     for (const o of this.world.openFiles || []) if (o.path === abs) set.add(o.pid);
     for (const p of this.world.processes) {
+      if (p.exe === abs && !p.exeDeleted) set.add(p.pid);
       for (const lf of p.lockedFiles || []) {
         if (lf.replace(/\s*\([^)]*\)\s*$/, '') === abs) set.add(p.pid);
       }
@@ -243,6 +273,7 @@ export class Engine {
       source,
       restartCount,
       warnings: proc.warnings || [],
+      notes: proc.notes || [],
       container,
       verbose,
       socketInfo: null,
@@ -277,15 +308,17 @@ export class Engine {
     const states = [];
     for (const p of this.world.processes) {
       for (const s of p.sockets || []) {
-        if (s.port !== port || !(s.protocol || '').toUpperCase().startsWith('TCP')) continue;
+        if (s.ownNetwork || s.port !== port || !(s.protocol || '').toUpperCase().startsWith('TCP')) continue;
         const remote = s.remoteAddress || ((s.address || '').includes(':') ? '::' : '0.0.0.0');
         states.push({ port, state: s.state, localAddr: s.address, remoteAddr: remote });
       }
     }
     if (states.length === 0) return null;
-    const info = states.find((s) => ['TIME_WAIT', 'CLOSE_WAIT', 'FIN_WAIT_1', 'FIN_WAIT_2'].includes(s.state))
-      || states.find((s) => s.state === 'LISTEN') || states[0];
-    return { ...info, ...SOCKET_STATES[info.state] };
+    // proc.PickSocketState: the listener, else a closed connection still
+    // holding the port, else the first.
+    const info = states.find((s) => s.state === 'LISTEN')
+      || states.find((s) => ['TIME_WAIT', 'CLOSE_WAIT', 'FIN_WAIT_1', 'FIN_WAIT_2'].includes(s.state)) || states[0];
+    return { ...info, ...explainSocketState(info.state) };
   }
 
   // ---- time (started.go) ------------------------------------------------
@@ -370,36 +403,162 @@ export class Engine {
       return this.report(t, ctx, notFound, EXIT.NOT_FOUND);
     }
 
-    if (pids.length > 1) {
-      if (flags.json) {
-        return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${pids.length} results)`, pids.map((pid) => this.processMatch(pid)))), exit: EXIT.INVALID_INPUT };
+    // Matches of one program are explained by the process that started the
+    // rest, or for workers left on a port by a master that exited, by the
+    // first of them; only separate programs are listed to pick from.
+    let pid = pids[0];
+    let under = [];
+    if (this.needsGroup(t, pids)) {
+      const groups = this.group(t, pids);
+      if (groups.length > 1) {
+        if (flags.json) {
+          const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u, g.sharesSocket), Under: g.pid }))]);
+          return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches)), exit: EXIT.INVALID_INPUT };
+        }
+        const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
+        return { text: this.printMultiMatch(groups, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
       }
-      const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
-      return { text: this.printMultiMatch(pids, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
+      pid = groups[0].pid;
+      under = groups[0].under.map((u) => this.processMatch(u, groups[0].sharesSocket));
     }
 
-    const pid = pids[0];
     if (!this.procByPid.has(pid)) return this.report(t, ctx, `process ${pid} does not exist`, EXIT.NOT_FOUND);
-    if (flags.env) return this.renderEnv(t, pid, ctx);
+    if (flags.env) return this.renderEnv(t, pid, ctx, under);
     const r = this.buildResult(pid, { verbose: flags.verbose, tree: flags.tree, target: t });
+    r.alsoMatched = under;
     if (t.type === 'port') r.socketInfo = this.socketState(parseInt(value, 10));
     return this.renderResult(r, ctx);
   }
 
   // processMatch is app.processMatch, one candidate of an ambiguous target.
-  processMatch(pid) {
+  processMatch(pid, sharesSocket = false) {
     const p = this.procByPid.get(pid);
-    return { PID: pid, Command: p ? p.command : 'unknown', Cmdline: p ? p.cmdline || '' : '' };
+    const m = { PID: pid, Command: p ? p.command : 'unknown', Cmdline: p ? p.cmdline || '' : '' };
+    return sharesSocket ? { ...m, SharesSocket: true } : m;
   }
 
-  // renderEnv mirrors app.renderEnv: the environment of pid, for --env.
-  renderEnv(t, pid, ctx) {
+  // needsGroup mirrors target.NeedsGroup: several matches, or a container's
+  // conmon alone.
+  needsGroup(t, pids) {
+    if (pids.length !== 1 || t.type !== 'name') return pids.length > 1;
+    return firstProgram(splitWords((this.procByPid.get(pids[0]) || {}).cmdline || '')) === 'conmon';
+  }
+
+  // group mirrors target.Group: the processes a target matched, sorted into
+  // separate programs, each {pid, under, sharesSocket}.
+  group(t, pids) {
+    if (t.type === 'port') return this.groupOwners(pids, this.portHolders(parseInt(t.value, 10)));
+    return this.groupMatches(pids, t.type === 'name' ? String(t.value).trim() : '');
+  }
+
+  // groupOwners mirrors target.GroupOwners: a port's owners that hold one
+  // socket, with the same parent and name, are what a master that exited (or
+  // closed its own copy) left behind, so one match.
+  groupOwners(pids, holders) {
+    const out = [];
+    for (const pid of pids) {
+      const p = this.procByPid.get(pid);
+      const g = p && out.find((m) => {
+        const q = this.procByPid.get(m.pid);
+        return q && q.ppid === p.ppid && q.command === p.command && holders.some((h) => h.includes(m.pid) && h.includes(pid));
+      });
+      if (!g) out.push({ pid, under: [] });
+      else { g.under.push(pid); g.sharesSocket = true; }
+    }
+    return out;
+  }
+
+  // groupMatches mirrors target.GroupMatches: a match another match started
+  // goes under that one. Nothing goes under an init system, a process
+  // manager, or a shell or wrapper, unless the shell runs a script of the
+  // name looked up; one that only carries the name for the match it started
+  // (sh -c "devserver", flock /tmp/lock python3 app.py, conmon -n app) is left
+  // out.
+  groupMatches(pids, query) {
+    const lower = query.toLowerCase();
+    const carrier = new Set();
+    if (lower !== '') pids = this.containerPrograms(pids, lower, carrier);
+    const matched = new Set(pids);
+    const parent = (pid) => {
+      const p = this.procByPid.get(pid);
+      return p && p.ppid !== pid && matched.has(p.ppid) && this.procByPid.has(p.ppid) ? p.ppid : null;
+    };
+    const separate = new Set();
+    for (const pid of new Set(pids.map(parent).filter((p) => p !== null))) {
+      const p = this.procByPid.get(pid);
+      const name = programName(p.command);
+      const cmdline = p.cmdline || '';
+      const named = lower === '' || name.includes(lower) || (!LAUNCHERS.has(name) && scriptOf(splitWords(cmdline)).includes(lower));
+      if (!LAUNCHERS.has(name)) {
+        const matches = pids.filter((m) => parent(m) === pid);
+        if (STARTS_OTHERS.has(name) || managesOthers(cmdline)) separate.add(pid);
+        else if (!named && (carriesName(name, cmdline) || (matches.length === 1 && runsCommand(cmdline, this.procByPid.get(matches[0]).cmdline || '')))) carrier.add(pid);
+      } else if (named) separate.add(pid);
+      else if (!shellScript(name, cmdline).toLowerCase().includes(lower)) carrier.add(pid);
+    }
+    const top = (pid) => {
+      const seen = new Set([pid]);
+      for (let pp = parent(pid); pp !== null && !seen.has(pp) && !separate.has(pp); pp = parent(pp)) {
+        seen.add(pp);
+        if (!carrier.has(pp)) pid = pp;
+      }
+      return pid;
+    };
+    const groups = new Map();
+    for (const pid of pids) {
+      if (carrier.has(pid)) continue;
+      const at = top(pid);
+      if (!groups.has(at)) groups.set(at, { pid: at, under: [] });
+      if (at !== pid) groups.get(at).under.push(pid);
+    }
+    return [...groups.values()];
+  }
+
+  // containerPrograms mirrors target.containerPrograms: pids with the main
+  // program of each container whose name holds lower and whose conmon matched.
+  // The conmons of programs `podman exec` started there become carriers.
+  containerPrograms(pids, lower, carrier) {
+    const out = [];
+    const execs = [];
+    const found = new Set();
+    for (const pid of pids) {
+      out.push(pid);
+      const p = this.procByPid.get(pid);
+      if (!p || programName(p.command) !== 'conmon') continue;
+      const words = splitWords(p.cmdline || '');
+      const flag = (short, long) => {
+        for (let i = 0; i < words.length; i++) {
+          if ((words[i] === short || words[i] === long) && i + 1 < words.length) return words[i + 1];
+          for (const f of [short, long]) if (words[i].startsWith(`${f}=`)) return words[i].slice(f.length + 1);
+        }
+        return '';
+      };
+      const id = flag('-c', '--cid');
+      const session = flag('-u', '--cuuid');
+      if (!flag('-n', '--name').toLowerCase().includes(lower)) continue;
+      if (session !== '' && session !== id) { execs.push({ pid, id }); continue; }
+      const started = this.world.processes.filter((c) => c.ppid === pid && c.pid !== pid);
+      if (started.length === 0) continue;
+      const main = started.reduce((a, b) => {
+        const [at, bt] = [this.startedAtMs(a), this.startedAtMs(b)];
+        return bt < at || (bt === at && b.pid < a.pid) ? b : a;
+      });
+      found.add(id);
+      if (!pids.includes(main.pid)) out.push(main.pid);
+    }
+    for (const e of execs) if (found.has(e.id)) carrier.add(e.pid);
+    return out;
+  }
+
+  // renderEnv mirrors app.renderEnv: the environment of pid, for --env, with
+  // the target's other matches that belong to it.
+  renderEnv(t, pid, ctx, under = []) {
     const proc = this.procByPid.get(pid);
     // An environment witr isn't allowed to read is not an empty one.
     if (!this.envReadable(proc)) {
       return this.report(t, ctx, `can't read the environment of process ${pid} (insufficient permissions)`, EXIT.PERMISSION);
     }
-    const r = { target: t, process: proc, ancestry: [proc] };
+    const r = { target: t, process: proc, ancestry: [proc], alsoMatched: under };
     if (ctx.flags.json) return { text: this.emit(ctx, toEnvJSON(r, t)), exit: EXIT.OK };
     return { text: renderEnvOnly(r, ctx.flags.color), exit: EXIT.OK };
   }
@@ -455,7 +614,7 @@ export class Engine {
     }
     let text;
     if (flags.warnings) text = renderWarnings(r, flags.color);
-    else if (flags.tree) text = renderTree(r, flags.color);
+    else if (flags.tree) text = renderTree(r, flags.color) + ((r.alsoMatched || []).some((m) => m.SharesSocket) ? alsoMatchedLine(r, flags.color) : '');
     else if (flags.short) text = renderShort(r, flags.color);
     else text = this.renderStandard(r, flags.color, flags.verbose);
     return { text, exit: exitFor(r) };
@@ -474,15 +633,16 @@ export class Engine {
     return { text: renderContainerFallback(label, match, flags.color, flags.verbose, this), exit };
   }
 
-  printMultiMatch(pids, color, hint, everyHint) {
+  printMultiMatch(groups, color, hint, everyHint) {
     let s = 'Multiple matching processes found:\n\n';
-    pids.forEach((pid, i) => {
+    groups.forEach(({ pid, under, sharesSocket }, i) => {
       const m = this.processMatch(pid);
       const cmdline = commandLine(m.Cmdline);
+      const more = under.length > 0 ? `, and ${under.length} ${sharesSocket ? 'more sharing its socket' : 'under it'} (${pidList(under)})` : '';
       if (color) {
-        s += `[${i + 1}] ${ESC.green}${m.Command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})\n    ${cmdline}\n`;
+        s += `[${i + 1}] ${ESC.green}${m.Command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})${more}\n    ${cmdline}\n`;
       } else {
-        s += `[${i + 1}] ${m.Command} (pid ${pid})\n    ${cmdline}\n`;
+        s += `[${i + 1}] ${m.Command} (pid ${pid})${more}\n    ${cmdline}\n`;
       }
     });
     s += '\nRe-run with:\n';
@@ -505,17 +665,15 @@ export class Engine {
       ? `${ESC.blue}Target${ESC.reset}      : ${targetName}\n\n`
       : `Target      : ${targetName}\n\n`;
 
-    // Process line + health/forked tags.
+    // Process line + health tag (Forked is JSON only).
     o += color
       ? `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})`
       : `Process     : ${proc.command} (pid ${proc.pid})`;
     if (proc.health && proc.health !== 'healthy') {
       o += color ? ` ${ESC.red}[${proc.health}]${ESC.reset}` : ` [${proc.health}]`;
     }
-    if (proc.forked === 'forked') {
-      o += color ? ` ${ESC.dimYellow}{forked}${ESC.reset}` : ` {forked}`;
-    }
     o += '\n';
+    o += alsoMatchedLine(r, color);
 
     if (proc.user && proc.user !== 'unknown') {
       const user = proc.user + integrityNote(proc.integrityLevel);
@@ -524,7 +682,8 @@ export class Engine {
     const security = securityLabel(proc);
     if (security) o += color ? `${ESC.blue}Security${ESC.reset}    : ${security}\n` : `Security    : ${security}\n`;
     if (proc.container) {
-      o += color ? `${ESC.blue}Container${ESC.reset}   : ${proc.container}\n` : `Container   : ${proc.container}\n`;
+      const line = containerLine(proc);
+      o += color ? `${ESC.blue}Container${ESC.reset}   : ${line}\n` : `Container   : ${line}\n`;
     }
     if (r.container) {
       const c = r.container;
@@ -543,7 +702,11 @@ export class Engine {
     const startVal = abs ? `${rel} (${abs})` : rel;
     o += color ? `${ESC.magenta}Started${ESC.reset}     : ${startVal}\n` : `Started     : ${startVal}\n`;
 
-    const restarts = restartsValue(r.restartCount, r.container ? r.container.restartPolicy : '');
+    // With the unit's Restart= or the container's restart policy.
+    let policy = '';
+    if (r.source.type === 'systemd') policy = (r.source.details && r.source.details.Restart) || '';
+    else if (r.container) policy = r.container.restartPolicy;
+    const restarts = restartsValue(r.restartCount, policy);
     if (restarts) {
       o += color ? `${ESC.magenta}Restarts${ESC.reset}    : ${restarts}\n` : `Restarts    : ${restarts}\n`;
     }
@@ -570,14 +733,9 @@ export class Engine {
     });
     o += '\n\n';
 
-    // Source.
+    // Source
     const label = r.source.type;
-    const name = r.source.name;
-    if (name && name !== label) {
-      o += color ? `${ESC.cyan}Source${ESC.reset}      : ${name} (${label})\n` : `Source      : ${name} (${label})\n`;
-    } else {
-      o += color ? `${ESC.cyan}Source${ESC.reset}      : ${label}\n` : `Source      : ${label}\n`;
-    }
+    o += color ? `${ESC.cyan}Source${ESC.reset}      : ${sourceName(r.source)}\n` : `Source      : ${sourceName(r.source)}\n`;
     if (r.source.description) {
       o += color ? `${ESC.cyan}Description${ESC.reset} : ${r.source.description}\n` : `Description : ${r.source.description}\n`;
     }
@@ -597,6 +755,10 @@ export class Engine {
       if (val === undefined || (key === 'plist' && val === r.source.unitFile)) continue;
       const lbl = ' '.repeat(14) + dl;
       o += color ? `${ESC.dim}${lbl}${ESC.reset} : ${val}\n` : `${lbl} : ${val}\n`;
+    }
+    // A Windows service's stored recovery actions, one for each failure.
+    if (details.recovery) {
+      o += color ? `${ESC.cyan}Recovery${ESC.reset}    : ${details.recovery}\n` : `Recovery    : ${details.recovery}\n`;
     }
     o += logsLine(sourceLogs(r), color);
 
@@ -626,6 +788,8 @@ export class Engine {
       o += `              ... and ${rows.length - MAX_DISPLAY_ITEMS} more\n`;
     }
 
+    if (r.notes.length) o += '\n' + notesLine(r.notes, color);
+
     // Warnings.
     if (r.warnings.length > 0) {
       o += color ? `\n${ESC.red}Warnings${ESC.reset}    :\n` : `\nWarnings    :\n`;
@@ -642,7 +806,7 @@ export class Engine {
     // The resource context: on Linux, the CPU averaged over the process's
     // life (the playground's machines have no sleep or thermal data).
     if (r.resourceContext) {
-      const cpu = r.resourceContext.cpuUsage.toFixed(1);
+      const cpu = goFixed(r.resourceContext.cpuUsage, 1);
       if (!color) o += `CPU (avg)   : ${cpu}%\n`;
       else if (r.resourceContext.cpuUsage > 70) o += `${ESC.red}CPU (avg)${ESC.reset}   : ${ESC.dimYellow}${cpu}%${ESC.reset}\n`;
       else o += `${ESC.green}CPU (avg)${ESC.reset}   : ${cpu}%\n`;
@@ -677,11 +841,11 @@ export class Engine {
     } else if (proc.openFiles > 0 && proc.fileLimit > 0) {
       const pct = (proc.openFiles / proc.fileLimit) * 100;
       if (color && pct > 80) {
-        o += `\n${ESC.red}Open Files${ESC.reset}  : ${ESC.dimYellow}${proc.openFiles} of ${proc.fileLimit} (${pct.toFixed(0)}%)${ESC.reset}\n`;
+        o += `\n${ESC.red}Open Files${ESC.reset}  : ${ESC.dimYellow}${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)${ESC.reset}\n`;
       } else {
         o += color
-          ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles} of ${proc.fileLimit} (${pct.toFixed(0)}%)\n`
-          : `\nOpen Files  : ${proc.openFiles} of ${proc.fileLimit} (${pct.toFixed(0)}%)\n`;
+          ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)\n`
+          : `\nOpen Files  : ${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)\n`;
       }
     }
     if (locked.length > 0) {
@@ -733,6 +897,7 @@ export class Engine {
     const view = allView(flags);
     let spec;
     try {
+      if (colorConflict(flags)) throw new Error(colorConflict(flags));
       spec = allSpec(targets, flags, filters, this.now(), this.world.uids || {});
     } catch (e) {
       // As allFailed: with --json, the snapshot document with the reason in
@@ -881,7 +1046,7 @@ function exitFor(r) {
 function parentGap(chain, i) {
   const p = chain[i];
   if (!p.parentExited) return '';
-  if (i === 0 && p.ppid > 0) return `? (parent pid ${p.ppid} exited)`;
+  if (i === 0 && p.ppid > 1) return `? (parent pid ${p.ppid} exited)`;
   return '? (original parent exited)';
 }
 
@@ -984,22 +1149,53 @@ function printChildren(root, children, color) {
   return o;
 }
 
+// pidList mirrors output.pidList: the first 10 PIDs and how many more.
+function pidList(pids) {
+  const more = pids.length - 10;
+  return `pid ${pids.slice(0, 10).join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+}
+
+// alsoMatchedLine mirrors output.printAlsoMatched: the target's other matches
+// that belong to the process shown, or "".
+function alsoMatchedLine(r, color) {
+  const under = r.alsoMatched || [];
+  if (under.length === 0) return '';
+  const name = under[0].Command && under.every((m) => m.Command === under[0].Command) ? `${under[0].Command} ` : '';
+  const noun = under.length === 1 ? 'process' : 'processes';
+  const pids = pidList(under.map((m) => m.PID));
+  const proc = r.ancestry && r.ancestry[r.ancestry.length - 1];
+  const line = under[0].SharesSocket
+    ? `${under.length} more ${proc && proc.parentExited ? 'orphaned ' : ''}${name}${noun} sharing its socket (${pids})`
+    : `${under.length} ${name}${noun} under it (${pids})`;
+  return color ? `${ESC.blue}Also matched${ESC.reset}: ${line}\n` : `Also matched: ${line}\n`;
+}
+
 function renderWarnings(r, color) {
   let o = '';
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   if (color) {
     o += `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})\n`;
+    o += alsoMatchedLine(r, color);
     o += `${ESC.blue}Command${ESC.reset}     : ${commandLine(proc.cmdline || proc.command)}\n`;
   } else {
     o += `Process     : ${proc.command} (pid ${proc.pid})\n`;
+    o += alsoMatchedLine(r, color);
     o += `Command     : ${commandLine(proc.cmdline || proc.command)}\n`;
   }
   if (r.warnings.length === 0) {
-    return o + (color ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings.${ESC.reset}\n` : `Warnings    : No warnings.\n`);
+    o += color ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings.${ESC.reset}\n` : `Warnings    : No warnings.\n`;
+    return o + notesLine(r.notes, color);
   }
   o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
   for (const w of r.warnings) o += `  • ${w}\n`;
-  return o;
+  return o + notesLine(r.notes, color);
+}
+
+// notesLine mirrors output.printNotes: a result's notes on one line, or "".
+function notesLine(notes, color) {
+  if (!notes || notes.length === 0) return '';
+  const line = notes.join(', ');
+  return color ? `${ESC.dimYellow}Notes${ESC.reset}       : ${line}\n` : `Notes       : ${line}\n`;
 }
 
 function renderEnvOnly(r, color) {
@@ -1011,6 +1207,7 @@ function renderEnvOnly(r, color) {
   } else {
     o += `Process     : ${name} (pid ${r.process.pid})\n`;
   }
+  o += alsoMatchedLine(r, color);
   o += color ? `${ESC.blue}Command${ESC.reset}     : ${commandLine(r.process.cmdline)}\n` : `Command     : ${commandLine(r.process.cmdline)}\n`;
   const env = r.process.env || [];
   if (env.length > 0) {
@@ -1043,11 +1240,18 @@ function containerLogsCommand(runtime, name, id) {
   return '';
 }
 
+// containerLogs mirrors ContainerMatch.LogsCommand: none for a container
+// whose runtime keeps no logs (logDriver none, passthrough).
+function containerLogs(m) {
+  if (['none', 'passthrough', 'passthrough-tty'].includes(m.logDriver)) return '';
+  return containerLogsCommand(m.runtime, m.name, m.id);
+}
+
 // sourceLogs is Source.Logs: a container's comes from its runtime, as in
 // pipeline.AnalyzePID; other sources carry it.
 function sourceLogs(r) {
   if (r.source.type === 'container') {
-    return r.container ? containerLogsCommand(r.container.runtime, r.container.name, r.container.id) : '';
+    return r.container ? containerLogs(r.container) : '';
   }
   return r.source.logs || '';
 }
@@ -1126,9 +1330,11 @@ function renderContainerFallback(label, m, color, verbose, engine) {
   o += chainInline(containerChain(m), color) + '\n';
 
   o += color ? `\n${ESC.cyan}Source${ESC.reset}      : ${containerSourceLabel(m)}\n` : `\nSource      : ${containerSourceLabel(m)}\n`;
-  o += logsLine(containerLogsCommand(m.runtime, m.name, m.id), color);
+  o += logsLine(containerLogs(m), color);
 
   if (m.ports) o += containerSockets(m.ports, color);
+
+  if (containerNotes(m).length) o += '\n' + notesLine(containerNotes(m), color);
 
   const warnings = containerWarnings(m);
   if (warnings.length) {
@@ -1151,8 +1357,12 @@ function renderContainerFallback(label, m, color, verbose, engine) {
 function containerWarnings(m) {
   const w = [];
   if ((m.restartCount || 0) > 5) w.push(`Container has restarted ${m.restartCount} times`);
-  if ((m.runtime === 'docker' || m.runtime === 'podman') && !m.health) w.push('Container has no healthcheck configured');
   return w;
+}
+
+// containerNotes mirrors source.ContainerNotes, for the same view.
+function containerNotes(m) {
+  return (m.runtime === 'docker' || m.runtime === 'podman') && !m.health ? ['no container healthcheck'] : [];
 }
 
 // integrityNote and securityLabel mirror the output helpers of the same name.
@@ -1194,6 +1404,15 @@ function formatContainerLine(m) {
   const tag = containerStateTag(m);
   if (tag) s += ` [${tag}]`;
   return s;
+}
+
+// containerLine mirrors output.containerLine: the container's name with the
+// ID, unless the name already holds it.
+function containerLine(p) {
+  const id = shortContainerID(p.containerId || '');
+  if (!id || p.containerRuntime === 'lxc' || p.container.split(/[ (),]+/).includes(id)) return p.container;
+  if (p.container.endsWith(')')) return `${p.container.slice(0, -1)}, id ${id})`;
+  return `${p.container} (id ${id})`;
 }
 
 // failure mirrors app.reportFailure: JSON gets the {Target, Error} entry with
@@ -1285,11 +1504,11 @@ function renderContainerWarnings(m, color) {
   if (!warnings.length) {
     return o + (color
       ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings (workload process not visible).${ESC.reset}\n`
-      : `Warnings    : No warnings (workload process not visible).\n`);
+      : `Warnings    : No warnings (workload process not visible).\n`) + notesLine(containerNotes(m), color);
   }
   o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
   for (const w of warnings) o += `  • ${w}\n`;
-  return o;
+  return o + notesLine(containerNotes(m), color);
 }
 
 // ---- JSON (json.go, docker.go) ---------------------------------------
@@ -1341,6 +1560,7 @@ function socketJSON(s) {
   const o = { Inode: '', Port: s.port, Address: s.address || '', State: s.state || '', Protocol: s.protocol || '' };
   if (s.remoteAddress) o.RemoteAddress = s.remoteAddress;
   if (s.remotePort) o.RemotePort = s.remotePort;
+  if (s.ownNetwork) o.OwnNetwork = true;
   return o;
 }
 
@@ -1350,7 +1570,7 @@ function socketJSON(s) {
 function processJSON(p, engine, extended = null) {
   const mem = p.memory || {};
   const memTotal = engine.world.memTotalBytes || 0;
-  const o = { PID: p.pid, PPID: p.ppid, Command: p.command, Cmdline: p.cmdline || '', Exe: '' };
+  const o = { PID: p.pid, PPID: p.ppid, Command: p.command, Cmdline: p.cmdline || '', Exe: p.exe || '' };
   if (p.startedAgo) o.StartedAt = rfc3339(engine.now() - p.startedAgo * 1000);
   Object.assign(o, {
     User: p.user || '',
@@ -1367,24 +1587,28 @@ function processJSON(p, engine, extended = null) {
   if (p.containerId) o.ContainerID = p.containerId;
   o.Sockets = (p.sockets || []).length ? p.sockets.map(socketJSON) : null;
   o.Health = p.health || 'healthy';
-  o.Forked = p.forked || 'not-forked';
+  o.Forked = p.forked || (p.ppid !== 1 && p.command !== 'systemd' ? 'forked' : 'not-forked');
   if (p.parentExited) o.ParentExited = true;
-  o.ExeDeleted = false;
+  o.ExeDeleted = !!p.exeDeleted;
   if ((p.capabilities || []).length) o.Capabilities = p.capabilities;
   if (p.securityModule) o.SecurityModule = p.securityModule;
   if (p.securityLabel) o.SecurityLabel = p.securityLabel;
   if (p.integrityLevel) o.IntegrityLevel = p.integrityLevel;
-  const m = extended ? mem : {};
-  const vms = m.vms || 0;
-  const rss = m.rss || 0;
-  o.Memory = {
-    VMS: vms, RSS: rss,
-    VMSMB: vms / (1024 * 1024), RSSMB: rss / (1024 * 1024),
-    Shared: m.shared || 0, Text: m.text || 0, Lib: 0, Data: m.data || 0, Dirty: m.dirty || 0,
-  };
-  const io = (extended && p.io) || {};
-  o.IO = { ReadBytes: io.readBytes || 0, WriteBytes: io.writeBytes || 0, ReadOps: io.readOps || 0, WriteOps: io.writeOps || 0 };
   if (extended) {
+    // What wasn't read is left out; a 0 that was read stays.
+    const given = (obj) => Object.fromEntries(Object.entries(obj).filter(([, v]) => v != null));
+    if (p.memory) {
+      const vms = mem.vms || 0;
+      const rss = mem.rss || 0;
+      o.Memory = {
+        VMS: vms, RSS: rss, VMSMB: vms / (1024 * 1024), RSSMB: rss / (1024 * 1024),
+        ...given({ Shared: mem.shared, Text: mem.text, Data: mem.data, Dirty: mem.dirty || null }),
+      };
+    }
+    if (p.io) {
+      const io = p.io;
+      o.IO = { ReadBytes: io.readBytes || 0, WriteBytes: io.writeBytes || 0, ...given({ ReadOps: io.readOps, WriteOps: io.writeOps }) };
+    }
     if (p.fdCount) o.FDCount = p.fdCount;
     if (p.fdLimit) o.FDLimit = p.fdLimit;
     if (extended.children.length) o.Children = extended.children.map((c) => c.pid);
@@ -1429,11 +1653,13 @@ function resultObject(r, engine) {
     UnitFile: r.source.unitFile || '', Logs: sourceLogs(r), Details: sortedMap(r.source.details),
   };
   o.Warnings = r.warnings.length ? r.warnings : null;
+  if (r.notes.length) o.Notes = r.notes;
+  Object.assign(o, alsoEntry(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;
   o.SocketInfo = si ? { Port: si.port, State: si.state, LocalAddr: si.localAddr || '', RemoteAddr: si.remoteAddr || '', Explanation: si.explanation || '', Workaround: si.workaround || '' } : null;
   const rc = r.resourceContext;
-  o.ResourceContext = rc ? { EnergyImpact: rc.energyImpact, PreventsSleep: false, ThermalState: '', AppNapped: false, CPUUsage: rc.cpuUsage, MemoryUsage: 0 } : null;
+  o.ResourceContext = rc ? { EnergyImpact: rc.energyImpact, PreventsSleep: false, ThermalState: '', AppNapped: false, CPUUsage: rc.cpuUsage } : null;
   const fc = r.fileContext;
   if (fc) {
     o.FileContext = { OpenFiles: 0, FileLimit: 0, LockedFiles: fc.lockedFiles };
@@ -1465,16 +1691,22 @@ function targetEntry(t) {
   return t ? { Target: { Type: t.type, Value: String(t.value) } } : {};
 }
 
+// alsoEntry is the AlsoMatched field of a main-command result's JSON, left
+// out when the target matched nothing else.
+function alsoEntry(r) {
+  return r.alsoMatched && r.alsoMatched.length > 0 ? { AlsoMatched: r.alsoMatched } : {};
+}
+
 function toShortJSON(r, t) {
   const list = r.ancestry.map(shortEntry);
-  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t));
+  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t), alsoEntry(r));
   return goJSON(list);
 }
 
 function treeObject(r, t) {
   const obj = { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry) };
   if (r.children.length > 0) obj.Children = r.children.map(shortEntry);
-  return obj;
+  return Object.assign(obj, alsoEntry(r));
 }
 
 function toTreeJSON(r, t) {
@@ -1486,6 +1718,7 @@ function warningsObject(r, t) {
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || r.process.command, Warnings: r.warnings || [],
+    ...(r.notes.length ? { Notes: r.notes } : {}), ...alsoEntry(r),
   };
 }
 
@@ -1500,6 +1733,7 @@ function envObject(r, t) {
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || '', Env: env.length ? env : null,
+    ...alsoEntry(r),
   };
 }
 
@@ -1517,12 +1751,13 @@ function containerToJSON(label, m, engine) {
     Networks: m.networks, Mounts: m.mounts, Ports: m.ports,
     ComposeProject: m.composeProject, ComposeService: m.composeService,
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
-    Source: containerSourceLabel(m), Logs: containerLogsCommand(m.runtime, m.name, m.id), Chain: containerChain(m),
+    Source: containerSourceLabel(m), Logs: containerLogs(m), Chain: containerChain(m),
     Warnings: containerWarnings(m).length ? containerWarnings(m) : null,
+    Notes: containerNotes(m).length ? containerNotes(m) : null,
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
   // Drop empty optional fields to mirror `json:",omitempty"`.
-  for (const k of ['Command', 'State', 'Status', 'Health', 'RestartCount', 'RestartPolicy', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir']) {
+  for (const k of ['Command', 'State', 'Status', 'Health', 'RestartCount', 'RestartPolicy', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir', 'Notes']) {
     if (!obj[k]) delete obj[k];
   }
   return goJSON(obj);
@@ -1658,6 +1893,7 @@ function formatSocket(r) {
   if (r.internal) state += ', within the process';
   else if (r.accepted === 1) state += ', 1 connection';
   else if (r.accepted > 1) state += `, ${r.accepted} connections`;
+  if (r.ownNetwork && listeningSocket(r)) state += ', own network';
   return `${hostPort} (${proto} | ${state})`;
 }
 
@@ -1669,16 +1905,21 @@ function ioOps(n) {
   return n ? ` (${n} ops)` : '';
 }
 
-function formatBytes(n) {
-  const unit = 1024;
-  if (n < unit) return `${n} B`;
-  let div = unit;
+// goFixed is Go's %.<digits>f for a value that isn't negative: toFixed, but a
+// value exactly halfway goes to the even digit, where toFixed rounds it up.
+export function goFixed(v, digits) {
+  const s = v.toFixed(digits);
+  const halfway = v * 2 ** (digits + 1) % 2 === 1;
+  return halfway && s.at(-1) % 2 === 1 ? (v - 10 ** -digits / 2).toFixed(digits) : s;
+}
+
+// formatBytes mirrors output.FormatBytes.
+export function formatBytes(n) {
+  if (n < 1024) return `${n} B`;
+  let v = n / 1024;
   let exp = 0;
-  for (let m = Math.floor(n / unit); m >= unit; m = Math.floor(m / unit)) {
-    div *= unit;
-    exp++;
-  }
-  return `${(n / div).toFixed(1)} ${'KMGTPE'[exp]}B`;
+  for (; v >= 1023.95; exp++) v /= 1024;
+  return `${goFixed(v, 1)} ${'KMGTPE'[exp]}B`;
 }
 
 // ---- started (started.go) --------------------------------------------
@@ -1728,18 +1969,22 @@ const LAUNCHERS = new Set([
   'xargs', 'go',
 ]);
 
+// ownName mirrors target.OwnName: the part of a process's name, in lower
+// case, that a lookup matches. npm calls itself what it was told to do.
+export const ownName = (name) => (name.startsWith('npm ') ? 'npm' : name);
+
 // programName mirrors target.programName: the base name, lowercased, without
 // a login shell's leading dash or Windows' ".exe".
 function programName(command) {
-  let name = (command || '').trim().toLowerCase();
+  let name = ownName((command || '').trim().toLowerCase());
   const i = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
   if (i >= 0) name = name.slice(i + 1);
   if (name.startsWith('-')) name = name.slice(1);
   return name.endsWith('.exe') ? name.slice(0, -4) : name;
 }
 
-function matchesExactToken(cmdLower, nameLower) {
-  // target.matchesExactToken: a whole argument (strings.Fields, as Unix
+export function matchesExactToken(cmdLower, nameLower) {
+  // target.MatchesExactToken: a whole argument (strings.Fields, as Unix
   // splits a command line), or any path segment of one.
   if (nameLower === '') return false;
   return cmdLower.split(/\s+/).filter(Boolean).some((tok) =>
@@ -1768,22 +2013,36 @@ function energyImpact(cpu) {
   return '';
 }
 
-// SOCKET_STATES mirrors source.EnrichSocketInfo: what a TCP state means, and
-// what to do about it.
+// cutName is a name longer than Linux keeps of it, cut as ps shows it, or ''.
+export function cutName(comm) {
+  return comm.length > 15 ? comm.slice(0, 15) : '';
+}
+
+// SOCKET_STATES mirrors proc.socketStateText: what a TCP state means.
 const SOCKET_STATES = {
-  TIME_WAIT: {
-    explanation: 'The local OS is holding the port in a protocol-wait state to ensure all packets are received.',
-    workaround: 'Wait ~60s for the OS to release it, or enable SO_REUSEADDR in your code.',
-  },
-  CLOSE_WAIT: {
-    explanation: "The remote end has closed the connection, but the local application hasn't responded.",
-    workaround: 'This usually indicates a resource leak in the application. Restart the process.',
-  },
-  FIN_WAIT_1: { explanation: 'The connection is in the process of being closed.', workaround: '' },
-  FIN_WAIT_2: { explanation: 'The connection is in the process of being closed.', workaround: '' },
-  ESTABLISHED: { explanation: 'The connection is active and data can be transferred.', workaround: '' },
-  LISTEN: { explanation: 'The process is actively waiting for incoming connections.', workaround: '' },
+  LISTEN: 'Listening for connections',
+  ESTABLISHED: 'Active connection',
+  SYN_SENT: 'Connection request sent, waiting for an answer',
+  SYN_RECV: 'Connection request received and answered, waiting for its acknowledgment',
+  SYN_RCVD: 'Connection request received and answered, waiting for its acknowledgment',
+  SYN_RECEIVED: 'Connection request received and answered, waiting for its acknowledgment',
+  FIN_WAIT_1: 'This side has closed the connection, waiting for the other end to acknowledge',
+  FIN_WAIT_2: 'This side has closed the connection, waiting for the other end to finish sending',
+  CLOSE_WAIT: 'The other end has finished sending; this process still has its side open',
+  CLOSING: 'Both ends closed the connection at once, waiting for the acknowledgment',
+  LAST_ACK: 'Both ends have closed the connection, waiting for the final acknowledgment',
+  TIME_WAIT: "Connection closed; the system holds the port for a while so its late packets aren't taken for a new connection's",
+  CLOSE: 'Closed',
+  CLOSED: 'Closed',
 };
+
+// explainSocketState mirrors proc.ExplainSocketState on Linux.
+function explainSocketState(state) {
+  return {
+    explanation: SOCKET_STATES[state] || `Socket in ${state} state`,
+    workaround: state === 'TIME_WAIT' ? 'The system releases the port when the wait ends; a server can bind it sooner with SO_REUSEADDR' : '',
+  };
+}
 
 // ---- witr all (internal/app/all.go, internal/output/all.go, internal/snapshot)
 
@@ -1940,8 +2199,142 @@ function parseGoDuration(s, withDays = false) {
   return sign * total;
 }
 
-// listeningSocket mirrors snapshot.Listening for one socket.
-function listeningSocket(s) {
+// shellLabel mirrors source.ShellLabel: what a shell source's program is when
+// it isn't a shell.
+const BUILD_TOOLS = new Set(['go', 'cargo', 'npm', 'yarn', 'make']);
+const RUNTIMES = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'php', 'go', 'java', 'cargo', 'npm', 'yarn', 'make']);
+const USER_TOOLS = {
+  code: 'editor', cursor: 'editor', vim: 'editor', nvim: 'editor', emacs: 'editor', nano: 'editor',
+  'gnome-terminal-': 'terminal', kitty: 'terminal', alacritty: 'terminal', wezterm: 'terminal', konsole: 'terminal',
+};
+function shellLabel(base) {
+  let name = String(base || '').toLowerCase();
+  for (const ext of ['.exe', '.cmd', '.bat', '.com']) {
+    if (name.endsWith(ext)) { name = name.slice(0, -ext.length); break; }
+  }
+  if (['bash', 'zsh', 'sh', 'fish', 'csh', 'tcsh', 'ksh', 'dash', 'ash'].includes(name)) return '';
+  if (base === 'tmux' || String(base).startsWith('tmux:') || base === 'screen' || String(base).startsWith('SCREEN')) return '';
+  if (BUILD_TOOLS.has(name)) return 'tool';
+  if (name === 'java') return 'runtime';
+  if (RUNTIMES.has(name) || name.startsWith('python') || name.startsWith('node')) return 'script';
+  return USER_TOOLS[name] || '';
+}
+
+// SOCKET_PASSERS mirrors target.socketPassers: managers that hand a socket
+// to the program they start.
+const SOCKET_PASSERS = new Set(['inetd', 'xinetd', 'supervisord', 'circusd', 'einhorn']);
+
+// STARTS_OTHERS mirrors target.startsOthers: programs that start others of
+// every kind (init systems, the kernel, process managers).
+const STARTS_OTHERS = new Set([
+  'systemd', 'init', 'launchd', 'kthreadd', 'kernel', 'wininit', 'services', 'svchost',
+  'supervisord', 'circusd', 'monit', 'god', 'nssm', 'pm2',
+]);
+
+// CARRIERS mirrors target.carriers: programs told what to call the program
+// they start.
+const CARRIERS = new Set(['conmon', 'daemon', 'runsv', 's6-supervise', 'supervise', 'tmux', 'screen', 'npm', 'npm-cli.js', 'npx-cli.js']);
+
+// carriesName mirrors target.carriesName: whether a program of CARRIERS only
+// carries the name a lookup matched.
+function carriesName(name, cmdline) {
+  const words = splitWords(cmdline);
+  return CARRIERS.has(name.split(':')[0]) || CARRIERS.has(firstProgram(words)) || CARRIERS.has(scriptOf(words));
+}
+
+const splitWords = (cmdline) => cmdline.split(/\s+/).filter(Boolean);
+
+// runsCommand mirrors target.runsCommand: whether the program with the
+// command line parent, another one than child's, was told to run child.
+function runsCommand(parent, child) {
+  const pw = splitWords(parent);
+  const cw = splitWords(child);
+  if (pw.length < 2 || cw.length < 2) return false;
+  if (!` ${pw.slice(1).join(' ')}`.endsWith(` ${cw.slice(1).join(' ')}`)) return false;
+  return firstProgram(pw) !== firstProgram(cw) || scriptOf(pw) !== scriptOf(cw);
+}
+
+// firstProgram mirrors target.firstProgram: a command line's program, without
+// its version.
+function firstProgram(words) {
+  if (words.length === 0) return '';
+  const name = programName(words[0]).replace(/:$/, '');
+  return name.replace(/[0-9.]+$/, '') || name;
+}
+
+// scriptOf mirrors target.scriptOf: the script or module an interpreter's
+// command line runs, or "".
+function scriptOf(words) {
+  const options = VALUE_OPTIONS[firstProgram(words)];
+  if (!options) return '';
+  for (let i = 1; i < words.length; i++) {
+    if (words[i] === '-m' && firstProgram(words) === 'python') return programName(words[i + 1] || '');
+    if (!words[i].startsWith('-')) return programName(words[i]);
+    if (options.includes(words[i])) i++;
+  }
+  return '';
+}
+
+// managesOthers mirrors target.managesOthers: a process manager's command
+// line, run by an interpreter or as pm2's daemon.
+function managesOthers(cmdline) {
+  const lower = cmdline.toLowerCase();
+  return STARTS_OTHERS.has(commandProgram(cmdline).toLowerCase()) || lower.startsWith('pm2 v') || lower.includes('/pm2/lib/daemon.js');
+}
+
+const SCRIPT_SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ash', 'ksh', 'mksh', 'csh', 'tcsh', 'nu', 'elvish', 'xonsh']);
+
+// shellScript mirrors target.shellScript for Unix shells, as every playground
+// machine is Linux: the script a shell runs, or "" when it's interactive or
+// was given a command (sh -c).
+function shellScript(shell, cmdline) {
+  if (!SCRIPT_SHELLS.has(shell)) return '';
+  const words = cmdline.split(/\s+/).filter(Boolean).slice(1);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w === '--') continue;
+    if (['-o', '+o', '-O', '+O', '--rcfile', '--init-file'].includes(w)) i++;
+    else if (w.startsWith('--') || w.startsWith('+')) continue;
+    else if (w.startsWith('-')) {
+      if (w.includes('c')) return '';
+      if (w.endsWith('o')) i++;
+    } else return w;
+  }
+  return '';
+}
+
+// VALUE_OPTIONS mirrors proc.valueOptions: interpreters' options that take the
+// next word as their value.
+const VALUE_OPTIONS = {
+  python: ['-W', '-X', '--check-hash-based-pycs'],
+  node: ['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--env-file', '--env-file-if-exists', '--title'],
+  ruby: ['-r', '-I', '-E', '-C'],
+  perl: ['-I'],
+};
+
+// commandProgram mirrors target.commandProgram: a command line's program, or
+// an interpreter's script or module.
+function commandProgram(cmdline) {
+  const words = cmdline.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '';
+  const base = (w) => w.slice(w.lastIndexOf('/') + 1);
+  const name = base(words[0]);
+  const interp = (/^(python|ruby|perl)/i.exec(name) || [''])[0].toLowerCase();
+  if (interp === '') return name;
+  for (let i = 1; i < words.length; i++) {
+    if (words[i] === '-m' && interp === 'python') {
+      return i + 1 < words.length ? words[i + 1].slice(words[i + 1].lastIndexOf('.') + 1) : name;
+    }
+    if (!words[i].startsWith('-')) return base(words[i]);
+    if (VALUE_OPTIONS[interp].includes(words[i])) i++;
+  }
+  return name;
+}
+
+// listeningSocket mirrors model.Socket.Listening (snapshot.Listening for one
+// socket, the TUI's OpenPort.Listening). The Windows-only rule for UDP sockets
+// on dynamic ports is left out, as every playground machine is Linux.
+export function listeningSocket(s) {
   return s.port > 0 && (s.state === 'LISTEN' || (s.state === 'OPEN' && !s.remotePort));
 }
 
@@ -2195,14 +2588,14 @@ function renderSnapshotTree(roots, color) {
   // Processes whose shared parent has exited stand together under one marker.
   const orphans = new Map();
   for (const n of roots) {
-    if (n.parentExited && n.ppid > 0) {
+    if (n.parentExited && n.ppid > 1) {
       if (!orphans.has(n.ppid)) orphans.set(n.ppid, []);
       orphans.get(n.ppid).push(n);
     }
   }
   let o = '';
   for (const n of roots) {
-    if (n.parentExited && n.ppid > 0) {
+    if (n.parentExited && n.ppid > 1) {
       const group = orphans.get(n.ppid);
       if (!group) continue;
       orphans.delete(n.ppid);
@@ -2327,4 +2720,13 @@ function allHint(t, exact, env) {
 function shellQuote(s) {
   if (/^[A-Za-z0-9._/:@%+=,-]+$/.test(s) && !s.startsWith('=')) return s;
   return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+
+// sourceName mirrors output.SourceName: a source's name and kind,
+// "nginx.service (systemd)", or the kind alone. A shell source's program that
+// isn't a shell says what it is (source.ShellLabel).
+export function sourceName(source) {
+  const { type, name } = source;
+  if (!name || name === type) return type;
+  return `${name} (${(type === 'shell' && shellLabel(name)) || type})`;
 }

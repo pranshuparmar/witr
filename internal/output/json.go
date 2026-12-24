@@ -65,6 +65,9 @@ type shortProcess struct {
 	PPID         int           `json:",omitempty"`
 	ParentExited bool          `json:",omitempty"`
 	Target       *model.Target `json:",omitempty"` // on the main command's process, the target it answers
+
+	// On the main command's process, the other matches that belong to it.
+	AlsoMatched []model.ProcessMatch `json:",omitempty"`
 }
 
 // toShort trims a process to the fields short and tree JSON carry, keeping
@@ -83,7 +86,7 @@ func toShort(p model.Process) shortProcess {
 func ToShortJSON(r model.Result) (string, error) {
 	v := shortValue(r)
 	if n := len(v); n > 0 {
-		v[n-1].Target = targetOf(r)
+		v[n-1].Target, v[n-1].AlsoMatched = targetOf(r), r.AlsoMatched
 	}
 	return MarshalJSON(v)
 }
@@ -108,7 +111,7 @@ func shortValue(r model.Result) []shortProcess {
 
 func ToTreeJSON(r model.Result) (string, error) {
 	v := treeValue(r)
-	v.Target = targetOf(r)
+	v.Target, v.AlsoMatched = targetOf(r), r.AlsoMatched
 	return MarshalJSON(v)
 }
 
@@ -116,6 +119,8 @@ type treeResult struct {
 	Target   *model.Target `json:",omitempty"`
 	Ancestry []shortProcess
 	Children []shortProcess `json:",omitempty"`
+
+	AlsoMatched []model.ProcessMatch `json:",omitempty"`
 }
 
 func treeValue(r model.Result) treeResult {
@@ -138,7 +143,7 @@ func treeValue(r model.Result) treeResult {
 
 func ToWarningsJSON(r model.Result) (string, error) {
 	v := warningsValue(r)
-	v.Target = targetOf(r)
+	v.Target, v.AlsoMatched = targetOf(r), r.AlsoMatched
 	return MarshalJSON(v)
 }
 
@@ -148,6 +153,9 @@ type warningResult struct {
 	Process  string
 	Command  string
 	Warnings []string
+	Notes    []string `json:",omitempty"`
+
+	AlsoMatched []model.ProcessMatch `json:",omitempty"`
 }
 
 func warningsValue(r model.Result) warningResult {
@@ -174,12 +182,13 @@ func warningsValue(r model.Result) warningResult {
 		Process:  procName,
 		Command:  cmdLine,
 		Warnings: warnings,
+		Notes:    r.Notes,
 	}
 }
 
 func ToEnvJSON(r model.Result) (string, error) {
 	v := envValue(r)
-	v.Target = targetOf(r)
+	v.Target, v.AlsoMatched = targetOf(r), r.AlsoMatched
 	return MarshalJSON(v)
 }
 
@@ -189,6 +198,8 @@ type envResult struct {
 	Process string
 	Command string
 	Env     []string
+
+	AlsoMatched []model.ProcessMatch `json:",omitempty"`
 }
 
 func envValue(r model.Result) envResult {

@@ -2,6 +2,8 @@ package output
 
 import (
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/charmbracelet/colorprofile"
 )
@@ -35,6 +37,18 @@ func init() {
 // playground fixtures, pin it instead.
 func SetColorProfile(p colorprofile.Profile) {
 	ColorRed, ColorGreen, ColorBlue, ColorCyan, ColorMagenta, ColorDim, ColorDimYellow = palette(p)
+}
+
+// IgnoreNoColor selects the palette again as if NO_COLOR weren't set, for
+// --force-color: under NO_COLOR every terminal reads as one without the
+// bright codes.
+func IgnoreNoColor() {
+	SetColorProfile(colorprofile.Env(WithoutNoColor(os.Environ())))
+}
+
+// WithoutNoColor returns environ without NO_COLOR.
+func WithoutNoColor(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(e string) bool { return strings.HasPrefix(e, "NO_COLOR=") })
 }
 
 // palette returns the foreground codes to use for a terminal with the given

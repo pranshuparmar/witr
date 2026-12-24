@@ -5,9 +5,13 @@ package proc
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
@@ -23,16 +27,123 @@ type SockstatRow struct {
 	Foreign string // "*:*" for none
 	ID      string // the socket's inp_gencnt (sockstat -i); "" where sockstat can't show it
 	State   string // the TCP state (sockstat -s); "" for UDP, or where sockstat can't show it
+	Jailed  bool   // in the network of a jail with its own (VNET), not the host's
 }
+
+// JailSocketsError is Sockstat's error for jails whose sockets sockstat
+// couldn't list, next to the rows it did.
+type JailSocketsError struct {
+	Jails []string // their JIDs
+	Err   error    // why, for the first
+}
+
+func (e *JailSocketsError) Error() string {
+	return fmt.Sprintf("sockstat couldn't list the sockets of jail %s: %v", strings.Join(e.Jails, ", "), e.Err)
+}
+
+func (e *JailSocketsError) Unwrap() error { return e.Err }
 
 // Sockstat lists IPv4 and IPv6 sockets (sockstat -46 with args, such as -l,
 // -P tcp or -p 80), with each socket's ID and TCP state. It reads sockstat's
 // JSON where it has one (FreeBSD 15), so a command with a blank can't shift
-// the columns, else its text from the newest form this sockstat takes.
+// the columns, else its text from the newest form this sockstat takes. The
+// host's list leaves out the sockets of jails with a network stack of their
+// own (VNET); root reads those too, as sockstat -j <jail> attaches to it. Each
+// list has its own time limit, so a slow one takes none of another's; a
+// running jail whose list fails is a *JailSocketsError beside the rest.
 func Sockstat(args ...string) ([]SockstatRow, error) {
+	args = append([]string{"-46"}, args...)
+	rows, err := sockstatRows(args)
+	if err != nil || geteuid() != 0 {
+		return rows, err
+	}
+	jails := vnetJails()
+	lists, errs := make([][]SockstatRow, len(jails)), make([]error, len(jails))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for i, jid := range jails {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			lists[i], errs[i] = sockstatRows(append([]string{"-j", jid}, args...))
+		})
+	}
+	wg.Wait()
+	var failed *JailSocketsError
+	for i, jid := range jails {
+		if errs[i] == nil {
+			rows = append(rows, inJailStack(jid, lists[i])...)
+			continue
+		}
+		// A jail that stopped meanwhile has no sockets to miss.
+		if slices.Contains(vnetJails(), jid) {
+			if failed == nil {
+				failed = &JailSocketsError{Err: errs[i]}
+			}
+			failed.Jails = append(failed.Jails, jid)
+		}
+	}
+	if failed != nil {
+		return rows, failed
+	}
+	return rows, nil
+}
+
+// geteuid is os.Geteuid; a variable for tests.
+var geteuid = os.Geteuid
+
+// VnetSocketsHidden reports whether a jail with its own network stack runs
+// while witr isn't root: only root can read that jail's sockets.
+func VnetSocketsHidden() bool {
+	return os.Geteuid() != 0 && len(vnetJails()) > 0
+}
+
+// inJailStack marks rows read from jail jid's own network stack, whose socket
+// IDs are counted apart from the host's: one is grouped only with its own.
+func inJailStack(jid string, rows []SockstatRow) []SockstatRow {
+	for i := range rows {
+		rows[i].ID = "jail " + jid + " " + rows[i].ID
+		rows[i].Jailed = true
+	}
+	return rows
+}
+
+// vnetJails lists the JIDs of the running jails with a network stack of
+// their own (vnet=new in jls -n). A variable for tests.
+var vnetJails = func() []string {
+	out, err := sysbin.Command("jls", "-n", "jid", "vnet").Output()
+	if err != nil {
+		return nil
+	}
+	return parseVnetJails(string(out))
+}
+
+func parseVnetJails(out string) []string {
+	var jids []string
+	for line := range strings.Lines(out) {
+		var jid string
+		vnet := false
+		for _, f := range strings.Fields(line) {
+			k, v, _ := strings.Cut(f, "=")
+			switch k {
+			case "jid":
+				jid = v
+			case "vnet":
+				vnet = v == "new" || v == "1"
+			}
+		}
+		if jid != "" && vnet {
+			jids = append(jids, jid)
+		}
+	}
+	return jids
+}
+
+// sockstatRows runs sockstat with args, within runtimeQueryTimeout. A variable
+// for tests.
+var sockstatRows = func(base []string) ([]SockstatRow, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
 	defer cancel()
-	base := append([]string{"-46"}, args...)
 	if out, err := sysbin.CommandContext(ctx, "sockstat", append([]string{"--libxo=json", "-s", "-i"}, base...)...).Output(); err == nil {
 		if rows, err := parseSockstatJSON(out); err == nil {
 			return rows, nil
@@ -47,6 +158,9 @@ func Sockstat(args ...string) ([]SockstatRow, error) {
 		if err == nil {
 			return parseSockstatText(string(out)), nil
 		}
+	}
+	if ctx.Err() != nil {
+		err = fmt.Errorf("no answer within %v", runtimeQueryTimeout)
 	}
 	return nil, err
 }

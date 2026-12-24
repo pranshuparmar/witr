@@ -21,6 +21,9 @@ func TestUseColor(t *testing.T) {
 	if useColor(appFlags{noColor: true}, &bytes.Buffer{}) {
 		t.Error("--no-color must disable color")
 	}
+	if !useColor(appFlags{forceColor: true}, &bytes.Buffer{}) {
+		t.Error("--force-color must color output that isn't a terminal")
+	}
 }
 
 // TestPrintDivider checks the multi-target divider carries the human-readable

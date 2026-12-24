@@ -29,6 +29,8 @@ func formatDetailLabel(key string) string {
 	return "              " + key
 }
 
+// RenderWarnings prints a process's identity with its warnings and notes, for
+// --warnings.
 func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 	out := NewPrinter(w)
 
@@ -42,6 +44,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 
 	if colorEnabled {
 		out.Printf("%sProcess%s     : %s%s%s (%spid %d%s)\n", ColorBlue, ColorReset, ColorGreen, proc.Command, ColorReset, ColorDim, proc.PID, ColorReset)
+		printAlsoMatched(out, r, colorEnabled)
 		if proc.Cmdline != "" {
 			out.Printf("%sCommand%s     : %s\n", ColorBlue, ColorReset, proc.Cmdline)
 		} else {
@@ -49,6 +52,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 		}
 	} else {
 		out.Printf("Process     : %s (pid %d)\n", proc.Command, proc.PID)
+		printAlsoMatched(out, r, colorEnabled)
 		if proc.Cmdline != "" {
 			out.Printf("Command     : %s\n", proc.Cmdline)
 		} else {
@@ -62,6 +66,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 		} else {
 			out.Println("Warnings    : No warnings.")
 		}
+		printNotes(out, r.Notes, colorEnabled)
 		return
 	}
 
@@ -75,6 +80,20 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 		for _, w := range r.Warnings {
 			out.Printf("  • %s\n", SanitizeTerminal(w))
 		}
+	}
+	printNotes(out, r.Notes, colorEnabled)
+}
+
+// printNotes prints a result's notes on one line, when there are any.
+func printNotes(p Printer, notes []string, colorEnabled bool) {
+	if len(notes) == 0 {
+		return
+	}
+	line := SanitizeTerminalLine(strings.Join(notes, ", "))
+	if colorEnabled {
+		p.Printf("%sNotes%s       : %s\n", ColorDimYellow, ColorReset, line)
+	} else {
+		p.Printf("Notes       : %s\n", line)
 	}
 }
 
@@ -115,7 +134,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	proc.Command = SanitizeTerminal(proc.Command)
 	proc.Cmdline = SanitizeTerminal(CommandLine(proc.Cmdline))
 	proc.User = SanitizeTerminal(proc.User)
-	proc.Container = SanitizeTerminal(proc.Container)
+	proc.Container = SanitizeTerminal(containerLine(proc))
 	proc.Service = SanitizeTerminal(proc.Service)
 	proc.WorkingDir = SanitizeTerminal(proc.WorkingDir)
 	proc.GitRepo = SanitizeTerminal(proc.GitRepo)
@@ -135,16 +154,10 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			out.Printf(" [%s]", health)
 		}
 	}
-	// Forked status: only display if forked
-	if proc.Forked == "forked" {
-		forkColor := ColorDimYellow
-		if colorEnabled {
-			out.Printf(" %s{forked}%s", forkColor, ColorReset)
-		} else {
-			out.Printf(" {forked}")
-		}
-	}
+	// Forked isn't shown: it only says the parent isn't PID 1, which the
+	// ancestry already shows (JSON keeps it).
 	out.Println("")
+	printAlsoMatched(out, r, colorEnabled)
 	if proc.User != "" && proc.User != "unknown" {
 		user := proc.User + integrityNote(proc.IntegrityLevel)
 		if colorEnabled {
@@ -219,9 +232,13 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 
 	// Restarts by the managing system (systemd's NRestarts, or the container
-	// runtime's count), with the container's restart policy.
+	// runtime's count), with the unit's Restart= or the container's restart
+	// policy.
 	policy := ""
-	if r.Container != nil {
+	switch {
+	case r.Source.Type == model.SourceSystemd:
+		policy = r.Source.Details["Restart"]
+	case r.Container != nil:
 		policy = r.Container.RestartPolicy
 	}
 	if v := restartsValue(r.RestartCount, policy); v != "" {
@@ -275,20 +292,10 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 
 	// Source
-	sourceLabel := string(r.Source.Type)
-	sourceName := SanitizeTerminal(r.Source.Name)
 	if colorEnabled {
-		if r.Source.Name != "" && r.Source.Name != sourceLabel {
-			out.Printf("%sSource%s      : %s (%s)\n", ColorCyan, ColorReset, sourceName, sourceLabel)
-		} else {
-			out.Printf("%sSource%s      : %s\n", ColorCyan, ColorReset, sourceLabel)
-		}
+		out.Printf("%sSource%s      : %s\n", ColorCyan, ColorReset, SourceName(r.Source))
 	} else {
-		if r.Source.Name != "" && r.Source.Name != sourceLabel {
-			out.Printf("Source      : %s (%s)\n", sourceName, sourceLabel)
-		} else {
-			out.Printf("Source      : %s\n", sourceLabel)
-		}
+		out.Printf("Source      : %s\n", SourceName(r.Source))
 	}
 
 	// Description
@@ -347,6 +354,15 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
+	// A Windows service's stored recovery actions, one for each failure.
+	if recovery := r.Source.Details["recovery"]; recovery != "" {
+		if colorEnabled {
+			out.Printf("%sRecovery%s    : %s\n", ColorCyan, ColorReset, SanitizeTerminal(recovery))
+		} else {
+			out.Printf("Recovery    : %s\n", SanitizeTerminal(recovery))
+		}
+	}
+
 	printLogs(out, r.Source.Logs, colorEnabled)
 
 	// Context group
@@ -394,6 +410,11 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
+	if len(r.Notes) > 0 {
+		out.Println()
+		printNotes(out, r.Notes, colorEnabled)
+	}
+
 	// Warnings
 	if len(r.Warnings) > 0 {
 		if colorEnabled {
@@ -425,10 +446,14 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			}
 
 			if r.ResourceContext.PreventsSleep {
+				held := r.ResourceContext.SleepHeld
+				if held == "" {
+					held = "sleep"
+				}
 				if colorEnabled {
-					out.Printf("%sEnergy%s      : %sPreventing system sleep%s\n", ColorRed, ColorReset, ColorDimYellow, ColorReset)
+					out.Printf("%sEnergy%s      : %sPreventing %s%s\n", ColorRed, ColorReset, ColorDimYellow, held, ColorReset)
 				} else {
-					out.Printf("Energy      : Preventing system sleep\n")
+					out.Printf("Energy      : Preventing %s\n", held)
 				}
 			}
 
@@ -443,51 +468,51 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 
 		// Memory information
-		if proc.Memory.VMS > 0 || proc.Memory.RSS > 0 {
+		if mem := proc.Memory; mem != nil && (mem.VMS > 0 || mem.RSS > 0) {
 			if colorEnabled {
 				out.Printf("\n%sMemory%s:\n", ColorGreen, ColorReset)
 			} else {
 				out.Printf("\nMemory:\n")
 			}
-			if proc.Memory.VMS > 0 {
-				out.Printf("  Virtual  : %s\n", formatBytes(proc.Memory.VMS))
+			if mem.VMS > 0 {
+				out.Printf("  Virtual  : %s\n", FormatBytes(mem.VMS))
 			}
-			out.Printf("  Resident : %s\n", formatBytes(proc.Memory.RSS))
+			out.Printf("  Resident : %s\n", FormatBytes(mem.RSS))
 			if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
-				out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
+				out.Printf("  Private  : %s\n", FormatBytes(r.ResourceContext.MemoryUsage))
 			}
-			if proc.Memory.Shared > 0 {
-				out.Printf("  Shared   : %s\n", formatBytes(proc.Memory.Shared))
+			if n := counted(mem.Shared); n > 0 {
+				out.Printf("  Shared   : %s\n", FormatBytes(n))
 			}
 			// Code, data and dirty pages, where the system reports them (Linux).
-			if proc.Memory.Text > 0 {
-				out.Printf("  Code     : %s\n", formatBytes(proc.Memory.Text))
+			if n := counted(mem.Text); n > 0 {
+				out.Printf("  Code     : %s\n", FormatBytes(n))
 			}
-			if proc.Memory.Data > 0 {
-				out.Printf("  Data     : %s\n", formatBytes(proc.Memory.Data))
+			if n := counted(mem.Data); n > 0 {
+				out.Printf("  Data     : %s\n", FormatBytes(n))
 			}
-			if proc.Memory.Dirty > 0 {
-				out.Printf("  Dirty    : %s\n", formatBytes(proc.Memory.Dirty))
+			if mem.Dirty > 0 {
+				out.Printf("  Dirty    : %s\n", FormatBytes(mem.Dirty))
 			}
 		}
 
 		// I/O statistics
-		if proc.IO.ReadBytes > 0 || proc.IO.WriteBytes > 0 {
+		if stats := proc.IO; stats != nil && (stats.ReadBytes > 0 || stats.WriteBytes > 0) {
 			if colorEnabled {
 				out.Printf("\n%sI/O Statistics%s:\n", ColorGreen, ColorReset)
-				if proc.IO.ReadBytes > 0 {
-					out.Printf("  Read  : %s%s\n", formatBytes(proc.IO.ReadBytes), ioOps(proc.IO.ReadOps))
+				if stats.ReadBytes > 0 {
+					out.Printf("  Read  : %s%s\n", FormatBytes(stats.ReadBytes), ioOps(stats.ReadOps))
 				}
-				if proc.IO.WriteBytes > 0 {
-					out.Printf("  Write : %s%s\n", formatBytes(proc.IO.WriteBytes), ioOps(proc.IO.WriteOps))
+				if stats.WriteBytes > 0 {
+					out.Printf("  Write : %s%s\n", FormatBytes(stats.WriteBytes), ioOps(stats.WriteOps))
 				}
 			} else {
 				out.Printf("\nI/O Statistics:\n")
-				if proc.IO.ReadBytes > 0 {
-					out.Printf("  Read  : %s%s\n", formatBytes(proc.IO.ReadBytes), ioOps(proc.IO.ReadOps))
+				if stats.ReadBytes > 0 {
+					out.Printf("  Read  : %s%s\n", FormatBytes(stats.ReadBytes), ioOps(stats.ReadOps))
 				}
-				if proc.IO.WriteBytes > 0 {
-					out.Printf("  Write : %s%s\n", formatBytes(proc.IO.WriteBytes), ioOps(proc.IO.WriteOps))
+				if stats.WriteBytes > 0 {
+					out.Printf("  Write : %s%s\n", FormatBytes(stats.WriteBytes), ioOps(stats.WriteOps))
 				}
 			}
 		}
@@ -648,19 +673,18 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 }
 
-// formatBytes renders a byte count with a binary unit (KB/MB/GB/...), keeping
-// large values readable. Values below 1 KB are shown in bytes.
-func formatBytes(n uint64) string {
-	const unit = 1024
-	if n < unit {
+// FormatBytes renders a byte count with a binary unit (KB/MB/GB/...), keeping
+// large values readable. Values below 1 KB are shown in bytes; one that would
+// read "1024.0" in its unit is 1.0 of the next.
+func FormatBytes(n uint64) string {
+	if n < 1024 {
 		return fmt.Sprintf("%d B", n)
 	}
-	div, exp := uint64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
+	v, exp := float64(n)/1024, 0
+	for ; v >= 1023.95; exp++ {
+		v /= 1024
 	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+	return fmt.Sprintf("%.1f %cB", v, "KMGTPE"[exp])
 }
 
 // fdSummary labels and counts a process's open descriptors: file descriptors
@@ -691,8 +715,10 @@ func integrityNote(level string) string {
 	return " (" + strings.ToLower(SanitizeTerminalLine(level)) + " integrity)"
 }
 
-// securityLabel renders the Linux security module confining a process, or ""
-// when the process is unconfined (most are) or no module is active.
+// securityLabel renders what confines a process: the Linux security module
+// and its label, macOS's App Sandbox and hardened runtime, FreeBSD's Capsicum
+// and MAC label; "" when the process is unconfined (most are on Linux) or no
+// module is active.
 func securityLabel(p model.Process) string {
 	if p.SecurityLabel == "" || strings.Contains(p.SecurityLabel, "unconfined") {
 		return ""
@@ -729,6 +755,10 @@ func formatSocket(r socketRow) string {
 		state += ", 1 connection"
 	case r.accepted > 1:
 		state += fmt.Sprintf(", %d connections", r.accepted)
+	}
+	// A container's port 80 isn't this machine's.
+	if r.OwnNetwork && r.Listening() {
+		state += ", own network"
 	}
 	return fmt.Sprintf("%s (%s | %s)", hostPort, proto, state)
 }
@@ -870,9 +900,32 @@ func printLogs(out Printer, logs string, colorEnabled bool) {
 
 // ioOps is the operation count after an I/O byte total, when the system
 // counts operations: macOS reports bytes only.
-func ioOps(n uint64) string {
+func ioOps(ops *uint64) string {
+	n := counted(ops)
 	if n == 0 {
 		return ""
 	}
 	return fmt.Sprintf(" (%d ops)", n)
+}
+
+// counted is a number the report shows only when there's something to show,
+// so one the system doesn't give counts as 0.
+func counted(n *uint64) uint64 {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+// SourceName is what the Source line says: the source's name and its kind,
+// "nginx.service (systemd)", or the kind alone when it has no other name. It is not sanitized.
+func SourceName(s model.Source) string {
+	kind := string(s.Type)
+	if s.Name == "" || s.Name == kind {
+		return kind
+	}
+	if s.Label != "" {
+		kind = s.Label
+	}
+	return s.Name + " (" + kind + ")"
 }

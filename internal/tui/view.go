@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -209,20 +210,20 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	if actionsSupported {
 		actionsHint = "a: Actions | "
 	}
-	helpText := fmt.Sprintf("Total: %d | Enter: Detail | %sp/n/u/c/m/t: Sort | Esc/q: Quit | Tab: Focus", len(m.filtered), actionsHint)
+	helpText := fmt.Sprintf("%s | Enter: Detail | %sp/n/u/c/m/t: Sort | Esc/q: Quit | Tab: Focus", m.listCount(tabProcesses, len(m.filtered)), actionsHint)
 	switch m.activeTab {
 	case tabPorts:
 		filterStatus := "LISTEN"
-		if m.showAllPorts {
+		if m.showsAllSockets() {
 			filterStatus = "ALL"
 		}
 		hint := ""
 		if ownersHidden() {
-			hint = fmt.Sprintf(" (use %s to see all owners)", moreAccess())
+			hint = fmt.Sprintf(" (%s may show more owners)", moreAccess())
 		}
-		helpText = fmt.Sprintf("Total: %d [%s]%s | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll", len(m.portTable.Rows()), filterStatus, hint)
+		helpText = fmt.Sprintf("%s [%s]%s | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll", m.listCount(tabPorts, len(m.portTable.Rows())), filterStatus, hint)
 	case tabContainers:
-		helpText = fmt.Sprintf("Total: %d | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", len(m.containerTable.Rows()))
+		helpText = fmt.Sprintf("%s%s | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", m.listCount(tabContainers, len(m.containerTable.Rows())), missingHint(m.containersMissing))
 	case tabLocks:
 		hint := ""
 		if (os.Geteuid() != 0 || rootLacksPtrace()) && m.lockNote == "" {
@@ -234,7 +235,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 		shown := len(m.lockTable.Rows())
 		total := len(m.filteredLocks)
-		countText := fmt.Sprintf("Total: %d", total)
+		countText := m.listCount(tabLocks, total)
 		if shown < total {
 			countText = fmt.Sprintf("%d of %d", shown, total)
 		}
@@ -358,6 +359,10 @@ func (m MainModel) actionFooter() string {
 		return confirmStyle.Render(fmt.Sprintf("Kill %s? [y]es / [n]o", label))
 	case actionTerm:
 		return confirmStyle.Render(fmt.Sprintf("Terminate %s%s? [y]es / [n]o", label, terminateNote))
+	case actionHangup:
+		return confirmStyle.Render(fmt.Sprintf("Send hangup (SIGHUP) to %s? [y]es / [n]o", label))
+	case actionInterrupt:
+		return confirmStyle.Render(fmt.Sprintf("Send interrupt (SIGINT, as Ctrl+C) to %s? [y]es / [n]o", label))
 	case actionPause:
 		return confirmStyle.Render(fmt.Sprintf("Pause %s? [y]es / [n]o", label))
 	case actionResume:
@@ -365,7 +370,11 @@ func (m MainModel) actionFooter() string {
 	case actionRenice:
 		return confirmStyle.Render(fmt.Sprintf("Nice value for %s (−20…19): ", label)) + m.reniceInput.View()
 	}
-	return actionMenuStyle.Render(fmt.Sprintf("Esc/q: cancel | %s → [k]ill  [t]erm  [p]ause  [r]esume  [n]ice", label))
+	signals := ""
+	if signalsSupported {
+		signals = "[h]up [i]nt "
+	}
+	return actionMenuStyle.Render(fmt.Sprintf("%s → [k]ill [t]erm %s[p]ause [r]esume [n]ice | Esc/q: cancel", label, signals))
 }
 
 // actionTargetLine identifies the action target in the list view, where the
@@ -586,4 +595,53 @@ func moreAccess() string {
 		return "CAP_SYS_PTRACE"
 	}
 	return "sudo"
+}
+
+// missingHint says in the Containers footer which runtimes' containers aren't
+// listed, and what may show those of a runtime that refused witr.
+func missingHint(missing error) string {
+	var denied *proc.RuntimeDeniedError
+	switch {
+	case missing == nil:
+		return ""
+	case errors.As(missing, &denied) && !elevated():
+		more := "sudo"
+		if runtime.GOOS == "windows" {
+			more = "an administrator terminal"
+		}
+		return fmt.Sprintf(" (%s; %s may show more)", missing, more)
+	}
+	return fmt.Sprintf(" (%s)", missing)
+}
+
+// elevated is proc.Elevated; a variable for tests.
+var elevated = proc.Elevated
+
+// listCount is the footer's count of tab t's list: n entries, or that the
+// list is still loading, which an empty list would otherwise read as none
+// (the first container listing can take seconds).
+func (m MainModel) listCount(t tab, n int) string {
+	loading := m.scans[t].shown == 0
+	switch t {
+	case tabProcesses:
+		loading = m.processes == nil
+	case tabLocks:
+		loading = m.locks == nil // dropped on leaving the tab and on a mode change
+	}
+	if loading {
+		return "Loading..."
+	}
+	return fmt.Sprintf("Total: %d", n)
+}
+
+// maxNoteLines is how many lines the note above the footer may take.
+const maxNoteLines = 3
+
+// noteLines is how many lines the Locks note takes at the window's width.
+func (m MainModel) noteLines() int {
+	if m.lockNote == "" || m.width <= 4 {
+		return 1
+	}
+	note := noteStyle.UnsetMaxHeight().Width(m.width - 4).Render(output.SanitizeTerminalLine(m.lockNote))
+	return min(lipgloss.Height(note), maxNoteLines)
 }

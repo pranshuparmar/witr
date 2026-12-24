@@ -4,7 +4,7 @@ Explain every running process, or every one that matches
 
 ### Synopsis
 
-witr all explains every running process at one moment, with the same answer witr gives for one process: what started it and what keeps it running. Names and the filter flags narrow it to the processes that match. Every output mode of witr works here too, and --summary shows the whole set at a glance.
+witr all explains every running process at one moment, with the same answer witr gives for one process: what started it and what manages it. Names and the filter flags narrow it to the processes that match. Every output mode of witr works here too, and --summary shows the whole set at a glance.
 
 ```
 witr all [process name...] [flags]
@@ -17,13 +17,13 @@ witr all [process name...] [flags]
   # Explain every running process
   witr all
 
-  # The whole machine at a glance, grouped by what keeps each process running
+  # The whole machine at a glance, grouped by what started each process
   witr all --summary
 
   # One tree of every process, labelled with what started each one
   witr all --summary --tree
 
-  # Every process named nginx, where witr nginx would ask you to pick one
+  # Every nginx process, where witr nginx explains the one that started the rest
   witr all nginx
 
   # Every process with warnings
@@ -53,6 +53,7 @@ witr all [process name...] [flags]
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -81,7 +82,7 @@ witr all [process name...] [flags]
 |------|---------|
 | 0 | Ran: every matching process explained (warnings don't change it) |
 | 2 | Not found: the names, --pid, --port, --file or --container match no process |
-| 3 | Permission denied: a matching process may be hidden from you, or the process list can't be read (retry with sudo) |
+| 3 | Permission denied: a matching process may be hidden from you, a container runtime refuses you, or the process list can't be read (retry with sudo) |
 | 4 | Invalid input: bad arguments |
 | 5 | Internal error: the process list couldn't be read, or a container runtime didn't answer in time |
 

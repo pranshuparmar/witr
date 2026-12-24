@@ -6,11 +6,11 @@
 
 import { Engine, EXIT, targetValueError, withHint } from './engine.js';
 import { ESC } from './ansi.js';
-import { tokenize, parse, goQuote } from './parser.js';
+import { tokenize, parse, goQuote, colorConflict } from './parser.js';
 import { t, bidi } from './i18n.js';
 
 // Fallback until app.js fetches the real value from internal/version/VERSION.
-const WITR_VERSION_FALLBACK = 'v0.4.0';
+const WITR_VERSION_FALLBACK = 'v0.5.0';
 
 // helpText is the playground's own help (help, ?). The commands stay as they
 // are; what they do is said in the visitor's language (i18n.t).
@@ -40,7 +40,7 @@ ${bidi(t('Type {cmd} to start, or open the tutorial with the Tutorial button at 
 
 // witr --help and witr all --help, exactly as cobra prints them;
 // scripts/check-fixtures.mjs compares them with docs/fixtures/help_*.txt.
-export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.
+export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
 
 Usage:
   witr [process name...] [flags]
@@ -69,7 +69,7 @@ Examples:
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, public bind, restarts, ...)
+  # Show only warnings (deleted binary, restarts, stopped, ...) and notes
   witr dockerd --warnings
 
   # Display only environment variables of the process
@@ -80,6 +80,9 @@ Examples:
 
   # Disable colorized output (CI or piping)
   witr --port 5432 --no-color
+
+  # Keep the colors in a pipe (a pager, or fzf's preview)
+  witr --port 5432 --force-color | less -R
 
   # Output machine-readable JSON
   witr --port 3000 --json
@@ -113,6 +116,7 @@ Flags:
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -123,12 +127,12 @@ Flags:
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 
 Use "witr [command] --help" for more information about a command.
 `;
 
-export const WITR_ALL_HELP = `witr all explains every running process at one moment, with the same answer witr gives for one process: what started it and what keeps it running. Names and the filter flags narrow it to the processes that match. Every output mode of witr works here too, and --summary shows the whole set at a glance.
+export const WITR_ALL_HELP = `witr all explains every running process at one moment, with the same answer witr gives for one process: what started it and what manages it. Names and the filter flags narrow it to the processes that match. Every output mode of witr works here too, and --summary shows the whole set at a glance.
 
 Usage:
   witr all [process name...] [flags]
@@ -138,13 +142,13 @@ Examples:
   # Explain every running process
   witr all
 
-  # The whole machine at a glance, grouped by what keeps each process running
+  # The whole machine at a glance, grouped by what started each process
   witr all --summary
 
   # One tree of every process, labelled with what started each one
   witr all --summary --tree
 
-  # Every process named nginx, where witr nginx would ask you to pick one
+  # Every nginx process, where witr nginx explains the one that started the rest
   witr all nginx
 
   # Every process with warnings
@@ -171,6 +175,7 @@ Flags:
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -512,6 +517,7 @@ export class Shell {
     // cobra's version template (app.SetVersion). The playground isn't a
     // stamped build: it says what `go install` builds say.
     if (flags.version) return { output: `witr ${this.version} (commit unknown, built unknown)\n`, exit: 0 };
+    if (colorConflict(flags)) return { output: `Error: ${colorConflict(flags)}\n`, exit: EXIT.INVALID_INPUT };
     // -i refuses output modes and bad target values before the TUI starts,
     // as runApp does; a bad value reads as it does without -i.
     const modes = ['json', 'short', 'tree', 'warnings', 'env', 'verbose'];
@@ -521,7 +527,7 @@ export class Shell {
       const bad = targets.map(targetValueError).find(Boolean);
       if (bad) return { output: withHint(bad, EXIT.INVALID_INPUT) + '\n', exit: EXIT.INVALID_INPUT };
       // The TUI opens on the targets, as tui.Start does.
-      return { output: '', exit: 0, action: 'tui', tui: { targets, exact: flags.exact } };
+      return { output: '', exit: 0, action: 'tui', tui: { targets, exact: flags.exact, cwd: this.cwd } };
     }
     // No targets opens the TUI, unless an output mode needs something to
     // explain.

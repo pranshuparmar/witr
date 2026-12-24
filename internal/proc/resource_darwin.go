@@ -17,16 +17,18 @@ import (
 func GetResourceContext(pid int) *model.ResourceContext {
 	ctx := &model.ResourceContext{}
 
-	// Check if process is preventing sleep
-	ctx.PreventsSleep = checkPreventsSleep(pid)
+	if held := checkPreventsSleep(pid); held != 0 {
+		ctx.PreventsSleep, ctx.SleepHeld = true, held.String()
+	}
 
 	// Get thermal state
 	ctx.ThermalState = getThermalState()
 
-	cpu, mem, err := getCPUAndMemoryUsage(pid)
+	// MemoryUsage, shown as Private memory, stays unset: ps gives only the
+	// resident size, already the Resident line.
+	cpu, _, err := getCPUAndMemoryUsage(pid)
 	if err == nil {
 		ctx.CPUUsage = cpu
-		ctx.MemoryUsage = mem
 	}
 
 	// Only return if we have meaningful data
@@ -37,12 +39,12 @@ func GetResourceContext(pid int) *model.ResourceContext {
 	return nil
 }
 
-// checkPreventsSleep reports whether pid keeps the Mac awake: it holds a
-// sleep assertion, or one is held on its behalf (pmset -g assertions).
-func checkPreventsSleep(pid int) bool {
+// checkPreventsSleep says what sleep pid holds off: the sleep assertions it
+// holds, or that are held on its behalf (pmset -g assertions).
+func checkPreventsSleep(pid int) sleepHold {
 	out, err := sharedOutput("pmset", "-g", "assertions")
 	if err != nil {
-		return false
+		return 0
 	}
 	return sleepPreventers(string(out))[pid]
 }
@@ -63,28 +65,44 @@ var (
 	}
 )
 
-// sleepAssertion reports whether an assertion type keeps the Mac, or its
-// display, from sleeping. NoIdleSleepAssertion and NoDisplaySleepAssertion are
-// the older names apps (Electron among them) still use.
-func sleepAssertion(kind string) bool {
-	for _, s := range []string{"PreventSystemSleep", "PreventUserIdleSystemSleep", "PreventUserIdleDisplaySleep",
-		"NoIdleSleepAssertion", "NoDisplaySleepAssertion", "InternalPreventSleep", "InternalPreventDisplaySleep"} {
-		if strings.HasPrefix(kind, s) {
-			return true
+// sleepAssertions are the assertion types that hold off sleep, and what each
+// holds off. The idle ones leave the Mac free to sleep for a closed lid, the
+// Apple menu or a low battery; PreventSystemSleep holds only on AC power
+// (IOPMLib.h, caffeinate(8)). NoIdleSleepAssertion and
+// NoDisplaySleepAssertion are the older names apps (Electron among them)
+// still use.
+var sleepAssertions = []struct {
+	kind string
+	held sleepHold
+}{
+	{"PreventSystemSleep", holdSystemOnAC},
+	{"PreventUserIdleSystemSleep", holdIdle},
+	{"PreventUserIdleDisplaySleep", holdDisplay},
+	{"NoIdleSleepAssertion", holdIdle},
+	{"NoDisplaySleepAssertion", holdDisplay},
+	{"InternalPreventSleep", holdIdle},
+	{"InternalPreventDisplaySleep", holdDisplay},
+}
+
+// sleepAssertion says what an assertion type holds off, 0 for nothing.
+func sleepAssertion(kind string) sleepHold {
+	for _, s := range sleepAssertions {
+		if strings.HasPrefix(kind, s.kind) {
+			return s.held
 		}
 	}
-	return false
+	return 0
 }
 
 // sleepPreventers reads `pmset -g assertions` for the processes that keep the
-// Mac awake: each owner of a sleep assertion, and each process one is held
-// for. Only the "Listed by owning process" section counts, and a held-for
+// Mac awake, and what each holds off: each owner of a sleep assertion, and
+// each process one is held for. Only the "Listed by owning process" section counts, and a held-for
 // line only for the assertion it's under. Matching a PID anywhere in the text
 // would also match the counts above it ("PreventUserIdleDisplaySleep    1")
 // and the times ("02:37:51").
-func sleepPreventers(out string) map[int]bool {
-	pids := map[int]bool{}
-	listed, current := false, false
+func sleepPreventers(out string) map[int]sleepHold {
+	pids := map[int]sleepHold{}
+	listed, current := false, sleepHold(0)
 	for line := range strings.Lines(out) {
 		line = strings.TrimRight(line, "\r\n")
 		switch {
@@ -98,19 +116,19 @@ func sleepPreventers(out string) map[int]bool {
 		}
 		if m := assertionOwner.FindStringSubmatch(line); m != nil {
 			current = sleepAssertion(m[2])
-			if current {
+			if current != 0 {
 				pid, _ := strconv.Atoi(m[1])
-				pids[pid] = true
+				pids[pid] |= current
 			}
 			continue
 		}
-		if !current || !strings.HasPrefix(line, "\t") {
+		if current == 0 || !strings.HasPrefix(line, "\t") {
 			continue
 		}
 		for _, re := range assertionFor {
 			if m := re.FindStringSubmatch(line); m != nil {
 				pid, _ := strconv.Atoi(m[1])
-				pids[pid] = true
+				pids[pid] |= current
 			}
 		}
 	}

@@ -23,7 +23,7 @@ func GetFileContext(pid int) *model.FileContext {
 
 	paths, unclear := pidLocks(pid)
 	ctx.LockedFiles = paths
-	ctx.LockNote = pidLockNote(runningAsRoot(), jailed(), unclear)
+	ctx.LockNote = pidLockNote(runningAsRoot(), jailed(), unclear, filesOutOfSight(pid))
 
 	// Only return if we have meaningful data to show
 	// Show if: high file usage (>50% of limit) or has locks

@@ -15,6 +15,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Shell } from '../js/shell.js';
+import { formatBytes } from '../js/engine.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturesDir = join(here, '..', 'fixtures');
@@ -66,6 +67,9 @@ for (const c of meta.cases) {
     check(`${c.name}${ext} (${line})`, golden, r.output, c.exit, r.exit, r.action);
   }
 }
+
+// Sizes read as witr writes them, in the report and the interactive view.
+for (const [n, golden] of Object.entries(meta.sizes)) check(`size of ${n} bytes`, golden, formatBytes(Number(n)), 0, 0);
 
 // The playground's help texts are cobra's own.
 for (const [name, line] of [['help_witr', 'witr --help'], ['help_witr', 'witr help'], ['help_witr_all', 'witr all --help'], ['help_witr_all', 'witr help all']]) {

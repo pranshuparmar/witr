@@ -63,14 +63,18 @@ func detectJobManager(ancestry []model.Process) *model.Source {
 		}
 		for _, name := range managerNames(p) {
 			if label, ok := jobSupervisors[name]; ok {
-				logs := supervisorLogs(label)
+				logs, stderrLogs := supervisorLogs(label), ""
 				switch label {
 				case "pm2":
 					logs = pm2Logs(p, ancestry[i+1:])
 				case "supervisord":
-					logs = supervisordLogs(ancestry[i+1:])
+					logs, stderrLogs = supervisordLogs(p, ancestry[i+1:])
 				}
-				return jobManagerSource(model.SourceSupervisor, label, "Kept running by", ancestry[:i+1], logs)
+				// Started, not kept running: whether the manager restarts
+				// the program is its own setting, which witr doesn't read.
+				src := jobManagerSource(model.SourceSupervisor, label, "Started by", ancestry[:i+1], logs)
+				src.StderrLogs = stderrLogs
+				return src
 			}
 		}
 	}
@@ -104,7 +108,8 @@ func cronName(p model.Process) string {
 
 // managerNames returns the names p may run under as a manager, lowercased: its
 // executable, the first word of its command line (pm2's daemon retitles
-// itself "PM2 v5.3.0: God Daemon"), and the script an interpreter runs.
+// itself "PM2 v5.3.0: God Daemon"), and the script or module an interpreter
+// runs.
 func managerNames(p model.Process) []string {
 	clean := func(s string) string {
 		s = strings.ToLower(filepath.Base(strings.TrimSuffix(s, ":")))
@@ -116,18 +121,26 @@ func managerNames(p model.Process) []string {
 		return names
 	}
 	names = append(names, clean(fields[0]))
-	if interpreter.MatchString(clean(fields[0])) || interpreter.MatchString(names[0]) {
-		for _, arg := range fields[1:] {
-			if !strings.HasPrefix(arg, "-") {
-				names = append(names, clean(arg))
-				script := strings.ToLower(strings.ReplaceAll(arg, `\`, "/"))
-				for suffix, name := range managerScripts {
-					if strings.HasSuffix(script, suffix) {
-						names = append(names, name)
-					}
-				}
-				break
-			}
+	interp := names[1]
+	if !interpreter.MatchString(interp) {
+		interp = names[0]
+	}
+	if !interpreter.MatchString(interp) {
+		return names
+	}
+	i, module, ok := procpkg.ScriptArg(interp, fields[1:])
+	if !ok {
+		return names
+	}
+	arg := fields[1+i]
+	if module { // python3 -m supervisor.supervisord
+		return append(names, clean(arg[strings.LastIndex(arg, ".")+1:]))
+	}
+	names = append(names, clean(arg))
+	script := strings.ToLower(strings.ReplaceAll(arg, `\`, "/"))
+	for suffix, name := range managerScripts {
+		if strings.HasSuffix(script, suffix) {
+			names = append(names, name)
 		}
 	}
 	return names
@@ -181,7 +194,13 @@ func runBy(src model.Source) (how, service string) {
 		}
 	case model.SourceBsdRc:
 		if src.Name != "" {
-			return "rc.d runs as " + src.Name, src.Name
+			how := "rc.d runs as " + src.Name
+			// Only a pidfile (Details.service) shows that the service's own
+			// process is meant; one started by hand has the same name.
+			if src.Details["service"] == "" {
+				how += ", going by the name"
+			}
+			return how, src.Name
 		}
 	case model.SourceWindowsService:
 		if src.Name != "" {
@@ -189,13 +208,9 @@ func runBy(src model.Source) (how, service string) {
 		}
 	// A cron daemon or manager with no pid is the manager itself, found by
 	// the generic detectors where no service manager runs it.
-	case model.SourceCron:
+	case model.SourceCron, model.SourceSupervisor:
 		if pid := src.Details["pid"]; pid != "" {
 			return fmt.Sprintf("%s (pid %s) started", src.Name, pid), ""
-		}
-	case model.SourceSupervisor:
-		if pid := src.Details["pid"]; pid != "" {
-			return fmt.Sprintf("%s (pid %s) keeps running", src.Name, pid), ""
 		}
 	case model.SourceShell:
 		if src.Description != "" {

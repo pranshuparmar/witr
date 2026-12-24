@@ -22,9 +22,10 @@
 🖥️ [**`witr all`**](#69-所有行程witr-all) 一次檢視所有行程 &nbsp;·&nbsp; 🤖 [**AI 代理**](#3-搭配-ai-程式設計代理使用-witr)可用 JSON 與技能 &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-在-github-actions-中使用-witr)可用 setup-witr
 
 ### 🎮 [**在瀏覽器中試用 witr →**](https://pranshuparmar.github.io/witr/?lang=zh-TW)
-*在模擬的 Linux 主機上進行調查，可選擇引導式教學或自由探索的沙盒，無須安裝。*
+*在模擬的 Linux 主機上進行調查，可選擇引導式教學或自由探索的沙盒，無須安裝。*<br>
+*或在[**瀏覽器分頁中的真正 Linux 機器**](https://pranshuparmar.github.io/tabserver/?machine=witr)上執行真正的 witr。*
 
-<a href="https://pranshuparmar.github.io/witr/?lang=zh-TW"><img width="1232" alt="witr 的互動式 TUI；witr all --listening --summary --tree 說明每個正在監聽的行程，以及讓它持續執行的原因；witr --port 5000 --short 將一個連接埠經由 PM2 追溯到 node" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
+<a href="https://pranshuparmar.github.io/witr/?lang=zh-TW"><img width="1232" alt="witr 的互動式 TUI；witr all --listening --summary --tree 顯示是什麼啟動了每個正在監聽的行程；witr --port 5000 --short 將一個連接埠經由 PM2 追溯到 node；以及使用 setup-witr 的 GitHub Actions 工作流程" src="https://github.com/user-attachments/assets/cd3beeca-6a89-4477-a6b7-9522b3160a25" /></a>
 
 </div>
 
@@ -46,15 +47,15 @@
 
 > **它為什麼在執行？**
 
-系統上有東西在執行時，無論是行程、服務，還是綁定在某個連接埠上的程式，背後總有原因。這個原因往往是間接的、不明顯的，或分散在多個層次之中，例如監管程式、容器、服務或 shell。
+系統上有東西在執行時，背後總有原因。這個原因往往是間接的，或分散在監管程式、容器、服務與 shell 之中。
 
-現有工具（`ps`、`top`、`lsof`、`ss`、`systemctl`、`docker ps`）能呈現狀態與中繼資料。它們會顯示*什麼*正在執行，卻得讓使用者手動比對各工具的輸出，自行推斷*為什麼*。
+現有工具（`ps`、`top`、`lsof`、`ss`、`systemctl`、`docker ps`）會顯示*什麼*正在執行，卻得由你綜合它們的輸出，自行釐清*為什麼*。
 
-**witr** 讓這層因果關係一目了然。連接埠、服務、容器與檔案最終都對應到一個 **PID**，而 witr 會回答：
+**witr** 讓這個原因一目了然。連接埠、服務、容器與檔案最終都對應到一個 **PID**，而 witr 會回答：
 
 1. 正在執行的是什麼？
-2. 它是怎麼啟動的？
-3. 是什麼讓它持續執行？
+2. 是什麼啟動了它？
+3. 是什麼在管理它？
 4. 它屬於什麼情境？
 5. 這個系統上還有什麼在執行？又是為什麼？
 
@@ -69,6 +70,8 @@ witr all --summary --tree # 機器上的所有行程，以及各自執行的原�
 witr --port 8080 --json   # 同樣的答案，供腳本與 AI 代理使用
 witr                      # 在互動式 TUI 中瀏覽所有內容
 ```
+
+witr 只會讀取，也沒有任何遙測。只有當你在互動檢視中要求時，它才會停止或變更行程。
 
 > 📖 好奇 witr 是怎麼誕生的嗎？[閱讀背後的故事](https://medium.com/@pranshu.parmar/witr-why-is-this-running-a9a97cbedd18)。
 
@@ -98,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 此腳本會：
 - 偵測你的作業系統（`linux`、`darwin` 或 `freebsd`）
-- 偵測你的 CPU 架構（`amd64`、`arm64`，Linux 上還有 `loong64`）
+- 偵測你的 CPU 架構（`amd64` 或 `arm64`；Linux 上還有 `loong64`、對應 32 位元 x86 的 `386`，以及對應 32 位元 ARM（含 ARMv7）的 `armv6`）
 - 下載最新發行的執行檔與 man 手冊頁
 - 以該版本的 `SHA256SUMS` 驗證檔案，若不相符就停止
 - 安裝到 `/usr/local/bin/witr`
@@ -141,7 +144,19 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <br>
 
 
-你可以從 Debian 與 Ubuntu 的官方套件庫（Ubuntu 26.04 以上、Debian sid 及之後的版本），以及 Kali Linux、Devuan、Raspbian 等衍生發行版安裝 **witr**：
+從 witr 自己的 apt 套件庫安裝 **witr**，每個新版本一推出就能取得（Debian 11、Ubuntu 20.04 及之後的版本，以及衍生發行版；支援 amd64、arm64、loong64、i386 與 armhf）：
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+之後執行 `sudo apt upgrade` 就能讓它保持在最新版本。這個套件庫是 witr 的 GitHub Releases 的一部分，只提供最新版本。apt 會以該版本經過簽署的套件清單，驗證每一次下載。
+
+Debian 與 Ubuntu 也自行收錄了 **witr** 套件（Ubuntu 26.04 以上、Debian testing 與 sid），Kali Linux、Devuan、Raspbian 等衍生發行版也是如此。發行版的每個版本都會停留在推出當時所附的 witr 版本，因此這個套件可能會落後好幾個版本：
 
 ```bash
 sudo apt install witr
@@ -402,7 +417,7 @@ pkgm install witr
 <summary><strong>預先建置的套件（deb、rpm、apk）</strong></summary>
 <br>
 
-**witr** 為主要的 Linux 發行版提供原生套件：[GitHub Releases 頁面](https://github.com/pranshuparmar/witr/releases/latest)上有適用於 amd64、arm64 與 loong64 的 `.deb`、`.rpm` 與 `.apk` 檔案。檔名中帶有版本號，因此以下指令會先在該版本的 `SHA256SUMS` 中查出最新的檔名，再以它驗證下載的檔案：
+**witr** 為主要的 Linux 發行版提供原生套件：[GitHub Releases 頁面](https://github.com/pranshuparmar/witr/releases/latest)上有適用於 amd64、arm64、loong64、32 位元 x86（`386`）與 32 位元 ARM（`armv6`，也能在 ARMv7 上執行）的 `.deb`、`.rpm` 與 `.apk` 檔案。檔名中帶有版本號，因此以下指令會先在該版本的 `SHA256SUMS` 中查出最新的檔名，再以它驗證下載的檔案：
 
 ```bash
 FORMAT=deb   # deb、rpm 或 apk
@@ -410,6 +425,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -431,6 +447,11 @@ grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+在 32 位元 ARM 與 x86 上：
+
+- 32 位元系統可以搭配 64 位元核心執行，較新機型上的 32 位元 Raspberry Pi OS 就是如此。這時 `uname -m` 顯示的是核心的架構，因此請自行設定 `ARCH="armv6"` 或 `ARCH="386"`。
+- Alpine 只接受專為其確切架構製作的套件，因此它的 ARMv7 版會拒絕 `armv6` 套件。請在該系統上使用安裝腳本。
 </details>
 
 ---
@@ -465,6 +486,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. 下載執行檔（使用 SHA256SUMS 中列出的檔名）與 SHA256SUMS
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -492,6 +514,8 @@ done
 # 6. 清理
 rm SHA256SUMS
 ```
+
+若你在自己的產品中附帶 witr，請一併附上同一版本的 `witr-licenses.txt`：其中包含 witr 及其所有內建元件的授權條款全文。套件與 Windows zip 檔中已包含這個檔案。
 
 **Windows（PowerShell）**
 
@@ -634,15 +658,24 @@ witr completion fish > ~/.config/fish/completions/witr.fish
 **PowerShell**
 ```powershell
 witr completion powershell | Out-String | Invoke-Expression
-# 若要永久生效，請將上面那一行加入你的 $PROFILE
+# 若要永久生效：
+if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'witr completion powershell | Out-String | Invoke-Expression'
 ```
+
+若之後新開的視窗顯示系統已停用指令碼執行，請用 `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser` 允許執行你自己的設定檔。
 </details>
 
 <details>
 <summary><strong>解除安裝</strong></summary>
 <br>
 
-如果你是透過套件管理器（Homebrew、Conda 等）安裝，請使用對應的解除安裝指令（例如 `brew uninstall witr`）。
+如果你是透過套件管理器（Homebrew、Conda 等）安裝，請使用對應的解除安裝指令（例如 `brew uninstall witr`）。若使用的是 witr 的 apt 套件庫，也請移除它的兩個檔案：
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 若要完整移除以腳本或手動方式安裝的 **witr**：
 
@@ -671,10 +704,11 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ## 3. 搭配 AI 程式設計代理使用 witr
 
-AI 程式設計代理（Claude Code、Codex、Cursor 等）經常遇到連接埠已被佔用、殘留的開發伺服器，以及令人摸不著頭緒的容器，並透過串接 `lsof`、`ps`、`netstat` 與 `docker ps` 來繞過問題。witr 只用一個指令就能回答同樣的問題，而且有兩項特點讓代理容易使用：
+AI 程式設計代理（Claude Code、Codex、Cursor 等）經常遇到連接埠被佔用、殘留的開發伺服器，以及令人摸不著頭緒的容器，得串接 `lsof`、`ps`、`netstat` 與 `docker ps` 才能弄清楚。witr 只用一個指令就能回答：
 
-- **`--json`** 會輸出完整報告（行程本身、它的祖先鏈、啟動它的來源，以及所有警告），查詢失敗時則輸出 `{Target, Error}`。`witr all --json` 會一次對所有行程，或所有符合某個名稱或篩選條件的行程，做同樣的事。所有結構都列在 [8.3 JSON 輸出](#83-json-輸出)中。
-- **結束代碼**無須解析任何文字，就能說明發生了什麼事（見 [8.1 結束代碼](#81-結束代碼)）。結束代碼 `1` 表示找到了行程且有警告；這並不代表失敗。
+- **`--json`** 會輸出完整報告，查詢失敗時則輸出 `{Target, Error}`。`witr all --json` 會對所有行程，或所有符合某個名稱或篩選條件的行程，做同樣的事。請見 [8.3 JSON 輸出](#83-json-輸出)。
+- **結束代碼**無須解析任何文字，就能說明發生了什麼事。結束代碼 `1` 表示找到了行程且有警告；這並不代表 witr 執行失敗。請見 [8.1 結束代碼](#81-結束代碼)。
+- **給代理的文件**：[llms.txt](../llms.txt) 列出每個頁面的純 Markdown 版本，[witr 詳解](../docs/reference.md)則有確切的規則、每種 JSON 結構，以及各系統會隱藏什麼。
 
 在你專案的代理指示檔（`AGENTS.md`、`CLAUDE.md` 或類似檔案）中，加入一段像這樣的簡短說明：
 
@@ -708,9 +742,9 @@ options.
 
 ## 4. 在 GitHub Actions 中使用 witr&nbsp;[![setup-witr Action](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
-CI 工作常常因為一些 witr 用一個指令就能解釋的原因而失敗：連接埠已被服務容器或先前步驟留下的伺服器佔用、行程在自架 runner 上越積越多，或是建置過程啟動了意料之外的東西。
+CI 工作常常因為一些 witr 用一個指令就能解釋的原因而失敗，例如連接埠仍被先前步驟的伺服器佔用，或是行程在自架 runner 上越積越多。
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) 會在 Linux、macOS 與 Windows runner 上安裝 witr，並以該版本的校驗碼進行驗證，自 0.4.0 起也會驗證其建置證明。例如，在某個步驟失敗時解釋被佔用的連接埠：
+[setup-witr](https://github.com/pranshuparmar/setup-witr) 會在 Linux、macOS 與 Windows runner 上安裝並驗證 witr。例如，在某個步驟失敗時解釋被佔用的連接埠：
 
 ```yaml
 steps:
@@ -725,7 +759,7 @@ steps:
 
 `|| true` 可避免 witr 本身的結束代碼讓該步驟失敗（見 [8.1 結束代碼](#81-結束代碼)）。
 
-在自架 runner 上，`witr all` 會列出工作留下、仍在執行的東西，以及每個行程為什麼還在。只要有執行，它就會以 0 結束，所以不需要 `|| true`：
+在自架 runner 上，`witr all` 會列出工作留下、仍在執行的東西，以及是什麼啟動了每個行程。只要有執行，它就會以 0 結束，所以不需要 `|| true`：
 
 ```yaml
 steps:
@@ -738,41 +772,40 @@ steps:
     run: witr all --user "$(id -un)" --since 30m --short
 ```
 
-setup-witr 的 README 中還有更多做法，例如將所有行程的快照連同工作結果一起保存。
+[setup-witr 的 README](https://github.com/pranshuparmar/setup-witr#recipes) 中還有更多做法，例如將所有行程的快照連同工作結果一起保存。
 
 ---
 
 ## 5. 互動模式（TUI）
 
-不帶任何引數執行 `witr`，或加上 `-i`，會開啟一個即時的終端機儀表板，包含行程、連接埠、容器與檔案鎖等分頁（Windows 上沒有 Locks 分頁）。加上目標即可直接聚焦開啟：`witr -i -p 1234` 會選取該 PID，`witr -i nginx` 會篩選行程清單，而 `-o 5432`、`-c web` 或 `-f /path` 則會開啟 Ports、Containers 或 Locks 分頁，並篩選出該目標。
+不帶任何引數執行 `witr`，或加上 `-i`，會開啟一個即時的終端機儀表板。加上目標即可直接聚焦開啟：`witr -i nginx`、`witr -i --port 5432`、`witr -i --container web` 或 `witr -i --file <path>`。
 
-### 主要功能：
-- **Processes 分頁**：所有行程的即時清單，可排序、可篩選，並在側邊面板顯示目前反白行程的祖先鏈。
-- **Ports 分頁**：列出監聽中的連接埠（按 `a` 則列出全部），並在側邊面板顯示擁有它們的行程。按 Enter 會開啟擁有者；若該連接埠是為某個容器發布的，則開啟該容器。
-- **Containers 分頁**：將 witr 找到的所有執行環境（Docker、Podman、nerdctl、Kubernetes、Incus、LXC、LXD、FreeBSD jails、Apple 的 `container`）中正在執行的容器集中在同一個清單，每個容器都有詳細資訊檢視。
-- **Locks 分頁**：整個系統的檔案鎖；按 `a` 會加入所有開啟中的檔案。會有一則附註說明掃描無法涵蓋的範圍，例如未使用 sudo 時其他使用者的鎖。
-- **行程詳細資訊**：完整的祖先樹、子行程、環境變數、工作目錄、socket、開啟的檔案等。
-- **行程操作**：可在清單或詳細資訊中（按 `a`）強制終止（kill）、終止（terminate）、暫停、繼續或調整優先權（renice）；確認畫面會先標明確切的行程。witr 不會對自己，或對它所在的 shell、`sudo`、tmux 或終端機執行操作。
-- **自適應主題**：色彩會配合終端機的淺色或深色背景；`NO_COLOR` 或 `--no-color` 可關閉色彩。
-- **自動重新整理**：每個分頁每 3 秒自動重新整理一次，系統負載高時會放慢頻率。
+- **Processes**：所有行程，可排序、可搜尋，旁邊會顯示目前反白行程的來源與祖先鏈。
+- **Ports**：監聽中的連接埠，以及擁有它們的行程；按 `a` 會顯示所有 socket。
+- **Containers**：將 witr 找到的所有執行環境中正在執行的容器集中在同一個清單。
+- **Locks**：整個系統的檔案鎖；按 `a` 會加入所有開啟中的檔案。Windows 上不提供。
+- **詳細資訊**：按 Enter 會開啟完整報告，包含子行程、開啟的檔案與環境變數。
+- **操作**：強制終止（kill）、終止（terminate）、掛斷（hang up）、中斷（interrupt）、暫停、繼續行程或調整其優先權（renice），執行前會先出現標明該行程的確認畫面。witr 不會對自己，或對它所在的 shell 與終端機執行操作。Windows 上沒有掛斷與中斷。
+
+每個分頁每 3 秒自動重新整理一次，機器太忙而跟不上時會放慢頻率。色彩會配合終端機的淺色或深色背景。
 
 ### 按鍵
 
 | 位置 | 按鍵 |
 |-------|------|
-| 任何地方 | `1`–`4` 切換分頁（Windows 上為 `1`–`3`）；`/` 搜尋目前的分頁（按 Enter 或 Esc 離開搜尋框）；`q` 或 Esc 結束程式，Ctrl+C 則一律可以結束 |
-| 清單 | ↑/↓ 移動；Enter 開啟反白的行程、連接埠的擁有者或容器；Tab、Shift+Tab、←/→ 或 `h`/`l` 在清單與其側邊面板之間移動（Processes 與 Ports 分頁）；`a` 開啟操作選單（Processes）、切換 LISTEN/ALL（Ports），或切換顯示所有開啟的檔案（Locks） |
+| 任何地方 | `1`–`4` 切換分頁（Windows 上為 `1`–`3`）；`/` 搜尋目前的分頁，找出包含你輸入的每個字詞的列，順序不拘（`python 8000`）；`q` 或 Esc 返回或結束程式；Ctrl+C 則一律可以結束 |
+| 清單 | ↑/↓ 或 `j`/`k` 移動；Enter 開啟所選的列；Tab、←/→ 或 `h`/`l` 在清單與其側邊面板之間移動；`a` 開啟操作選單（Processes）、顯示所有 socket（Ports）或所有開啟的檔案（Locks） |
 | 排序（再按一次可反向） | Processes：`p` PID、`n` 名稱、`u` 使用者、`c` CPU、`m` 記憶體、`t` 啟動時間 · Ports：`p` 連接埠、`t` 協定、`n` 位址、`s` 狀態 · Containers：`i` ID、`n` 名稱、`r` 執行環境、`g` 映像檔、`s` 狀態 · Locks：`p` PID、`n` 行程、`t` 類型、`m` 模式、`f` 路徑 |
-| 行程詳細資訊 | ↑/↓ 捲動；←/→、`h`/`l` 或 Tab 在詳細資訊與環境變數之間切換；`a` 開啟操作選單；Esc、`q` 或 Backspace 返回 |
-| 操作（按 `a` 之後） | `k` 強制終止（kill）、`t` 終止（terminate）、`p` 暫停、`r` 繼續、`n` 調整優先權（renice）；接著按 `y` 確認，按 `n` 或 Esc 取消。Renice 會改為要求輸入 nice 值（−20 到 19）：按 Enter 套用，按 Esc 取消 |
+| 行程詳細資訊 | ↑/↓ 捲動；Tab、←/→ 或 `h`/`l` 在報告與環境變數之間切換；`a` 開啟操作選單 |
+| 操作（按 `a` 之後） | `k` 強制終止（kill）、`t` 終止（terminate）、`h` 掛斷（SIGHUP）、`i` 中斷（SIGINT，與 Ctrl+C 相同）、`p` 暫停、`r` 繼續、`n` 調整優先權（renice）；接著按 `y` 確認，按 `n` 或 Esc 取消。Renice 會改為要求輸入 nice 值（−20 到 19） |
 
-也可以使用滑鼠：按一下某一列即可選取，按兩下即可開啟，按一下欄標題可排序，並可用滾輪捲動。
+也可以使用滑鼠：按一下即可選取，按兩下即可開啟，按一下欄標題可排序。
 
 ---
 
 ## 6. 輸出範例
 
-> 💡 喜歡邊做邊學嗎？這些範例來自[互動式瀏覽器教學](https://pranshuparmar.github.io/witr/?lang=zh-TW)中的模擬主機，你可以在那裡親自執行，無須安裝。
+> 💡 喜歡邊做邊學嗎？這些範例來自[互動式瀏覽器教學](https://pranshuparmar.github.io/witr/?lang=zh-TW)中的模擬主機，你可以在那裡親自執行。想用真正的 witr，可以試試[瀏覽器分頁中的真正 Linux 機器](https://pranshuparmar.github.io/tabserver/?machine=witr)。
 
 ### 6.1 依名稱查詢
 
@@ -792,7 +825,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -831,7 +864,7 @@ systemd (pid 1)
           └─ ngrok (pid 14290)
 ```
 
-注意：_樹狀檢視會包含目標的直接子行程（最多 10 個），並醒目標示目標行程。_
+樹狀圖會包含目標的直接子行程（最多 10 個）。
 
 ---
 
@@ -844,14 +877,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -860,7 +889,16 @@ Or explain every match:
   witr all ssh
 ```
 
-名稱以子字串方式比對，所以 `ssh` 也會找到每個 `sshd`。`witr ssh -x` 只比對完整名稱（或完整的引數），而 `witr all ssh` 會說明每一個符合的行程（見 [6.9](#69-所有行程witr-all)）。
+只有在符合的是各自獨立的程式時，witr 才會請你選擇。若是其中一個啟動了其他幾個，就像伺服器啟動它的工作行程那樣，witr 會說明那一個，並列出其餘的：
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+`--port` 與 `--file` 也是如此。`witr all nginx` 會逐一說明每個行程。
+
+名稱以子字串方式比對，所以 `ssh` 也會找到每個 `sshd`；`witr ssh -x` 只比對完整名稱。確切的規則請見[尋找行程](../docs/reference.md#finding-a-process)。
 
 ---
 
@@ -885,9 +923,11 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Notes       : running as root
 ```
 
-`--file` 會找出開啟著某個檔案的行程：可以是鎖定檔、日誌、具名管道，或 Unix socket 背後的伺服器（指伺服器本身及其已接受的連線，而非它的用戶端）。
+`--file` 會找出開啟著某個檔案的行程：可以是鎖定檔、日誌、執行中的程式（「Text file busy」說的就是這種情況），或 Unix socket 背後的伺服器。
 
 ---
 
@@ -919,9 +959,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 在 witr 找到的所有執行環境中，依名稱、ID、映像檔、指令，或 Compose 專案／服務查詢容器。若容器在虛擬機器內執行（Docker Desktop、Podman machine、Apple 的 `container`），witr 會改為顯示執行環境所看到的資訊。
@@ -954,24 +992,33 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-目標旗標可以重複使用與混合搭配，結果會依照你輸入的順序排列，而且每種輸出模式都支援多個目標。失敗的目標會在自己的區段中顯示錯誤。
+目標旗標可以重複使用與混合搭配，而且每種輸出模式都支援多個目標。失敗的目標會在自己的區段中顯示錯誤。
 
 ---
 
 ### 6.8 警告、詳細輸出與 JSON
 
-警告會出現在標準報告的最後（見 6.6）。`--warnings` 只顯示警告：
+若有附註（Notes）與警告（Warnings），會出現在標準報告的最後。附註是值得知道、但對許多行程來說很正常的事實，例如以 root 身分執行（見 6.6）。警告則是出現問題的跡象，會讓 witr 以 `1` 結束。`--warnings` 只顯示這兩部分：
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on a public interface
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+這裡的 Node.js 在 PM2 持續執行期間更新過，因此 PM2 執行的仍是舊的那一份。
 
 <details>
 <summary><strong><code>--verbose</code></strong>：在標準報告中加入 CPU、記憶體、I/O、開啟的檔案與鎖、檔案描述子、執行緒及子行程等資訊</summary>
@@ -1040,7 +1087,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1050,14 +1097,14 @@ witr --port 5000 --json
 }
 ```
 
-所有 JSON 結構都列在 [8.3 JSON 輸出](#83-json-輸出)中。
+腳本可以仰賴哪些內容，請見 [8.3 JSON 輸出](#83-json-輸出)。
 </details>
 
 ---
 
 ### 6.9 所有行程（`witr all`）
 
-`witr all` 會在同一時間點說明所有執行中的行程，每個行程得到的答案都與 witr 查詢單一行程時相同。名稱與篩選條件可將範圍縮小到符合的行程，而且每種輸出模式都可搭配使用。`--summary` 能讓你一眼看清整台機器的狀況，並依各行程持續執行的原因分組：
+`witr all` 會在同一時間點說明所有執行中的行程，或所有符合某個名稱或篩選條件的行程。`--summary` 能讓你一眼看清整台機器的狀況，並依啟動各行程的來源分組：
 
 ```bash
 witr all --summary
@@ -1075,25 +1122,25 @@ systemd · 20 processes
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
-  pm2-deploy.service              1  PM2 v5.3.1: God
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
   systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
-`--summary --tree` 會把所有行程畫成一棵樹，並在啟動來源改變之處，標示是什麼啟動了該行程：
+<details>
+<summary><strong><code>--summary --tree</code></strong>：把所有行程畫成一棵樹，並標示是什麼啟動了它們</summary>
+<br>
 
 ```bash
 witr all --summary --tree
@@ -1110,8 +1157,8 @@ systemd (pid 1)  init: systemd
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
+│           ├─ python3 (pid 8123)
+│           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
@@ -1122,8 +1169,8 @@ systemd (pid 1)  init: systemd
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
@@ -1131,13 +1178,14 @@ systemd (pid 1)  init: systemd
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
+</details>
 
-不加 `--summary` 時，每個行程都會在分隔線下方得到與主指令相同的輸出，就像多個輸入時一樣：完整報告，或是 `--short`（每個行程一行）、`--tree`、`--warnings`（僅限有警告的行程）或 `--env`。幾個用法：
+不加 `--summary` 時，每個行程都會有自己的報告，也可以改用 `--short`、`--tree`、`--warnings`（僅限有警告的行程）或 `--env`。幾個用法：
 
 ```bash
-witr all nginx                      # 所有 nginx 行程（witr nginx 則會要你從中挑一個）
+witr all nginx                      # 所有 nginx 行程，而不只是啟動其餘行程的那一個
 witr all --source unknown --short   # 沒有任何來源能解釋的行程，每個一行
 witr all --listening                # 所有正在監聽的行程，以及它們執行的原因
 witr all --user postgres --since 1h # 某個使用者在過去一小時內啟動的行程
@@ -1156,6 +1204,7 @@ witr 不保留任何歷史紀錄：快照的儲存與比較由你自行處理。
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1166,18 +1215,13 @@ witr 不保留任何歷史紀錄：快照的儲存與比較由你自行處理。
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
-位置引數是行程名稱，以子字串方式比對。witr 會先依行程本身的名稱尋找，只有在沒有任何行程叫這個名稱時，才會比對命令列（腳本名稱、引數）。`--exact` 會比對完整名稱，或完整的引數或路徑片段（例如 `/srv/app.py` 中的 `app.py`）。
-
-`--pid`、`--port` 與 `--container` 也接受以逗號分隔的清單（`--pid 1234,5678`）；`--file` 則每個旗標只接受一個路徑，因為路徑中可能含有逗號。
-
-`--container` 會比對容器的名稱、映像檔、指令、Compose 專案或服務，或是它的 ID（或至少 4 個字元的 ID 前綴）。若符合的只有已停止的容器，witr 會列出它們的名稱（結束代碼 `2`）。每個執行環境有 10 秒可以回應；若有執行環境未回應且沒有其他符合項目，witr 會表示無法判斷（結束代碼 `5`），而不會說容器不存在。
-
-未指定目標時，witr 會開啟 TUI。若沒有終端機（腳本、管線、CI），或指定了 `--json` 等輸出模式卻沒有目標，它會以結束代碼 `4` 結束，並要求你指定目標；`-i` 搭配輸出模式同樣會以 `4` 結束。
-
-只有在輸出到終端機時才會使用色彩。`--no-color`，或設定為任意值的 `NO_COLOR` 環境變數，都會關閉色彩，TUI 也一樣。
+- **名稱**以子字串方式比對，會先比對行程名稱，只有在沒有任何行程叫這個名稱時，才會比對命令列。
+- **清單**：`--pid`、`--port` 與 `--container` 也接受以逗號分隔的多個值（`--pid 1234,5678`）。`--file` 則每個旗標只接受一個路徑，因為路徑中可能含有逗號。
+- **未指定目標**時會開啟 TUI。但在腳本、管線或 CI 中，或搭配 `--json` 等輸出模式時，則會視為錯誤（結束代碼 `4`）。
+- **色彩**只會在終端機中使用。`--no-color` 或 `NO_COLOR` 環境變數可將其關閉。`--force-color` 會在管線中保留色彩，供 pager（`witr nginx --force-color | less -R`）或 [fzf、skim](../docs/reference.md#fzf-and-skim) 的預覽使用。
 
 ### 7.1 `witr all`
 
@@ -1186,6 +1230,7 @@ witr 不保留任何歷史紀錄：快照的儲存與比較由你自行處理。
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1203,13 +1248,10 @@ witr 不保留任何歷史紀錄：快照的儲存與比較由你自行處理。
       --warnings            show only processes with warnings
 ```
 
-- 位置引數是行程名稱，比對方式與主指令相同。
-- 重複使用同一個篩選條件時，符合其中任一值即可（`--user root --user www-data`）；不同的篩選條件則必須全部符合。空值（在 `PID` 未設定時使用 `--pid "$PID"`）會被視為錯誤（結束代碼 `4`），絕不會變成悄悄符合所有行程的篩選條件。
-- 名稱、`--pid`、`--port`、`--file` 與 `--container` 會預先挑出行程，因此 `witr all nginx` 的成本與 `witr nginx` 差不多。
-- `--container` 會選取容器中的所有行程。這需要它們在這台主機上執行（Linux、FreeBSD jails）；若容器位於虛擬機器中（Docker Desktop、macOS、Windows），請使用 `witr --container <name>`。
-- `--port` 找到的結果與 `witr --port` 相同，包括發布的連接埠背後的容器。
-- 無論使用哪種檢視，`--warnings` 一律只保留有警告的行程；`--summary --tree` 會畫出一棵樹。
-- witr 本身與核心執行緒會被排除。無法讀取的行程會列在最後（`Not read`）；若篩選條件可能因權限不足而遺漏行程，或指定的 `--user` 不存在、`--parent` 並未執行，會有一則 `Note` 說明。
+- 重複使用同一個篩選條件時，符合其中任一值即可（`--user root --user www-data`）；不同的篩選條件則必須全部符合。
+- 空值（在 `PID` 未設定時使用 `--pid "$PID"`）會被視為錯誤，絕不會變成悄悄符合所有行程的篩選條件。
+- `--container` 需要容器的行程在這台主機上執行（Linux、FreeBSD）。若容器位於虛擬機器中（Docker Desktop、macOS、Windows），請使用 `witr --container <name>`。
+- witr 本身與核心執行緒會被排除。無法讀取的行程會列在最後。
 
 ---
 
@@ -1217,105 +1259,71 @@ witr 不保留任何歷史紀錄：快照的儲存與比較由你自行處理。
 
 ### 8.1 結束代碼
 
-witr 會回傳有意義的結束代碼，方便用於腳本、CI 管線與監控：
-
 | 代碼 | 意義 |
 |------|---------|
-| 0 | 正常：找到行程，沒有警告 |
+| 0 | 正常：找到行程，沒有警告（可能有附註） |
 | 1 | 警告：找到行程，但有一則或多則警告 |
-| 2 | 找不到：沒有符合的行程、服務或容器 |
-| 3 | 權限遭拒：權限不足（請以 sudo 重試；見 [9.2](#92-權限說明)） |
-| 4 | 輸入無效：引數錯誤或比對結果不明確 |
+| 2 | 找不到：沒有符合的行程、服務或容器，或沒有你可以查看的（這時訊息會說明這一點） |
+| 3 | 權限遭拒：權限不足，或容器執行環境拒絕你的存取（請以 sudo 重試；見 [9.2](#92-權限說明)） |
+| 4 | 輸入無效：引數錯誤，或符合的是多個各自獨立的程式 |
 | 5 | 內部錯誤：發生非預期的失敗，或容器執行環境未及時回應 |
-| 6 | 原因不明：找到行程，但無法追查是什麼啟動了它（其警告會說明原因）。Windows 上不使用此代碼，因為這種情況在 Windows 上很常見 |
+| 6 | 原因不明：找到行程，但無法追查是什麼啟動了它（其警告會說明原因） |
 
 有多個目標時，以最嚴重的結果為準。「原因不明」的嚴重程度高於警告，但低於所有失敗（2 到 5）。
 
-只要有執行，`witr all` 就會以 `0` 結束，因為幾乎每台機器上都有帶警告的行程。當它的名稱、`--pid`、`--port`、`--file` 或 `--container` 沒有符合任何行程時，會以 `2` 結束（若行程可能對你隱藏，則為 `3`）；輸入錯誤時為 `4`；無法讀取行程清單時則為 `5`（或 `3`）。使用 `--json` 時，stdout 一律是快照文件，原因則記錄在 `Errors` 中。
-
-#### 使用範例：
-
-```bash
-witr nginx --short
-case $? in
-  0) echo "All clear" ;;
-  1) echo "Warnings detected" ;;
-  2) echo "Process not running" ;;
-  3) echo "Need elevated privileges" ;;
-  4) echo "Invalid input or ambiguous match" ;;
-  5) echo "Internal error" ;;
-  6) echo "Cannot tell what started it" ;;
-esac
-```
+只要有執行，`witr all` 就會以 `0` 結束，無論有沒有警告。當它的名稱、`--pid`、`--port`、`--file` 或 `--container` 沒有符合任何項目時，會以 `2` 結束（若你查詢的對象可能對你隱藏，則為 `3`）；輸入錯誤時為 `4`；無法讀取行程清單時則為 `5` 或 `3`。
 
 ---
 
 ### 8.2 標準輸出的各區段
 
-#### 目標（Target）
-
-使用者查詢的對象。
-
-#### 行程（Process）
-
-執行檔、PID、使用者、指令、啟動時間與重新啟動次數（來自 systemd 或容器執行環境，並附上容器的重新啟動原則）；若行程位於容器中，還會顯示其容器、映像檔、發布的連接埠與 Compose 專案。在 Windows 上，若完整性層級不是一般的 Medium，使用者欄位會一併顯示該層級（系統管理員顯示為 `(elevated)`）；在 Linux 上，受限的行程會有一行 `Security`，顯示其 AppArmor 設定檔或 SELinux 情境。
-
-時間以本地時區顯示；可用 `TZ` 指定其他時區（`Europe/Berlin`，或 `UTC+3` 這類 POSIX 規則），Windows 除外。
-
-#### 存在原因（Why It Exists）
-
-一條具因果關係的祖先鏈，說明該行程是如何產生的。
-這正是 witr 的核心價值。
-
-若啟動它的行程已經結束，鏈條會以 `? (original parent exited)` 標示斷點，而不會把它歸功於收養它的行程。
+| 區段 | 顯示內容 |
+|---------|---------------|
+| **行程（Process）** | 名稱、PID、使用者、指令、啟動時間與健康狀態（`zombie`、`stopped`、`high-cpu`、`high-mem`）。適用時還包括：重新啟動次數及重新啟動原則，容器及其映像檔、連接埠與 Compose 專案，以及行程受到哪些限制（AppArmor、SELinux、App Sandbox、elevated 等） |
+| **存在原因（Why It Exists）** | 一步步啟動該行程的行程鏈。`? (original parent exited)` 會標示鏈條中缺少的一環，而不會把它歸功於收養該行程的行程 |
+| **來源（Source）** | 是什麼啟動或管理該行程，以及其單元檔、排程與重新啟動設定（如果有的話） |
+| **日誌（Logs）** | 該到哪裡讀取它的日誌：其輸出寫入的檔案，或用來顯示日誌的指令，例如 `journalctl -u nginx.service` |
+| **情境資訊** | 工作目錄、Git 儲存庫與分支，以及 socket：先列出監聽中的 socket，再列出連線，以 `local → remote` 顯示 |
+| **附註（Notes）** | 對許多行程來說都很正常的事實 |
+| **警告（Warnings）** | 出現問題的跡象 |
 
 #### 來源（Source）
 
-負責啟動或監管該行程的主要系統（盡力而為）。
+witr 會指出一個主要來源：
 
-範例：
-
-- systemd 單元，由計時器觸發的服務會附上排程資訊（Linux）
-- launchd 服務，附上排程或觸發條件的細節（macOS）
-- SSH 工作階段（含遠端 IP 與終端機）
-- docker 容器
+- systemd 單元、launchd 工作、Windows 服務或 FreeBSD rc.d 服務
+- 容器（Docker、Podman、Kubernetes 等），或 Snap/Flatpak 沙盒（Linux）
 - 行程管理器（pm2、supervisord、runit、s6、circus、monit、god、nssm）
 - cron 工作
-- 互動式 shell（可偵測 tmux/screen 工作階段）
-- Snap/Flatpak 沙盒（Linux）
+- SSH 工作階段，附上遠端 IP 與終端機
+- 互動式 shell，附上其 tmux 或 screen 工作階段
+- `unknown`，也就是啟動它的行程已結束，而且沒有其他資訊能解釋它
 
-cron 工作，或由行程管理器維持執行的程式，會歸屬於 cron 或該管理器；說明中會指出由誰執行該管理器（例如 `which systemd runs as cron.service`）。
-
-**Logs** 這一行會說明該到哪裡讀取來源的日誌：systemd 用 `journalctl`，容器用執行環境的 `logs` 指令，launchd 工作則是其輸出檔案或統一日誌（unified log），Windows 服務用事件檢視器，rc.d 用 `/var/log/messages`，另外還有 cron 的日誌、`pm2 logs <app>` 或 `supervisorctl tail <program>`。
-
-只會選出**一個主要來源**。若原本的父行程已經結束，而行程本身的任何資訊（其容器、服務單元、工作階段或 launchd 工作）都無法解釋它，來源會是 `unknown`，而不是用猜的；若來源是 init，則維持 `init`，並註明 init 只是收養了它。
-
-#### 情境資訊（盡力而為）
-
-- 工作目錄
-- Git 儲存庫名稱與分支
-- Socket：先列出監聽中的 socket，各自附上已接受的連線數，再列出其他 socket；連線會以 `local → remote` 顯示
-- 綁定於公開或私有位址
+重新啟動設定（systemd 的 `Restart=`、launchd 的 KeepAlive、Windows 服務的復原動作、容器的重新啟動原則）會依儲存的內容原樣顯示，並不保證被強制終止的行程會重新啟動。
 
 #### 警告（Warnings）
 
-不具阻斷性的觀察結果：
+只要出現其中任何一項，witr 就會以 `1` 結束（若無法追查是什麼啟動了該行程，則為 `6`）：
 
-- 行程是殭屍行程（defunct）或已停止（T 狀態；在 Windows 上為已暫停）
-- 行程的 CPU 使用量高（累計 CPU 時間超過 2 小時）或記憶體使用量高（RSS >1GB）
-- 行程正在公開介面（0.0.0.0 或 ::）上監聽
-- 行程以 root 身分執行
-- 非 root 行程具有危險的 Linux capability（CAP_SYS_ADMIN、CAP_SYS_PTRACE 等）
+- 殭屍行程（defunct）或已停止的行程
 - 服務或容器已重新啟動超過 5 次
-- 未偵測到已知的監管程式或服務管理器
-- 原本的父行程已結束，因此無法追查是什麼啟動了該行程（會取代上一項顯示）
-- 行程已執行超過 90 天
-- 行程從可疑的工作目錄執行（`/tmp` 或 `/var/tmp`；若行程並非由服務管理器啟動，則 `/` 也算）
-- 行程執行的是位於暫存目錄（`/tmp`、`/var/tmp` 或 `/dev/shm`）中的執行檔
-- 容器未設定健康檢查
-- 服務名稱與行程名稱不符（不適用於 Windows 服務，因為其名稱並非程式名稱）
-- 行程從已刪除的執行檔執行
-- 函式庫注入跡象（Linux 與 FreeBSD 上的 `LD_PRELOAD`，macOS 上的 `DYLD_*`）
+- 沒有已知的監管程式或服務管理器
+- 原本的父行程已結束
+- 執行檔位於暫存目錄，或在行程啟動後已被刪除
+- 設定了 `LD_PRELOAD`（Linux、FreeBSD）或 `DYLD_*`（macOS），它們可以注入函式庫
+
+#### 附註（Notes）
+
+它們不會改變結束代碼：
+
+- 以 root 身分執行，或具有高權限 capability（Linux）
+- 在所有網路介面上監聽
+- 不尋常的工作目錄（`/tmp`、`/var/tmp`，或沒有服務管理器時的 `/`）
+- 累計使用的 CPU 時間超過 2 小時、使用的記憶體超過 1 GB，或已執行超過 90 天
+- 所在容器未設定健康檢查
+- 已暫停（Windows）
+
+[閱讀報告](../docs/reference.md#reading-the-report)詳細說明了每個部分。
 
 ---
 
@@ -1324,137 +1332,85 @@ cron 工作，或由行程管理器維持執行的程式，會歸屬於 cron 或
 `--json` 是為腳本與工具設計的，其輸出是一份契約：
 
 - **穩定不變**：欄位名稱、其意義與型別。新版本可能會新增欄位，因此請忽略任何你不認得的欄位。
-- **不屬於契約範圍**：欄位順序、空白字元，以及供人閱讀之文字的措辭（`Error`、`Note`、`Description` 與警告訊息）。請依據欄位與結束代碼進行比對，而不是依據句子。
-- **空值**可能是 `null`、空清單，或直接省略。
-- **破壞性變更**（重新命名、移除欄位或變更欄位型別）只會在版本說明中明確指出的版本中推出。有一項測試會鎖定每種結構的每個欄位，因此不小心重新命名欄位會導致建置失敗。
+- **不屬於契約範圍**：欄位順序、空白字元，以及訊息的措辭（`Error`、`Note`、`Notes`、`Description` 與警告）。請依據欄位與結束代碼進行比對，而不是依據句子。
+- **空值**可能是 `null`、空清單，或直接省略。被省略的數字代表 witr 無法讀取，或系統沒有提供；0 就是真正的 0。
+- **破壞性變更**只會在版本說明中明確指出的版本中推出。
 
 | 指令 | 輸出 |
 |---------|--------|
-| `witr <target> --json` | 完整報告：`Target`、`Process`、`Ancestry`、`Source`、`Warnings` 等。不包含環境變數：請使用 `--env --json` |
-| `--short --json` | 由鏈條頂端到該行程的 `{PID, Command}` 清單；若啟動它的行程已結束，會附上 `PPID` 與 `ParentExited`；行程本身的項目還會標明它所回應的 `Target` |
-| `--tree --json` | `{Target, Ancestry, Children}`，每一項都是由相同項目組成的清單 |
-| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
-| `--env --json` | `{Target, PID, Process, Command, Env}` |
-| 行程不可見的容器 | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`；此處的 `Target` 是文字標籤（`container <name>` 或 `port <n>`），而不是 `{Type, Value}` |
-| 查詢失敗 | `{Target, Error}`，若目標不明確則另含 `Matches` |
-| 多個目標 | 由上述結構組成的清單，每個目標一項，依指定順序排列 |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`。`Processes` 中每個行程一項，依 PID 排序，結構與所用模式相同（`--short`、`--tree`、`--warnings` 與 `--env` 的結構不含 `Target`；完整報告的 `Target` 則是 PID）。`Total` 計算的是篩選前的所有行程；`Errors` 列出無法讀取的行程（`{PID, Command, Error}`）、找不到任何結果的目標（`{Target, Error}`），或執行無法開始的原因；`Notes` 說明結果可能因權限不足而遺漏哪些內容 |
-| `witr all --summary --json` | 同上，但以 `Sources` 取代 `Processes`：每個來源一個 `{Type, Name, Count, PIDs, WarningPIDs, Commands}` |
-| `witr all --summary --tree --json` | 同上，但以 `Tree` 取代 `Processes`：巢狀的 `{PID, Command, Source, Warnings, Children}`；父行程已結束時附上 `PPID` 與 `ParentExited`；僅為了連接符合的行程而顯示的祖先行程則帶有 `Context` |
+| `witr <target> --json` | 完整報告：`Target`、`Process`、`Ancestry`、`Source`、`Warnings`、`Notes` 等。不包含環境變數：請使用 `--env --json` |
+| `--short`、`--tree`、`--warnings` 或 `--env` 搭配 `--json` | 只包含報告中的該部分 |
+| 查詢失敗 | `{Target, Error}`，若符合多個程式則另含 `Matches` |
+| 多個目標 | 一份清單，每個目標一項，依指定順序排列 |
+| `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}`；使用 `--summary` 時以 `Sources` 取代 `Processes`，使用 `--summary --tree` 時則以 `Tree` 取代 |
+
+[JSON 結構](../docs/reference.md#json-shapes)完整列出了每一種結構。
 
 ---
 
 ## 9. 平台支援
 
-- **Linux**（x86_64、arm64、loong64）：完整支援所有功能（`/proc`）。
-- **macOS**（x86_64、arm64）：使用 `ps`、`lsof`、`netstat`、`sysctl`、`launchctl`。
-- **Windows**（x86_64、arm64）：原生 Win32 API（ToolHelp32、PSAPI、Service Control Manager）。不依賴 PowerShell 或 WMI。
-- **FreeBSD**（x86_64、arm64）：讀取核心的行程表（`kern.proc.*`、`kern.lockf`），並使用 `ps`、`sockstat`、`netstat`、`jls`、`service`。
-
----
+- **Linux**：x86_64、arm64、loong64、32 位元 x86、32 位元 ARM（ARMv6 及之後的版本）
+- **macOS、Windows、FreeBSD**：x86_64、arm64
 
 ### 9.1 功能相容性對照表
 
+#### 所有系統皆支援
+
 | 功能 | Linux | macOS | Windows | FreeBSD | 附註 |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
-| **行程選取** |
-| 依名稱 | ✅ | ✅ | ✅ | ✅ | |
-| 依 PID | ✅ | ✅ | ✅ | ✅ | |
-| 依連接埠 | ✅ | ✅ | ✅ | ✅ | |
-| 依檔案 | ✅ | ✅ | ✅ | ✅ | |
-| 依容器 | ✅ | ✅ | ✅ | ✅ | PATH 中須有該執行環境的 CLI。 |
-| 多個或混合輸入 | ✅ | ✅ | ✅ | ✅ | |
-| 精確比對 | ✅ | ✅ | ✅ | ✅ | |
-| 完整命令列 | ✅ | ✅ | ✅ | ✅ | |
-| 行程啟動時間 | ✅ | ✅ | ✅ | ✅ | |
-| 工作目錄 | ✅ | ✅ | ✅ | ✅ | |
-| 環境變數 | ✅ | ⚠️ | ⚠️ | ✅ | macOS 不公開其自身程式（`/bin/zsh`）的環境變數；Windows 對受保護的行程，連系統管理員也無法讀取其環境變數。 |
-| **網路** |
-| 監聽中的連接埠 | ✅ | ✅ | ✅ | ✅ | |
-| 連線（遠端端點） | ✅ | ✅ | ✅ | ✅ | |
-| 綁定位址 | ✅ | ✅ | ✅ | ✅ | |
-| 連接埠 → PID 解析 | ✅ | ✅ | ✅ | ✅ | |
-| 連接埠 → 容器（備援） | ✅ | ✅ | ✅ | ✅ | 由 PID 1（socket activation）、容器連接埠轉發程式（`docker-proxy`、Docker Desktop、Podman、RootlessKit）佔用，或沒有任何行程佔用的連接埠，會追溯到其背後的服務或容器。 |
-| **服務偵測** |
-| 服務管理器 | ✅ | ✅ | ✅ | ✅ | Linux：systemd，macOS：launchd，Windows：服務，FreeBSD：rc.d |
-| 服務說明 | ✅ | ✅ | ✅ | ✅ | Linux：`Description`，macOS：`Comment`，Windows：`Display Name`，FreeBSD：`rc` 標頭 |
-| 設定來源 | ✅ | ✅ | ✅ | ✅ | Linux：Unit 檔，macOS：Plist，Windows：登錄機碼，FreeBSD：rc 腳本 |
-| 日誌位置 | ✅ | ✅ | ✅ | ✅ | Linux：journalctl，macOS：launchd 輸出檔案或統一日誌，Windows：事件檢視器，FreeBSD：`/var/log/messages`；容器與 PM2 則各平台皆支援。 |
-| 監管程式 | ✅ | ✅ | ✅ | ✅ | |
-| 容器 | ✅ | ✅ | ✅ | ✅ | Docker（含 Compose）、Podman、nerdctl、Kubernetes（crictl）、containerd；macOS 與 Linux 上的 Colima；Linux 上的 Incus、LXC 與 LXD；FreeBSD 上的 jails；macOS 上 Apple 的 `container`。 |
-| SSH 工作階段偵測 | ✅ | ✅ | ✅ | ✅ | 偵測遠端 IP 與終端機。 |
-| tmux/screen 偵測 | ✅ | ✅ | ❌ | ✅ | 在來源中顯示工作階段名稱。 |
-| 排程偵測 | ✅ | ✅ | ❌ | ❌ | Linux：systemd 計時器，macOS：launchd 的間隔或行事曆排程。 |
-| 重新啟動次數 | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux 上的 systemd 服務；以及任何執行 Docker、Podman、nerdctl 或 Kubernetes 之處的容器。在 FreeBSD 上，僅限以 `--container` 查詢的 root 所屬 Podman 容器。 |
-| 父行程結束偵測 | ✅ | ✅ | ⚠️ | ✅ | Windows 會標示斷點但不發出警告，因為其啟動程式經常會自行結束。 |
-| Snap/Flatpak 偵測 | ✅ | ❌ | ❌ | ❌ | |
-| **健康狀態與診斷** |
-| CPU 使用量偵測 | ✅ | ✅ | ✅ | ✅ | |
-| 記憶體使用量偵測 | ✅ | ✅ | ✅ | ✅ | |
-| 健康狀態偵測 | ✅ | ✅ | ✅ | ✅ | |
-| 開啟的檔案／控制代碼 | ✅ | ⚠️ | ⚠️ | ✅ | macOS 與 Windows：僅提供數量。 |
-| 檔案鎖 | ✅ | ✅ | ❌ | ✅ | macOS：若未授予「完整磁碟取用權限」，隱私保護資料夾（桌面、文件、下載項目、iCloud）中的檔案，以及其他卷宗或網路檔案系統上的檔案都不會被檢查；會有一則附註列出其數量。FreeBSD：13.2 及更新版本。 |
-| 已刪除執行檔偵測 | ✅ | ✅ | ✅ | ✅ | 執行檔不存在時發出警告。 |
-| Capability 警告 | ✅ | ❌ | ❌ | ❌ | 對非 root 行程具有的危險 capability 發出警告。 |
-| 安全性情境 | ✅ | ❌ | ✅ | ❌ | Linux：AppArmor 設定檔或 SELinux 情境；Windows：完整性層級（elevated、system、low）。 |
-| **情境資訊** |
-| Git 儲存庫／分支偵測 | ✅ | ✅ | ✅ | ✅ | |
-| **互動模式（TUI）** |
-| Processes 分頁 | ✅ | ✅ | ✅ | ✅ | |
-| Ports 分頁 | ✅ | ✅ | ✅ | ✅ | |
-| Containers 分頁 | ✅ | ✅ | ✅ | ✅ | |
-| Locks 分頁 | ✅ | ✅ | ❌ | ✅ | 切換鍵（`a`）可顯示所有開啟的檔案。 |
-| 行程詳細資訊 | ✅ | ✅ | ✅ | ✅ | |
-| 行程操作 | ✅ | ✅ | ✅ | ✅ | Windows：Terminate 等同於 Kill；Renice 設定的是優先順序類別。 |
+| 依名稱、PID、連接埠、檔案或容器查詢 | ✅ | ✅ | ✅ | ✅ | 可一次查詢多個，任意混合 |
+| 一次查看所有行程（`witr all`） | ✅ | ✅ | ✅ | ✅ | |
+| 祖先鏈、已結束的父行程 | ✅ | ✅ | ✅ | ✅ | |
+| 命令列、啟動時間、工作目錄 | ✅ | ✅ | ✅ | ✅ | |
+| Git 儲存庫與分支 | ✅ | ✅ | ✅ | ✅ | |
+| 監聽中的連接埠、連線 | ✅ | ✅ | ✅ | ✅ | |
+| 發布的容器連接埠 | ✅ | ✅ | ✅ | ✅ | 追溯到連接埠背後的容器 |
+| 服務管理器 | ✅ | ✅ | ✅ | ✅ | systemd、launchd、Windows 服務、rc.d；附上單元檔、plist、登錄機碼或 rc 腳本 |
+| 行程管理器 | ✅ | ✅ | ✅ | ✅ | PM2、supervisord、runit、s6、NSSM 等 |
+| 容器 | ✅ | ✅ | ✅ | ✅ | Docker、Podman、nerdctl 與 Kubernetes（crictl），透過它們各自的指令；Linux 與 macOS 上的 Colima；Linux 上的 Incus、LXC 與 LXD；FreeBSD 上的 jails；macOS 上 Apple 的 `container` |
+| SSH 工作階段 | ✅ | ✅ | ✅ | ✅ | |
+| CPU、記憶體、健康狀態 | ✅ | ✅ | ✅ | ✅ | |
+| 行程受到哪些限制 | ✅ | ✅ | ✅ | ✅ | AppArmor 或 SELinux；App Sandbox、hardened runtime；完整性層級；Capsicum、MAC 標籤 |
+| 警告與附註、JSON 輸出 | ✅ | ✅ | ✅ | ✅ | |
+| Processes、Ports 與 Containers 分頁（TUI） | ✅ | ✅ | ✅ | ✅ | |
 
-**圖例**：✅ 完整支援 | ⚠️ 部分或有限支援 | ❌ 不支援
+#### 因系統而異
 
----
+| 功能 | Linux | macOS | Windows | FreeBSD | 附註 |
+|---------|:-----:|:-----:|:-------:|:-------:|-------|
+| cron 工作 | ✅ | ✅ | ❌ | ✅ | |
+| 排程 | ✅ | ✅ | ❌ | ❌ | systemd 計時器、launchd 的間隔與行事曆排程 |
+| 重新啟動設定 | ✅ | ✅ | ✅ | ❌ | systemd 的 `Restart=`、launchd 的 KeepAlive、Windows 的復原動作。容器的重新啟動原則在所有系統上都會顯示 |
+| 重新啟動次數 | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux 上的 systemd 服務，以及所有系統上的容器。在 FreeBSD 上，僅限以 `--container` 查詢的 root 所屬 Podman 容器 |
+| 日誌位置 | ✅ | ✅ | ⚠️ | ✅ | Windows：服務會指向事件檢視器，但不包含行程寫入的檔案 |
+| Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
+| tmux/screen 工作階段名稱 | ✅ | ✅ | ❌ | ✅ | |
+| 環境變數 | ✅ | ⚠️ | ⚠️ | ✅ | macOS 不公開其自身程式的環境變數，Windows 則不公開受保護行程的環境變數 |
+| 高權限 capability | ✅ | ❌ | ❌ | ❌ | |
+| 開啟的檔案（`--verbose`） | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS：數量與前十個檔案。Windows 與 FreeBSD：僅提供數量 |
+| 檔案鎖、Locks 分頁 | ✅ | ✅ | ❌ | ✅ | macOS：某些資料夾需要「完整磁碟取用權限」。FreeBSD：13.2 及更新版本 |
+| 行程操作（TUI） | ✅ | ✅ | ⚠️ | ✅ | Windows：終止（terminate）與強制終止（kill）相同，而且沒有掛斷與中斷 |
+
+✅ 完整支援 | ⚠️ 部分支援 | ❌ 不支援
 
 ### 9.2 權限說明
 
-#### Linux/FreeBSD
-
-witr 會檢查系統目錄，這可能需要較高的權限。
-
-如果沒有看到預期的資訊，請嘗試以 sudo 執行 witr：
+witr 不需要 root 也能運作，但系統可能會對它隱藏其他使用者的行程。若這影響到答案，witr 會加以說明（通常以 `3` 結束）；以 `sudo` 執行，或在 Windows 上從**系統管理員**終端機執行，就能看到其餘的部分：
 
 ```bash
 sudo witr [your arguments]
 ```
 
-在 Linux 上若沒有 root 權限，被其他使用者的行程佔用的連接埠只會顯示它屬於哪個使用者，而不會顯示是哪個行程；而當你看得到的行程都沒有開啟某個不屬於你的檔案時，witr 會表示可能是其他使用者的行程開啟了它（結束代碼 `3`）。FreeBSD 在沒有 root 權限時也會顯示所有使用者的 socket，除非 `security.bsd.see_other_uids` 或 `see_other_gids` 設為 0，或在有 jail 執行時 `see_jail_proc` 設為 0：此時 witr 會表示它看不到哪些 socket，並以 `2` 結束（可用 sudo 確認）。有 root 權限時，沒有任何行程佔用的連接埠會回報為找不到（結束代碼 `2`）：在 WSL 上，這通常是另一個發行版中的行程，因為所有發行版共用同一個網路。Rootless 的 Podman 與 nerdctl 容器屬於執行它們的使用者：在 `sudo` 下，witr 除了詢問 root 的執行環境，也會詢問該使用者的執行環境；若以 root 身分執行而未透過 `sudo`，則會詢問每個有 rootless 容器正在執行的使用者的執行環境。在 FreeBSD 上，由於 Podman 沒有 rootless 模式，witr 只會以 root 身分執行 Podman。
+- **在 sudo 下出現 `witr: command not found`**：sudo 不會搜尋 witr 所在的資料夾（通常是 `~/go/bin`）。請指定完整路徑：`sudo "$(command -v witr)" [your arguments]`。
+- **在容器中**，root 通常也看不到其他使用者的行程。請以 `--cap-add SYS_PTRACE` 啟動容器。
+- **在 macOS 上**，即使使用 sudo，某些系統行程的資訊仍不公開。macOS 27 也會對重新簽署過的 witr 副本，以及在 Homebrew 建置的 tmux 中執行的 witr，隱藏其他使用者的 socket。這時 witr 會說明這一點，使用 sudo 就看得到。
+- **sudo 下的容器**：除了 root 的 Podman 或 nerdctl，witr 也會查詢你自己的 rootless Podman 或 nerdctl。
 
-在容器中，root 通常沒有 `CAP_SYS_PTRACE`，因此 Linux 會像對待其他任何人一樣，對它隱藏其他使用者行程的詳細資訊；這時 witr 會指出缺少的是這項 capability，而不是建議使用 sudo（結束代碼 `3`）。請以 `--cap-add SYS_PTRACE` 啟動容器，讓 witr 能看到所有行程。
+> [!WARNING]
+> 除非你願意把 root 權限交給對方，否則不要讓任何人免密碼以 `sudo` 執行 witr：它的互動模式可以停止或暫停任何行程。
 
-#### macOS
-
-某些操作可能需要較高的權限：
-
-```bash
-sudo witr [your arguments]
-```
-
-注意：由於 macOS 的系統完整性保護（SIP），即使使用 sudo，某些系統行程的詳細資訊也可能無法存取。
-
-沒有 root 權限時，witr 會自行讀取 macOS 的 socket 表，因此能看到所有使用者的監聽 socket。但在下列情況下，macOS 27 會對 witr 隱藏這些資訊：witr 只經過 ad-hoc 簽署或自我簽署（以 `go install` 或 `go build` 產生的版本，或經過重新簽署的版本）、witr 在經 ad-hoc 簽署的程式（例如由 Homebrew 建置的 tmux）底下執行，或在 Rosetta 下執行 Intel 版本（請改用 arm64 版本）；此時 witr 會表示其他使用者的 socket 已被隱藏（結束代碼 `3`）。macOS 也不公開其自身程式（例如 `/bin/zsh`）的環境變數，`--env` 會說明這一點。
-
-#### 以 root 執行 witr（Linux、macOS、FreeBSD）
-
-以 root 身分執行時，witr 只會從僅有 root 能修改的資料夾中，以 root 身分執行 `docker`、`crictl` 或 `tmux` 等輔助程式，並略過 Homebrew 資料夾或你家目錄中的副本。若找不到這樣的副本，它會以執行 `sudo` 的使用者身分執行這些程式（若沒有透過 `sudo`，則完全不執行）。在 Mac 上，這表示在 `sudo` 下，Docker Desktop 的 `docker` 會以你的身分執行，而你的容器正是在那裡。
-
-除非你願意把 root 權限交給對方，否則不要讓任何人免密碼以 `sudo` 執行 witr：它的互動模式可以停止或暫停任何行程。
-
-#### Windows
-
-若要查看其他使用者的行程及系統服務的詳細資訊，請以**系統管理員**身分執行終端機。
-
-```powershell
-# 在以系統管理員身分執行的 PowerShell 中執行
-.\witr.exe [your arguments]
-```
-
-Windows 不會告知 UDP socket 是否已連線，因此位於 49152 以上連接埠（Windows 分配給用戶端的範圍）的 UDP socket 不會被視為監聽中（不會產生公開介面警告，也不會符合 `witr all --listening`）。
+各系統會隱藏什麼，以及 witr 以 root 身分執行時如何執行輔助程式，請見 [witr 能看到什麼](../docs/reference.md#what-witr-can-see)。
 
 ---
 

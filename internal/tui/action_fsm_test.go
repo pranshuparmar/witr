@@ -16,6 +16,14 @@ func TestActionMenuSelect(t *testing.T) {
 		{"esc", actionNone, true}, {"q", actionNone, true}, {"Q", actionNone, true},
 		{"z", actionNone, false}, {"enter", actionNone, false},
 	}
+	for key, want := range map[string]actionKind{"h": actionHangup, "H": actionHangup, "i": actionInterrupt, "I": actionInterrupt} {
+		if !signalsSupported {
+			want = actionNone
+		}
+		if p, c := actionMenuSelect(key); p != want || c != signalsSupported {
+			t.Errorf("actionMenuSelect(%q) = (%v, %v), want (%v, %v)", key, p, c, want, signalsSupported)
+		}
+	}
 	for _, tt := range tests {
 		p, c := actionMenuSelect(tt.key)
 		if p != tt.pending || c != tt.close {

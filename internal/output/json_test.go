@@ -22,7 +22,7 @@ func jsonFixture() model.Result {
 		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, target},
 		Children: []model.Process{{PID: 5678, Command: "worker"}},
 		Source:   model.Source{Type: model.SourceSystemd, Name: "nginx.service"},
-		Warnings: []string{"Process is listening on a public interface"},
+		Warnings: []string{"Process is listening on all interfaces"},
 	}
 }
 
@@ -145,7 +145,7 @@ func TestToWarningsJSON(t *testing.T) {
 	if got.PID != 1234 || got.Process != "nginx" {
 		t.Errorf("ToWarningsJSON identity wrong: %+v", got)
 	}
-	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "public interface") {
+	if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "all interfaces") {
 		t.Errorf("ToWarningsJSON warnings = %v", got.Warnings)
 	}
 }
@@ -260,5 +260,54 @@ func TestToJSONLeavesOutUnknownStartTimes(t *testing.T) {
 	}
 	if strings.Contains(out, "0001-01-01") {
 		t.Errorf("the zero time is printed:\n%s", out)
+	}
+}
+
+// What wasn't read is left out, never 0: a report without --verbose has no
+// memory breakdown, and only Linux gives some of its fields. A 0 that was
+// read is printed.
+func TestJSONLeavesOutUnreadMemory(t *testing.T) {
+	t.Parallel()
+
+	r := jsonFixture()
+	r.Process.Memory, r.Process.IO = nil, nil
+	r.Process.MemoryRSS = 4096
+	r.ResourceContext = &model.ResourceContext{CPUUsage: 1}
+	process := func() map[string]any {
+		s, err := ToJSON(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(s, "MemoryUsage") {
+			t.Errorf("private memory the system doesn't give is in the JSON:\n%s", s)
+		}
+		var d struct{ Process map[string]any }
+		if err := json.Unmarshal([]byte(s), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.Process
+	}
+	p := process()
+	if p["Memory"] != nil || p["IO"] != nil || p["MemoryRSS"] != 4096.0 {
+		t.Errorf("without --verbose: Memory = %v, IO = %v, MemoryRSS = %v", p["Memory"], p["IO"], p["MemoryRSS"])
+	}
+	r.Process.Memory = &model.MemoryInfo{VMS: 8192, RSS: 4096}
+	r.Process.IO = &model.IOStats{}
+	p = process()
+	mem, _ := p["Memory"].(map[string]any)
+	io, _ := p["IO"].(map[string]any)
+	if _, shared := mem["Shared"]; shared || mem["RSS"] != 4096.0 || mem["VMS"] != 8192.0 {
+		t.Errorf("Memory = %v, want what was read alone", mem)
+	}
+	if _, ops := io["ReadOps"]; ops || io["ReadBytes"] != 0.0 || io["WriteBytes"] != 0.0 {
+		t.Errorf("IO = %v, want 0 bytes, without operations", io)
+	}
+	r.Process.Memory = &model.MemoryInfo{Shared: new(uint64), Text: new(uint64), Data: new(uint64)}
+	r.Process.IO = &model.IOStats{ReadOps: new(uint64), WriteOps: new(uint64)}
+	p = process()
+	mem, _ = p["Memory"].(map[string]any)
+	io, _ = p["IO"].(map[string]any)
+	if mem["RSS"] != 0.0 || mem["Shared"] != 0.0 || mem["Text"] != 0.0 || mem["Data"] != 0.0 || io["ReadOps"] != 0.0 || io["WriteOps"] != 0.0 {
+		t.Errorf("Memory = %v, IO = %v, want the zeros that were read", mem, io)
 	}
 }

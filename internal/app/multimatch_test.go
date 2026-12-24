@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -20,9 +21,9 @@ func TestPrintMultiMatch(t *testing.T) {
 		var buf bytes.Buffer
 		outp := output.NewPrinter(&buf)
 		// Anchor on our own PID so ReadProcess succeeds deterministically.
-		printMultiMatch(outp, []int{os.Getpid()}, color, "witr --pid 1234", "witr all node")
+		printMultiMatch(outp, []target.Match{{Process: model.Process{PID: os.Getpid()}, Under: []model.Process{{PID: 11}, {PID: 12}}}}, color, "witr --pid 1234", "witr all node")
 		out := buf.String()
-		if !strings.Contains(out, "Multiple matching processes") || !strings.Contains(out, "witr --pid 1234") || !strings.Contains(out, "Or explain every match:\n  witr all node") {
+		if !strings.Contains(out, "Multiple matching processes") || !strings.Contains(out, "witr --pid 1234") || !strings.Contains(out, ", and 2 under it (pid 11, 12)\n") || !strings.Contains(out, "Or explain every match:\n  witr all node") {
 			t.Errorf("color=%v: printMultiMatch output wrong:\n%s", color, out)
 		}
 		if strings.Contains(out, `\n`) {

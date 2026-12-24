@@ -1,6 +1,7 @@
 package target
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -10,23 +11,58 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// addressOwnerPIDs picks the processes behind a port from its sockets grouped
-// by local address (FreeBSD's sockstat): the lowest PID of each address, since
-// a forking server's workers share its listener, and each process once, so one
-// process bound to both 127.0.0.1 and ::1 is a single owner. Several distinct
-// owners go to the caller's multiple-match handling, as on other platforms.
-func addressOwnerPIDs(addressToPIDs map[string][]int) []int {
+// socketOwners picks the processes behind a port from the holders of each of
+// its sockets: the holders no other holder of the same socket started (at any
+// depth, through parentOf), since a forking server's workers inherit its
+// listener, and each process once, so one process bound to both 127.0.0.1
+// and ::1 is a single owner. Sockets stay apart: servers with sockets of
+// their own on one address (SO_REUSEPORT) are separate owners, for the
+// caller's multiple-match handling.
+func socketOwners(holders map[string][]int, parentOf func(int) int) []int {
 	var pids []int
-	for _, list := range addressToPIDs {
-		if len(list) == 0 {
-			continue
-		}
-		if pid := slices.Min(list); !slices.Contains(pids, pid) {
-			pids = append(pids, pid)
+	for _, group := range holders {
+		for _, pid := range group {
+			if !slices.Contains(pids, pid) && !startedByHolder(pid, group, parentOf) {
+				pids = append(pids, pid)
+			}
 		}
 	}
 	slices.Sort(pids)
 	return pids
+}
+
+// startedByHolder reports whether one of pid's ancestors is in group.
+func startedByHolder(pid int, group []int, parentOf func(int) int) bool {
+	seen := map[int]bool{pid: true}
+	for p := parentOf(pid); p > 0 && !seen[p]; p = parentOf(p) {
+		if slices.Contains(group, p) {
+			return true
+		}
+		seen[p] = true
+	}
+	return false
+}
+
+// socketPassers open a socket and hand it to the program they start: inetd's
+// and xinetd's wait services, supervisord's fcgi-program, circus's
+// use_sockets, einhorn. Sharing the socket with that program, the program
+// answers for it, as with systemd's socket activation and launchd's.
+var socketPassers = map[string]bool{"inetd": true, "xinetd": true, "supervisord": true, "circusd": true, "einhorn": true}
+
+// passesSocket reports whether pid runs one of socketPassers, as its command
+// line names it. A variable for tests.
+var passesSocket = func(pid int) bool {
+	return socketPassers[procpkg.CommandProgram(procpkg.GetCmdline(pid))]
+}
+
+// dropPassers leaves out of each socket's holders the ones passes reports,
+// when another holder of the socket remains: the program they handed it to.
+func dropPassers(holders map[string][]int, passes func(int) bool) {
+	for key, group := range holders {
+		if slices.ContainsFunc(group, func(pid int) bool { return !passes(pid) }) {
+			holders[key] = slices.DeleteFunc(group, passes)
+		}
+	}
 }
 
 // untruncated is a process's name when the system keeps only max characters
@@ -41,11 +77,11 @@ func untruncated(comm, argv0 string, max int) string {
 	return comm
 }
 
-// matchesExactToken checks whether name matches any token in the cmdline,
+// MatchesExactToken checks whether name matches any token in the cmdline,
 // including path components. For example, "core24" matches the argument
 // "/snap/core24/1349" because "core24" is a complete path segment.
 // Handles both forward slashes and backslashes as path separators.
-func matchesExactToken(cmdline, name string) bool {
+func MatchesExactToken(cmdline, name string) bool {
 	if name == "" {
 		return false
 	}
@@ -82,7 +118,8 @@ func Resolve(t model.Target, exact bool) ([]int, error) {
 		return []int{pid}, nil
 	case model.TargetPort:
 		port, _ := strconv.Atoi(val)
-		return ResolvePort(port)
+		pids, err := ResolvePort(port)
+		return pids, inOwnNetworks(port, heldByClosed(port, err))
 	case model.TargetName:
 		return ResolveName(val, exact)
 	case model.TargetFile:
@@ -90,6 +127,28 @@ func Resolve(t model.Target, exact bool) ([]int, error) {
 	default:
 		return nil, fmt.Errorf("unknown target")
 	}
+}
+
+// socketState is procpkg.GetSocketStateForPort; a variable for tests.
+var socketState = procpkg.GetSocketStateForPort
+
+// heldByClosed adds to err, a port lookup that found no process, that a
+// closed connection still holds the port, when one does. No process has such
+// a socket: the system keeps it until the connection is over, and until then
+// a server may fail to bind the port ("address already in use").
+func heldByClosed(port int, err error) error {
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	s := socketState(port)
+	if s == nil {
+		return err
+	}
+	switch s.State {
+	case "TIME_WAIT", "FIN_WAIT_1", "FIN_WAIT_2", "LAST_ACK", "CLOSING":
+		return NotFound("%s; a closed connection still holds it (%s)", err, s.State)
+	}
+	return err
 }
 
 // Validate checks a target's value as Resolve does, without looking anything

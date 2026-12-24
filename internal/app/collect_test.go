@@ -250,6 +250,8 @@ func TestOrderedTargets(t *testing.T) {
 		{[]string{`--file="/tmp/quoted,csv"`}, []model.Target{tgt(model.TargetFile, `"/tmp/quoted,csv"`)}},
 		{[]string{"-f/tmp/ünï,1.dat", "-f", " /tmp/lead space"}, []model.Target{tgt(model.TargetFile, "/tmp/ünï,1.dat"), tgt(model.TargetFile, " /tmp/lead space")}},
 		{[]string{"-sf", "/tmp/a,b", "nginx"}, []model.Target{tgt(model.TargetFile, "/tmp/a,b"), tgt(model.TargetName, "nginx")}},
+		// "" as typed is one empty value, kept for Validate to refuse.
+		{[]string{"--pid", `""`, "--port", "22"}, []model.Target{tgt(model.TargetPID, ""), tgt(model.TargetPort, "22")}},
 	}
 	for _, c := range cases {
 		cmd := flagCmd()

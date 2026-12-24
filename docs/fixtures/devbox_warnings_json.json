@@ -1,8 +1,8 @@
 {
-  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "devbox",
-  "Version": "v0.4.0",
-  "BootedAt": "2026-12-02T13:59:32.436Z",
+  "Version": "v0.5.0",
+  "BootedAt": "2026-12-20T10:52:49.13Z",
   "Total": 20,
   "Filters": {
     "Warnings": true
@@ -28,17 +28,6 @@
                   "Command": "bash",
                   "Context": true,
                   "Children": [
-                    {
-                      "PID": 6001,
-                      "Command": "ffmpeg",
-                      "Source": {
-                        "Type": "shell",
-                        "Name": "bash"
-                      },
-                      "Warnings": [
-                        "Process is using high CPU (>2h total)"
-                      ]
-                    },
                     {
                       "PID": 6100,
                       "Command": "build.sh",

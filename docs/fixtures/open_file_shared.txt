@@ -1,0 +1,19 @@
+Target      : nginx
+
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+User        : root
+Command     : nginx: master process /usr/sbin/nginx -g daemon off;
+Started     : 6 days ago (Thu 2026-12-17 10:52:49 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → nginx (pid 1201)
+
+Source      : nginx.service (systemd)
+Description : A high performance web server and a reverse proxy server
+Unit File   : /lib/systemd/system/nginx.service
+Logs        : journalctl -u nginx.service
+Sockets     : 0.0.0.0:80 (TCP | LISTENING)
+              0.0.0.0:443 (TCP | LISTENING)
+
+Notes       : running as root, listening on all interfaces

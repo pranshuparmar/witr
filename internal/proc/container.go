@@ -3,6 +3,7 @@ package proc
 import (
 	"context"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +19,8 @@ import (
 // since Podman has no publish filter, and lists the runtimes at once, since a
 // rootless runtime takes most of a second to answer.
 //
-// When none does and a runtime didn't answer in time, the error is a
-// RuntimeTimeoutError: the port may be that runtime's.
+// When none does and a runtime didn't answer in time or refused, the error is
+// a RuntimeTimeoutError or RuntimeDeniedError: the port may be that runtime's.
 func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, error) {
 	// In runtimeRank's order: the first that publishes the port is the
 	// engine's own view of the container.
@@ -32,11 +33,15 @@ func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, erro
 		go func() {
 			defer wg.Done()
 			ms, err := listRuntimeContainers(bin)
+			var publishers []*model.ContainerMatch
 			for _, m := range ms {
 				if publishesPort(m.Ports, port, proto) {
-					found[i] = m
-					return
+					publishers = append(publishers, m)
 				}
+			}
+			if len(publishers) > 0 {
+				found[i] = podMember(bin, publishers)
+				return
 			}
 			errs[i] = err
 		}()
@@ -47,14 +52,43 @@ func ResolveContainerByPort(port int, proto string) (*model.ContainerMatch, erro
 			return m, nil
 		}
 	}
-	return nil, timeoutOf(errs...)
+	return nil, unanswered(errs...)
 }
 
+// podMember is the container that answers for a port several containers
+// publish: a Podman pod's members all list its ports, and the first listed is
+// the pod's placeholder (infra) container, so the first that isn't one.
+func podMember(bin string, publishers []*model.ContainerMatch) *model.ContainerMatch {
+	if len(publishers) > 1 && bin == "podman" {
+		for _, m := range publishers {
+			if !isInfra(bin, m) {
+				return m
+			}
+		}
+	}
+	return publishers[0]
+}
+
+// isInfra reports whether a container is a Podman pod's placeholder: from its
+// inspect document, or when that can't be had, by the name Podman gives one,
+// <pod's short ID>-infra. A variable for tests.
+var isInfra = func(bin string, m *model.ContainerMatch) bool {
+	if doc, ok := inspectContainer(bin, m.ID); ok {
+		return doc.IsInfra
+	}
+	return infraName.MatchString(m.Name)
+}
+
+var infraName = regexp.MustCompile(`^[0-9a-f]{12}-infra$`)
+
 // listRuntimeContainers lists the running containers of a docker-compatible
-// runtime, or nothing when witr can't ask it (runtimeAvailable). A variable
-// for tests.
+// runtime, or nothing when it isn't installed, or needs root witr doesn't have
+// (a RuntimeDeniedError). A variable for tests.
 var listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
 	if !runtimeAvailable(bin) {
+		if needsRoot(bin) {
+			return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
+		}
 		return nil, nil
 	}
 	return runtimeContainers(bin)

@@ -49,7 +49,8 @@ const (
 	inpLaddr   = 64
 	inpMinSize = inpLaddr + 16
 
-	soProtocol = 36 // struct xsocket_n
+	soState    = 26 // struct xsocket_n: so_state (short)
+	soProtocol = 36
 	soUID      = 64
 	soLastPID  = 68 // the PID netstat's process:pid column shows
 	soMinSize  = soLastPID + 4
@@ -60,6 +61,8 @@ const (
 	inpIPv4 = 0x1 // inp_vflag
 	inpIPv6 = 0x2
 )
+
+const ssNoFDRef = 0x1 // SS_NOFDREF (sys/socketvar.h): no descriptor refers to the socket
 
 // tcpStates are netstat's names for TCP states (tcpstates[] in tcp_fsm.h).
 var tcpStates = []string{
@@ -88,12 +91,63 @@ func pcblistSockets(proto string) (socks []model.OpenPort, ok bool) {
 	}
 	entries, ok := parsePcblist(buf, proto == "tcp")
 	for _, e := range entries {
-		if e.PID == 0 {
+		switch {
+		case e.PID == 0:
 			e.User = readUserByUID(e.UID)
+		case e.Listening():
+			e.Opener = socketOpener(e.PID, e.UID)
 		}
 		socks = append(socks, e.OpenPort)
 	}
 	return socks, ok
+}
+
+// socketOpener finds the process that opened a listening socket for pid, the
+// last process that used it, or 0 when pid may have opened it itself. The
+// socket keeps the user it was opened as (uid). A process of another user
+// that was forked and never started a program of its own got the socket from
+// a process it descends from: the nearest of those that runs as that user, as
+// nginx's master, run by root, is above its workers. Where the workers run as
+// their master's user, nothing tells who opened it.
+func socketOpener(pid, uid int) int {
+	at, ok := readForked(pid)
+	for ok && at.uid != uid && !at.execed && at.parent > 1 {
+		pid = at.parent
+		name := at.name
+		if at, ok = readForked(pid); ok && at.name != name {
+			return 0 // it has started another program since
+		}
+		if ok && at.uid == uid {
+			return pid
+		}
+	}
+	return 0
+}
+
+// forked is what the kernel says about how a process came to be: its parent,
+// its user, its program's name, and whether it has started a program since it
+// was forked (P_EXEC).
+type forked struct {
+	parent, uid int
+	name        string
+	execed      bool
+}
+
+const pExec = 0x4000 // P_EXEC (sys/proc.h)
+
+// readForked reads pid's forked from kern.proc.pid, which any user may. A
+// variable for tests.
+var readForked = func(pid int) (forked, bool) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(k.Proc.P_pid) != pid {
+		return forked{}, false
+	}
+	return forked{
+		parent: int(k.Eproc.Ppid),
+		uid:    int(k.Eproc.Ucred.Uid),
+		name:   unix.ByteSliceToString(k.Proc.P_comm[:]),
+		execed: k.Proc.P_flag&pExec != 0,
+	}, true
 }
 
 // parsePcblist parses a pcblist_n table, grouping each socket's records as
@@ -210,7 +264,21 @@ func pcbSocket(inp, so, tp []byte, tcp bool, proto int, gen uint64) (s pcbEntry,
 		s.PID = 0
 	}
 	s.UID = int(le.Uint32(so[soUID:]))
+	s.Closed = closedState(s.State) && (s.State == "TIME_WAIT" || le.Uint16(so[soState:])&ssNoFDRef != 0)
 	return s, true, true
+}
+
+// closedState reports whether a TCP state is one this side's close leads to.
+// A process that only shut down its sending half still holds its socket in
+// one of them, so the socket's descriptor has to be gone too, except in
+// TIME_WAIT, which counts as no process's, as it is on Linux. A connection
+// waiting to be accepted has no descriptor either, but isn't in one of them.
+func closedState(state string) bool {
+	switch state {
+	case "FIN_WAIT_1", "FIN_WAIT_2", "CLOSING", "LAST_ACK", "TIME_WAIT":
+		return true
+	}
+	return false
 }
 
 // pcbAddr formats an address as netstat -n prints it, or "" for none (a

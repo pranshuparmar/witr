@@ -14,14 +14,17 @@ const VERSION_URL = 'https://raw.githubusercontent.com/pranshuparmar/witr/main/i
 
 const WORLD_IDS = ['webbox', 'devbox'];
 const COMPLETIONS = ['witr', 'ls', 'cat', 'ps', 'top', 'kill', 'pwd', 'cd', 'whoami', 'hostname', 'uname', 'neofetch', 'clear', 'help', 'scenario'];
-const WITR_FLAGS = ['--pid', '--port', '--file', '--container', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--interactive', '--help', '--version'];
-const WITR_ALL_FLAGS = ['--pid', '--port', '--file', '--container', '--user', '--source', '--since', '--listening', '--parent', '--summary', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--help'];
+const WITR_FLAGS = ['--pid', '--port', '--file', '--container', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--force-color', '--interactive', '--help', '--version'];
+const WITR_ALL_FLAGS = ['--pid', '--port', '--file', '--container', '--user', '--source', '--since', '--listening', '--parent', '--summary', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--force-color', '--help'];
 const WITR_COMMANDS = ['all', 'help', 'completion'];
 const WITR_SOURCE_TYPES = ['container', 'ssh', 'shell', 'systemd', 'launchd', 'bsdrc', 'supervisor', 'cron', 'windows_service', 'init', 'unknown'];
 const INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash';
 // Shown (middle trimmed so it fits without a scrollbar); the full command is copied.
 const INSTALL_CMD_SHORT = 'curl -fsSL …/install.sh | bash';
 const README_URL = 'https://github.com/pranshuparmar/witr';
+// The real witr on a real Linux machine in a browser tab (the tabserver
+// project), also linked from index.html's scenario cards.
+const REAL_MACHINE_URL = 'https://pranshuparmar.github.io/tabserver/?machine=witr';
 // forward is the "go on" arrow, which points left in a right-to-left language.
 const forward = () => (isRTL() ? '←' : '→');
 
@@ -252,6 +255,7 @@ class App {
     if (res.output) this.term.print(res.output);
 
     if (res.action === 'tui') {
+      track('tui-opened');
       this.term.print(dimNote(bidi(t('opening interactive dashboard… (press q or Esc to return)'))));
       // witr -i [targets] opens on them (tui.withTargets).
       setTimeout(() => this.tui.show(this.currentWorld(), this.shell.engine, this.shell.version, res.tui), 260);
@@ -288,15 +292,18 @@ class App {
   updateMap(ctx) {
     if (!ctx.isWitr || ctx.targets.length === 0) return;
     const eng = this.shell.engine;
-    // A target is highlighted when it names exactly one process, as witr
-    // explains only then.
-    const one = (pids) => (pids.length === 1 ? pids[0] : null);
+    // A target is highlighted when it names one program, as witr explains
+    // only then: by the process that started its other matches.
+    const one = (pids, t = {}) => {
+      const groups = eng.group(t, pids);
+      return groups.length === 1 ? groups[0].pid : null;
+    };
     for (const t of ctx.targets) {
       let pid = null;
       if (t.type === 'pid') pid = eng.procByPid.has(+t.value) ? +t.value : null;
       else if (t.type === 'port') pid = one(eng.resolvePorts(parseInt(t.value, 10)));
-      else if (t.type === 'file') pid = one(eng.resolveFile(t.value, this.shell.cwd).pids);
-      else if (t.type === 'name') pid = one(eng.resolveName(t.value, ctx.flags.exact));
+      else if (t.type === 'file') pid = one(eng.resolveFile(t.value, this.shell.cwd).pids, t);
+      else if (t.type === 'name') pid = one(eng.resolveName(t.value, ctx.flags.exact), t);
       else if (t.type === 'container') {
         // The container's main process when it's visible, else its runtime.
         const m = eng.resolveContainer(t.value, ctx.flags.exact);
@@ -548,6 +555,7 @@ class App {
       <div class="welcome-logo">witr <span>· ${t('why is this running?')}</span></div>
       <div class="welcome-sub">${t('Free play on {machine} — a <span class="sim-badge">simulated</span> {distro}. Nothing here touches your real computer; it’s a recreation, so the real witr may look and behave slightly differently.', { machine: `<b>${escapeHtml(w.promptUser)}@${escapeHtml(w.hostname)}</b>`, distro: escapeHtml(w.distro) })}</div>
       <div class="welcome-hint">${hints} ${t('Explore with <code>ls</code> / <code>ps</code>, and type <code>help</code> anytime.')}</div>
+      <div class="welcome-hint"><a href="${REAL_MACHINE_URL}" target="_blank" rel="noopener">${t('Run the real witr on a real Linux machine, inside your browser tab.')}</a></div>
     </div>`);
   }
 
@@ -625,6 +633,7 @@ class App {
     document.getElementById('btn-install').addEventListener('click', () => { track('install-modal-opened'); install.classList.add('open'); });
     document.querySelectorAll('a.brand-mark, a.btn-star').forEach((a) =>
       a.addEventListener('click', () => track(a.classList.contains('btn-star') ? 'outbound-star' : 'outbound-repo')));
+    document.addEventListener('click', (e) => { if (e.target.closest(`a[href="${REAL_MACHINE_URL}"]`)) track('outbound-real-machine'); });
     install.addEventListener('click', (e) => { if (e.target === install) install.classList.remove('open'); });
     document.querySelector('[data-close-install]').addEventListener('click', () => install.classList.remove('open'));
     install.querySelectorAll('[data-copy]').forEach((b) =>

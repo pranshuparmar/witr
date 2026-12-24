@@ -47,9 +47,9 @@ func lxdLikeList(bin, runtime string) []*model.ContainerMatch {
 	return ms
 }
 
-// lxdLikeListChecked is lxdLikeList with a RuntimeTimeoutError naming the
-// runtime when bin didn't answer in time. Both list the instances that are
-// up; lxdLikeListStopped lists the rest.
+// lxdLikeListChecked is lxdLikeList with ResolveContainer's error, naming the
+// runtime. Both list the instances that are up; lxdLikeListStopped lists the
+// rest.
 func lxdLikeListChecked(bin, runtime string) ([]*model.ContainerMatch, error) {
 	all, err := lxdLikeListAll(bin, runtime)
 	up, _ := instancesByState(all)
@@ -67,7 +67,7 @@ func lxdLikeListStopped(bin, runtime string) []*model.ContainerMatch {
 func lxdLikeListAll(bin, runtime string) ([]*model.ContainerMatch, error) {
 	out, err := toolListing(runtime, bin, "list", "--format", "json")
 	if err != nil {
-		return nil, timeoutOf(err)
+		return nil, unanswered(err)
 	}
 	return parseLXDLikeList(out, runtime), nil
 }

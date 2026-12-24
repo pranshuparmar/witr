@@ -1,0 +1,27 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "postgres"
+  },
+  "PID": 2010,
+  "Process": "postgres",
+  "Command": "/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main",
+  "Warnings": [],
+  "AlsoMatched": [
+    {
+      "PID": 2011,
+      "Command": "postgres",
+      "Cmdline": "postgres: 16/main: checkpointer"
+    },
+    {
+      "PID": 2012,
+      "Command": "postgres",
+      "Cmdline": "postgres: 16/main: background writer"
+    },
+    {
+      "PID": 2013,
+      "Command": "postgres",
+      "Cmdline": "postgres: 16/main: walwriter"
+    }
+  ]
+}

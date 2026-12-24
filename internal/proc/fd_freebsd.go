@@ -58,6 +58,7 @@ func socketsForPID(pid int) []model.Socket {
 			State:         p.State,
 			RemoteAddress: p.RemoteAddress,
 			RemotePort:    p.RemotePort,
+			OwnNetwork:    p.OwnNetwork,
 		})
 	}
 	return sockets

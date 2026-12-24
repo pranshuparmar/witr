@@ -23,7 +23,7 @@ func GetSocketStates(port int) ([]model.SocketInfo, error) {
 		return nil, fmt.Errorf("failed to get socket states: %w", err)
 	}
 	for _, info := range parseNetstatSockets(string(out), port) {
-		addStateExplanation(&info)
+		ExplainSocketState(&info)
 		sockets = append(sockets, info)
 	}
 	return sockets, nil
@@ -66,89 +66,13 @@ func parseNetstatSockets(out string, port int) []model.SocketInfo {
 	return sockets
 }
 
-// GetSocketStateForPort returns the most relevant socket state for a port
-// Prioritizes non-LISTEN states that explain why a port might be unavailable
+// GetSocketStateForPort returns the state PickSocketState reports of the
+// TCP sockets on port, or nil when there are none.
 func GetSocketStateForPort(port int) *model.SocketInfo {
 	states, err := GetSocketStates(port)
 	if err != nil || len(states) == 0 {
 		return nil
 	}
 
-	// Prioritize problematic states
-	for _, s := range states {
-		if s.State == "TIME_WAIT" || s.State == "CLOSE_WAIT" || s.State == "FIN_WAIT_1" || s.State == "FIN_WAIT_2" {
-			return &s
-		}
-	}
-
-	// Return LISTEN if that's all we have
-	for _, s := range states {
-		if s.State == "LISTEN" {
-			return &s
-		}
-	}
-
-	// Return first state found
-	if len(states) > 0 {
-		return &states[0]
-	}
-
-	return nil
-}
-
-// addStateExplanation adds human-readable explanation for socket states
-func addStateExplanation(info *model.SocketInfo) {
-	switch info.State {
-	case "LISTEN":
-		info.Explanation = "Actively listening for connections"
-
-	case "TIME_WAIT":
-		info.Explanation = "Connection closed, waiting for delayed packets (default 60s on FreeBSD)"
-		info.Workaround = "Wait for timeout to expire, or use SO_REUSEADDR in your server"
-
-	case "CLOSE_WAIT":
-		info.Explanation = "Remote side closed connection, local side has not closed yet"
-		info.Workaround = "The application should call close() on the socket"
-
-	case "FIN_WAIT_1":
-		info.Explanation = "Local side initiated close, waiting for acknowledgment"
-
-	case "FIN_WAIT_2":
-		info.Explanation = "Local close acknowledged, waiting for remote close"
-
-	case "ESTABLISHED":
-		info.Explanation = "Active connection"
-
-	case "SYN_SENT":
-		info.Explanation = "Connection request sent, waiting for response"
-
-	case "SYN_RCVD", "SYN_RECEIVED":
-		info.Explanation = "Connection request received, sending acknowledgment"
-
-	case "CLOSING":
-		info.Explanation = "Both sides initiated close simultaneously"
-
-	case "LAST_ACK":
-		info.Explanation = "Waiting for final acknowledgment of close"
-
-	default:
-		info.Explanation = "Socket in " + info.State + " state"
-	}
-}
-
-// GetMSLDuration returns the Maximum Segment Lifetime setting
-// This determines TIME_WAIT duration (2 * MSL)
-func GetMSLDuration() int {
-	// Try to read from sysctl
-	out, err := sysbin.Command("sysctl", "-n", "net.inet.tcp.msl").Output()
-	if err != nil {
-		return 30000 // Default 30 seconds in milliseconds
-	}
-
-	msl, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		return 30000
-	}
-
-	return msl
+	return PickSocketState(states)
 }

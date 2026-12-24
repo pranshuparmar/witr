@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -28,8 +29,8 @@ func isShell(name string) bool {
 	return false
 }
 
-var userTools = map[string]bool{
-	// Runtimes
+// runtimes run a program they're given, for a user or for a service alike.
+var runtimes = map[string]bool{
 	"python":  true,
 	"python3": true,
 	"node":    true,
@@ -42,21 +43,52 @@ var userTools = map[string]bool{
 	"npm":     true,
 	"yarn":    true,
 	"make":    true,
+}
 
-	// Editors / IDEs
-	"code":   true,
-	"cursor": true,
-	"vim":    true,
-	"nvim":   true,
-	"emacs":  true,
-	"nano":   true,
+// buildTools are the runtimes that run a project's commands rather than a
+// script.
+var buildTools = map[string]bool{"go": true, "cargo": true, "npm": true, "yarn": true, "make": true}
 
-	// Terminals
-	"gnome-terminal-": true,
-	"kitty":           true,
-	"alacritty":       true,
-	"wezterm":         true,
-	"konsole":         true,
+// isRuntime reports whether name (as toolName gives it) is a runtime,
+// counting interpreters named with a version (python3.12, nodejs).
+func isRuntime(name string) bool {
+	return runtimes[name] || strings.HasPrefix(name, "python") || strings.HasPrefix(name, "node")
+}
+
+// userTools are programs only a user runs: a process they start is the
+// user's. Each is an editor or a terminal.
+var userTools = map[string]string{
+	"code":   "editor",
+	"cursor": "editor",
+	"vim":    "editor",
+	"nvim":   "editor",
+	"emacs":  "editor",
+	"nano":   "editor",
+
+	"gnome-terminal-": "terminal",
+	"kitty":           "terminal",
+	"alacritty":       "terminal",
+	"wezterm":         "terminal",
+	"konsole":         "terminal",
+}
+
+// ShellLabel says what a shell source's program is when it isn't a shell
+// ("script" for python3, "editor" for code), for the Source line; "" for a
+// shell, a multiplexer or anything else. Source.Type stays shell, as the
+// JSON contract has it.
+func ShellLabel(base string) string {
+	name := toolName(base)
+	switch {
+	case isShell(name), multiplexer(base) != "":
+		return ""
+	case buildTools[name]:
+		return "tool"
+	case name == "java":
+		return "runtime" // it runs a jar or a class, not a script
+	case isRuntime(name):
+		return "script"
+	}
+	return userTools[name]
 }
 
 func detectShell(ancestry []model.Process) *model.Source {
@@ -70,6 +102,9 @@ func detectShell(ancestry []model.Process) *model.Source {
 		// "Explorer.EXE", "PowerShell.exe"), so match shell names
 		// case-insensitively.
 		if isShell(strings.ToLower(base)) {
+			if serviceWrapper(ancestry, i) {
+				return nil
+			}
 			src := &model.Source{
 				Type: model.SourceShell,
 				Name: base,
@@ -93,37 +128,112 @@ func detectShell(ancestry []model.Process) *model.Source {
 			continue
 		}
 
-		// Tools are matched whatever their case (macOS's framework Python runs
-		// as "Python") and, for Windows, without a common executable
-		// extension.
-		lookupName := strings.ToLower(base)
-		for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
-			if strings.HasSuffix(lookupName, ext) {
-				lookupName = strings.TrimSuffix(lookupName, ext)
-				break
-			}
+		name := toolName(base)
+		if isRuntime(name) && serviceWrapper(ancestry, i) {
+			return nil
 		}
-
-		if userTools[lookupName] {
+		if isRuntime(name) || userTools[name] != "" {
 			src := &model.Source{
-				Type: model.SourceShell,
-				Name: base,
-			}
-			enrichMultiplexer(src, ancestry)
-			return src
-		}
-
-		// Prefix matches for interpreters with versions or paths
-		if strings.HasPrefix(lookupName, "python") || strings.HasPrefix(lookupName, "node") {
-			src := &model.Source{
-				Type: model.SourceShell,
-				Name: base,
+				Type:  model.SourceShell,
+				Name:  base,
+				Label: ShellLabel(base),
 			}
 			enrichMultiplexer(src, ancestry)
 			return src
 		}
 	}
 	return nil
+}
+
+// toolName is base as tools are matched: whatever its case (macOS's framework
+// Python runs as "Python") and, for Windows, without a common executable
+// extension.
+func toolName(base string) string {
+	name := strings.ToLower(base)
+	for _, ext := range []string{".exe", ".cmd", ".bat", ".com"} {
+		if trimmed, ok := strings.CutSuffix(name, ext); ok {
+			return trimmed
+		}
+	}
+	return name
+}
+
+// serviceWrapper reports whether the shell or runtime at ancestry[i] is part
+// of a service's own process: the script or interpreter a service runs its
+// program through, rather than a shell a user started. It walks up through
+// the shells and runtimes above i; the last is the walk's top, and the
+// process above that is what started it. Terminals, editors and
+// multiplexers stop the walk, so their shells stay the user's (#4), as does
+// a shell in a session of its own under a runtime (a terminal that runtime
+// hosts). A chain whose starter exited stops there too: what's above only
+// adopted it, so it is the service's only when adoptedService says so. A
+// shell or runtime that another program of the service started is the
+// service's when serviceCommand says so.
+func serviceWrapper(ancestry []model.Process, i int) bool {
+	top := i
+	for {
+		if ancestry[top].ParentExited {
+			return adoptedService(ancestry[top])
+		}
+		if top == 0 || !wrapperLink(ancestry[top-1]) {
+			break
+		}
+		// A shell in a session of its own was opened in a terminal, such as
+		// code-server's, whatever runs that terminal, unless it has none.
+		p, starter := ancestry[top], ancestry[top-1]
+		if isShell(strings.ToLower(filepath.Base(p.Command))) && !p.NoTerminal &&
+			p.Session != 0 && starter.Session != 0 && p.Session != starter.Session {
+			return false
+		}
+		top--
+	}
+	return top > 0 && (ownService(ancestry, top) || serviceCommand(ancestry, top, i))
+}
+
+// serviceCommand reports whether the shells and runtimes from ancestry[top]
+// down to ancestry[i] run a command for a service's program above them:
+// PostgreSQL's archive_command, an at job, a CI runner's step. A shell a user
+// types into has a terminal, even one a service hosts (a web terminal), so
+// none of the processes from the service's own down to i may have one, and
+// none may be a multiplexer, an editor or a terminal, whose commands are the
+// user's.
+func serviceCommand(ancestry []model.Process, top, i int) bool {
+	for _, p := range ancestry[top : i+1] {
+		if !p.NoTerminal {
+			return false
+		}
+	}
+	for j := top - 1; j > 0; j-- {
+		p := ancestry[j]
+		base := filepath.Base(p.Command)
+		if !p.NoTerminal || multiplexer(base) != "" || userTools[toolName(base)] != "" {
+			return false
+		}
+		if p.ParentExited {
+			return adoptedService(p) && sameService(p, ancestry[top])
+		}
+		if ownService(ancestry, j) {
+			return sameService(p, ancestry[top])
+		}
+	}
+	return false
+}
+
+// wrapperLink reports whether p is a shell or runtime the walk in
+// serviceWrapper goes through. Linux names a #! script's process after the
+// script, so a shell script counts by its command line's first word; other
+// #! scripts don't, as a terminal can be one (Terminator is Python's). An
+// interpreter running a supervisor is the supervisor, which stops the walk.
+func wrapperLink(p model.Process) bool {
+	if runsSupervisor(p) {
+		return false
+	}
+	base := filepath.Base(p.Command)
+	if isShell(strings.ToLower(base)) || isRuntime(toolName(base)) {
+		return true
+	}
+	fields := procpkg.SplitCommandLine(p.Cmdline)
+	return len(fields) > 0 && isShell(strings.ToLower(filepath.Base(fields[0])))
 }
 
 // multiplexer returns "tmux" or "screen" when base is that multiplexer's

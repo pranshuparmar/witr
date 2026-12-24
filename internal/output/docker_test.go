@@ -20,7 +20,7 @@ func TestRenderContainerFallback(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderContainerFallback(&buf, "port 8080", match, nil, false, false)
+	RenderContainerFallback(&buf, "port 8080", match, nil, nil, false, false)
 	out := buf.String()
 
 	expected := []string{
@@ -49,7 +49,7 @@ func TestRenderProxiedContainer(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderProxiedContainer(&buf, "port 3120", match, nil, false, false, PublishedNote([]string{"docker-proxy", "docker-proxy"}, []int{5196, 5197}))
+	RenderProxiedContainer(&buf, "port 3120", match, nil, nil, false, false, PublishedNote([]string{"docker-proxy", "docker-proxy"}, []int{5196, 5197}))
 	out := buf.String()
 
 	for _, want := range []string{
@@ -78,7 +78,7 @@ func TestPublishedNoteGroupsByProcess(t *testing.T) {
 
 func TestProxiedContainerJSONNote(t *testing.T) {
 	match := &model.ContainerMatch{Runtime: "docker", ID: "c67b85f01c07", Name: "rustfs"}
-	out, err := ContainerFallbackToJSON("port 3120", match, nil, PublishedNote([]string{"docker-proxy"}, []int{5196}))
+	out, err := ContainerFallbackToJSON("port 3120", match, nil, nil, PublishedNote([]string{"docker-proxy"}, []int{5196}))
 	if err != nil {
 		t.Fatalf("ContainerFallbackToJSON: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestRenderContainerFallbackWithCompose(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderContainerFallback(&buf, "port 5432", match, nil, false, false)
+	RenderContainerFallback(&buf, "port 5432", match, nil, nil, false, false)
 	out := buf.String()
 
 	if !strings.Contains(out, "docker-compose: myapp/db") {
@@ -151,7 +151,7 @@ func TestRenderContainerFallbackRuntimeLabel(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderContainerFallback(&buf, "container rootless", match, nil, false, false)
+	RenderContainerFallback(&buf, "container rootless", match, nil, nil, false, false)
 	out := buf.String()
 
 	if !strings.Contains(out, "Source      : podman") {
@@ -231,7 +231,7 @@ func TestRenderContainerFallbackWarnings(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderContainerFallbackWarnings(&buf, match, nil, false)
+	RenderContainerFallbackWarnings(&buf, match, nil, nil, false)
 	out := buf.String()
 
 	for _, want := range []string{"Container   : redis", "No warnings"} {
@@ -250,7 +250,7 @@ func TestContainerFallbackToJSON(t *testing.T) {
 		Ports:   "127.0.0.1:5432->5432/tcp",
 	}
 
-	jsonStr, err := ContainerFallbackToJSON("port 5432", match, nil, "")
+	jsonStr, err := ContainerFallbackToJSON("port 5432", match, nil, nil, "")
 	if err != nil {
 		t.Fatalf("ContainerFallbackToJSON() error: %v", err)
 	}
@@ -282,7 +282,7 @@ func TestContainerFallbackToJSONTimes(t *testing.T) {
 	created := time.Date(2026, 11, 30, 9, 15, 0, 0, time.UTC)
 	started := created.Add(90*time.Second + 250*time.Millisecond)
 	match := &model.ContainerMatch{Runtime: "podman", ID: "abc123", Name: "web", CreatedAt: created, StartedAt: started}
-	jsonStr, err := ContainerFallbackToJSON("container web", match, nil, "")
+	jsonStr, err := ContainerFallbackToJSON("container web", match, nil, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestContainerFallbackToJSONCompose(t *testing.T) {
 		ComposeService: "db",
 	}
 
-	jsonStr, err := ContainerFallbackToJSON("port 5432", match, nil, "")
+	jsonStr, err := ContainerFallbackToJSON("port 5432", match, nil, nil, "")
 	if err != nil {
 		t.Fatalf("ContainerFallbackToJSON() error: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestRenderContainerFallbackSanitizesOutput(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	RenderContainerFallback(&buf, "port 80", match, nil, false, false)
+	RenderContainerFallback(&buf, "port 80", match, nil, nil, false, false)
 	out := buf.String()
 
 	if strings.Contains(out, "\x1b") {
@@ -365,33 +365,36 @@ func TestRestartsValue(t *testing.T) {
 		}
 	}
 	var b bytes.Buffer
-	RenderContainerFallback(&b, "container web", &model.ContainerMatch{Runtime: "docker", ID: "abc", Name: "web", RestartCount: 4, RestartPolicy: "unless-stopped"}, nil, false, false)
+	RenderContainerFallback(&b, "container web", &model.ContainerMatch{Runtime: "docker", ID: "abc", Name: "web", RestartCount: 4, RestartPolicy: "unless-stopped"}, nil, nil, false, false)
 	if !strings.Contains(b.String(), "Restarts    : 4 (policy: unless-stopped)") {
 		t.Errorf("container view missing the Restarts line:\n%s", b.String())
 	}
 }
 
-// A container whose processes aren't visible still shows its own warnings,
-// in the full view, the warnings view and JSON.
+// A container whose processes aren't visible still shows its own warnings
+// and notes, in the full view, the warnings view and JSON.
 func TestContainerFallbackWarnings(t *testing.T) {
 	match := &model.ContainerMatch{Runtime: "docker", ID: "abc123", Name: "worker", Image: "app:1"}
-	warnings := []string{"Container has restarted 7 times", "Container has no healthcheck configured"}
+	warnings, notes := []string{"Container has restarted 7 times", "Container is a test"}, []string{"no container healthcheck"}
 
 	var full bytes.Buffer
-	RenderContainerFallback(&full, "container worker", match, warnings, false, false)
-	if !strings.Contains(full.String(), "\nWarnings    :\n  • Container has restarted 7 times\n  • Container has no healthcheck configured\n") {
+	RenderContainerFallback(&full, "container worker", match, warnings, notes, false, false)
+	if !strings.Contains(full.String(), "\nNotes       : no container healthcheck\n\nWarnings    :\n  • Container has restarted 7 times\n  • Container is a test\n") {
 		t.Errorf("full view lacks the warnings:\n%s", full.String())
 	}
 
 	var only bytes.Buffer
-	RenderContainerFallbackWarnings(&only, match, warnings, false)
-	if want := "Container   : worker\nWarnings    :\n  • Container has restarted 7 times\n  • Container has no healthcheck configured\n"; only.String() != want {
+	RenderContainerFallbackWarnings(&only, match, warnings, notes, false)
+	if want := "Container   : worker\nWarnings    :\n  • Container has restarted 7 times\n  • Container is a test\nNotes       : no container healthcheck\n"; only.String() != want {
 		t.Errorf("warnings view = %q, want %q", only.String(), want)
 	}
 
-	js, err := ContainerFallbackToJSON("container worker", match, warnings, "")
+	js, err := ContainerFallbackToJSON("container worker", match, warnings, notes, "")
 	if err != nil || !strings.Contains(js, `"Warnings": [
-    "Container has restarted 7 times",`) {
+    "Container has restarted 7 times",`) || !strings.Contains(js, `"Notes": [
+    "no container healthcheck"
+  ],
+  "Note": "`) {
 		t.Errorf("JSON lacks the warnings (%v):\n%s", err, js)
 	}
 }

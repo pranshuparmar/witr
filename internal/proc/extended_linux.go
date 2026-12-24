@@ -13,9 +13,9 @@ import (
 
 // ReadExtendedInfo reads extended process information for verbose output.
 // Child PID discovery is handled by the caller to avoid redundant /proc scans.
-func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, uint64, int, error) {
-	var memInfo model.MemoryInfo
-	var ioStats model.IOStats
+func ReadExtendedInfo(pid int) (*model.MemoryInfo, *model.IOStats, []string, int, uint64, int, error) {
+	var memInfo *model.MemoryInfo
+	var ioStats *model.IOStats
 	var fileDescs []string
 	var threadCount int
 	fdCount := 0
@@ -36,15 +36,15 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 			data, _ := strconv.ParseUint(fields[5], 10, 64)
 			dirty, _ := strconv.ParseUint(fields[6], 10, 64)
 
-			memInfo = model.MemoryInfo{
+			memInfo = &model.MemoryInfo{
 				VMS:    total * pageSize,
 				RSS:    resident * pageSize,
 				VMSMB:  float64(total*pageSize) / (1024 * 1024),
 				RSSMB:  float64(resident*pageSize) / (1024 * 1024),
-				Shared: shared * pageSize,
-				Text:   text * pageSize,
+				Shared: new(shared * pageSize),
+				Text:   new(text * pageSize),
 				Lib:    lib * pageSize,
-				Data:   data * pageSize,
+				Data:   new(data * pageSize),
 				Dirty:  dirty * pageSize,
 			}
 		}
@@ -52,6 +52,7 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 
 	// Read I/O stats from /proc/[pid]/io
 	if ioData, err := os.ReadFile(fmt.Sprintf("/proc/%d/io", pid)); err == nil {
+		ioStats = &model.IOStats{}
 		lines := strings.Split(string(ioData), "\n")
 		for _, line := range lines {
 			if strings.HasPrefix(line, "read_bytes:") {
@@ -64,11 +65,11 @@ func ReadExtendedInfo(pid int) (model.MemoryInfo, model.IOStats, []string, int, 
 				}
 			} else if strings.HasPrefix(line, "syscr:") {
 				if val, err := strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "syscr:")), 10, 64); err == nil {
-					ioStats.ReadOps = val
+					ioStats.ReadOps = &val
 				}
 			} else if strings.HasPrefix(line, "syscw:") {
 				if val, err := strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "syscw:")), 10, 64); err == nil {
-					ioStats.WriteOps = val
+					ioStats.WriteOps = &val
 				}
 			}
 		}

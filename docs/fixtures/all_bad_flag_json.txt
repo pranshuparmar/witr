@@ -1,7 +1,7 @@
 {
-  "CapturedAt": "2026-12-05T13:59:32.436Z",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "webbox",
-  "Version": "v0.4.0",
+  "Version": "v0.5.0",
   "Total": 0,
   "Processes": [],
   "Errors": [

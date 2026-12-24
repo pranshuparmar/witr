@@ -28,16 +28,16 @@ func TestGetSocketStatesFromTable(t *testing.T) {
 	if err != nil || len(states) != 2 {
 		t.Fatalf("GetSocketStates(18080) = %+v, %v; want the 2 sockets on the port", states, err)
 	}
-	if s := states[0]; s.State != "LISTEN" || s.LocalAddr != "127.0.0.1" || s.RemoteAddr != "" || s.Explanation != "Actively listening for connections" {
+	if s := states[0]; s.State != "LISTEN" || s.LocalAddr != "127.0.0.1" || s.RemoteAddr != "" || s.Explanation != "Listening for connections" {
 		t.Errorf("listener: %+v", s)
 	}
 	if s := states[1]; s.State != "TIME_WAIT" || s.RemoteAddr != "127.0.0.1:50000" || s.Workaround == "" {
 		t.Errorf("TIME_WAIT socket: %+v", s)
 	}
-	if s := GetSocketStateForPort(18080); s == nil || s.State != "TIME_WAIT" {
-		t.Errorf("GetSocketStateForPort(18080) = %+v, want the TIME_WAIT socket", s)
+	if s := GetSocketStateForPort(18080); s == nil || s.State != "LISTEN" {
+		t.Errorf("GetSocketStateForPort(18080) = %+v, want the listener", s)
 	}
-	if s := GetSocketStateForPort(18081); s == nil || s.RemoteAddr != "[::1]:50001" || s.Explanation != "Connection request received, sending acknowledgment" {
+	if s := GetSocketStateForPort(18081); s == nil || s.RemoteAddr != "[::1]:50001" || s.Explanation != "Connection request received and answered, waiting for its acknowledgment" {
 		t.Errorf("GetSocketStateForPort(18081) = %+v", s)
 	}
 	if s := GetSocketStateForPort(18082); s != nil {

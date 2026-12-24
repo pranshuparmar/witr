@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -202,7 +203,61 @@ var underWoW64 = sync.OnceValue(func() bool {
 	return windows.IsWow64Process(windows.CurrentProcess(), &wow64) == nil && wow64
 })
 
+// A program that has just started moves its parameters and environment to
+// memory of its own, and for about a millisecond they read as missing, empty
+// or cut short. So one younger than startingFor is read again, up to
+// startReads times startReadGap apart.
+const (
+	startingFor  = time.Second
+	startReads   = 25
+	startReadGap = 2 * time.Millisecond
+)
+
+// getFullProcessInfo reads what a process's own memory holds.
 func getFullProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) error {
+	read := func() (Win32ProcessInfo, error) {
+		var i Win32ProcessInfo
+		err := readProcessInfo(handle, pid, &i)
+		return i, err
+	}
+	first, err := read()
+	if age := time.Since(first.StartedAt); age >= 0 && age < startingFor {
+		first, err = settledInfo(first, err, func() (Win32ProcessInfo, error) {
+			time.Sleep(startReadGap)
+			return read()
+		})
+	}
+	*info = first
+	return err
+}
+
+// settledInfo repeats a read that gave info and err until two reads with an
+// environment agree. When none do, as for a program started without any
+// variables, it returns the last read with one, else the last that worked.
+func settledInfo(info Win32ProcessInfo, err error, read func() (Win32ProcessInfo, error)) (Win32ProcessInfo, error) {
+	whole := err == nil && len(info.Env) > 0
+	for range startReads {
+		again, againErr := read()
+		if againErr != nil {
+			continue
+		}
+		if len(again.Env) == 0 {
+			if !whole {
+				info, err = again, nil
+			}
+			continue
+		}
+		same := whole && again.Cwd == info.Cwd && again.CommandLine == info.CommandLine && slices.Equal(again.Env, info.Env)
+		info, err, whole = again, nil, true
+		if same {
+			break
+		}
+	}
+	return info, err
+}
+
+// readProcessInfo is one read of the process's memory for getFullProcessInfo.
+func readProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) error {
 	info.StartedAt = getProcessStartTime(handle)
 
 	var pbi processBasicInformation
@@ -251,7 +306,65 @@ func getFullProcessInfo(handle syscall.Handle, pid int, info *Win32ProcessInfo) 
 	}
 	info.Env, info.EnvRead = readEnvironmentBlock(handle, params.Environment)
 
+	// A 32-bit program on 64-bit Windows keeps its working folder and
+	// environment in its own 32-bit PEB; the 64-bit one holds what it
+	// started with, which stays for whatever the 32-bit one doesn't give.
+	if peb32 := wow64PEB(handle); peb32 != 0 {
+		if cwd, env, envRead, ok := readPEB32(handle, peb32); ok {
+			if cwd != "" {
+				info.Cwd = cwd
+			}
+			if envRead {
+				info.Env, info.EnvRead = env, true
+			}
+		}
+	}
+
 	return nil
+}
+
+// wow64PEB is the address of a 32-bit process's own PEB when witr runs as a
+// 64-bit program, or 0 for a native process.
+func wow64PEB(handle syscall.Handle) uintptr {
+	if unsafe.Sizeof(uintptr(0)) != 8 {
+		return 0
+	}
+	var peb32 uintptr
+	if windows.NtQueryInformationProcess(windows.Handle(handle), windows.ProcessWow64Information,
+		unsafe.Pointer(&peb32), uint32(unsafe.Sizeof(peb32)), nil) != nil {
+		return 0
+	}
+	return peb32
+}
+
+// unicodeString32 is a UNICODE_STRING in a 32-bit process's memory.
+type unicodeString32 struct {
+	Length        uint16
+	MaximumLength uint16
+	Buffer        uint32
+}
+
+// Offsets in a 32-bit PEB and its RTL_USER_PROCESS_PARAMETERS.
+const (
+	peb32Params      = 0x10
+	params32Cwd      = 0x24
+	params32Environ  = 0x48
+	unicodeString32N = 8
+)
+
+// readPEB32 reads the working folder and environment from a 32-bit
+// process's own PEB at peb32. ok is false when its parameters can't be read.
+func readPEB32(handle syscall.Handle, peb32 uintptr) (cwd string, env []string, envRead, ok bool) {
+	var params, envAddr uint32
+	var dir unicodeString32
+	if !readProcessMemory(handle, peb32+peb32Params, unsafe.Pointer(&params), 4) || params == 0 ||
+		!readProcessMemory(handle, uintptr(params)+params32Cwd, unsafe.Pointer(&dir), unicodeString32N) ||
+		!readProcessMemory(handle, uintptr(params)+params32Environ, unsafe.Pointer(&envAddr), 4) {
+		return "", nil, false, false
+	}
+	cwd = readUnicodeString(handle, unicodeString{Length: dir.Length, MaximumLength: dir.MaximumLength, Buffer: uintptr(dir.Buffer)})
+	env, envRead = readEnvironmentBlock(handle, uintptr(envAddr))
+	return cwd, env, envRead, true
 }
 
 func readProcessMemory(handle syscall.Handle, addr uintptr, dest unsafe.Pointer, size uintptr) bool {
@@ -273,8 +386,9 @@ func readProcessMemory(handle syscall.Handle, addr uintptr, dest unsafe.Pointer,
 // readEnvironmentBlock reads a process's environment from its PEB. The block is
 // a run of "KEY=VALUE\0" entries terminated by an empty entry (a \0\0). It is
 // read in chunks until that terminator appears or a read fails, and bounded so a
-// corrupt pointer can't drive an unbounded read of remote memory. ok is false
-// when none of it could be read.
+// corrupt pointer can't drive an unbounded read of remote memory. A chunk ends
+// where the memory region holding it does: a read past it fails whole, and
+// blocks are rarely page-aligned. ok is false when none of it could be read.
 func readEnvironmentBlock(handle syscall.Handle, addr uintptr) (env []string, ok bool) {
 	if addr == 0 {
 		return nil, true
@@ -283,8 +397,13 @@ func readEnvironmentBlock(handle syscall.Handle, addr uintptr) (env []string, ok
 	const maxWords = 64 * 1024 // cap at 128 KiB
 	var block []uint16
 	for len(block) < maxWords {
-		buf := make([]uint16, chunkWords)
-		if !readProcessMemory(handle, addr+uintptr(len(block)*2), unsafe.Pointer(&buf[0]), uintptr(len(buf)*2)) {
+		at := addr + uintptr(len(block)*2)
+		words := min(chunkWords, regionWords(handle, at))
+		if words == 0 {
+			break
+		}
+		buf := make([]uint16, words)
+		if !readProcessMemory(handle, at, unsafe.Pointer(&buf[0]), uintptr(len(buf)*2)) {
 			break
 		}
 		block = append(block, buf...)
@@ -293,6 +412,20 @@ func readEnvironmentBlock(handle syscall.Handle, addr uintptr) (env []string, ok
 		}
 	}
 	return parseEnvBlock(block), len(block) > 0
+}
+
+// regionWords is how many UTF-16 words of the memory region holding addr lie
+// from addr on, or no limit when Windows can't say.
+func regionWords(handle syscall.Handle, addr uintptr) int {
+	var mbi windows.MemoryBasicInformation
+	if windows.VirtualQueryEx(windows.Handle(handle), addr, &mbi, unsafe.Sizeof(mbi)) != nil {
+		return math.MaxInt
+	}
+	end := mbi.BaseAddress + mbi.RegionSize
+	if end <= addr {
+		return 0
+	}
+	return int((end - addr) / 2)
 }
 
 // envBlockEnd returns the index of the \0\0 terminator, or -1 if not yet read.

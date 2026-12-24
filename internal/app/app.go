@@ -35,7 +35,7 @@ var (
 var rootCmd = &cobra.Command{
 	Use:   "witr [process name...]",
 	Short: "Why is this running?",
-	Long:  "witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.",
+	Long:  "witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.",
 	Args:  cobra.ArbitraryArgs,
 	CompletionOptions: cobra.CompletionOptions{
 		HiddenDefaultCmd:  false,
@@ -70,7 +70,7 @@ func _genExamples() string {
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, public bind, restarts, ...)
+  # Show only warnings (deleted binary, restarts, stopped, ...) and notes
   witr dockerd --warnings
 
   # Display only environment variables of the process
@@ -81,6 +81,9 @@ func _genExamples() string {
 
   # Disable colorized output (CI or piping)
   witr --port 5432 --no-color
+
+  # Keep the colors in a pipe (a pager, or fzf's preview)
+  witr --port 5432 --force-color | less -R
 
   # Output machine-readable JSON
   witr --port 3000 --json
@@ -148,6 +151,7 @@ func withExitCode(code int, err error) error {
 
 func Execute() {
 	applyPOSIXTZ()
+	procpkg.UseFullAccess()
 	out := &stdoutWriter{w: os.Stdout}
 	rootCmd.SetOut(out)
 	err := rootCmd.Execute()
@@ -206,7 +210,7 @@ func init() {
 	addPathsFlag(rootCmd.Flags(), "file", "f", "file(s) held open by a process (repeatable)")
 	rootCmd.Flags().StringSliceP("container", "c", nil, "container(s) to look up (repeatable)")
 	addOutputFlags(rootCmd)
-	rootCmd.Flags().Bool("warnings", false, "show only warnings")
+	rootCmd.Flags().Bool("warnings", false, "show only warnings and notes")
 	rootCmd.Flags().Bool("env", false, "show environment variables for the process")
 	rootCmd.Flags().BoolP("exact", "x", false, "match the whole name, or a whole command-line argument (no substring search)")
 	rootCmd.Flags().BoolP("interactive", "i", false, "interactive mode (TUI)")
@@ -224,22 +228,27 @@ func addOutputFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolP("tree", "t", false, "show only ancestry as a tree")
 	cmd.Flags().Bool("json", false, "show result as JSON")
 	cmd.Flags().Bool("no-color", false, "disable colorized output")
+	cmd.Flags().Bool("force-color", false, "colorize output even in a pipe or a file")
 	cmd.Flags().Bool("verbose", false, "show extended process information")
 }
 
 // appFlags holds all parsed CLI flags for convenience.
 type appFlags struct {
-	short   bool
-	tree    bool
-	json    bool
-	warn    bool
-	noColor bool
-	verbose bool
-	exact   bool
-	env     bool
+	short      bool
+	tree       bool
+	json       bool
+	warn       bool
+	noColor    bool
+	forceColor bool
+	verbose    bool
+	exact      bool
+	env        bool
 }
 
 func runApp(cmd *cobra.Command, args []string) error {
+	if err := setUpColor(cmd); err != nil {
+		return err
+	}
 	interactiveFlag, _ := cmd.Flags().GetBool("interactive")
 	if interactiveFlag {
 		// The TUI is a view of its own: an output mode would be ignored.
@@ -271,14 +280,15 @@ func runApp(cmd *cobra.Command, args []string) error {
 	}
 
 	flags := appFlags{
-		env:     envFlag,
-		exact:   boolFlag(cmd, "exact"),
-		short:   boolFlag(cmd, "short"),
-		tree:    boolFlag(cmd, "tree"),
-		json:    boolFlag(cmd, "json"),
-		warn:    boolFlag(cmd, "warnings"),
-		noColor: boolFlag(cmd, "no-color"),
-		verbose: boolFlag(cmd, "verbose"),
+		env:        envFlag,
+		exact:      boolFlag(cmd, "exact"),
+		short:      boolFlag(cmd, "short"),
+		tree:       boolFlag(cmd, "tree"),
+		json:       boolFlag(cmd, "json"),
+		warn:       boolFlag(cmd, "warnings"),
+		noColor:    boolFlag(cmd, "no-color"),
+		forceColor: boolFlag(cmd, "force-color"),
+		verbose:    boolFlag(cmd, "verbose"),
 	}
 
 	if len(targets) == 0 {
@@ -614,6 +624,7 @@ func emitJSONResult(outw io.Writer, t model.Target, jsonStr string, err error, m
 // system or run the container runtimes.
 var (
 	resolveTarget      = target.Resolve
+	groupMatches       = target.Group
 	publishedContainer = procpkg.PublishedContainer
 )
 
@@ -656,22 +667,34 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 		}
 	}
 
-	if len(pids) > 1 {
-		if flags.json {
-			emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(pids)), processMatches(pids)), multiMode, jsonResults)
-		} else {
-			hint := "witr --pid <pid>"
-			if flags.env {
-				hint = "witr --pid <pid> --env"
+	// Matches of one program (a server and its workers, a browser and its
+	// helpers) are explained by the process that started the rest, or for
+	// workers left on a port by a master that exited, by the first of them;
+	// only separate programs are the user's to pick from. A container found
+	// by its name is explained by its program, not by its conmon.
+	pid := pids[0]
+	var under []model.ProcessMatch
+	if target.NeedsGroup(t, pids) {
+		groups := groupMatches(t, pids)
+		if len(groups) > 1 {
+			if flags.json {
+				matches := processMatches(groups)
+				emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches), multiMode, jsonResults)
+			} else {
+				hint := "witr --pid <pid>"
+				if flags.env {
+					hint = "witr --pid <pid> --env"
+				}
+				printMultiMatch(outp, groups, colorEnabled, hint, allHint(t, flags.exact, flags.env))
 			}
-			printMultiMatch(outp, pids, colorEnabled, hint, allHint(t, flags.exact, flags.env))
+			return ExitInvalidInput
 		}
-		return ExitInvalidInput
+		pid = groups[0].Process.PID
+		under = underMatches(groups[0], flags.json)
 	}
 
-	pid := pids[0]
 	if flags.env {
-		return renderEnv(cmd, outw, outp, t, pid, flags, multiMode, jsonResults)
+		return renderEnv(cmd, outw, outp, t, pid, under, flags, multiMode, jsonResults)
 	}
 
 	var systemdService string
@@ -698,12 +721,14 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 		res.ResolvedTarget = strings.TrimSuffix(systemdService, ".service")
 	}
 
+	res.AlsoMatched = under
 	addSocketInfo(&res, t)
 	return renderResult(outw, res, flags, multiMode, jsonResults)
 }
 
-// renderEnv shows the environment of process pid, for --env.
-func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, flags appFlags, multiMode bool, jsonResults *[]string) int {
+// renderEnv shows the environment of process pid, for --env; under holds the
+// target's other matches that belong to it.
+func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, under []model.ProcessMatch, flags appFlags, multiMode bool, jsonResults *[]string) int {
 	procInfo, err := procpkg.ReadProcess(pid)
 	if err != nil {
 		return reportError(cmd, outp, t, err, flags, multiMode, jsonResults)
@@ -716,10 +741,19 @@ func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.
 		return reportCode(cmd, outp, t, fmt.Sprintf("can't read the environment of process %d: %s", pid, procInfo.EnvHidden), ExitPermission, flags, multiMode, jsonResults)
 	}
 
+	// Workers sharing a port's socket are "orphaned" when their master exited,
+	// which only the ancestry shows.
+	if len(under) > 0 && under[0].SharesSocket {
+		if chain, err := procpkg.ResolveAncestry(pid); err == nil && len(chain) > 0 {
+			procInfo.ParentExited = chain[len(chain)-1].ParentExited
+		}
+	}
 	resEnv := model.Result{
 		Target:   t,
 		Process:  procInfo,
 		Ancestry: []model.Process{procInfo},
+
+		AlsoMatched: under,
 	}
 
 	if flags.json {
@@ -750,13 +784,41 @@ func handleResolveError(cmd *cobra.Command, outw io.Writer, outp output.Printer,
 	// by a runtime in another namespace (Docker Desktop), or through firewall
 	// rules (rootful Podman and nerdctl, Docker without its userland proxy).
 	if t.Type == model.TargetPort && portUnheld(err, t) {
-		if code, ok := portContainer(cmd, outw, outp, t, flags, multiMode, jsonResults); ok {
+		code, ok, cerr := portContainer(cmd, outw, outp, t, flags, multiMode, jsonResults)
+		if ok {
 			return code
 		}
+		err = maybePublished(err, cerr)
 	}
 	brief, full, code := resolveFailure(t, err)
 	reportFailure(cmd, outp, t, brief, full, flags, multiMode, jsonResults)
 	return code
+}
+
+// maybePublished adds to err, a port lookup that found no process, that a
+// container of a runtime witr has no access to may publish the port: through
+// firewall rules, no process holds it. denied is containerByPort's error.
+func maybePublished(err, denied error) error {
+	var de *procpkg.RuntimeDeniedError
+	if !errors.As(denied, &de) || !errors.Is(err, target.ErrNotFound) {
+		return err
+	}
+	check := ""
+	if !elevated() {
+		check = " (" + moreRights() + " can check)"
+	}
+	return target.NotFound("%s; a container may publish it, but witr has %s%s", err, de, check)
+}
+
+// elevated is procpkg.Elevated; a variable for tests.
+var elevated = procpkg.Elevated
+
+// moreRights names what gives witr full access on this system.
+func moreRights() string {
+	if runtime.GOOS == "windows" {
+		return "an administrator terminal"
+	}
+	return "sudo"
 }
 
 // portUnheld reports whether a port lookup failed because no process witr
@@ -764,6 +826,18 @@ func handleResolveError(cmd *cobra.Command, outw io.Writer, outp output.Printer,
 func portUnheld(err error, t model.Target) bool {
 	return errors.Is(err, target.ErrSocketOwnerUnknown) || errors.Is(err, target.ErrSocketsHidden) ||
 		classifyLookupError(err, t) == ExitNotFound
+}
+
+// sudoCommand is the command line args ran, under sudo, quoted so that it can
+// be pasted: a path with spaces stays one argument, and $(…) in a name isn't
+// run.
+func sudoCommand(args []string) string {
+	words := make([]string, 0, len(args)+1)
+	words = append(words, "sudo")
+	for _, a := range args {
+		words = append(words, shellQuote(a))
+	}
+	return strings.Join(words, " ")
 }
 
 // resolveFailure explains a failed lookup of t, for witr and witr all alike:
@@ -775,7 +849,7 @@ func resolveFailure(t model.Target, err error) (brief, full string, code int) {
 		if rootLacksPtrace() {
 			return msg + " (needs CAP_SYS_PTRACE)", msg + "\n\n" + ptraceHint, ExitPermission
 		}
-		return msg + " (try sudo)", fmt.Sprintf("%s\n\n%s Try running with sudo:\n  sudo %s", msg, why, strings.Join(os.Args, " ")), ExitPermission
+		return msg + " (try sudo)", fmt.Sprintf("%s\n\n%s Try running with sudo:\n  %s", msg, why, sudoCommand(slices.Concat([]string{sudoProgram(os.Args[0])}, os.Args[1:]))), ExitPermission
 	}
 	switch {
 	case errors.Is(err, target.ErrUnsupported):
@@ -794,6 +868,12 @@ func resolveFailure(t model.Target, err error) (brief, full string, code int) {
 		return trySudo(socketsHiddenExplanation(runsUnderRosetta()))
 	case errors.Is(err, target.ErrFileHolderHidden):
 		return trySudo("Another user's process may hold it: their open files are hidden without root.")
+	case runtimeDenied(err) && !elevated():
+		if runtime.GOOS == "windows" {
+			brief = msg + " (try " + moreRights() + ")"
+			return brief, withHint(brief, ExitPermission), ExitPermission
+		}
+		return trySudo("Listing those containers needs rights your user doesn't have.")
 	}
 	code = classifyLookupError(err, t)
 	return msg, withHint(msg, code), code
@@ -843,7 +923,7 @@ func renderResult(outw io.Writer, res model.Result, flags appFlags, multiMode bo
 	case flags.warn:
 		output.RenderWarnings(outw, res, colorEnabled)
 	case flags.tree:
-		output.PrintTree(outw, res.Ancestry, res.Children, colorEnabled)
+		output.RenderTree(outw, res, colorEnabled)
 	case flags.short:
 		output.RenderShort(outw, res, colorEnabled)
 	default:
@@ -876,37 +956,64 @@ func runInteractive(targets []model.Target, exact bool) error {
 	return nil
 }
 
-// processMatch is one candidate of an ambiguous process target.
+// processMatch is one candidate of an ambiguous process target. Under is the
+// PID of the candidate it belongs to, 0 for one of its own.
 type processMatch struct {
-	PID     int
-	Command string
-	Cmdline string
+	model.ProcessMatch
+	Under int `json:",omitempty"`
 }
 
-func processMatches(pids []int) []processMatch {
-	matches := make([]processMatch, 0, len(pids))
-	for _, pid := range pids {
-		m := processMatch{PID: pid, Command: "unknown"}
-		if proc, err := procpkg.ReadProcess(pid); err == nil {
-			m.Command, m.Cmdline = proc.Command, proc.Cmdline
-		} else {
-			m.Cmdline = procpkg.GetCmdline(pid)
+// processMatches lists every match, each candidate followed by the ones that
+// belong to it.
+func processMatches(groups []target.Match) []processMatch {
+	var matches []processMatch
+	for _, g := range groups {
+		matches = append(matches, processMatch{ProcessMatch: describeMatch(g.Process.PID)})
+		for _, p := range g.Under {
+			m := describeMatch(p.PID)
+			m.SharesSocket = g.SharesSocket
+			matches = append(matches, processMatch{ProcessMatch: m, Under: g.Process.PID})
 		}
-		matches = append(matches, m)
 	}
 	return matches
 }
 
-func printMultiMatch(outp output.Printer, pids []int, colorEnabled bool, hint, allHint string) {
+func describeMatch(pid int) model.ProcessMatch {
+	m := model.ProcessMatch{PID: pid, Command: "unknown"}
+	if proc, err := procpkg.ReadProcess(pid); err == nil {
+		m.Command, m.Cmdline = proc.Command, proc.Cmdline
+	} else {
+		m.Cmdline = procpkg.GetCmdline(pid)
+	}
+	return m
+}
+
+// underMatches are the matches that belong to the process explained. Only
+// JSON carries their command lines.
+func underMatches(g target.Match, cmdlines bool) []model.ProcessMatch {
+	var out []model.ProcessMatch
+	for _, p := range g.Under {
+		m := model.ProcessMatch{PID: p.PID, Command: p.Command, SharesSocket: g.SharesSocket}
+		if cmdlines {
+			m.Cmdline = procpkg.GetCmdline(p.PID)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func printMultiMatch(outp output.Printer, groups []target.Match, colorEnabled bool, hint, allHint string) {
 	outp.Printf("Multiple matching processes found:\n\n")
-	for i, m := range processMatches(pids) {
+	for i, g := range groups {
+		m := describeMatch(g.Process.PID)
+		under := output.UnderMatch(underMatches(g, false))
 		if colorEnabled {
-			outp.Printf("[%d] %s%s%s (%spid %d%s)\n    %s\n",
+			outp.Printf("[%d] %s%s%s (%spid %d%s)%s\n    %s\n",
 				i+1, output.ColorGreen, m.Command, output.ColorReset,
-				output.ColorDim, m.PID, output.ColorReset,
+				output.ColorDim, m.PID, output.ColorReset, under,
 				output.CommandLine(m.Cmdline))
 		} else {
-			outp.Printf("[%d] %s (pid %d)\n    %s\n", i+1, m.Command, m.PID, output.CommandLine(m.Cmdline))
+			outp.Printf("[%d] %s (pid %d)%s\n    %s\n", i+1, m.Command, m.PID, under, output.CommandLine(m.Cmdline))
 		}
 	}
 	outp.Printf("\nRe-run with:\n")
@@ -1034,6 +1141,8 @@ func classify(err error, msg string) int {
 	switch {
 	case errors.As(err, &timeout):
 		return ExitInternalError
+	case runtimeDenied(err):
+		return ExitPermission
 	case errors.Is(err, target.ErrFileUncheckable),
 		errors.Is(err, target.ErrFileHolderHidden),
 		errors.Is(err, target.ErrSocketsHidden):
@@ -1081,10 +1190,7 @@ func processContainerTarget(cmd *cobra.Command, outw io.Writer, outp output.Prin
 
 	matches, rerr := procpkg.ResolveContainer(t.Value, flags.exact)
 	if len(matches) == 0 {
-		if rerr != nil {
-			return handleResolveError(cmd, outw, outp, t, containerTimeoutError(t.Value, rerr), flags, multiMode, jsonResults)
-		}
-		return handleResolveError(cmd, outw, outp, t, noContainerError(t.Value, flags.exact), flags, multiMode, jsonResults)
+		return handleResolveError(cmd, outw, outp, t, noContainerError(t.Value, flags.exact, rerr), flags, multiMode, jsonResults)
 	}
 
 	if len(matches) > 1 {
@@ -1100,16 +1206,35 @@ func processContainerTarget(cmd *cobra.Command, outw io.Writer, outp output.Prin
 	return explainContainer(cmd, outw, outp, t, "container "+match.Name, match, flags, multiMode, jsonResults, "")
 }
 
-// containerTimeoutError explains a container lookup that found nothing while a
-// runtime didn't answer in time: the container may be that runtime's.
-func containerTimeoutError(query string, err error) error {
+// unansweredError explains a container lookup that found nothing while a
+// runtime didn't answer in time, or refused: the container may be that
+// runtime's.
+func unansweredError(query string, err error) error {
 	return fmt.Errorf("can't tell whether a container matches %q: %w", query, err)
 }
 
+// runtimeDenied reports whether err says a container runtime refused witr.
+func runtimeDenied(err error) bool {
+	var de *procpkg.RuntimeDeniedError
+	return errors.As(err, &de)
+}
+
+// stoppedContainers is procpkg.StoppedContainers; a variable for tests.
+var stoppedContainers = procpkg.StoppedContainers
+
 // noContainerError explains a container lookup that found nothing running: the
-// stopped containers that match, or that none exists.
-func noContainerError(query string, exact bool) error {
-	stopped := procpkg.StoppedContainers(query, exact)
+// stopped containers that match, or that none exists. missing is the
+// lookup's error for the runtimes whose containers weren't listed, whose
+// container it may be: one that didn't answer in time isn't asked again, and
+// one that refused leaves the others' stopped containers to name.
+func noContainerError(query string, exact bool, missing error) error {
+	if missing != nil && !runtimeDenied(missing) {
+		return unansweredError(query, missing)
+	}
+	stopped := stoppedContainers(query, exact)
+	if len(stopped) == 0 && missing != nil {
+		return unansweredError(query, missing)
+	}
 	state := func(c *model.ContainerMatch) string {
 		if c.Status != "" {
 			return c.Status
@@ -1151,7 +1276,7 @@ func explainContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 		if pid == 0 {
 			return reportCode(cmd, outp, t, fmt.Sprintf("container %s has no process visible from here", match.Name), ExitNotFound, flags, multiMode, jsonResults)
 		}
-		return renderEnv(cmd, outw, outp, t, pid, flags, multiMode, jsonResults)
+		return renderEnv(cmd, outw, outp, t, pid, nil, flags, multiMode, jsonResults)
 	}
 	procpkg.EnrichContainer(match)
 	if pid == 0 {
@@ -1217,6 +1342,11 @@ var onWSL = func() bool {
 
 // heldOutsideHint explains a socket that no process on this system holds.
 func heldOutsideHint() string {
+	if runtime.GOOS == "freebsd" {
+		// FreeBSD has no PID namespaces, and root sees jailed processes.
+		return "No process on this system holds the socket, so the kernel holds it: kernel\n" +
+			"modules such as WireGuard (if_wg) and the NFS client open sockets of their own."
+	}
 	if onWSL() {
 		return "No process in this WSL distro holds the socket. WSL distros share one network,\n" +
 			"so it is most likely held by a process in another distro (Docker Desktop runs\n" +
@@ -1233,22 +1363,23 @@ var containerByPort = procpkg.ResolveContainerByPort
 
 // portContainer explains a port target by the container that publishes it,
 // if any: its main process when that is visible here, otherwise the
-// runtime's view of the container.
-func portContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, flags appFlags, multiMode bool, jsonResults *[]string) (int, bool) {
+// runtime's view of the container. When none is found because a runtime
+// refused witr, err says so.
+func portContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, flags appFlags, multiMode bool, jsonResults *[]string) (code int, ok bool, err error) {
 	port, err := strconv.Atoi(t.Value)
 	if err != nil {
-		return 0, false
+		return 0, false, nil
 	}
 	match, err := containerByPort(port, "")
 	if match == nil {
-		if err == nil {
-			return 0, false
+		if err == nil || runtimeDenied(err) {
+			return 0, false, err
 		}
 		// A runtime that didn't answer may publish the port, so neither "no
 		// process" nor "try sudo" would be right.
-		return handleResolveError(cmd, outw, outp, t, fmt.Errorf("can't tell which container publishes port %d: %w", port, err), flags, multiMode, jsonResults), true
+		return handleResolveError(cmd, outw, outp, t, fmt.Errorf("can't tell which container publishes port %d: %w", port, err), flags, multiMode, jsonResults), true, nil
 	}
-	return explainContainer(cmd, outw, outp, t, "port "+t.Value, match, flags, multiMode, jsonResults, ""), true
+	return explainContainer(cmd, outw, outp, t, "port "+t.Value, match, flags, multiMode, jsonResults, ""), true, nil
 }
 
 // addSocketInfo explains the socket state of a port target.
@@ -1260,7 +1391,6 @@ func addSocketInfo(res *model.Result, t model.Target) {
 	fmt.Sscanf(t.Value, "%d", &port)
 	if port > 0 {
 		res.SocketInfo = procpkg.GetSocketStateForPort(port)
-		source.EnrichSocketInfo(res.SocketInfo)
 	}
 }
 
@@ -1269,27 +1399,27 @@ func addSocketInfo(res *model.Result, t model.Target) {
 // processes publishing it, when the target was a port they listen on.
 func renderContainerMatch(outw io.Writer, outp output.Printer, t model.Target, label string, match *model.ContainerMatch, flags appFlags, multiMode bool, jsonResults *[]string, note string) int {
 	colorEnabled := useColor(flags, outw)
-	warnings := source.ContainerWarnings(match)
+	warnings, notes := source.ContainerWarnings(match), source.ContainerNotes(match)
 	code := ExitOK
 	if len(warnings) > 0 {
 		code = ExitWarnings
 	}
 	switch {
 	case flags.json:
-		jsonStr, err := output.ContainerFallbackToJSON(label, match, warnings, note)
+		jsonStr, err := output.ContainerFallbackToJSON(label, match, warnings, notes, note)
 		if c := emitJSONResult(outw, t, jsonStr, err, multiMode, jsonResults); c != ExitOK {
 			return c
 		}
 	case flags.warn:
-		output.RenderContainerFallbackWarnings(outw, match, warnings, colorEnabled)
+		output.RenderContainerFallbackWarnings(outw, match, warnings, notes, colorEnabled)
 	case flags.tree:
 		output.RenderContainerFallbackTree(outw, match, colorEnabled)
 	case flags.short:
 		output.RenderContainerFallbackShort(outw, label, match, colorEnabled)
 	case note != "":
-		output.RenderProxiedContainer(outw, label, match, warnings, colorEnabled, flags.verbose, note)
+		output.RenderProxiedContainer(outw, label, match, warnings, notes, colorEnabled, flags.verbose, note)
 	default:
-		output.RenderContainerFallback(outw, label, match, warnings, colorEnabled, flags.verbose)
+		output.RenderContainerFallback(outw, label, match, warnings, notes, colorEnabled, flags.verbose)
 	}
 	return code
 }

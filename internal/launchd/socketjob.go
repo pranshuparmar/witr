@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,42 +29,77 @@ var socketJobs = newCache[*SocketJob]()
 // Until a connection starts a socket-activated job, and again after it
 // exits, launchd alone holds the socket, so the port reads as launchd's.
 // The jobs that declare sockets are found in the usual plist folders, and
-// launchd confirms which of them is loaded with a socket on port. nil when
-// none is, or when more than one is.
+// launchd confirms which of them is loaded with a socket on port. When none
+// is, launchd is asked about the jobs loaded from anywhere else (an app's
+// own folder, a plist loaded by hand). nil when none is, or when more than
+// one is.
 func FindSocketJob(port int) *SocketJob {
 	return socketJobs.get(strconv.Itoa(port), func() *SocketJob { return findSocketJob(port) })
 }
 
 func findSocketJob(port int) *SocketJob {
-	// One launchctl call per plist, a few milliseconds each, so a few at once.
-	cands := socketPlists()
-	jobs := make([]*SocketJob, len(cands))
-	work := make(chan int)
-	var wg sync.WaitGroup
-	for range blameWorkers {
-		wg.Go(func() {
-			for i := range work {
-				jobs[i] = cands[i].loadedJob(port)
-			}
+	folders := plistFolders()
+	cands, known := socketPlists(folders)
+	jobs := askEach(cands, func(c socketPlist) *SocketJob { return c.loadedJob(port) })
+	if len(jobs) == 0 {
+		jobs = askEach(loadedElsewhere(folders, known), func(j loadedJob) *SocketJob {
+			job, _ := socketJobAt(j.domain, j.label, "", port)
+			return job
 		})
 	}
-	for i := range cands {
-		work <- i
-	}
-	close(work)
-	wg.Wait()
-
 	var found *SocketJob
 	for _, job := range jobs {
-		if job == nil {
-			continue
-		}
 		if found != nil && found.Info.Label != job.Info.Label {
 			return nil // two jobs claim the port: launchd stays the answer
 		}
 		found = job
 	}
 	return found
+}
+
+// askEach calls ask for each of items, a few at a time, as each asks launchctl
+// something that takes a few milliseconds, and returns the jobs found.
+func askEach[T any](items []T, ask func(T) *SocketJob) []*SocketJob {
+	jobs := make([]*SocketJob, len(items))
+	work := make(chan int)
+	var wg sync.WaitGroup
+	for range blameWorkers {
+		wg.Go(func() {
+			for i := range work {
+				jobs[i] = ask(items[i])
+			}
+		})
+	}
+	for i := range items {
+		work <- i
+	}
+	close(work)
+	wg.Wait()
+	return slices.DeleteFunc(jobs, func(j *SocketJob) bool { return j == nil })
+}
+
+// loadedJob is a job loaded in a domain.
+type loadedJob struct{ domain, label string }
+
+// loadedElsewhere lists the jobs loaded in the folders' domains that none of
+// the folders has a plist named after (known).
+func loadedElsewhere(folders []plistFolder, known map[string]bool) []loadedJob {
+	var out []loadedJob
+	seen := map[string]bool{}
+	for _, f := range folders {
+		for _, domain := range f.domains {
+			if seen[domain] {
+				continue
+			}
+			seen[domain] = true
+			for _, j := range printedDomain(domain) {
+				if !known[j.label] {
+					out = append(out, loadedJob{domain, j.label})
+				}
+			}
+		}
+	}
+	return out
 }
 
 // socketPlist is a plist that declares sockets, with the domains its job
@@ -80,25 +116,9 @@ func (c socketPlist) loadedJob(port int) *SocketJob {
 	labels := []string{strings.TrimSuffix(filepath.Base(c.path), ".plist")}
 	for i := 0; i < len(labels); i++ {
 		for _, domain := range c.domains {
-			out, err := sysbin.Command("launchctl", "print", domain+"/"+labels[i]).Output()
-			if err != nil {
-				continue
+			if job, loaded := socketJobAt(domain, labels[i], c.path, port); loaded {
+				return job
 			}
-			socks, program := parseSocketPrint(string(out))
-			for _, s := range socks {
-				if s.port() != port {
-					continue
-				}
-				files := parseJobPrint(string(out))
-				plist := c.path // launchd's own path wins: the label may be loaded from another copy
-				if files.plist != "" {
-					if _, err := os.Stat(files.plist); err == nil {
-						plist = files.plist
-					}
-				}
-				return &SocketJob{Info: jobInfo(labels[i], domain, plist, files), Program: program}
-			}
-			return nil // loaded, with no socket on port
 		}
 		if i == 0 {
 			if l := plistLabel(c.path); l != "" && l != labels[0] {
@@ -107,6 +127,25 @@ func (c socketPlist) loadedJob(port int) *SocketJob {
 		}
 	}
 	return nil
+}
+
+// socketJobAt asks launchd for the job label in domain: loaded is whether
+// it's there, and job is nil unless it has a socket on port. plist is the
+// job's plist where launchd names none.
+func socketJobAt(domain, label, plist string, port int) (job *SocketJob, loaded bool) {
+	out, err := launchctlPrint(domain + "/" + label)
+	if err != nil {
+		return nil, false
+	}
+	socks, program := parseSocketPrint(out)
+	if !slices.ContainsFunc(socks, func(s jobSocket) bool { return s.port() == port }) {
+		return nil, true
+	}
+	files := parseJobPrint(out)
+	if isPlistFile(files.plist) {
+		plist = files.plist // launchd's own path wins: the label may be loaded from another copy
+	}
+	return &SocketJob{Info: jobInfo(label, domain, plist, files), Program: program}, true
 }
 
 // plistLabel reads a plist's Label.
@@ -118,42 +157,51 @@ func plistLabel(path string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// socketPlists lists the plists in the usual folders that declare a socket.
-// Reading each file for the key is quick, and binary plists keep their key
-// names as plain bytes too. Agents load in the session of the user whose
-// agents they are: witr's own, or under sudo the user who ran it.
-func socketPlists() []socketPlist {
-	type folder struct {
-		dir     string
-		domains []string
-	}
-	var folders []folder
+// plistFolder is a folder launchd loads plists from, with the domains their
+// jobs load in.
+type plistFolder struct {
+	dir     string
+	domains []string
+}
+
+// plistFolders are the usual folders. Agents load in the session of the user
+// whose agents they are: witr's own, or under sudo the user who ran it. A
+// variable for tests.
+var plistFolders = func() []plistFolder {
+	var folders []plistFolder
 	if uid, home := agentOwner(); uid > 0 {
 		agents := []string{"gui/" + strconv.Itoa(uid), "user/" + strconv.Itoa(uid)}
 		if home != "" {
-			folders = append(folders, folder{filepath.Join(home, "Library", "LaunchAgents"), agents})
+			folders = append(folders, plistFolder{filepath.Join(home, "Library", "LaunchAgents"), agents})
 		}
-		folders = append(folders, folder{"/Library/LaunchAgents", agents}, folder{"/System/Library/LaunchAgents", agents})
+		folders = append(folders, plistFolder{"/Library/LaunchAgents", agents}, plistFolder{"/System/Library/LaunchAgents", agents})
 	}
-	folders = append(folders, folder{"/Library/LaunchDaemons", []string{"system"}}, folder{"/System/Library/LaunchDaemons", []string{"system"}})
+	return append(folders, plistFolder{"/Library/LaunchDaemons", []string{"system"}}, plistFolder{"/System/Library/LaunchDaemons", []string{"system"}})
+}
 
-	var out []socketPlist
+// socketPlists lists the plists in folders that declare a socket, and the
+// labels every plist there is named after. Reading each file for the key is
+// quick, and binary plists keep their key names as plain bytes too.
+func socketPlists(folders []plistFolder) (out []socketPlist, labels map[string]bool) {
+	labels = map[string]bool{}
 	for _, f := range folders {
 		entries, err := os.ReadDir(f.dir)
 		if err != nil {
 			continue
 		}
 		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".plist") {
+			label, ok := strings.CutSuffix(e.Name(), ".plist")
+			if e.IsDir() || !ok {
 				continue
 			}
+			labels[label] = true
 			path := filepath.Join(f.dir, e.Name())
 			if data, err := safefile.Read(path, 1<<20); err == nil && bytes.Contains(data, []byte("SockServiceName")) {
 				out = append(out, socketPlist{path, f.domains})
 			}
 		}
 	}
-	return out
+	return out, labels
 }
 
 // agentOwner is the user whose launch agents count: witr's own user, or as

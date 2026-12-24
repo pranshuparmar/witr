@@ -8,9 +8,15 @@ import (
 )
 
 func TestReadExtendedInfoSelf(t *testing.T) {
-	mem, _, _, fdCount, _, threadCount, err := ReadExtendedInfo(os.Getpid())
-	if err != nil {
-		t.Fatalf("ReadExtendedInfo(self): %v", err)
+	mem, stats, _, fdCount, _, threadCount, err := ReadExtendedInfo(os.Getpid())
+	if err != nil || mem == nil || stats == nil {
+		t.Fatalf("ReadExtendedInfo(self) = %+v, %+v, %v", mem, stats, err)
+	}
+	if stats.ReadOps == nil || stats.WriteOps == nil {
+		t.Errorf("IO = %+v, want the operations Windows counts", stats)
+	}
+	if mem.Shared != nil || mem.Text != nil || mem.Data != nil {
+		t.Errorf("Memory = %+v, want no fields only Linux gives", mem)
 	}
 	if mem.RSS == 0 {
 		t.Errorf("RSS = 0, want > 0")

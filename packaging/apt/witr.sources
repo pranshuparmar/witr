@@ -1,0 +1,4 @@
+Types: deb
+URIs: https://github.com/pranshuparmar/witr/releases
+Suites: latest/download/
+Signed-By: /etc/apt/keyrings/witr.asc

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,16 +59,23 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 
 	// A port launchd holds is a socket-activated job's until a connection
 	// starts the job: the job explains it, as a socket unit's service does
-	// on Linux.
+	// on Linux. launchd holds other jobs' sockets too, and runs as root for
+	// all of them, so only the port's own sockets describe it.
+	heldForJob := false
 	if cfg.Target.Type == model.TargetPort && cfg.PID == 1 {
 		if port, err := strconv.Atoi(cfg.Target.Value); err == nil {
 			if job, label := source.SocketJobSource(port); job != nil {
 				src, resolvedTarget = *job, label
+				proc.Sockets = socketsOnPort(proc.Sockets, port)
+				if len(ancestry) > 0 {
+					ancestry[len(ancestry)-1].Sockets = proc.Sockets
+				}
+				heldForJob = true
 			}
 		}
 	}
 
-	// Resolve the target container's details and healthcheck; the warning only
+	// Resolve the target container's details and healthcheck; the note only
 	// fires when the runtime confirms none is configured.
 	var container *model.ContainerMatch
 	if proc.ContainerID != "" && !cfg.SkipContainerDetails {
@@ -85,16 +93,10 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	if (cfg.Verbose || cfg.Tree) && proc.PID > 0 {
 		snapshot, err := procpkg.SharedProcessSnapshot()
 		if err == nil {
-			for _, p := range snapshot {
-				if p.PPID == proc.PID {
-					childPIDs = append(childPIDs, p.PID)
-					childProcesses = append(childProcesses, p)
-				}
+			childProcesses = directChildren(snapshot, proc)
+			for _, p := range childProcesses {
+				childPIDs = append(childPIDs, p.PID)
 			}
-			sort.Slice(childProcesses, func(i, j int) bool {
-				return childProcesses[i].PID < childProcesses[j].PID
-			})
-			sort.Ints(childPIDs)
 		}
 	}
 
@@ -123,6 +125,8 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	if src.Type == model.SourceContainer {
 		src.Logs = containerLogs(container, proc)
 	}
+	streams := procpkg.ReadStreams(proc.PID, proc.Env)
+	src.Logs = source.OutputLogs(src, streams, containerStreams(src, container, streams))
 
 	// Restarts by the managing system: a systemd unit's NRestarts, or the
 	// container runtime's restart count.
@@ -138,6 +142,11 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		restartCount = container.RestartCount
 	}
 
+	warnings, notes := source.Warnings(ancestry, restartCount, src.Type), source.Notes(ancestry, src.Type)
+	if heldForJob {
+		warnings, notes = nil, socketNotes(notes)
+	}
+
 	res := model.Result{
 		Target:          cfg.Target,
 		ResolvedTarget:  resolvedTarget,
@@ -145,7 +154,8 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		RestartCount:    restartCount,
 		Ancestry:        ancestry,
 		Source:          src,
-		Warnings:        source.Warnings(ancestry, restartCount, src.Type),
+		Warnings:        warnings,
+		Notes:           notes,
 		Container:       container,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
@@ -153,4 +163,37 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	}
 
 	return res, nil
+}
+
+// directChildren lists, by PID, the processes in snapshot that proc started.
+// One older than proc that names its PID as parent was started by an earlier
+// process with that PID: Windows keeps an exited parent's PID.
+func directChildren(snapshot []model.Process, proc model.Process) []model.Process {
+	var out []model.Process
+	for _, p := range snapshot {
+		if p.PPID == proc.PID && !procpkg.ReusedParent(p, proc) {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
+}
+
+// socketsOnPort keeps the sockets on port.
+func socketsOnPort(socks []model.Socket, port int) []model.Socket {
+	var on []model.Socket
+	for _, s := range socks {
+		if s.Port == port {
+			on = append(on, s)
+		}
+	}
+	return on
+}
+
+// socketNotes keeps, for a port launchd holds for a job that isn't running,
+// only the note about the job's socket. The rest, and any warning, are about
+// launchd itself (root for every job, its CPU time, how long it has run), not
+// the job.
+func socketNotes(n []string) []string {
+	return slices.DeleteFunc(n, func(s string) bool { return s != source.AllInterfacesNote })
 }

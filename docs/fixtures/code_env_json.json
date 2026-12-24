@@ -3,13 +3,11 @@
     "Type": "name",
     "Value": "code"
   },
-  "Error": "multiple processes matched (5 results)",
-  "Matches": [
-    {
-      "PID": 3400,
-      "Command": "code",
-      "Cmdline": "/usr/share/code/code --unity-launch"
-    },
+  "PID": 3400,
+  "Process": "code",
+  "Command": "/usr/share/code/code --unity-launch",
+  "Env": null,
+  "AlsoMatched": [
     {
       "PID": 3410,
       "Command": "code",

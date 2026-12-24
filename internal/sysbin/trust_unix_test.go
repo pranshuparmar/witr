@@ -438,6 +438,15 @@ func TestGroupsOfCapsAtTheKernelsLimit(t *testing.T) {
 	}
 }
 
+// Podman fails in a folder its user can't enter, such as root's own.
+func TestRunAsLeavesRootsFolder(t *testing.T) {
+	cmd := exec.Command("true")
+	RunAs(cmd, 1000, 1000, "pat", "/home/pat")
+	if cmd.Dir != "/" {
+		t.Errorf("RunAs starts the program in %q, want /", cmd.Dir)
+	}
+}
+
 // A program run as a user gets the user's groups, as sudo -u gives them, not
 // none: a docker socket is often reached through its group.
 func TestRunAsKeepsGroups(t *testing.T) {

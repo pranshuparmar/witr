@@ -1,0 +1,4 @@
+[94mProcess[0m     : [92mcode[0m ([90mpid 3400[0m)
+[94mAlso matched[0m: 4 code processes under it (pid 3410, 3455, 3470, 3520)
+[94mCommand[0m     : /usr/share/code/code --unity-launch
+[94mEnvironment[0m : [91mNo environment variables found.[0m

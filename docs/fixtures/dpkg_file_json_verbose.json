@@ -10,7 +10,7 @@
     "Command": "unattended-upgr",
     "Cmdline": "/usr/bin/python3 /usr/bin/unattended-upgrade --download-only",
     "Exe": "",
-    "StartedAt": "2026-12-05T13:55:32.436Z",
+    "StartedAt": "2026-12-23T10:48:49.13Z",
     "User": "root",
     "CPUPercent": 3.8,
     "MemoryRSS": 60817408,
@@ -29,17 +29,7 @@
       "RSS": 60817408,
       "VMSMB": 120,
       "RSSMB": 58,
-      "Shared": 18874368,
-      "Text": 0,
-      "Lib": 0,
-      "Data": 0,
-      "Dirty": 0
-    },
-    "IO": {
-      "ReadBytes": 0,
-      "WriteBytes": 0,
-      "ReadOps": 0,
-      "WriteOps": 0
+      "Shared": 18874368
     }
   },
   "RestartCount": 0,
@@ -50,7 +40,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-11-14T13:59:32.436Z",
+      "StartedAt": "2026-12-02T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -63,24 +53,7 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 33871,
@@ -88,7 +61,7 @@
       "Command": "unattended-upgr",
       "Cmdline": "/usr/bin/python3 /usr/bin/unattended-upgrade --download-only",
       "Exe": "",
-      "StartedAt": "2026-12-05T13:55:32.436Z",
+      "StartedAt": "2026-12-23T10:48:49.13Z",
       "User": "root",
       "CPUPercent": 3.8,
       "MemoryRSS": 60817408,
@@ -107,17 +80,7 @@
         "RSS": 60817408,
         "VMSMB": 120,
         "RSSMB": 58,
-        "Shared": 18874368,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
+        "Shared": 18874368
       }
     }
   ],
@@ -127,17 +90,21 @@
     "Description": "Daily apt upgrade and clean activities",
     "UnitFile": "/lib/systemd/system/apt-daily-upgrade.service",
     "Logs": "journalctl -u apt-daily-upgrade.service",
-    "Details": null
+    "Details": {
+      "Restart": "no"
+    }
   },
   "Warnings": null,
+  "Notes": [
+    "running as root"
+  ],
   "SocketInfo": null,
   "ResourceContext": {
     "EnergyImpact": "Low",
     "PreventsSleep": false,
     "ThermalState": "",
     "AppNapped": false,
-    "CPUUsage": 3.8,
-    "MemoryUsage": 0
+    "CPUUsage": 3.8
   },
   "FileContext": {
     "OpenFiles": 0,

@@ -6,13 +6,13 @@ license: Apache-2.0
 
 # witr: why is this running?
 
-`witr` traces a process, port, container or open file back to what started it and keeps it running (a systemd unit, launchd job, container, cron job, shell, PM2 or supervisor, a Windows service, ...), and flags anything suspicious. The command line only reads: it never stops, kills or changes anything. Its interactive mode (`witr -i`) can kill, pause, resume or renice a process after asking for confirmation, so don't run that for the user.
+`witr` traces a process, port, container or open file back to what started and manages it (a systemd unit, launchd job, container, cron job, shell, PM2 or supervisor, a Windows service, ...), and flags anything suspicious. The command line only reads: it never stops, kills or changes anything. Its interactive mode (`witr -i`) can kill, pause, resume or renice a process after asking for confirmation, so don't run that for the user.
 
 Reach for it instead of chaining `lsof`, `ps`, `ss`, `netstat` and `docker ps`.
 
 ## Before you start
 
-Check that it's installed with `witr --version`. This skill describes witr 0.4.0 and later: `witr all` and some of the JSON fields below are new in 0.4.0, so with an older version suggest upgrading. If it isn't installed, tell the user and suggest one of these; don't install anything without asking:
+Check that it's installed with `witr --version`. This skill describes witr 0.5.0. Most of it works in 0.4.0 too, but there facts such as running as root or listening on all interfaces are in `Warnings` (so exit 1 is common for healthy services), `Notes` and `AlsoMatched` don't exist, and a name that matches a server and its workers exits 4 with all of them in `Matches`. `witr all` and some of the JSON fields below don't exist before 0.4.0, so with an older version suggest upgrading. If it isn't installed, tell the user and suggest one of these; don't install anything without asking:
 
 - macOS or Linux: `brew install witr`, or `curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash`
 - FreeBSD: `pkg install witr`
@@ -27,16 +27,17 @@ Always give a target and `--json`, or use `witr all`. Without a target, `--json`
 | Situation | Command |
 |-----------|---------|
 | Port already in use (`EADDRINUSE`) | `witr --port 3000 --json` |
-| A process by name | `witr node --json` (matches substrings; command lines are searched only when no process has the name; `--exact` applies to both: the whole name, or a whole command-line argument or path segment) |
+| A process by name | `witr node --json` (matches substrings; command lines are searched only when no process has the name; `--exact` applies to both: the whole name (on Linux and FreeBSD also the start of a longer one that `ps` shows: 15 characters, 19 on FreeBSD), or a whole command-line argument or path segment) |
 | A known PID | `witr --pid 1234 --json` |
 | A container | `witr --container web --json` (name, image, Compose service or ID prefix) |
 | What holds a file or lock | `witr --file /var/lib/dpkg/lock --json` |
 | Just the chain of parents | `witr --pid 1234 --short` (one line) or `--tree` |
 | Several things at once | `witr --port 3000 --port 5432 --json` (a JSON list, one entry per target, in order) |
 | Every process with a name (nginx and its workers) | `witr all nginx --json` |
-| The whole machine at a glance | `witr all --summary --json` (processes grouped by what keeps them running) |
+| The whole machine at a glance | `witr all --summary --json` (processes grouped by what started them) |
 | Everything matching a question | `witr all --json` with filters: `--user postgres`, `--source unknown` (nothing explains it), `--listening`, `--since 1h`, `--parent 1234` (everything it started), `--warnings` |
 | A process's environment, only when the user asks for it (environment variables may hold secrets) | `witr --pid 1234 --env --json` |
+| Colored output for the user's pager or fzf preview | add `--force-color`, never when you read the output yourself |
 | More detail | add `--verbose` (memory, I/O, open files, socket state) |
 | A GitHub Actions job failed on a busy port | Add `uses: pranshuparmar/setup-witr@v1` to the workflow, then a step with `if: failure()` that runs `witr --port 5432` (see "In CI" below) |
 | A self-hosted runner collects leftover processes between jobs | Add `uses: pranshuparmar/setup-witr/report@v1` with `if: always()` as the job's last step: it lists what the job left running, and `fail-on: left-running` fails the job. In a plain step, `witr all --user "$(id -un)" --since 30m --short` (see "In CI" below) |
@@ -47,27 +48,30 @@ Check the exit code first:
 
 | Exit | Meaning | What to do |
 |------|---------|------------|
-| 0 | Found, no warnings | Report it |
-| 1 | Found, with warnings. Not a failure | Report it and mention the warnings that matter |
-| 2 | Not found | Nothing on this system runs or listens there; say so. For a port, `Error` may say something outside this system (another WSL distro, a VM) holds it |
-| 3 | Permission denied | It belongs to another user; suggest re-running with `sudo`, and ask first. When `Error` says witr needs `CAP_SYS_PTRACE`, it already runs as root in a container: suggest starting the container with `--cap-add SYS_PTRACE` instead |
-| 4 | Ambiguous or bad input | `Matches` lists the candidates: re-run with `--pid` for the right one, use `witr all <name> --json` to explain them all, or fix the input. Servers with same-named workers (nginx, postgres) list every worker; the one you want is usually the parent |
+| 0 | Found, no warnings | Report it, with any `Notes` that matter |
+| 1 | Found, with warnings: signs that something is wrong with it. Not a failure of witr | Report it with its warnings |
+| 2 | Not found | Read `Error` first. When it says there may be something you can't see (another user's process or socket), say that, not that nothing is there, and offer `sudo`. Otherwise nothing on this system runs or listens there; say so. For a port, `Error` may say something outside this system (another WSL distro, a VM) or, on FreeBSD, the kernel (WireGuard, NFS) holds it, or that a process listens on it in a network of its own (a container's): the port is free on this machine |
+| 3 | Permission denied | It belongs to another user; suggest re-running with `sudo`, and ask first. When `Error` says witr needs `CAP_SYS_PTRACE`, it already runs as root in a container: suggest starting the container with `--cap-add SYS_PTRACE` instead. For `--container`, a runtime refused the user (`no access to docker`), so the container may exist: don't say it doesn't |
+| 4 | Ambiguous or bad input | `Matches` lists the candidates: re-run with `--pid` for the right one, use `witr all <name> --json` to explain them all, or fix the input. An entry with `Under` belongs to the match with that PID, so choose among those without it. A server and its workers aren't ambiguous: the process that started the rest is explained, with the others in `AlsoMatched` |
 | 5 | Internal error, or a container runtime didn't answer in time (`podman didn't answer within 10s`) | Report the `Error`; a runtime timeout may pass on a retry |
-| 6 | Found, but what started it can't be traced (Linux, macOS, FreeBSD) | The process that started it has exited; say so |
+| 6 | Found, but what started it can't be traced | The process that started it has exited; say so |
 
 With several targets, the most severe result wins.
 
-`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden (suggest `sudo`, or `--cap-add SYS_PTRACE` when its `Errors` or `Notes` name that capability, and ask first), 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset), and 5 when the process list can't be read, or when nothing else matched and a container runtime didn't answer in time (a retry may pass). A `--pid` witr can't read also gives 3. With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
+When a result is 2 or 3 and you expected to find something, [What witr can see](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/reference.md#what-witr-can-see) says what each system hides from witr and what lets it see more.
 
-Then the JSON (the full contract is in the README, section "8.3 JSON Output"):
+`witr all` exits 0 whenever it ran, even when processes have warnings. It exits 2 when its names, `--pid`, `--port`, `--file` or `--container` match nothing, 3 when a port's owner or a file's holder may be hidden or a container runtime refused the user (suggest `sudo`, or `--cap-add SYS_PTRACE` when its `Errors` or `Notes` name that capability, and ask first), 4 on bad input, an empty filter value included (`--pid "$PID"` with `PID` unset), and 5 when the process list can't be read, or when nothing else matched and a container runtime didn't answer in time (a retry may pass). A `--pid` witr can't read also gives 3. With `--json` its stdout is always the document below, with the reason in `Errors` when it couldn't run.
 
-- **Found:** `Process` (`PID`, `Command`, `Cmdline`, `User`, `StartedAt`, `WorkingDir`, `Sockets`, ...), `Ancestry` (the chain from the top down to the process), `Source` (`Type`: `systemd`, `launchd`, `bsdrc`, `container`, `shell`, `ssh`, `cron`, `supervisor`, `windows_service`, `init` or `unknown`; `Name`; `Description`; `Logs`, where to read its logs, e.g. `journalctl -u nginx.service` or `docker logs web`, empty when unknown), `Warnings`, and `Container` when it runs in one. Environment variables aren't included: only `--env --json` prints them, and they may hold secrets.
+Then the JSON (what stays stable is in the README, section "8.3 JSON Output"; every shape is in [docs/reference.md](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/reference.md#json-shapes)):
+
+- **Found:** `Process` (`PID`, `Command`, `Cmdline`, `User`, `StartedAt`, `WorkingDir`, `Sockets`, ...; a socket with `OwnNetwork: true` is in a network of its own, a container's for example, so its port isn't this machine's), `Ancestry` (the chain from the top down to the process), `Source` (`Type`: `systemd`, `launchd`, `bsdrc`, `container`, `shell`, `ssh`, `cron`, `supervisor`, `windows_service`, `init` or `unknown`; `Name`; `Description`; `Logs`, where to read its logs, e.g. `journalctl -u nginx.service`, `docker logs web`, or the files its output goes to, each labelled with its stream (`/var/log/app.log (stdout, stderr)`; on stdout alone a file may be data, not a log), empty when unknown; `Details`, which holds a systemd service's `schedule` (its timers' settings as systemd writes them, e.g. `OnCalendar=*-*-* 06:00:00, next: in 3h`), a systemd unit's `Restart` setting, a launchd job's `keepalive` and a Windows service's `recovery` actions when known. These are stored settings: don't tell the user a killed process will or won't come back from them alone), `Warnings` (signs that something is wrong: a deleted binary, many restarts, a zombie or stopped process, `LD_PRELOAD`, ...), `Notes` when there are any (facts normal for many processes: running as root, listening on all interfaces, long uptime; not problems by themselves), and `Container` when it runs in one. Environment variables aren't included: only `--env --json` prints them, and they may hold secrets.
+- **One program with several matching processes** (`witr nginx`, `witr --file ...`): the process that started the rest, plus `AlsoMatched`, a list of `{PID, Command, Cmdline}` for the others. Warnings and notes are only about the process shown; `witr all <name> --json` checks each one. For a port, entries with `SharesSocket: true` weren't started by the process shown: they hold the same socket, usually workers left by a server that was killed, so the port is free only once all of them have stopped.
 - **Failed lookup:** `{Target, Error}`, plus `Matches` when the target was ambiguous.
 - **`--short --json`:** a list of `{PID, Command}`. Where the process that started one has exited, that entry also has `PPID` and `ParentExited: true`. The process's own entry (the last) names the `Target` it answers, as do `--tree`, `--warnings` and `--env` (`{Target, ...}`), so each entry of several targets' list stands on its own.
-- **A container whose processes aren't visible** (Docker Desktop, a VM): `{ContainerName, Image, Ports, ..., Warnings, Note}`, with the container's own warnings (no healthcheck, many restarts).
-- **`witr all --json`:** one object, `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order, each with `Target` naming its PID (with `--short`, `--tree`, `--warnings` or `--env`, their shapes instead, without `Target`). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it), or names a `--user` or `--parent` value that matches nothing on this system: fix the value, since `sudo` won't help. With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. With `--summary --tree`, `Tree` does: nested `{PID, Command, Source, Warnings, Children}`. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
+- **A container whose processes aren't visible** (Docker Desktop, a VM): `{ContainerName, Image, Ports, ..., Warnings, Notes, Note}`, with the container's own warnings (many restarts) and notes (no healthcheck); `Note` says why only the container is shown.
+- **`witr all --json`:** one object, `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors}`. `Processes` is a list of the same full reports, one per process in PID order, each with `Target` naming its PID, or on macOS the `--port` launchd holds for a job (with `--short`, `--tree`, `--warnings` or `--env`, their shapes instead, without `Target`). `Errors` lists processes that couldn't be read (`{PID, Command, Error}`) and names or filters that found nothing (`{Target, Error}`); the document's own `Notes`, when present, says what may be missing without `sudo` (ask before re-running with it), or names a `--user` or `--parent` value that matches nothing on this system: fix the value, since `sudo` won't help. With `--summary`, `Sources` replaces `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source. With `--summary --tree`, `Tree` does: nested `{PID, Command, Source, Warnings, Children}`. On a busy machine the full list is large; prefer `--summary`, `--short` or a filter.
 
-Match on fields and exit codes, not on wording: the text of `Error`, `Note`, `Description` and warnings can change between releases.
+Match on fields and exit codes, not on wording: the text of `Error`, `Note`, `Notes`, `Description` and warnings can change between releases.
 
 ## In CI (GitHub Actions)
 
@@ -81,7 +85,7 @@ When a workflow fails on a busy port ("address already in use"), or a self-hoste
   run: witr --port 5432 || true
 ```
 
-- Keep `|| true` (or `continue-on-error: true` on the step): witr exits non-zero for results that aren't failures, such as warnings, and any non-zero exit fails a step.
+- Keep `|| true` (or `continue-on-error: true` on the step): witr exits non-zero for results that aren't failures, such as a process with warnings, and any non-zero exit fails a step.
 - To see other users' processes on Linux and macOS runners, run `sudo "$(command -v witr)" ...`. sudo resets `PATH`, so a plain `sudo witr` isn't found.
 - On a self-hosted runner, add `uses: pranshuparmar/setup-witr/report@v1` with `if: always()` as the job's last step. It puts what the job left running, and which of those listen on a port, in the job summary; `fail-on: left-running` (or `listening`) fails the job until they're cleaned up.
 - To keep a record of every process with the job's results, run `witr all --json > witr-snapshot.json` and upload it with `actions/upload-artifact`, both with `if: always()`. The snapshot holds every process's full command line, and uploaded artifacts aren't masked the way logs are, so don't upload it from a public repository's workflows or from jobs that pass secrets as command-line arguments.
@@ -90,22 +94,22 @@ When a workflow fails on a busy port ("address already in use"), or a self-hoste
 
 ## Explain it to the user
 
-Lead with the answer: what it is, and what started it. For example: "Port 3000 is held by `node` (pid 4821), started by PM2 from `~/work/api`." Mention warnings that matter, such as a public bind, running as root, a deleted binary or a restart loop.
+Lead with the answer: what it is, and what started it. For example: "Port 3000 is held by `node` (pid 4821), started by PM2 from `~/work/api`." Mention warnings, such as a deleted binary or a restart loop. Mention a note only when it matters to the question, such as listening on all interfaces when they ask who can reach a port; don't present it as a problem.
 
 ## Freeing a port or stopping something
 
 witr only explains. Don't kill or stop anything on your own: tell the user what holds the port and what manages it, and ask before acting.
 
-When they agree, stop it through whatever manages it, or it will come straight back. Use `Source.Type`, `Source.Name` and `Container`:
+When they agree, stop it through whatever manages it, since a manager may start it again. Use `Source.Type`, `Source.Name` and `Container`. When a port's `AlsoMatched` has entries with `SharesSocket: true`, all of them have to stop, not only the process shown. Afterwards, check that it stopped: `witr --pid <pid>` exits 2 once the process is gone, and `witr --port <port>` once nothing holds the port.
 
 | Managed by | Stop with |
 |------------|-----------|
 | systemd | `systemctl stop <unit>` (`--user` for a user unit) |
-| launchd | `launchctl bootout gui/$(id -u)/<label>` (`sudo launchctl bootout system/<label>` for a daemon) |
-| FreeBSD rc (`bsdrc`) | `service <name> stop` |
+| launchd | `launchctl bootout gui/$(id -u)/<label>`, or `user/$(id -u)/<label>` when that domain has no such job (`sudo launchctl bootout system/<label>` for a daemon). `<label>` is `Source.Details.label` when present, else `Source.Name`. When `Source.Details["job process"]` is set, the process was started by the job, not run as it: `bootout` would stop the whole app or daemon, so `kill <pid>` it, or quit the app |
+| FreeBSD rc (`bsdrc`) | `service <name> onestop` (plain `stop` does nothing and still exits 0 when the service isn't enabled in `rc.conf` and rc.subr can't find its pid). A service run in its own service jail (`Process.Container` is `jail: svcj-<name>`) is still `bsdrc` |
 | Docker / Podman / nerdctl (whose containers read `containerd`) / Apple `container` | `docker stop <name>` / `podman stop <name>` / `nerdctl stop <name>` / `container stop <name>` |
-| FreeBSD jail (`Source.Name` is `jail`) | `service jail stop <name>` for a jail from `jail.conf`, `podman stop <name>` for a Podman container |
-| Kubernetes (`Source.Name` is `kubernetes`) | Deleting the pod only gets it rescheduled: scale down or remove what owns it, e.g. `kubectl scale deployment <name> --replicas=0` |
+| FreeBSD jail (`Source.Name` is `jail`) | `service jail onestop <name>` for a jail from `jail.conf`, `podman stop <name>` for a Podman container |
+| Kubernetes (`Source.Name` is `kubernetes`) | A pod a controller owns (a Deployment, StatefulSet, DaemonSet, Job) is recreated when deleted: scale down or remove what owns it, e.g. `kubectl scale deployment <name> --replicas=0`; a bare pod stays deleted |
 | Incus / LXD / LXC | `incus stop <name>` / `lxc stop <name>` / `lxc-stop -n <name>` |
 | supervisor, `Source.Name` `pm2` | `pm2 stop <name>` |
 | supervisor, `Source.Name` `supervisord` | `supervisorctl stop <name>` |

@@ -11,12 +11,12 @@ import (
 )
 
 var (
-	userCache     map[int]string
+	userCache     map[uint32]string
 	userCacheOnce sync.Once
 )
 
-func loadUserCache() map[int]string {
-	cache := make(map[int]string)
+func loadUserCache() map[uint32]string {
+	cache := make(map[uint32]string)
 	cache[0] = "root"
 
 	data, err := os.ReadFile("/etc/passwd")
@@ -27,7 +27,7 @@ func loadUserCache() map[int]string {
 	for line := range strings.Lines(string(data)) {
 		fields := strings.Split(line, ":")
 		if len(fields) > 2 {
-			if uid, err := strconv.Atoi(fields[2]); err == nil {
+			if uid, err := ParseUID(fields[2]); err == nil {
 				cache[uid] = fields[0]
 			}
 		}
@@ -48,17 +48,24 @@ func readUser(pid int) string {
 		return "unknown"
 	}
 
-	return UserName(int(stat.Uid))
+	return UserName(stat.Uid)
+}
+
+// ParseUID reads a uid from /etc/passwd or /proc. Uids go up to 2^32-2, past
+// what an int holds on a 32-bit system.
+func ParseUID(s string) (uint32, error) {
+	n, err := strconv.ParseUint(s, 10, 32)
+	return uint32(n), err
 }
 
 // UserName returns the name of the user with uid, or the uid itself when
 // /etc/passwd doesn't list it.
-func UserName(uid int) string {
+func UserName(uid uint32) string {
 	userCacheOnce.Do(func() {
 		userCache = loadUserCache()
 	})
 	if name, ok := userCache[uid]; ok {
 		return name
 	}
-	return strconv.Itoa(uid)
+	return strconv.FormatUint(uint64(uid), 10)
 }

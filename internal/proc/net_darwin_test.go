@@ -122,6 +122,23 @@ func TestMissingPorts(t *testing.T) {
 	}
 }
 
+// A server's master has its listener too, where the table names a worker;
+// what the worker accepted is its own.
+func TestMissingPortsOpener(t *testing.T) {
+	listener := model.OpenPort{PID: 101, Port: 80, Address: "0.0.0.0", Protocol: "TCP", State: "LISTEN"}
+	conn := model.OpenPort{PID: 101, Port: 80, Address: "10.0.0.2", Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "10.0.0.9", RemotePort: 61000}
+	table := listener
+	table.Opener = 100
+	master := listener
+	master.PID = 100
+	if got, want := missingPorts([]model.OpenPort{table, conn}, nil), []model.OpenPort{listener, master, conn}; !slices.Equal(got, want) {
+		t.Errorf("missingPorts = %+v, want %+v", got, want)
+	}
+	if got := missingPorts([]model.OpenPort{table}, []model.OpenPort{listener}); len(got) != 0 {
+		t.Errorf("a socket lsof showed: %+v, want none", got)
+	}
+}
+
 // lsof prints a link-local address with the kernel's interface index inside
 // it ("fe80:1::1"); the socket table and netstat print it with a zone
 // ("fe80::1%lo0"). Both name one socket, which is listed once, in the

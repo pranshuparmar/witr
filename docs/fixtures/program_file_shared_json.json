@@ -1,0 +1,130 @@
+{
+  "Target": {
+    "Type": "file",
+    "Value": "/usr/share/code/code"
+  },
+  "ResolvedTarget": "code",
+  "Process": {
+    "PID": 3400,
+    "PPID": 2200,
+    "Command": "code",
+    "Cmdline": "/usr/share/code/code --unity-launch",
+    "Exe": "/usr/share/code/code",
+    "StartedAt": "2026-12-22T12:52:49.13Z",
+    "User": "pranshu",
+    "CPUPercent": 1.8,
+    "MemoryRSS": 199229440,
+    "MemoryPercent": 1.15966796875,
+    "WorkingDir": "",
+    "GitRepo": "",
+    "GitBranch": "",
+    "Container": "",
+    "Service": "",
+    "Sockets": null,
+    "Health": "healthy",
+    "Forked": "forked",
+    "ExeDeleted": false
+  },
+  "RestartCount": 0,
+  "Ancestry": [
+    {
+      "PID": 1,
+      "PPID": 0,
+      "Command": "systemd",
+      "Cmdline": "/sbin/init",
+      "Exe": "",
+      "StartedAt": "2026-12-20T10:52:49.13Z",
+      "User": "root",
+      "CPUPercent": 0.1,
+      "MemoryRSS": 13631488,
+      "MemoryPercent": 0.079345703125,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "",
+      "Sockets": null,
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false
+    },
+    {
+      "PID": 2200,
+      "PPID": 1,
+      "Command": "systemd",
+      "Cmdline": "/lib/systemd/systemd --user",
+      "Exe": "/usr/lib/systemd/systemd",
+      "StartedAt": "2026-12-22T10:52:49.13Z",
+      "User": "pranshu",
+      "CPUPercent": 0,
+      "MemoryRSS": 11534336,
+      "MemoryPercent": 0.067138671875,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "user@1000.service",
+      "Sockets": null,
+      "Health": "healthy",
+      "Forked": "not-forked",
+      "ExeDeleted": false
+    },
+    {
+      "PID": 3400,
+      "PPID": 2200,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --unity-launch",
+      "Exe": "/usr/share/code/code",
+      "StartedAt": "2026-12-22T12:52:49.13Z",
+      "User": "pranshu",
+      "CPUPercent": 1.8,
+      "MemoryRSS": 199229440,
+      "MemoryPercent": 1.15966796875,
+      "WorkingDir": "",
+      "GitRepo": "",
+      "GitBranch": "",
+      "Container": "",
+      "Service": "",
+      "Sockets": null,
+      "Health": "healthy",
+      "Forked": "forked",
+      "ExeDeleted": false
+    }
+  ],
+  "Source": {
+    "Type": "systemd",
+    "Name": "app-code@autostart.service",
+    "Description": "Visual Studio Code",
+    "UnitFile": "",
+    "Logs": "journalctl -u app-code@autostart.service",
+    "Details": {
+      "Restart": "no"
+    }
+  },
+  "Warnings": null,
+  "AlsoMatched": [
+    {
+      "PID": 3410,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --type=zygote"
+    },
+    {
+      "PID": 3455,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --type=gpu-process"
+    },
+    {
+      "PID": 3470,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --type=renderer"
+    },
+    {
+      "PID": 3520,
+      "Command": "code",
+      "Cmdline": "/usr/share/code/code --type=extensionHost"
+    }
+  ],
+  "SocketInfo": null,
+  "ResourceContext": null,
+  "FileContext": null
+}

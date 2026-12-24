@@ -79,7 +79,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		if exact {
 			match = comm == lowerName || comm[strings.LastIndex(comm, "/")+1:] == lowerName || exe == lowerName
 		} else {
-			match = strings.Contains(comm, lowerName) || strings.Contains(exe, lowerName)
+			match = strings.Contains(OwnName(comm), lowerName) || strings.Contains(exe, lowerName)
 		}
 		if match {
 			byName = append(byName, pid)
@@ -89,7 +89,7 @@ func ResolveName(name string, exact bool) ([]int, error) {
 			continue
 		}
 		if exact {
-			match = matchesExactToken(args, lowerName)
+			match = MatchesExactToken(args, lowerName)
 		} else {
 			match = strings.Contains(args, lowerName)
 		}

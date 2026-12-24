@@ -36,7 +36,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	line := strings.TrimSpace(string(out))
 	if (err != nil || line == "") && processGone(pid) {
 		// as the ancestry walk says it, not as "not found: exit status 1"
-		return model.Process{}, fmt.Errorf("process %d does not exist", pid)
+		return model.Process{}, errors.New(NoSuchProcess(pid))
 	}
 	if err != nil {
 		return model.Process{}, fmt.Errorf("process %d not found: %w", pid, err)
@@ -60,9 +60,6 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	lstartStr := strings.Join(fields[8:13], " ")
 	startedAt := parseLstart(lstartStr)
-	if startedAt.IsZero() {
-		startedAt = time.Now().UTC()
-	}
 
 	rawCmdline := ""
 	if len(fields) > 13 {
@@ -97,8 +94,10 @@ func ReadProcess(pid int) (model.Process, error) {
 		env, envErr = nil, nil
 	}
 
-	// Flag high CPU (>2h total), as on Linux.
-	if health == "healthy" && cpuSeconds > 60*60*2 {
+	// Flag high CPU (>2h total), as on Linux; not for a kernel process,
+	// whose CPU time is the kernel's own (idle's is time nothing ran).
+	kernel := kernelProcess(model.Process{PID: pid, PPID: ppid})
+	if health == "healthy" && !kernel && cpuSeconds > 60*60*2 {
 		health = "high-cpu"
 	}
 	rssMB := rssKB / 1024
@@ -187,10 +186,13 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:           health,
 		Forked:           forked,
 		Session:          sessionID(pid),
+		NoTerminal:       noTerminal(kernelRecord(pid)),
+		Kernel:           kernel,
 		Env:              env,
 		EnvUnreadable:    envErr != nil,
 		Exe:              binPath,
 		ExeDeleted:       exeDeleted,
+		SecurityLabel:    securityLabel(pid),
 	}, nil
 }
 

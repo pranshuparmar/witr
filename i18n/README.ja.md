@@ -22,9 +22,10 @@
 🖥️ [**`witr all`**](#69-すべてのプロセスwitr-all) で全プロセスを一度に &nbsp;·&nbsp; 🤖 [**AI エージェント**](#3-ai-コーディングエージェントで-witr-を使う)に JSON とスキル &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-github-actions-で-witr-を使う) で setup-witr
 
 ### 🎮 [**ブラウザで witr を試す →**](https://pranshuparmar.github.io/witr/?lang=ja)
-*シミュレートされた Linux マシンを、ガイド付きチュートリアルまたは自由に操作できるサンドボックスで調査できます。インストールは不要です。*
+*シミュレートされた Linux マシンを、ガイド付きチュートリアルまたは自由に操作できるサンドボックスで調査できます。インストールは不要です。*<br>
+*または、[**ブラウザーのタブの中で動く本物の Linux マシン**](https://pranshuparmar.github.io/tabserver/?machine=witr)で、本物の witr を実行できます。*
 
-<a href="https://pranshuparmar.github.io/witr/?lang=ja"><img width="1232" alt="witr のインタラクティブな TUI、待ち受け中のすべてのプロセスとそれを動かし続けているものを説明する witr all --listening --summary --tree、PM2 を経由して node までポートを追跡する witr --port 5000 --short" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
+<a href="https://pranshuparmar.github.io/witr/?lang=ja"><img width="1232" alt="witr のインタラクティブな TUI、待ち受け中の各プロセスについて何が起動したかを示す witr all --listening --summary --tree、PM2 を経由して node までポートを追跡する witr --port 5000 --short、setup-witr を使った GitHub Actions ワークフロー" src="https://github.com/user-attachments/assets/cd3beeca-6a89-4477-a6b7-9522b3160a25" /></a>
 
 </div>
 
@@ -46,15 +47,15 @@
 
 > **これはなぜ動いているのか？**
 
-システム上で何かが動いているとき、それがプロセスであれ、サービスであれ、ポートにバインドされた何かであれ、必ず原因があります。その原因は間接的だったり、分かりにくかったり、スーパーバイザー、コンテナ、サービス、シェルといった複数の層にまたがっていたりすることがよくあります。
+システム上で何かが動いているとき、必ず原因があります。その原因は間接的だったり、スーパーバイザー、コンテナ、サービス、シェルにまたがっていたりすることがよくあります。
 
-既存のツール（`ps`、`top`、`lsof`、`ss`、`systemctl`、`docker ps`）は、状態やメタデータを表示します。*何が*動いているかは分かりますが、*なぜ*動いているかは、ユーザーが複数のツールの出力を手作業で突き合わせて推測するしかありません。
+既存のツール（`ps`、`top`、`lsof`、`ss`、`systemctl`、`docker ps`）は、*何が*動いているかは表示しますが、*なぜ*動いているかは、ユーザーがそれらの出力を組み合わせて突き止めるしかありません。
 
-**witr** はその因果関係を明確にします。ポート、サービス、コンテナ、ファイルはすべて **PID** にたどり着きます。そのうえで witr は次の問いに答えます。
+**witr** はその原因を明確にします。ポート、サービス、コンテナ、ファイルはすべて **PID** にたどり着きます。そのうえで witr は次の問いに答えます。
 
 1. 何が動いているのか？
-2. どのように起動したのか？
-3. 何がそれを動かし続けているのか？
+2. 何がそれを起動したのか？
+3. 何がそれを管理しているのか？
 4. どのようなコンテキストに属しているのか？
 5. このシステムでほかに何が動いていて、それはなぜか？
 
@@ -69,6 +70,8 @@ witr all --summary --tree # マシン上のすべてのプロセスと、それ�
 witr --port 8080 --json   # 同じ答えをスクリプトや AI エージェント向けに出力
 witr                      # インタラクティブな TUI ですべてを閲覧
 ```
+
+witr は情報を読み取るだけで、テレメトリもありません。プロセスを停止したり変更したりするのは、インタラクティブモードでユーザーが指示したときだけです。
 
 > 📖 witr が生まれた経緯に興味がある方は、[こちらのストーリーをお読みください](https://medium.com/@pranshu.parmar/witr-why-is-this-running-a9a97cbedd18)。
 
@@ -98,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 このスクリプトは次の処理を行います。
 - オペレーティングシステム（`linux`、`darwin`、`freebsd`）を検出します
-- CPU アーキテクチャ（`amd64`、`arm64`、Linux の場合は `loong64` も）を検出します
+- CPU アーキテクチャ（`amd64`、`arm64`。Linux ではさらに `loong64`、32 ビット x86 向けの `386`、32 ビット ARM（ARMv7 を含む）向けの `armv6`）を検出します
 - 最新リリースのバイナリと man ページをダウンロードします
 - リリースの `SHA256SUMS` と照合して検証し、一致しなければ中止します
 - `/usr/local/bin/witr` にインストールします
@@ -141,7 +144,19 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <br>
 
 
-**witr** は、Debian と Ubuntu の公式リポジトリ（Ubuntu 26.04 以降、Debian sid 以降）のほか、Kali Linux、Devuan、Raspbian などの派生ディストリビューションからインストールできます。
+**witr** を、witr 専用の apt リポジトリからインストールします。新しいリリースは、すべて公開後すぐにここから入手できます（Debian 11 以降、Ubuntu 20.04 以降とその派生ディストリビューション。amd64、arm64、loong64、i386、armhf）。
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+以後は `sudo apt upgrade` で最新の状態に保てます。このリポジトリは witr の GitHub リリースの一部で、最新バージョンだけを提供します。apt は、ダウンロードした各ファイルを、リリースの署名付きパッケージ一覧と照合して検証します。
+
+Debian と Ubuntu も独自に **witr** をパッケージ化しています（Ubuntu 26.04 以降、Debian testing と sid）。Kali Linux、Devuan、Raspbian などの派生ディストリビューションも同様です。ディストリビューションの各リリースでは公開時のバージョンのまま変わらないため、こちらは数バージョン古い場合があります。
 
 ```bash
 sudo apt install witr
@@ -402,7 +417,7 @@ pkgm install witr
 <summary><strong>ビルド済みパッケージ（deb、rpm、apk）</strong></summary>
 <br>
 
-**witr** は、主要な Linux ディストリビューション向けのネイティブパッケージを提供しています。[GitHub のリリースページ](https://github.com/pranshuparmar/witr/releases/latest)に、amd64、arm64、loong64 向けの `.deb`、`.rpm`、`.apk` ファイルがあります。ファイル名にはバージョンが含まれるため、次のコマンドはリリースの `SHA256SUMS` から最新のファイル名を調べ、ダウンロードしたファイルをそれと照合して検証します。
+**witr** は、主要な Linux ディストリビューション向けのネイティブパッケージを提供しています。[GitHub のリリースページ](https://github.com/pranshuparmar/witr/releases/latest)に、amd64、arm64、loong64、32 ビット x86（`386`）、32 ビット ARM（`armv6`。ARMv7 でも動作します）向けの `.deb`、`.rpm`、`.apk` ファイルがあります。ファイル名にはバージョンが含まれるため、次のコマンドはリリースの `SHA256SUMS` から最新のファイル名を調べ、ダウンロードしたファイルをそれと照合して検証します。
 
 ```bash
 FORMAT=deb   # deb、rpm、apk のいずれか
@@ -410,6 +425,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -431,6 +447,11 @@ grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+32 ビットの ARM と x86 の場合：
+
+- 32 ビットのシステムが 64 ビットのカーネル上で動いていることがあります（新しいモデルで動く 32 ビット版 Raspberry Pi OS など）。その場合、`uname -m` が示すのはカーネルのアーキテクチャなので、`ARCH="armv6"` または `ARCH="386"` を自分で設定してください。
+- Alpine は、自身とまったく同じアーキテクチャ向けに作られたパッケージしか受け付けないため、ARMv7 版では `armv6` のパッケージが拒否されます。その場合はインストールスクリプトを使ってください。
 </details>
 
 ---
@@ -465,6 +486,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. バイナリを SHA256SUMS に記載された名前のままダウンロードし、SHA256SUMS もダウンロード
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -492,6 +514,8 @@ done
 # 6. 後片付け
 rm SHA256SUMS
 ```
+
+witr を自分の製品などに同梱して配布する場合は、同じリリースの `witr-licenses.txt` も一緒に配布してください。このファイルには、witr と、witr に組み込まれているすべてのもののライセンス文が収められています。パッケージと Windows 用の zip には、すでに含まれています。
 
 **Windows（PowerShell）**
 
@@ -634,15 +658,24 @@ witr completion fish > ~/.config/fish/completions/witr.fish
 **PowerShell**
 ```powershell
 witr completion powershell | Out-String | Invoke-Expression
-# 永続化するには、上の行を $PROFILE に追加します
+# 永続化するには：
+if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'witr completion powershell | Out-String | Invoke-Expression'
 ```
+
+その後、新しいウィンドウで「スクリプトの実行が無効になっている」と表示される場合は、`Set-ExecutionPolicy RemoteSigned -Scope CurrentUser` を実行して、自分のプロファイルの読み込みを許可してください。
 </details>
 
 <details>
 <summary><strong>アンインストール</strong></summary>
 <br>
 
-パッケージマネージャー（Homebrew、Conda など）でインストールした場合は、それぞれのアンインストールコマンド（例：`brew uninstall witr`）を使ってください。
+パッケージマネージャー（Homebrew、Conda など）でインストールした場合は、それぞれのアンインストールコマンド（例：`brew uninstall witr`）を使ってください。witr の apt リポジトリを使った場合は、リポジトリの 2 つのファイルも削除します。
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 スクリプトまたは手動でインストールした **witr** を完全に削除するには、次のようにします。
 
@@ -671,10 +704,11 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ## 3. AI コーディングエージェントで witr を使う
 
-AI コーディングエージェント（Claude Code、Codex、Cursor など）は、使用中のポート、残ったままの開発サーバー、正体の分かりにくいコンテナに頻繁に遭遇し、`lsof`、`ps`、`netstat`、`docker ps` を次々に組み合わせて回避しています。witr なら同じ問いにコマンド 1 つで答えられます。さらに、次の 2 点によってエージェントからも使いやすくなっています。
+AI コーディングエージェント（Claude Code、Codex、Cursor など）は、使用中のポート、残ったままの開発サーバー、正体の分かりにくいコンテナに頻繁に遭遇し、`lsof`、`ps`、`netstat`、`docker ps` を次々に組み合わせて原因を調べています。witr ならコマンド 1 つで答えが出ます。
 
-- **`--json`** は完全なレポート（プロセス、その祖先チェーン、起動元、警告）を出力し、検索に失敗した場合は `{Target, Error}` を出力します。`witr all --json` は、すべてのプロセス、または名前やフィルターに一致するすべてのプロセスについて、同じことを一度に行います。すべての形式は [8.3 JSON 出力](#83-json-出力)に一覧があります。
-- **終了コード**で、テキストを解析しなくても何が起きたかが分かります（[8.1 終了コード](#81-終了コード)を参照）。終了コード `1` は、プロセスが見つかり、警告があることを意味します。失敗ではありません。
+- **`--json`** は完全なレポートを出力し、検索に失敗した場合は `{Target, Error}` を出力します。`witr all --json` は、すべてのプロセス、または名前やフィルターに一致するすべてのプロセスについて、同じことを行います。[8.3 JSON 出力](#83-json-出力)を参照してください。
+- **終了コード**で、テキストを解析しなくても何が起きたかが分かります。終了コード `1` は、プロセスが見つかり、警告があることを意味します。witr の失敗ではありません。[8.1 終了コード](#81-終了コード)を参照してください。
+- **エージェント向けのドキュメント**：[llms.txt](../llms.txt) には、すべてのページがプレーンな Markdown として一覧になっています。[witr の詳細](../docs/reference.md)には、正確なルール、JSON のすべての形式、各システムが隠す情報が載っています。
 
 プロジェクトのエージェント向け指示ファイル（`AGENTS.md`、`CLAUDE.md` など）に、次のような短いメモを追加してください。
 
@@ -708,9 +742,9 @@ options.
 
 ## 4. GitHub Actions で witr を使う&nbsp;[![setup-witr アクション](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
-CI ジョブは、witr ならコマンド 1 つで説明できる理由で失敗することがよくあります。たとえば、サービスコンテナや、前のステップが起動したままにしたサーバーがポートをすでに使っている、セルフホストランナー上にプロセスがたまっていく、ビルドが予期しないものを起動する、といったケースです。
+CI ジョブは、witr ならコマンド 1 つで説明できる理由で失敗することがよくあります。たとえば、前のステップのサーバーがポートを使ったままになっている、セルフホストランナー上にプロセスがたまっていく、といったケースです。
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr) は、Linux、macOS、Windows のランナーに witr をインストールします（リリースのチェックサムで、0.4.0 以降はビルドの構成証明でも検証されます）。たとえば、ステップが失敗したときに使用中のポートの理由を表示するには、次のようにします。
+[setup-witr](https://github.com/pranshuparmar/setup-witr) は、Linux、macOS、Windows のランナーに witr をインストールし、検証します。たとえば、ステップが失敗したときに使用中のポートの理由を表示するには、次のようにします。
 
 ```yaml
 steps:
@@ -725,7 +759,7 @@ steps:
 
 `|| true` により、witr 自身の終了コードでステップが失敗しないようにしています（[8.1 終了コード](#81-終了コード)を参照）。
 
-セルフホストランナーでは、`witr all` を使うと、ジョブが実行したまま残したものと、各プロセスがまだ残っている理由を一覧表示できます。`witr all` は実行できれば常に 0 で終了するため、`|| true` は不要です。
+セルフホストランナーでは、`witr all` を使うと、ジョブが実行したまま残したものと、各プロセスを何が起動したかを一覧表示できます。このコマンドは実行できれば常に 0 で終了するため、`|| true` は不要です。
 
 ```yaml
 steps:
@@ -738,41 +772,40 @@ steps:
     run: witr all --user "$(id -un)" --since 30m --short
 ```
 
-setup-witr の README には、ジョブの結果と一緒にすべてのプロセスのスナップショットを保存する方法など、さらに多くのレシピがあります。
+[setup-witr の README](https://github.com/pranshuparmar/setup-witr#recipes) には、ジョブの結果と一緒にすべてのプロセスのスナップショットを保存する方法など、さらに多くのレシピがあります。
 
 ---
 
 ## 5. インタラクティブモード（TUI）
 
-`witr` を引数なし、または `-i` 付きで実行すると、プロセス、ポート、コンテナ、ファイルロックのタブを備えたライブのターミナルダッシュボードが開きます（Windows には Locks タブはありません）。対象を指定すると、その対象に絞った状態で開きます。`witr -i -p 1234` はその PID を選択し、`witr -i nginx` はプロセス一覧を絞り込みます。`-o 5432`、`-c web`、`-f /path` は、それぞれ Ports、Containers、Locks タブをその対象で絞り込んだ状態で開きます。
+`witr` を引数なし、または `-i` 付きで実行すると、ライブのターミナルダッシュボードが開きます。対象を追加すると、その対象を表示した状態で開きます。例：`witr -i nginx`、`witr -i --port 5432`、`witr -i --container web`、`witr -i --file <path>`。
 
-### 主な機能
-- **Processes タブ**：すべてのプロセスをリアルタイムで一覧表示します。並べ替えや絞り込みができ、選択中のプロセスの祖先はサイドパネルに表示されます。
-- **Ports タブ**：待ち受け中のポート（`a` を押すとすべてのポート）を一覧表示し、所有プロセスをサイドパネルに示します。Enter で所有プロセス、またはそのポートを公開しているコンテナを開きます。
-- **Containers タブ**：witr が検出したすべてのランタイム（Docker、Podman、nerdctl、Kubernetes、Incus、LXC、LXD、FreeBSD の jail、Apple の `container`）の実行中コンテナを 1 つの一覧にまとめて表示します。各コンテナには詳細ビューがあります。
-- **Locks タブ**：システム全体のファイルロックを表示します。`a` を押すと、開いているすべてのファイルも加わります。スキャンで確認できなかったもの（sudo なしの場合の他のユーザーのロックなど）は注記で示されます。
-- **プロセスの詳細**：祖先ツリー全体、子プロセス、環境変数、作業ディレクトリ、ソケット、開いているファイルなどを表示します。
-- **プロセス操作**：一覧または詳細画面から（`a`）、強制終了（kill）、終了（terminate）、一時停止、再開、優先度の変更（renice）を実行できます。確認画面では、まず対象のプロセスが正確に示されます。witr は、自分自身や、自分が動いているシェル、`sudo`、tmux、ターミナルには操作を行いません。
-- **アダプティブテーマ**：色はターミナルの背景（ライトまたはダーク）に合わせて変わります。`NO_COLOR` または `--no-color` で色をオフにできます。
-- **自動更新**：すべてのタブが 3 秒ごとに自動で更新されます。負荷が高いときは更新間隔を延ばします。
+- **Processes**：すべてのプロセスを一覧表示します。並べ替えや検索ができ、選択中のプロセスの起動元と祖先が横に表示されます。
+- **Ports**：待ち受けポートと、それを所有するプロセスを表示します。`a` を押すと、すべてのソケットが表示されます。
+- **Containers**：witr が検出したすべてのランタイムの実行中コンテナを、1 つの一覧にまとめて表示します。
+- **Locks**：システム全体のファイルロックを表示します。`a` を押すと、開いているすべてのファイルも加わります。Windows にはありません。
+- **詳細**：Enter を押すと、子プロセス、開いているファイル、環境変数を含む完全なレポートが開きます。
+- **操作**：プロセスの強制終了（kill）、終了（terminate）、ハングアップ（hang up）、割り込み（interrupt）、一時停止、再開、優先度の変更（renice）を、対象のプロセスを示す確認のあとに実行します。witr は、自分自身や、自分が動いているシェルとターミナルには操作を行いません。Windows では、ハングアップと割り込みは使えません。
+
+どのタブも 3 秒ごとに自動で更新されます。マシンの負荷が高くて追いつかないときは、更新の間隔が長くなります。配色は、ターミナルの背景の明暗に合わせて変わります。
 
 ### キー操作
 
 | 場所 | キー |
 |-------|------|
-| どこでも | `1`–`4` でタブを切り替え（Windows では `1`–`3`）。`/` で現在のタブを検索（Enter または Esc で検索ボックスを抜ける）。`q` または Esc で終了。Ctrl+C では常に終了 |
-| 一覧 | ↑/↓ で移動。Enter で選択中のプロセス、ポートの所有プロセス、またはコンテナを開く。Tab、Shift+Tab、←/→ または `h`/`l` で一覧とサイドパネルの間を移動（Processes タブと Ports タブ）。`a` で操作メニューを開く（Processes）、LISTEN/ALL を切り替える（Ports）、または開いているすべてのファイルの表示を切り替える（Locks） |
+| どこでも | `1`–`4` でタブを切り替え（Windows では `1`–`3`）。`/` で現在のタブを検索し、入力したすべての語を含む行を、語順を問わず表示（`python 8000`）。`q` または Esc で戻る、または終了。Ctrl+C では常に終了 |
+| 一覧 | ↑/↓ または `j`/`k` で移動。Enter で行を開く。Tab、←/→ または `h`/`l` で一覧とサイドパネルの間を移動。`a` で操作メニューを開く（Processes）、すべてのソケットを表示する（Ports）、または開いているファイルを表示する（Locks） |
 | 並べ替え（もう一度押すと逆順） | Processes：`p` PID、`n` 名前、`u` ユーザー、`c` CPU、`m` メモリ、`t` 開始時刻 · Ports：`p` ポート、`t` プロトコル、`n` アドレス、`s` 状態 · Containers：`i` ID、`n` 名前、`r` ランタイム、`g` イメージ、`s` ステータス · Locks：`p` PID、`n` プロセス、`t` 種類、`m` モード、`f` パス |
-| プロセスの詳細 | ↑/↓ でスクロール。←/→、`h`/`l` または Tab で詳細と環境変数を切り替え。`a` で操作メニューを開く。Esc、`q` または Backspace で戻る |
-| 操作（`a` の後） | `k` で強制終了（kill）、`t` で終了（terminate）、`p` で一時停止、`r` で再開、`n` で renice。続いて `y` で確定、`n` または Esc でキャンセル。renice の場合は代わりに nice 値（−20〜19）の入力を求められ、Enter で適用、Esc でキャンセル |
+| プロセスの詳細 | ↑/↓ でスクロール。Tab、←/→ または `h`/`l` でレポートと環境変数を切り替え。`a` で操作メニューを開く |
+| 操作（`a` の後） | `k` で強制終了（kill）、`t` で終了（terminate）、`h` でハングアップ（SIGHUP）、`i` で割り込み（SIGINT、Ctrl+C と同じ）、`p` で一時停止、`r` で再開、`n` で renice。続いて `y` で確定、`n` または Esc でキャンセル。renice の場合は代わりに nice 値（−20〜19）の入力を求められる |
 
-マウスも使えます。行をクリックすると選択、ダブルクリックすると開き、列見出しをクリックすると並べ替え、ホイールでスクロールできます。
+マウスも使えます。クリックすると選択、ダブルクリックすると開き、列見出しをクリックすると並べ替えられます。
 
 ---
 
 ## 6. 出力例
 
-> 💡 実際に手を動かして学びたい方へ：以下の例は[インタラクティブなブラウザーチュートリアル](https://pranshuparmar.github.io/witr/?lang=ja)のシミュレートされたマシンから取ったもので、インストール不要で自分で実行できます。
+> 💡 実際に手を動かして学びたい方へ：以下の例は[インタラクティブなブラウザーチュートリアル](https://pranshuparmar.github.io/witr/?lang=ja)のシミュレートされたマシンから取ったもので、そこで自分で実行できます。本物の witr を試すなら、[ブラウザーのタブの中で動く本物の Linux マシン](https://pranshuparmar.github.io/tabserver/?machine=witr)があります。
 
 ### 6.1 名前で検索
 
@@ -792,7 +825,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -831,7 +864,7 @@ systemd (pid 1)
           └─ ngrok (pid 14290)
 ```
 
-注：*ツリー表示には対象プロセスの直接の子プロセス（最大 10 個）が含まれ、対象プロセスは強調表示されます。*
+ツリーには、対象プロセスの直接の子プロセス（最大 10 個）が含まれます。
 
 ---
 
@@ -844,14 +877,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -860,7 +889,16 @@ Or explain every match:
   witr all ssh
 ```
 
-名前は部分一致で照合されるため、`ssh` ではすべての `sshd` も見つかります。`witr ssh -x` は名前全体（または引数全体）にのみ一致し、`witr all ssh` は一致したすべてのプロセスを説明します（[6.9](#69-すべてのプロセスwitr-all) を参照）。
+witr が選択を求めるのは、一致したものが別々のプログラムである場合だけです。サーバーがワーカーを起動するときのように、そのうちの 1 つがほかを起動した場合は、その 1 つを説明し、残りを列挙します。
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+`--port` と `--file` でも同じです。`witr all nginx` は、それぞれのプロセスを説明します。
+
+名前は部分一致で照合されるため、`ssh` ではすべての `sshd` も見つかります。`witr ssh -x` は名前全体にのみ一致します。正確なルールは[プロセスの見つけ方](../docs/reference.md#finding-a-process)を参照してください。
 
 ---
 
@@ -885,9 +923,11 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Notes       : running as root
 ```
 
-`--file` は、ファイルを開いているプロセスを見つけます。対象は、ロックファイル、ログ、名前付きパイプ、または Unix ソケットの背後にあるサーバー（サーバーと、それが受け付けた接続。クライアントは含みません）です。
+`--file` は、ファイルを開いているプロセスを見つけます。対象は、ロックファイル、ログ、実行中のプログラム（「Text file busy」エラーの原因）、または Unix ソケットの背後にあるサーバーです。
 
 ---
 
@@ -919,9 +959,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 witr が検出したすべてのランタイムで、名前、ID、イメージ、コマンド、または Compose のプロジェクト/サービスからコンテナを検索します。コンテナが VM 内で動いている場合（Docker Desktop、Podman マシン、Apple の `container`）は、代わりにランタイムから見たコンテナの情報を表示します。
@@ -954,24 +992,33 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-対象を指定するフラグは繰り返したり組み合わせたりでき、結果は入力した順に表示されます。どの出力モードも複数の対象に対応しています。失敗した対象は、それぞれのセクション内にエラーを表示します。
+対象を指定するフラグは繰り返したり組み合わせたりでき、どの出力モードも複数の対象に対応しています。失敗した対象は、それぞれのセクション内にエラーを表示します。
 
 ---
 
 ### 6.8 警告、詳細表示、JSON
 
-警告は標準レポートの最後に表示されます（6.6 を参照）。`--warnings` を指定すると警告だけを表示します。
+標準レポートの最後には、該当するものがあれば注記（Notes）と警告（Warnings）が表示されます。注記は、知っておく価値はあるものの、多くのプロセスで普通に見られる事実です。たとえば、root として実行されていることなどです（6.6 を参照）。警告は何か問題があることを示す兆候で、警告があると witr は `1` で終了します。`--warnings` を指定すると、この 2 つだけを表示します。
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on a public interface
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+この例では、PM2 の実行中に Node.js が更新されたため、PM2 は今も古いほうのコピーで動いています。
 
 <details>
 <summary><strong><code>--verbose</code></strong>：標準レポートに CPU、メモリ、I/O、開いているファイルとロック、ファイルディスクリプタ、スレッド、子プロセスの情報を追加します</summary>
@@ -1040,7 +1087,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1050,14 +1097,14 @@ witr --port 5000 --json
 }
 ```
 
-JSON のすべての形式は [8.3 JSON 出力](#83-json-出力)に一覧があります。
+スクリプトが何を前提にできるかは、[8.3 JSON 出力](#83-json-出力)を参照してください。
 </details>
 
 ---
 
 ### 6.9 すべてのプロセス（`witr all`）
 
-`witr all` は、ある時点で実行中のすべてのプロセスを、witr が 1 つのプロセスに対して返すのと同じ内容で説明します。名前やフィルターを指定すると一致するプロセスに絞り込め、どの出力モードも使えます。`--summary` は、各プロセスを動かし続けているものごとにまとめて、マシン全体をひと目で把握できるように表示します。
+`witr all` は、ある時点で実行中のすべてのプロセス、または名前やフィルターに一致するすべてのプロセスを説明します。`--summary` は、各プロセスを何が起動したかでグループ分けし、マシン全体をひと目で把握できるように表示します。
 
 ```bash
 witr all --summary
@@ -1075,25 +1122,25 @@ systemd · 20 processes
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
-  pm2-deploy.service              1  PM2 v5.3.1: God
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
   systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
-`--summary --tree` は、すべてのプロセスを 1 つのツリーとして描画し、起動元が変わる箇所に、各プロセスを起動したもののラベルを付けます。
+<details>
+<summary><strong><code>--summary --tree</code></strong>：すべてのプロセスを 1 つのツリーで表示し、何が起動したかをラベルで示します</summary>
+<br>
 
 ```bash
 witr all --summary --tree
@@ -1110,8 +1157,8 @@ systemd (pid 1)  init: systemd
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
+│           ├─ python3 (pid 8123)
+│           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
@@ -1122,8 +1169,8 @@ systemd (pid 1)  init: systemd
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
@@ -1131,13 +1178,14 @@ systemd (pid 1)  init: systemd
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
+</details>
 
-`--summary` を付けない場合は、複数の入力のときと同様に、プロセスごとに区切り線の下にメインコマンドの出力が表示されます。完全なレポートのほか、`--short`（1 プロセス 1 行）、`--tree`、`--warnings`（警告のあるプロセスのみ）、`--env` も使えます。使用例：
+`--summary` を付けない場合は、プロセスごとに個別のレポートが表示されます。`--short`、`--tree`、`--warnings`（警告のあるプロセスのみ）、`--env` も使えます。使用例：
 
 ```bash
-witr all nginx                      # すべての nginx プロセス（witr nginx では 1 つ選ぶよう求められる場合）
+witr all nginx                      # ほかを起動した 1 つだけでなく、すべての nginx プロセス
 witr all --source unknown --short   # 何によっても説明できないプロセスを 1 行ずつ
 witr all --listening                # 待ち受け中のすべてのプロセスと、その実行理由
 witr all --user postgres --since 1h # あるユーザーのプロセスのうち、直近 1 時間以内に起動したもの
@@ -1145,7 +1193,7 @@ witr all --parent 1234 --tree       # あるプロセスが直接または間接
 witr all --json | gzip > snapshot.json.gz   # 保存して後で確認するためのスナップショット
 ```
 
-witr は履歴を保持しません。スナップショットの保存や比較はユーザー自身で行ってください。フィルターについては [7.1](#71-witr-all) を参照してください。
+witr は履歴を保持しません。スナップショットの保存や比較はユーザー自身で行ってください。フィルターは [7.1](#71-witr-all) にあります。
 
 ---
 
@@ -1156,6 +1204,7 @@ witr は履歴を保持しません。スナップショットの保存や比較
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1166,18 +1215,13 @@ witr は履歴を保持しません。スナップショットの保存や比較
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
-位置引数はプロセス名で、部分一致で照合されます。プロセスはまず自身の名前で検索され、その名前のプロセスが存在しない場合に限り、コマンドライン（スクリプト名や引数）で検索されます。`--exact` は、名前全体、または引数全体やパスの 1 要素（`/srv/app.py` の `app.py`）に一致します。
-
-`--pid`、`--port`、`--container` はカンマ区切りのリスト（`--pid 1234,5678`）も受け付けます。`--file` は、パスにカンマが含まれることがあるため、1 つのフラグに 1 つのパスを指定します。
-
-`--container` は、コンテナの名前、イメージ、コマンド、Compose のプロジェクトまたはサービス、ID（または 4 文字以上のプレフィックス）に一致します。停止中のコンテナにしか一致しない場合、witr はそのコンテナを名前で示します（終了コード `2`）。各ランタイムの応答は 10 秒まで待ちます。応答しないランタイムがあり、ほかに一致するものがない場合、witr はコンテナが存在しないとは言わず、判断できないと報告します（終了コード `5`）。
-
-対象を指定しないと、witr は TUI を開きます。ターミナルがない場合（スクリプト、パイプ、CI）や、`--json` などの出力モードを指定したのに対象がない場合は、TUI を開かずに終了コード `4` で終了し、対象の指定を求めます。`-i` と出力モードを併用した場合も `4` で終了します。
-
-色が使われるのは、出力先がターミナルの場合だけです。`--no-color`、または `NO_COLOR` 環境変数（値は問いません）を設定すると、TUI も含めて色がオフになります。
+- **名前**は部分一致で照合されます。まずプロセス名を調べ、その名前のプロセスがない場合にだけコマンドラインを調べます。
+- **リスト**：`--pid`、`--port`、`--container` は、カンマ区切りの値（`--pid 1234,5678`）も受け付けます。`--file` は、パスにカンマが含まれることがあるため、1 つのフラグに 1 つのパスを指定します。
+- **対象なし**で実行すると TUI が開きます。スクリプト、パイプ、CI の中や、`--json` などの出力モードを指定した場合は、代わりにエラーになります（終了コード `4`）。
+- **色**が使われるのはターミナルだけです。`--no-color` または `NO_COLOR` 環境変数を使うとオフになります。`--force-color` を付けるとパイプでも色が保たれるため、ページャー（`witr nginx --force-color | less -R`）や [fzf または skim](../docs/reference.md#fzf-and-skim) のプレビューで使えます。
 
 ### 7.1 `witr all`
 
@@ -1186,6 +1230,7 @@ witr は履歴を保持しません。スナップショットの保存や比較
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1203,13 +1248,10 @@ witr は履歴を保持しません。スナップショットの保存や比較
       --warnings            show only processes with warnings
 ```
 
-- 位置引数はプロセス名で、メインコマンドと同じ方法で照合されます。
-- 同じフィルターを繰り返すと、いずれかの値に一致するプロセスが対象になります（`--user root --user www-data`）。異なるフィルター同士は、すべてに一致する必要があります。空の値（`PID` が未設定のときの `--pid "$PID"`）はエラー（終了コード `4`）になり、黙ってすべてに一致するフィルターとして扱われることはありません。
-- 名前、`--pid`、`--port`、`--file`、`--container` は最初に対象プロセスを選び出すため、`witr all nginx` のコストは `witr nginx` とほぼ同じです。
-- `--container` はコンテナ内のすべてのプロセスを対象にします。そのためには、プロセスがこのホスト上で動いている必要があります（Linux、FreeBSD の jail）。VM 内のコンテナ（Docker Desktop、macOS、Windows）には `witr --container <name>` を使ってください。
-- `--port` は、公開ポートの背後にあるコンテナも含め、`witr --port` と同じものを見つけます。
-- `--warnings` は、どの表示形式でも常に警告のあるプロセスに絞り込みます。`--summary --tree` では 1 つのツリーを描画します。
-- witr 自身とカーネルスレッドは除外されます。読み取れなかったプロセスは最後に一覧表示されます（`Not read`）。アクセス権の不足によりフィルターがプロセスを見落とす可能性がある場合や、存在しない `--user` や実行されていない `--parent` が指定された場合は、`Note` でその旨が示されます。
+- 同じフィルターを繰り返すと、いずれかの値に一致するプロセスが対象になります（`--user root --user www-data`）。異なるフィルター同士は、すべてに一致する必要があります。
+- 空の値（`PID` が未設定のときの `--pid "$PID"`）はエラーになり、黙ってすべてに一致するフィルターとして扱われることはありません。
+- `--container` を使うには、コンテナのプロセスがこのホスト上で動いている必要があります（Linux、FreeBSD）。VM 内のコンテナ（Docker Desktop、macOS、Windows）には `witr --container <name>` を使ってください。
+- witr 自身とカーネルスレッドは除外されます。読み取れなかったプロセスは最後に一覧表示されます。
 
 ---
 
@@ -1217,105 +1259,71 @@ witr は履歴を保持しません。スナップショットの保存や比較
 
 ### 8.1 終了コード
 
-witr は、スクリプト、CI パイプライン、監視で利用できる意味のある終了コードを返します。
-
 | コード | 意味 |
 |------|---------|
-| 0 | 正常：プロセスが見つかり、警告なし |
+| 0 | 正常：プロセスが見つかり、警告なし（注記がある場合もある） |
 | 1 | 警告：プロセスが見つかったが、1 つ以上の警告がある |
-| 2 | 見つからない：一致するプロセス、サービス、コンテナがない |
-| 3 | 権限拒否：権限が不足している（sudo で再試行。[9.2](#92-権限に関する注意) を参照） |
-| 4 | 無効な入力：引数が不正、または一致が曖昧 |
+| 2 | 見つからない：一致するプロセス、サービス、コンテナがない、または見える範囲にはない（その場合はメッセージに示される） |
+| 3 | 権限拒否：権限が不足している、またはコンテナランタイムにアクセスを拒否された（sudo で再試行。[9.2](#92-権限に関する注意) を参照） |
+| 4 | 無効な入力：引数が不正、または複数の別々のプログラムが一致 |
 | 5 | 内部エラー：予期しない障害が発生した、またはコンテナランタイムが時間内に応答しなかった |
-| 6 | 原因不明：プロセスは見つかったが、何が起動したかを追跡できない（理由は警告に示される）。これが日常的に起こる Windows では使用しない |
+| 6 | 原因不明：プロセスは見つかったが、何が起動したかを追跡できない（理由は警告に示される） |
 
 対象が複数ある場合は、最も深刻な結果が採用されます。「原因不明」は警告より上位、すべての失敗（2〜5）より下位に位置付けられます。
 
-ほぼすべてのマシンに警告のあるプロセスが存在するため、`witr all` は実行できれば常に `0` で終了します。名前、`--pid`、`--port`、`--file`、`--container` がどのプロセスにも一致しない場合は `2`（プロセスが見えていない可能性がある場合は `3`）、入力が不正な場合は `4`、プロセス一覧を読み取れない場合は `5`（または `3`）で終了します。`--json` を指定した場合、標準出力は常にスナップショットのドキュメントになり、理由は `Errors` に入ります。
-
-#### 使用例
-
-```bash
-witr nginx --short
-case $? in
-  0) echo "All clear" ;;
-  1) echo "Warnings detected" ;;
-  2) echo "Process not running" ;;
-  3) echo "Need elevated privileges" ;;
-  4) echo "Invalid input or ambiguous match" ;;
-  5) echo "Internal error" ;;
-  6) echo "Cannot tell what started it" ;;
-esac
-```
+`witr all` は、警告の有無にかかわらず、実行できれば常に `0` で終了します。名前、`--pid`、`--port`、`--file`、`--container` が何にも一致しない場合は `2`（指定したものが見えていない可能性がある場合は `3`）、入力が不正な場合は `4`、プロセス一覧を読み取れない場合は `5` または `3` で終了します。
 
 ---
 
 ### 8.2 標準レポートの各セクション
 
-#### Target
-
-ユーザーが問い合わせた対象です。
-
-#### Process
-
-実行ファイル、PID、ユーザー、コマンド、開始時刻、再起動回数（systemd またはコンテナランタイムから取得し、コンテナの場合は再起動ポリシーも表示）を表示し、コンテナ内のプロセスであれば、そのコンテナ、イメージ、公開ポート、Compose プロジェクトも表示します。Windows では、整合性レベルが通常の Medium でない場合にユーザー欄にそれが表示されます（管理者の場合は `(elevated)`）。Linux では、制限下にあるプロセスについて、`Security` 行に AppArmor プロファイルまたは SELinux コンテキストが表示されます。
-
-時刻はローカルのタイムゾーンで表示されます。Windows 以外では、`TZ` で別のタイムゾーン（`Europe/Berlin`、または `UTC+3` のような POSIX 形式のルール）を指定できます。
-
-#### Why It Exists
-
-そのプロセスがどのようにして存在するに至ったかを示す、因果関係に基づく祖先チェーンです。
-これこそが witr の中核となる価値です。
-
-そのプロセスを起動したプロセスがすでに終了している場合、チェーンはプロセスを引き取った側を起動元とみなさず、`? (original parent exited)` で途切れた箇所を示します。
+| セクション | 表示内容 |
+|---------|---------------|
+| **Process** | 名前、PID、ユーザー、コマンド、開始時刻、ヘルスステータス（`zombie`、`stopped`、`high-cpu`、`high-mem`）。該当する場合は、再起動回数と再起動ポリシー、コンテナとそのイメージ、ポート、Compose プロジェクト、プロセスに課されている制限（AppArmor、SELinux、App Sandbox、elevated など） |
+| **Why It Exists** | そのプロセスに至るまでのプロセスのチェーン。途切れた箇所は、プロセスを引き取った側を起動元とみなさず、`? (original parent exited)` で示される |
+| **Source** | プロセスを起動した、または管理しているもの。ユニットファイル、スケジュール、再起動の設定があれば、それも表示 |
+| **Logs** | ログを読める場所。出力の書き込み先のファイル、または `journalctl -u nginx.service` のようなログを表示するコマンド |
+| **Context** | 作業ディレクトリ、Git リポジトリとブランチ、ソケット。ソケットは待ち受けソケットが先で、その後に接続が `local → remote` の形式で続く |
+| **Notes** | 多くのプロセスで普通に見られる事実 |
+| **Warnings** | 何か問題があることを示す兆候 |
 
 #### Source
 
-プロセスの起動または監視を担っている主なシステムです（ベストエフォート）。
+witr は主要な起動元を 1 つだけ示します。
 
-例：
-
-- systemd ユニット。タイマーで起動されるサービスではスケジュール情報も表示（Linux）
-- launchd サービス。スケジュールやトリガーの詳細も表示（macOS）
-- SSH セッション（リモート IP と端末を含む）
-- docker コンテナ
+- systemd ユニット、launchd ジョブ、Windows サービス、または FreeBSD の rc.d サービス
+- コンテナ（Docker、Podman、Kubernetes など）、または Snap/Flatpak サンドボックス（Linux）
 - プロセスマネージャー（pm2、supervisord、runit、s6、circus、monit、god、nssm）
 - cron ジョブ
-- 対話型シェル（tmux/screen セッションも検出）
-- Snap/Flatpak サンドボックス（Linux）
+- SSH セッション（リモート IP と端末を含む）
+- 対話型シェル（tmux または screen のセッションを含む）
+- `unknown`：プロセスを起動したプロセスがすでに終了しており、ほかに説明できるものがない場合
 
-cron ジョブや、プロセスマネージャーが動かし続けているプログラムは、cron またはそのマネージャーが起動元として扱われます。説明には、そのマネージャーを何が動かしているかが示されます（例：`which systemd runs as cron.service`）。
-
-**Logs** 行には、起動元のログをどこで読めるかが示されます。systemd なら `journalctl`、コンテナならランタイムの `logs` コマンド、launchd ジョブなら出力ファイルまたは統合ログ、Windows サービスならイベントビューアー、rc.d なら `/var/log/messages`、そのほか cron のログ、`pm2 logs <app>`、`supervisorctl tail <program>` などです。
-
-選ばれる起動元は**主要な 1 つだけ**です。元の親プロセスが終了しており、プロセス自体の情報（コンテナ、サービスユニット、セッション、launchd ジョブ）からも説明がつかない場合、起動元は推測ではなく `unknown` になります。init が起動元の場合は `init` のままとし、init はプロセスを引き取っただけであることを注記します。
-
-#### Context（ベストエフォート）
-
-- 作業ディレクトリ
-- Git リポジトリ名とブランチ
-- ソケット：まず待ち受けソケットを、それぞれが受け付けた接続数とともに表示し、次にその他のソケットを表示します。接続は `local → remote` の形式で表示されます
-- パブリックとプライベートのどちらにバインドしているか
+再起動の設定（systemd の `Restart=`、launchd の KeepAlive、Windows サービスの回復操作、コンテナの再起動ポリシー）は、保存されている内容のまま表示されます。強制終了したプロセスが再び起動することを保証するものではありません。
 
 #### Warnings
 
-処理を妨げない指摘事項：
+次のいずれかに該当すると、witr は `1` で終了します（何がプロセスを起動したかを追跡できない場合は `6`）。
 
-- プロセスがゾンビ（defunct）または停止状態（T 状態。Windows では中断状態）である
-- プロセスが CPU を大量に使用している（CPU 時間の合計が 2 時間超）、またはメモリを大量に使用している（RSS が 1GB 超）
-- プロセスがパブリックインターフェース（0.0.0.0 または ::）で待ち受けている
-- プロセスが root として実行されている
-- root 以外のプロセスが危険な Linux ケーパビリティ（CAP_SYS_ADMIN、CAP_SYS_PTRACE など）を持っている
+- プロセスがゾンビ（defunct）または停止状態である
 - サービスまたはコンテナが 5 回を超えて再起動している
-- 既知のスーパーバイザーやサービスマネージャーが検出されない
-- 元の親プロセスが終了しているため、何がプロセスを起動したかを追跡できない（上の警告の代わりに表示）
-- プロセスが 90 日を超えて実行されている
-- プロセスが疑わしい作業ディレクトリ（`/tmp` または `/var/tmp`、サービスマネージャーが起動したのではないプロセスでは `/`）で実行されている
-- プロセスが一時ディレクトリ（`/tmp`、`/var/tmp`、`/dev/shm`）にある実行ファイルを実行している
-- コンテナにヘルスチェックが設定されていない
-- サービス名とプロセス名が一致しない（Windows サービスは名前がプログラム名ではないため対象外）
-- プロセスが削除済みのバイナリから実行されている
-- ライブラリインジェクションの兆候（Linux と FreeBSD では `LD_PRELOAD`、macOS では `DYLD_*`）
+- 既知のスーパーバイザーやサービスマネージャーがない
+- 元の親プロセスが終了している
+- 実行ファイルが一時ディレクトリにある、または起動後に削除されている
+- `LD_PRELOAD`（Linux、FreeBSD）または `DYLD_*`（macOS）が設定されている（ライブラリの注入に使われることがある）
+
+#### Notes
+
+次の項目は終了コードに影響しません。
+
+- root として、または昇格したケーパビリティを持って（Linux）実行されている
+- すべてのインターフェースで待ち受けている
+- 作業ディレクトリが通常とは異なる（`/tmp`、`/var/tmp`、またはサービスマネージャーなしの場合の `/`）
+- CPU 時間の合計が 2 時間超、メモリ使用量が 1 GB 超、または実行期間が 90 日超
+- プロセスのコンテナにヘルスチェックが設定されていない
+- 中断状態である（Windows）
+
+[レポートの読み方](../docs/reference.md#reading-the-report)で、各部分を詳しく説明しています。
 
 ---
 
@@ -1324,137 +1332,85 @@ cron ジョブや、プロセスマネージャーが動かし続けているプ
 `--json` はスクリプトやツールでの利用を想定しており、その出力は利用者との契約として扱われます。
 
 - **安定しているもの**：フィールド名、その意味、型。リリースでフィールドが追加されることがあるため、知らないフィールドは無視してください。
-- **契約に含まれないもの**：フィールドの順序、空白、人が読むためのテキストの文言（`Error`、`Note`、`Description`、警告メッセージ）。文章ではなく、フィールドと終了コードで判定してください。
-- **空の値**は、`null`、空のリスト、または省略のいずれかになります。
-- **破壊的変更**（フィールドの名前変更、削除、型の変更）は、リリースノートで明記されたリリースでのみ行われます。すべての形式のすべてのフィールドをテストで固定しているため、誤って名前を変更するとビルドが失敗します。
+- **契約に含まれないもの**：フィールドの順序、空白、メッセージの文言（`Error`、`Note`、`Notes`、`Description`、警告）。文章ではなく、フィールドと終了コードで判定してください。
+- **空の値**は、`null`、空のリスト、または省略のいずれかになります。省略された数値は、witr が読み取れなかったか、システムが提供していないものです。0 は実際に 0 であることを示します。
+- **破壊的変更**は、リリースノートで明記されたリリースでのみ行われます。
 
 | コマンド | 出力 |
 |---------|--------|
-| `witr <target> --json` | 完全なレポート：`Target`、`Process`、`Ancestry`、`Source`、`Warnings` など。環境変数は含まれないため、必要なら `--env --json` を使います |
-| `--short --json` | チェーンの最上位からそのプロセスまでの `{PID, Command}` のリスト。そのプロセスを起動したプロセスが終了している箇所には `PPID` と `ParentExited` が付きます。プロセス自身のエントリには、それが答えている `Target` も含まれます |
-| `--tree --json` | `{Target, Ancestry, Children}`。それぞれ同じ形式のエントリのリストです |
-| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
-| `--env --json` | `{Target, PID, Process, Command, Env}` |
-| プロセスが見えないコンテナ | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`。この場合の `Target` は `{Type, Value}` ではなく、テキストのラベル（`container <name>` または `port <n>`）です |
-| 検索の失敗 | `{Target, Error}`。対象が曖昧だった場合は `Matches` も含まれます |
-| 複数の対象 | 上記のリスト。対象ごとに 1 エントリで、指定した順に並びます |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`。`Processes` にはプロセスごとに 1 エントリが PID 順に入り、使用したモードの形式になります（`--short`、`--tree`、`--warnings`、`--env` の形式では `Target` が除かれ、完全なレポートでは `Target` が PID になります）。`Total` はフィルター適用前のすべてのプロセス数です。`Errors` には、読み取れなかったプロセス（`{PID, Command, Error}`）、何も見つからなかった対象（`{Target, Error}`）、または実行を開始できなかった理由が入ります。`Notes` には、アクセス権の不足により結果から漏れている可能性があるものが示されます |
-| `witr all --summary --json` | 同じ形式で、`Processes` の代わりに `Sources` が入ります。起動元ごとに 1 つの `{Type, Name, Count, PIDs, WarningPIDs, Commands}` です |
-| `witr all --summary --tree --json` | 同じ形式で、`Processes` の代わりに `Tree` が入ります。入れ子になった `{PID, Command, Source, Warnings, Children}` で、親が終了している箇所には `PPID` と `ParentExited` が付き、一致したプロセス同士をつなぐためだけに表示される祖先には `Context` が付きます |
+| `witr <target> --json` | 完全なレポート：`Target`、`Process`、`Ancestry`、`Source`、`Warnings`、`Notes` など。環境変数は含まれないため、必要なら `--env --json` を使います |
+| `--short`、`--tree`、`--warnings`、`--env` のいずれかと `--json` | レポートのその部分のみ |
+| 検索の失敗 | `{Target, Error}`。複数のプログラムが一致した場合は `Matches` も含まれます |
+| 複数の対象 | リスト。対象ごとに 1 エントリで、指定した順に並びます |
+| `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}`。`--summary` を付けると `Processes` の代わりに `Sources`、`--summary --tree` を付けると `Tree` が入ります |
+
+[JSON の形式](../docs/reference.md#json-shapes)に、すべての形式の完全な一覧があります。
 
 ---
 
 ## 9. 対応プラットフォーム
 
-- **Linux**（x86_64、arm64、loong64）- すべての機能に対応（`/proc`）。
-- **macOS**（x86_64、arm64）- `ps`、`lsof`、`netstat`、`sysctl`、`launchctl` を使用。
-- **Windows**（x86_64、arm64）- ネイティブの Win32 API（ToolHelp32、PSAPI、Service Control Manager）を使用。PowerShell や WMI には依存しません。
-- **FreeBSD**（x86_64、arm64）- カーネルのプロセステーブル（`kern.proc.*`、`kern.lockf`）を読み取り、`ps`、`sockstat`、`netstat`、`jls`、`service` を使用。
-
----
+- **Linux**：x86_64、arm64、loong64、32 ビット x86、32 ビット ARM（ARMv6 以降）
+- **macOS、Windows、FreeBSD**：x86_64、arm64
 
 ### 9.1 機能対応表
 
+#### すべてのシステムで共通
+
 | 機能 | Linux | macOS | Windows | FreeBSD | 備考 |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
-| **プロセスの指定** |
-| 名前で指定 | ✅ | ✅ | ✅ | ✅ | |
-| PID で指定 | ✅ | ✅ | ✅ | ✅ | |
-| ポートで指定 | ✅ | ✅ | ✅ | ✅ | |
-| ファイルで指定 | ✅ | ✅ | ✅ | ✅ | |
-| コンテナで指定 | ✅ | ✅ | ✅ | ✅ | ランタイムの CLI が PATH 上にある必要があります。 |
-| 複数／混在した入力 | ✅ | ✅ | ✅ | ✅ | |
-| 完全一致 | ✅ | ✅ | ✅ | ✅ | |
-| 完全なコマンドライン | ✅ | ✅ | ✅ | ✅ | |
-| プロセスの開始時刻 | ✅ | ✅ | ✅ | ✅ | |
-| 作業ディレクトリ | ✅ | ✅ | ✅ | ✅ | |
-| 環境変数 | ✅ | ⚠️ | ⚠️ | ✅ | macOS は自身のプログラム（`/bin/zsh`）の環境変数を非公開にします。Windows は保護されたプロセスの環境変数を管理者からも隠します。 |
-| **ネットワーク** |
-| 待ち受けポート | ✅ | ✅ | ✅ | ✅ | |
-| 接続（リモート側） | ✅ | ✅ | ✅ | ✅ | |
-| バインドアドレス | ✅ | ✅ | ✅ | ✅ | |
-| ポート → PID の解決 | ✅ | ✅ | ✅ | ✅ | |
-| ポート → コンテナへのフォールバック | ✅ | ✅ | ✅ | ✅ | PID 1 が保持するポート（ソケットアクティベーション）、コンテナのポートフォワーダー（`docker-proxy`、Docker Desktop、Podman、RootlessKit）が保持するポート、またはどのプロセスも保持していないポートは、その背後にあるサービスやコンテナまで追跡します。 |
-| **サービスの検出** |
-| サービスマネージャー | ✅ | ✅ | ✅ | ✅ | Linux：systemd、macOS：launchd、Windows：Services、FreeBSD：rc.d |
-| サービスの説明 | ✅ | ✅ | ✅ | ✅ | Linux：`Description`、macOS：`Comment`、Windows：`Display Name`、FreeBSD：`rc` ヘッダー |
-| 設定の取得元 | ✅ | ✅ | ✅ | ✅ | Linux：ユニットファイル、macOS：Plist、Windows：レジストリキー、FreeBSD：rc スクリプト |
-| ログの場所 | ✅ | ✅ | ✅ | ✅ | Linux：journalctl、macOS：launchd の出力ファイルまたは統合ログ、Windows：イベントビューアー、FreeBSD：`/var/log/messages`。コンテナと PM2 はすべての OS で対応。 |
-| スーパーバイザー | ✅ | ✅ | ✅ | ✅ | |
-| コンテナ | ✅ | ✅ | ✅ | ✅ | Docker（Compose を含む）、Podman、nerdctl、Kubernetes（crictl）、containerd。macOS と Linux では Colima、Linux では Incus、LXC、LXD、FreeBSD では jail、macOS では Apple の `container`。 |
-| SSH セッションの検出 | ✅ | ✅ | ✅ | ✅ | リモート IP と端末を検出します。 |
-| tmux/screen の検出 | ✅ | ✅ | ❌ | ✅ | 起動元にセッション名を表示します。 |
-| スケジュールの検出 | ✅ | ✅ | ❌ | ❌ | Linux：systemd タイマー、macOS：launchd の間隔／カレンダー。 |
-| 再起動回数 | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux では systemd サービス。コンテナは Docker、Podman、nerdctl、Kubernetes が動くすべての環境で対応。FreeBSD では、`--container` で検索した root の Podman コンテナのみ。 |
-| 終了した親の検出 | ✅ | ✅ | ⚠️ | ✅ | Windows では途切れた箇所を示しますが、ランチャーが日常的に終了するため警告は出しません。 |
-| Snap/Flatpak の検出 | ✅ | ❌ | ❌ | ❌ | |
-| **ヘルスと診断** |
-| CPU 使用率の検出 | ✅ | ✅ | ✅ | ✅ | |
-| メモリ使用量の検出 | ✅ | ✅ | ✅ | ✅ | |
-| ヘルスステータスの検出 | ✅ | ✅ | ✅ | ✅ | |
-| 開いているファイル／ハンドル | ✅ | ⚠️ | ⚠️ | ✅ | macOS と Windows：数のみ。 |
-| ファイルロック | ✅ | ✅ | ❌ | ✅ | macOS：フルディスクアクセスがない場合、プライバシー保護されたフォルダー（デスクトップ、書類、ダウンロード、iCloud）内、他のボリューム上、またはネットワークファイルシステム上のファイルは確認されず、その件数が注記されます。FreeBSD：13.2 以降。 |
-| 削除されたバイナリの検出 | ✅ | ✅ | ✅ | ✅ | 実行ファイルが存在しない場合に警告します。 |
-| ケーパビリティの警告 | ✅ | ❌ | ❌ | ❌ | root 以外のプロセスが持つ危険なケーパビリティについて警告します。 |
-| セキュリティコンテキスト | ✅ | ❌ | ✅ | ❌ | Linux：AppArmor プロファイルまたは SELinux コンテキスト、Windows：整合性レベル（elevated、system、low）。 |
-| **コンテキスト** |
-| Git リポジトリ／ブランチの検出 | ✅ | ✅ | ✅ | ✅ | |
-| **インタラクティブモード（TUI）** |
-| Processes タブ | ✅ | ✅ | ✅ | ✅ | |
-| Ports タブ | ✅ | ✅ | ✅ | ✅ | |
-| Containers タブ | ✅ | ✅ | ✅ | ✅ | |
-| Locks タブ | ✅ | ✅ | ❌ | ✅ | トグル（`a`）で開いているすべてのファイルを表示します。 |
-| プロセスの詳細 | ✅ | ✅ | ✅ | ✅ | |
-| プロセス操作 | ✅ | ✅ | ✅ | ✅ | Windows：Terminate は Kill と同じです。Renice では優先度クラスを設定します。 |
+| 名前、PID、ポート、ファイル、コンテナで検索 | ✅ | ✅ | ✅ | ✅ | 複数を自由に組み合わせて一度に指定できます |
+| すべてのプロセスを一度に説明（`witr all`） | ✅ | ✅ | ✅ | ✅ | |
+| 祖先、終了した親 | ✅ | ✅ | ✅ | ✅ | |
+| コマンドライン、開始時刻、作業ディレクトリ | ✅ | ✅ | ✅ | ✅ | |
+| Git リポジトリとブランチ | ✅ | ✅ | ✅ | ✅ | |
+| 待ち受けポート、接続 | ✅ | ✅ | ✅ | ✅ | |
+| コンテナの公開ポート | ✅ | ✅ | ✅ | ✅ | 背後にあるコンテナまで追跡します |
+| サービスマネージャー | ✅ | ✅ | ✅ | ✅ | systemd、launchd、Windows サービス、rc.d。ユニットファイル、plist、レジストリキー、rc スクリプトも表示します |
+| プロセスマネージャー | ✅ | ✅ | ✅ | ✅ | PM2、supervisord、runit、s6、NSSM など |
+| コンテナ | ✅ | ✅ | ✅ | ✅ | Docker、Podman、nerdctl、Kubernetes（crictl）はそれぞれのコマンドを使用。Linux と macOS では Colima、Linux では Incus、LXC、LXD、FreeBSD では jail、macOS では Apple の `container` |
+| SSH セッション | ✅ | ✅ | ✅ | ✅ | |
+| CPU、メモリ、ヘルスステータス | ✅ | ✅ | ✅ | ✅ | |
+| プロセスに課されている制限 | ✅ | ✅ | ✅ | ✅ | AppArmor または SELinux、App Sandbox と Hardened Runtime、整合性レベル、Capsicum と MAC ラベル |
+| 警告と注記、JSON 出力 | ✅ | ✅ | ✅ | ✅ | |
+| Processes、Ports、Containers タブ（TUI） | ✅ | ✅ | ✅ | ✅ | |
 
-**凡例**：✅ 完全対応 | ⚠️ 一部対応／制限あり | ❌ 非対応
+#### システムによって異なるもの
 
----
+| 機能 | Linux | macOS | Windows | FreeBSD | 備考 |
+|---------|:-----:|:-----:|:-------:|:-------:|-------|
+| cron ジョブ | ✅ | ✅ | ❌ | ✅ | |
+| スケジュール | ✅ | ✅ | ❌ | ❌ | systemd タイマー、launchd の間隔とカレンダー |
+| 再起動の設定 | ✅ | ✅ | ✅ | ❌ | systemd の `Restart=`、launchd の KeepAlive、Windows の回復操作。コンテナの再起動ポリシーはすべてのシステムで対応 |
+| 再起動回数 | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux では systemd サービス、コンテナはすべてのシステムで対応。FreeBSD では、`--container` で検索した root の Podman コンテナのみ |
+| ログの場所 | ✅ | ✅ | ⚠️ | ✅ | Windows：サービスはイベントビューアーを表示。プロセスが書き込むファイルは表示しません |
+| Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
+| tmux/screen のセッション名 | ✅ | ✅ | ❌ | ✅ | |
+| 環境変数 | ✅ | ⚠️ | ⚠️ | ✅ | macOS は自身のプログラムの環境変数を、Windows は保護されたプロセスの環境変数を非公開にします |
+| 昇格したケーパビリティ | ✅ | ❌ | ❌ | ❌ | |
+| 開いているファイル（`--verbose`） | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS：数と最初の 10 個。Windows と FreeBSD：数のみ |
+| ファイルロック、Locks タブ | ✅ | ✅ | ❌ | ✅ | macOS：一部のフォルダーにはフルディスクアクセスが必要。FreeBSD：13.2 以降 |
+| プロセス操作（TUI） | ✅ | ✅ | ⚠️ | ✅ | Windows：Terminate は Kill と同じで、ハングアップと割り込みはありません |
+
+✅ 完全対応 | ⚠️ 一部対応 | ❌ 非対応
 
 ### 9.2 権限に関する注意
 
-#### Linux/FreeBSD
-
-witr はシステムディレクトリを調べるため、昇格した権限が必要になる場合があります。
-
-期待した情報が表示されない場合は、sudo を付けて witr を実行してみてください。
+witr は root でなくても動作しますが、システムが他のユーザーのプロセスを witr から隠すことがあります。それが結果に影響する場合は、witr がその旨を示します（多くの場合は終了コード `3`）。`sudo` を付けて実行するか、Windows では**管理者**として開いたターミナルから実行すると、残りも表示されます。
 
 ```bash
 sudo witr [your arguments]
 ```
 
-root 権限のない Linux では、他のユーザーのプロセスが保持しているポートについて、どのユーザーのものかは表示されますが、プロセスは表示されません。また、自分が所有していないファイルを、自分から見えるどのプロセスも保持していない場合、witr は他のユーザーのプロセスが保持している可能性があると報告します（終了コード `3`）。FreeBSD では root でなくてもすべてのユーザーのソケットが表示されますが、`security.bsd.see_other_uids` または `see_other_gids` が 0 の場合と、jail の実行中に `see_jail_proc` が 0 の場合は例外です。その場合、witr はどのソケットが見えないかを報告し、終了コード `2` で終了します（sudo を使えば確認できます）。root で実行した場合、どのプロセスも保持していないポートは見つからないと報告されます（終了コード `2`）。WSL では、すべてのディストリビューションが 1 つのネットワークを共有しているため、これは通常、別のディストリビューション内のプロセスです。rootless の Podman や nerdctl のコンテナは、それを実行しているユーザーに属します。`sudo` で実行すると、witr は root のランタイムに加えてそのユーザーのランタイムにも問い合わせます。`sudo` を使わずに root として実行すると、rootless コンテナを実行しているすべてのユーザーのランタイムに問い合わせます。Podman に rootless モードがない FreeBSD では、witr は Podman を root としてのみ実行します。
+- **sudo で `witr: command not found` と表示される場合**：sudo は、witr のあるフォルダー（多くの場合 `~/go/bin`）を検索しません。フルパスを指定してください：`sudo "$(command -v witr)" [your arguments]`。
+- **コンテナ内**では、root でも通常は他のユーザーのプロセスを見られません。`--cap-add SYS_PTRACE` を付けてコンテナを起動してください。
+- **macOS** では、sudo を使っても一部のシステムプロセスの情報は非公開のままです。また macOS 27 は、署名し直した witr や、Homebrew でビルドされた tmux の中で実行した witr に対して、他のユーザーのソケットを隠します。その場合は witr がそのことを表示し、sudo を使えば見えます。
+- **sudo 使用時のコンテナ**：witr は、root の Podman や nerdctl だけでなく、ユーザー自身の rootless の Podman や nerdctl にも問い合わせます。
 
-コンテナ内の root は通常 `CAP_SYS_PTRACE` なしで動作するため、Linux は一般ユーザーに対するのと同じく、他のユーザーのプロセスの詳細を root にも見せません。この場合、witr は sudo ではなくそのケーパビリティを案内します（終了コード `3`）。witr がすべてのプロセスを見られるようにするには、`--cap-add SYS_PTRACE` を付けてコンテナを起動してください。
+> [!WARNING]
+> root 権限を任せられる相手でない限り、パスワードなしの `sudo` で witr を実行できるようにしないでください。インタラクティブモードでは、どのプロセスでも停止や一時停止ができるためです。
 
-#### macOS
-
-一部の操作には、昇格した権限が必要になる場合があります。
-
-```bash
-sudo witr [your arguments]
-```
-
-注：macOS のシステム整合性保護（SIP）により、sudo を使っても一部のシステムプロセスの詳細にアクセスできない場合があります。
-
-root でなくても、witr は macOS のソケットテーブルを自分で読み取るため、すべてのユーザーの待ち受けソケットを確認できます。ただし macOS 27 では、アドホック署名または自己署名しかされていない witr（`go install` や `go build` でビルドしたもの、または再署名したもの）、アドホック署名されたプログラム（Homebrew でビルドした tmux など）の下で実行された witr、Rosetta 上で動く Intel 版（arm64 版を使ってください）からは、それらが隠されます。その場合、witr は他のユーザーのソケットが隠されていると報告します（終了コード `3`）。また、macOS は自身のプログラム（`/bin/zsh` など）の環境変数を非公開にしており、`--env` ではその旨が表示されます。
-
-#### root で witr を実行する場合（Linux、macOS、FreeBSD）
-
-root として実行した場合、witr は `docker`、`crictl`、`tmux` などの補助プログラムを、root しか変更できないフォルダーにあるものに限って root として実行し、Homebrew のフォルダーやホームディレクトリにあるものは使いません。そのようなプログラムがない場合は、`sudo` を実行したユーザーとして実行します（`sudo` を使っていない場合は実行しません）。つまり Mac では、`sudo` の下でも Docker Desktop の `docker` はあなたのユーザーとして実行されます。あなたのコンテナがあるのはそちらです。
-
-root 権限を任せられる相手でない限り、パスワードなしの `sudo` で witr を実行できるようにしないでください。インタラクティブモードでは、どのプロセスでも停止や一時停止ができるためです。
-
-#### Windows
-
-他のユーザーのプロセスやシステムサービスの詳細を確認するには、ターミナルを**管理者**として実行してください。
-
-```powershell
-# 管理者として開いた PowerShell で実行
-.\witr.exe [your arguments]
-```
-
-Windows では UDP ソケットが接続済みかどうかが分からないため、Windows がクライアントに割り当てる範囲であるポート 49152 以上の UDP ソケットは、待ち受けとはみなされません（パブリックインターフェースの警告は出ず、`witr all --listening` にも一致しません）。
+各システムが何を隠すか、また witr が root としてヘルパープログラムをどのように実行するかは、[witr に見えるもの](../docs/reference.md#what-witr-can-see)を参照してください。
 
 ---
 

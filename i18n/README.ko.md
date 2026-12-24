@@ -22,9 +22,10 @@
 🖥️ [**`witr all`**](#69-모든-프로세스-witr-all)로 모든 프로세스를 한 번에 &nbsp;·&nbsp; 🤖 [**AI 에이전트**](#3-ai-코딩-에이전트에서-witr-사용하기)용 JSON과 스킬 &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-github-actions에서-witr-사용하기)에서 setup-witr
 
 ### 🎮 [**브라우저에서 witr 체험하기 →**](https://pranshuparmar.github.io/witr/?lang=ko)
-*가이드 튜토리얼이나 자유롭게 다뤄 보는 샌드박스에서 시뮬레이션된 Linux 머신을 조사해 볼 수 있습니다. 설치는 필요 없습니다.*
+*가이드 튜토리얼이나 자유롭게 다뤄 보는 샌드박스에서 시뮬레이션된 Linux 머신을 조사해 볼 수 있습니다. 설치는 필요 없습니다.*<br>
+*또는 [**브라우저 탭 안에서 돌아가는 실제 Linux 머신**](https://pranshuparmar.github.io/tabserver/?machine=witr)에서 진짜 witr를 실행해 보세요.*
 
-<a href="https://pranshuparmar.github.io/witr/?lang=ko"><img width="1232" alt="witr의 대화형 TUI, 리스닝 중인 모든 프로세스와 그 프로세스를 계속 실행시키는 주체를 설명하는 witr all --listening --summary --tree, 포트를 PM2를 거쳐 node까지 추적하는 witr --port 5000 --short" src="https://github.com/user-attachments/assets/4cfd8662-eeff-4263-b965-61df5e9b0f36" /></a>
+<a href="https://pranshuparmar.github.io/witr/?lang=ko"><img width="1232" alt="witr의 대화형 TUI, 리스닝 중인 각 프로세스를 무엇이 시작했는지 보여 주는 witr all --listening --summary --tree, 포트를 PM2를 거쳐 node까지 추적하는 witr --port 5000 --short, setup-witr를 사용하는 GitHub Actions 워크플로" src="https://github.com/user-attachments/assets/cd3beeca-6a89-4477-a6b7-9522b3160a25" /></a>
 
 </div>
 
@@ -46,15 +47,15 @@
 
 > **이건 왜 실행 중일까요?**
 
-시스템에서 무언가가 실행 중이라면, 그것이 프로세스든 서비스든 포트에 바인딩된 무언가든 언제나 원인이 있습니다. 그 원인은 간접적이거나 잘 드러나지 않는 경우가 많고, 슈퍼바이저, 컨테이너, 서비스, 셸 같은 여러 계층에 걸쳐 흩어져 있기도 합니다.
+시스템에서 무언가가 실행 중이라면 언제나 원인이 있습니다. 그 원인은 간접적이거나 슈퍼바이저, 컨테이너, 서비스, 셸에 걸쳐 흩어져 있는 경우가 많습니다.
 
-기존 도구(`ps`, `top`, `lsof`, `ss`, `systemctl`, `docker ps`)는 상태와 메타데이터를 보여 줍니다. 이 도구들은 *무엇이* 실행 중인지는 보여 주지만, *왜* 실행 중인지는 사용자가 여러 도구의 출력을 직접 맞춰 보며 추론하도록 남겨 둡니다.
+기존 도구(`ps`, `top`, `lsof`, `ss`, `systemctl`, `docker ps`)는 *무엇이* 실행 중인지는 보여 주지만, *왜* 실행 중인지는 사용자가 여러 출력을 맞춰 보며 직접 알아내야 합니다.
 
-**witr**는 그 인과 관계를 명확하게 드러냅니다. 포트, 서비스, 컨테이너, 파일은 모두 **PID**로 연결되며, witr는 다음 질문에 답합니다.
+**witr**는 그 원인을 명확하게 드러냅니다. 포트, 서비스, 컨테이너, 파일은 모두 **PID**로 연결되며, witr는 다음 질문에 답합니다.
 
 1. 무엇이 실행 중인가?
-2. 어떻게 시작되었는가?
-3. 무엇이 계속 실행시키고 있는가?
+2. 무엇이 시작했는가?
+3. 무엇이 관리하는가?
 4. 어떤 컨텍스트에 속해 있는가?
 5. 이 시스템에서 그 밖에 무엇이 실행 중이며, 그 이유는 무엇인가?
 
@@ -69,6 +70,8 @@ witr all --summary --tree # 머신의 모든 프로세스와 각각이 실행되
 witr --port 8080 --json   # 같은 답을 스크립트와 AI 에이전트용으로
 witr                      # 대화형 TUI에서 전체 둘러보기
 ```
+
+witr는 정보를 읽기만 하며, 텔레메트리도 없습니다. 프로세스를 중지하거나 변경하는 것은 대화형 모드에서 사용자가 직접 지시할 때뿐입니다.
 
 > 📖 witr가 어떻게 탄생했는지 궁금하신가요? [이야기를 읽어 보세요](https://medium.com/@pranshu.parmar/witr-why-is-this-running-a9a97cbedd18).
 
@@ -98,7 +101,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 스크립트는 다음 작업을 수행합니다.
 - 운영 체제 감지 (`linux`, `darwin` 또는 `freebsd`)
-- CPU 아키텍처 감지 (`amd64`, `arm64`, Linux에서는 `loong64`)
+- CPU 아키텍처 감지 (`amd64` 또는 `arm64`, Linux에서는 `loong64`, 32비트 x86용 `386`, ARMv7을 포함한 32비트 ARM용 `armv6`도 지원)
 - 최신 릴리스 바이너리와 man 페이지 다운로드
 - 릴리스의 `SHA256SUMS`로 검증하고, 일치하지 않으면 중단
 - `/usr/local/bin/witr`에 설치
@@ -141,7 +144,19 @@ irm https://raw.githubusercontent.com/pranshuparmar/witr/main/install.ps1 | iex
 <br>
 
 
-공식 Debian 및 Ubuntu 저장소(Ubuntu 26.04 이상, Debian sid 이후)는 물론 Kali Linux, Devuan, Raspbian 같은 파생 배포판에서도 **witr**를 설치할 수 있습니다.
+새 릴리스가 바로 올라오는 witr 자체 apt 저장소에서 **witr**를 설치합니다(Debian 11 이상, Ubuntu 20.04 이상 및 파생 배포판; amd64, arm64, loong64, i386, armhf).
+
+```bash
+sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc
+sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources
+sudo apt update
+sudo apt install witr
+```
+
+이후에는 `sudo apt upgrade`로 최신 상태를 유지할 수 있습니다. 이 저장소는 witr의 GitHub 릴리스에 포함되어 있으며 최신 버전만 제공합니다. apt는 다운로드한 각 파일을 릴리스의 서명된 패키지 목록과 대조해 검증합니다.
+
+Debian과 Ubuntu도 자체적으로 **witr**를 패키징하며(Ubuntu 26.04 이상, Debian testing 및 sid), Kali Linux, Devuan, Raspbian 같은 파생 배포판도 마찬가지입니다. 배포판 릴리스는 출시 당시의 버전을 그대로 유지하므로, 이쪽은 여러 버전 뒤처져 있을 수 있습니다.
 
 ```bash
 sudo apt install witr
@@ -402,7 +417,7 @@ pkgm install witr
 <summary><strong>사전 빌드 패키지 (deb, rpm, apk)</strong></summary>
 <br>
 
-**witr**는 주요 Linux 배포판용 네이티브 패키지를 제공합니다. [GitHub 릴리스 페이지](https://github.com/pranshuparmar/witr/releases/latest)에 amd64, arm64, loong64용 `.deb`, `.rpm`, `.apk` 파일이 있습니다. 파일 이름에 버전이 들어 있으므로, 아래 명령은 릴리스의 `SHA256SUMS`에서 최신 파일 이름을 찾은 다음 다운로드한 파일을 그것으로 검증합니다.
+**witr**는 주요 Linux 배포판용 네이티브 패키지를 제공합니다. [GitHub 릴리스 페이지](https://github.com/pranshuparmar/witr/releases/latest)에 amd64, arm64, loong64, 32비트 x86(`386`), 32비트 ARM(`armv6`, ARMv7에서도 실행됨)용 `.deb`, `.rpm`, `.apk` 파일이 있습니다. 파일 이름에 버전이 들어 있으므로, 아래 명령은 릴리스의 `SHA256SUMS`에서 최신 파일 이름을 찾은 다음 다운로드한 파일을 그것으로 검증합니다.
 
 ```bash
 FORMAT=deb   # deb, rpm 또는 apk
@@ -410,6 +425,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -431,6 +447,11 @@ grep " ${PKG}\$" SHA256SUMS | sha256sum -c -
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+32비트 ARM 및 x86의 경우:
+
+- 최신 모델에서 실행되는 32비트 Raspberry Pi OS처럼, 32비트 시스템이 64비트 커널에서 실행될 수 있습니다. 이때 `uname -m`은 커널의 아키텍처를 알려 주므로 `ARCH="armv6"` 또는 `ARCH="386"`을 직접 설정하세요.
+- Alpine은 자신의 아키텍처와 정확히 일치하는 패키지만 받아들이므로, ARMv7용 Alpine은 `armv6` 패키지를 거부합니다. 이 경우에는 설치 스크립트를 사용하세요.
 </details>
 
 ---
@@ -465,6 +486,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. 바이너리(SHA256SUMS에 나열된 이름 그대로)와 SHA256SUMS 다운로드
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -492,6 +514,8 @@ done
 # 6. 정리
 rm SHA256SUMS
 ```
+
+witr를 직접 만든 제품 등에 포함해 배포한다면 같은 릴리스의 `witr-licenses.txt`도 함께 배포하세요. 이 파일에는 witr와 witr에 포함된 모든 구성 요소의 라이선스 전문이 들어 있습니다. 패키지와 Windows zip에는 이미 포함되어 있습니다.
 
 **Windows (PowerShell)**
 
@@ -634,15 +658,24 @@ witr completion fish > ~/.config/fish/completions/witr.fish
 **PowerShell**
 ```powershell
 witr completion powershell | Out-String | Invoke-Expression
-# 영구적으로 적용하려면 위 줄을 $PROFILE에 추가하세요
+# 영구적으로 적용하려면:
+if (!(Test-Path $PROFILE)) { New-Item -ItemType File -Path $PROFILE -Force }
+Add-Content $PROFILE 'witr completion powershell | Out-String | Invoke-Expression'
 ```
+
+그 후 새 창에서 스크립트를 실행할 수 없다는 메시지가 나오면 `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`로 자신의 프로필이 실행되도록 허용하세요.
 </details>
 
 <details>
 <summary><strong>제거</strong></summary>
 <br>
 
-패키지 관리자(Homebrew, Conda 등)로 설치했다면 해당 패키지 관리자의 제거 명령을 사용하세요(예: `brew uninstall witr`).
+패키지 관리자(Homebrew, Conda 등)로 설치했다면 해당 패키지 관리자의 제거 명령을 사용하세요(예: `brew uninstall witr`). witr의 apt 저장소를 사용했다면 저장소 파일 두 개도 함께 제거합니다.
+
+```bash
+sudo apt remove witr
+sudo rm -f /etc/apt/sources.list.d/witr.sources /etc/apt/keyrings/witr.asc
+```
 
 스크립트나 수동으로 설치한 **witr**를 완전히 제거하려면 다음을 실행합니다.
 
@@ -671,10 +704,11 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 ## 3. AI 코딩 에이전트에서 witr 사용하기
 
-AI 코딩 에이전트(Claude Code, Codex, Cursor 등)는 이미 사용 중인 포트, 남아 있는 개발 서버, 정체를 알기 어려운 컨테이너에 자주 부딪히며, 그럴 때마다 `lsof`, `ps`, `netstat`, `docker ps`를 줄줄이 실행해 가며 문제를 해결하곤 합니다. witr는 같은 질문에 명령 하나로 답하며, 다음 두 가지 덕분에 에이전트가 쉽게 사용할 수 있습니다.
+AI 코딩 에이전트(Claude Code, Codex, Cursor 등)는 이미 사용 중인 포트, 남아 있는 개발 서버, 정체를 알기 어려운 컨테이너에 자주 부딪히며, 원인을 알아내려고 `lsof`, `ps`, `netstat`, `docker ps`를 줄줄이 실행하곤 합니다. witr는 명령 하나로 답합니다.
 
-- **`--json`** 옵션은 전체 보고서(프로세스, 조상 체인, 프로세스를 시작한 소스, 모든 경고)를 출력하고, 조회에 실패하면 `{Target, Error}`를 출력합니다. `witr all --json`은 모든 프로세스, 또는 이름이나 필터에 일치하는 모든 프로세스에 대해 같은 작업을 한 번에 수행합니다. 모든 출력 형식은 [8.3 JSON 출력](#83-json-출력)에 정리되어 있습니다.
-- **종료 코드**는 텍스트를 파싱하지 않아도 무슨 일이 일어났는지 알려 줍니다([8.1 종료 코드](#81-종료-코드) 참고). 종료 코드 `1`은 프로세스를 찾았고 경고가 있다는 뜻이며, 실패가 아닙니다.
+- **`--json`** 옵션은 전체 보고서를 출력하고, 조회에 실패하면 `{Target, Error}`를 출력합니다. `witr all --json`은 모든 프로세스, 또는 이름이나 필터에 일치하는 모든 프로세스에 대해 같은 작업을 수행합니다. [8.3 JSON 출력](#83-json-출력)을 참고하세요.
+- **종료 코드**는 텍스트를 파싱하지 않아도 무슨 일이 일어났는지 알려 줍니다. 종료 코드 `1`은 프로세스를 찾았고 경고가 있다는 뜻이며, witr가 실패했다는 뜻이 아닙니다. [8.1 종료 코드](#81-종료-코드)를 참고하세요.
+- **에이전트용 문서:** [llms.txt](../llms.txt)에는 모든 페이지가 일반 Markdown 형식으로 나열되어 있고, [witr 상세 설명](../docs/reference.md)에는 정확한 규칙, 모든 JSON 형식, 각 시스템이 숨기는 정보가 정리되어 있습니다.
 
 프로젝트의 에이전트 지침(`AGENTS.md`, `CLAUDE.md` 등)에 다음과 같은 짧은 메모를 추가하세요.
 
@@ -708,9 +742,9 @@ options.
 
 ## 4. GitHub Actions에서 witr 사용하기&nbsp;[![setup-witr 액션](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square)](https://github.com/marketplace/actions/setup-witr)
 
-CI 작업은 witr가 명령 하나로 설명할 수 있는 이유로 실패하는 경우가 많습니다. 서비스 컨테이너나 이전 단계에서 실행된 채 남은 서버가 이미 포트를 차지하고 있거나, 셀프 호스티드 러너에 프로세스가 쌓이거나, 빌드가 예상치 못한 무언가를 실행하는 경우입니다.
+CI 작업은 witr가 명령 하나로 설명할 수 있는 이유로 실패하는 경우가 많습니다. 이전 단계의 서버가 아직 포트를 점유하고 있거나, 셀프 호스티드 러너에 프로세스가 쌓이는 경우입니다.
 
-[setup-witr](https://github.com/pranshuparmar/setup-witr)는 Linux, macOS, Windows 러너에 witr를 설치하며, 릴리스의 체크섬으로 검증하며, 0.4.0부터는 빌드 증명으로도 검증합니다. 예를 들어 단계가 실패했을 때 사용 중인 포트를 설명하려면 다음과 같이 합니다.
+[setup-witr](https://github.com/pranshuparmar/setup-witr)는 Linux, macOS, Windows 러너에 witr를 설치하고 검증합니다. 예를 들어 단계가 실패했을 때 사용 중인 포트를 설명하려면 다음과 같이 합니다.
 
 ```yaml
 steps:
@@ -725,7 +759,7 @@ steps:
 
 `|| true`는 witr 자체의 종료 코드 때문에 단계가 실패하지 않도록 합니다([8.1 종료 코드](#81-종료-코드) 참고).
 
-셀프 호스티드 러너에서는 `witr all`로 작업이 실행 상태로 남겨 둔 프로세스와 각 프로세스가 아직 남아 있는 이유를 확인할 수 있습니다. `witr all`은 실행되기만 하면 항상 0으로 종료하므로 `|| true`가 필요 없습니다.
+셀프 호스티드 러너에서는 `witr all`로 작업이 실행 상태로 남겨 둔 프로세스와 각 프로세스를 무엇이 시작했는지 확인할 수 있습니다. 이 명령은 실행되기만 하면 항상 0으로 종료하므로 `|| true`가 필요 없습니다.
 
 ```yaml
 steps:
@@ -738,41 +772,40 @@ steps:
     run: witr all --user "$(id -un)" --since 30m --short
 ```
 
-setup-witr의 README에는 작업 결과와 함께 모든 프로세스의 스냅샷을 보관하는 방법 등 더 많은 활용 예가 있습니다.
+[setup-witr의 README](https://github.com/pranshuparmar/setup-witr#recipes)에는 작업 결과와 함께 모든 프로세스의 스냅샷을 보관하는 방법 등 더 많은 활용 예가 있습니다.
 
 ---
 
 ## 5. 대화형 모드 (TUI)
 
-`witr`를 인수 없이 실행하거나 `-i`와 함께 실행하면 프로세스, 포트, 컨테이너, 파일 잠금 탭이 있는 실시간 터미널 대시보드가 열립니다(Windows에는 Locks 탭이 없습니다). 대상을 함께 지정하면 그 대상에 초점을 맞춘 상태로 열립니다. `witr -i -p 1234`는 해당 PID를 선택하고, `witr -i nginx`는 프로세스 목록을 필터링하며, `-o 5432`, `-c web`, `-f /path`는 각각 Ports, Containers, Locks 탭을 해당 대상으로 필터링한 상태로 엽니다.
+`witr`를 인수 없이 실행하거나 `-i`와 함께 실행하면 실시간 터미널 대시보드가 열립니다. 대상을 함께 지정하면 그 대상이 바로 열립니다: `witr -i nginx`, `witr -i --port 5432`, `witr -i --container web`, `witr -i --file <path>`.
 
-### 주요 기능:
-- **Processes 탭**: 모든 프로세스를 실시간으로 정렬하고 필터링할 수 있는 목록이며, 강조 표시된 프로세스의 조상을 사이드 패널에 보여 줍니다.
-- **Ports 탭**: 리스닝 중인 포트(`a`를 누르면 모든 포트)와 그 포트를 소유한 프로세스를 사이드 패널에 보여 줍니다. Enter를 누르면 소유 프로세스나, 포트가 게시된 대상 컨테이너가 열립니다.
-- **Containers 탭**: witr가 찾은 모든 런타임(Docker, Podman, nerdctl, Kubernetes, Incus, LXC, LXD, FreeBSD jail, Apple의 `container`)에서 실행 중인 컨테이너를 하나의 목록으로 보여 주며, 각 컨테이너의 상세 보기를 제공합니다.
-- **Locks 탭**: 시스템 전체의 파일 잠금을 보여 줍니다. `a`를 누르면 열려 있는 모든 파일이 추가됩니다. sudo 없이 실행해 다른 사용자의 잠금을 볼 수 없는 경우처럼 스캔이 다루지 못한 범위는 안내 문구로 알려 줍니다.
-- **프로세스 상세 정보**: 전체 조상 트리, 자식 프로세스, 환경 변수, 작업 디렉터리, 소켓, 열린 파일 등을 보여 줍니다.
-- **프로세스 작업**: 목록이나 상세 화면에서(`a`) 프로세스를 강제 종료(kill), 종료(terminate), 일시 중지, 재개하거나 우선순위를 변경(renice)할 수 있습니다. 확인 창에는 대상 프로세스가 먼저 정확히 표시됩니다. witr는 자기 자신이나, 자신을 실행한 셸, `sudo`, tmux, 터미널에는 작업을 수행하지 않습니다.
-- **적응형 테마**: 터미널 배경이 밝은지 어두운지에 따라 색상이 바뀝니다. `NO_COLOR` 또는 `--no-color`로 색상을 끌 수 있습니다.
-- **자동 새로 고침**: 모든 탭이 3초마다 자동으로 새로 고쳐지며, 부하가 높으면 간격을 늘립니다.
+- **Processes:** 모든 프로세스를 정렬하고 검색할 수 있는 목록이며, 강조 표시된 프로세스의 소스와 조상을 옆에 보여 줍니다.
+- **Ports:** 리스닝 중인 포트와 그 포트를 소유한 프로세스를 보여 줍니다. `a`를 누르면 모든 소켓이 표시됩니다.
+- **Containers:** witr가 찾은 모든 런타임에서 실행 중인 컨테이너를 하나의 목록으로 보여 줍니다.
+- **Locks:** 시스템 전체의 파일 잠금을 보여 줍니다. `a`를 누르면 열려 있는 모든 파일이 추가됩니다. Windows에서는 제공되지 않습니다.
+- **상세 정보:** Enter를 누르면 자식 프로세스, 열린 파일, 환경 변수가 포함된 전체 보고서가 열립니다.
+- **작업:** 프로세스를 강제 종료(kill), 종료(terminate), 행업(hang up), 인터럽트(interrupt), 일시 중지, 재개하거나 우선순위를 변경(renice)할 수 있습니다. 실행하기 전에 대상 프로세스를 표시하는 확인 창이 나타납니다. witr는 자기 자신이나 자신을 실행한 셸과 터미널에는 작업을 수행하지 않습니다. Windows에는 행업과 인터럽트가 없습니다.
+
+모든 탭은 3초마다 자동으로 새로 고쳐지며, 머신의 부하가 높아 따라가지 못하면 간격이 늘어납니다. 색상은 터미널 배경이 밝은지 어두운지에 따라 바뀝니다.
 
 ### 단축키
 
 | 위치 | 키 |
 |-------|------|
-| 어디서나 | `1`–`4`로 탭 전환(Windows에서는 `1`–`3`); `/`로 현재 탭에서 검색(Enter 또는 Esc로 검색 상자에서 나감); `q` 또는 Esc로 종료(Ctrl+C는 언제나 종료) |
-| 목록 | ↑/↓로 이동; Enter로 강조 표시된 프로세스, 포트의 소유 프로세스 또는 컨테이너 열기; Tab, Shift+Tab, ←/→ 또는 `h`/`l`로 목록과 사이드 패널 사이 이동(Processes 및 Ports 탭); `a`로 작업 메뉴 열기(Processes), LISTEN/ALL 전환(Ports) 또는 열린 모든 파일 표시 전환(Locks) |
+| 어디서나 | `1`–`4`로 탭 전환(Windows에서는 `1`–`3`); `/`로 현재 탭에서 검색, 입력한 단어가 순서와 관계없이 모두 들어 있는 행을 찾음(`python 8000`); `q` 또는 Esc로 뒤로 가거나 종료; Ctrl+C는 언제나 종료 |
+| 목록 | ↑/↓ 또는 `j`/`k`로 이동; Enter로 행 열기; Tab, ←/→ 또는 `h`/`l`로 목록과 사이드 패널 사이 이동; `a`로 작업 메뉴 열기(Processes), 모든 소켓 표시(Ports) 또는 열린 파일 표시(Locks) |
 | 정렬 (한 번 더 누르면 역순) | Processes: `p` PID, `n` 이름, `u` 사용자, `c` CPU, `m` 메모리, `t` 시작 시간 · Ports: `p` 포트, `t` 프로토콜, `n` 주소, `s` 상태 · Containers: `i` ID, `n` 이름, `r` 런타임, `g` 이미지, `s` 상태 · Locks: `p` PID, `n` 프로세스, `t` 유형, `m` 모드, `f` 경로 |
-| 프로세스 상세 정보 | ↑/↓로 스크롤; ←/→, `h`/`l` 또는 Tab으로 상세 정보와 환경 변수 사이 전환; `a`로 작업 메뉴 열기; Esc, `q` 또는 Backspace로 뒤로 가기 |
-| 작업 (`a`를 누른 뒤) | `k` 강제 종료(kill), `t` 종료(terminate), `p` 일시 중지, `r` 재개, `n` 우선순위 변경(renice); 그다음 `y`로 확인, `n` 또는 Esc로 취소. 우선순위 변경은 대신 nice 값(−20~19)을 입력받으며, Enter로 적용하고 Esc로 취소 |
+| 프로세스 상세 정보 | ↑/↓로 스크롤; Tab, ←/→ 또는 `h`/`l`로 보고서와 환경 변수 사이 전환; `a`로 작업 메뉴 열기 |
+| 작업 (`a`를 누른 뒤) | `k` 강제 종료(kill), `t` 종료(terminate), `h` 행업(SIGHUP), `i` 인터럽트(SIGINT, Ctrl+C와 동일), `p` 일시 중지, `r` 재개, `n` 우선순위 변경(renice); 그다음 `y`로 확인, `n` 또는 Esc로 취소. 우선순위 변경은 대신 nice 값(−20~19)을 입력받음 |
 
-마우스도 사용할 수 있습니다. 행을 클릭하면 선택하고, 더블클릭하면 열고, 열 머리글을 클릭하면 정렬하며, 휠로 스크롤합니다.
+마우스도 사용할 수 있습니다. 클릭하면 선택하고, 더블클릭하면 열고, 열 머리글을 클릭하면 정렬합니다.
 
 ---
 
 ## 6. 출력 예시
 
-> 💡 직접 해 보면서 배우고 싶으신가요? 이 예시들은 [대화형 브라우저 튜토리얼](https://pranshuparmar.github.io/witr/?lang=ko)의 시뮬레이션 머신에서 가져온 것으로, 설치 없이 직접 실행해 볼 수 있습니다.
+> 💡 직접 해 보면서 배우고 싶으신가요? 이 예시들은 [대화형 브라우저 튜토리얼](https://pranshuparmar.github.io/witr/?lang=ko)의 시뮬레이션 머신에서 가져온 것으로, 그곳에서 직접 실행해 볼 수 있습니다. 진짜 witr를 써 보려면 [브라우저 탭 안에서 돌아가는 실제 Linux 머신](https://pranshuparmar.github.io/tabserver/?machine=witr)을 이용하세요.
 
 ### 6.1 이름으로 조회
 
@@ -792,7 +825,7 @@ Why It Exists :
   systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
 
 Source      : pm2 (supervisor)
-Description : Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service
 Logs        : pm2 logs
 
 Working Dir : /srv/expense-manager
@@ -831,7 +864,7 @@ systemd (pid 1)
           └─ ngrok (pid 14290)
 ```
 
-참고: *트리 보기에는 대상의 직계 자식 프로세스(최대 10개)가 포함되며, 대상 프로세스가 강조 표시됩니다.*
+트리에는 대상의 직계 자식 프로세스(최대 10개)가 포함됩니다.
 
 ---
 
@@ -844,14 +877,10 @@ witr ssh
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711)
+[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
     sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
 [2] ssh (pid 27311)
     ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[3] sshd (pid 40122)
-    sshd: deploy [priv]
-[4] sshd (pid 40140)
-    sshd: deploy@pts/0
 
 Re-run with:
   witr --pid <pid>
@@ -860,7 +889,16 @@ Or explain every match:
   witr all ssh
 ```
 
-이름은 부분 문자열로 일치하므로 `ssh`로 검색하면 모든 `sshd`도 함께 찾습니다. `witr ssh -x`는 전체 이름(또는 전체 인수)이 일치하는 경우만 찾고, `witr all ssh`는 일치하는 모든 프로세스를 설명합니다([6.9](#69-모든-프로세스-witr-all) 참고).
+witr는 일치하는 항목이 서로 다른 프로그램일 때만 하나를 고르라고 합니다. 서버가 워커를 시작하는 경우처럼 그중 하나가 나머지를 시작했다면, 그 프로세스를 설명하고 나머지는 함께 나열합니다.
+
+```
+Process     : nginx (pid 1201)
+Also matched: 2 nginx processes under it (pid 1202, 1203)
+```
+
+`--port`와 `--file`도 마찬가지입니다. `witr all nginx`는 각각을 모두 설명합니다.
+
+이름은 부분 문자열로 일치하므로 `ssh`로 검색하면 모든 `sshd`도 함께 찾습니다. `witr ssh -x`는 전체 이름이 일치하는 경우만 찾습니다. 정확한 규칙은 [프로세스 찾기](../docs/reference.md#finding-a-process)에 있습니다.
 
 ---
 
@@ -885,9 +923,11 @@ Source      : apt-daily-upgrade.service (systemd)
 Description : Daily apt upgrade and clean activities
 Unit File   : /lib/systemd/system/apt-daily-upgrade.service
 Logs        : journalctl -u apt-daily-upgrade.service
+
+Notes       : running as root
 ```
 
-`--file` 옵션은 파일을 열어 둔 프로세스를 찾습니다. 잠금 파일, 로그, 명명된 파이프, 또는 Unix 소켓 뒤의 서버(클라이언트가 아니라 서버와 서버가 수락한 연결)를 찾을 수 있습니다.
+`--file` 옵션은 파일을 열어 둔 프로세스를 찾습니다. 잠금 파일, 로그, 실행 중인 프로그램("Text file busy" 오류의 원인), 또는 Unix 소켓 뒤의 서버를 찾을 수 있습니다.
 
 ---
 
@@ -919,9 +959,7 @@ Logs        : docker logs expense-manager-api-1
 
 Working Dir : /app
 
-Warnings    :
-  • Process is running as root
-  • Container has no healthcheck configured
+Notes       : running as root, no container healthcheck
 ```
 
 witr가 찾은 모든 런타임에서 이름, ID, 이미지, 명령, Compose 프로젝트/서비스로 컨테이너를 조회합니다. 컨테이너가 VM 안에서 실행되는 경우(Docker Desktop, Podman 머신, Apple의 `container`) witr는 런타임이 보는 컨테이너 정보를 대신 보여 줍니다.
@@ -954,24 +992,33 @@ Process     : python3 (pid 8123)
 ...
 ```
 
-대상 플래그는 반복하거나 섞어 쓸 수 있고, 결과는 입력한 순서대로 표시되며, 모든 출력 모드를 여러 대상과 함께 사용할 수 있습니다. 실패한 대상은 자신의 섹션에 오류를 표시합니다.
+대상 플래그는 반복하거나 섞어 쓸 수 있고, 모든 출력 모드를 여러 대상과 함께 사용할 수 있습니다. 실패한 대상은 자신의 섹션에 오류를 표시합니다.
 
 ---
 
 ### 6.8 경고, 상세 출력, JSON
 
-기본 보고서의 마지막에는 경고가 표시됩니다(6.6 참고). `--warnings` 옵션은 경고만 보여 줍니다.
+기본 보고서의 마지막에는 참고 사항(Notes)과 경고(Warnings)가 있으면 표시됩니다. 참고 사항은 root로 실행 중이라는 것처럼(6.6 참고) 알아 둘 만하지만 많은 프로세스에서 정상적으로 나타나는 사실입니다. 경고는 무언가 잘못되었다는 신호이며, 경고가 있으면 witr는 `1`로 종료합니다. `--warnings` 옵션은 이 두 가지만 보여 줍니다.
 
 ```bash
-witr --pid 8123 --warnings
+witr --pid 5034 --pid 8123 --warnings
 ```
 
 ```
+----- [pid: 5034] -----
+Process     : PM2 v5.3.1: God (pid 5034)
+Command     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+Warnings    :
+  • Process is running from a deleted binary (potential library injection or pending update)
+
+----- [pid: 8123] -----
 Process     : python3 (pid 8123)
 Command     : python3 -m http.server 8000
-Warnings    :
-  • Process is listening on a public interface
+Warnings    : No warnings.
+Notes       : listening on all interfaces
 ```
+
+이 예시에서는 PM2가 실행되는 동안 Node.js가 업데이트되었기 때문에, PM2는 아직 이전 실행 파일로 돌아가고 있습니다.
 
 <details>
 <summary><strong><code>--verbose</code></strong>: 기본 보고서에 CPU, 메모리, I/O, 열린 파일과 잠금, 파일 디스크립터, 스레드, 자식 프로세스 정보를 추가합니다</summary>
@@ -1040,7 +1087,7 @@ witr --port 5000 --json
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Kept running by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
     "UnitFile": "",
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
@@ -1050,14 +1097,14 @@ witr --port 5000 --json
 }
 ```
 
-모든 JSON 출력 형식은 [8.3 JSON 출력](#83-json-출력)에 정리되어 있습니다.
+스크립트에서 무엇에 의존해도 되는지는 [8.3 JSON 출력](#83-json-출력)에 정리되어 있습니다.
 </details>
 
 ---
 
 ### 6.9 모든 프로세스 (`witr all`)
 
-`witr all`은 특정 시점에 실행 중인 모든 프로세스를, witr가 프로세스 하나에 대해 제공하는 것과 같은 답으로 설명합니다. 이름과 필터로 일치하는 프로세스만 추려 낼 수 있으며, 모든 출력 모드를 함께 사용할 수 있습니다. `--summary`는 각 프로세스를 계속 실행시키는 주체별로 묶어 머신 전체를 한눈에 보여 줍니다.
+`witr all`은 특정 시점에 실행 중인 모든 프로세스, 또는 이름이나 필터에 일치하는 모든 프로세스를 설명합니다. `--summary`는 각 프로세스를 무엇이 시작했는지에 따라 묶어 머신 전체를 한눈에 보여 줍니다.
 
 ```bash
 witr all --summary
@@ -1075,25 +1122,25 @@ systemd · 20 processes
   apt-daily-upgrade.service       1  unattended-upgr
   cron.service                    1  cron
   docker.service                  1  dockerd
-  pm2-deploy.service              1  PM2 v5.3.1: God
+  pm2-deploy.service              1  PM2 v5.3.1: God  ⚠ 1
   systemd-journald.service        1  systemd-journald
   systemd-logind.service          1  systemd-logind
-shell · 2 processes
-  bash                            2  python3, ngrok  ⚠ 1
+ssh · 3 processes
+  sshd                            3  python3, ngrok, bash
 container · 1 process
-  expense-manager-api-1 (docker)  1  gunicorn  ⚠ 1
+  expense-manager-api-1 (docker)  1  gunicorn
 init · 1 process
   systemd                         1  systemd
-ssh · 1 process
-  sshd                            1  bash
 supervisor · 1 process
   pm2                             1  node
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
 
-`--summary --tree`는 모든 프로세스를 하나의 트리로 그리며, 프로세스를 시작한 주체가 바뀌는 지점마다 레이블을 붙입니다.
+<details>
+<summary><strong><code>--summary --tree</code></strong>: 모든 프로세스를 하나의 트리로 그리고, 무엇이 시작했는지 레이블로 표시합니다</summary>
+<br>
 
 ```bash
 witr all --summary --tree
@@ -1110,8 +1157,8 @@ systemd (pid 1)  init: systemd
 │  └─ sshd (pid 40122)
 │     └─ sshd (pid 40140)
 │        └─ bash (pid 40141)  ssh: sshd
-│           ├─ python3 (pid 8123)  shell: bash  ⚠ 1
-│           └─ ngrok (pid 14290)  shell: bash
+│           ├─ python3 (pid 8123)
+│           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
 │  ├─ nginx (pid 1202)
 │  └─ nginx (pid 1203)
@@ -1122,8 +1169,8 @@ systemd (pid 1)  init: systemd
 │  ├─ postgres (pid 2012)
 │  └─ postgres (pid 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
-│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)  ⚠ 2
-├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service
+│  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
+├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
 ├─ ? (original parent exited)
 │  └─ rsync (pid 27310)  systemd: session-3.scope
@@ -1131,13 +1178,14 @@ systemd (pid 1)  init: systemd
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
-Warnings    : 2 processes with warnings (witr all --warnings)
+Warnings    : 1 process with warnings (witr all --warnings)
 ```
+</details>
 
-`--summary` 없이 실행하면 여러 대상을 입력했을 때처럼 각 프로세스마다 구분선 아래에 메인 명령의 출력이 표시됩니다. 전체 보고서, 또는 `--short`(프로세스당 한 줄), `--tree`, `--warnings`(경고가 있는 프로세스만), `--env` 출력입니다. 몇 가지 활용 예는 다음과 같습니다.
+`--summary` 없이 실행하면 프로세스마다 개별 보고서가 표시되며, `--short`, `--tree`, `--warnings`(경고가 있는 프로세스만), `--env` 출력도 사용할 수 있습니다. 몇 가지 활용 예는 다음과 같습니다.
 
 ```bash
-witr all nginx                      # witr nginx가 하나를 고르라고 할 때도 모든 nginx 프로세스를 표시
+witr all nginx                      # 나머지를 시작한 프로세스만이 아니라 모든 nginx 프로세스
 witr all --source unknown --short   # 어떤 소스로도 설명되지 않는 프로세스를 한 줄씩
 witr all --listening                # 리스닝 중인 모든 프로세스와 실행 이유
 witr all --user postgres --since 1h # 특정 사용자의 프로세스 중 최근 1시간 안에 시작된 것
@@ -1145,7 +1193,7 @@ witr all --parent 1234 --tree       # 한 프로세스가 직접 또는 다른 �
 witr all --json | gzip > snapshot.json.gz   # 보관해 두었다가 나중에 검토할 스냅샷
 ```
 
-witr는 기록을 남기지 않으므로 스냅샷을 저장하고 비교하는 일은 사용자의 몫입니다. 필터는 [7.1](#71-witr-all)을 참고하세요.
+witr는 기록을 남기지 않으므로 스냅샷을 저장하고 비교하는 일은 사용자의 몫입니다. 필터는 [7.1](#71-witr-all)에 있습니다.
 
 ---
 
@@ -1156,6 +1204,7 @@ witr는 기록을 남기지 않으므로 스냅샷을 저장하고 비교하는 
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -1166,18 +1215,13 @@ witr는 기록을 남기지 않으므로 스냅샷을 저장하고 비교하는 
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
-위치 인수는 프로세스 이름이며, 부분 문자열로 일치합니다. 프로세스는 먼저 자신의 이름으로 찾고, 그 이름을 가진 프로세스가 없을 때만 명령줄(스크립트 이름, 인수)로 찾습니다. `--exact`는 전체 이름, 또는 전체 인수나 경로 구성 요소(`/srv/app.py`의 `app.py`)가 일치하는 경우만 찾습니다.
-
-`--pid`, `--port`, `--container`는 쉼표로 구분한 목록(`--pid 1234,5678`)도 받습니다. 경로에는 쉼표가 들어갈 수 있으므로 `--file`은 플래그 하나에 경로 하나만 받습니다.
-
-`--container`는 컨테이너의 이름, 이미지, 명령, Compose 프로젝트나 서비스, 또는 ID(또는 4자 이상의 ID 접두사)와 일치합니다. 중지된 컨테이너만 일치하면 witr는 그 컨테이너들을 알려 줍니다(종료 코드 `2`). 각 런타임에는 10초의 응답 시간이 주어지며, 응답하지 않은 런타임이 있고 다른 일치 항목이 없으면 witr는 컨테이너가 없다고 답하는 대신 판단할 수 없다고 알립니다(종료 코드 `5`).
-
-대상 없이 실행하면 witr는 TUI를 엽니다. 터미널이 없는 경우(스크립트, 파이프, CI)나 `--json` 같은 출력 모드를 대상 없이 지정한 경우에는 TUI를 여는 대신 코드 `4`로 종료하며 대상을 지정하라고 안내합니다. `-i`를 출력 모드와 함께 사용해도 코드 `4`로 종료합니다.
-
-색상은 출력 대상이 터미널일 때만 사용됩니다. `--no-color`를 지정하거나 `NO_COLOR` 환경 변수가 설정되어 있으면(값은 무엇이든 상관없음) TUI를 포함해 색상이 꺼집니다.
+- **이름**은 부분 문자열로 일치합니다. 먼저 프로세스 이름에서 찾고, 그 이름을 가진 프로세스가 없을 때만 명령줄에서 찾습니다.
+- **목록:** `--pid`, `--port`, `--container`는 쉼표로 구분한 값(`--pid 1234,5678`)도 받습니다. 경로에는 쉼표가 들어갈 수 있으므로 `--file`은 플래그 하나에 경로 하나만 받습니다.
+- **대상 없이** 실행하면 TUI가 열립니다. 스크립트, 파이프, CI에서 실행하거나 `--json` 같은 출력 모드를 지정한 경우에는 TUI 대신 오류가 발생합니다(종료 코드 `4`).
+- **색상**은 터미널에서만 사용됩니다. `--no-color` 또는 `NO_COLOR` 환경 변수로 끌 수 있습니다. `--force-color`는 파이프에서도 색상을 유지하므로 페이저(`witr nginx --force-color | less -R`)나 [fzf 또는 skim](../docs/reference.md#fzf-and-skim)의 미리 보기에서 사용할 수 있습니다.
 
 ### 7.1 `witr all`
 
@@ -1186,6 +1230,7 @@ witr는 기록을 남기지 않으므로 스냅샷을 저장하고 비교하는 
       --env                 show environment variables for each process
   -x, --exact               match whole names, command-line arguments and container names (no substring search)
   -f, --file strings        only processes holding these files open (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for all
       --json                show result as JSON
       --listening           only processes with a listening socket
@@ -1203,13 +1248,10 @@ witr는 기록을 남기지 않으므로 스냅샷을 저장하고 비교하는 
       --warnings            show only processes with warnings
 ```
 
-- 위치 인수는 프로세스 이름이며, 메인 명령과 같은 방식으로 일치합니다.
-- 같은 필터를 반복하면 값 중 하나만 일치해도 되고(`--user root --user www-data`), 서로 다른 필터는 모두 일치해야 합니다. 빈 값(`PID`가 설정되지 않은 상태의 `--pid "$PID"`)은 오류(종료 코드 `4`)이며, 모든 프로세스와 조용히 일치하는 필터로 처리되지 않습니다.
-- 이름, `--pid`, `--port`, `--file`, `--container`는 처음부터 해당 프로세스만 골라내므로 `witr all nginx`의 비용은 `witr nginx`와 비슷합니다.
-- `--container`는 컨테이너 안의 모든 프로세스를 대상으로 합니다. 이를 위해서는 그 프로세스들이 이 호스트에서 실행되어야 하므로(Linux, FreeBSD jail), VM 안의 컨테이너(Docker Desktop, macOS, Windows)에는 `witr --container <name>`을 사용하세요.
-- `--port`는 게시된 포트 뒤의 컨테이너를 포함해 `witr --port`가 찾는 것과 같은 대상을 찾습니다.
-- `--warnings`는 어떤 보기에서든 항상 경고가 있는 프로세스로 범위를 좁힙니다. `--summary --tree`는 하나의 트리를 그립니다.
-- witr 자신과 커널 스레드는 제외됩니다. 읽을 수 없는 프로세스는 마지막에 나열되며(`Not read`), 접근 권한이 부족해 필터가 프로세스를 놓칠 수 있는 경우나 존재하지 않는 `--user` 또는 실행 중이 아닌 `--parent`를 지정한 경우에는 `Note`로 알려 줍니다.
+- 같은 필터를 반복하면 값 중 하나만 일치해도 되고(`--user root --user www-data`), 서로 다른 필터는 모두 일치해야 합니다.
+- 빈 값(`PID`가 설정되지 않은 상태의 `--pid "$PID"`)은 오류이며, 모든 프로세스와 조용히 일치하는 필터로 처리되지 않습니다.
+- `--container`를 사용하려면 컨테이너의 프로세스가 이 호스트에서 실행되어야 합니다(Linux, FreeBSD). VM 안의 컨테이너(Docker Desktop, macOS, Windows)에는 `witr --container <name>`을 사용하세요.
+- witr 자신과 커널 스레드는 제외됩니다. 읽을 수 없는 프로세스는 마지막에 나열됩니다.
 
 ---
 
@@ -1217,105 +1259,71 @@ witr는 기록을 남기지 않으므로 스냅샷을 저장하고 비교하는 
 
 ### 8.1 종료 코드
 
-witr는 스크립트, CI 파이프라인, 모니터링에서 활용할 수 있도록 의미 있는 종료 코드를 반환합니다.
-
 | 코드 | 의미 |
 |------|---------|
-| 0 | 정상: 프로세스를 찾았고 경고가 없음 |
+| 0 | 정상: 프로세스를 찾았고 경고가 없음(참고 사항은 있을 수 있음) |
 | 1 | 경고: 프로세스를 찾았지만 경고가 하나 이상 있음 |
-| 2 | 찾을 수 없음: 일치하는 프로세스, 서비스, 컨테이너가 없음 |
-| 3 | 권한 거부: 권한 부족(sudo로 다시 시도, [9.2](#92-권한-참고-사항) 참고) |
-| 4 | 잘못된 입력: 잘못된 인수 또는 모호한 일치 |
+| 2 | 찾을 수 없음: 일치하는 프로세스, 서비스, 컨테이너가 없거나, 볼 수 있는 범위 안에는 없음(이 경우 메시지에 표시됨) |
+| 3 | 권한 거부: 권한 부족, 또는 컨테이너 런타임이 접근을 거부함(sudo로 다시 시도, [9.2](#92-권한-참고-사항) 참고) |
+| 4 | 잘못된 입력: 잘못된 인수, 또는 서로 다른 여러 프로그램이 일치함 |
 | 5 | 내부 오류: 예기치 않은 오류가 발생했거나 컨테이너 런타임이 제때 응답하지 않음 |
-| 6 | 원인 불명: 프로세스를 찾았지만 무엇이 시작했는지 추적할 수 없음(이유는 경고에 표시됨). 이런 경우가 흔한 Windows에서는 사용하지 않음 |
+| 6 | 원인 불명: 프로세스를 찾았지만 무엇이 시작했는지 추적할 수 없음(이유는 경고에 표시됨) |
 
 대상이 여러 개면 가장 심각한 결과를 반환합니다. 원인 불명은 경고보다 높고 모든 실패(2~5)보다는 낮은 순위입니다.
 
-`witr all`은 실행되기만 하면 `0`으로 종료합니다. 거의 모든 머신에 경고가 있는 프로세스가 하나쯤은 있기 때문입니다. 이름, `--pid`, `--port`, `--file`, `--container`에 일치하는 프로세스가 없으면 `2`(사용자에게 보이지 않는 프로세스일 수 있으면 `3`), 입력이 잘못되면 `4`, 프로세스 목록을 읽을 수 없으면 `5`(또는 `3`)로 종료합니다. `--json`을 사용하면 stdout은 항상 스냅샷 문서이며, 실패 이유는 `Errors`에 담깁니다.
-
-#### 사용 예:
-
-```bash
-witr nginx --short
-case $? in
-  0) echo "All clear" ;;
-  1) echo "Warnings detected" ;;
-  2) echo "Process not running" ;;
-  3) echo "Need elevated privileges" ;;
-  4) echo "Invalid input or ambiguous match" ;;
-  5) echo "Internal error" ;;
-  6) echo "Cannot tell what started it" ;;
-esac
-```
+`witr all`은 경고가 있든 없든 실행되기만 하면 `0`으로 종료합니다. 이름, `--pid`, `--port`, `--file`, `--container`에 일치하는 것이 없으면 `2`(요청한 대상이 사용자에게 보이지 않는 것일 수 있으면 `3`), 입력이 잘못되면 `4`, 프로세스 목록을 읽을 수 없으면 `5` 또는 `3`으로 종료합니다.
 
 ---
 
 ### 8.2 기본 출력 섹션
 
-#### 대상 (Target)
-
-사용자가 조회를 요청한 대상입니다.
-
-#### 프로세스 (Process)
-
-실행 파일, PID, 사용자, 명령, 시작 시간, 재시작 횟수(systemd 또는 컨테이너 런타임에서 가져오며, 컨테이너의 재시작 정책도 함께 표시)를 보여 주고, 컨테이너 안의 프로세스라면 해당 컨테이너, 이미지, 게시된 포트, Compose 프로젝트도 보여 줍니다. Windows에서는 무결성 수준이 일반적인 Medium이 아니면 사용자 항목에 함께 표시되고(관리자는 `(elevated)`), Linux에서는 제한된(confined) 프로세스의 AppArmor 프로필이나 SELinux 컨텍스트가 `Security` 줄에 표시됩니다.
-
-시간은 로컬 시간대로 표시됩니다. Windows를 제외하면 `TZ`로 다른 시간대(`Europe/Berlin`, 또는 `UTC+3` 같은 POSIX 규칙)를 지정할 수 있습니다.
-
-#### 실행 이유 (Why It Exists)
-
-프로세스가 어떻게 생겨났는지 보여 주는 인과적 조상 체인입니다.
-이것이 witr의 핵심 가치입니다.
-
-프로세스를 시작한 프로세스가 이미 종료된 경우, 체인은 그 프로세스를 입양한 대상을 원인으로 표시하지 않고 `? (original parent exited)`로 끊긴 지점을 표시합니다.
+| 섹션 | 표시 내용 |
+|---------|---------------|
+| **프로세스 (Process)** | 이름, PID, 사용자, 명령, 시작 시간, 헬스 상태(`zombie`, `stopped`, `high-cpu`, `high-mem`). 해당하는 경우 재시작 횟수와 재시작 정책, 컨테이너와 그 이미지, 포트, Compose 프로젝트, 프로세스에 적용된 제한(AppArmor, SELinux, App Sandbox, elevated 등)도 표시 |
+| **실행 이유 (Why It Exists)** | 이 프로세스로 이어진 프로세스들의 체인. 연결이 끊긴 지점은 그 프로세스를 입양한 대상을 원인으로 표시하지 않고 `? (original parent exited)`로 표시 |
+| **소스 (Source)** | 프로세스를 시작했거나 관리하는 주체. 유닛 파일, 스케줄, 재시작 설정이 있으면 함께 표시 |
+| **로그 (Logs)** | 로그를 확인할 수 있는 곳. 출력이 기록되는 파일, 또는 `journalctl -u nginx.service`처럼 로그를 보여 주는 명령 |
+| **컨텍스트 (Context)** | 작업 디렉터리, Git 저장소와 브랜치, 소켓. 소켓은 리스너가 먼저 나오고 그다음 연결이 `local → remote` 형식으로 표시됨 |
+| **참고 사항 (Notes)** | 많은 프로세스에서 정상적으로 나타나는 사실 |
+| **경고 (Warnings)** | 무언가 잘못되었다는 신호 |
 
 #### 소스 (Source)
 
-프로세스를 시작하거나 감독하는 주된 시스템입니다(가능한 범위에서 판별).
+witr는 주요 소스를 하나만 표시합니다.
 
-예:
-
-- 타이머로 실행되는 서비스의 스케줄 정보가 포함된 systemd 유닛 (Linux)
-- 스케줄/트리거 세부 정보가 포함된 launchd 서비스 (macOS)
-- SSH 세션 (원격 IP 및 터미널 포함)
-- docker 컨테이너
+- systemd 유닛, launchd 작업, Windows 서비스 또는 FreeBSD rc.d 서비스
+- 컨테이너 (Docker, Podman, Kubernetes 등) 또는 Snap/Flatpak 샌드박스 (Linux)
 - 프로세스 관리자 (pm2, supervisord, runit, s6, circus, monit, god, nssm)
 - cron 작업
-- 대화형 셸 (tmux/screen 세션 감지)
-- Snap/Flatpak 샌드박스 (Linux)
+- SSH 세션 (원격 IP 및 터미널 포함)
+- 대화형 셸 (tmux 또는 screen 세션 포함)
+- `unknown`: 프로세스를 시작한 프로세스가 종료되었고 달리 설명할 수 있는 것이 없는 경우
 
-cron 작업이나 프로세스 관리자가 계속 실행시키는 프로그램은 cron 또는 해당 관리자를 소스로 봅니다. 설명에는 그 관리자를 무엇이 실행하는지가 표시됩니다(예: `which systemd runs as cron.service`).
-
-**Logs** 줄은 소스의 로그를 어디서 확인할 수 있는지 알려 줍니다. systemd는 `journalctl`, 컨테이너는 런타임의 `logs` 명령, launchd 작업은 출력 파일이나 통합 로그, Windows 서비스는 이벤트 뷰어, rc.d는 `/var/log/messages`이며, 그 밖에 cron 로그, `pm2 logs <app>`, `supervisorctl tail <program>` 등이 있습니다.
-
-**주요 소스는 하나만** 선택됩니다. 원래 부모가 종료되었고 프로세스 자체에 관한 정보(컨테이너, 서비스 유닛, 세션, launchd 작업)로도 설명되지 않으면, 추측하는 대신 소스를 `unknown`으로 표시합니다. init이 소스인 경우에는 init이 프로세스를 입양했을 뿐이라는 점을 밝히고 `init`으로 유지합니다.
-
-#### 컨텍스트 (가능한 범위에서)
-
-- 작업 디렉터리
-- Git 저장소 이름과 브랜치
-- 소켓: 리스너가 먼저 표시되며 각 리스너가 수락한 연결 수도 함께 나오고, 그다음 기타 소켓이 표시됩니다. 연결은 `local → remote` 형식으로 표시됩니다.
-- 공개 바인드와 비공개 바인드 구분
+재시작 설정(systemd의 `Restart=`, launchd의 KeepAlive, Windows 서비스의 복구 동작, 컨테이너의 재시작 정책)은 저장된 그대로 표시됩니다. 강제 종료된 프로세스가 다시 시작된다고 보장하는 것은 아닙니다.
 
 #### 경고 (Warnings)
 
-실행을 막지는 않는 참고용 관찰 사항입니다.
+다음 중 하나라도 있으면 witr는 `1`로 종료합니다(무엇이 프로세스를 시작했는지 추적할 수 없으면 `6`).
 
-- 프로세스가 좀비(defunct) 상태이거나 중지됨 (T 상태, Windows에서는 일시 중단됨)
-- 프로세스의 CPU 사용량이 높거나(총 CPU 시간 2시간 초과) 메모리 사용량이 높음(RSS 1GB 초과)
-- 프로세스가 공개 인터페이스(0.0.0.0 또는 ::)에서 리스닝 중
-- 프로세스가 root로 실행 중
-- root가 아닌 프로세스에 위험한 Linux capability가 있음 (CAP_SYS_ADMIN, CAP_SYS_PTRACE 등)
+- 프로세스가 좀비(defunct) 상태이거나 중지됨
 - 서비스나 컨테이너가 5회 넘게 재시작됨
-- 알려진 슈퍼바이저나 서비스 관리자가 감지되지 않음
-- 원래 부모 프로세스가 종료되어 무엇이 프로세스를 시작했는지 추적할 수 없음 (바로 위 항목 대신 표시됨)
-- 프로세스가 90일 넘게 실행 중
-- 프로세스가 의심스러운 작업 디렉터리에서 실행 중 (`/tmp` 또는 `/var/tmp`, 서비스 관리자가 시작하지 않은 프로세스라면 `/`)
-- 프로세스가 임시 디렉터리(`/tmp`, `/var/tmp`, `/dev/shm`)에 있는 실행 파일을 실행 중
-- 컨테이너에 헬스체크가 구성되어 있지 않음
-- 서비스 이름과 프로세스 이름이 일치하지 않음 (서비스 이름이 프로그램 이름이 아닌 Windows 서비스는 제외)
-- 프로세스가 삭제된 바이너리에서 실행 중
-- 라이브러리 주입 징후 (Linux와 FreeBSD의 `LD_PRELOAD`, macOS의 `DYLD_*`)
+- 알려진 슈퍼바이저나 서비스 관리자가 없음
+- 원래 부모 프로세스가 종료됨
+- 실행 파일이 임시 디렉터리에 있거나, 시작된 뒤 삭제됨
+- 라이브러리를 주입할 수 있는 `LD_PRELOAD`(Linux, FreeBSD) 또는 `DYLD_*`(macOS)가 설정됨
+
+#### 참고 사항 (Notes)
+
+다음 항목은 종료 코드에 영향을 주지 않습니다.
+
+- root로 실행 중이거나 상승된 capability를 가지고 실행 중 (Linux)
+- 모든 인터페이스에서 리스닝 중
+- 일반적이지 않은 작업 디렉터리 (`/tmp`, `/var/tmp`, 또는 서비스 관리자가 없는 경우의 `/`)
+- 총 CPU 시간 2시간 초과, 메모리 사용량 1GB 초과, 또는 90일 넘게 실행 중
+- 프로세스의 컨테이너에 헬스체크가 구성되어 있지 않음
+- 일시 중단됨 (Windows)
+
+각 부분에 대한 자세한 설명은 [보고서 읽는 법](../docs/reference.md#reading-the-report)에 있습니다.
 
 ---
 
@@ -1324,137 +1332,85 @@ cron 작업이나 프로세스 관리자가 계속 실행시키는 프로그램�
 `--json`은 스크립트와 도구를 위한 것이며, 그 출력은 일종의 계약입니다.
 
 - **안정적으로 유지되는 부분:** 필드 이름, 필드의 의미, 타입. 릴리스에서 필드가 추가될 수 있으므로 알 수 없는 필드는 무시하세요.
-- **계약에 포함되지 않는 부분:** 필드 순서, 공백, 사람이 읽는 텍스트의 문구(`Error`, `Note`, `Description`, 경고 메시지). 문장이 아니라 필드와 종료 코드로 판단하세요.
-- **빈 값**은 `null`이나 빈 리스트일 수도 있고, 아예 생략될 수도 있습니다.
-- **호환성을 깨는 변경**(필드 이름 변경, 제거, 타입 변경)은 릴리스 노트에서 명시한 릴리스에서만 이루어집니다. 모든 형식의 모든 필드를 고정하는 테스트가 있어, 실수로 이름을 바꾸면 빌드가 실패합니다.
+- **계약에 포함되지 않는 부분:** 필드 순서, 공백, 메시지의 문구(`Error`, `Note`, `Notes`, `Description`, 경고). 문장이 아니라 필드와 종료 코드로 판단하세요.
+- **빈 값**은 `null`이나 빈 리스트일 수도 있고, 아예 생략될 수도 있습니다. 생략된 숫자는 witr가 읽을 수 없었거나 시스템이 제공하지 않는 값이며, 0은 실제로 0이라는 뜻입니다.
+- **호환성을 깨는 변경**은 릴리스 노트에서 명시한 릴리스에서만 이루어집니다.
 
 | 명령 | 출력 |
 |---------|--------|
-| `witr <target> --json` | 전체 보고서: `Target`, `Process`, `Ancestry`, `Source`, `Warnings` 등. 환경 변수는 포함되지 않으므로 `--env --json`을 사용하세요 |
-| `--short --json` | 체인의 최상단부터 해당 프로세스까지의 `{PID, Command}` 목록. 프로세스를 시작한 프로세스가 종료된 지점에는 `PPID`와 `ParentExited`가 붙으며, 프로세스 자신의 항목에는 그 항목이 답하는 `Target`도 포함됩니다 |
-| `--tree --json` | `{Target, Ancestry, Children}`, 각각 같은 형식의 항목 목록 |
-| `--warnings --json` | `{Target, PID, Process, Command, Warnings}` |
-| `--env --json` | `{Target, PID, Process, Command, Env}` |
-| 프로세스가 보이지 않는 컨테이너 | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Note}`. 여기서 `Target`은 `{Type, Value}`가 아니라 텍스트 레이블(`container <name>` 또는 `port <n>`)입니다 |
-| 조회 실패 | `{Target, Error}`, 대상이 모호했다면 `Matches`도 포함 |
-| 여러 대상 | 위 형식들의 목록으로, 대상마다 하나씩 지정한 순서대로 |
-| `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}`. `Processes`에는 프로세스마다 하나의 항목이 PID 순서로 들어가며, 사용한 모드의 형식을 따릅니다(`--short`, `--tree`, `--warnings`, `--env` 형식에서는 `Target`이 빠지고, 전체 보고서의 `Target`은 PID입니다). `Total`은 필터링 전의 전체 프로세스 수입니다. `Errors`에는 읽을 수 없었던 프로세스(`{PID, Command, Error}`), 아무것도 찾지 못한 대상(`{Target, Error}`), 또는 실행을 시작할 수 없었던 이유가 담깁니다. `Notes`는 접근 권한 부족으로 결과에서 빠졌을 수 있는 내용을 알려 줍니다 |
-| `witr all --summary --json` | 위와 같지만 `Processes` 대신 `Sources`가 들어가며, 소스마다 `{Type, Name, Count, PIDs, WarningPIDs, Commands}`가 하나씩 있습니다 |
-| `witr all --summary --tree --json` | 위와 같지만 `Processes` 대신 `Tree`가 들어갑니다. 중첩된 `{PID, Command, Source, Warnings, Children}` 구조이며, 부모가 종료된 곳에는 `PPID`와 `ParentExited`가, 일치한 프로세스들을 연결하기 위해서만 표시된 조상에는 `Context`가 붙습니다 |
+| `witr <target> --json` | 전체 보고서: `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` 등. 환경 변수는 포함되지 않으므로 `--env --json`을 사용하세요 |
+| `--short`, `--tree`, `--warnings`, `--env` 중 하나와 `--json` | 보고서에서 해당 부분만 |
+| 조회 실패 | `{Target, Error}`, 여러 프로그램이 일치했다면 `Matches`도 포함 |
+| 여러 대상 | 목록으로, 대상마다 하나씩 지정한 순서대로 |
+| `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}`. `--summary`를 사용하면 `Processes` 대신 `Sources`, `--summary --tree`를 사용하면 `Tree`가 들어감 |
+
+모든 형식의 전체 내용은 [JSON 형식](../docs/reference.md#json-shapes)에 정리되어 있습니다.
 
 ---
 
 ## 9. 플랫폼 지원
 
-- **Linux** (x86_64, arm64, loong64) - 모든 기능을 지원합니다(`/proc`).
-- **macOS** (x86_64, arm64) - `ps`, `lsof`, `netstat`, `sysctl`, `launchctl`을 사용합니다.
-- **Windows** (x86_64, arm64) - 네이티브 Win32 API(ToolHelp32, PSAPI, Service Control Manager)를 사용합니다. PowerShell이나 WMI에 의존하지 않습니다.
-- **FreeBSD** (x86_64, arm64) - 커널의 프로세스 테이블(`kern.proc.*`, `kern.lockf`)을 읽고 `ps`, `sockstat`, `netstat`, `jls`, `service`를 사용합니다.
-
----
+- **Linux:** x86_64, arm64, loong64, 32비트 x86, 32비트 ARM(ARMv6 이상)
+- **macOS, Windows, FreeBSD:** x86_64, arm64
 
 ### 9.1 기능 호환성 표
 
+#### 모든 시스템에서 지원
+
 | 기능 | Linux | macOS | Windows | FreeBSD | 비고 |
 |---------|:-----:|:-----:|:-------:|:-------:|-------|
-| **프로세스 선택** |
-| 이름으로 | ✅ | ✅ | ✅ | ✅ | |
-| PID로 | ✅ | ✅ | ✅ | ✅ | |
-| 포트로 | ✅ | ✅ | ✅ | ✅ | |
-| 파일로 | ✅ | ✅ | ✅ | ✅ | |
-| 컨테이너로 | ✅ | ✅ | ✅ | ✅ | 런타임의 CLI가 PATH에 있어야 합니다. |
-| 다중/혼합 입력 | ✅ | ✅ | ✅ | ✅ | |
-| 정확히 일치 | ✅ | ✅ | ✅ | ✅ | |
-| 전체 명령줄 | ✅ | ✅ | ✅ | ✅ | |
-| 프로세스 시작 시간 | ✅ | ✅ | ✅ | ✅ | |
-| 작업 디렉터리 | ✅ | ✅ | ✅ | ✅ | |
-| 환경 변수 | ✅ | ⚠️ | ⚠️ | ✅ | macOS는 자체 프로그램(`/bin/zsh`)의 환경 변수를 비공개로 유지하고, Windows는 보호된 프로세스의 환경 변수를 관리자에게도 공개하지 않습니다. |
-| **네트워크** |
-| 리스닝 포트 | ✅ | ✅ | ✅ | ✅ | |
-| 연결 (원격 측) | ✅ | ✅ | ✅ | ✅ | |
-| 바인드 주소 | ✅ | ✅ | ✅ | ✅ | |
-| 포트 → PID 확인 | ✅ | ✅ | ✅ | ✅ | |
-| 포트 → 컨테이너 폴백 | ✅ | ✅ | ✅ | ✅ | PID 1(소켓 활성화)이나 컨테이너 포트 포워더(`docker-proxy`, Docker Desktop, Podman, RootlessKit)가 점유한 포트, 또는 어떤 프로세스도 점유하지 않은 포트는 그 뒤에 있는 서비스나 컨테이너까지 추적합니다. |
-| **서비스 감지** |
-| 서비스 관리자 | ✅ | ✅ | ✅ | ✅ | Linux: systemd, macOS: launchd, Windows: 서비스, FreeBSD: rc.d |
-| 서비스 설명 | ✅ | ✅ | ✅ | ✅ | Linux: `Description`, macOS: `Comment`, Windows: `Display Name`, FreeBSD: `rc` 헤더 |
-| 설정 소스 | ✅ | ✅ | ✅ | ✅ | Linux: 유닛 파일, macOS: Plist, Windows: 레지스트리 키, FreeBSD: rc 스크립트 |
-| 로그 위치 | ✅ | ✅ | ✅ | ✅ | Linux: journalctl, macOS: launchd 출력 파일 또는 통합 로그, Windows: 이벤트 뷰어, FreeBSD: `/var/log/messages`; 컨테이너와 PM2는 모든 플랫폼에서 지원. |
-| 슈퍼바이저 | ✅ | ✅ | ✅ | ✅ | |
-| 컨테이너 | ✅ | ✅ | ✅ | ✅ | Docker(Compose 포함), Podman, nerdctl, Kubernetes(crictl), containerd; macOS와 Linux의 Colima; Linux의 Incus, LXC, LXD; FreeBSD의 jail; macOS의 Apple `container`. |
-| SSH 세션 감지 | ✅ | ✅ | ✅ | ✅ | 원격 IP와 터미널을 감지합니다. |
-| tmux/screen 감지 | ✅ | ✅ | ❌ | ✅ | 소스에 세션 이름을 표시합니다. |
-| 스케줄 감지 | ✅ | ✅ | ❌ | ❌ | Linux: systemd 타이머, macOS: launchd 실행 간격/캘린더. |
-| 재시작 횟수 | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux의 systemd 서비스, 그리고 Docker, Podman, nerdctl, Kubernetes가 실행되는 모든 곳의 컨테이너. FreeBSD에서는 `--container`로 조회한 root의 Podman 컨테이너만 지원합니다. |
-| 종료된 부모 감지 | ✅ | ✅ | ⚠️ | ✅ | Windows에서는 실행기(launcher)가 종료되는 일이 흔하므로 끊긴 지점만 표시하고 경고하지는 않습니다. |
-| Snap/Flatpak 감지 | ✅ | ❌ | ❌ | ❌ | |
-| **상태 및 진단** |
-| CPU 사용량 감지 | ✅ | ✅ | ✅ | ✅ | |
-| 메모리 사용량 감지 | ✅ | ✅ | ✅ | ✅ | |
-| 헬스 상태 감지 | ✅ | ✅ | ✅ | ✅ | |
-| 열린 파일 / 핸들 | ✅ | ⚠️ | ⚠️ | ✅ | macOS와 Windows: 개수만 표시. |
-| 파일 잠금 | ✅ | ✅ | ❌ | ✅ | macOS: 전체 디스크 접근 권한이 없으면 개인정보 보호 폴더(데스크탑, 문서, 다운로드, iCloud), 다른 볼륨, 네트워크 파일 시스템에 있는 파일은 확인하지 않으며, 그 개수를 안내 문구로 알려 줍니다. FreeBSD: 13.2 이상. |
-| 삭제된 바이너리 감지 | ✅ | ✅ | ✅ | ✅ | 실행 파일이 없으면 경고합니다. |
-| Capability 경고 | ✅ | ❌ | ❌ | ❌ | root가 아닌 프로세스의 위험한 capability에 대해 경고합니다. |
-| 보안 컨텍스트 | ✅ | ❌ | ✅ | ❌ | Linux: AppArmor 프로필 또는 SELinux 컨텍스트, Windows: 무결성 수준(elevated, system, low). |
-| **컨텍스트** |
-| Git 저장소/브랜치 감지 | ✅ | ✅ | ✅ | ✅ | |
-| **대화형 모드 (TUI)** |
-| Processes 탭 | ✅ | ✅ | ✅ | ✅ | |
-| Ports 탭 | ✅ | ✅ | ✅ | ✅ | |
-| Containers 탭 | ✅ | ✅ | ✅ | ✅ | |
-| Locks 탭 | ✅ | ✅ | ❌ | ✅ | 토글(`a`)로 열린 모든 파일을 표시합니다. |
-| 프로세스 상세 정보 | ✅ | ✅ | ✅ | ✅ | |
-| 프로세스 작업 | ✅ | ✅ | ✅ | ✅ | Windows: 종료(terminate)는 강제 종료(kill)와 같으며, 우선순위 변경(renice)은 우선순위 클래스를 설정합니다. |
+| 이름, PID, 포트, 파일, 컨테이너로 조회 | ✅ | ✅ | ✅ | ✅ | 여러 개를 자유롭게 섞어 한 번에 조회 가능 |
+| 모든 프로세스를 한 번에 설명 (`witr all`) | ✅ | ✅ | ✅ | ✅ | |
+| 조상, 종료된 부모 | ✅ | ✅ | ✅ | ✅ | |
+| 명령줄, 시작 시간, 작업 디렉터리 | ✅ | ✅ | ✅ | ✅ | |
+| Git 저장소와 브랜치 | ✅ | ✅ | ✅ | ✅ | |
+| 리스닝 포트, 연결 | ✅ | ✅ | ✅ | ✅ | |
+| 게시된 컨테이너 포트 | ✅ | ✅ | ✅ | ✅ | 그 뒤에 있는 컨테이너까지 추적 |
+| 서비스 관리자 | ✅ | ✅ | ✅ | ✅ | systemd, launchd, Windows 서비스, rc.d. 유닛 파일, plist, 레지스트리 키 또는 rc 스크립트도 표시 |
+| 프로세스 관리자 | ✅ | ✅ | ✅ | ✅ | PM2, supervisord, runit, s6, NSSM 등 |
+| 컨테이너 | ✅ | ✅ | ✅ | ✅ | Docker, Podman, nerdctl, Kubernetes(crictl)는 각자의 명령을 통해 조회; Linux와 macOS의 Colima; Linux의 Incus, LXC, LXD; FreeBSD의 jail; macOS의 Apple `container` |
+| SSH 세션 | ✅ | ✅ | ✅ | ✅ | |
+| CPU, 메모리, 헬스 상태 | ✅ | ✅ | ✅ | ✅ | |
+| 프로세스에 적용된 제한 | ✅ | ✅ | ✅ | ✅ | AppArmor 또는 SELinux; App Sandbox, Hardened Runtime; 무결성 수준; Capsicum, MAC 레이블 |
+| 경고와 참고 사항, JSON 출력 | ✅ | ✅ | ✅ | ✅ | |
+| Processes, Ports, Containers 탭 (TUI) | ✅ | ✅ | ✅ | ✅ | |
 
-**범례:** ✅ 완전 지원 | ⚠️ 부분/제한적 지원 | ❌ 지원하지 않음
+#### 시스템에 따라 다름
 
----
+| 기능 | Linux | macOS | Windows | FreeBSD | 비고 |
+|---------|:-----:|:-----:|:-------:|:-------:|-------|
+| cron 작업 | ✅ | ✅ | ❌ | ✅ | |
+| 스케줄 | ✅ | ✅ | ❌ | ❌ | systemd 타이머, launchd 실행 간격 및 캘린더 |
+| 재시작 설정 | ✅ | ✅ | ✅ | ❌ | systemd의 `Restart=`, launchd의 KeepAlive, Windows의 복구 동작. 컨테이너의 재시작 정책은 모든 시스템에서 지원 |
+| 재시작 횟수 | ✅ | ⚠️ | ⚠️ | ⚠️ | Linux의 systemd 서비스, 모든 시스템의 컨테이너. FreeBSD에서는 `--container`로 조회한 root의 Podman 컨테이너만 지원 |
+| 로그 위치 | ✅ | ✅ | ⚠️ | ✅ | Windows: 서비스는 이벤트 뷰어를 표시하지만, 프로세스가 기록하는 파일은 표시하지 않음 |
+| Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
+| tmux/screen 세션 이름 | ✅ | ✅ | ❌ | ✅ | |
+| 환경 변수 | ✅ | ⚠️ | ⚠️ | ✅ | macOS는 자체 프로그램의 환경 변수를, Windows는 보호된 프로세스의 환경 변수를 비공개로 유지함 |
+| 상승된 capability | ✅ | ❌ | ❌ | ❌ | |
+| 열린 파일 (`--verbose`) | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS: 개수와 처음 10개. Windows와 FreeBSD: 개수만 표시 |
+| 파일 잠금, Locks 탭 | ✅ | ✅ | ❌ | ✅ | macOS: 일부 폴더에는 전체 디스크 접근 권한 필요. FreeBSD: 13.2 이상 |
+| 프로세스 작업 (TUI) | ✅ | ✅ | ⚠️ | ✅ | Windows: 종료(terminate)는 강제 종료(kill)와 같으며, 행업과 인터럽트는 없음 |
+
+✅ 완전 지원 | ⚠️ 부분 지원 | ❌ 지원하지 않음
 
 ### 9.2 권한 참고 사항
 
-#### Linux/FreeBSD
-
-witr는 상승된 권한이 필요할 수 있는 시스템 디렉터리를 검사합니다.
-
-예상한 정보가 보이지 않으면 sudo로 witr를 실행해 보세요.
+witr는 root 없이도 동작하지만, 시스템이 다른 사용자의 프로세스를 witr에게 숨길 수 있습니다. 그것이 결과에 영향을 주면 witr가 그 사실을 알려 주며(대개 종료 코드 `3`), `sudo`로 실행하거나 Windows에서 **관리자 권한** 터미널로 실행하면 나머지도 표시됩니다.
 
 ```bash
 sudo witr [your arguments]
 ```
 
-Linux에서 root가 아니면, 다른 사용자의 프로세스가 점유한 포트는 어느 사용자의 것인지만 표시되고 프로세스는 표시되지 않습니다. 또한 본인 소유가 아닌 파일을 본인에게 보이는 프로세스 중 아무것도 점유하고 있지 않으면, witr는 다른 사용자의 프로세스가 그 파일을 점유하고 있을 수 있다고 알립니다(종료 코드 `3`). FreeBSD는 root가 아니어도 모든 사용자의 소켓을 보여 줍니다. 단, `security.bsd.see_other_uids` 또는 `see_other_gids`가 0이거나 jail이 실행 중일 때 `see_jail_proc`가 0이면, witr는 어떤 소켓을 볼 수 없는지 알리고 코드 `2`로 종료합니다(sudo로 확인할 수 있습니다). root로 실행하면 어떤 프로세스도 점유하지 않은 포트는 찾을 수 없음(종료 코드 `2`)으로 보고됩니다. WSL에서는 모든 배포판이 하나의 네트워크를 공유하므로, 이런 포트는 대개 다른 배포판의 프로세스가 사용하는 것입니다. rootless Podman과 nerdctl 컨테이너는 그 컨테이너를 실행한 사용자에게 속합니다. `sudo`로 실행하면 witr는 root의 런타임뿐 아니라 해당 사용자의 런타임에도 질의하고, `sudo` 없이 root로 실행하면 rootless 컨테이너를 실행 중인 모든 사용자의 런타임에 질의합니다. Podman에 rootless 모드가 없는 FreeBSD에서는 witr가 Podman을 root로만 실행합니다.
+- **sudo에서 `witr: command not found`가 나오는 경우:** sudo는 witr가 있는 폴더(대개 `~/go/bin`)를 검색하지 않습니다. 전체 경로를 지정하세요: `sudo "$(command -v witr)" [your arguments]`.
+- **컨테이너 안에서는** root도 대개 다른 사용자의 프로세스를 볼 수 없습니다. 컨테이너를 `--cap-add SYS_PTRACE`로 시작하세요.
+- **macOS에서는** sudo를 사용해도 일부 시스템 프로세스가 비공개로 유지됩니다. 또한 macOS 27은 다시 서명된 witr 사본이나 Homebrew로 빌드된 tmux 안에서 실행한 witr에게 다른 사용자의 소켓을 숨깁니다. 이 경우 witr가 이를 알려 주며, sudo를 사용하면 볼 수 있습니다.
+- **sudo 사용 시 컨테이너:** witr는 root의 Podman이나 nerdctl뿐 아니라 사용자 본인의 rootless Podman이나 nerdctl도 조회합니다.
 
-컨테이너 안의 root는 보통 `CAP_SYS_PTRACE` 없이 실행되므로, Linux는 다른 누구에게나 그렇듯 이 root에게도 다른 사용자 프로세스의 세부 정보를 숨깁니다. 이 경우 witr는 sudo 대신 해당 capability를 안내합니다(종료 코드 `3`). witr가 모든 프로세스를 볼 수 있게 하려면 컨테이너를 `--cap-add SYS_PTRACE`로 시작하세요.
+> [!WARNING]
+> root 권한을 맡길 만큼 신뢰하는 사람이 아니라면 비밀번호 없이 `sudo`로 witr를 실행하도록 허용하지 마세요. witr의 대화형 모드는 어떤 프로세스든 중지하거나 일시 중지할 수 있습니다.
 
-#### macOS
-
-일부 작업에는 상승된 권한이 필요할 수 있습니다.
-
-```bash
-sudo witr [your arguments]
-```
-
-참고: macOS의 시스템 무결성 보호(SIP)로 인해 일부 시스템 프로세스의 세부 정보는 sudo로도 접근하지 못할 수 있습니다.
-
-root가 아니어도 witr는 macOS의 소켓 테이블을 직접 읽으므로 모든 사용자의 리스너를 볼 수 있습니다. 단, macOS 27은 ad-hoc 서명이나 자체 서명만 된 witr(`go install`이나 `go build`로 만든 복사본, 또는 다시 서명한 복사본), ad-hoc 서명된 프로그램(Homebrew로 빌드한 tmux 등) 아래에서 실행된 witr, Rosetta에서 실행되는 Intel 빌드(arm64 빌드를 사용하세요)에는 이 정보를 숨깁니다. 이 경우 witr는 다른 사용자의 소켓이 숨겨져 있다고 알립니다(종료 코드 `3`). 또한 macOS는 자체 프로그램(`/bin/zsh` 등)의 환경 변수를 비공개로 유지하며, `--env`가 이를 알려 줍니다.
-
-#### root로 witr 실행하기 (Linux, macOS, FreeBSD)
-
-root로 실행할 때 witr는 `docker`, `crictl`, `tmux` 같은 헬퍼 프로그램을 root만 수정할 수 있는 폴더에 있을 때만 root로 실행하며, Homebrew 폴더나 홈 디렉터리에 있는 복사본은 건너뜁니다. 그런 위치에 복사본이 없으면 `sudo`를 실행한 사용자 권한으로 실행합니다(`sudo` 없이 root로 실행했다면 아예 실행하지 않습니다). Mac에서는 `sudo`로 실행할 때 Docker Desktop의 `docker`가 본인 권한으로 실행된다는 뜻이며, 본인의 컨테이너도 바로 거기에 있습니다.
-
-root 권한을 맡길 만큼 신뢰하는 사람이 아니라면 비밀번호 없이 `sudo`로 witr를 실행하도록 허용하지 마세요. witr의 대화형 모드는 어떤 프로세스든 중지하거나 일시 중지할 수 있습니다.
-
-#### Windows
-
-다른 사용자의 프로세스와 시스템 서비스의 세부 정보를 보려면 터미널을 **관리자 권한**으로 실행하세요.
-
-```powershell
-# 관리자 권한 PowerShell에서 실행
-.\witr.exe [your arguments]
-```
-
-Windows는 UDP 소켓이 연결되었는지 알려 주지 않으므로, Windows가 클라이언트에 할당하는 범위인 49152번 이상 포트의 UDP 소켓은 리스닝 중으로 간주하지 않습니다(공개 인터페이스 경고 없음, `witr all --listening`에 일치하지 않음).
+각 시스템이 무엇을 숨기는지, 그리고 witr가 root로 실행될 때 보조 프로그램을 어떻게 실행하는지는 [witr가 볼 수 있는 것](../docs/reference.md#what-witr-can-see)에 정리되어 있습니다.
 
 ---
 

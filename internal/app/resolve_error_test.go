@@ -194,7 +194,8 @@ func TestHandleResolveErrorHeldOutside(t *testing.T) {
 		if code != ExitNotFound || strings.Contains(errOut, "sudo") || !strings.Contains(errOut, "it belongs to root") || !strings.Contains(errOut, "No process") {
 			t.Errorf("wsl=%v: exit %d, stderr %q", wsl, code, errOut)
 		}
-		if wsl != strings.Contains(errOut, "another distro") {
+		// FreeBSD has no WSL, and its own hint: the kernel holds the socket.
+		if (wsl && runtime.GOOS != "freebsd") != strings.Contains(errOut, "another distro") {
 			t.Errorf("wsl=%v: stderr %q", wsl, errOut)
 		}
 	}
@@ -439,6 +440,24 @@ func TestEnvPublishedPort(t *testing.T) {
 		// Without --env the runtime's view of the container answers.
 		if code, out, _ := runTarget(port, appFlags{short: true}); code != ExitOK || !strings.Contains(out, "web") {
 			t.Errorf("%s, main process not visible, no --env: exit %d, stdout %q", how, code, out)
+		}
+	}
+}
+
+// The sudo hint's command can be pasted: each argument stays one word, and
+// nothing in it runs.
+func TestSudoCommand(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"witr", "--port", "5432"}, "sudo witr --port 5432"},
+		{[]string{"/usr/local/bin/witr", "--file", "/tmp/MinGW Makefiles.rst"}, "sudo /usr/local/bin/witr --file '/tmp/MinGW Makefiles.rst'"},
+		{[]string{"witr", "$(rm -rf ~)"}, `sudo witr '$(rm -rf ~)'`},
+		{[]string{"witr", "it's"}, `sudo witr 'it'\''s'`},
+	} {
+		if got := sudoCommand(tc.args); got != tc.want {
+			t.Errorf("sudoCommand(%q) = %q, want %q", tc.args, got, tc.want)
 		}
 	}
 }

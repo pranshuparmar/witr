@@ -17,7 +17,7 @@ func isSSHDaemon(command string) bool {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSuffix(filepath.Base(fields[0]), ":")) {
-	case "sshd", "sshd.exe", "sshd-session":
+	case "sshd", "sshd.exe", "sshd-session", "sshd-session.exe", "sshd-auth", "sshd-auth.exe":
 		return true
 	}
 	return false
@@ -118,20 +118,49 @@ func sshLoginUser(ancestry []model.Process) string {
 
 // sshPeer returns the client's address from the connection an sshd process
 // in chain holds, the nearest one first: an established TCP socket with a
-// remote end. "" when none is visible (another user's sshd without root).
+// remote end. A session's sshd also holds the connections its port forwards
+// open (ssh -L) and accept (ssh -R), so the client's is the one on a port
+// another sshd in chain listens on (the server's), else the one on the
+// lowest local port: a forward's own end is on a port the system picked, or
+// on the forwarded one. "" when none is visible (another user's sshd without
+// root).
 func sshPeer(chain []model.Process) string {
 	for i := len(chain) - 1; i >= 0; i-- {
 		if !isSSHDaemon(chain[i].Command) {
 			continue
 		}
-		for _, s := range chain[i].Sockets {
-			if s.Protocol == "TCP" && s.State == "ESTABLISHED" && s.RemoteAddress != "" {
+		served := map[int]bool{}
+		for j, p := range chain {
+			if j == i || !isSSHDaemon(p.Command) {
+				continue
+			}
+			for _, s := range p.Sockets {
+				if isTCP(s) && s.State == "LISTEN" {
+					served[s.Port] = true
+				}
+			}
+		}
+		var peer *model.Socket
+		for j, s := range chain[i].Sockets {
+			if !isTCP(s) || s.State != "ESTABLISHED" || s.RemoteAddress == "" {
+				continue
+			}
+			if served[s.Port] {
 				return s.RemoteAddress
 			}
+			if peer == nil || s.Port < peer.Port {
+				peer = &chain[i].Sockets[j]
+			}
+		}
+		if peer != nil {
+			return peer.RemoteAddress
 		}
 	}
 	return ""
 }
+
+// isTCP reports whether s is a TCP socket: IPv6 ones are TCP6 on some systems.
+func isTCP(s model.Socket) bool { return strings.HasPrefix(s.Protocol, "TCP") }
 
 // sshTitleTTY returns the terminal an sshd process in chain names in its
 // title ("sshd: alice@pts/3", "sshd-session: alice@ttys003"), or "" for a

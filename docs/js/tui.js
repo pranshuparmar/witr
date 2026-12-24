@@ -1,6 +1,6 @@
 // tui.js — a DOM rendition of witr's interactive TUI (`witr -i`, internal/tui).
 //
-// It mirrors the bubbletea dashboard of witr 0.4.0: the purple "witr" badge
+// It mirrors the bubbletea dashboard of witr 0.5.0: the purple "witr" badge
 // and the four tabs (Processes / Ports / Containers / Locks), each with its
 // own search box, sort keys and header clicks; the side panes (the ancestry
 // tree beside the process list, a port's owners beside the port list) that
@@ -11,6 +11,7 @@
 
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
+import { cutName, formatBytes, goFixed, listeningSocket, matchesExactToken, ownName, sourceName } from './engine.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
 const PROCS = 0;
@@ -65,15 +66,18 @@ const DEFAULT_SORT = [
 ];
 
 // sendSignal's error names the signal as Go's syscall.Signal prints it on Linux.
-const SIGNAL_NAMES = { kill: 'killed', term: 'terminated', pause: 'stopped (signal)', resume: 'continued' };
+const SIGNAL_NAMES = { kill: 'killed', term: 'terminated', hangup: 'hangup', interrupt: 'interrupt', pause: 'stopped (signal)', resume: 'continued' };
 // actionFooter's confirmation verbs.
-const CONFIRM_VERBS = { kill: 'Kill', term: 'Terminate', pause: 'Pause', resume: 'Resume' };
+const CONFIRM_VERBS = { kill: 'Kill', term: 'Terminate', hangup: 'Send hangup (SIGHUP) to', interrupt: 'Send interrupt (SIGINT, as Ctrl+C) to', pause: 'Pause', resume: 'Resume' };
 // actionMenuSelect.
-const MENU_KEYS = { k: 'kill', t: 'term', p: 'pause', r: 'resume', n: 'nice' };
+const MENU_KEYS = { k: 'kill', t: 'term', h: 'hangup', i: 'interrupt', p: 'pause', r: 'resume', n: 'nice' };
+// Programs that a hangup or an interrupt doesn't end: a systemd manager reads
+// its settings again, and an interactive shell ignores Ctrl+C.
+const SURVIVES = { hangup: new Set(['systemd']), interrupt: new Set(['bash', 'zsh', 'fish', 'sh']) };
 // isPortForwarder / DockerProxyProto: processes that only publish a container's port.
 const PORT_FORWARDERS = new Set(['docker-proxy', 'com.docker.backend', 'vpnkit', 'gvproxy', 'rootlessport', 'slirp4netns']);
-// source.Warnings' health warnings, which a stopped process's replaces.
-const HEALTH_WARNINGS = ['Process is a zombie (defunct)', 'Process is stopped (T state)', 'Process is using high CPU (>2h total)', 'Process is using high memory (>1GB RSS)'];
+// source.Notes' health notes, which a stopped process's warning replaces.
+const HEALTH_NOTES = ['over 2h of CPU time used', 'over 1 GB of memory in use'];
 const STOPPED_WARNING = 'Process is stopped (T state)';
 
 export class TUI {
@@ -119,7 +123,11 @@ export class TUI {
     this.showAllPorts = false;
     this.showAllFiles = false;
     this.exactName = false;
+    this.namedPid = null;
     this.exactPort = false;
+    this.exactFile = false;
+    this.fileArg = '';            // the file exactFile means, as given
+    this.procIdx = 0;             // the process list's cursor row, kept when its process goes
     this.statusMsg = '';
     this.detail = null;
     this.actionMenuOpen = false;
@@ -137,7 +145,7 @@ export class TUI {
     this.engine = engine;
     if (version) this.version = version;
     this._reset();
-    this._withTargets(opts.targets || [], !!opts.exact);
+    this._withTargets(opts.targets || [], !!opts.exact, opts.cwd);
     this.open = true;
     this._cw = 0;
     this.root.classList.add('tui-open');
@@ -166,19 +174,39 @@ export class TUI {
     if (this.onClose) this.onClose();
   }
 
+  // _namedProcess mirrors namedProcess: the process `witr -i <name>` opens
+  // on, the one `witr <name>` explains, or null.
+  _namedProcess(rows, name) {
+    const lower = name.toLowerCase();
+    let first = nameMatch(rows, name);
+    let named = (p) => ownName((p.command || '').toLowerCase()).includes(lower);
+    if (first < 0) {
+      const { skip, nameOnly } = this.engine.callerChain();
+      named = (p) => !skip.has(p.pid) && !nameOnly.has(p.pid) && (p.cmdline || '').toLowerCase().includes(lower);
+      first = rows.findIndex(named);
+      if (first < 0) return null;
+    }
+    const groups = this.engine.groupMatches(rows.filter(named).map((p) => p.pid), name);
+    const pid = rows[first].pid;
+    return (groups.find((g) => g.pid === pid || g.under.includes(pid)) || groups[0]).pid;
+  }
+
   // withTargets: the first target of each type picks the tab, the search and
-  // the selection the TUI opens on; any others are named in the status line.
-  _withTargets(targets, exact) {
+  // the selection the TUI opens on; the status line names the ones in other
+  // tabs and any others.
+  _withTargets(targets, exact, cwd) {
+    const opened = [];
     const skipped = [];
     let initialPid = 0;
     let initialName = '';
     for (const t of targets) {
       const value = String(t.value);
       let used = false;
+      const opensIn = (tab) => { opened.push({ t, tab }); used = true; };
       switch (t.type) {
         case 'pid': {
           const pid = atoi(value);
-          if (pid !== null && initialPid === 0) { initialPid = pid; used = true; }
+          if (pid !== null && initialPid === 0) { initialPid = pid; opensIn(PROCS); }
           break;
         }
         case 'name': {
@@ -188,7 +216,7 @@ export class TUI {
             setInputValue(this.inputs[PROCS], name);
             this.exactName = exact;
             initialName = name;
-            used = true;
+            opensIn(PROCS);
           }
           break;
         }
@@ -201,41 +229,60 @@ export class TUI {
             setInputValue(this.inputs[PORTS], port);
             this.exactPort = true;
             this.tab = PORTS;
-            used = true;
+            opensIn(PORTS);
           }
           break;
         case 'container':
           if (this.inputs[CONTAINERS].value === '') {
             setInputValue(this.inputs[CONTAINERS], value);
             this.tab = CONTAINERS;
-            used = true;
+            opensIn(CONTAINERS);
           }
           break;
         case 'file':
+          // The file's holders, as --file finds them (fileHolders).
           if (this.inputs[LOCKS].value === '') {
-            setInputValue(this.inputs[LOCKS], value);
+            this.fileArg = this.engine.resolveFile(value, cwd).abs;
+            setInputValue(this.inputs[LOCKS], this.fileArg);
+            this.exactFile = true;
+            this.showAllFiles = true;
             this.tab = LOCKS;
-            used = true;
+            opensIn(LOCKS);
           }
           break;
         default: break;
       }
       if (!used) skipped.push(`${t.type} ${value}`);
     }
-    if (skipped.length) this.statusMsg = 'Interactive mode shows one target of each type; not shown: ' + skipped.join(', ');
 
     // handleProcessList: the first list opens on the PID, or else on a
     // process of the name, centred.
     const rows = this._procRows();
-    let pid = initialPid > 0 ? initialPid : null;
-    if (initialName && !(initialPid > 0)) {
-      const i = nameMatch(rows, initialName);
-      if (i >= 0) pid = rows[i].pid;
+    // notShown: why the list can't open on the PID.
+    let missing = '';
+    if (initialPid > 0 && !rows.some((p) => p.pid === initialPid)) {
+      missing = this.engine.procByPid.has(initialPid)
+        ? `process ${initialPid} doesn't match the search`
+        : `process ${initialPid} does not exist`;
     }
-    if (pid != null && rows.some((p) => p.pid === pid)) {
+    let pid = initialPid > 0 && !missing ? initialPid : null;
+    if (initialName && pid == null) {
+      pid = this._namedProcess(rows, initialName);
+      // namedPID: a container's program, which only the container's conmon
+      // names, is listed until the search is edited.
+      if (pid != null && !rows.some((p) => p.pid === pid)) this.namedPid = pid;
+    }
+    if (pid != null) {
       this.selPid = pid;
       this._center = true;
     }
+
+    // targetNotes.status.
+    const parts = missing ? [missing] : [];
+    const elsewhere = opened.filter((o) => o.tab !== this.tab && !(missing && o.t.type === 'pid'));
+    if (elsewhere.length) parts.push('In other tabs: ' + elsewhere.map((o) => `${o.t.type} ${o.t.value} (${TABS[o.tab]})`).join(', '));
+    if (skipped.length) parts.push('Interactive mode shows one target of each type; not shown: ' + skipped.join(', '));
+    if (parts.length) this.statusMsg = parts.join(' | ');
   }
 
   // ---- data ------------------------------------------------------------
@@ -261,8 +308,18 @@ export class TUI {
     });
     const filter = this.inputs[PROCS].value.toLowerCase();
     if (!filter) return list;
-    if (this.exactName) return list.filter((p) => (p.command || '').toLowerCase() === filter);
-    return list.filter((p) => processMatches(p, filter));
+    const matches = this.exactName ? this._exactMatch(filter) : (p) => processMatches(p, searchWords(filter));
+    return list.filter((p) => matches(p) || p.pid === this.namedPid);
+  }
+
+  // exactMatch: witr -x's choice, by name (whole, or as ps shows it cut), or
+  // when no process has the name, by a whole command-line argument, witr's
+  // own ancestors left out.
+  _exactMatch(name) {
+    const named = (p) => { const c = (p.command || '').toLowerCase(); return c === name || cutName(c) === name; };
+    if (this.world.processes.some(named)) return named;
+    const { skip, nameOnly } = this.engine.callerChain();
+    return (p) => !skip.has(p.pid) && !nameOnly.has(p.pid) && matchesExactToken((p.cmdline || '').toLowerCase(), name);
   }
 
   // ListOpenPorts, sorted (sortPorts): one entry per socket.
@@ -270,7 +327,8 @@ export class TUI {
     const out = [];
     for (const p of this.world.processes) {
       for (const s of p.sockets || []) {
-        out.push({ pid: p.pid, port: s.port, protocol: protocolOf(s), address: s.address || '', state: s.state || '' });
+        if (s.ownNetwork) continue; // another network's port, not this machine's
+        out.push({ pid: p.pid, port: s.port, protocol: protocolOf(s), address: s.address || '', state: s.state || '', remotePort: s.remotePort || 0 });
       }
     }
     const { col, desc } = this.sort[PORTS];
@@ -280,21 +338,31 @@ export class TUI {
     });
   }
 
+  // showsAllSockets: every socket when `a` is on, or for an exact port with
+  // no listener, as --port finds it; otherwise the listeners only.
+  _showsAllSockets() {
+    if (this.showAllPorts) return true;
+    if (!this.exactPort) return false;
+    const want = this.inputs[PORTS].value.trim();
+    return !this._sortedPorts().some((p) => String(p.port) === want && listeningSocket(p));
+  }
+
   // updatePortTable: listening (or open UDP) ports unless `a` shows all,
   // one row per port, protocol, address and state.
   _portRows() {
-    const filter = this.inputs[PORTS].value.toLowerCase();
+    const filter = this.inputs[PORTS].value;
+    const words = searchWords(filter);
+    const showAll = this._showsAllSockets();
     const seen = new Set();
     const rows = [];
     for (const p of this._sortedPorts()) {
       if (filter) {
         const match = this.exactPort
           ? String(p.port) === filter
-          : String(p.port).includes(filter) || p.protocol.toLowerCase().includes(filter) ||
-            p.address.toLowerCase().includes(filter) || p.state.toLowerCase().includes(filter);
+          : hasWords(words, p.port, p.protocol, p.address, p.state);
         if (!match) continue;
       }
-      if (!this.showAllPorts && p.state !== 'LISTEN' && p.state !== 'OPEN') continue;
+      if (!showAll && !listeningSocket(p)) continue;
       const key = `${p.port}|${p.protocol}|${p.address}|${p.state}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -309,7 +377,9 @@ export class TUI {
     if (!row) { this.ownerKey = ''; return []; }
     const owners = [];
     const seen = new Set();
+    const showAll = this._showsAllSockets();
     for (const p of this._sortedPorts()) {
+      if (!showAll && !listeningSocket(p)) continue;
       if (p.port !== row.port || p.protocol !== row.protocol || p.address !== row.address || p.state !== row.state) continue;
       if (seen.has(p.pid)) continue;
       seen.add(p.pid);
@@ -342,17 +412,20 @@ export class TUI {
       n = n || cmp(lower(a.name), lower(b.name)) || cmp(a.id || '', b.id || '');
       return desc ? -n : n;
     });
-    const filter = this.inputs[CONTAINERS].value.trim().toLowerCase();
+    const words = searchWords(this.inputs[CONTAINERS].value);
     return list
-      .filter((c) => !filter || [c.id, c.name, c.runtime, c.image, c.status, c.ports, c.command].map((x) => x || '').join(' ').toLowerCase().includes(filter))
+      .filter((c) => hasWords(words, c.id, c.name, c.runtime, c.image, c.status, c.ports, c.command))
       .map((c) => ({ c, key: shortId(c.id) }));
   }
 
   // refreshLocks + sortLocks + updateLockTable. With `a` the locks are joined
   // by every open file (ListAllOpenFiles), shown up to a cap until searched.
+  // The Locks tab's rows, how many there are in all, and the note under them.
   _lockData() {
     let locks = [...(this.world.locks || [])];
-    if (this.showAllFiles) locks = mergeLocksAndOpenFiles(locks, this.world.openFiles || []);
+    if (this.showAllFiles) locks = mergeLocksAndOpenFiles(locks, [...programFiles(this.world.processes || []), ...(this.world.openFiles || [])]);
+    let note = '';
+    if (this.exactFile) [locks, note] = this._fileHolders(locks);
     const { col, desc } = this.sort[LOCKS];
     locks.sort((a, b) => {
       let n = 0;
@@ -363,17 +436,30 @@ export class TUI {
       n = n || cmp(a.pid, b.pid) || cmp(a.path || '', b.path || '') || cmp(a.type || '', b.type || '') || cmp(a.mode || '', b.mode || '');
       return desc ? -n : n;
     });
-    const filter = this.inputs[LOCKS].value.trim().toLowerCase();
-    const limit = this.showAllFiles && !filter ? OPEN_FILES_CAP : 0;
+    const words = this.exactFile ? [] : searchWords(this.inputs[LOCKS].value);
+    const limit = this.showAllFiles && !words.length && !this.exactFile ? OPEN_FILES_CAP : 0;
     const rows = [];
     let total = 0;
     for (const l of locks) {
-      if (filter && !`${l.pid} ${l.process || ''} ${l.type || ''} ${l.mode || ''} ${l.path || ''}`.toLowerCase().includes(filter)) continue;
+      if (!hasWords(words, l.pid, l.process, l.type, l.mode, l.path)) continue;
       total++;
       if (limit && rows.length >= limit) continue;
       rows.push({ l, key: `${l.pid}|${l.process}|${l.type}|${l.mode}|${l.path}` });
     }
-    return { rows, total };
+    return { rows, total, note };
+  }
+
+  // fileHolders: the processes holding the file witr -i -f was given, as
+  // --file finds them, each with its own rows for the file, or a plain one,
+  // and why there are none.
+  _fileHolders(locks) {
+    const { pids, error } = this.engine.resolveFile(this.fileArg);
+    const rows = pids.flatMap((pid) => {
+      const own = locks.filter((l) => l.pid === pid && l.path === this.fileArg);
+      if (own.length || !this.showAllFiles) return own;
+      return [{ pid, process: this._proc(pid)?.command || '', type: 'OPEN', mode: '', path: this.fileArg }];
+    });
+    return [rows, error];
   }
 
   _rows(t) {
@@ -386,9 +472,10 @@ export class TUI {
   }
 
   // The selected row of tab t. The process list keeps its process selected
-  // across refreshes and re-sorts, and one that's gone selects the first row
-  // (handleProcessList); the other tables keep their row by its cells, or the
-  // cursor stays where it was (setRowsKeepingSelection).
+  // across refreshes and re-sorts, and when it's gone the cursor stays where
+  // it was (handleProcessList); the other tables keep their row by its
+  // cells, the same one of rows that are alike, or the cursor stays where it
+  // was (setRowsKeepingSelection).
   _cursorOf(t, rows) {
     if (!rows.length) {
       if (t === PROCS) this.selPid = null;
@@ -397,11 +484,12 @@ export class TUI {
     }
     if (t === PROCS) {
       let i = rows.findIndex((p) => p.pid === this.selPid);
-      if (i < 0) i = 0;
+      if (i < 0) i = this.selPid == null ? 0 : clamp(this.procIdx, 0, rows.length - 1);
       this.selPid = rows[i].pid;
+      this.procIdx = i;
       return i;
     }
-    let i = this.selKey[t] == null ? -1 : rows.findIndex((r) => r.key === this.selKey[t]);
+    let i = this.selKey[t] == null ? -1 : this.cursor[t] < rows.length && rows[this.cursor[t]].key === this.selKey[t] ? this.cursor[t] : rows.findIndex((r) => r.key === this.selKey[t]);
     if (i < 0) i = clamp(this.cursor[t], 0, rows.length - 1);
     this.cursor[t] = i;
     this.selKey[t] = rows[i].key;
@@ -410,7 +498,7 @@ export class TUI {
 
   _setCursor(t, rows, i) {
     if (!rows[i]) return;
-    if (t === PROCS) this.selPid = rows[i].pid;
+    if (t === PROCS) { this.selPid = rows[i].pid; this.procIdx = i; }
     else { this.cursor[t] = i; this.selKey[t] = rows[i].key; }
   }
 
@@ -465,7 +553,7 @@ export class TUI {
     if (k === 'ctrl+c') { this.close(); return; }
     if (this._acting()) this._actionKey(k);
     else if (k === 'up' || k === 'down') this._pressArrows(k === 'up' ? -1 : 1);
-    else if (/^[1-4]$/.test(k) && !this._searchFocused()) this._showTab(+k - 1);
+    else if (/^[1-4]$/.test(k) && !this._searchFocused()) this._switchTab(+k - 1);
     else if (this.state === 'list') this._listKey(k);
     else this._detailKey(k);
     if (this.open) this.render();
@@ -482,8 +570,9 @@ export class TUI {
     if (this._acting()) {
       if (this.pendingAction === 'nice') insertText(this.reniceInput, text);
     } else if (this.state === 'list' && this.inputs[this.tab].focus) {
+      const before = this.inputs[this.tab].value;
       insertText(this.inputs[this.tab], text);
-      this._searchEdited();
+      if (this.inputs[this.tab].value !== before) this._searchEdited();
     }
     this.render();
   }
@@ -564,7 +653,12 @@ export class TUI {
     const inp = this.inputs[this.tab];
     if (inp.focus) {
       if (k === 'enter' || k === 'esc') inp.focus = false;
-      else { applyInputKey(inp, k); this._searchEdited(); }
+      else {
+        // A key that only moves the box's cursor leaves the search as it is.
+        const before = inp.value;
+        applyInputKey(inp, k);
+        if (inp.value !== before) this._searchEdited();
+      }
       return;
     }
     if (k === '/') { inp.focus = true; return; }
@@ -627,13 +721,12 @@ export class TUI {
       }
       return;
     }
-    // Ports: Enter focuses the owners, and then opens the selected one.
-    if (this.listFocus === 'main') this.listFocus = 'side';
+    if (this.listFocus === 'main') this._openPort();
     else this._openPortOwner();
   }
 
   // handleListNavKey: the focused table's keys (bubbles' table KeyMap), or
-  // the tree pane's viewport keys.
+  // the tree pane's cursor (j/k) and viewport keys.
   _navKey(k) {
     if (this.listFocus === 'main' || this.tab === CONTAINERS || this.tab === LOCKS) {
       const d = tableMove(k, this._pageRows(`list-${this.tab}`));
@@ -641,6 +734,8 @@ export class TUI {
     } else if (this.tab === PORTS) {
       const d = tableMove(k, this._pageRows('owners'));
       if (d != null) this._moveOwner(d);
+    } else if (k === 'k' || k === 'j') {
+      this._stepTree(k === 'k' ? -1 : 1);
     } else {
       this._scrollPane('tree', k);
     }
@@ -650,11 +745,13 @@ export class TUI {
   _searchEdited() {
     if (this.tab === PROCS) {
       this.exactName = false;
+      this.namedPid = null;
       const rows = this._procRows();
       this.selPid = rows.length ? rows[0].pid : null;
       return;
     }
     if (this.tab === PORTS) this.exactPort = false;
+    if (this.tab === LOCKS) this.exactFile = false;
     this.cursor[this.tab] = 0;
     this.selKey[this.tab] = null;
   }
@@ -725,6 +822,16 @@ export class TUI {
 
   _searchFocused() { return this.inputs.some((i) => i.focus); }
   _blurSearch() { for (const i of this.inputs) i.focus = false; }
+
+  // switchTab: 1-4 show a tab from a detail view too, closing it.
+  _switchTab(t) {
+    if (this.state === 'detail') {
+      this.state = 'list';
+      this.detail = null;
+      this.detailFocus = 'detail';
+    }
+    this._showTab(t);
+  }
 
   // showTab: the tab's main list takes the focus. The lock list is dropped
   // on leaving its tab and read again on coming back, from its first row.
@@ -807,21 +914,22 @@ export class TUI {
     const err = this._permissionError(t.pid);
     if (err) { this.statusMsg = `Error: signal ${SIGNAL_NAMES[action]} to PID ${t.pid} failed: ${err}`; return; }
     const p = this._proc(t.pid);
-    // A zombie has exited already. A stopped process holds SIGTERM until
-    // it's continued, and then dies of it.
+    // A zombie has exited already. A stopped process holds a signal other than
+    // SIGKILL until it's continued, and then dies of it.
     const stopped = p.health === 'stopped';
+    const ends = action === 'term' || (SURVIVES[action] && !SURVIVES[action].has(p.command));
     let exits = false;
     if (p.health !== 'zombie') {
       if (action === 'kill') exits = true;
-      else if (action === 'term') exits = !stopped;
+      else if (ends) exits = !stopped;
       else if (action === 'resume') exits = stopped && !!p._termHeld;
     }
-    if (action === 'term' && stopped && !exits) Object.defineProperty(p, '_termHeld', { value: true, configurable: true, enumerable: false });
+    if (ends && stopped && !exits) Object.defineProperty(p, '_termHeld', { value: true, configurable: true, enumerable: false });
     this.statusMsg = `Signal sent to ${targetLabel(t)}`;
     if (exits) {
-      // refreshDetailAfterAction finds a resumed process gone (handleError).
+      // refreshDetailAfterAction finds the process gone (exitedError).
       const d = this.detail;
-      if (action === 'resume' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this.statusMsg = `Error: process ${t.pid} does not exist`;
+      if (action !== 'kill' && action !== 'term' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this.statusMsg = `${targetLabel(t)} has exited`;
       this._exit(t.pid);
     } else if (action === 'pause' || action === 'resume') {
       setStopped(p, action === 'pause');
@@ -887,6 +995,12 @@ export class TUI {
   _openContainer(c) {
     const pid = this.engine.containerMainPID ? this.engine.containerMainPID(c) : (this._proc(c.pid) ? c.pid : 0);
     this._enterDetail({ kind: pid ? 'process' : 'container', pid, container: c });
+  }
+
+  // openPort: a port's only owner opens; several get the focus, to pick one.
+  _openPort() {
+    if (this._owners(this._selectedPort()).length === 1) this._openPortOwner();
+    if (this.state !== 'detail') this.listFocus = 'side';
   }
 
   // openPortOwner / fetchPortOwnerDetail: the container whose port a
@@ -1001,8 +1115,7 @@ export class TUI {
     if (col) this._setSort(this.tab, col);
   }
 
-  // A click selects the row; a double-click opens it (on Ports, focuses its
-  // owners).
+  // A click selects the row; a double-click opens it.
   _rowClick(i, dbl) {
     this.listFocus = 'main';
     const rows = this._rows(this.tab);
@@ -1011,7 +1124,7 @@ export class TUI {
     this._setCursor(this.tab, rows, i);
     if (!dbl) return;
     if (this.tab === PROCS && r.pid > 0) this._openProcess(r.pid);
-    else if (this.tab === PORTS) this.listFocus = 'side';
+    else if (this.tab === PORTS) this._openPort();
     else if (this.tab === CONTAINERS) this._openContainer(r.c);
     else if (this.tab === LOCKS && r.l.pid > 0) this._openProcess(r.l.pid);
   }
@@ -1043,7 +1156,6 @@ export class TUI {
     const pane = e.target.closest('[data-wheel]');
     if (!pane || this.state !== 'list') return;
     e.preventDefault();
-    if (this.tab === PORTS && this.listFocus !== 'main') return; // the port table is blurred
     this._wheelAcc += e.deltaMode === 1 ? e.deltaY * 19 : e.deltaY;
     const steps = Math.trunc(this._wheelAcc / WHEEL_ROW_PX);
     if (!steps) return;
@@ -1088,7 +1200,7 @@ export class TUI {
     }
     this._center = false;
     if (this._revealTree && boxes.tree) {
-      // showTreeCursor: the highlighted process in view, the label too for the first.
+      // showTreeCursor: the highlighted process in view, the lines above the tree too for the first.
       const line = boxes.tree.querySelector(`[data-act="tree"][data-i="${this.treeCursor}"]`);
       if (line) reveal(boxes.tree, line, 0, this.treeCursor === 0 ? 0 : undefined);
     }
@@ -1156,17 +1268,19 @@ export class TUI {
 
     let main;
     let footer;
+    let above = '';
     if (t === PORTS) {
       const rows = this._portRows();
       main = this._portsView(rows);
-      footer = this._listFooter(`Total: ${rows.length} [${this.showAllPorts ? 'ALL' : 'LISTEN'}] | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll`);
+      footer = this._listFooter(`Total: ${rows.length} [${this._showsAllSockets() ? 'ALL' : 'LISTEN'}] | p/t/n/s: Sort | a: Toggle All | Esc/q: Quit | Tab: Focus | Up/Down: Scroll`);
     } else if (t === CONTAINERS) {
       const rows = this._containerRows();
       main = this._containersView(rows);
       footer = this._listFooter(`Total: ${rows.length} | Enter: Detail | i/n/r/g/s: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
     } else if (t === LOCKS) {
-      const { rows, total } = this._lockData();
+      const { rows, total, note } = this._lockData();
       main = this._locksView(rows);
+      if (note) above = `<div class="tui-note">${esc(note)}</div>`;
       const count = rows.length < total ? `${rows.length} of ${total}` : `Total: ${total}`;
       footer = this._listFooter(`${count} [${this.showAllFiles ? 'OPEN' : 'LOCKED'}] | Enter: Detail | a: Toggle Open Files | p/n/t/m/f: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
     } else {
@@ -1175,7 +1289,6 @@ export class TUI {
       footer = this._listFooter(`Total: ${rows.length} | Enter: Detail | a: Actions | p/n/u/c/m/t: Sort | Esc/q: Quit | Tab: Focus`);
     }
 
-    let above = '';
     let footClass = '';
     if (this._acting() && this.actionTarget) {
       [footClass, footer] = this._actionFooter();
@@ -1219,10 +1332,10 @@ export class TUI {
       this.sort[PROCS], this.listFocus === 'main');
     const body = rows.map((p, i) => {
       const started = p.startedAgo == null ? '' : fmtStarted(now - p.startedAgo * 1000);
-      const mem = `${fmtBytes(rss(p))} (${(rss(p) / total * 100).toFixed(1)}%)`;
+      const mem = `${formatBytes(rss(p))} (${goFixed(rss(p) / total * 100, 1)}%)`;
       return `<div class="tui-r t-procs${i === sel ? ' sel' : ''}" data-act="row" data-i="${i}">` +
         `<span class="tui-num">${p.pid}</span><span>${esc(p.user || '')}</span>${midCell(p.command)}` +
-        `<span class="tui-num">${(p.cpuPercent || 0).toFixed(1)}%</span><span class="tui-num">${esc(mem)}</span>` +
+        `<span class="tui-num">${goFixed(p.cpuPercent || 0, 1)}%</span><span class="tui-num">${esc(mem)}</span>` +
         `<span>${esc(started)}</span>${midCell(p.cmdline || '')}</div>`;
     }).join('');
     return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-0" data-wheel>${head}${body}</div></div>` +
@@ -1240,6 +1353,7 @@ export class TUI {
       const { ancestry, children } = tree;
       const line = (html, i) => `<div class="tui-tl"${i != null ? ` data-act="tree" data-i="${i}"` : ''}>${html}</div>`;
       const label = (p) => esc(`${chainName(p)} (pid ${p.pid})`);
+      body += `<div class="tui-src"><span class="tui-sec">Source:</span> ${esc(sourceName(this.engine.resolveSource(sel, ancestry)))}</div>`;
       body += line('<span class="tui-sec">Ancestry Tree:</span>');
       if (!ancestry.length) body += line('  <span class="tui-muted">No ancestry found</span>');
       let idx = 0;
@@ -1325,7 +1439,7 @@ export class TUI {
       return ['confirm', `Nice value for ${label} (−20…19): <span class="tui-plain">${inputHtml(this.reniceInput, NICE_PLACEHOLDER, true)}</span>`];
     }
     if (p) return ['confirm', `${CONFIRM_VERBS[p]} ${label}? [y]es / [n]o`];
-    return ['actions', `Esc/q: cancel | ${label} → [k]ill  [t]erm  [p]ause  [r]esume  [n]ice`];
+    return ['actions', `${label} → [k]ill [t]erm [h]up [i]nt [p]ause [r]esume [n]ice | Esc/q: cancel`];
   }
 
   // actionTargetLine: in the list, which re-sorts as it refreshes, the
@@ -1512,18 +1626,24 @@ function clamp(n, lo, hi) { return Math.max(lo, Math.min(hi, n)); }
 function rss(p) { return (p.memory && p.memory.rss) || 0; }
 function shortId(id) { return (id || '').slice(0, 12); }
 
-// processMatches: name, PID, user or command line.
-function processMatches(p, filter) {
-  return (p.command || '').toLowerCase().includes(filter) || String(p.pid).includes(filter) ||
-    (p.user || '').toLowerCase().includes(filter) || (p.cmdline || '').toLowerCase().includes(filter);
+// searchWords: what a search box holds, as the words a row must have.
+function searchWords(search) { return search.toLowerCase().split(/\s+/).filter(Boolean); }
+
+// hasWords: every word is in one of the fields, in any order.
+function hasWords(words, ...fields) {
+  const low = fields.map((f) => String(f == null ? '' : f).toLowerCase());
+  return words.every((w) => low.some((f) => f.includes(w)));
 }
+
+// processMatches: name, PID, user or command line.
+function processMatches(p, words) { return hasWords(words, p.command, p.pid, p.user, p.cmdline); }
 
 // nameMatch: the first process named name, or else the first whose name
 // contains it.
 function nameMatch(procs, name) {
   const lower = name.toLowerCase();
   const i = procs.findIndex((p) => (p.command || '').toLowerCase() === lower);
-  return i >= 0 ? i : procs.findIndex((p) => (p.command || '').toLowerCase().includes(lower));
+  return i >= 0 ? i : procs.findIndex((p) => ownName((p.command || '').toLowerCase()).includes(lower));
 }
 
 // comparePorts: by the column, then port, protocol, address, state and PID.
@@ -1544,6 +1664,12 @@ function protocolOf(s) {
   return (s.address || '').includes(':') && !p.endsWith('6') ? p + '6' : p;
 }
 
+// programFiles: each process's program among its open files, as Linux lists
+// /proc/PID/exe (for the processes whose program the user can read).
+function programFiles(processes) {
+  return processes.filter((p) => p.exe).map((p) => ({ pid: p.pid, process: p.command, path: p.exe + (p.exeDeleted ? ' (deleted)' : ''), type: 'OPEN', mode: '' }));
+}
+
 // mergeLocksAndOpenFiles: a lock wins over an open file of the same PID and path.
 function mergeLocksAndOpenFiles(locks, opens) {
   const seen = new Set(locks.map((l) => `${l.pid}\u0000${l.path}`));
@@ -1554,7 +1680,7 @@ function mergeLocksAndOpenFiles(locks, opens) {
 function parentGap(chain, i) {
   const p = chain[i];
   if (!p.parentExited) return '';
-  if (i === 0 && p.ppid > 0) return `? (parent pid ${p.ppid} exited)`;
+  if (i === 0 && p.ppid > 1) return `? (parent pid ${p.ppid} exited)`;
   return '? (original parent exited)';
 }
 
@@ -1575,17 +1701,17 @@ function setStopped(p, on) {
   if (!p || p.health === 'zombie') return;
   if (on) {
     if (p.health === 'stopped') return;
-    Object.defineProperty(p, '_running', { value: { health: p.health, warnings: p.warnings }, configurable: true, enumerable: false });
+    Object.defineProperty(p, '_running', { value: { health: p.health, warnings: p.warnings, notes: p.notes }, configurable: true, enumerable: false });
     const w = [...(p.warnings || [])];
-    const at = w.findIndex((x) => HEALTH_WARNINGS.includes(x));
-    if (at >= 0) w[at] = STOPPED_WARNING;
-    else w.splice(w.filter((x) => / has restarted \d+ times$/.test(x)).length, 0, STOPPED_WARNING);
+    w.splice(w.filter((x) => / has restarted \d+ times$/.test(x)).length, 0, STOPPED_WARNING);
     p.health = 'stopped';
     p.warnings = w;
+    if (p.notes) p.notes = p.notes.filter((x) => !HEALTH_NOTES.includes(x));
   } else if (p.health === 'stopped') {
     const was = p._running || {};
     if (was.health === undefined) delete p.health; else p.health = was.health;
     if (was.warnings === undefined) delete p.warnings; else p.warnings = was.warnings;
+    if (was.notes === undefined) delete p.notes; else p.notes = was.notes;
     delete p._running;
   }
 }
@@ -1607,16 +1733,6 @@ function fmtStarted(ms) {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
   return `${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
-}
-
-// formatBytes.
-function fmtBytes(n) {
-  const unit = 1024;
-  if (n < unit) return `${n} B`;
-  let div = unit;
-  let exp = 0;
-  for (let m = Math.floor(n / unit); m >= unit && exp < 5; m = Math.floor(m / unit)) { div *= unit; exp++; }
-  return `${(n / div).toFixed(1)} ${'KMGTPE'[exp]}B`;
 }
 
 // truncateMiddle: the head and tail of s around an ellipsis, when it's wider

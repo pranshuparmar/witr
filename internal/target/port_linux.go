@@ -4,10 +4,10 @@ package target
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -18,8 +18,8 @@ import (
 // each with the uid that owns it: listeners, or with listenersOnly false any
 // socket using the port. A connection to the port on another machine doesn't
 // count, as that port isn't this machine's.
-func findSocketInodes(port int, listenersOnly bool) (map[string]int, error) {
-	inodes := make(map[string]int)
+func findSocketInodes(port int, listenersOnly bool) (map[string]uint32, error) {
+	inodes := make(map[string]uint32)
 	for _, f := range []struct {
 		path  string
 		isTCP bool
@@ -43,10 +43,13 @@ func findSocketInodes(port int, listenersOnly bool) (map[string]int, error) {
 	return inodes, nil
 }
 
+// noUID stands for an owner /proc/net gives no uid for: -1, which is no user's.
+const noUID = math.MaxUint32
+
 // matchProcNet adds to inodes the sockets in a /proc/net table whose local
 // end is port, each with its owner's uid. A socket with inode 0 belongs to no
 // process: a closed connection the kernel keeps until it times out.
-func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes map[string]int) {
+func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes map[string]uint32) {
 	targetHex := fmt.Sprintf("%04X", port)
 	lines := strings.Split(table, "\n")
 	for _, line := range lines[1:] {
@@ -71,26 +74,45 @@ func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes
 			// connected UDP socket.
 			continue
 		}
-		uid, err := strconv.Atoi(fields[7])
+		uid, err := procpkg.ParseUID(fields[7])
 		if err != nil {
-			uid = -1
+			uid = noUID
 		}
 		inodes[fields[9]] = uid
 	}
 }
 
 func ResolvePort(port int) ([]int, error) {
+	holders, inodes, err := socketHolders(port)
+	if err != nil {
+		return nil, err
+	}
+	result := socketOwners(holders, procpkg.ParentPID)
+	if len(result) == 0 {
+		return nil, ownerUnknownError(inodes)
+	}
+	return result, nil
+}
+
+// portHolders are the processes holding each of port's sockets.
+func portHolders(port int) map[string][]int {
+	holders, _, _ := socketHolders(port)
+	return holders
+}
+
+// socketHolders finds port's sockets, with the uid each belongs to, and the
+// processes holding each one, both by inode.
+func socketHolders(port int) (map[string][]int, map[string]uint32, error) {
 	inodes, err := findSocketInodes(port, true)
 	if err != nil {
 		fallbackInodes, fallbackErr := findSocketInodes(port, false)
 		if fallbackErr != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		inodes = fallbackInodes
 	}
 
-	// collect all owning pids so callers can handle multi-owner sockets.
-	pidSet := make(map[int]bool)
+	holders := map[string][]int{}
 	procEntries, _ := os.ReadDir("/proc")
 	for _, entry := range procEntries {
 		pid, err := strconv.Atoi(entry.Name())
@@ -112,37 +134,37 @@ func ResolvePort(port int) ([]int, error) {
 
 			if rest, ok := strings.CutPrefix(link, "socket:["); ok {
 				inode, ok := strings.CutSuffix(rest, "]")
-				if _, hit := inodes[inode]; ok && hit {
-					pidSet[pid] = true
-					break
+				if _, hit := inodes[inode]; ok && hit && !slices.Contains(holders[inode], pid) {
+					holders[inode] = append(holders[inode], pid)
 				}
 			}
 		}
 	}
 
-	result := make([]int, 0, len(pidSet))
-	for pid := range pidSet {
-		if len(pidSet) > 1 && pid == 1 {
-			continue
-		}
-		result = append(result, pid)
-	}
-	sort.Ints(result)
+	// systemd (the system's or a user's manager) holds the sockets it
+	// activates services with: the service is the socket's owner once it
+	// runs. A container's PID 1 is its own program, often a server whose
+	// workers share its listener.
+	dropPassers(holders, socketActivator)
+	return holders, inodes, nil
+}
 
-	if len(result) == 0 {
-		return nil, ownerUnknownError(inodes)
-	}
-
-	return result, nil
+// socketActivator reports whether pid is a service manager holding a socket
+// for a service: systemd, as PID 1 or a user's manager, PID 1 named init, or
+// one of socketPassers.
+var socketActivator = func(pid int) bool {
+	comm, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/comm")
+	name := strings.TrimSpace(string(comm))
+	return err == nil && (name == "systemd" || pid == 1 && name == "init") || passesSocket(pid)
 }
 
 // ownerUnknownError is ErrSocketOwnerUnknown naming the users the port's
 // sockets belong to: /proc/net records them even when the processes are
 // hidden from this user.
-func ownerUnknownError(inodes map[string]int) error {
+func ownerUnknownError(inodes map[string]uint32) error {
 	var users []string
 	for _, uid := range inodes {
-		if uid < 0 {
+		if uid == noUID {
 			continue
 		}
 		if name := procpkg.UserName(uid); !slices.Contains(users, name) {

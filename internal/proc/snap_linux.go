@@ -5,7 +5,10 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/safefile"
 )
 
 // snapPath finds a snap's own folders in a command line: /snap/<name>/ (its
@@ -46,14 +49,12 @@ func snapOfProgram(cmdline string) string {
 	program := fields[0]
 	switch base := path.Base(program); {
 	case base == "sh", base == "bash", base == "dash", base == "perl", strings.HasPrefix(base, "python"):
-		for _, arg := range fields[1:] {
-			if !strings.HasPrefix(arg, "-") {
-				program = arg
-				break
-			}
+		if i, module, ok := ScriptArg(base, fields[1:]); ok && !module {
+			program = fields[1+i]
 		}
 	}
-	rest, ok := strings.CutPrefix(program, "/snap/")
+	// Fedora, Arch and openSUSE mount snaps in /var/lib/snapd/snap.
+	rest, ok := strings.CutPrefix(strings.TrimPrefix(program, "/var/lib/snapd"), "/snap/")
 	if !ok {
 		return ""
 	}
@@ -65,4 +66,78 @@ func snapOfProgram(cmdline string) string {
 		return ""
 	}
 	return name
+}
+
+// flatpakScope finds a Flatpak app's ID in the systemd scope it runs in,
+// app-flatpak-<id>-<n>.scope.
+var flatpakScope = regexp.MustCompile(`app-flatpak-(.+)-[0-9]+\.scope`)
+
+// maxFlatpakInfo is more than any sandbox's .flatpak-info, a small INI file.
+const maxFlatpakInfo = 1 << 20
+
+// flatpakOf tells whether pid runs in a Flatpak sandbox, and which app's:
+// from its cgroup's app-flatpak-<id>-<n>.scope, or the /.flatpak-info that
+// every sandbox holds at its root. The ID comes from the scope, the info
+// file or FLATPAK_ID in env, and is "" when none says.
+func flatpakOf(pid int, env []string) (app string, ok bool) {
+	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid)); err == nil {
+		if m := flatpakScope.FindStringSubmatch(string(data)); m != nil {
+			return unescapeUnit(m[1]), true
+		}
+	}
+	info, err := flatpakInfo(fmt.Sprintf("/proc/%d/root", pid))
+	if err != nil {
+		return "", false
+	}
+	if name := iniValue(info, "Application", "name"); name != "" {
+		return name, true
+	}
+	return envValue(env, "FLATPAK_ID"), true
+}
+
+// flatpakInfo reads the .flatpak-info at the root folder root of a process,
+// which may be anyone's and chooses what its root holds: a FIFO there or a
+// link out of it isn't read, so it can't block witr or send it elsewhere.
+func flatpakInfo(root string) (string, error) {
+	data, err := safefile.Read(root+"/.flatpak-info", maxFlatpakInfo)
+	return string(data), err
+}
+
+// unescapeUnit undoes systemd's escaping in a unit name: \x2d is a dash.
+func unescapeUnit(s string) string {
+	return unitEscape.ReplaceAllStringFunc(s, func(e string) string {
+		b, err := strconv.ParseUint(e[2:], 16, 8)
+		if err != nil {
+			return e
+		}
+		return string([]byte{byte(b)})
+	})
+}
+
+var unitEscape = regexp.MustCompile(`\\x[0-9a-fA-F]{2}`)
+
+// iniValue is key's value in section of an INI file, or "".
+func iniValue(ini, section, key string) string {
+	in := false
+	for _, line := range strings.Split(ini, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			in = line == "["+section+"]"
+			continue
+		}
+		if k, v, found := strings.Cut(line, "="); in && found && strings.TrimSpace(k) == key {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// envValue is name's value in env (KEY=value entries), or "".
+func envValue(env []string, name string) string {
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, name+"="); ok {
+			return v
+		}
+	}
+	return ""
 }

@@ -1,0 +1,3 @@
+Container   : shop-web-1
+Warnings    : No warnings (workload process not visible).
+Notes       : no container healthcheck

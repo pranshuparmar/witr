@@ -34,6 +34,7 @@ func RenderEnvOnly(w io.Writer, r model.Result, colorEnabled bool) {
 		p.Printf("Process     : %s (pid %d)\n", procName, r.Process.PID)
 	}
 
+	printAlsoMatched(p, r, colorEnabled)
 	p.Printf("%sCommand%s     : %s\n", colorBlueEnv, colorResetEnv, CommandLine(r.Process.Cmdline))
 	if len(r.Process.Env) > 0 {
 		p.Printf("%sEnvironment%s :\n", colorBlueEnv, colorResetEnv)

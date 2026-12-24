@@ -62,6 +62,34 @@ func TestFullContainerID(t *testing.T) {
 	}
 }
 
+// A Podman container's cgroup, under each manager and with --cgroups=split
+// (Quadlet's default); conmon's scope and the unit holding it aren't one.
+func TestPodmanCgroupID(t *testing.T) {
+	t.Parallel()
+
+	const id = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+	tests := []struct {
+		name   string
+		cgroup string
+		want   string
+	}{
+		{"systemd manager", "0::/machine.slice/libpod-" + id + ".scope\n", id},
+		{"a process below the container's scope", "0::/user.slice/user-1000.slice/user@1000.service/user.slice/libpod-" + id + ".scope/container\n", id},
+		{"split, Quadlet", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/web.service/libpod-payload-" + id + "\n", id},
+		{"cgroupfs manager", "0::/libpod_parent/libpod-" + id + "\n", id},
+		{"cgroups v1 cgroupfs", "12:pids:/libpod_parent/libpod-" + id + "\n11:memory:/libpod_parent/libpod-" + id, id},
+		{"conmon's scope", "0::/machine.slice/libpod-conmon-" + id + ".scope\n", ""},
+		{"split's conmon, in the unit", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/web.service/supervisor\n", ""},
+		{"truncated ID", "0::/machine.slice/libpod-abc123.scope\n", ""},
+		{"a longer hex string", "0::/libpod_parent/libpod-" + id + "ff\n", ""},
+	}
+	for _, tt := range tests {
+		if got := podmanCgroupID(tt.cgroup); got != tt.want {
+			t.Errorf("%s: podmanCgroupID(%q) = %q, want %q", tt.name, tt.cgroup, got, tt.want)
+		}
+	}
+}
+
 func TestContainerdCgroupID(t *testing.T) {
 	t.Parallel()
 

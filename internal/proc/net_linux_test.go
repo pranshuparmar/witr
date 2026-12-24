@@ -168,7 +168,7 @@ func TestParseProcNet(t *testing.T) {
    2: short line
 `
 	sockets := map[string]model.Socket{}
-	uids := map[string]int{}
+	uids := map[string]uint32{}
 	parseProcNet(strings.NewReader(table), "TCP", false, sockets, uids)
 	if len(sockets) != 2 {
 		t.Fatalf("parsed %d sockets, want 2", len(sockets))
@@ -187,5 +187,18 @@ func TestUserName(t *testing.T) {
 	}
 	if got := UserName(987654321); got != "987654321" {
 		t.Errorf("an unlisted uid = %q, want the number", got)
+	}
+}
+
+// Uids go up to 2^32-2, past what an int holds on a 32-bit system.
+func TestLargeUID(t *testing.T) {
+	for _, uid := range []string{"2147483647", "2147483648", "4294967290"} {
+		n, err := ParseUID(uid)
+		if err != nil {
+			t.Errorf("ParseUID(%s) = %d, %v", uid, n, err)
+		}
+		if got := UserName(n); got != uid {
+			t.Errorf("uid %s shows as %s", uid, got)
+		}
 	}
 }

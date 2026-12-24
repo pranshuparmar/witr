@@ -81,13 +81,13 @@ func main() {
 // exitCodes mirrors the exit codes in internal/app and the README's Exit Codes
 // table; cobra has no exit-status section of its own.
 var exitCodes = [][2]string{
-	{"0", "Clean: process found, no warnings"},
+	{"0", "Clean: process found, no warnings (it may have notes)"},
 	{"1", "Warnings: process found but has one or more warnings"},
-	{"2", "Not found: no matching process, service or container"},
-	{"3", "Permission denied: insufficient privileges (retry with sudo)"},
-	{"4", "Invalid input: bad arguments or ambiguous match"},
+	{"2", "Not found: no matching process, service or container, or none you may see (the message then says so)"},
+	{"3", "Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo)"},
+	{"4", "Invalid input: bad arguments, or several separate programs match"},
 	{"5", "Internal error: an unexpected failure occurred, or a container runtime didn't answer in time"},
-	{"6", "Cause unknown: process found, but what started it can't be traced (not used on Windows)"},
+	{"6", "Cause unknown: process found, but what started it can't be traced (its warnings say why)"},
 }
 
 const severityNote = "With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5)."
@@ -97,7 +97,7 @@ const severityNote = "With several targets, the most severe result wins. Cause u
 var allExitCodes = [][2]string{
 	{"0", "Ran: every matching process explained (warnings don't change it)"},
 	{"2", "Not found: the names, --pid, --port, --file or --container match no process"},
-	{"3", "Permission denied: a matching process may be hidden from you, or the process list can't be read (retry with sudo)"},
+	{"3", "Permission denied: a matching process may be hidden from you, a container runtime refuses you, or the process list can't be read (retry with sudo)"},
 	{"4", "Invalid input: bad arguments"},
 	{"5", "Internal error: the process list couldn't be read, or a container runtime didn't answer in time"},
 }

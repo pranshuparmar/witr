@@ -18,6 +18,9 @@ func TestReadDarwinIO(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readDarwinIO(%d) error: %v", pid, err)
 	}
+	if stats == nil || stats.ReadOps != nil || stats.WriteOps != nil {
+		t.Fatalf("stats = %+v, want the bytes, and no operations, which macOS doesn't count", stats)
+	}
 	if stats.ReadBytes == 0 && stats.WriteBytes == 0 {
 		t.Log("disk I/O counters are zero; process likely idle")
 	}
@@ -43,8 +46,11 @@ func TestReadDarwinTaskInfoUnreadable(t *testing.T) {
 		t.Skip("root can read launchd")
 	}
 	mem, threads, err := readDarwinTaskInfo(1)
-	if err != nil || mem.RSS != 0 || threads != 0 {
-		t.Errorf("launchd as a user: %+v, %d, %v; want blank and no error", mem, threads, err)
+	if err != nil || mem != nil || threads != 0 {
+		t.Errorf("launchd as a user: %+v, %d, %v; want nothing and no error", mem, threads, err)
+	}
+	if stats, err := readDarwinIO(1); err != nil || stats != nil {
+		t.Errorf("launchd's I/O as a user: %+v, %v; want nothing and no error", stats, err)
 	}
 }
 
@@ -75,8 +81,10 @@ func TestReadDarwinFDsCountsAll(t *testing.T) {
 	if after < before+300 {
 		t.Errorf("descriptor count %d after opening 300 more than %d", after, before)
 	}
-	if len(descs) != 10 {
-		t.Errorf("descriptions = %d, want the first 10", len(descs))
+	// All of them, as on Linux: the report shows ten and says how many more
+	// there are.
+	if len(descs) != after {
+		t.Errorf("descriptions = %d, want all %d", len(descs), after)
 	}
 }
 

@@ -4,7 +4,7 @@ Why is this running?
 
 ### Synopsis
 
-witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what keeps it running.
+witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
 
 ```
 witr [process name...] [flags]
@@ -35,7 +35,7 @@ witr [process name...] [flags]
   # Show the full process ancestry (who started whom)
   witr mysqld --tree
 
-  # Show only warnings (running as root, public bind, restarts, ...)
+  # Show only warnings (deleted binary, restarts, stopped, ...) and notes
   witr dockerd --warnings
 
   # Display only environment variables of the process
@@ -46,6 +46,9 @@ witr [process name...] [flags]
 
   # Disable colorized output (CI or piping)
   witr --port 5432 --no-color
+
+  # Keep the colors in a pipe (a pager, or fzf's preview)
+  witr --port 5432 --force-color | less -R
 
   # Output machine-readable JSON
   witr --port 3000 --json
@@ -77,6 +80,7 @@ witr [process name...] [flags]
       --env                 show environment variables for the process
   -x, --exact               match the whole name, or a whole command-line argument (no substring search)
   -f, --file strings        file(s) held open by a process (repeatable)
+      --force-color         colorize output even in a pipe or a file
   -h, --help                help for witr
   -i, --interactive         interactive mode (TUI)
       --json                show result as JSON
@@ -87,7 +91,7 @@ witr [process name...] [flags]
   -t, --tree                show only ancestry as a tree
       --verbose             show extended process information
   -v, --version             version for witr
-      --warnings            show only warnings
+      --warnings            show only warnings and notes
 ```
 
 ### SEE ALSO
@@ -100,12 +104,12 @@ witr [process name...] [flags]
 
 | Code | Meaning |
 |------|---------|
-| 0 | Clean: process found, no warnings |
+| 0 | Clean: process found, no warnings (it may have notes) |
 | 1 | Warnings: process found but has one or more warnings |
-| 2 | Not found: no matching process, service or container |
-| 3 | Permission denied: insufficient privileges (retry with sudo) |
-| 4 | Invalid input: bad arguments or ambiguous match |
+| 2 | Not found: no matching process, service or container, or none you may see (the message then says so) |
+| 3 | Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo) |
+| 4 | Invalid input: bad arguments, or several separate programs match |
 | 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
-| 6 | Cause unknown: process found, but what started it can't be traced (not used on Windows) |
+| 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why) |
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).

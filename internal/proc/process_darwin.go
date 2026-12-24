@@ -39,9 +39,6 @@ func ReadProcess(pid int) (model.Process, error) {
 
 	lstartStr := strings.Join(fields[3:8], " ")
 	startedAt, _ := time.Parse("Mon Jan 2 15:04:05 2006", lstartStr)
-	if startedAt.IsZero() {
-		startedAt = time.Now().UTC()
-	}
 
 	state := fields[8]
 
@@ -168,11 +165,13 @@ func ReadProcess(pid int) (model.Process, error) {
 		Health:        health,
 		Forked:        forked,
 		Session:       sessionID(pid),
+		NoTerminal:    noTerminal(pid),
 		Env:           env,
 		EnvUnreadable: envUnreadable,
 		EnvHidden:     envHidden,
 		Exe:           binPath,
 		ExeDeleted:    exeDeleted,
+		SecurityLabel: codeSigningLabel(pid),
 	}, nil
 }
 
@@ -395,18 +394,15 @@ func lsofExecutable(pid int) string {
 	return parseLsofTxt(string(out))[pid]
 }
 
-// detectLaunchdService returns the label of the launchd job pid runs as, when
-// launchctl blame names one ("system/com.apple.logd", "gui/501/com.x.app").
-// Otherwise blame gives why launchd started it ("speculative", "ipc (mach)"),
-// which is no service name.
+// detectLaunchdService returns the label of the launchd job pid runs as, as
+// the launchd source names it: from launchctl blame when it names a job
+// ("gui/501/com.x.app"), else from launchctl's job lists, since blame mostly
+// gives why launchd started a process ("speculative", "ipc (mach)"), which
+// is no service name. "" for a process that is no job of its own.
 func detectLaunchdService(pid int) string {
-	out, err := launchd.Blame(pid)
+	label, _, err := launchd.GetServiceLabel(pid)
 	if err != nil {
 		return ""
 	}
-	blame := strings.TrimSpace(string(out))
-	if !strings.Contains(blame, "/") || strings.ContainsAny(blame, " ()") {
-		return ""
-	}
-	return blame[strings.LastIndex(blame, "/")+1:]
+	return launchd.CleanLabel(label)
 }

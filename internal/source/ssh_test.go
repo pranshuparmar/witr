@@ -84,3 +84,55 @@ func TestDetectSSH(t *testing.T) {
 		}
 	}
 }
+
+// A session's sshd also holds its port forwards' connections; the client's is
+// the one on the server's port (another sshd's listener), else on the lowest
+// local port, whichever order the sockets come in.
+func TestSSHPeer(t *testing.T) {
+	client := model.Socket{Protocol: "TCP", State: "ESTABLISHED", Port: 22, RemoteAddress: "203.0.113.7", RemotePort: 51000}
+	forwardL := model.Socket{Protocol: "TCP", State: "ESTABLISHED", Port: 54012, RemoteAddress: "10.0.0.5", RemotePort: 5432}
+	session := func(socks ...model.Socket) model.Process {
+		return model.Process{PID: 900, Command: "sshd-session", Sockets: socks}
+	}
+	cases := []struct {
+		name  string
+		chain []model.Process
+		want  string
+	}{
+		{"client first", []model.Process{session(client, forwardL)}, "203.0.113.7"},
+		{"forward first", []model.Process{session(forwardL, client)}, "203.0.113.7"},
+		{"nothing visible", []model.Process{session()}, ""},
+		{"over IPv6", []model.Process{session(model.Socket{Protocol: "TCP6", State: "ESTABLISHED", Port: 22, RemoteAddress: "2001:db8::7", RemotePort: 51000})}, "2001:db8::7"},
+		{"no sshd", []model.Process{{Command: "bash", Sockets: []model.Socket{client}}}, ""},
+		// The server listens on 2222; an ssh -R connection the session
+		// accepted is on port 80, lower than the client's.
+		{"server's port", []model.Process{
+			{PID: 800, Command: "sshd", Sockets: []model.Socket{{Protocol: "TCP", State: "LISTEN", Port: 2222}}},
+			session(
+				model.Socket{Protocol: "TCP", State: "ESTABLISHED", Port: 80, RemoteAddress: "127.0.0.1", RemotePort: 50100},
+				model.Socket{Protocol: "TCP", State: "ESTABLISHED", Port: 2222, RemoteAddress: "198.51.100.9", RemotePort: 50200},
+			),
+		}, "198.51.100.9"},
+	}
+	for _, c := range cases {
+		if got := sshPeer(c.chain); got != c.want {
+			t.Errorf("%s: sshPeer = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// OpenSSH 9.8 runs each connection in sshd-session (sshd-session.exe on
+// Windows): the login is the first process below it, not sshd-session itself.
+func TestSSHLoginUserSessionProcess(t *testing.T) {
+	for _, session := range []string{"sshd-session", "sshd-session.exe", "sshd-session: alice@pts/0"} {
+		ancestry := []model.Process{
+			{PID: 10, Command: "sshd.exe", User: "SYSTEM"},
+			{PID: 11, Command: session, User: "SYSTEM"},
+			{PID: 12, Command: "pwsh.exe", User: "alice"},
+			{PID: 13, Command: "node.exe", User: "alice"},
+		}
+		if got := sshLoginUser(ancestry); got != "alice" {
+			t.Errorf("%s: sshLoginUser = %q, want alice", session, got)
+		}
+	}
+}

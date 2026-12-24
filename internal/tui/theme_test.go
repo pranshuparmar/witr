@@ -38,6 +38,8 @@ func TestDetectProfileHonorsNoColor(t *testing.T) {
 		{"--no-color", color, []string{"-i", "--no-color"}, true},
 		{"--no-color=false", color, []string{"--no-color=false"}, false},
 		{"after --", color, []string{"--", "--no-color"}, false},
+		{"--force-color over NO_COLOR", append(color, "NO_COLOR=1"), []string{"-i", "--force-color"}, false},
+		{"--force-color=false", append(color, "NO_COLOR=1"), []string{"--force-color=false"}, true},
 	}
 	for _, tt := range tests {
 		if got := detectProfile(tt.environ, tt.args) == colorprofile.ASCII; got != tt.want {

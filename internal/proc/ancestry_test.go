@@ -115,6 +115,34 @@ func TestResolveAncestryExplainsUnreadableTarget(t *testing.T) {
 	}
 }
 
+// A FreeBSD jail and Linux's hidepid hide PID 1. A process it adopted still
+// shows as one, unless it leads its own session (a daemon, or a service PID 1
+// started) or its session can't be read.
+func TestResolveAncestryBelowHiddenInit(t *testing.T) {
+	if _, known := initSession(); !known {
+		t.Skip("PID 1's session isn't known here")
+	}
+	for _, tt := range []struct {
+		name          string
+		ppid, session int
+		want          bool
+	}{
+		{"adopted", 1, 299, true},
+		{"session leader", 1, 300, false},
+		{"unknown session", 1, 0, false},
+		{"hidden parent that isn't PID 1", 250, 299, false},
+	} {
+		processes := map[int]model.Process{300: {PID: 300, PPID: tt.ppid, Command: "worker", Session: tt.session}}
+		chain, err := resolveAncestry(300, processMapReader(processes), func(int) bool { return false })
+		if err != nil {
+			t.Fatalf("%s: resolveAncestry: %v", tt.name, err)
+		}
+		if len(chain) != 1 || chain[0].ParentExited != tt.want {
+			t.Errorf("%s: chain = %+v, want [300] with ParentExited %v", tt.name, chain, tt.want)
+		}
+	}
+}
+
 func TestResolveAncestryDoesNotClaimHiddenParentExited(t *testing.T) {
 	// The parent exists but can't be read (another user's under a hidden /proc).
 	processes := map[int]model.Process{300: {PID: 300, PPID: 250, Command: "worker"}}
@@ -138,6 +166,28 @@ func TestResolveAncestryWindowsSessionProcesses(t *testing.T) {
 	}
 	if want := runtime.GOOS != "windows"; chain[0].ParentExited != want {
 		t.Errorf("ParentExited = %v, want %v on %s", chain[0].ParentExited, want, runtime.GOOS)
+	}
+}
+
+// Only Windows' own copies of the session processes are vouched for; a bare
+// name (a process witr may not open) isn't held against one.
+func TestWindowsSessionProcessPath(t *testing.T) {
+	t.Setenv("SystemRoot", `C:\WINDOWS`)
+	for _, tc := range []struct {
+		p    model.Process
+		want bool
+	}{
+		{model.Process{Command: "csrss.exe", Exe: `C:\Windows\System32\csrss.exe`}, true},
+		{model.Process{Command: "Explorer.EXE", Exe: `C:\WINDOWS\Explorer.EXE`}, true},
+		{model.Process{Command: "winlogon.exe", Exe: "winlogon.exe"}, true},
+		{model.Process{Command: "wininit.exe"}, true},
+		{model.Process{Command: "csrss.exe", Exe: `C:\Users\me\AppData\Local\Temp\csrss.exe`}, false},
+		{model.Process{Command: "explorer.exe", Exe: `C:\Windows\System32\explorer.exe`}, false},
+		{model.Process{Command: "svchost.exe", Exe: `C:\Windows\System32\svchost.exe`}, false},
+	} {
+		if got := WindowsSessionProcess(tc.p); got != tc.want {
+			t.Errorf("WindowsSessionProcess(%s, %s) = %v, want %v", tc.p.Command, tc.p.Exe, got, tc.want)
+		}
 	}
 }
 
@@ -268,6 +318,51 @@ func TestResolveAncestryDetectsAdoption(t *testing.T) {
 		if got := chain[1].ParentExited; got != tt.want {
 			t.Errorf("%s: ParentExited = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+// PID 1 of a small VM or container can be in session 0, which on Linux is a
+// session like any other; elsewhere 0 means it couldn't be read.
+func TestResolveAncestryAdoptedByInitInSessionZero(t *testing.T) {
+	now := time.Now()
+	for _, tt := range []struct {
+		name    string
+		session int
+		want    bool
+	}{
+		{"launching shell exited", 250, runtime.GOOS == "linux"},
+		{"session leader", 300, false},
+		{"started by init itself", 0, false},
+	} {
+		chain, err := resolveAncestry(300, processMapReader(map[int]model.Process{
+			1:   {PID: 1, Command: "init", StartedAt: now.Add(-3 * time.Hour)},
+			300: {PID: 300, PPID: 1, Session: tt.session, StartedAt: now.Add(-time.Hour)},
+		}), allGone)
+		if err != nil || len(chain) != 2 {
+			t.Fatalf("%s: chain = %+v, %v", tt.name, chain, err)
+		}
+		if got := chain[1].ParentExited; got != tt.want {
+			t.Errorf("%s: ParentExited = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// A parent that starts a child and then a session of its own (setsid) is
+// in another session than its child, as an adopter is, but it's alive and the
+// child's real parent: only a parent that adopts orphans counts as adopting.
+func TestResolveAncestrySetsidParentDidNotAdopt(t *testing.T) {
+	now := time.Now()
+	processes := map[int]model.Process{
+		1:   {PID: 1, Command: "init", Session: 1, StartedAt: now.Add(-3 * time.Hour)},
+		400: {PID: 400, PPID: 1, Command: "python3", Session: 400, StartedAt: now.Add(-2 * time.Hour)},
+		401: {PID: 401, PPID: 400, Command: "sleep", Session: 350, StartedAt: now.Add(-time.Hour)},
+	}
+	chain, err := resolveAncestry(401, processMapReader(processes), allGone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chain) != 3 || chain[2].ParentExited {
+		t.Errorf("chain = %+v; want init, python3, sleep with no exited parent", chain)
 	}
 }
 

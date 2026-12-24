@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/source"
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -83,7 +85,7 @@ func (m *MainModel) startScan(t tab) tea.Cmd {
 	case tabContainers:
 		return refreshContainers(s.started)
 	case tabLocks:
-		return refreshLocks(s.started, m.showAllFiles)
+		return refreshLocks(s.started, m.showAllFiles, m.fileTarget())
 	}
 	return nil
 }
@@ -97,8 +99,10 @@ func (m MainModel) scanRunning(t tab) bool {
 }
 
 // scanDone records that scan n of tab t's list is back and reports whether to
-// show its list: not when the list of a newer scan is shown already.
-func (m *MainModel) scanDone(t tab, n int) bool {
+// show its list: not when the list of a newer scan is shown already. A scan
+// that failed (listed false) has no list to show, so the tab still counts as
+// loading until one succeeds.
+func (m *MainModel) scanDone(t tab, n int, listed bool) bool {
 	s := &m.scans[t]
 	if n == s.started {
 		s.since = time.Time{}
@@ -106,7 +110,9 @@ func (m *MainModel) scanDone(t tab, n int) bool {
 	if n < s.shown {
 		return false
 	}
-	s.shown = n
+	if listed {
+		s.shown = n
+	}
 	return true
 }
 
@@ -129,11 +135,13 @@ func refreshPorts(n int) tea.Cmd {
 type containerListMsg struct {
 	scan       int
 	containers []*model.ContainerMatch
+	missing    error // the runtimes whose containers aren't listed, and why
 }
 
 func refreshContainers(n int) tea.Cmd {
 	return func() tea.Msg {
-		return containerListMsg{scan: n, containers: proc.ListAllContainers()}
+		containers, missing := proc.ListAllContainers()
+		return containerListMsg{scan: n, containers: containers, missing: missing}
 	}
 }
 
@@ -141,21 +149,88 @@ func refreshContainers(n int) tea.Cmd {
 // includes every open file, so a scan that finishes after the mode changed is
 // dropped.
 type lockListMsg struct {
-	scan  int
-	all   bool
-	locks []*model.LockedFile
-	note  string
+	scan    int
+	all     bool
+	locks   []*model.LockedFile
+	holders []*model.LockedFile // the rows of the file witr -i -f was given
+	note    string
 }
 
-func refreshLocks(n int, all bool) tea.Cmd {
+func refreshLocks(n int, all bool, file fileTarget) tea.Cmd {
 	return func() tea.Msg {
 		locks := proc.ListLockedFiles()
 		note := proc.LockNote()
 		if all {
 			locks = mergeLocksAndOpenFiles(locks, proc.ListAllOpenFiles())
 		}
-		return lockListMsg{scan: n, all: all, locks: locks, note: note}
+		msg := lockListMsg{scan: n, all: all, locks: locks, note: note}
+		if file.arg != "" {
+			var err error
+			if msg.holders, err = fileHolders(file, locks, all); err != nil {
+				msg.note = err.Error()
+			}
+		}
+		return msg
 	}
+}
+
+// fileTarget is the file witr -i -f was given: arg as given, path the one the
+// systems list it under (resolvedPath). The zero value is no file.
+type fileTarget struct{ arg, path string }
+
+// fileTarget is the file the Locks tab shows the holders of, if any.
+func (m MainModel) fileTarget() fileTarget {
+	if !m.exactFile {
+		return fileTarget{}
+	}
+	return m.file
+}
+
+// resolveFile finds a file's holders and processSnapshot lists the processes;
+// variables for tests.
+var (
+	resolveFile     = target.ResolveFile
+	processSnapshot = proc.SharedProcessSnapshot
+)
+
+// fileHolders lists the processes holding file as --file finds them: by the
+// file itself, so a container's file at the same path isn't one of theirs,
+// and one held by another name, a Unix socket or a named pipe, which the list
+// of open files doesn't have, is. A holder's own rows for the file, among
+// locks, say how it holds it; one with none there gets a plain row, unless
+// the tab shows only locks (all false).
+func fileHolders(file fileTarget, locks []*model.LockedFile, all bool) ([]*model.LockedFile, error) {
+	pids, err := resolveFile(file.arg)
+	if err != nil {
+		return nil, err
+	}
+	names := map[int]string{}
+	rows := map[int][]*model.LockedFile{}
+	for _, l := range locks {
+		names[l.PID] = l.Process
+		if samePath(l.Path, file.path) {
+			rows[l.PID] = append(rows[l.PID], l)
+		}
+	}
+	var out []*model.LockedFile
+	for _, pid := range pids {
+		if len(rows[pid]) > 0 {
+			out = append(out, rows[pid]...)
+			continue
+		}
+		if !all {
+			continue
+		}
+		if names[pid] == "" {
+			if list, err := processSnapshot(); err == nil {
+				for _, p := range list {
+					names[p.PID] = p.Command
+				}
+			}
+		}
+		out = append(out, &model.LockedFile{PID: pid, Process: names[pid], Path: file.path, Type: "OPEN"})
+	}
+	return out, nil
 }
 
 // mergeLocksAndOpenFiles returns the union of locks and open files. When the
@@ -256,14 +331,29 @@ func (m MainModel) fetchPublishingContainer(port int, proto string) tea.Cmd {
 		if match != nil {
 			return m.fetchContainerDetail(match)()
 		}
-		if err != nil {
+		var denied *proc.RuntimeDeniedError
+		if err != nil && !errors.As(err, &denied) {
 			return fmt.Errorf("port %d: can't tell which container publishes it: %w", port, err)
 		}
 		if ownersHidden() {
-			return fmt.Errorf("port %d: the process holding it isn't visible; run witr with %s to see it", port, moreAccess())
+			return fmt.Errorf("port %d: the process holding it isn't visible; %s may show it", port, moreAccess())
 		}
 		return fmt.Errorf("port %d: no process on this system holds it", port)
 	}
+}
+
+// openPort opens the selected port, as Enter and a double click do: its owner
+// when it has one, else the owners' pane, to pick one from.
+func (m MainModel) openPort() (MainModel, tea.Cmd) {
+	if len(m.portDetailTable.Rows()) == 1 {
+		if opened, cmd, ok := m.openPortOwner(); ok {
+			return opened, cmd
+		}
+	}
+	m.listFocus = focusSide
+	m.portTable.Blur()
+	m.portDetailTable.Focus()
+	return m, nil
 }
 
 // openPortOwner opens the selected owner row of the selected port. The row of
@@ -314,9 +404,24 @@ func (m *MainModel) openDetail(fetch tea.Cmd) tea.Cmd {
 	m.state = stateDetail
 	m.selectedDetail = nil
 	m.selectedContainer = nil
+	m.detailFocus = focusDetail
 	m.viewport.GotoTop()
 	m.envViewport.GotoTop()
 	return m.requestDetail(fetch)
+}
+
+// closeDetail leaves the detail view for the list it was opened from.
+func (m *MainModel) closeDetail() {
+	m.state = stateList
+	m.selectedDetail = nil
+	m.selectedContainer = nil
+	m.detailFocus = focusDetail
+}
+
+// envFocused reports whether the keys scroll a process detail's environment
+// pane. A container's detail has only the one pane.
+func (m MainModel) envFocused() bool {
+	return m.detailFocus == focusEnv && m.selectedContainer == nil
 }
 
 // selectedPortProtocol returns the protocol family of the selected Ports-tab
@@ -495,39 +600,70 @@ func comparePorts(a, b model.OpenPort, col string) int {
 		cmp.Compare(a.PID, b.PID))
 }
 
-func formatBytes(bytes uint64) string {
-	const unit = 1024
-	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	div, exp := uint64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-		if exp >= 5 { //avoid index out of range
-			break
-		}
-	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+// searchWords splits what a search box holds into the words a row must have.
+func searchWords(search string) []string {
+	return strings.Fields(strings.ToLower(search))
 }
 
-// processMatches reports whether p matches the already-lowercased filter on any
-// of its command, PID, user, or full command line.
-func processMatches(p model.Process, filter string) bool {
-	return strings.Contains(strings.ToLower(p.Command), filter) ||
-		strings.Contains(strconv.Itoa(p.PID), filter) ||
-		strings.Contains(strings.ToLower(p.User), filter) ||
-		strings.Contains(strings.ToLower(p.Cmdline), filter)
+// hasWords reports whether each of words, as searchWords gives them, is in one
+// of fields, in any order: "python 8000" finds "python3 -m http.server 8000".
+// No words match everything.
+func hasWords(words []string, fields ...string) bool {
+	if len(words) == 0 {
+		return true
+	}
+	for i, f := range fields {
+		fields[i] = strings.ToLower(f)
+	}
+	for _, w := range words {
+		if !slices.ContainsFunc(fields, func(f string) bool { return strings.Contains(f, w) }) {
+			return false
+		}
+	}
+	return true
+}
+
+// processMatches reports whether p has every one of words in its command, PID,
+// user or full command line.
+func processMatches(p model.Process, words []string) bool {
+	return hasWords(words, p.Command, strconv.Itoa(p.PID), p.User, p.Cmdline)
 }
 
 // namedExactly reports whether command, a process's name, matches name the
 // way `witr -x <name>` matches names (internal/target's ResolveName): ignoring
-// case, and on Windows also with ".exe" added, as typing "notepad" at a prompt
-// runs notepad.exe.
+// case; on Linux also cut at the 15 characters ps and top show of a longer
+// name; and on Windows also with ".exe" added, as typing "notepad" at a
+// prompt runs notepad.exe.
 func namedExactly(command, name string) bool {
+	cut := commLen[runtime.GOOS]
 	return strings.EqualFold(command, name) ||
+		cut > 0 && len(command) > cut && strings.EqualFold(command[:cut], name) ||
 		runtime.GOOS == "windows" && strings.EqualFold(command, name+".exe")
 }
+
+// exactMatch is how witr -x <name> picks among procs: by name, or, when no
+// process has that name, by a whole argument of its command line, leaving out
+// witr's own ancestors there, whose command lines hold witr's arguments.
+func exactMatch(procs []model.Process, name string) func(model.Process) bool {
+	if slices.ContainsFunc(procs, func(p model.Process) bool { return namedExactly(p.Command, name) }) {
+		return func(p model.Process) bool { return namedExactly(p.Command, name) }
+	}
+	ancestors := witrAncestors()
+	name = strings.ToLower(name)
+	return func(p model.Process) bool {
+		cmdline := strings.ToLower(p.Cmdline)
+		return !ancestors[p.PID] && (target.MatchesExactToken(cmdline, name) ||
+			runtime.GOOS == "windows" && target.MatchesExactToken(cmdline, name+".exe"))
+	}
+}
+
+// commLen is the longest name the system keeps of a process, where ps, top
+// and pgrep show it cut: Linux's TASK_COMM_LEN - 1, FreeBSD's MAXCOMLEN.
+var commLen = map[string]int{"linux": 15, "freebsd": 19}
+
+// pathIsName is whether a name lookup matches a program's whole path. A
+// variable for tests.
+var pathIsName = runtime.GOOS == "darwin"
 
 // nameMatch returns the index of the first process named name (ignoring
 // case), or else of the first whose name contains it, or -1.
@@ -536,7 +672,57 @@ func nameMatch(procs []model.Process, name string) int {
 		return i
 	}
 	lower := strings.ToLower(name)
-	return slices.IndexFunc(procs, func(p model.Process) bool { return strings.Contains(strings.ToLower(p.Command), lower) })
+	return slices.IndexFunc(procs, func(p model.Process) bool { return nameHolds(p, lower) })
+}
+
+// nameHolds reports whether a process's own name contains lower, as the CLI's
+// name lookup asks.
+func nameHolds(p model.Process, lower string) bool {
+	return strings.Contains(target.OwnName(strings.ToLower(p.Command)), lower)
+}
+
+// namedProcess is the process `witr -i <name>` opens on, among shown: the one
+// `witr <name>` explains, which started the other matches of its program
+// (target.GroupMatches). When several programs match it is the first one's,
+// as nameMatch picks, by command line only when no process has the name. On
+// macOS a program's whole path counts as its name, as the CLI matches what ps
+// calls it. all is every process, for what started each.
+func namedProcess(shown, all []model.Process, name string) (int, bool) {
+	lower := strings.ToLower(name)
+	named := func(p model.Process) bool {
+		return nameHolds(p, lower) || pathIsName && strings.Contains(strings.ToLower(p.Exe), lower)
+	}
+	first := nameMatch(shown, name)
+	if first < 0 {
+		first = slices.IndexFunc(shown, named)
+	}
+	if first < 0 {
+		named = func(p model.Process) bool {
+			return p.PID != os.Getpid() && !witrAncestors()[p.PID] && strings.Contains(strings.ToLower(p.Cmdline), lower)
+		}
+		if first = slices.IndexFunc(shown, named); first < 0 {
+			return 0, false
+		}
+	}
+	var pids []int
+	for _, p := range shown {
+		if named(p) {
+			pids = append(pids, p.PID)
+		}
+	}
+	groups := target.GroupMatches(pids, name, all, func(pid int) string {
+		if i := slices.IndexFunc(all, func(p model.Process) bool { return p.PID == pid }); i >= 0 {
+			return all[i].Cmdline
+		}
+		return ""
+	})
+	isFirst := func(p model.Process) bool { return p.PID == shown[first].PID }
+	for _, g := range groups {
+		if isFirst(g.Process) || slices.ContainsFunc(g.Under, isFirst) {
+			return g.Process.PID, true
+		}
+	}
+	return groups[0].Process.PID, true
 }
 
 func (m *MainModel) filterProcesses() {
@@ -553,12 +739,14 @@ func (m *MainModel) filterProcesses() {
 	nameWidth := colWidth(2)
 	cmdlineWidth := colWidth(6)
 
+	words := searchWords(filter)
+	matches := func(p model.Process) bool { return processMatches(p, words) }
+	if m.exactName && filter != "" {
+		matches = exactMatch(m.processes, filter)
+	}
 	m.filtered = nil
 	for _, p := range m.processes {
-		match := filter == "" || processMatches(p, filter)
-		if m.exactName && filter != "" {
-			match = namedExactly(p.Command, filter)
-		}
+		match := matches(p) || m.namedPID != 0 && p.PID == m.namedPID
 
 		if match {
 			m.filtered = append(m.filtered, p)
@@ -572,7 +760,7 @@ func (m *MainModel) filterProcesses() {
 				output.SanitizeTerminalLine(p.User),
 				truncateMiddle(output.SanitizeTerminalLine(p.Command), nameWidth),
 				fmt.Sprintf("%9s", fmt.Sprintf("%.1f%%", p.CPUPercent)),
-				fmt.Sprintf("%16s", fmt.Sprintf("%s (%.1f%%)", formatBytes(p.MemoryRSS), p.MemoryPercent)),
+				fmt.Sprintf("%16s", fmt.Sprintf("%s (%.1f%%)", output.FormatBytes(p.MemoryRSS), p.MemoryPercent)),
 				startedStr,
 			}
 			if m.showCmdCol {
@@ -733,25 +921,69 @@ func rowKey(row table.Row) string {
 }
 
 // setRowsKeepingSelection replaces t's rows and keeps the selected row
-// selected wherever it moved to, by key. A row that is gone leaves the cursor
+// selected wherever it moved to, by key: among rows that are alike (one file
+// open twice), the same one of them. A row that is gone leaves the cursor
 // where it was.
 func setRowsKeepingSelection(t *table.Model, rows []table.Row, key func(table.Row) string) {
 	selected := t.SelectedRow()
+	var want string
+	alike := 0 // rows like the selected one above it
+	if len(selected) > 0 {
+		want = key(selected)
+		for _, r := range t.Rows()[:t.Cursor()] {
+			if key(r) == want {
+				alike++
+			}
+		}
+	}
 	t.SetRows(rows)
+	if t.Cursor() < 0 {
+		t.SetCursor(0)
+	}
 	if len(selected) == 0 {
 		return
 	}
-	want := key(selected)
-	if i := slices.IndexFunc(rows, func(r table.Row) bool { return key(r) == want }); i >= 0 {
-		t.SetCursor(i)
+	at := -1
+	for i, r := range rows {
+		if key(r) == want {
+			at = i
+			if alike--; alike < 0 {
+				break
+			}
+		}
 	}
+	if at >= 0 {
+		t.SetCursor(at)
+	}
+}
+
+// showsAllSockets reports whether the port list shows every socket rather
+// than the listeners only: when toggled with a, or for an exact port (-i
+// --port) that has no listener, such as a UDP socket Windows doesn't count
+// as one, whose sockets --port finds all the same.
+func (m *MainModel) showsAllSockets() bool {
+	if m.showAllPorts {
+		return true
+	}
+	if !m.exactPort {
+		return false
+	}
+	filter := strings.TrimSpace(m.portInput.Value())
+	for _, p := range m.ports {
+		if strconv.Itoa(p.Port) == filter && p.Listening() {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *MainModel) updatePortTable() {
 	m.sortPorts()
+	showAll := m.showsAllSockets()
 
 	var rows []table.Row
-	filter := strings.ToLower(m.portInput.Value())
+	filter := m.portInput.Value()
+	words := searchWords(filter)
 	seen := make(map[string]bool)
 
 	existingCols := m.portTable.Columns()
@@ -775,16 +1007,11 @@ func (m *MainModel) updatePortTable() {
 		} else if m.exactPort {
 			match = strconv.Itoa(p.Port) == filter
 		} else {
-			if strings.Contains(fmt.Sprintf("%d", p.Port), filter) ||
-				strings.Contains(strings.ToLower(p.Protocol), filter) ||
-				strings.Contains(strings.ToLower(p.Address), filter) ||
-				strings.Contains(strings.ToLower(p.State), filter) {
-				match = true
-			}
+			match = hasWords(words, strconv.Itoa(p.Port), p.Protocol, p.Address, p.State)
 		}
 
 		if match {
-			if !m.showAllPorts && p.State != "LISTEN" && p.State != "OPEN" {
+			if !showAll && !p.Listening() {
 				continue
 			}
 
@@ -830,8 +1057,12 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 
 	var rows []table.Row
 	seen := make(map[int]bool)
+	showAll := m.showsAllSockets()
 
 	for _, p := range m.ports {
+		if !showAll && !p.Listening() {
+			continue
+		}
 		if p.Port == port && p.Protocol == protocol && p.Address == address && p.State == state {
 			if !seen[p.PID] {
 				seen[p.PID] = true
@@ -856,7 +1087,7 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 						user = output.SanitizeTerminalLine(p.User)
 					}
 					if ownersHidden() {
-						note = "run witr with " + moreAccess() + " to see it"
+						note = moreAccess() + " may show it"
 					}
 					rows = append(rows, table.Row{
 						fmt.Sprintf("%8s", "-"),
@@ -905,7 +1136,7 @@ func (m *MainModel) updateDetailViewport() {
 			m.viewport.SetWidth(w)
 		}
 		label := "container " + m.selectedContainer.Name
-		output.RenderContainerFallback(&b, label, m.selectedContainer, source.ContainerWarnings(m.selectedContainer), !noColor, true)
+		output.RenderContainerFallback(&b, label, m.selectedContainer, source.ContainerWarnings(m.selectedContainer), source.ContainerNotes(m.selectedContainer), !noColor, true)
 	default:
 		return
 	}
@@ -953,6 +1184,7 @@ func (m *MainModel) clearTree() {
 	m.treeViewport.SetContent("")
 	m.treePIDs = nil
 	m.treeRows = nil
+	m.treeTop = 0
 	m.treeCursor = 0
 	m.treeResult = nil
 	m.treeAncestry = nil
@@ -1057,11 +1289,12 @@ func (m *MainModel) stepTree(steps int) {
 	}
 }
 
-// treeLine is the pane line of the tree's process idx, or -1. Line 0 is the
-// "Ancestry Tree:" label, and the lines of m.treeRows follow it.
+// treeLine is the pane line of the tree's process idx, or -1. The lines of
+// m.treeRows start at line m.treeTop, below the Source line and the
+// "Ancestry Tree:" label.
 func (m MainModel) treeLine(idx int) int {
 	if i := slices.Index(m.treeRows, idx); i >= 0 {
-		return i + 1
+		return i + m.treeTop
 	}
 	return -1
 }
@@ -1069,11 +1302,11 @@ func (m MainModel) treeLine(idx int) int {
 // treeEnd is the pane's offset with the tree's last line at its foot: below
 // it is only the command.
 func (m MainModel) treeEnd() int {
-	return max(0, len(m.treeRows)+1-m.treeViewport.Height())
+	return max(0, m.treeTop+len(m.treeRows)-m.treeViewport.Height())
 }
 
 // showTreeCursor scrolls the tree pane as little as it takes to show the
-// highlighted process, and the label too for the first one.
+// highlighted process, and the lines above the tree too for the first one.
 func (m *MainModel) showTreeCursor() {
 	line := m.treeLine(m.treeCursor)
 	if line < 0 {
@@ -1134,7 +1367,18 @@ func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process
 		return name + pid
 	}
 
+	// What manages the process comes first, where children don't push it out
+	// of view, and wraps to be read whole in a narrow pane. A process that
+	// couldn't be analysed has no source.
+	if res.Source.Type != "" {
+		source := sectionLabel.Render("Source:") + " " + output.SanitizeTerminalLine(output.SourceName(res.Source))
+		if width > 0 {
+			source = ansi.Wrap(source, width, "")
+		}
+		b.WriteString(source + "\n\n")
+	}
 	line(sectionLabel.Render("Ancestry Tree:"))
+	m.treeTop = strings.Count(b.String(), "\n")
 
 	var rows []int
 	if len(ancestry) == 0 {
@@ -1243,7 +1487,7 @@ func (m *MainModel) sortContainers() {
 func (m *MainModel) sortLocks() {
 	col := m.sortLockCol
 	desc := m.sortLockDesc
-	slices.SortStableFunc(m.locks, func(a, b *model.LockedFile) int {
+	order := func(a, b *model.LockedFile) int {
 		n := 0
 		switch col {
 		case "process":
@@ -1260,7 +1504,9 @@ func (m *MainModel) sortLocks() {
 			return -n
 		}
 		return n
-	})
+	}
+	slices.SortStableFunc(m.locks, order)
+	slices.SortStableFunc(m.fileLocks, order)
 }
 
 // portDetailColumns returns the columns of the Ports tab's owner table.
@@ -1333,7 +1579,7 @@ func (m *MainModel) getLockColumns() []table.Column {
 
 func (m *MainModel) updateContainerTable() {
 	m.sortContainers()
-	filter := strings.ToLower(strings.TrimSpace(m.containerInput.Value()))
+	words := searchWords(m.containerInput.Value())
 
 	// Preserve any width changes the WindowSizeMsg handler made (the trailing
 	// Command column flexes) before re-applying header arrows.
@@ -1357,11 +1603,8 @@ func (m *MainModel) updateContainerTable() {
 	rows := make([]table.Row, 0, len(m.containers))
 	filtered := make([]*model.ContainerMatch, 0, len(m.containers))
 	for _, c := range m.containers {
-		if filter != "" {
-			haystack := strings.ToLower(c.ID + " " + c.Name + " " + c.Runtime + " " + c.Image + " " + c.Status + " " + c.Ports + " " + c.Command)
-			if !strings.Contains(haystack, filter) {
-				continue
-			}
+		if !hasWords(words, c.ID, c.Name, c.Runtime, c.Image, c.Status, c.Ports, c.Command) {
+			continue
 		}
 		rows = append(rows, table.Row{
 			output.SanitizeTerminalLine(output.ShortContainerID(c.ID)),
@@ -1433,7 +1676,7 @@ func truncateMiddle(s string, n int) string {
 
 func (m *MainModel) updateLockTable() {
 	m.sortLocks()
-	filter := strings.ToLower(strings.TrimSpace(m.lockInput.Value()))
+	words := searchWords(m.lockInput.Value())
 
 	existing := m.lockTable.Columns()
 	newCols := m.getLockColumns()
@@ -1455,18 +1698,19 @@ func (m *MainModel) updateLockTable() {
 	// In "all open files" mode with no search, cap rows to keep the UI snappy.
 	// Typing into the search box lifts the cap so users can drill into the full set.
 	rowLimit := 0
-	if m.showAllFiles && filter == "" {
+	if m.showAllFiles && len(words) == 0 && !m.exactFile {
 		rowLimit = openFilesDisplayCap
 	}
 
 	rows := make([]table.Row, 0, len(m.locks))
 	filtered := make([]*model.LockedFile, 0, len(m.locks))
-	for _, l := range m.locks {
-		if filter != "" {
-			haystack := strings.ToLower(fmt.Sprintf("%d %s %s %s %s", l.PID, l.Process, l.Type, l.Mode, l.Path))
-			if !strings.Contains(haystack, filter) {
-				continue
-			}
+	list := m.locks
+	if m.exactFile {
+		list, words = m.fileLocks, nil
+	}
+	for _, l := range list {
+		if !hasWords(words, strconv.Itoa(l.PID), l.Process, l.Type, l.Mode, l.Path) {
+			continue
 		}
 		if rowLimit > 0 && len(rows) >= rowLimit {
 			filtered = append(filtered, l)

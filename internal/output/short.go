@@ -41,14 +41,15 @@ func RenderShort(w io.Writer, r model.Result, colorEnabled bool) {
 
 // ParentGap returns the placeholder shown just above chain[i] when the process
 // that started it has exited, or "" when the chain is intact there. At the top
-// of a chain the exited parent's PID is still known; further down, the process
-// was adopted and its original parent is unknown.
+// of a chain the exited parent's PID is still known, unless it's PID 1, which
+// witr can't read there; that one, like a parent further down, adopted the
+// process, and its original parent is unknown.
 func ParentGap(chain []model.Process, i int) string {
 	p := chain[i]
 	if !p.ParentExited {
 		return ""
 	}
-	if i == 0 && p.PPID > 0 {
+	if i == 0 && p.PPID > 1 {
 		return fmt.Sprintf("? (parent pid %d exited)", p.PPID)
 	}
 	return "? (original parent exited)"

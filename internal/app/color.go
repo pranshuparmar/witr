@@ -1,11 +1,27 @@
 package app
 
 import (
+	"errors"
 	"io"
 	"os"
 
 	"github.com/mattn/go-isatty"
+	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/spf13/cobra"
 )
+
+// setUpColor applies --force-color to the palette, and refuses it together
+// with --no-color.
+func setUpColor(cmd *cobra.Command) error {
+	if !boolFlag(cmd, "force-color") {
+		return nil
+	}
+	if boolFlag(cmd, "no-color") {
+		return withExitCode(ExitInvalidInput, errors.New("--force-color can't be used with --no-color"))
+	}
+	output.IgnoreNoColor()
+	return nil
+}
 
 // useColor reports whether CLI output should be colorized for the given writer.
 // Color is enabled only when the user hasn't disabled it (--no-color or the
@@ -14,8 +30,13 @@ import (
 // color is enabled it also ensures the terminal will interpret the sequences (a
 // no-op outside Windows), and leaves color off for a console that won't. The
 // terminal setup is idempotent, so calling this on each render path is
-// harmless.
+// harmless. --force-color asks for color whatever the destination is, such as
+// a pager or fzf's preview, and wins over NO_COLOR.
 func useColor(flags appFlags, w io.Writer) bool {
+	if flags.forceColor {
+		enableVirtualTerminal(w)
+		return true
+	}
 	if flags.noColor || os.Getenv("NO_COLOR") != "" || !isTerminal(w) {
 		return false
 	}

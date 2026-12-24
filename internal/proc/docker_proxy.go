@@ -70,7 +70,8 @@ var (
 // is an ordinary listener, or when no container publishes the port: the WSL
 // relay, for one, also forwards ports of plain WSL servers. When only
 // forwarders hold the port, no container was found and a runtime didn't
-// answer in time, the error is that RuntimeTimeoutError.
+// answer in time, the error is that RuntimeTimeoutError; a runtime that
+// refused leaves the forwarder an ordinary listener.
 func PublishedContainer(port int, pids []int) (*model.ContainerMatch, []string, error) {
 	if len(pids) == 0 {
 		return nil, nil, nil
@@ -94,7 +95,7 @@ func PublishedContainer(port int, pids []int) (*model.ContainerMatch, []string, 
 	switch {
 	case match != nil:
 		return match, names, nil
-	case err != nil:
+	case timeoutOf(err) != nil:
 		return nil, names, err
 	}
 	return nil, nil, nil

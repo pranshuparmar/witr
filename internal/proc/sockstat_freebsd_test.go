@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -131,5 +132,65 @@ func TestListOpenPortsOrder(t *testing.T) {
 		if a[i-1].PID > a[i].PID {
 			t.Fatalf("ListOpenPorts isn't ordered by PID: %d before %d", a[i-1].PID, a[i].PID)
 		}
+	}
+}
+
+func TestParseVnetJails(t *testing.T) {
+	out := "jid=1 vnet=inherit\njid=3 vnet=new\njid=4 vnet=1\njid=5\n"
+	if got := parseVnetJails(out); !slices.Equal(got, []string{"3", "4"}) {
+		t.Errorf("parseVnetJails = %v, want [3 4]", got)
+	}
+}
+
+// Socket IDs count per network stack: a VNET jail's are kept apart from the
+// host's.
+func TestInJailStack(t *testing.T) {
+	rows := inJailStack("3", []SockstatRow{{PID: 9, ID: "77"}, {PID: 10}})
+	if rows[0].ID != "jail 3 77" || rows[1].ID != "jail 3 " {
+		t.Errorf("inJailStack = %+v", rows)
+	}
+	if !rows[0].Jailed || !rows[1].Jailed {
+		t.Errorf("inJailStack doesn't mark the jail's own sockets: %+v", rows)
+	}
+}
+
+// A jail whose sockets can't be listed is reported beside every other list's
+// rows, unless it stopped meanwhile.
+func TestSockstatJailFails(t *testing.T) {
+	oldRows, oldJails, oldUID := sockstatRows, vnetJails, geteuid
+	t.Cleanup(func() { sockstatRows, vnetJails, geteuid = oldRows, oldJails, oldUID })
+	geteuid = func() int { return 0 }
+	broken := errors.New("no answer within 10s")
+	sockstatRows = func(args []string) ([]SockstatRow, error) {
+		switch {
+		case args[0] != "-j":
+			return []SockstatRow{{PID: 1, ID: "5"}}, nil
+		case args[1] == "3":
+			return []SockstatRow{{PID: 3, ID: "5"}}, nil
+		}
+		return nil, broken
+	}
+	asked := 0
+	vnetJails = func() []string {
+		if asked++; asked == 1 {
+			return []string{"3", "4", "7"}
+		}
+		return []string{"3", "7"} // 4 has stopped
+	}
+	rows, err := Sockstat("-l")
+	if len(rows) != 2 || rows[0].PID != 1 || rows[1].PID != 3 || !rows[1].Jailed {
+		t.Errorf("rows = %+v, want the host's and jail 3's", rows)
+	}
+	var jails *JailSocketsError
+	if !errors.As(err, &jails) || !slices.Equal(jails.Jails, []string{"7"}) || !errors.Is(err, broken) {
+		t.Errorf("err = %v, want jail 7's", err)
+	}
+	asked = 0
+	if ports, err := ListOpenPorts(); err != nil {
+		t.Errorf("ListOpenPorts = %v, %v: one jail takes nothing from the rest", ports, err)
+	}
+	geteuid = func() int { return 1001 }
+	if rows, err := Sockstat("-l"); len(rows) != 1 || err != nil {
+		t.Errorf("without root: %+v, %v, want the host's alone", rows, err)
 	}
 }

@@ -5,8 +5,8 @@
 [94mCompose File[0m: /home/pranshu/projects/shop/docker-compose.yml
 [94mCompose Dir[0m : /home/pranshu/projects/shop
 [94mCommand[0m     : postgres
-[95mStarted[0m     : 2 hours ago (Sat 2026-12-05 11:59:32 +00:00)
-[94mCreated[0m     : Sat 2026-12-05 11:57:52 +00:00
+[95mStarted[0m     : 2 hours ago (Wed 2026-12-23 08:52:49 +00:00)
+[94mCreated[0m     : Wed 2026-12-23 08:51:09 +00:00
 [94mNetwork[0m     : shop_default
 
 [95mWhy It Exists[0m :

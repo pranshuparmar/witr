@@ -9,8 +9,8 @@
     "PPID": 2281,
     "Command": "node",
     "Cmdline": "node /home/pranshu/projects/shop/node_modules/.bin/vite",
-    "Exe": "",
-    "StartedAt": "2026-12-05T12:29:32.436Z",
+    "Exe": "/usr/bin/node",
+    "StartedAt": "2026-12-23T09:22:49.13Z",
     "User": "pranshu",
     "CPUPercent": 3.1,
     "MemoryRSS": 268435456,
@@ -37,24 +37,14 @@
       }
     ],
     "Health": "healthy",
-    "Forked": "not-forked",
+    "Forked": "forked",
     "ExeDeleted": false,
     "Memory": {
       "VMS": 987654321,
       "RSS": 268435456,
       "VMSMB": 941.900559425354,
       "RSSMB": 256,
-      "Shared": 33554432,
-      "Text": 0,
-      "Lib": 0,
-      "Data": 0,
-      "Dirty": 0
-    },
-    "IO": {
-      "ReadBytes": 0,
-      "WriteBytes": 0,
-      "ReadOps": 0,
-      "WriteOps": 0
+      "Shared": 33554432
     },
     "FDCount": 61,
     "FDLimit": 1024,
@@ -71,7 +61,7 @@
       "Command": "systemd",
       "Cmdline": "/sbin/init",
       "Exe": "",
-      "StartedAt": "2026-12-02T13:59:32.436Z",
+      "StartedAt": "2026-12-20T10:52:49.13Z",
       "User": "root",
       "CPUPercent": 0.1,
       "MemoryRSS": 13631488,
@@ -84,32 +74,15 @@
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2200,
       "PPID": 1,
       "Command": "systemd",
       "Cmdline": "/lib/systemd/systemd --user",
-      "Exe": "",
-      "StartedAt": "2026-12-04T13:59:32.436Z",
+      "Exe": "/usr/lib/systemd/systemd",
+      "StartedAt": "2026-12-22T10:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 11534336,
@@ -118,36 +91,19 @@
       "GitRepo": "",
       "GitBranch": "",
       "Container": "",
-      "Service": "",
+      "Service": "user@1000.service",
       "Sockets": null,
       "Health": "healthy",
       "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "ExeDeleted": false
     },
     {
       "PID": 2280,
       "PPID": 2200,
       "Command": "gnome-terminal-",
       "Cmdline": "/usr/lib/gnome-terminal-server",
-      "Exe": "",
-      "StartedAt": "2026-12-04T14:59:32.436Z",
+      "Exe": "/usr/libexec/gnome-terminal-server",
+      "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0.5,
       "MemoryRSS": 71303168,
@@ -159,33 +115,16 @@
       "Service": "",
       "Sockets": null,
       "Health": "healthy",
-      "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "Forked": "forked",
+      "ExeDeleted": false
     },
     {
       "PID": 2281,
       "PPID": 2280,
       "Command": "bash",
       "Cmdline": "bash",
-      "Exe": "",
-      "StartedAt": "2026-12-04T14:59:32.436Z",
+      "Exe": "/usr/bin/bash",
+      "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 6291456,
@@ -197,33 +136,16 @@
       "Service": "",
       "Sockets": null,
       "Health": "healthy",
-      "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "Forked": "forked",
+      "ExeDeleted": false
     },
     {
       "PID": 2400,
       "PPID": 2281,
       "Command": "node",
       "Cmdline": "node /home/pranshu/projects/shop/node_modules/.bin/vite",
-      "Exe": "",
-      "StartedAt": "2026-12-05T12:29:32.436Z",
+      "Exe": "/usr/bin/node",
+      "StartedAt": "2026-12-23T09:22:49.13Z",
       "User": "pranshu",
       "CPUPercent": 3.1,
       "MemoryRSS": 268435456,
@@ -250,24 +172,14 @@
         }
       ],
       "Health": "healthy",
-      "Forked": "not-forked",
+      "Forked": "forked",
       "ExeDeleted": false,
       "Memory": {
         "VMS": 987654321,
         "RSS": 268435456,
         "VMSMB": 941.900559425354,
         "RSSMB": 256,
-        "Shared": 33554432,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
+        "Shared": 33554432
       },
       "FDCount": 61,
       "FDLimit": 1024,
@@ -283,8 +195,8 @@
       "PPID": 2400,
       "Command": "esbuild",
       "Cmdline": "/home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.23.0 --ping",
-      "Exe": "",
-      "StartedAt": "2026-12-05T12:29:32.436Z",
+      "Exe": "/home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild",
+      "StartedAt": "2026-12-23T09:22:49.13Z",
       "User": "pranshu",
       "CPUPercent": 1.4,
       "MemoryRSS": 35651584,
@@ -296,25 +208,8 @@
       "Service": "",
       "Sockets": null,
       "Health": "healthy",
-      "Forked": "not-forked",
-      "ExeDeleted": false,
-      "Memory": {
-        "VMS": 0,
-        "RSS": 0,
-        "VMSMB": 0,
-        "RSSMB": 0,
-        "Shared": 0,
-        "Text": 0,
-        "Lib": 0,
-        "Data": 0,
-        "Dirty": 0
-      },
-      "IO": {
-        "ReadBytes": 0,
-        "WriteBytes": 0,
-        "ReadOps": 0,
-        "WriteOps": 0
-      }
+      "Forked": "forked",
+      "ExeDeleted": false
     }
   ],
   "Source": {
@@ -326,12 +221,15 @@
     "Details": null
   },
   "Warnings": null,
+  "Notes": [
+    "listening on all interfaces"
+  ],
   "SocketInfo": {
     "Port": 5173,
     "State": "LISTEN",
     "LocalAddr": "::",
     "RemoteAddr": "::",
-    "Explanation": "The process is actively waiting for incoming connections.",
+    "Explanation": "Listening for connections",
     "Workaround": ""
   },
   "ResourceContext": {
@@ -339,8 +237,7 @@
     "PreventsSleep": false,
     "ThermalState": "",
     "AppNapped": false,
-    "CPUUsage": 3.1,
-    "MemoryUsage": 0
+    "CPUUsage": 3.1
   },
   "FileContext": null
 }

@@ -9,6 +9,10 @@ type Socket struct {
 	// The other end of a connected socket; empty for listeners.
 	RemoteAddress string `json:",omitempty"`
 	RemotePort    int    `json:",omitempty"`
+	// OwnNetwork is set for a socket in a network apart from the one witr
+	// runs in: a container's, a PrivateNetwork=yes service's, a VNET jail's.
+	// Its port and addresses are that network's, not this machine's.
+	OwnNetwork bool `json:",omitempty"`
 }
 
 // Listening reports whether the socket accepts connections or datagrams: a

@@ -4,6 +4,7 @@ package proc
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,7 +19,8 @@ import (
 // which would read as UNKNOWN or as UDP.
 func ListOpenPorts() ([]model.OpenPort, error) {
 	rows, err := Sockstat("-P", "tcp,udp")
-	if err != nil {
+	// A jail whose sockets can't be listed takes nothing from the rest.
+	if jails := (*JailSocketsError)(nil); err != nil && !errors.As(err, &jails) {
 		return nil, err
 	}
 	sockets := make(map[string]model.Socket)
@@ -36,6 +38,7 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 			State:         s.State,
 			RemoteAddress: s.RemoteAddress,
 			RemotePort:    s.RemotePort,
+			OwnNetwork:    s.OwnNetwork,
 		})
 	}
 	slices.SortFunc(openPorts, func(a, b model.OpenPort) int {
@@ -101,11 +104,12 @@ func addSockstatRow(r SockstatRow, sockets map[string]model.Socket) {
 	// port (a DNS server's) differ only by the protocol.
 	inode := pid + ":" + strconv.Itoa(port) + ":" + address + ":" + foreignAddr + ":" + protocol
 	s := model.Socket{
-		Inode:    inode,
-		Port:     port,
-		Address:  address,
-		Protocol: protocol,
-		State:    state,
+		Inode:      inode,
+		Port:       port,
+		Address:    address,
+		Protocol:   protocol,
+		State:      state,
+		OwnNetwork: r.Jailed,
 	}
 	if raddr, rport := parseSockstatAddr(foreignAddr, proto); rport > 0 {
 		s.RemoteAddress, s.RemotePort = raddr, rport

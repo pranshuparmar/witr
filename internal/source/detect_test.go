@@ -311,94 +311,23 @@ func TestWarningsDetectsDeletedExecutable(t *testing.T) {
 	}
 }
 
-func TestEnrichSocketInfo(t *testing.T) {
-	tests := []struct {
-		state           string
-		wantExplanation string
-		wantWorkaround  string // empty means no workaround should be set
-	}{
-		{
-			state:           "TIME_WAIT",
-			wantExplanation: "The local OS is holding the port in a protocol-wait state to ensure all packets are received.",
-			wantWorkaround:  "Wait ~60s for the OS to release it, or enable SO_REUSEADDR in your code.",
-		},
-		{
-			state:           "CLOSE_WAIT",
-			wantExplanation: "The remote end has closed the connection, but the local application hasn't responded.",
-			wantWorkaround:  "This usually indicates a resource leak in the application. Restart the process.",
-		},
-		{
-			state:           "LISTEN",
-			wantExplanation: "The process is actively waiting for incoming connections.",
-			wantWorkaround:  "", // no workaround for a healthy listener
-		},
-		{
-			state:           "ESTABLISHED",
-			wantExplanation: "The connection is active and data can be transferred.",
-			wantWorkaround:  "",
-		},
-		{
-			state:           "FIN_WAIT_1",
-			wantExplanation: "The connection is in the process of being closed.",
-			wantWorkaround:  "",
-		},
-		{
-			state:           "FIN_WAIT_2",
-			wantExplanation: "The connection is in the process of being closed.",
-			wantWorkaround:  "",
-		},
-	}
-
-	for _, tt := range tests {
-		si := &model.SocketInfo{State: tt.state}
-		EnrichSocketInfo(si)
-		if si.Explanation != tt.wantExplanation {
-			t.Errorf("state %s: got explanation %q, want %q", tt.state, si.Explanation, tt.wantExplanation)
-		}
-		if si.Workaround != tt.wantWorkaround {
-			t.Errorf("state %s: got workaround %q, want %q", tt.state, si.Workaround, tt.wantWorkaround)
-		}
-	}
-}
-
-// TestEnrichSocketInfoUnknownState ensures unknown states pass through
-// without panic and without populating either string. Forward-compatible
-// states added by newer kernels (e.g. NEW_SYN_RECV) must not corrupt the
-// record.
-func TestEnrichSocketInfoUnknownState(t *testing.T) {
-	si := &model.SocketInfo{State: "MYSTERY"}
-	EnrichSocketInfo(si)
-	if si.Explanation != "" || si.Workaround != "" {
-		t.Errorf("unknown state should leave fields blank, got explanation=%q workaround=%q",
-			si.Explanation, si.Workaround)
-	}
-}
-
-// TestEnrichSocketInfoNilSafe ensures EnrichSocketInfo is safe to call on a
-// nil pointer (some callers pass *SocketInfo conditionally).
-func TestEnrichSocketInfoNilSafe(t *testing.T) {
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("EnrichSocketInfo(nil) panicked: %v", r)
-		}
-	}()
-	EnrichSocketInfo(nil)
-}
-
-// A container's own warnings: restarts past 5, and no healthcheck where the
-// runtime reports health (Docker, Podman).
+// A container's own warnings and notes: restarts past 5, and no healthcheck
+// where the runtime reports health (Docker, Podman).
 func TestContainerWarnings(t *testing.T) {
 	tests := []struct {
-		m    model.ContainerMatch
-		want []string
+		m           model.ContainerMatch
+		want, notes []string
 	}{
-		{model.ContainerMatch{Runtime: "docker", Health: "healthy", RestartCount: 5}, nil},
-		{model.ContainerMatch{Runtime: "podman", RestartCount: 6}, []string{"Container has restarted 6 times", "Container has no healthcheck configured"}},
-		{model.ContainerMatch{Runtime: "crictl"}, nil},
+		{model.ContainerMatch{Runtime: "docker", Health: "healthy", RestartCount: 5}, nil, nil},
+		{model.ContainerMatch{Runtime: "podman", RestartCount: 6}, []string{"Container has restarted 6 times"}, []string{"no container healthcheck"}},
+		{model.ContainerMatch{Runtime: "crictl"}, nil, nil},
 	}
 	for _, tc := range tests {
 		if got := ContainerWarnings(&tc.m); !slices.Equal(got, tc.want) {
 			t.Errorf("ContainerWarnings(%+v) = %v, want %v", tc.m, got, tc.want)
+		}
+		if got := ContainerNotes(&tc.m); !slices.Equal(got, tc.notes) {
+			t.Errorf("ContainerNotes(%+v) = %v, want %v", tc.m, got, tc.notes)
 		}
 	}
 }
@@ -420,6 +349,23 @@ func TestSnapServiceKeepsSystemd(t *testing.T) {
 	chain[1].Container, chain[1].Env = "", []string{"SNAP_NAME=lxd"}
 	if src := detectContainer(chain); src != nil {
 		t.Errorf("snap service by its environment: source %+v, want systemd's", src)
+	}
+}
+
+// A snap's or Flatpak app's environment variables, which every program it
+// starts inherits, don't make a process the app's: only the sandbox the
+// process reader found (its Container) does.
+func TestInheritedSandboxVariables(t *testing.T) {
+	shell := model.Process{PID: 300, PPID: 1, Command: "bash"}
+	for _, env := range [][]string{{"SNAP_NAME=firefox"}, {"FLATPAK_ID=org.gimp.GIMP"}} {
+		chain := []model.Process{{PID: 1, Command: "systemd"}, shell, {PID: 301, PPID: 300, Command: "sleep", Env: env}}
+		if src := detectContainer(chain); src != nil {
+			t.Errorf("%v alone: source %+v, want none", env, src)
+		}
+	}
+	chain := []model.Process{{PID: 1, Command: "systemd"}, {PID: 301, PPID: 1, Command: "gimp", Container: "flatpak: org.gimp.GIMP"}}
+	if src := detectContainer(chain); src == nil || src.Name != "flatpak" {
+		t.Errorf("a Flatpak app: source %+v, want flatpak", src)
 	}
 }
 
@@ -466,8 +412,24 @@ func TestDetectInterpreterRunningSupervisor(t *testing.T) {
 	}
 	// A script that isn't a server's is still the user's tool.
 	ancestry[0].Cmdline = "/usr/local/bin/python3.12 ./build.py"
-	if src := detectShell(ancestry); src == nil || src.Name != "python3.12" {
-		t.Errorf("a script's child: got %+v, want shell python3.12", src)
+	if src := detectShell(ancestry); src == nil || src.Name != "python3.12" || src.Label != "script" {
+		t.Errorf("a script's child: got %+v, want shell python3.12, a script", src)
+	}
+}
+
+// A shell source's program that isn't a shell says what it is, for the
+// Source line; its type stays shell.
+func TestShellLabel(t *testing.T) {
+	for base, want := range map[string]string{
+		"bash": "", "zsh": "", "pwsh.exe": "", "tmux: server": "", "build.sh": "",
+		"python3": "script", "Python": "script", "python3.12": "script", "node": "script", "nodejs": "script", "ruby": "script", "java.exe": "runtime",
+		"make": "tool", "npm": "tool", "cargo": "tool", "go": "tool",
+		"code": "editor", "nvim": "editor", "Code.exe": "editor",
+		"kitty": "terminal", "gnome-terminal-": "terminal",
+	} {
+		if got := ShellLabel(base); got != want {
+			t.Errorf("ShellLabel(%q) = %q, want %q", base, got, want)
+		}
 	}
 }
 
@@ -529,5 +491,36 @@ func TestDetectOrphanAncestorAtTopOfChain(t *testing.T) {
 	})
 	if want := "The process that started app (pid 28220) has exited"; src.Description != want {
 		t.Errorf("description without a parent pid = %q, want %q", src.Description, want)
+	}
+	// PID 1 can be out of witr's sight (a FreeBSD jail); it didn't exit.
+	src = Detect([]model.Process{{PID: 28220, PPID: 1, Command: "app", ParentExited: true}})
+	if want := "The process that started it has exited"; src.Description != want {
+		t.Errorf("description below a hidden PID 1 = %q, want %q", src.Description, want)
+	}
+}
+
+// A kernel thread is the kernel's own: its source is the kernel's process at
+// the root of its chain, not unknown, and nothing warns that no supervisor
+// started it.
+func TestKernelThreadSource(t *testing.T) {
+	chains := [][]model.Process{
+		{{PID: 2, Command: "kthreadd", User: "root", Kernel: true}},
+		{{PID: 2, Command: "kthreadd", User: "root", Kernel: true}, {PID: 93, PPID: 2, Command: "kswapd0", User: "root", WorkingDir: "/", Kernel: true}},
+	}
+	for _, chain := range chains {
+		src := Detect(chain)
+		if src.Type != model.SourceInit || src.Name != "kthreadd" || Untraced(src.Type) {
+			t.Errorf("Detect(%s) = %+v, want init kthreadd", chain[len(chain)-1].Command, src)
+		}
+		for _, w := range Warnings(chain, 0) {
+			if strings.Contains(w, "supervisor") || strings.Contains(w, "working directory") {
+				t.Errorf("%s: unexpected warning %q", chain[len(chain)-1].Command, w)
+			}
+		}
+	}
+	// A chain from PID 2 that isn't the kernel's (inside a PID namespace,
+	// PID 2 is an ordinary process) gets no kernel source.
+	if src := Detect([]model.Process{{PID: 2, Command: "sh"}, {PID: 9, PPID: 2, Command: "sleep"}}); src.Type == model.SourceInit {
+		t.Errorf("an ordinary PID 2 chain got %+v", src)
 	}
 }

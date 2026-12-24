@@ -1,6 +1,8 @@
 package proc
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,11 @@ func detectGitInfo(cwd string) (repo, branch, commit string) {
 	// can't name ("", "unknown", Linux's "invalid", FreeBSD's "(deleted)") is
 	// relative, and would be looked up in witr's own working folder.
 	if !filepath.IsAbs(cwd) {
+		return "", "", ""
+	}
+	// A working folder that was deleted may have been a repository of its
+	// own, whose .git went with it: the repository above it isn't its.
+	if _, err := os.Stat(cwd); errors.Is(err, fs.ErrNotExist) {
 		return "", "", ""
 	}
 

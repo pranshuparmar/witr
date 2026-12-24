@@ -36,16 +36,33 @@ type Process struct {
 	// Health status ("healthy", "zombie", "stopped", "high-cpu", "high-mem")
 	Health string
 
-	// Forked status ("forked", "not-forked", "unknown")
+	// Forked is "forked" when the parent isn't PID 1, "not-forked" when it
+	// is or the process is the init system itself (systemd, launchd, init),
+	// and "unknown" on Windows. It doesn't say whether the process forked
+	// itself into the background: a service systemd started reads
+	// "not-forked". Not shown in text.
 	Forked string
 
 	// Session is the process's session ID, or 0 when unknown.
 	Session int `json:"-"`
 
+	// NoTerminal is set when the process is known to have no controlling
+	// terminal, so nobody types into it (on Windows, when it runs in the
+	// services' session); unset when witr can't tell.
+	NoTerminal bool `json:"-"`
+
+	// Kernel is set for the kernel's own processes, which no program started:
+	// Linux's kernel threads, FreeBSD's kernel processes.
+	Kernel bool `json:"-"`
+
 	// ParentExited is set when the process that started this one has exited.
 	// Either it was adopted by the process above it in the chain, or, at the
 	// top of a chain, its parent PID now names nothing or a newer process.
 	ParentExited bool `json:",omitempty"`
+
+	// LeftWorkers is how many other processes that exited parent left behind
+	// holding a listening socket this one holds too: a server's workers.
+	LeftWorkers int `json:"-"`
 
 	// Environment variables (key=value). Kept out of the full --json report,
 	// which would otherwise print the environment of every process in the
@@ -67,9 +84,12 @@ type Process struct {
 	// Linux capabilities (e.g., CAP_NET_BIND_SERVICE, CAP_SYS_ADMIN)
 	Capabilities []string `json:",omitempty"`
 
-	// The Linux security module confining the process (AppArmor or SELinux)
-	// and its label: a profile such as "/usr/sbin/cupsd (enforce)", or a
-	// context such as "system_u:system_r:httpd_t:s0".
+	// What confines the process. On Linux, the security module (AppArmor or
+	// SELinux) and its label: a profile such as "/usr/sbin/cupsd (enforce)",
+	// or a context such as "system_u:system_r:httpd_t:s0". On macOS
+	// (SecurityModule empty), "App Sandbox" and "hardened runtime" from its
+	// code signing; on FreeBSD, "Capsicum capability mode" and "MAC <label>"
+	// when a MAC policy labels processes, joined with "; ".
 	SecurityModule string `json:",omitempty"`
 	SecurityLabel  string `json:",omitempty"`
 
@@ -77,12 +97,13 @@ type Process struct {
 	// System or Protected.
 	IntegrityLevel string `json:",omitempty"`
 
-	// Extended information for verbose output
-	Memory    MemoryInfo `json:",omitempty"`
-	IO        IOStats    `json:",omitempty"`
-	FileDescs []string   `json:",omitempty"`
-	FDCount   int        `json:",omitempty"`
-	FDLimit   uint64     `json:",omitempty"`
+	// Extended information for verbose output. Memory and IO are nil when
+	// they weren't read, so JSON leaves them out rather than printing 0.
+	Memory    *MemoryInfo `json:",omitempty"`
+	IO        *IOStats    `json:",omitempty"`
+	FileDescs []string    `json:",omitempty"`
+	FDCount   int         `json:",omitempty"`
+	FDLimit   uint64      `json:",omitempty"`
 	// FDLimitUnknown is set where witr can't read the process's own limit
 	// (macOS): FDLimit is then 0 without meaning unlimited.
 	FDLimitUnknown bool  `json:"-"`
@@ -92,21 +113,27 @@ type Process struct {
 
 // MemoryInfo contains detailed memory information
 type MemoryInfo struct {
-	VMS    uint64  // Virtual memory size in bytes
-	RSS    uint64  // Resident set size in bytes
-	VMSMB  float64 // Virtual memory in MB
-	RSSMB  float64 // Resident memory in MB
-	Shared uint64  // Shared memory size in bytes
-	Text   uint64  // Code size in bytes
-	Lib    uint64  // Library size in bytes
-	Data   uint64  // Data + stack size in bytes
-	Dirty  uint64  // Dirty pages size in bytes
+	VMS   uint64  // Virtual memory size in bytes
+	RSS   uint64  // Resident set size in bytes
+	VMSMB float64 // Virtual memory in MB
+	RSSMB float64 // Resident memory in MB
+
+	// Only on Linux; nil elsewhere
+	Shared *uint64 `json:",omitempty"` // Shared memory size in bytes
+	Text   *uint64 `json:",omitempty"` // Code size in bytes
+	Data   *uint64 `json:",omitempty"` // Data + stack size in bytes
+
+	// Linux gives 0 for these since 2.6, whatever the process uses
+	Lib   uint64 `json:",omitempty"` // Library size in bytes
+	Dirty uint64 `json:",omitempty"` // Dirty pages size in bytes
 }
 
 // IOStats contains I/O statistics
 type IOStats struct {
 	ReadBytes  uint64 // Bytes read from storage
 	WriteBytes uint64 // Bytes written to storage
-	ReadOps    uint64 // Number of read operations
-	WriteOps   uint64 // Number of write operations
+
+	// Operations; nil on macOS, which doesn't count them
+	ReadOps  *uint64 `json:",omitempty"` // Number of read operations
+	WriteOps *uint64 `json:",omitempty"` // Number of write operations
 }

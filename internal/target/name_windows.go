@@ -75,8 +75,8 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		cmdLower := strings.ToLower(info.CommandLine)
 		var match bool
 		if exact {
-			match = matchesExactToken(cmdLower, lowerName) ||
-				!strings.HasSuffix(lowerName, ".exe") && matchesExactToken(cmdLower, lowerName+".exe")
+			match = MatchesExactToken(cmdLower, lowerName) ||
+				!strings.HasSuffix(lowerName, ".exe") && MatchesExactToken(cmdLower, lowerName+".exe")
 		} else {
 			match = strings.Contains(cmdLower, lowerName)
 		}

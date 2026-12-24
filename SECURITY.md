@@ -6,8 +6,8 @@ We currently support the following versions of **witr** with security updates:
 
 | Version | Supported |
 | ------- | --------- |
-| 0.4.x   | :white_check_mark: |
-| < 0.4   | :x: |
+| 0.5.x   | :white_check_mark: |
+| < 0.5   | :x: |
 
 on these operating systems:
 
@@ -44,6 +44,6 @@ Use the "Report a vulnerability" button in the repository’s [Security](https:/
 
 ## Running witr as root
 
-witr only reads, unless you use the actions in its interactive mode (kill, terminate, pause, resume, renice). As root, those actions reach every process, so don't let anyone run witr with `sudo` without a password unless you'd trust them with root.
+witr only reads, unless you use the actions in its interactive mode (kill, terminate, hang up, interrupt, pause, resume, renice). As root, those actions reach every process, so don't let anyone run witr with `sudo` without a password unless you'd trust them with root.
 
-As root, witr runs helper programs such as `docker`, `crictl` or `tmux` as root only from folders that only root can change. A copy elsewhere in `PATH` runs as the user who ran `sudo`, or not at all, so a program planted in a folder a user can write to never runs as root.
+As root, witr runs helper programs such as `docker`, `crictl` or `tmux` as root only from folders that only root can change. A copy elsewhere in `PATH` runs as the user who ran `sudo`, or not at all, so a program planted in a folder a user can write to never runs as root. Windows has no such rule: there, a witr run as Administrator finds helper programs through `PATH`, as any other elevated command does.

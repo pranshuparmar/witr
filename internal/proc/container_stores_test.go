@@ -175,10 +175,12 @@ func TestStalledRuntimeAskedOnce(t *testing.T) {
 // One that doesn't answer is.
 func TestPrefetchOwnerOwnDeadline(t *testing.T) {
 	id := strings.Repeat("f1", 32)
-	fakeRuntime(t, "podman", "sleep 1.2\necho '{\"Id\":\""+id+"\",\"State\":{\"Pid\":4242}}'\n")
+	fakeRuntime(t, "podman", "sleep 0.5\necho '{\"Id\":\""+id+"\",\"State\":{\"Pid\":4242}}'\n")
 	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
-	runtimeQueryTimeout = time.Second // each store: 2 s
-	for i := range 2 {
+	// Each store has 4 s for its half second, so a busy machine still makes
+	// it; all nine together need more than that.
+	runtimeQueryTimeout = 2 * time.Second
+	for i := range 9 {
 		if !prefetchOwner("podman", -1, []string{id}) {
 			t.Fatalf("store %d answered in its time but counted as stalled", i)
 		}
@@ -190,6 +192,7 @@ func TestPrefetchOwnerOwnDeadline(t *testing.T) {
 	if !ok || !c.ok || c.doc.State.Pid != 4242 {
 		t.Errorf("kept document = %+v, %v", c, ok)
 	}
+	runtimeQueryTimeout = time.Second / 2
 	fakeRuntime(t, "podman", "exec sleep 6\n")
 	if prefetchOwner("podman", -1, []string{id}) {
 		t.Error("a store that didn't answer didn't count as stalled")
@@ -208,6 +211,20 @@ func TestRuntimeOutputWrapperBounded(t *testing.T) {
 	}
 	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("a wrapper's child kept the read waiting %v", took)
+	}
+}
+
+// A runtime that answered and succeeded isn't taken for one that failed
+// because something it started still holds its output open.
+func TestRuntimeOutputChildHoldsOutput(t *testing.T) {
+	id := strings.Repeat("ce", 32)
+	fakeRuntime(t, "podman", "sleep 4 &\necho '{\"Id\":\""+id+"\",\"Name\":\"/web\"}'\n")
+	if got := resolveContainerName(id, "podman"); got != "podman: web" {
+		t.Errorf("name = %q, want podman: web", got)
+	}
+	fakeRuntime(t, "podman", "sleep 4 &\necho half\nexit 1\n")
+	if out, err := runtimeOutputForID(context.Background(), "podman", id, "inspect", id); err == nil {
+		t.Errorf("a runtime that failed counts as answering: %q", out)
 	}
 }
 

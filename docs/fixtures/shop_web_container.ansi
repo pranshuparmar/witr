@@ -1,0 +1,21 @@
+[94mTarget[0m      : container shop-web-1
+
+[94mContainer[0m   : [92mshop-web-1[0m ([90mid a1b2c3d4e5f6[0m)
+[94mImage[0m       : nginx:1.27-alpine
+[94mCompose File[0m: /home/pranshu/projects/shop/docker-compose.yml
+[94mCompose Dir[0m : /home/pranshu/projects/shop
+[94mCommand[0m     : nginx -g 'daemon off;'
+[95mStarted[0m     : 2 hours ago (Wed 2026-12-23 08:52:49 +00:00)
+[94mCreated[0m     : Wed 2026-12-23 08:51:09 +00:00
+[94mNetwork[0m     : shop_default
+
+[95mWhy It Exists[0m :
+  docker [95m→[0m shop (docker-compose) [95m→[0m [92mshop-web-1[0m
+
+[96mSource[0m      : docker-compose: shop/web
+[96mLogs[0m        : docker logs shop-web-1
+[92mSockets[0m     : 0.0.0.0:8080->80/tcp
+
+[93mNotes[0m       : no container healthcheck
+
+[93mNote[0m        : The owning process is not visible in this environment.

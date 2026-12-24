@@ -202,6 +202,13 @@ func TestRenderAllPerProcess(t *testing.T) {
 		t.Error("the warnings count belongs to the summary views only")
 	}
 
+	// A port launchd holds for a job is that port's entry.
+	job := snap
+	job.Results = []model.Result{{Target: model.Target{Type: model.TargetPort, Value: "22"}, Process: model.Process{PID: 1, Command: "launchd"}}}
+	if got := renderAll(job, AllStandard); !strings.Contains(got, "----- [port: 22] -----\n") {
+		t.Errorf("a job's port isn't its entry's label:\n%s", got)
+	}
+
 	for view, part := range map[AllView]string{
 		AllTree:     "----- [pid: 801] -----\nsystemd (pid 1)\n",
 		AllWarnings: "----- [pid: 800] -----\nProcess     : nginx (pid 800)\n",

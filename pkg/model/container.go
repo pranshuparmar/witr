@@ -22,6 +22,20 @@ type ContainerMatch struct {
 	ComposeService    string `json:",omitempty"`
 	ComposeConfigFile string `json:",omitempty"`
 	ComposeWorkingDir string `json:",omitempty"`
+	// LogDriver is the runtime's logging driver for the container (json-file,
+	// journald, none, passthrough, ...), when inspect said.
+	LogDriver string `json:"-"`
+}
+
+// LogsCommand is the runtime's command for the container's logs, or "" when
+// the runtime keeps none to read: no logging driver (none), or Podman's
+// passthrough drivers, which hand the container the caller's own output.
+func (c *ContainerMatch) LogsCommand() string {
+	switch c.LogDriver {
+	case "none", "passthrough", "passthrough-tty":
+		return ""
+	}
+	return ContainerLogsCommand(c.Runtime, c.Name, c.ID)
 }
 
 // ContainerLogsCommand is the runtime's command for a container's logs, or ""

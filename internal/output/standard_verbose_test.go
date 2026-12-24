@@ -22,11 +22,11 @@ func richVerboseResult() model.Result {
 		StartedAt: time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC),
 		Health:    "healthy",
 		Forked:    "not-forked",
-		Memory: model.MemoryInfo{
+		Memory: &model.MemoryInfo{
 			VMS: 200 * 1024 * 1024, RSS: 50 * 1024 * 1024,
-			VMSMB: 200, RSSMB: 50, Shared: 10 * 1024 * 1024,
+			VMSMB: 200, RSSMB: 50, Shared: new(uint64(10 * 1024 * 1024)),
 		},
-		IO:          model.IOStats{ReadBytes: 5 * 1024 * 1024, WriteBytes: 2 * 1024 * 1024, ReadOps: 100, WriteOps: 50},
+		IO:          &model.IOStats{ReadBytes: 5 * 1024 * 1024, WriteBytes: 2 * 1024 * 1024, ReadOps: new(uint64(100)), WriteOps: new(uint64(50))},
 		FDCount:     3,
 		FDLimit:     1024,
 		FileDescs:   []string{"0 -> /dev/null", "1 -> /var/log/nginx.log", "2 -> /etc/nginx.conf"},
@@ -38,7 +38,7 @@ func richVerboseResult() model.Result {
 		Ancestry:        []model.Process{{PID: 1, Command: "systemd"}, proc},
 		Source:          model.Source{Type: model.SourceSystemd, Name: "nginx.service"},
 		Warnings:        []string{"Process is running as root"},
-		ResourceContext: &model.ResourceContext{CPUUsage: 85.0, MemoryUsage: 40 * 1024 * 1024, PreventsSleep: true, ThermalState: "Heavy"},
+		ResourceContext: &model.ResourceContext{CPUUsage: 85.0, MemoryUsage: 40 * 1024 * 1024, PreventsSleep: true, SleepHeld: "idle sleep", ThermalState: "Heavy"},
 		FileContext:     &model.FileContext{OpenFiles: 90, FileLimit: 100, LockedFiles: []string{"/var/run/a.lock", "/var/run/b.lock"}},
 		SocketInfo:      &model.SocketInfo{State: "TIME_WAIT", Explanation: "waiting for delayed packets", Workaround: "use SO_REUSEADDR"},
 		Children:        []model.Process{{PID: 2000, Command: "worker"}},
@@ -68,7 +68,7 @@ func TestRenderStandardPlainVerbose(t *testing.T) {
 	out := buf.String()
 
 	for _, want := range []string{
-		"CPU (avg)   :", "Memory:", "I/O Statistics", "Open Files  :",
+		"CPU (avg)   :", "Energy      : Preventing idle sleep\n", "Memory:", "I/O Statistics", "Open Files  :",
 		fdLabel() + ":", "Socket      :", "Threads: 4", "Children of nginx",
 	} {
 		if !strings.Contains(out, want) {
@@ -111,7 +111,7 @@ func fdLabel() string {
 func TestRenderStandardVerboseIOWithoutOps(t *testing.T) {
 	r := richVerboseResult()
 	proc := r.Ancestry[len(r.Ancestry)-1]
-	proc.IO = model.IOStats{ReadBytes: 76 * 1024, WriteBytes: 0}
+	proc.IO = &model.IOStats{ReadBytes: 76 * 1024, WriteBytes: 0}
 	r.Ancestry[len(r.Ancestry)-1] = proc
 	r.Process = proc
 
