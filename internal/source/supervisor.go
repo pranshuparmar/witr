@@ -38,6 +38,9 @@ var knownSupervisors = map[string]string{
 	"nssm":         "nssm",
 }
 
+// detectSupervisor finds a supervisor or app server above the target. The
+// target itself doesn't count: a gunicorn master didn't start itself, and a
+// worker named like it isn't supervised once the master is gone.
 func detectSupervisor(ancestry []model.Process) *model.Source {
 	// Check if there's a shell in the ancestry
 	hasShell := false
@@ -48,7 +51,7 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 		}
 	}
 
-	for _, p := range ancestry {
+	for _, p := range aboveTarget(ancestry) {
 		base := filepath.Base(p.Command)
 		// PID 1 is the init system itself, not a supervisor above the target:
 		// on FreeBSD and SysV-init Linux it's named init, and every daemon
@@ -81,6 +84,11 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 		}
 	}
 	return nil
+}
+
+// aboveTarget is the part of a chain that can have started its target.
+func aboveTarget(ancestry []model.Process) []model.Process {
+	return ancestry[:max(len(ancestry)-1, 0)]
 }
 
 // supervisorByCommand looks p's program up in knownSupervisors by its command

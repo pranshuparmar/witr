@@ -79,3 +79,60 @@ func TestSupervisorByCommand(t *testing.T) {
 		t.Errorf("detectSupervisor(tail -f /var/log/supervisor) = %+v, want none", src)
 	}
 }
+
+// A supervisor, app server or cron daemon isn't what started itself, nor is
+// a worker supervised by its own name once its master is gone.
+func TestSupervisorIsNotItsOwn(t *testing.T) {
+	for _, p := range []model.Process{
+		{Command: "gunicorn", Cmdline: "/usr/bin/python3 /usr/bin/gunicorn -D app:app"},
+		{Command: "python3.12", Cmdline: "python3.12: gunicorn: worker [app:app]"},
+		{Command: "uwsgi", Cmdline: "uwsgi --ini shop.ini"},
+		{Command: "supervisord", Cmdline: "/usr/bin/python3 /usr/bin/supervisord"},
+		{Command: "crond", Cmdline: "crond -b"},
+	} {
+		p.PID, p.PPID = 50, 1
+		for _, chain := range [][]model.Process{{p}, {{PID: 1, Command: "init"}, p}} {
+			if src := detectSupervisor(chain); src != nil {
+				t.Errorf("%s: supervisor %q, want none", p.Cmdline, src.Name)
+			}
+			if src := detectCron(chain); src != nil {
+				t.Errorf("%s: cron, want none", p.Cmdline)
+			}
+		}
+	}
+	job := []model.Process{{PID: 1, Command: "init"}, {PID: 50, PPID: 1, Command: "crond"}, {PID: 51, PPID: 50, Command: "job"}}
+	if src := detectCron(job); src == nil {
+		t.Error("a cron job: no source, want cron")
+	}
+}
+
+// tini, docker-init and the like as PID 1 adopt a daemon as any init does,
+// which is no reason for a warning. The workers of a killed server are.
+func TestAdoptedByInitSupervisor(t *testing.T) {
+	master := model.Process{PID: 50, PPID: 1, Command: "gunicorn", Cmdline: "gunicorn: master [app:app]", ParentExited: true}
+	worker := model.Process{PID: 51, PPID: 50, Command: "gunicorn", Cmdline: "gunicorn: worker [app:app]"}
+	left := worker
+	left.PPID, left.ParentExited, left.LeftWorkers = 1, true, 2
+	for _, tt := range []struct {
+		name  string
+		chain []model.Process
+		want  model.SourceType
+		desc  string
+	}{
+		{"a daemon below tini", []model.Process{{PID: 1, Command: "tini"}, master}, model.SourceSupervisor, adoptedByInitDescription},
+		{"its worker", []model.Process{{PID: 1, Command: "tini"}, master, worker}, model.SourceSupervisor, ""},
+		{"a daemon's worker below init", []model.Process{{PID: 1, Command: "init"}, master, worker}, model.SourceSupervisor, ""},
+		{"a killed server's worker", []model.Process{{PID: 1, Command: "tini"}, left}, model.SourceUnknown, orphanedDescription},
+		// A process manager knows what it started; this isn't it.
+		{"an orphan below supervisord", []model.Process{{PID: 1, Command: "supervisord"}, master}, model.SourceUnknown, orphanedDescription},
+	} {
+		src := detectSupervisor(tt.chain)
+		if src == nil {
+			t.Errorf("%s: no supervisor", tt.name)
+			continue
+		}
+		if got := forOrphan(*src, tt.chain); got.Type != tt.want || got.Description != tt.desc {
+			t.Errorf("%s: source = %s (%q), want %s (%q)", tt.name, got.Type, got.Description, tt.want, tt.desc)
+		}
+	}
+}

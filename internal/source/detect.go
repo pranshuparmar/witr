@@ -152,7 +152,7 @@ func forOrphan(src model.Source, ancestry []model.Process) model.Source {
 	switch {
 	case cut < 0:
 		return src
-	case src.Type == model.SourceInit && ancestry[cut].LeftWorkers == 0:
+	case (src.Type == model.SourceInit || initSupervisor(src, ancestry)) && ancestry[cut].LeftWorkers == 0:
 		// Without a richer service manager, daemons are routinely adopted by
 		// init, so keep init as the source but say it only adopted the process.
 		// Not for the workers a killed server left: those are no daemons.
@@ -165,6 +165,15 @@ func forOrphan(src model.Source, ancestry []model.Process) model.Source {
 		return model.Source{Type: model.SourceUnknown, Description: orphanDescription(ancestry, cut)}
 	}
 	return src
+}
+
+// initSupervisor reports whether src names a PID 1 that detectSupervisor
+// knows (tini, docker-init, runit) and nothing below it: it adopted the
+// process as any init does. A job manager as PID 1 (supervisord) isn't one,
+// since what it starts, it keeps track of.
+func initSupervisor(src model.Source, ancestry []model.Process) bool {
+	return src.Type == model.SourceSupervisor && ancestry[0].PID == 1 &&
+		detectJobManager(ancestry) == nil && detectSupervisor(ancestry[1:]) == nil
 }
 
 // orphanDescription explains an unknown source whose chain was cut where the
