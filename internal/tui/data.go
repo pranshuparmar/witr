@@ -600,22 +600,6 @@ func comparePorts(a, b model.OpenPort, col string) int {
 		cmp.Compare(a.PID, b.PID))
 }
 
-func formatBytes(bytes uint64) string {
-	const unit = 1024
-	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
-	}
-	div, exp := uint64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-		if exp >= 5 { //avoid index out of range
-			break
-		}
-	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
-}
-
 // searchWords splits what a search box holds into the words a row must have.
 func searchWords(search string) []string {
 	return strings.Fields(strings.ToLower(search))
@@ -776,7 +760,7 @@ func (m *MainModel) filterProcesses() {
 				output.SanitizeTerminalLine(p.User),
 				truncateMiddle(output.SanitizeTerminalLine(p.Command), nameWidth),
 				fmt.Sprintf("%9s", fmt.Sprintf("%.1f%%", p.CPUPercent)),
-				fmt.Sprintf("%16s", fmt.Sprintf("%s (%.1f%%)", formatBytes(p.MemoryRSS), p.MemoryPercent)),
+				fmt.Sprintf("%16s", fmt.Sprintf("%s (%.1f%%)", output.FormatBytes(p.MemoryRSS), p.MemoryPercent)),
 				startedStr,
 			}
 			if m.showCmdCol {

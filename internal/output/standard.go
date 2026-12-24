@@ -475,24 +475,24 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 				out.Printf("\nMemory:\n")
 			}
 			if mem.VMS > 0 {
-				out.Printf("  Virtual  : %s\n", formatBytes(mem.VMS))
+				out.Printf("  Virtual  : %s\n", FormatBytes(mem.VMS))
 			}
-			out.Printf("  Resident : %s\n", formatBytes(mem.RSS))
+			out.Printf("  Resident : %s\n", FormatBytes(mem.RSS))
 			if r.ResourceContext != nil && r.ResourceContext.MemoryUsage > 0 {
-				out.Printf("  Private  : %s\n", formatBytes(r.ResourceContext.MemoryUsage))
+				out.Printf("  Private  : %s\n", FormatBytes(r.ResourceContext.MemoryUsage))
 			}
 			if n := counted(mem.Shared); n > 0 {
-				out.Printf("  Shared   : %s\n", formatBytes(n))
+				out.Printf("  Shared   : %s\n", FormatBytes(n))
 			}
 			// Code, data and dirty pages, where the system reports them (Linux).
 			if n := counted(mem.Text); n > 0 {
-				out.Printf("  Code     : %s\n", formatBytes(n))
+				out.Printf("  Code     : %s\n", FormatBytes(n))
 			}
 			if n := counted(mem.Data); n > 0 {
-				out.Printf("  Data     : %s\n", formatBytes(n))
+				out.Printf("  Data     : %s\n", FormatBytes(n))
 			}
 			if mem.Dirty > 0 {
-				out.Printf("  Dirty    : %s\n", formatBytes(mem.Dirty))
+				out.Printf("  Dirty    : %s\n", FormatBytes(mem.Dirty))
 			}
 		}
 
@@ -501,18 +501,18 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			if colorEnabled {
 				out.Printf("\n%sI/O Statistics%s:\n", ColorGreen, ColorReset)
 				if stats.ReadBytes > 0 {
-					out.Printf("  Read  : %s%s\n", formatBytes(stats.ReadBytes), ioOps(stats.ReadOps))
+					out.Printf("  Read  : %s%s\n", FormatBytes(stats.ReadBytes), ioOps(stats.ReadOps))
 				}
 				if stats.WriteBytes > 0 {
-					out.Printf("  Write : %s%s\n", formatBytes(stats.WriteBytes), ioOps(stats.WriteOps))
+					out.Printf("  Write : %s%s\n", FormatBytes(stats.WriteBytes), ioOps(stats.WriteOps))
 				}
 			} else {
 				out.Printf("\nI/O Statistics:\n")
 				if stats.ReadBytes > 0 {
-					out.Printf("  Read  : %s%s\n", formatBytes(stats.ReadBytes), ioOps(stats.ReadOps))
+					out.Printf("  Read  : %s%s\n", FormatBytes(stats.ReadBytes), ioOps(stats.ReadOps))
 				}
 				if stats.WriteBytes > 0 {
-					out.Printf("  Write : %s%s\n", formatBytes(stats.WriteBytes), ioOps(stats.WriteOps))
+					out.Printf("  Write : %s%s\n", FormatBytes(stats.WriteBytes), ioOps(stats.WriteOps))
 				}
 			}
 		}
@@ -673,19 +673,18 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 }
 
-// formatBytes renders a byte count with a binary unit (KB/MB/GB/...), keeping
-// large values readable. Values below 1 KB are shown in bytes.
-func formatBytes(n uint64) string {
-	const unit = 1024
-	if n < unit {
+// FormatBytes renders a byte count with a binary unit (KB/MB/GB/...), keeping
+// large values readable. Values below 1 KB are shown in bytes; one that would
+// read "1024.0" in its unit is 1.0 of the next.
+func FormatBytes(n uint64) string {
+	if n < 1024 {
 		return fmt.Sprintf("%d B", n)
 	}
-	div, exp := uint64(unit), 0
-	for m := n / unit; m >= unit; m /= unit {
-		div *= unit
-		exp++
+	v, exp := float64(n)/1024, 0
+	for ; v >= 1023.95; exp++ {
+		v /= 1024
 	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+	return fmt.Sprintf("%.1f %cB", v, "KMGTPE"[exp])
 }
 
 // fdSummary labels and counts a process's open descriptors: file descriptors

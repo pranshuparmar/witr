@@ -11,7 +11,7 @@
 
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
-import { cutName, listeningSocket, matchesExactToken, ownName, sourceName } from './engine.js';
+import { cutName, formatBytes, goFixed, listeningSocket, matchesExactToken, ownName, sourceName } from './engine.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
 const PROCS = 0;
@@ -1332,10 +1332,10 @@ export class TUI {
       this.sort[PROCS], this.listFocus === 'main');
     const body = rows.map((p, i) => {
       const started = p.startedAgo == null ? '' : fmtStarted(now - p.startedAgo * 1000);
-      const mem = `${fmtBytes(rss(p))} (${(rss(p) / total * 100).toFixed(1)}%)`;
+      const mem = `${formatBytes(rss(p))} (${goFixed(rss(p) / total * 100, 1)}%)`;
       return `<div class="tui-r t-procs${i === sel ? ' sel' : ''}" data-act="row" data-i="${i}">` +
         `<span class="tui-num">${p.pid}</span><span>${esc(p.user || '')}</span>${midCell(p.command)}` +
-        `<span class="tui-num">${(p.cpuPercent || 0).toFixed(1)}%</span><span class="tui-num">${esc(mem)}</span>` +
+        `<span class="tui-num">${goFixed(p.cpuPercent || 0, 1)}%</span><span class="tui-num">${esc(mem)}</span>` +
         `<span>${esc(started)}</span>${midCell(p.cmdline || '')}</div>`;
     }).join('');
     return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-0" data-wheel>${head}${body}</div></div>` +
@@ -1733,16 +1733,6 @@ function fmtStarted(ms) {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
   return `${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
-}
-
-// formatBytes.
-function fmtBytes(n) {
-  const unit = 1024;
-  if (n < unit) return `${n} B`;
-  let div = unit;
-  let exp = 0;
-  for (let m = Math.floor(n / unit); m >= unit && exp < 5; m = Math.floor(m / unit)) { div *= unit; exp++; }
-  return `${(n / div).toFixed(1)} ${'KMGTPE'[exp]}B`;
 }
 
 // truncateMiddle: the head and tail of s around an ellipsis, when it's wider

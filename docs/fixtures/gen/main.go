@@ -1269,7 +1269,14 @@ func main() {
 		cases = append(cases, map[string]any{"name": c.name, "kind": "usage", "world": "webbox", "line": shellLine(c.args), "exit": code, "exts": []string{".txt"}})
 	}
 
-	meta := map[string]any{"generatedAtMs": now.UnixMilli(), "cases": cases}
+	// Sizes the worlds have none of: exactly halfway between two decimals,
+	// and just under the next unit.
+	sizes := map[uint64]string{}
+	for _, n := range []uint64{1023, 5376, 5888, 1048524, 1048525, 1048575, 1073741823, 1<<40 - 1} {
+		sizes[n] = output.FormatBytes(n)
+	}
+
+	meta := map[string]any{"generatedAtMs": now.UnixMilli(), "cases": cases, "sizes": sizes}
 	b, _ := json.MarshalIndent(meta, "", "  ")
 	write("_meta.json", append(b, '\n'))
 	fmt.Printf("wrote %d fixtures to %s\n", len(cases), outDir)

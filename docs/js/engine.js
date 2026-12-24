@@ -806,7 +806,7 @@ export class Engine {
     // The resource context: on Linux, the CPU averaged over the process's
     // life (the playground's machines have no sleep or thermal data).
     if (r.resourceContext) {
-      const cpu = r.resourceContext.cpuUsage.toFixed(1);
+      const cpu = goFixed(r.resourceContext.cpuUsage, 1);
       if (!color) o += `CPU (avg)   : ${cpu}%\n`;
       else if (r.resourceContext.cpuUsage > 70) o += `${ESC.red}CPU (avg)${ESC.reset}   : ${ESC.dimYellow}${cpu}%${ESC.reset}\n`;
       else o += `${ESC.green}CPU (avg)${ESC.reset}   : ${cpu}%\n`;
@@ -841,11 +841,11 @@ export class Engine {
     } else if (proc.openFiles > 0 && proc.fileLimit > 0) {
       const pct = (proc.openFiles / proc.fileLimit) * 100;
       if (color && pct > 80) {
-        o += `\n${ESC.red}Open Files${ESC.reset}  : ${ESC.dimYellow}${proc.openFiles} of ${proc.fileLimit} (${pct.toFixed(0)}%)${ESC.reset}\n`;
+        o += `\n${ESC.red}Open Files${ESC.reset}  : ${ESC.dimYellow}${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)${ESC.reset}\n`;
       } else {
         o += color
-          ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles} of ${proc.fileLimit} (${pct.toFixed(0)}%)\n`
-          : `\nOpen Files  : ${proc.openFiles} of ${proc.fileLimit} (${pct.toFixed(0)}%)\n`;
+          ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)\n`
+          : `\nOpen Files  : ${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)\n`;
       }
     }
     if (locked.length > 0) {
@@ -1905,16 +1905,21 @@ function ioOps(n) {
   return n ? ` (${n} ops)` : '';
 }
 
-function formatBytes(n) {
-  const unit = 1024;
-  if (n < unit) return `${n} B`;
-  let div = unit;
+// goFixed is Go's %.<digits>f for a value that isn't negative: toFixed, but a
+// value exactly halfway goes to the even digit, where toFixed rounds it up.
+export function goFixed(v, digits) {
+  const s = v.toFixed(digits);
+  const halfway = v * 2 ** (digits + 1) % 2 === 1;
+  return halfway && s.at(-1) % 2 === 1 ? (v - 10 ** -digits / 2).toFixed(digits) : s;
+}
+
+// formatBytes mirrors output.FormatBytes.
+export function formatBytes(n) {
+  if (n < 1024) return `${n} B`;
+  let v = n / 1024;
   let exp = 0;
-  for (let m = Math.floor(n / unit); m >= unit; m = Math.floor(m / unit)) {
-    div *= unit;
-    exp++;
-  }
-  return `${(n / div).toFixed(1)} ${'KMGTPE'[exp]}B`;
+  for (; v >= 1023.95; exp++) v /= 1024;
+  return `${goFixed(v, 1)} ${'KMGTPE'[exp]}B`;
 }
 
 // ---- started (started.go) --------------------------------------------
