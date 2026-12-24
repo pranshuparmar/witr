@@ -25,9 +25,14 @@ func readSecurityLabel(root string, pid int) (module, label string) {
 	// (on WSL it reads "kernel"), so trust it only for an active module.
 	for _, m := range []struct{ name, module string }{{"selinux", "SELinux"}, {"apparmor", "AppArmor"}} {
 		if lsmActive(root, m.name) {
-			if l := readAttr(attr + "current"); l != "" {
-				return m.module, l
+			l := readAttr(attr + "current")
+			// SELinux built into the kernel without a policy (WSL's) confines
+			// nothing: its label is a bare word, "kernel", not a context
+			// (user:role:type).
+			if l == "" || m.name == "selinux" && !strings.Contains(l, ":") {
+				continue
 			}
+			return m.module, l
 		}
 	}
 	return "", ""

@@ -49,6 +49,7 @@ func TestReadSecurityLabel(t *testing.T) {
 		{"apparmor file", map[string]string{"proc/42/attr/apparmor/current": "/usr/sbin/cupsd (enforce)\n"}, "AppArmor", "/usr/sbin/cupsd (enforce)"},
 		{"selinux", map[string]string{"proc/42/attr/current": "system_u:system_r:httpd_t:s0\x00", "sys/kernel/security/lsm": "lockdown,capability,yama,selinux"}, "SELinux", "system_u:system_r:httpd_t:s0"},
 		{"selinux without securityfs", map[string]string{"proc/42/attr/current": "system_u:system_r:sshd_t:s0-s0:c0.c1023", "sys/fs/selinux/enforce": "1"}, "SELinux", "system_u:system_r:sshd_t:s0-s0:c0.c1023"},
+		{"selinux without a policy (WSL with securityfs)", map[string]string{"proc/42/attr/current": "kernel\x00", "sys/kernel/security/lsm": "capability,landlock,yama,safesetid,selinux"}, "", ""},
 		{"older apparmor kernel", map[string]string{"proc/42/attr/current": "unconfined\n", "sys/module/apparmor/parameters/enabled": "Y\n"}, "AppArmor", "unconfined"},
 		{"no active module (WSL)", map[string]string{"proc/42/attr/current": "kernel", "sys/module/apparmor/parameters/enabled": "N\n"}, "", ""},
 	}
