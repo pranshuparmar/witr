@@ -116,7 +116,7 @@ func parseProcNet(r io.Reader, proto string, ipv6 bool, sockets map[string]model
 			s.RemoteAddress, s.RemotePort = raddr, rport
 		}
 		sockets[inode] = s
-		if uid, err := strconv.Atoi(fields[7]); err == nil {
+		if uid, err := ParseUID(fields[7]); err == nil {
 			uids[inode] = uid
 		}
 	}

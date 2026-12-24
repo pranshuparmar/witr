@@ -189,3 +189,16 @@ func TestUserName(t *testing.T) {
 		t.Errorf("an unlisted uid = %q, want the number", got)
 	}
 }
+
+// Uids go up to 2^32-2, past what an int holds on a 32-bit system.
+func TestLargeUID(t *testing.T) {
+	for _, uid := range []string{"2147483647", "2147483648", "4294967290"} {
+		n, err := ParseUID(uid)
+		if err != nil || n == -1 {
+			t.Errorf("ParseUID(%s) = %d, %v", uid, n, err)
+		}
+		if got := UserName(n); got != uid {
+			t.Errorf("uid %s shows as %s", uid, got)
+		}
+	}
+}

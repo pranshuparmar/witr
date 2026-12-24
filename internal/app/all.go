@@ -482,7 +482,7 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 		// A process's owner reads as a name, or as the uid where witr
 		// couldn't name it (a user known only to the system's name
 		// services), so each form of the user matches.
-		if _, err := strconv.Atoi(u); err == nil {
+		if _, err := strconv.ParseInt(u, 10, 64); err == nil {
 			if found, err := sysbin.LookupUserID(u); err == nil {
 				spec.filter.Users = append(spec.filter.Users, found.Username)
 			}

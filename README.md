@@ -96,7 +96,7 @@ curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh 
 
 The script will:
 - Detect your operating system (`linux`, `darwin` or `freebsd`)
-- Detect your CPU architecture (`amd64`, `arm64` or `loong64` on Linux)
+- Detect your CPU architecture (`amd64` or `arm64`; on Linux also `loong64`, `386` for 32-bit x86, and `armv6` for 32-bit ARM, ARMv7 included)
 - Download the latest released binary and man pages
 - Verify them against the release's `SHA256SUMS`, and stop if they don't match
 - Install it to `/usr/local/bin/witr`
@@ -139,7 +139,7 @@ The script will:
 <br>
 
 
-Install **witr** from its own apt repository, which has every new release right away (Debian 11, Ubuntu 20.04 and later, and derivatives; amd64, arm64 and loong64):
+Install **witr** from its own apt repository, which has every new release right away (Debian 11, Ubuntu 20.04 and later, and derivatives; amd64, arm64, loong64, i386 and armhf):
 
 ```bash
 sudo mkdir -p /etc/apt/keyrings
@@ -412,7 +412,7 @@ pkgm install witr
 <summary><strong>Prebuilt Packages (deb, rpm, apk)</strong></summary>
 <br>
 
-**witr** provides native packages for major Linux distributions: `.deb`, `.rpm` and `.apk` files for amd64, arm64 and loong64 on the [GitHub releases page](https://github.com/pranshuparmar/witr/releases/latest). Their names carry the version, so this looks the latest one up in the release's `SHA256SUMS` and checks the download against it:
+**witr** provides native packages for major Linux distributions: `.deb`, `.rpm` and `.apk` files for amd64, arm64, loong64, 32-bit x86 (`386`) and 32-bit ARM (`armv6`, which also runs on ARMv7) on the [GitHub releases page](https://github.com/pranshuparmar/witr/releases/latest). Their names carry the version, so this looks the latest one up in the release's `SHA256SUMS` and checks the download against it:
 
 ```bash
 FORMAT=deb   # deb, rpm or apk
@@ -420,6 +420,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/SHA256SUMS" -o SHA256SUMS
 PKG=$(grep -o "witr-[^ ]*-linux-${ARCH}\.${FORMAT}\$" SHA256SUMS)
@@ -441,6 +442,11 @@ Then install it:
   ```bash
   sudo apk add --allow-untrusted "./${PKG}"
   ```
+
+On 32-bit ARM and x86:
+
+- A 32-bit system can run on a 64-bit kernel, as 32-bit Raspberry Pi OS does on newer models. `uname -m` then names the kernel, so set `ARCH="armv6"` or `ARCH="386"` yourself.
+- Alpine takes only packages made for its exact architecture, so its ARMv7 edition refuses the `armv6` one. Use the install script there.
 </details>
 
 ---
@@ -475,6 +481,7 @@ ARCH=$(uname -m)
 [ "$ARCH" = "x86_64" ] && ARCH="amd64"
 [ "$ARCH" = "aarch64" ] && ARCH="arm64"
 [ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
 
 # 2. Download the binary, under the name SHA256SUMS lists it by, and SHA256SUMS
 curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o "witr-${OS}-${ARCH}"
@@ -502,6 +509,8 @@ done
 # 6. Cleanup
 rm SHA256SUMS
 ```
+
+If you ship witr inside something of your own, ship `witr-licenses.txt` from the same release with it: it holds the license texts of witr and of everything built into it. The packages and the Windows zips already contain it.
 
 **Windows (PowerShell)**
 
@@ -1402,7 +1411,7 @@ Facts worth knowing that are normal for many processes, on one line. They don't 
 
 ## 9. Platform Support
 
-- **Linux** (x86_64, arm64, loong64) - Full feature support (`/proc`).
+- **Linux** (x86_64, arm64, loong64, 32-bit x86, 32-bit ARM from ARMv6) - Full feature support (`/proc`).
 - **macOS** (x86_64, arm64) - Uses `ps`, `lsof`, `netstat`, `sysctl`, `launchctl`.
 - **Windows** (x86_64, arm64) - Native Win32 APIs (ToolHelp32, PSAPI, Service Control Manager). No PowerShell or WMI dependency.
 - **FreeBSD** (x86_64, arm64) - Reads the kernel's process tables (`kern.proc.*`, `kern.lockf`) and uses `ps`, `sockstat`, `netstat`, `jls`, `service`.

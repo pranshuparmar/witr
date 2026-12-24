@@ -7,17 +7,24 @@ before:
     # Shell completions for the packages below. GoReleaser runs hooks without a
     # shell, so the loop and redirection need an explicit sh -c.
     - sh -c 'set -e; mkdir -p completions; for sh in bash zsh fish; do go run ./cmd/witr completion "$sh" > "completions/witr.$sh"; done'
+    # witr's license and those of everything built into it: in the packages and
+    # Windows' zips, and beside the plain binaries, which can't hold it.
+    - sh -c 'packaging/licenses.sh > witr-licenses.txt'
 
 builds:
   - id: witr
     main: ./cmd/witr
     binary: witr
-    # Explicit target list: loong64 is a Linux-only architecture, so it must
-    # not be added to the shared goarch list (that would try darwin/loong64 etc.).
+    # Explicit target list: loong64, 386 and arm are built for Linux only, so
+    # they must not be added to a shared goarch list (that would try
+    # darwin/loong64 etc.). softfloat keeps 386 off SSE2, which older PCs
+    # (Pentium III, Athlon XP, Geode) lack. ARMv6 code also runs on ARMv7.
     targets:
       - linux_amd64
       - linux_arm64
       - linux_loong64
+      - linux_386_softfloat
+      - linux_arm_6
       - darwin_amd64
       - darwin_arm64
       - freebsd_amd64
@@ -43,19 +50,26 @@ archives:
         formats: [ 'zip' ]
     ids:
       - witr
-    name_template: "witr-{{ .Os }}-{{ .Arch }}"
+    name_template: "witr-{{ .Os }}-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    # In the zips; the other downloads are the binary alone.
+    files:
+      - LICENSE
+      - README.md
+      - witr-licenses.txt
 
 checksum:
   name_template: SHA256SUMS
   algorithm: sha256
-  # The man pages released beside the binaries, so install.sh can check them.
+  # The man pages released beside the binaries, so install.sh can check them,
+  # and the license texts.
   extra_files:
     - glob: docs/cli/*.1
+    - glob: witr-licenses.txt
 
 nfpms:
   - id: witr
     package_name: witr
-    file_name_template: "witr-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
+    file_name_template: "witr-{{ .Version }}-{{ .Os }}-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
     formats:
       - apk
       - deb
@@ -94,6 +108,22 @@ nfpms:
         dst: /usr/share/fish/vendor_completions.d/witr.fish
         file_info:
           mode: 0644
+      # Where each distribution keeps a package's licenses.
+      - src: witr-licenses.txt
+        dst: /usr/share/doc/witr/copyright
+        packager: deb
+        file_info:
+          mode: 0644
+      - src: witr-licenses.txt
+        dst: /usr/share/licenses/witr/witr-licenses.txt
+        packager: rpm
+        file_info:
+          mode: 0644
+      - src: witr-licenses.txt
+        dst: /usr/share/licenses/witr/witr-licenses.txt
+        packager: apk
+        file_info:
+          mode: 0644
 
 changelog:
   sort: asc
@@ -107,3 +137,4 @@ release:
   replace_existing_artifacts: true
   extra_files:
     - glob: docs/cli/*.1
+    - glob: witr-licenses.txt

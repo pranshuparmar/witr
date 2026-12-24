@@ -231,7 +231,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) []string {
 	var notes []string
 	for _, u := range f.Users {
-		if _, err := strconv.Atoi(u); err == nil {
+		if _, err := strconv.ParseInt(u, 10, 64); err == nil {
 			continue
 		}
 		runsAs := func(owner string) bool { return snapshot.UserIs(u, owner) }

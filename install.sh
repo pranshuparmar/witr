@@ -34,15 +34,24 @@ esac
 
 # Detect Architecture
 ARCH=$(uname -m)
-case "$ARCH" in
-    x86_64|amd64)
+case "$OS/$ARCH" in
+    */x86_64|*/amd64)
         ARCH=amd64
         ;;
-    aarch64|arm64)
+    */aarch64|*/arm64)
         ARCH=arm64
         ;;
-    loongarch64|loong64)
+    */loongarch64|*/loong64)
         ARCH=loong64
+        ;;
+    # 32-bit builds are for Linux only.
+    linux/i[3-6]86)
+        ARCH=386
+        ;;
+    # One build for all of them; armv8l is a 64-bit CPU running 32-bit Linux
+    # programs.
+    linux/armv6l|linux/armv7l|linux/armv8l)
+        ARCH=armv6
         ;;
     *)
         echo "Unsupported architecture: $ARCH" >&2

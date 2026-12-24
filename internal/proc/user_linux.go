@@ -27,7 +27,7 @@ func loadUserCache() map[int]string {
 	for line := range strings.Lines(string(data)) {
 		fields := strings.Split(line, ":")
 		if len(fields) > 2 {
-			if uid, err := strconv.Atoi(fields[2]); err == nil {
+			if uid, err := ParseUID(fields[2]); err == nil {
 				cache[uid] = fields[0]
 			}
 		}
@@ -51,6 +51,14 @@ func readUser(pid int) string {
 	return UserName(int(stat.Uid))
 }
 
+// ParseUID reads a uid from /etc/passwd or /proc. Uids go up to 2^32-2, so on a
+// 32-bit system an int holds the upper half as negative numbers, which
+// UserName turns back; only -1 is no uid anywhere.
+func ParseUID(s string) (int, error) {
+	n, err := strconv.ParseUint(s, 10, 32)
+	return int(uint32(n)), err
+}
+
 // UserName returns the name of the user with uid, or the uid itself when
 // /etc/passwd doesn't list it.
 func UserName(uid int) string {
@@ -60,5 +68,5 @@ func UserName(uid int) string {
 	if name, ok := userCache[uid]; ok {
 		return name
 	}
-	return strconv.Itoa(uid)
+	return strconv.FormatUint(uint64(uint32(uid)), 10)
 }

@@ -130,7 +130,7 @@ make lint
 make test
 
 # golangci-lint, once per platform as CI does (CI uses v2.15.0)
-for t in linux/amd64 linux/loong64 darwin/amd64 windows/amd64 freebsd/amd64; do
+for t in linux/amd64 linux/loong64 linux/386 linux/arm darwin/amd64 windows/amd64 freebsd/amd64; do
   GOOS=${t%/*} GOARCH=${t#*/} golangci-lint run ./...
 done
 
@@ -138,9 +138,12 @@ done
 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
 # Every release target still builds
-for t in linux/amd64 linux/arm64 linux/loong64 darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64; do
-  CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -o /dev/null ./cmd/witr
+for t in linux/amd64 linux/arm64 linux/loong64 linux/386 linux/arm darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64; do
+  CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} GO386=softfloat GOARM=6 go build -o /dev/null ./cmd/witr
 done
+
+# Tests of the 32-bit x86 build, on any x86 Linux machine
+GOARCH=386 GO386=softfloat go test ./...
 ```
 
 **Option 2: Using `act` (Docker required)**

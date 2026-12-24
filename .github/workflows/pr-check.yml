@@ -60,6 +60,11 @@ jobs:
           # build so build-tag/arch regressions surface in CI.
           - goos: linux
             goarch: loong64
+          # 32-bit: a number too big for int is a compile error only here.
+          - goos: linux
+            goarch: 386
+          - goos: linux
+            goarch: arm
           - goos: darwin
             goarch: amd64
           - goos: windows
@@ -120,8 +125,12 @@ jobs:
           go mod vendor
           git diff --exit-code -- vendor go.mod go.sum
 
+      # The release fails when a library's license is missing; find out here.
+      - name: Verify every vendored library has its license
+        run: packaging/licenses.sh > /dev/null
+
   test:
-    name: "Tests: Unit (${{ matrix.os }})"
+    name: "Tests: Unit (${{ matrix.os }}${{ matrix.goarch && format(', {0}', matrix.goarch) }})"
     strategy:
       fail-fast: false
       matrix:
@@ -134,6 +143,11 @@ jobs:
             race: true
           - os: windows-latest
             race: false
+          # The 32-bit x86 build, which a 64-bit x86 CPU runs as it is. Go has
+          # no race detector for it.
+          - os: ubuntu-24.04
+            goarch: 386
+            race: false
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout code
@@ -145,14 +159,49 @@ jobs:
           go-version: '1.26'
           check-latest: true
 
+      # GOARCH is empty, which Go takes as unset, except for 386; GO386 is as
+      # .goreleaser.yml builds it.
       - name: Run tests
         shell: bash
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          GO386: softfloat
         run: |
           if [ "${{ matrix.race }}" = "true" ]; then
             go test -race ./...
           else
             go test ./...
           fi
+
+  # The 32-bit ARM build, on the oldest CPU it is for (a Raspberry Pi Zero's),
+  # which QEMU emulates one program at a time: the runner's kernel starts it
+  # for each ARM program.
+  test-arm:
+    name: "Tests: Unit (linux/arm, emulated)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          check-latest: true
+
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y qemu-user-static
+
+      # Left out: tests that look at a test program's own process, for which
+      # /proc shows QEMU (its executable and command line, no memory in use).
+      - name: Run tests
+        env:
+          GOARCH: arm
+          GOARM: 6
+          QEMU_CPU: arm1176
+        run: |
+          go test -timeout 20m -skip '^(TestIntegration_ReadProcessSelfMemory|TestListProcessesSelf|TestResolveFileRunningProgram|TestNeedsGroup)$' ./...
 
   # Starts real services, containers and scheduled jobs on the runner and
   # checks the source witr gives for each. "all" fails on a manager that is

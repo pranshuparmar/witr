@@ -70,7 +70,7 @@ func matchProcNet(table string, isTCP bool, port int, listenersOnly bool, inodes
 			// connected UDP socket.
 			continue
 		}
-		uid, err := strconv.Atoi(fields[7])
+		uid, err := procpkg.ParseUID(fields[7])
 		if err != nil {
 			uid = -1
 		}
@@ -160,7 +160,7 @@ var socketActivator = func(pid int) bool {
 func ownerUnknownError(inodes map[string]int) error {
 	var users []string
 	for _, uid := range inodes {
-		if uid < 0 {
+		if uid == -1 {
 			continue
 		}
 		if name := procpkg.UserName(uid); !slices.Contains(users, name) {
