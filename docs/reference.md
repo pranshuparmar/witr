@@ -124,7 +124,7 @@ Otherwise the line comes from the source:
 
 ### Git
 
-The repository and branch of the working folder, or with a detached HEAD the commit, as in `(detached at 1a2b3c4)` (JSON `GitCommit`). There's none for a folder that was deleted, which may have been a repository of its own.
+The repository and branch of the working folder, or with a detached HEAD the commit, as in `(detached at 1a2b3c4)` (JSON `GitCommit`). There's none for a folder that was deleted, which may have been a repository of its own. On Linux, there's none either for a folder on a FUSE file system that another user mounted, nor where `.git` leads to one: their program could keep witr waiting forever.
 
 ---
 

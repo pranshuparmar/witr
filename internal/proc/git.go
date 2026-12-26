@@ -24,6 +24,9 @@ func detectGitInfo(cwd string) (repo, branch, commit string) {
 	if !filepath.IsAbs(cwd) {
 		return "", "", ""
 	}
+	if !mayLook(cwd) {
+		return "", "", ""
+	}
 	// A working folder that was deleted may have been a repository of its
 	// own, whose .git went with it: the repository above it isn't its.
 	if _, err := os.Stat(cwd); errors.Is(err, fs.ErrNotExist) {
@@ -33,6 +36,9 @@ func detectGitInfo(cwd string) (repo, branch, commit string) {
 	searchDir := cwd
 	for depth := 0; depth < 10; depth++ {
 		gitPath := filepath.Join(searchDir, ".git")
+		if !mayLook(gitPath) {
+			return "", "", "" // it may be one, so the one above it isn't its
+		}
 		if fi, err := os.Stat(gitPath); err == nil {
 			gitDir := gitPath
 			if !fi.IsDir() {
@@ -84,7 +90,11 @@ func gitDirFromFile(gitFile, baseDir string) string {
 // gitHEAD reads <gitDir>/HEAD: the checked-out branch, or the commit when HEAD
 // is detached; both "" when it's unreadable.
 func gitHEAD(gitDir string) (branch, commit string) {
-	head, err := safefile.Read(filepath.Join(gitDir, "HEAD"), maxGitFile)
+	path := filepath.Join(gitDir, "HEAD")
+	if !mayLook(path) {
+		return "", ""
+	}
+	head, err := safefile.Read(path, maxGitFile)
 	if err != nil {
 		return "", ""
 	}
