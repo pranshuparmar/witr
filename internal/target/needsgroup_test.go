@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,8 +48,9 @@ func TestNeedsGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = stdin.Close(); _ = conmon.Wait() }()
-	// Linux shows no command line for the first moments of a new program.
-	for end := time.Now().Add(5 * time.Second); procpkg.GetCmdline(conmon.Process.Pid) == "(unknown)" && time.Now().Before(end); {
+	// For its first moments a new process has this one's command line on
+	// Linux, and then none.
+	for end := time.Now().Add(5 * time.Second); !strings.HasPrefix(procpkg.GetCmdline(conmon.Process.Pid), conmon.Args[0]) && time.Now().Before(end); {
 		time.Sleep(time.Millisecond)
 	}
 	if !NeedsGroup(name, []int{conmon.Process.Pid}) {
