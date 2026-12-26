@@ -55,6 +55,7 @@ type serviceTable struct {
 	byPID   map[int]string    // running service PID → its serviceLabel
 	display map[string]string // lower-cased service name → display name
 	shared  map[int]bool      // PIDs that run more than one service
+	running map[string]int    // lower-cased service or display name → PID of a running service
 }
 
 var (
@@ -82,6 +83,16 @@ func ServiceDisplayName(name string) string {
 		return ""
 	}
 	return t.display[strings.ToLower(name)]
+}
+
+// ServicePID returns the process of the running service of that name, or of
+// that name in the Services console, in any case; 0 when there is none.
+func ServicePID(name string) int {
+	t, err := scanServices()
+	if err != nil {
+		return 0
+	}
+	return t.running[strings.ToLower(name)]
 }
 
 // scanServices lists the installed Windows services. Cached so an ancestry
@@ -114,7 +125,7 @@ func scanServices() (*serviceTable, error) {
 		0,
 	)
 	if bytesNeeded == 0 {
-		serviceMapCache = &serviceTable{byPID: map[int]string{}, display: map[string]string{}, shared: map[int]bool{}}
+		serviceMapCache = &serviceTable{byPID: map[int]string{}, display: map[string]string{}, shared: map[int]bool{}, running: map[string]int{}}
 		serviceMapCacheTime = time.Now()
 		return serviceMapCache, nil
 	}
@@ -138,8 +149,8 @@ func scanServices() (*serviceTable, error) {
 		return nil, fmt.Errorf("EnumServicesStatusEx: %w", callErr)
 	}
 
-	t := &serviceTable{byPID: make(map[int]string, count), display: make(map[string]string, count), shared: map[int]bool{}}
-	hosted := make(map[int][]string)
+	t := &serviceTable{byPID: make(map[int]string, count), display: make(map[string]string, count), shared: map[int]bool{}, running: make(map[string]int, count)}
+	hosted, shown := make(map[int][]string), make(map[string]int)
 	entrySize := unsafe.Sizeof(enumServiceStatusProcessW{})
 	base := unsafe.Pointer(&buf[0])
 	for i := uintptr(0); i < uintptr(count); i++ {
@@ -155,6 +166,15 @@ func scanServices() (*serviceTable, error) {
 			continue
 		}
 		hosted[pid] = append(hosted[pid], name)
+		t.running[strings.ToLower(name)] = pid
+		if display := utf16PtrToString(entry.DisplayName); display != "" {
+			shown[strings.ToLower(display)] = pid
+		}
+	}
+	for display, pid := range shown {
+		if _, own := t.display[display]; !own { // a service's own name comes first, running or not
+			t.running[display] = pid
+		}
 	}
 	for pid, names := range hosted {
 		t.byPID[pid] = serviceLabel(names)

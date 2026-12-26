@@ -62,6 +62,28 @@ func listRow(id, name string) string {
 	return strings.Join([]string{id, name, "alpine", "sleep", "running", "Up", "", "", "", "", "null"}, listFieldSep)
 }
 
+// A paused container is up. Docker's ps lists it with those that run, and
+// Podman's only when it's asked to.
+func TestPausedPodmanContainersListed(t *testing.T) {
+	paused := strings.ReplaceAll(strings.ReplaceAll(listRow(strings.Repeat("a", 64), "web"), "running", "paused"), "Up", "Paused")
+	fakeRuntime(t, "podman", `case "$*" in
+*--all*status=*) ;;
+*--all*|*status=running*status=paused*) printf '%s\n' '`+paused+`' ;;
+esac
+`)
+	for _, filters := range [][]string{nil, {"--filter", "id=aaaa"}, {"--all"}} {
+		got, err := dockerLikeList("podman", "podman", filters...)
+		if err != nil || len(got) != 1 || got[0].State != "paused" {
+			t.Errorf("podman ps %v: %v, %v; want the paused container", filters, got, err)
+		}
+	}
+	// Docker needs no filter, and one would drop those that restart.
+	fakeRuntime(t, "docker", `case "$*" in *status=*) ;; *) printf '%s\n' '`+paused+`' ;; esac`)
+	if got, err := dockerLikeList("docker", "docker"); err != nil || len(got) != 1 {
+		t.Errorf("docker ps: %v, %v; want no status filter", got, err)
+	}
+}
+
 // Under sudo, Podman runs as the sudo user, so root's own (rootful)
 // containers are listed by root too, and later commands about them run as
 // root.

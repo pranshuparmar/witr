@@ -4,6 +4,7 @@ package proc
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,26 @@ func TestServiceDisplayName(t *testing.T) {
 	}
 	if got := ServiceDisplayName("witr-no-such-service"); got != "" {
 		t.Errorf("ServiceDisplayName(missing) = %q, want empty", got)
+	}
+}
+
+// A running service is found by either of its names, in any case.
+func TestServicePID(t *testing.T) {
+	pid := ServicePID("EventLog")
+	if pid == 0 {
+		t.Fatal("the event log's service isn't running")
+	}
+	services, err := serviceMapForPIDs()
+	if err != nil || !strings.Contains(services[pid], "EventLog") {
+		t.Errorf("pid %d runs %q, %v", pid, services[pid], err)
+	}
+	for _, name := range []string{"eventlog", ServiceDisplayName("EventLog")} {
+		if got := ServicePID(name); got != pid {
+			t.Errorf("ServicePID(%q) = %d, want %d", name, got, pid)
+		}
+	}
+	if got := ServicePID("witr-no-such-service"); got != 0 {
+		t.Errorf("ServicePID(missing) = %d", got)
 	}
 }
 

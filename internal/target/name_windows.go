@@ -59,9 +59,15 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		return pids, nil
 	}
 
+	// A service goes by its own name and the one the Services console shows,
+	// which its program often doesn't have: Spooler runs spoolsv.exe.
+	if pid := procpkg.ServicePID(name); pid > 0 && !skip[pid] {
+		return []int{pid}, nil
+	}
+
 	// Pass 2: cmdline match. Resolving the command line on Windows requires
 	// reading each candidate's PEB, which is more expensive than the snapshot
-	// scan. Only do it when the name pass produced nothing, and bound the
+	// scan. Only do it when the names gave nothing, and bound the
 	// work by skipping witr's callers.
 	for _, p := range procs {
 		if skip[p.PID] || nameOnly[p.PID] {
