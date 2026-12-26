@@ -107,3 +107,22 @@ func TestFresh(t *testing.T) {
 		t.Error("during a run a cached value stays fresh")
 	}
 }
+
+func TestCachedReadsAgainWhenTooOld(t *testing.T) {
+	var c Cached[int]
+	reads := 0
+	get := func(ttl time.Duration) int { return c.Get(ttl, func() int { reads++; return reads }) }
+
+	if a, b := get(time.Hour), get(time.Hour); a != 1 || b != 1 {
+		t.Errorf("the value should be read once, got %d then %d", a, b)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if get(time.Millisecond) != 2 {
+		t.Error("a value past its lifetime should be read again")
+	}
+	defer Begin()()
+	time.Sleep(2 * time.Millisecond)
+	if get(time.Millisecond) != 2 {
+		t.Error("during a run the value should stay")
+	}
+}

@@ -35,8 +35,16 @@ type rcScripts struct {
 	byName    map[string]rcService
 }
 
-// loadRcScripts reads the rc.d scripts once per run.
-var loadRcScripts = sync.OnceValue(func() rcScripts {
+// rcScriptsRead is what the rc.d scripts said when last read: the TUI stays
+// up while services are installed.
+var rcScriptsRead batch.Cached[rcScripts]
+
+const rcScriptsTTL = 10 * time.Second
+
+// loadRcScripts returns what the rc.d scripts say. A variable for tests.
+var loadRcScripts = func() rcScripts { return rcScriptsRead.Get(rcScriptsTTL, readRcScripts) }
+
+func readRcScripts() rcScripts {
 	s := rcScripts{byPidfile: map[string]rcService{}, byName: map[string]rcService{}}
 	for _, dir := range rcScriptDirs {
 		entries, err := os.ReadDir(dir)
@@ -62,7 +70,7 @@ var loadRcScripts = sync.OnceValue(func() rcScripts {
 		}
 	}
 	return s
-})
+}
 
 var (
 	rcAssign  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=("([^"]*)"|'([^']*)'|(\S*))\s*(#.*)?$`)

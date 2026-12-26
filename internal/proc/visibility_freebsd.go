@@ -5,8 +5,9 @@ package proc
 import (
 	"bytes"
 	"os"
-	"sync"
+	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"golang.org/x/sys/unix"
 )
@@ -39,9 +40,13 @@ func OthersHiddenSetting() string {
 var sysctlUint32 = unix.SysctlUint32
 
 // jailsRun reports whether a jail runs below witr's own: jls lists jails to
-// every user, even where see_jail_proc=0 hides their processes. Asked once. A
-// variable for tests.
-var jailsRun = sync.OnceValue(func() bool {
-	out, err := sysbin.Command("jls", "jid").Output()
-	return err == nil && len(bytes.TrimSpace(out)) > 0
-})
+// every user, even where see_jail_proc=0 hides their processes. A variable for
+// tests.
+var jailsRun = func() bool {
+	return jailsRunAnswer.Get(10*time.Second, func() bool {
+		out, err := sysbin.Command("jls", "jid").Output()
+		return err == nil && len(bytes.TrimSpace(out)) > 0
+	})
+}
+
+var jailsRunAnswer batch.Cached[bool]

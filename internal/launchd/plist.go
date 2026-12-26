@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/xml"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1181,6 +1182,7 @@ func (c *cache[V]) get(key string, f func() V) V {
 	}
 	v := f()
 	c.mu.Lock()
+	maps.DeleteFunc(c.entries, func(_ string, e cacheEntry[V]) bool { return !batch.Fresh(time.Since(e.at), cacheTTL) })
 	c.entries[key] = cacheEntry[V]{v, time.Now()}
 	c.mu.Unlock()
 	return v

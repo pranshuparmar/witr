@@ -100,11 +100,15 @@ func detectSSH(ancestry []model.Process) *model.Source {
 	}
 }
 
-// sshLoginUser is the user who logged in: the owner of the first process the
-// session started below sshd (the login shell), not the target's, which su
-// or sudo may have changed. The target's user when that one is unknown.
+// sshLoginUser is the user who logged in: the one the title of the system's
+// sshd names, or else the owner of the first process the session started below
+// sshd (the login shell, or the sudo of "ssh host sudo ..."), not the target's,
+// which su or sudo may have changed. The target's user when that one is unknown.
 func sshLoginUser(ancestry []model.Process) string {
 	last := len(ancestry) - 1
+	if u := titledSSHUser(ancestry[:last]); u != "" {
+		return u
+	}
 	for i := last - 1; i >= 0; i-- {
 		if isSSHDaemon(ancestry[i].Command) {
 			if u := ancestry[i+1].User; u != "" {

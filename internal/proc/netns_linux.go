@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"maps"
 	"os"
 	"strconv"
 	"sync"
@@ -59,6 +60,7 @@ func socketsIn(id uint64, pid int) map[string]model.Socket {
 		return t.sockets
 	}
 	sockets, _ := readSockets("/proc/" + strconv.Itoa(pid) + "/net")
+	maps.DeleteFunc(networkSockets, func(_ uint64, t networkTable) bool { return !batch.Fresh(time.Since(t.at), socketCacheTTL) })
 	networkSockets[id] = networkTable{sockets, time.Now()}
 	return sockets
 }

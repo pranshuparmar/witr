@@ -6,15 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 var (
-	shellCache     map[string]bool
-	shellCacheOnce sync.Once
+	etcShells batch.Cached[map[string]bool]
 	// rcPidfileDisowns and rcServiceOf are proc.RcPidfileDisowns and
 	// proc.RcServiceOf; variables for tests.
 	rcPidfileDisowns = proc.RcPidfileDisowns
@@ -49,10 +49,7 @@ func loadShellsFromEtc() map[string]bool {
 }
 
 func getShells() map[string]bool {
-	shellCacheOnce.Do(func() {
-		shellCache = loadShellsFromEtc()
-	})
-	return shellCache
+	return etcShells.Get(10*time.Second, loadShellsFromEtc)
 }
 
 // detectBsdRc credits the process to an rc.d service. Its source names no

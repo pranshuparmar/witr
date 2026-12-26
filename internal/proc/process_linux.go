@@ -184,9 +184,9 @@ func ReadProcess(pid int) (model.Process, error) {
 	state := processState(fields)
 	startTicks, _ := strconv.ParseInt(fields[19], 10, 64)
 
-	// Fork detection: if ppid != 1 and not systemd, likely forked; also check for vfork/fork/clone flags if possible
+	// PID 1 is the init system, whatever it's called.
 	var forked string
-	if ppid != 1 && comm != "systemd" {
+	if ppid != 1 && pid != 1 && comm != "systemd" {
 		forked = "forked"
 	} else {
 		forked = "not-forked"

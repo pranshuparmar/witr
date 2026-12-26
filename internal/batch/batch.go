@@ -93,3 +93,24 @@ func (m *Memo[K, V]) Get(k K, f func() V) V {
 func Fresh(age, ttl time.Duration) bool {
 	return Active() || age < ttl
 }
+
+// Cached keeps one value that is read rarely and seldom changes, such as a
+// system file's contents, for as long as Fresh says. The zero value is empty.
+type Cached[V any] struct {
+	mu   sync.Mutex
+	v    V
+	at   time.Time
+	held bool
+}
+
+// Get returns the value kept, or reads it with f when there is none or it is
+// older than ttl.
+func (c *Cached[V]) Get(ttl time.Duration, f func() V) V {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.held || !Fresh(time.Since(c.at), ttl) {
+		c.v, c.held = f(), true
+		c.at = time.Now()
+	}
+	return c.v
+}
