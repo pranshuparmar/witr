@@ -33,6 +33,7 @@ const (
 	procPIDRegionPathInfo = 8
 	procPIDVnodePathInfo  = 9
 	procPIDPathInfo       = 11
+	procPIDCoalitionInfo  = 20
 
 	// procPIDPathInfoMaxSize is PROC_PIDPATHINFO_MAXSIZE (4*MAXPATHLEN).
 	procPIDPathInfoMaxSize = 4096
@@ -50,6 +51,7 @@ const (
 	sizeofSocketFDInfo        = 792
 	sizeofRusageInfoV2        = 160
 	sizeofRegionWithPathInfo  = 1272
+	sizeofPIDCoalitionInfo    = 40
 
 	// maxScannedRegions bounds the regions read to find the executable's,
 	// which comes first, or nearly so, in a process's address space.
@@ -234,6 +236,18 @@ func ExecutableNames(pids []int) map[int]string {
 		}
 	}
 	return names
+}
+
+// CoalitionID is the ID of pid's resource coalition, or 0 when the kernel won't
+// say. launchd puts each job it starts in a coalition, and a process inherits
+// its parent's, as Linux's cgroups work: it stays there when that parent, or
+// the job itself, exits. The kernel answers for other users' processes too.
+func CoalitionID(pid int) uint64 {
+	buf := make([]byte, sizeofPIDCoalitionInfo)
+	if err := pidInfo(pid, procPIDCoalitionInfo, buf, sizeofPIDCoalitionInfo); err != nil {
+		return 0
+	}
+	return le.Uint64(buf) // coalition_id[COALITION_TYPE_RESOURCE]
 }
 
 // fdEntry is one struct proc_fdinfo.

@@ -65,3 +65,6 @@ func readNamespaceInit(pid int) bool {
 	}
 	return false
 }
+
+// launchdAdopted is launchd.Adopted on macOS.
+func launchdAdopted(int) bool { return false }

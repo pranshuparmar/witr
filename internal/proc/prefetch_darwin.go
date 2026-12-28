@@ -111,7 +111,7 @@ func readDarwinTables(pids []int) *darwinTables {
 			t.bins = parseLsofTxt(string(out))
 		}
 	})
-	run(func() { launchd.PrefetchBlame(pids) })
+	run(func() { launchd.Prefetch(pids) })
 	wg.Wait()
 	return t
 }

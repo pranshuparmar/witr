@@ -97,8 +97,8 @@ witr names one primary source, the nearest system that explains the process.
 - **Shells** count only when somebody used them, not when a service runs its own commands through one.
 - **Interpreters, build tools, editors and terminals** are named with what they are: `python3 (script)`, `java (runtime)`, `make (tool)`, `code (editor)`. Their JSON `Type` stays `shell`.
 - **systemd timers** are listed with each setting as systemd writes it (`OnBootSec=15min; OnUnitActiveSec=1d`), and when they last and next start the service.
-- **launchd jobs** have launchd's own kind: Launch Agent, Launch Daemon, Launch Angel, XPC service, Submitted job or App.
-- **When the original parent has exited** and nothing about the process itself (its container, service unit, session or launchd job) explains it, the source is `unknown` rather than a guess. Where init is the source it stays `init`, noting that init only adopted the process. The workers of a killed server are `unknown`.
+- **launchd jobs** have launchd's own kind: Launch Agent, Launch Daemon, Launch Angel, XPC service, App extension, Submitted job or App. **For** names the process that launchd runs the job for, such as the app an XPC service belongs to (JSON `Source.Details.for`).
+- **When the original parent has exited** and nothing about the process itself (its container, service unit, session or launchd job) explains it, the source is `unknown` rather than a guess. macOS counts every process a job started as the job's, also after what started it has exited, so there the job is the source for as long as launchd has it; the description says so. Where init is the source it stays `init`, noting that init only adopted the process. The workers of a killed server are `unknown`.
 
 ### Restart settings
 

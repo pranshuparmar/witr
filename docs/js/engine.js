@@ -820,10 +820,11 @@ export class Engine {
       const pad = ul.length < 12 ? ' '.repeat(12 - ul.length) : ' ';
       o += color ? `${ESC.cyan}${ul}${ESC.reset}${pad}: ${r.source.unitFile}\n` : `${ul}${pad}: ${r.source.unitFile}\n`;
     }
-    // Source details (a launchd job's type, triggers and KeepAlive), before
-    // Logs; the plist is the Plist File line already.
+    // Source details (a launchd job's type, the process it runs for, its
+    // triggers and KeepAlive), before Logs; the plist is the Plist File line
+    // already.
     const details = r.source.details || {};
-    for (const [key, dl] of [['type', 'Type'], ['plist', 'Plist'], ['triggers', 'Trigger'], ['keepalive', 'KeepAlive']]) {
+    for (const [key, dl] of [['type', 'Type'], ['for', 'For'], ['plist', 'Plist'], ['triggers', 'Trigger'], ['keepalive', 'KeepAlive']]) {
       const val = details[key];
       if (val === undefined || (key === 'plist' && val === r.source.unitFile)) continue;
       const lbl = ' '.repeat(14) + dl;

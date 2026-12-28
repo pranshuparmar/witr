@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -41,6 +42,9 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 		}
 	}
 	if err != nil {
+		if src := coalitionSource(ancestry); src != nil {
+			return src
+		}
 		// Fall back to basic launchd detection
 		return &model.Source{
 			Type: model.SourceLaunchd,
@@ -60,6 +64,46 @@ func detectLaunchd(ancestry []model.Process) *model.Source {
 		if k := source.Details["keepalive"]; k != "" {
 			source.Details["keepalive"] = fmt.Sprintf("%s, for its job's process %s (pid %d)", k, via.Command, via.PID)
 		}
+	}
+	return source
+}
+
+// leftByJobDescription explains a launchd source whose chain was cut where the
+// process that started the target, or the one of its ancestors at cut, exited.
+func leftByJobDescription(ancestry []model.Process, cut int) string {
+	name := "it"
+	if cut < len(ancestry)-1 {
+		name = procName(ancestry[cut])
+	}
+	return fmt.Sprintf("What started %s has exited; macOS still counts it among this job's processes", name)
+}
+
+// coalitionJob finds the launchd job whose coalition pid is in. A variable
+// for tests.
+var coalitionJob = launchd.CoalitionJob
+
+// coalitionSource is the launchd job that a process whose starter exited, or
+// the one of its ancestors whose did, came from: an app, or a job that left
+// it running. Its coalition says so, whether or not the job still runs, as
+// the cgroup of a systemd service does. nil when launchd has dropped the job,
+// as it does an app's when it quits.
+func coalitionSource(ancestry []model.Process) *model.Source {
+	cut := parentExitedAt(ancestry)
+	if cut < 0 {
+		return nil
+	}
+	info := coalitionJob(ancestry[cut].PID)
+	if info == nil {
+		return nil
+	}
+	target := ancestry[len(ancestry)-1]
+	source := jobSource(info, target.Command, target.PID)
+	source.Description = leftByJobDescription(ancestry, cut)
+	// The output files and the KeepAlive setting are the job's own.
+	source.Logs = launchdLogs(info.StandardOutPath, info.StandardErrorPath, "its job's ", target.Command, target.PID)
+	source.OtherLogs = ""
+	if k := source.Details["keepalive"]; k != "" {
+		source.Details["keepalive"] = k + ", for its job's own process"
 	}
 	return source
 }
@@ -108,6 +152,11 @@ func jobSource(info *launchd.LaunchdInfo, process string, pid int) *model.Source
 	// What kind of job: an app, a Launch Agent or Daemon, an XPC service
 	source.Details["type"] = info.DomainDescription()
 
+	// The process launchd runs an XPC service or an extension for
+	if owner := info.Owner(); owner > 0 {
+		source.Details["for"] = runsFor(owner)
+	}
+
 	// Add plist path if found
 	if info.PlistPath != "" {
 		source.UnitFile = info.PlistPath
@@ -135,4 +184,27 @@ func jobSource(info *launchd.LaunchdInfo, process string, pid int) *model.Source
 	}
 
 	return source
+}
+
+// runsFor names the process owner that launchd runs a job for and, when that
+// one is itself run for another, each of those: "com.apple.WebKit.GPU
+// (pid 1155), which runs for Safari (pid 844)".
+func runsFor(owner int) string {
+	names := []string{processName(owner)}
+	for seen := map[int]bool{owner: true}; ; seen[owner] = true {
+		owner = launchd.OwnerOf(owner)
+		if owner == 0 || seen[owner] {
+			return strings.Join(names, ", which runs for ")
+		}
+		names = append(names, processName(owner))
+	}
+}
+
+// processName names the running process pid as the ancestry does: "Terminal
+// (pid 842)".
+func processName(pid int) string {
+	if name := procpkg.ExecutableNames([]int{pid})[pid]; name != "" {
+		return fmt.Sprintf("%s (pid %d)", name, pid)
+	}
+	return fmt.Sprintf("pid %d", pid)
 }

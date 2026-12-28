@@ -155,7 +155,13 @@ func windowsKernel(p model.Process) bool {
 // PID 1 that never started its own (a small init in a VM or a container). It
 // can't be the session of a child that has another. A child in session 0 is
 // left alone, since PID 1 can have started it before its own session.
+//
+// On macOS what a launchd job starts stays in launchd's session, so launchd's
+// own list of jobs tells its children from the orphans it adopted.
 func adopted(child, parent model.Process) bool {
+	if parent.PID == 1 && child.Service == "" && launchdAdopted(child.PID) {
+		return true
+	}
 	known := parent.Session > 0 || runtime.GOOS == "linux"
 	return child.Session > 0 && child.Session != child.PID &&
 		known && parent.Session != child.Session && adopts(parent)

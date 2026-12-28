@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -76,8 +77,38 @@ var plistSearchPaths = []string{
 	"/System/Library/LaunchDaemons",
 }
 
-// GetServiceLabel uses launchctl blame to get the service label for a PID
+// errNotAJob is a process launchd didn't start itself.
+var errNotAJob = errors.New("process is no launchd job of its own")
+
+// GetServiceLabel returns the label and domain of the launchd job pid runs
+// as. A batch run knows every job from the state it read first. Otherwise
+// launchctl's quicker commands are asked, which don't show the jobs of other
+// users' and other processes' domains, and then launchd's whole state, but
+// only for a process that launchd is the parent of, as it is of every job.
 func GetServiceLabel(pid int) (string, string, error) {
+	if job, isJob, known := preloadedState().jobFrom(pid); known {
+		if !isJob {
+			return "", "", errNotAJob
+		}
+		return job.label, job.domain, nil
+	}
+	label, domain, err := serviceLabel(pid)
+	if err != nil && launchdsChild(pid) {
+		if job, isJob, known := stateFor(pid, 0).jobFrom(pid); known && isJob {
+			return job.label, job.domain, nil
+		}
+	}
+	return label, domain, err
+}
+
+// launchdsChild reports whether launchd is pid's parent. A variable for tests.
+var launchdsChild = func(pid int) bool {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err == nil && int(kp.Proc.P_pid) == pid && kp.Eproc.Ppid == 1
+}
+
+// serviceLabel asks launchctl's blame, list and print about pid.
+func serviceLabel(pid int) (string, string, error) {
 	// launchctl blame <pid> returns the service that started the process
 	out, err := Blame(pid)
 	if err != nil {
@@ -516,14 +547,18 @@ func GetLaunchdInfo(pid int) (*LaunchdInfo, error) {
 	// file (an XPC service's bundle, a plist deleted since), a plist of the
 	// same label would be another job's.
 	files := jobFilesFor(pid, label, domain)
-	plistPath := ""
+	return jobInfo(label, domain, jobPlist(label, files), files), nil
+}
+
+// jobPlist is the plist of the job label, or "" when it has none.
+func jobPlist(label string, files jobFiles) string {
 	switch {
 	case isPlistFile(files.plist):
-		plistPath = files.plist
+		return files.plist
 	case files.plist == "":
-		plistPath = FindPlistPath(label)
+		return FindPlistPath(label)
 	}
-	return jobInfo(label, domain, plistPath, files), nil
+	return ""
 }
 
 // isPlistFile reports whether launchd's path for a job is a plist file: an
@@ -729,6 +764,10 @@ type jobFiles struct {
 	runInterval                      int    // seconds
 	calendar                         string // formatCalendarInterval's entries, "; "-joined
 	watchPaths, queueDirectories     string // the folders and files it waits on, a line each
+
+	pid           int    // its running process, 0 when it has none
+	coalition     uint64 // the ID of its resource coalition
+	coalitionName string // the label of the job that coalition was made for
 }
 
 var printedJobs = newCache[jobFiles]()
@@ -737,6 +776,9 @@ var printedJobs = newCache[jobFiles]()
 // finds jobs loaded from outside the usual LaunchAgents/LaunchDaemons
 // folders, and a user's agents when witr runs as root.
 func jobFilesFor(pid int, label, domain string) jobFiles {
+	if f, ok := stateFiles(pid, label, domain); ok {
+		return f
+	}
 	var targets []string
 	switch {
 	case domain == "system" || strings.Contains(domain, "/"): // gui/, user/, login/, session/ or pid/<id>
@@ -772,6 +814,7 @@ func parseJobPrint(out string) jobFiles {
 	var block, trigger string // the top-level block, and its event trigger
 	var cals calendarTriggers
 	var watch, queue []string
+	coalitions := 0
 	for line := range strings.Lines(out) {
 		if strings.HasPrefix(line, "\t\t") {
 			text := strings.TrimSpace(line)
@@ -780,6 +823,13 @@ func parseJobPrint(out string) jobFiles {
 			case block == "semaphores":
 				if k, v, ok := strings.Cut(text, " => "); ok {
 					c = keepAliveCondition(k, v)
+				}
+			case block == "resource coalition":
+				switch k, v, _ := strings.Cut(text, " = "); k {
+				case "ID":
+					f.coalition, _ = strconv.ParseUint(v, 10, 64)
+				case "name":
+					f.coalitionName = v
 				}
 			case block != "event triggers":
 			case !strings.HasPrefix(line, "\t\t\t"):
@@ -810,8 +860,12 @@ func parseJobPrint(out string) jobFiles {
 			block = k
 		}
 		switch k {
+		case "resource coalition":
+			coalitions++
 		case "path":
 			f.plist = v
+		case "pid":
+			f.pid, _ = strconv.Atoi(v)
 		case "type":
 			f.kind = v
 		case "spawn type": // "app (1)"
@@ -837,6 +891,9 @@ func parseJobPrint(out string) jobFiles {
 				}
 			}
 		}
+	}
+	if coalitions > 1 { // one is text in its environment
+		f.coalition, f.coalitionName = 0, ""
 	}
 	f.calendar = cals.schedule()
 	f.watchPaths, f.queueDirectories = strings.Join(watch, "\n"), strings.Join(queue, "\n")
@@ -1024,13 +1081,13 @@ var blameCommand = func(pid int) ([]byte, error) {
 	return sysbin.Command("launchctl", "blame", strconv.Itoa(pid)).Output()
 }
 
-// blameWorkers is how many launchctl calls PrefetchBlame runs at once.
+// blameWorkers is how many launchctl calls prefetchBlame runs at once.
 const blameWorkers = 8
 
-// PrefetchBlame asks launchctl about each of pids, a few at a time, for a
+// prefetchBlame asks launchctl about each of pids, a few at a time, for a
 // batch run about to look them all up; one call takes a few milliseconds,
 // which adds up over every process on the machine.
-func PrefetchBlame(pids []int) {
+func prefetchBlame(pids []int) {
 	if !batch.Active() {
 		return
 	}
@@ -1119,7 +1176,9 @@ func formatDuration(seconds int) string {
 // is in. An app or a service another process submitted runs in the gui/ or
 // system domain without being an agent or a daemon.
 func (info *LaunchdInfo) DomainDescription() string {
-	if info.App {
+	// An XPC service or an extension can have an app's spawn type (Safari's
+	// WebContent) without being one.
+	if info.App && info.Owner() == 0 {
 		return "App"
 	}
 	switch info.JobType {
@@ -1132,6 +1191,8 @@ func (info *LaunchdInfo) DomainDescription() string {
 		return "Launch Angel"
 	case "XPCService":
 		return "XPC service"
+	case "Extension":
+		return "App extension"
 	case "Submitted":
 		return "Submitted job"
 	default:

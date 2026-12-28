@@ -17,6 +17,7 @@ const MaxDisplayItems = 10
 
 var detailLabels = map[string]string{
 	"type":      "              Type",
+	"for":       "              For",
 	"plist":     "              Plist",
 	"triggers":  "              Trigger",
 	"keepalive": "              KeepAlive",
@@ -335,12 +336,12 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
-	// Source details (a launchd job's type, triggers and KeepAlive) belong to
-	// the Source group, before Logs, which ends it as for every source. The
-	// plist is the Plist File line already.
+	// Source details (a launchd job's type, the process it runs for, its
+	// triggers and KeepAlive) belong to the Source group, before Logs, which
+	// ends it as for every source. The plist is the Plist File line already.
 	if len(r.Source.Details) > 0 {
 		// Display in consistent order
-		detailKeys := []string{"type", "plist", "triggers", "keepalive"}
+		detailKeys := []string{"type", "for", "plist", "triggers", "keepalive"}
 		for _, key := range detailKeys {
 			val, ok := r.Source.Details[key]
 			if !ok || (key == "plist" && val == r.Source.UnitFile) {
