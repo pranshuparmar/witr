@@ -8,8 +8,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// sessionID returns pid's session ID, or 0 when it can't be read.
-func sessionID(pid int) int {
+// SessionID returns pid's session ID, or 0 when it can't be read.
+func SessionID(pid int) int {
 	sid, err := unix.Getsid(pid)
 	if err != nil {
 		return 0
@@ -23,6 +23,6 @@ func initSession() (int, bool) {
 	if runtime.GOOS == "freebsd" {
 		return 1, true
 	}
-	sid := sessionID(1)
+	sid := SessionID(1)
 	return sid, sid > 0
 }

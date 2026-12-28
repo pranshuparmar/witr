@@ -3,13 +3,17 @@ package model
 import "time"
 
 type Process struct {
-	PID           int
-	PPID          int
-	Command       string
-	Cmdline       string
-	Exe           string
-	StartedAt     time.Time `json:",omitzero"` // unknown when witr can't read it, as a container's times
-	User          string
+	PID       int
+	PPID      int
+	Command   string
+	Cmdline   string
+	Exe       string
+	StartedAt time.Time `json:",omitzero"` // unknown when witr can't read it, as a container's times
+	User      string
+	// LoginUser is the user whose login the process comes from, when the
+	// system says (Linux and FreeBSD): sudo and su change User, not this.
+	// Empty for what no login started, such as a service.
+	LoginUser     string `json:",omitempty"`
 	CPUPercent    float64
 	MemoryRSS     uint64 // In bytes
 	MemoryPercent float64
@@ -59,6 +63,12 @@ type Process struct {
 	// Either it was adopted by the process above it in the chain, or, at the
 	// top of a chain, its parent PID now names nothing or a newer process.
 	ParentExited bool `json:",omitempty"`
+
+	// SessionLeader is set with ParentExited when the process above this one
+	// in the chain didn't adopt it but leads its session, and holds that
+	// one's PID. A process gets into a session only by being forked in it, so
+	// the leader did start this one, through others that have exited.
+	SessionLeader int `json:",omitempty"`
 
 	// LeftWorkers is how many other processes that exited parent left behind
 	// holding a listening socket this one holds too: a server's workers.
@@ -110,6 +120,10 @@ type Process struct {
 	Children       []int `json:",omitempty"`
 	ThreadCount    int   `json:",omitempty"`
 }
+
+// Orphaned reports whether what started p can't be told: its parent has
+// exited, and what's above it in the chain only adopted it.
+func (p Process) Orphaned() bool { return p.ParentExited && p.SessionLeader == 0 }
 
 // MemoryInfo contains detailed memory information
 type MemoryInfo struct {

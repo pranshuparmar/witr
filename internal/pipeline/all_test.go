@@ -409,7 +409,10 @@ func TestAnalyzeAllListFailure(t *testing.T) {
 }
 
 func TestDescends(t *testing.T) {
-	parents := map[int]int{1: 0, 10: 1, 20: 10, 30: 20, 40: 1}
+	defer func(f func(int) int) { sessionOf = f }(sessionOf)
+	// 60 is in 20's session, and 61, which it started, too.
+	sessionOf = func(pid int) int { return map[int]int{20: 20, 60: 20, 61: 20, 70: 77}[pid] }
+	parents := map[int]int{1: 0, 10: 1, 20: 10, 30: 20, 40: 1, 60: 1, 61: 60, 70: 1}
 	cases := []struct {
 		pid  int
 		of   []int
@@ -420,6 +423,10 @@ func TestDescends(t *testing.T) {
 		{30, []int{30}, false},
 		{40, []int{10}, false},
 		{99, []int{1}, false},
+		{60, []int{20}, true},
+		{61, []int{10}, true},
+		{61, []int{40}, false},
+		{70, []int{10}, false}, // its session's leader has exited
 	}
 	for _, tc := range cases {
 		if got := descends(parents, tc.pid, tc.of); got != tc.want {

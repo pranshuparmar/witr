@@ -57,11 +57,11 @@ func ownMounts() []string {
 // maxLinks is how many symlinks one path may lead over.
 const maxLinks = 40
 
-// mayLook reports whether witr may look at path, an absolute one: neither it
+// MayLook reports whether witr may look at path, an absolute one: neither it
 // nor a symlink on the way is on another user's FUSE file system. Whoever owns
 // a folder can have a link in it lead to theirs, so each step is checked
 // before it's taken.
-func mayLook(path string) bool {
+func MayLook(path string) bool {
 	points := ownMounts()
 	if len(points) == 0 {
 		return true

@@ -71,6 +71,7 @@ type proc struct {
 	PID, PPID                      int
 	ParentExited                   bool
 	Command, Cmdline, User         string
+	LoginUser                      string // the user whose login it comes from
 	Exe                            string // the program, where the prompt user can read it
 	ExeDeleted                     bool   // replaced or removed since the process started
 	Container, ContainerID         string
@@ -91,6 +92,7 @@ type proc struct {
 	IO                             *worldIO
 	Source                         *source
 	Warnings, Notes                []string
+	Clues                          []model.Clue
 }
 
 // worldMemory and worldIO are a process's numbers; those a world leaves out,
@@ -551,7 +553,7 @@ func (m *machine) readProcess(p proc) model.Process {
 	mp := model.Process{
 		PID: p.PID, PPID: p.PPID, ParentExited: p.ParentExited, Command: p.Command, Cmdline: p.Cmdline, Exe: p.Exe, ExeDeleted: p.ExeDeleted,
 		Container: p.Container, ContainerID: p.ContainerID, Service: p.Service,
-		User: p.User, WorkingDir: p.WorkingDir, GitRepo: p.GitRepo, GitBranch: p.GitBranch, GitCommit: p.GitCommit,
+		User: p.User, LoginUser: p.LoginUser, WorkingDir: p.WorkingDir, GitRepo: p.GitRepo, GitBranch: p.GitBranch, GitCommit: p.GitCommit,
 		Forked: p.Forked, Health: p.Health, CPUPercent: p.CPUPercent, Capabilities: p.Capabilities,
 		Env: p.Env, EnvUnreadable: p.User != m.w.PromptUser,
 	}
@@ -683,14 +685,15 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 		Source:          src,
 		Warnings:        target.Warnings,
 		Notes:           target.Notes,
+		Clues:           target.Clues,
 		Container:       match,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
 	}
 }
 
-// wrongWarnings lists the processes whose warnings or notes in the world
-// aren't the ones witr gives such a process, and those credited to a shell
+// wrongWarnings lists the processes whose warnings, notes or clues in the
+// world aren't the ones witr gives such a process, and those credited to a shell
 // that an SSH session runs, which witr credits to the session (source.detect).
 func (m *machine) wrongWarnings() []string {
 	var wrong []string
@@ -711,6 +714,10 @@ func (m *machine) wrongWarnings() []string {
 				js, _ := json.Marshal(c.want)
 				wrong = append(wrong, fmt.Sprintf("%s %d %s: %s %s", m.w.Hostname, p.PID, p.Command, c.what, js))
 			}
+		}
+		if want := witrsource.Clues(res.Ancestry, res.Source); !slices.Equal(p.Clues, want) {
+			js, _ := json.Marshal(want)
+			wrong = append(wrong, fmt.Sprintf("%s %d %s: clues %s", m.w.Hostname, p.PID, p.Command, js))
 		}
 		inSSH := slices.ContainsFunc(res.Ancestry, func(a model.Process) bool { return a.Command == "sshd" }) && last.Command != "sshd"
 		if inSSH && res.Source.Type == model.SourceShell {

@@ -203,3 +203,20 @@ func TestTreeNeverLoops(t *testing.T) {
 		t.Errorf("each process should appear once, got %d nodes: %+v", count, roots)
 	}
 }
+
+// A process traced through its session's leader hangs under it, past what
+// adopted it.
+func TestTreeSessionLeader(t *testing.T) {
+	sh := model.Process{PID: 50, PPID: 1, Command: "bash"}
+	app := model.Process{PID: 60, PPID: 1, Command: "node", ParentExited: true, SessionLeader: 50}
+	top := model.Process{PID: 1, Command: "init"}
+	roots := Tree([]model.Result{
+		{Process: app, Ancestry: []model.Process{top, sh, app}, Source: model.Source{Type: model.SourceShell, Name: "bash"}},
+	})
+	if len(roots) != 1 || len(roots[0].Children) != 1 || len(roots[0].Children[0].Children) != 1 {
+		t.Fatalf("roots = %+v, want init, bash and node in one line", roots)
+	}
+	if n := roots[0].Children[0].Children[0]; n.PID != 60 || !n.ParentExited || n.PPID != 1 || n.SessionLeader != 50 {
+		t.Errorf("node = %+v, want it orphaned, with PPID 1 and session leader 50", n)
+	}
+}

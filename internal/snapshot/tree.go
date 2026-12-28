@@ -11,12 +11,13 @@ import (
 type Node struct {
 	PID     int
 	Command string
-	// PPID and ParentExited are set where the process that started this one
-	// has exited, as in --short and --tree JSON.
-	PPID         int         `json:",omitempty"`
-	ParentExited bool        `json:",omitempty"`
-	Source       *NodeSource `json:",omitempty"`
-	Warnings     []string    `json:",omitempty"`
+	// PPID, ParentExited and SessionLeader are set where the process that
+	// started this one has exited, as in --short and --tree JSON.
+	PPID          int         `json:",omitempty"`
+	ParentExited  bool        `json:",omitempty"`
+	SessionLeader int         `json:",omitempty"`
+	Source        *NodeSource `json:",omitempty"`
+	Warnings      []string    `json:",omitempty"`
 	// Context marks an ancestor shown only to connect the matching processes
 	// below it; it didn't match the filters itself.
 	Context  bool    `json:",omitempty"`
@@ -53,7 +54,7 @@ func Tree(results []model.Result) []*Node {
 		if i > 0 {
 			parent[p.PID] = chain[i-1].PID
 		}
-		n.ParentExited, n.PPID = p.ParentExited, 0
+		n.ParentExited, n.PPID, n.SessionLeader = p.ParentExited, 0, p.SessionLeader
 		if p.ParentExited {
 			n.PPID = p.PPID
 		}

@@ -27,6 +27,7 @@ Ancestry[].IO.ReadOps number
 Ancestry[].IO.WriteBytes number
 Ancestry[].IO.WriteOps number
 Ancestry[].IntegrityLevel string
+Ancestry[].LoginUser string
 Ancestry[].Memory.Data number
 Ancestry[].Memory.Dirty number
 Ancestry[].Memory.Lib number
@@ -44,6 +45,7 @@ Ancestry[].ParentExited bool
 Ancestry[].SecurityLabel string
 Ancestry[].SecurityModule string
 Ancestry[].Service string
+Ancestry[].SessionLeader number
 Ancestry[].Sockets[].Address string
 Ancestry[].Sockets[].Inode string
 Ancestry[].Sockets[].OwnNetwork bool
@@ -80,6 +82,7 @@ Children[].IO.ReadOps number
 Children[].IO.WriteBytes number
 Children[].IO.WriteOps number
 Children[].IntegrityLevel string
+Children[].LoginUser string
 Children[].Memory.Data number
 Children[].Memory.Dirty number
 Children[].Memory.Lib number
@@ -97,6 +100,7 @@ Children[].ParentExited bool
 Children[].SecurityLabel string
 Children[].SecurityModule string
 Children[].Service string
+Children[].SessionLeader number
 Children[].Sockets[].Address string
 Children[].Sockets[].Inode string
 Children[].Sockets[].OwnNetwork bool
@@ -109,6 +113,10 @@ Children[].StartedAt string
 Children[].ThreadCount number
 Children[].User string
 Children[].WorkingDir string
+Clues[].Name string
+Clues[].PID number
+Clues[].Type string
+Clues[].Variable string
 Container.Command string
 Container.ComposeConfigFile string
 Container.ComposeProject string
@@ -163,6 +171,7 @@ Process.IO.ReadOps number
 Process.IO.WriteBytes number
 Process.IO.WriteOps number
 Process.IntegrityLevel string
+Process.LoginUser string
 Process.Memory.Data number
 Process.Memory.Dirty number
 Process.Memory.Lib number
@@ -180,6 +189,7 @@ Process.ParentExited bool
 Process.SecurityLabel string
 Process.SecurityModule string
 Process.Service string
+Process.SessionLeader number
 Process.Sockets[].Address string
 Process.Sockets[].Inode string
 Process.Sockets[].OwnNetwork bool
@@ -231,6 +241,7 @@ Warnings[] string
 [].PID number
 [].PPID number
 [].ParentExited bool
+[].SessionLeader number
 [].Target.Type string
 [].Target.Value string
 
@@ -243,10 +254,12 @@ Ancestry[].Command string
 Ancestry[].PID number
 Ancestry[].PPID number
 Ancestry[].ParentExited bool
+Ancestry[].SessionLeader number
 Children[].Command string
 Children[].PID number
 Children[].PPID number
 Children[].ParentExited bool
+Children[].SessionLeader number
 MatchedArgument string
 MatchedBy string
 NearMatches[].Cmdline string
@@ -418,6 +431,7 @@ Processes[].Ancestry[].IO.ReadOps number
 Processes[].Ancestry[].IO.WriteBytes number
 Processes[].Ancestry[].IO.WriteOps number
 Processes[].Ancestry[].IntegrityLevel string
+Processes[].Ancestry[].LoginUser string
 Processes[].Ancestry[].Memory.Data number
 Processes[].Ancestry[].Memory.Dirty number
 Processes[].Ancestry[].Memory.Lib number
@@ -435,6 +449,7 @@ Processes[].Ancestry[].ParentExited bool
 Processes[].Ancestry[].SecurityLabel string
 Processes[].Ancestry[].SecurityModule string
 Processes[].Ancestry[].Service string
+Processes[].Ancestry[].SessionLeader number
 Processes[].Ancestry[].Sockets[].Address string
 Processes[].Ancestry[].Sockets[].Inode string
 Processes[].Ancestry[].Sockets[].OwnNetwork bool
@@ -471,6 +486,7 @@ Processes[].Children[].IO.ReadOps number
 Processes[].Children[].IO.WriteBytes number
 Processes[].Children[].IO.WriteOps number
 Processes[].Children[].IntegrityLevel string
+Processes[].Children[].LoginUser string
 Processes[].Children[].Memory.Data number
 Processes[].Children[].Memory.Dirty number
 Processes[].Children[].Memory.Lib number
@@ -488,6 +504,7 @@ Processes[].Children[].ParentExited bool
 Processes[].Children[].SecurityLabel string
 Processes[].Children[].SecurityModule string
 Processes[].Children[].Service string
+Processes[].Children[].SessionLeader number
 Processes[].Children[].Sockets[].Address string
 Processes[].Children[].Sockets[].Inode string
 Processes[].Children[].Sockets[].OwnNetwork bool
@@ -500,6 +517,10 @@ Processes[].Children[].StartedAt string
 Processes[].Children[].ThreadCount number
 Processes[].Children[].User string
 Processes[].Children[].WorkingDir string
+Processes[].Clues[].Name string
+Processes[].Clues[].PID number
+Processes[].Clues[].Type string
+Processes[].Clues[].Variable string
 Processes[].Container.Command string
 Processes[].Container.ComposeConfigFile string
 Processes[].Container.ComposeProject string
@@ -548,6 +569,7 @@ Processes[].Process.IO.ReadOps number
 Processes[].Process.IO.WriteBytes number
 Processes[].Process.IO.WriteOps number
 Processes[].Process.IntegrityLevel string
+Processes[].Process.LoginUser string
 Processes[].Process.Memory.Data number
 Processes[].Process.Memory.Dirty number
 Processes[].Process.Memory.Lib number
@@ -565,6 +587,7 @@ Processes[].Process.ParentExited bool
 Processes[].Process.SecurityLabel string
 Processes[].Process.SecurityModule string
 Processes[].Process.Service string
+Processes[].Process.SessionLeader number
 Processes[].Process.Sockets[].Address string
 Processes[].Process.Sockets[].Inode string
 Processes[].Process.Sockets[].OwnNetwork bool
@@ -629,6 +652,7 @@ Processes[][].Command string
 Processes[][].PID number
 Processes[][].PPID number
 Processes[][].ParentExited bool
+Processes[][].SessionLeader number
 Total number
 Version string
 
@@ -658,10 +682,12 @@ Processes[].Ancestry[].Command string
 Processes[].Ancestry[].PID number
 Processes[].Ancestry[].PPID number
 Processes[].Ancestry[].ParentExited bool
+Processes[].Ancestry[].SessionLeader number
 Processes[].Children[].Command string
 Processes[].Children[].PID number
 Processes[].Children[].PPID number
 Processes[].Children[].ParentExited bool
+Processes[].Children[].SessionLeader number
 Total number
 Version string
 
@@ -783,6 +809,7 @@ Tree[].Children[].Context bool
 Tree[].Children[].PID number
 Tree[].Children[].PPID number
 Tree[].Children[].ParentExited bool
+Tree[].Children[].SessionLeader number
 Tree[].Children[].Source.Name string
 Tree[].Children[].Source.Type string
 Tree[].Children[].Warnings[] string
@@ -791,6 +818,7 @@ Tree[].Context bool
 Tree[].PID number
 Tree[].PPID number
 Tree[].ParentExited bool
+Tree[].SessionLeader number
 Tree[].Source.Name string
 Tree[].Source.Type string
 Tree[].Warnings[] string

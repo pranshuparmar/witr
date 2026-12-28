@@ -266,6 +266,7 @@ func TestResolveAncestryDetectsAdoption(t *testing.T) {
 		child  model.Process
 		leader *model.Process // the child's session leader, nil when it has exited
 		want   bool
+		traced bool // through leader
 	}{
 		{
 			name:  "launching shell exited",
@@ -279,6 +280,7 @@ func TestResolveAncestryDetectsAdoption(t *testing.T) {
 			child:  model.Process{PID: 300, PPID: 1, Session: 250, StartedAt: now.Add(-time.Hour)},
 			leader: &model.Process{PID: 250, PPID: 1, Session: 250, StartedAt: now.Add(-2 * time.Hour)},
 			want:   true,
+			traced: true,
 		},
 		{
 			name:   "session leader's PID now names a newer process",
@@ -312,12 +314,120 @@ func TestResolveAncestryDetectsAdoption(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: resolveAncestry: %v", tt.name, err)
 		}
-		if len(chain) != 2 || chain[0].PID != 1 {
-			t.Fatalf("%s: chain = %+v, want PIDs [1 300]; adoption must not cut the chain", tt.name, chain)
+		want, leader := []int{1, 300}, 0
+		if tt.traced {
+			want, leader = []int{1, tt.leader.PID, 300}, tt.leader.PID
 		}
-		if got := chain[1].ParentExited; got != tt.want {
-			t.Errorf("%s: ParentExited = %v, want %v", tt.name, got, tt.want)
+		if got := chainPIDs(chain); !slices.Equal(got, want) {
+			t.Fatalf("%s: chain = %v, want %v; adoption must not cut the chain", tt.name, got, want)
 		}
+		last := chain[len(chain)-1]
+		if last.ParentExited != tt.want || last.SessionLeader != leader || last.Orphaned() != (tt.want && !tt.traced) {
+			t.Errorf("%s: ParentExited %v, SessionLeader %d, Orphaned %v; want %v, %d", tt.name, last.ParentExited, last.SessionLeader, last.Orphaned(), tt.want, leader)
+		}
+	}
+}
+
+func chainPIDs(chain []model.Process) []int {
+	var pids []int
+	for _, p := range chain {
+		pids = append(pids, p.PID)
+	}
+	return pids
+}
+
+// Where the process that started another has exited, the walk goes on from the
+// leader of the session it was forked in, whatever its parent PID says now.
+func TestResolveAncestryThroughSessionLeader(t *testing.T) {
+	now := time.Now()
+	at := func(hours int) time.Time { return now.Add(-time.Duration(hours) * time.Hour) }
+	base := map[int]model.Process{
+		1:   {PID: 1, Command: "init", Session: 1, StartedAt: at(20)},
+		90:  {PID: 90, PPID: 1, Command: "terminal", Session: 90, StartedAt: at(10)},
+		100: {PID: 100, PPID: 90, Command: "zsh", Session: 100, StartedAt: at(9)},
+		300: {PID: 300, PPID: 1, Command: "node", Session: 100, StartedAt: at(5)},
+		301: {PID: 301, PPID: 300, Command: "esbuild", Session: 100, StartedAt: at(4)},
+	}
+	for _, tt := range []struct {
+		name    string
+		target  int
+		change  map[int]model.Process
+		want    []int
+		leaders map[int]int // SessionLeader of those that have one
+	}{
+		{"adopted by init", 300, nil, []int{1, 90, 100, 300}, map[int]int{300: 100}},
+		{"started by the one adopted", 301, nil, []int{1, 90, 100, 300, 301}, map[int]int{300: 100}},
+		{"parent gone, not re-parented yet", 300, map[int]model.Process{
+			300: {PID: 300, PPID: 250, Command: "node", Session: 100, StartedAt: at(5)},
+		}, []int{1, 90, 100, 300}, map[int]int{300: 100}},
+		{"parent's PID reused", 300, map[int]model.Process{
+			250: {PID: 250, PPID: 1, Command: "other", Session: 250, StartedAt: at(1)},
+			300: {PID: 300, PPID: 250, Command: "node", Session: 100, StartedAt: at(5)},
+		}, []int{1, 90, 100, 300}, map[int]int{300: 100}},
+		// The terminal was itself started from a shell that is still there.
+		{"twice in one chain", 300, map[int]model.Process{
+			50:  {PID: 50, PPID: 1, Command: "bash", Session: 50, StartedAt: at(12)},
+			90:  {PID: 90, PPID: 1, Command: "tmux: server", Session: 90, StartedAt: at(10)},
+			95:  {PID: 95, PPID: 1, Command: "script", Session: 50, StartedAt: at(10)},
+			100: {PID: 100, PPID: 95, Command: "zsh", Session: 100, StartedAt: at(9)},
+		}, []int{1, 50, 95, 100, 300}, map[int]int{300: 100, 95: 50}},
+		{"leader's own parent exited", 300, map[int]model.Process{
+			100: {PID: 100, PPID: 90, Command: "zsh", Session: 100, StartedAt: at(11)},
+		}, []int{100, 300}, map[int]int{300: 100}},
+		{"leader exited", 300, map[int]model.Process{100: {}}, []int{1, 300}, nil},
+		{"leader's PID is in another session", 300, map[int]model.Process{
+			100: {PID: 100, PPID: 90, Command: "zsh", Session: 90, StartedAt: at(9)},
+		}, []int{1, 300}, nil},
+		{"leader is newer", 300, map[int]model.Process{
+			100: {PID: 100, PPID: 90, Command: "zsh", Session: 100, StartedAt: at(1)},
+		}, []int{1, 300}, nil},
+		{"leader below it, which can't be", 300, map[int]model.Process{
+			100: {PID: 100, PPID: 300, Command: "zsh", Session: 100, StartedAt: at(5)},
+		}, []int{100, 300}, map[int]int{300: 100}},
+	} {
+		processes := map[int]model.Process{}
+		for _, m := range []map[int]model.Process{base, tt.change} {
+			for pid, p := range m {
+				processes[pid] = p
+				if p.PID == 0 {
+					delete(processes, pid)
+				}
+			}
+		}
+		chain, err := resolveAncestry(tt.target, processMapReader(processes), allGone)
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if got := chainPIDs(chain); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: chain = %v, want %v", tt.name, got, tt.want)
+		}
+		for _, p := range chain {
+			if p.SessionLeader != tt.leaders[p.PID] {
+				t.Errorf("%s: SessionLeader of %d = %d, want %d", tt.name, p.PID, p.SessionLeader, tt.leaders[p.PID])
+			}
+		}
+	}
+}
+
+// rc.d starts a service in the session of whoever runs its script, which says
+// less than the service its pidfile names. Elsewhere a service manager starts
+// each in a session of its own.
+func TestResolveAncestrySessionOfRcService(t *testing.T) {
+	now := time.Now()
+	chain, err := resolveAncestry(300, processMapReader(map[int]model.Process{
+		1:   {PID: 1, Command: "init", Session: 1, StartedAt: now.Add(-3 * time.Hour)},
+		100: {PID: 100, PPID: 1, Command: "sh", Session: 100, StartedAt: now.Add(-2 * time.Hour)},
+		300: {PID: 300, PPID: 1, Command: "app", Session: 100, Service: "app", StartedAt: now.Add(-time.Hour)},
+	}), allGone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int{1, 100, 300}
+	if runtime.GOOS != "linux" { // a launchd job or a Windows service is no orphan
+		want = []int{1, 300}
+	}
+	if got := chainPIDs(chain); !slices.Equal(got, want) {
+		t.Errorf("chain = %v, want %v", got, want)
 	}
 }
 

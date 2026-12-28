@@ -13,6 +13,9 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
+// Tests make up their PIDs, which must not be this machine's launchd's.
+func init() { coalitionJob = func(int) *launchd.LaunchdInfo { return nil } }
+
 // coalitions puts each process in the coalition of the job jobs has under its
 // PID.
 func coalitions(t *testing.T, jobs map[int]*launchd.LaunchdInfo) {

@@ -66,6 +66,7 @@ var (
 	containerProcesses = procpkg.ContainerProcesses
 	gone               = procpkg.Gone
 	elevated           = procpkg.Elevated
+	sessionOf          = procpkg.SessionID
 	prefetch           = procpkg.Prefetch
 	lookupUser         = func(name string) error { _, err := sysbin.LookupUser(name); return err }
 	// orphansKeepParentPID is whether an orphan keeps its exited parent's
@@ -385,22 +386,29 @@ func processStart(pid int) time.Time {
 	return p.StartedAt
 }
 
-// descends reports whether pid's parent chain, as listed, passes through one
-// of parents. The listing's parent PIDs aren't checked against reuse, so this
+// descends reports whether going up from pid, through the listed parents and
+// through the leaders of the sessions the processes are in, which
+// ResolveAncestry follows where a parent has exited, arrives at one of
+// parents. The listing's parent PIDs aren't checked against reuse, so this
 // only narrows the run; Filter.Match decides on the checked ancestry.
 func descends(parents map[int]int, pid int, of []int) bool {
-	seen := map[int]bool{pid: true}
-	for {
-		ppid, ok := parents[pid]
-		if !ok || ppid <= 0 || seen[ppid] {
-			return false
+	seen := map[int]bool{}
+	for next := []int{pid}; len(next) > 0; next = next[1:] {
+		p := next[0]
+		ppid, listed := parents[p]
+		if seen[p] || !listed {
+			continue
 		}
-		for _, p := range of {
-			if ppid == p {
+		seen[p] = true
+		for _, up := range []int{ppid, sessionOf(p)} {
+			if up <= 0 || up == p {
+				continue
+			}
+			if slices.Contains(of, up) {
 				return true
 			}
+			next = append(next, up)
 		}
-		seen[ppid] = true
-		pid = ppid
 	}
+	return false
 }

@@ -45,10 +45,17 @@ func TestMarkLeftWorkers(t *testing.T) {
 		{"a program started on its own", "sh /entrypoint.sh", 11, false, []int{12}, nil, false, 0},
 		// 12 leads the session: it can be what started 11.
 		{"what started it may be running", "/sbin/init", 12, true, []int{12}, nil, true, 0},
+		// The chain goes up through the leader of their session, 9, and not
+		// the PID 1 that adopted them.
+		{"traced to their session's leader", "", 9, true, []int{12}, nil, true, 1},
 	} {
 		chain := []model.Process{
 			{PID: 1, Command: "pid1", Cmdline: tt.pid1, Session: 1},
 			{PID: 11, PPID: 1, Command: "nginx", Session: tt.session, ParentExited: tt.orphaned},
+		}
+		if tt.pid1 == "" {
+			chain[0] = model.Process{PID: 9, Command: "bash", Cmdline: "-bash", Session: 9}
+			chain[1].SessionLeader = 9
 		}
 		allProcesses = func() ([]model.Process, error) {
 			return []model.Process{

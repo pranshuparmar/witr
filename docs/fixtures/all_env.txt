@@ -31,7 +31,11 @@ Environment : No environment variables found.
 ----- [pid: 27310] -----
 Process     : rsync (pid 27310)
 Command     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
-Environment : No environment variables found.
+Environment :
+  USER=deploy
+  HOME=/home/deploy
+  SHELL=/bin/bash
+  SSH_CONNECTION=203.0.113.24 50214 10.0.0.12 22
 
 ----- [pid: 27311] -----
 Process     : ssh (pid 27311)

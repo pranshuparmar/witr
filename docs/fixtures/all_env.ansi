@@ -31,7 +31,11 @@
 [96m----- [pid: 27310] -----[0m
 [94mProcess[0m     : [92mrsync[0m ([90mpid 27310[0m)
 [94mCommand[0m     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
-[94mEnvironment[0m : [91mNo environment variables found.[0m
+[94mEnvironment[0m :
+  USER=deploy
+  HOME=/home/deploy
+  SHELL=/bin/bash
+  SSH_CONNECTION=203.0.113.24 50214 10.0.0.12 22
 
 [96m----- [pid: 27311] -----[0m
 [94mProcess[0m     : [92mssh[0m ([90mpid 27311[0m)

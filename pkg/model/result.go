@@ -39,6 +39,11 @@ type Result struct {
 	// don't affect the exit code.
 	Notes []string `json:",omitempty"`
 
+	// Clues are what the environment says about where the process was
+	// started, when what started it, or one of its ancestors, is gone. They
+	// don't decide the source.
+	Clues []Clue `json:",omitempty"`
+
 	// AlsoMatched lists the other processes the target matched that belong to
 	// the same program: this process started them, directly or through one
 	// another, or for a port they share its socket (SharesSocket).

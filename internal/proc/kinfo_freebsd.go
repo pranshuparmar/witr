@@ -23,6 +23,8 @@ const (
 	kiProcSize = 1088
 	kiPIDOff   = 72
 	kiPPIDOff  = 76
+	kiLoginOff = 420
+	kiLoginLen = 18 // LOGNAMELEN + 1
 	kiCommOff  = 447
 	kiCommLen  = 20 // COMMLEN + 1
 	kiJIDOff   = 592

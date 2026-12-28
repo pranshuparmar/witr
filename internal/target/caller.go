@@ -54,10 +54,12 @@ func splitCallerChain(chain []model.Process, self int) (skip, nameOnly map[int]b
 	for i := len(chain) - 1; i >= 0; i-- {
 		p := chain[i]
 		if p.PID == self {
+			launching = !p.ParentExited // what's above it isn't directly above
 			continue
 		}
 		if launching && p.PID != 1 && launchers[programName(p.Command)] {
 			skip[p.PID] = true
+			launching = !p.ParentExited
 			continue
 		}
 		launching = false

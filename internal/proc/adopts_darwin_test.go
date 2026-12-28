@@ -8,6 +8,9 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
+// Tests make up their PIDs, which must not be this machine's launchd's.
+func init() { launchdAdopted = func(int) bool { return false } }
+
 // What a launchd job starts stays in launchd's session, so only launchd's
 // list of jobs tells its own children from the orphans it adopted.
 func TestAdoptedByLaunchd(t *testing.T) {

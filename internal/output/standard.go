@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -98,6 +99,32 @@ func printNotes(p Printer, notes []string, colorEnabled bool) {
 	}
 }
 
+// printClues prints what the environment says about where the process was
+// started on one line, when it says anything, with whose environment it is:
+// the process's own, or that of the one above it whose starter exited.
+func printClues(p Printer, r model.Result, colorEnabled bool) {
+	if len(r.Clues) == 0 {
+		return
+	}
+	names := make([]string, len(r.Clues))
+	for i, c := range r.Clues {
+		names[i] = c.Name
+	}
+	from := "from its environment"
+	if pid := r.Clues[0].PID; pid != r.Process.PID {
+		from = fmt.Sprintf("from the environment of pid %d", pid)
+		if i := slices.IndexFunc(r.Ancestry, func(a model.Process) bool { return a.PID == pid }); i >= 0 {
+			from = fmt.Sprintf("from the environment of %s, pid %d", ChainName(r.Ancestry[i]), pid)
+		}
+	}
+	line := SanitizeTerminalLine(fmt.Sprintf("%s (%s)", strings.Join(names, ", "), from))
+	if colorEnabled {
+		p.Printf("%sClues%s       : %s\n", ColorCyan, ColorReset, line)
+	} else {
+		p.Printf("Clues       : %s\n", line)
+	}
+}
+
 // gitCheckout is what a process's repository has checked out: the branch, or
 // the commit of a detached HEAD, or "".
 func gitCheckout(p model.Process) string {
@@ -161,7 +188,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	printAlsoMatched(out, r, colorEnabled)
 	printMatched(out, r, colorEnabled)
 	if proc.User != "" && proc.User != "unknown" {
-		user := proc.User + integrityNote(proc.IntegrityLevel)
+		user := proc.User + integrityNote(proc.IntegrityLevel) + loginNote(proc)
 		if colorEnabled {
 			out.Printf("%sUser%s        : %s\n", ColorBlue, ColorReset, user)
 		} else {
@@ -366,6 +393,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 
 	printLogs(out, r.Source.Logs, colorEnabled)
+	printClues(out, r, colorEnabled)
 
 	// Context group
 	if colorEnabled {
@@ -715,6 +743,17 @@ func integrityNote(level string) string {
 		return " (elevated)"
 	}
 	return " (" + strings.ToLower(SanitizeTerminalLine(level)) + " integrity)"
+}
+
+// loginNote names the user whose login a process comes from, for the User
+// line, when it runs as another: " (login: alice)" for what alice started with
+// sudo. Not root, whose name daemons keep as they switch to a user of their
+// own.
+func loginNote(p model.Process) string {
+	if p.LoginUser == "" || p.LoginUser == "root" || p.LoginUser == p.User {
+		return ""
+	}
+	return " (login: " + SanitizeTerminalLine(p.LoginUser) + ")"
 }
 
 // securityLabel renders what confines a process: the Linux security module

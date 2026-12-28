@@ -39,6 +39,8 @@ func markLeftWorkers(chain []model.Process) {
 		p := &chain[i]
 		var parent model.Process
 		switch {
+		case p.SessionLeader != 0:
+			parent.PID = p.PPID // it adopted p, but isn't in the chain
 		case i > 0:
 			parent = chain[i-1]
 		case p.ParentExited && p.PPID == 1:

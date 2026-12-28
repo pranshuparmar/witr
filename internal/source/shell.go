@@ -172,7 +172,7 @@ func toolName(base string) string {
 func serviceWrapper(ancestry []model.Process, i int) bool {
 	top := i
 	for {
-		if ancestry[top].ParentExited {
+		if ancestry[top].Orphaned() {
 			return adoptedService(ancestry[top])
 		}
 		if top == 0 || !wrapperLink(ancestry[top-1]) {
@@ -209,7 +209,7 @@ func serviceCommand(ancestry []model.Process, top, i int) bool {
 		if !p.NoTerminal || multiplexer(base) != "" || userTools[toolName(base)] != "" {
 			return false
 		}
-		if p.ParentExited {
+		if p.Orphaned() {
 			return adoptedService(p) && sameService(p, ancestry[top])
 		}
 		if ownService(ancestry, j) {

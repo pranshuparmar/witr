@@ -3,6 +3,7 @@ package target
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -16,7 +17,8 @@ func TestSplitCallerChain(t *testing.T) {
 			if i == 0 {
 				pid = 1
 			}
-			out = append(out, model.Process{PID: pid, Command: c})
+			c, orphan := strings.CutPrefix(c, "?")
+			out = append(out, model.Process{PID: pid, Command: c, ParentExited: orphan})
 		}
 		return out
 	}
@@ -32,6 +34,8 @@ func TestSplitCallerChain(t *testing.T) {
 		{"PID 1 is a shell", chain("sh", "witr"), 20, []int{20}, []int{1}},
 		{"a shell above a program", chain("systemd", "bash", "python3", "witr"), 40, []int{40}, []int{1, 20, 30}},
 		{"tmux", chain("systemd", "tmux: server", "bash", "env", "witr"), 50, []int{50, 40, 30}, []int{1, 20}},
+		{"a script whose starter exited", chain("systemd", "bash", "?sh", "witr"), 40, []int{40, 30}, []int{1, 20}},
+		{"witr's own starter exited", chain("systemd", "bash", "?witr"), 30, []int{30}, []int{1, 20}},
 		{"go run", chain("launchd", "-zsh", "go", "witr"), 40, []int{40, 30, 20}, []int{1}},
 	}
 	for _, tt := range tests {

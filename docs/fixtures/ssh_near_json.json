@@ -12,6 +12,7 @@
     "Exe": "/usr/bin/ssh",
     "StartedAt": "2026-12-23T09:22:49.13Z",
     "User": "deploy",
+    "LoginUser": "deploy",
     "CPUPercent": 1.1,
     "MemoryRSS": 7340032,
     "MemoryPercent": 0.1708984375,
@@ -56,6 +57,7 @@
       "Exe": "/usr/bin/rsync",
       "StartedAt": "2026-12-23T09:22:49.13Z",
       "User": "deploy",
+      "LoginUser": "deploy",
       "CPUPercent": 6.2,
       "MemoryRSS": 6291456,
       "MemoryPercent": 0.146484375,
@@ -78,6 +80,7 @@
       "Exe": "/usr/bin/ssh",
       "StartedAt": "2026-12-23T09:22:49.13Z",
       "User": "deploy",
+      "LoginUser": "deploy",
       "CPUPercent": 1.1,
       "MemoryRSS": 7340032,
       "MemoryPercent": 0.1708984375,
@@ -101,6 +104,14 @@
     "Details": null
   },
   "Warnings": null,
+  "Clues": [
+    {
+      "Type": "ssh",
+      "Name": "ssh login from 203.0.113.24",
+      "Variable": "SSH_CONNECTION",
+      "PID": 27310
+    }
+  ],
   "MatchedBy": "name",
   "NearMatches": [
     {

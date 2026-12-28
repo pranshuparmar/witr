@@ -60,11 +60,12 @@ func ToJSON(r model.Result) (string, error) {
 }
 
 type shortProcess struct {
-	PID          int
-	Command      string
-	PPID         int           `json:",omitempty"`
-	ParentExited bool          `json:",omitempty"`
-	Target       *model.Target `json:",omitempty"` // on the main command's process, the target it answers
+	PID           int
+	Command       string
+	PPID          int           `json:",omitempty"`
+	ParentExited  bool          `json:",omitempty"`
+	SessionLeader int           `json:",omitempty"`
+	Target        *model.Target `json:",omitempty"` // on the main command's process, the target it answers
 
 	matched // on the main command's process
 }
@@ -87,7 +88,7 @@ func matchedOf(r model.Result) matched {
 func toShort(p model.Process) shortProcess {
 	s := shortProcess{PID: p.PID, Command: p.Command}
 	if p.ParentExited {
-		s.PPID, s.ParentExited = p.PPID, true
+		s.PPID, s.ParentExited, s.SessionLeader = p.PPID, true, p.SessionLeader
 	}
 	return s
 }

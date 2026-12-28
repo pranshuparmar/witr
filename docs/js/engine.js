@@ -302,6 +302,7 @@ export class Engine {
       restartCount,
       warnings: proc.warnings || [],
       notes: proc.notes || [],
+      clues: proc.clues || [],
       container,
       verbose,
       socketInfo: null,
@@ -749,7 +750,7 @@ export class Engine {
     o += matchedLines(r, color);
 
     if (proc.user && proc.user !== 'unknown') {
-      const user = proc.user + integrityNote(proc.integrityLevel);
+      const user = proc.user + integrityNote(proc.integrityLevel) + loginNote(proc);
       o += color ? `${ESC.blue}User${ESC.reset}        : ${user}\n` : `User        : ${user}\n`;
     }
     const security = securityLabel(proc);
@@ -835,6 +836,7 @@ export class Engine {
       o += color ? `${ESC.cyan}Recovery${ESC.reset}    : ${details.recovery}\n` : `Recovery    : ${details.recovery}\n`;
     }
     o += logsLine(sourceLogs(r), color);
+    o += cluesLine(r, color);
 
     // Context group.
     if (proc.workingDir && proc.workingDir !== 'unknown') {
@@ -1386,6 +1388,20 @@ function renderWarnings(r, color) {
   return o + notesLine(r.notes, color);
 }
 
+// cluesLine mirrors output.printClues: what the environment says about where
+// the process was started, and whose environment it is.
+function cluesLine(r, color) {
+  if (!r.clues || r.clues.length === 0) return '';
+  const pid = r.clues[0].pid;
+  let from = 'from its environment';
+  if (pid !== r.process.pid) {
+    const p = r.ancestry.find((a) => a.pid === pid);
+    from = p ? `from the environment of ${chainName(p)}, pid ${pid}` : `from the environment of pid ${pid}`;
+  }
+  const line = `${r.clues.map((c) => c.name).join(', ')} (${from})`;
+  return color ? `${ESC.cyan}Clues${ESC.reset}       : ${line}\n` : `Clues       : ${line}\n`;
+}
+
 // notesLine mirrors output.printNotes: a result's notes on one line, or "".
 function notesLine(notes, color) {
   if (!notes || notes.length === 0) return '';
@@ -1560,7 +1576,13 @@ function containerNotes(m) {
   return (m.runtime === 'docker' || m.runtime === 'podman') && !m.health ? ['no container healthcheck'] : [];
 }
 
-// integrityNote and securityLabel mirror the output helpers of the same name.
+// loginNote, integrityNote and securityLabel mirror the output helpers of the
+// same name.
+function loginNote(p) {
+  if (!p.loginUser || p.loginUser === 'root' || p.loginUser === p.user) return '';
+  return ` (login: ${p.loginUser})`;
+}
+
 function integrityNote(level) {
   if (!level || level === 'Medium') return '';
   if (level === 'High') return ' (elevated)';
@@ -1769,6 +1791,7 @@ function processJSON(p, engine, extended = null) {
   if (p.startedAgo) o.StartedAt = rfc3339(engine.now() - p.startedAgo * 1000);
   Object.assign(o, {
     User: p.user || '',
+    ...(p.loginUser ? { LoginUser: p.loginUser } : {}),
     CPUPercent: p.cpuPercent || 0,
     MemoryRSS: mem.rss || 0,
     MemoryPercent: memTotal > 0 && mem.rss ? (mem.rss / memTotal) * 100 : 0,
@@ -1849,6 +1872,7 @@ function resultObject(r, engine) {
   };
   o.Warnings = r.warnings.length ? r.warnings : null;
   if (r.notes.length) o.Notes = r.notes;
+  if (r.clues.length) o.Clues = r.clues.map((c) => ({ Type: c.type, Name: c.name, Variable: c.variable, PID: c.pid }));
   Object.assign(o, matchedEntry(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;

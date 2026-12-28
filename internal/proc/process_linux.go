@@ -283,6 +283,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Cmdline:          cmdline,
 		StartedAt:        startedAt,
 		User:             user,
+		LoginUser:        loginUser(pid, user),
 		CPUPercent:       cpuPercent,
 		MemoryRSS:        uint64(memBytes),
 		MemoryPercent:    memPercent,

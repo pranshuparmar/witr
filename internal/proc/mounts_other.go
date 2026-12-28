@@ -2,6 +2,6 @@
 
 package proc
 
-// mayLook reports whether witr may look at path at all, which only Linux has
+// MayLook reports whether witr may look at path at all, which only Linux has
 // a reason to refuse.
-func mayLook(string) bool { return true }
+func MayLook(string) bool { return true }

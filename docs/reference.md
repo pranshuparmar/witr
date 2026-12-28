@@ -85,7 +85,7 @@ The text report shows at most 10 entries of a long list (sockets, child processe
 ### Process
 
 - **Restarts** come from systemd or the container runtime. The count has automatic restarts only; manual ones aren't counted. Beside it is the setting: the unit's `Restart=` or the container's restart policy, as in `0 (policy: on-failure)`.
-- **User** on Windows adds the integrity level when it isn't the normal Medium, such as `(elevated)` for an administrator.
+- **User** on Windows adds the integrity level when it isn't the normal Medium, such as `(elevated)` for an administrator. On Linux and FreeBSD it adds the user whose login the process comes from when it runs as another one, as in `root (login: alice)` for a server that alice started with `sudo` (JSON `LoginUser`, there whenever the system has one).
 - **Security** shows how the process is confined: its AppArmor profile or SELinux context (Linux), App Sandbox and hardened runtime (macOS), Capsicum capability mode or MAC label (FreeBSD).
 - **Times** are in the local time zone. `TZ` picks another (`Europe/Berlin`, or a POSIX rule such as `UTC+3`), except on Windows.
 
@@ -98,7 +98,27 @@ witr names one primary source, the nearest system that explains the process.
 - **Interpreters, build tools, editors and terminals** are named with what they are: `python3 (script)`, `java (runtime)`, `make (tool)`, `code (editor)`. Their JSON `Type` stays `shell`.
 - **systemd timers** are listed with each setting as systemd writes it (`OnBootSec=15min; OnUnitActiveSec=1d`), and when they last and next start the service.
 - **launchd jobs** have launchd's own kind: Launch Agent, Launch Daemon, Launch Angel, XPC service, App extension, Submitted job or App. **For** names the process that launchd runs the job for, such as the app an XPC service belongs to (JSON `Source.Details.for`).
-- **When the original parent has exited** and nothing about the process itself (its container, service unit, session or launchd job) explains it, the source is `unknown` rather than a guess. macOS counts every process a job started as the job's, also after what started it has exited, so there the job is the source for as long as launchd has it; the description says so. Where init is the source it stays `init`, noting that init only adopted the process. The workers of a killed server are `unknown`.
+- **When the original parent has exited** and nothing about the process itself (its container, service unit, session or launchd job) explains it, the source is `unknown` rather than a guess. Where init is the source it stays `init`, noting that init only adopted the process. The workers of a killed server get no credit to init: they are `unknown`, or what one of the ways below finds.
+
+### When what started it has exited
+
+witr marks the gap with `? (original parent exited)`, and looks for what the system still knows:
+
+- **Session leader** (Linux, macOS, FreeBSD): a process gets into a session only by being forked in it, so when the session's leader still runs, it did start the process, through others that have exited. The chain goes on from the leader, such as the shell of the terminal or SSH login, past the gap. The source is found as usual. There's no warning, except for the workers of a killed server.
+- **launchd's coalitions** (macOS): macOS counts every process a job started as the job's, also after what started it has exited, so the job is the source, for as long as launchd has it: an app's is gone once the app quits. The description says so.
+- **Clues** (every system): a process keeps the environment it inherited, which can say where it was started. These are what the environment says, and any program can set its own, so they never decide the source, the warnings or the exit code.
+
+| Clue | From |
+|------|------|
+| npm, pnpm, yarn or bun script, or npx | `npm_lifecycle_event`, with `npm_package_name` |
+| AI coding agent | The variable each one sets for its commands, such as `CLAUDECODE`, `CODEX_THREAD_ID`, `GEMINI_CLI` or `CURSOR_AGENT`, or else `AI_AGENT` |
+| CI job | GitHub Actions, GitLab CI, Jenkins, Buildkite, CircleCI and Azure Pipelines, with the job and repository they name |
+| supervisord program, pm2 app, launchd job | `SUPERVISOR_PROCESS_NAME`, `pm_id`, `XPC_SERVICE_NAME` |
+| sudo or doas, with the user | `SUDO_USER`, `DOAS_USER`. Only the name of sudo's command is shown, where it's clear, and never its arguments |
+| tmux or screen session | `TMUX`, `STY` |
+| Terminal, SSH login, desktop app, Jupyter | `TERM_PROGRAM` and terminals' own variables, `SSH_CONNECTION`, `__CFBundleIdentifier` or `GIO_LAUNCHED_DESKTOP_FILE`, `JPY_SESSION_NAME` |
+
+The **Clues** line is there when the chain has a gap, or the source is `unknown` or `init`, except in containers. It says whose environment it read: the process's own, or that of the one above it whose starter exited. Where the chain goes on from a session leader and has no other gap, what the leader's environment says too is left out. When witr can't read any (see [What witr can see](#what-witr-can-see)), there's no line.
 
 ### Restart settings
 
@@ -177,7 +197,7 @@ The README's [JSON Output](../README.md#83-json-output) says what is stable. The
 | Command | Output |
 |---------|--------|
 | `witr <target> --json` | The full report: `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` (left out when there are none) and the rest. Environment variables are left out: use `--env --json` |
-| `--short --json` | A list of `{PID, Command}` from the top of the chain to the process, with `PPID` and `ParentExited` where the process that started it has exited. The process's own entry also names the `Target` it answers |
+| `--short --json` | A list of `{PID, Command}` from the top of the chain to the process, with `PPID` and `ParentExited` where the process that started it has exited, and `SessionLeader` where the entry above is its session's leader. The process's own entry also names the `Target` it answers |
 | `--tree --json` | `{Target, Ancestry, Children}`, each a list of the same entries |
 | `--warnings --json` | `{Target, PID, Process, Command, Warnings, Notes}` |
 | `--env --json` | `{Target, PID, Process, Command, Env}` |
@@ -188,7 +208,7 @@ The README's [JSON Output](../README.md#83-json-output) says what is stable. The
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}` |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |
-| `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Children}`, with `PPID` and `ParentExited` where the parent exited, and `Context` on ancestors shown only to connect the processes that matched |
+| `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Children}`, with `PPID` and `ParentExited` where the parent exited (and `SessionLeader`, as above), and `Context` on ancestors shown only to connect the processes that matched |
 
 In `witr all`'s document:
 
@@ -199,6 +219,8 @@ In `witr all`'s document:
 
 About single fields:
 
+- `ParentExited` says that the process that started this one has exited. With `SessionLeader`, the entry above it in `Ancestry` is the leader of its session, whose PID it holds, and did start it through others that have exited; without it, the entry above only adopted it.
+- `Clues` is a list of `{Type, Name, Variable, PID}`, left out when there are none: `Name` as on the Clues line, the environment variable that says so, and the process whose environment has it. `Type` is `script`, `agent`, `ci`, `manager`, `job`, `sudo`, `multiplexer`, `terminal`, `ssh` or `app`.
 - `Memory` and `IO` come only with `--verbose`, and only on the process itself; `MemoryRSS` is always there. A number that's left out is one witr couldn't read or the system doesn't give, and 0 is a real 0.
 - `Forked` is `forked` when the process's parent isn't PID 1, `not-forked` when it is (or the process is itself the init system), and always `unknown` on Windows. It doesn't say whether the process put itself in the background: a service systemd started reads `not-forked`.
 

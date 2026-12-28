@@ -143,8 +143,9 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	}
 
 	warnings, notes := source.Warnings(ancestry, restartCount, src.Type), source.Notes(ancestry, src.Type)
+	clues := source.Clues(ancestry, src)
 	if heldForJob {
-		warnings, notes = nil, socketNotes(notes)
+		warnings, notes, clues = nil, socketNotes(notes), nil
 	}
 
 	res := model.Result{
@@ -156,6 +157,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		Source:          src,
 		Warnings:        warnings,
 		Notes:           notes,
+		Clues:           clues,
 		Container:       container,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
