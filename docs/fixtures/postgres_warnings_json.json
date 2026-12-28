@@ -23,5 +23,6 @@
       "Command": "postgres",
       "Cmdline": "postgres: 16/main: walwriter"
     }
-  ]
+  ],
+  "MatchedBy": "name"
 }

@@ -25,10 +25,27 @@ func TestNamedProcess(t *testing.T) {
 		{PID: 51, PPID: 50, Command: "sh", Cmdline: "sh -c vite"},
 		{PID: 52, PPID: 51, Command: "node", Cmdline: "node /app/node_modules/.bin/vite"},
 	}
-	for name, want := range map[string]int{"vite": 52, "npm": 50, "nginx": 10, "NGINX": 10, "devserver": 41, "exporter": 30, "nothing-has-this-name": 0} {
+	for name, want := range map[string]int{"vite": 52, "npm": 50, "nginx": 10, "NGINX": 10, "devserver": 41, "exporter": 30, "mynginx": 30, "nothing-has-this-name": 0} {
 		pid, ok := namedProcess(list, list, name)
 		if pid != want || ok != (want != 0) {
 			t.Errorf("namedProcess(%q) = %d, %v, want %d", name, pid, ok, want)
+		}
+	}
+}
+
+// The shell witr runs from isn't what "bash" means, and what's further up is
+// found by its own name only, as `witr <name>` has it.
+func TestNamedProcessLeavesOutCallers(t *testing.T) {
+	defer func(f func() (map[int]bool, map[int]bool)) { callers = f }(callers)
+	callers = func() (skip, nameOnly map[int]bool) { return map[int]bool{100: true}, map[int]bool{90: true} }
+	list := []model.Process{
+		{PID: 90, PPID: 1, Command: "tmux", Cmdline: "tmux new witr shop"},
+		{PID: 100, PPID: 90, Command: "bash", Cmdline: "bash"},
+		{PID: 200, PPID: 1, Command: "bash", Cmdline: "bash"},
+	}
+	for name, want := range map[string]int{"bash": 200, "tmux": 90, "shop": 0} {
+		if pid, _ := namedProcess(list, list, name); pid != want {
+			t.Errorf("namedProcess(%q) = %d, want %d", name, pid, want)
 		}
 	}
 }
@@ -80,18 +97,26 @@ func TestNamedContainerIsListed(t *testing.T) {
 	}
 }
 
-// macOS's ps calls a program by its whole path, which `witr <name>` matches
-// too, before any command line; elsewhere only the program's own name counts.
-func TestNamedProcessByPath(t *testing.T) {
-	defer func(v bool) { pathIsName = v }(pathIsName)
+// On macOS a program goes by its file's and its app's name too, but a folder
+// on its path is no name of it.
+func TestNamedProcessByProgram(t *testing.T) {
+	defer func(v bool) { programHasNames = v }(programHasNames)
 	list := []model.Process{
-		{PID: 20, PPID: 1, Command: "vim", Exe: "/usr/bin/vim", Cmdline: "vim node.md"},
-		{PID: 21, PPID: 1, Command: "npm", Exe: "/opt/homebrew/Cellar/node/25.2/bin/npm", Cmdline: "npm start"},
+		{PID: 20, PPID: 1, Command: "vim", Exe: "/usr/bin/vim", Cmdline: "vim editor.md"},
+		{PID: 21, PPID: 1, Command: "Main", Exe: "/Applications/Editor.app/Contents/MacOS/Main", Cmdline: "Main"},
+		{PID: 22, PPID: 1, Command: "copilot", Exe: "/app/node_modules/copilot", Cmdline: "/app/node_modules/copilot"},
+		{PID: 23, PPID: 1, Command: "node", Exe: "/usr/bin/node", Cmdline: "node x.js"},
 	}
-	for path, want := range map[bool]int{true: 21, false: 20} {
-		pathIsName = path
-		if pid, ok := namedProcess(list, list, "node"); !ok || pid != want {
-			t.Errorf("a path counting as a name = %v: %d, %v, want %d", path, pid, ok, want)
+	for has, want := range map[bool]int{true: 21, false: 20} {
+		programHasNames = has
+		if pid, ok := namedProcess(list, list, "editor"); !ok || pid != want {
+			t.Errorf("a program's names count = %v: %d, %v, want %d", has, pid, ok, want)
+		}
+		if pid, _ := namedProcess(list, list, "node"); pid != 23 {
+			t.Errorf("node = %d, want the process of that name", pid)
+		}
+		if pid, _ := namedProcess(list[:3], list, "node"); pid != 22 {
+			t.Errorf("node, which only one mentions = %d, want that one", pid)
 		}
 	}
 }

@@ -1,0 +1,19 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "node"
+  },
+  "Error": "multiple processes matched (2 results)",
+  "Matches": [
+    {
+      "PID": 2400,
+      "Command": "node",
+      "Cmdline": "node /home/pranshu/projects/shop/node_modules/.bin/vite"
+    },
+    {
+      "PID": 3560,
+      "Command": "node",
+      "Cmdline": "node /home/pranshu/.vscode/extensions/typescript/tsserver.js"
+    }
+  ]
+}

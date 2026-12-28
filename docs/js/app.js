@@ -303,7 +303,11 @@ class App {
       if (t.type === 'pid') pid = eng.procByPid.has(+t.value) ? +t.value : null;
       else if (t.type === 'port') pid = one(eng.resolvePorts(parseInt(t.value, 10)));
       else if (t.type === 'file') pid = one(eng.resolveFile(t.value, this.shell.cwd).pids, t);
-      else if (t.type === 'name') pid = one(eng.resolveName(t.value, ctx.flags.exact), t);
+      else if (t.type === 'name' && ctx.flags.exact) pid = one(eng.resolveName(t.value, true), t);
+      else if (t.type === 'name') {
+        const { best } = eng.nameAnswers(String(t.value).trim());
+        pid = best.length === 1 ? best[0].pid : null;
+      }
       else if (t.type === 'container') {
         // The container's main process when it's visible, else its runtime.
         const m = eng.resolveContainer(t.value, ctx.flags.exact);

@@ -5,7 +5,6 @@ package target
 import (
 	"fmt"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -13,101 +12,81 @@ import (
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
-// ResolveName finds processes by name, and by command line only when no
-// process has that name, as on every OS.
-func ResolveName(name string, exact bool) ([]int, error) {
+// FindName finds the processes name fits in any way, the closest first.
+func FindName(name string) ([]Found, error) {
+	l := lookup{name: name, service: func(name string) int {
+		pid, _ := resolveSystemdServiceMainPID(name)
+		return pid
+	}}
+	l.skip, l.nameOnly = callerChain()
+	l.pipeline = pipelineMates
+	for _, r := range nameRows() {
+		l.candidates = append(l.candidates, Candidate{PID: r.pid, Names: []string{r.name}, Cmdline: r.cmdline})
+	}
+	found := l.find()
+	if len(found) == 0 {
+		return nil, NameNotFound(name)
+	}
+	return found, nil
+}
+
+// resolveExact finds processes whose whole name is name, or when there are
+// none, those with it as a whole argument, as on every OS.
+func resolveExact(name string) ([]int, error) {
 	var byName, byCmdline []int
-
-	entries, _ := os.ReadDir("/proc")
-	lowerName := strings.ToLower(name)
+	lower := strings.ToLower(name)
 	skip, nameOnly := callerChain()
-
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
+	for _, r := range nameRows() {
+		if lower == strconv.Itoa(r.pid) || skip[r.pid] {
 			continue
 		}
-
-		if lowerName == strconv.Itoa(pid) {
-			continue
-		}
-
-		if skip[pid] {
-			continue
-		}
-
-		comm, err := os.ReadFile("/proc/" + e.Name() + "/comm")
-		if err == nil {
-			raw := strings.TrimSpace(string(comm))
-			commLower := strings.ToLower(programNameOf(e.Name(), raw))
-			var match bool
-			if exact {
-				// The name cut at CommLen, as ps, top and pgrep show it,
-				// names the process too.
-				match = commLower == lowerName || len(raw) == procpkg.CommLen && strings.ToLower(raw) == lowerName
-			} else {
-				match = strings.Contains(OwnName(commLower), lowerName)
-			}
-			if match {
-				byName = append(byName, pid)
-				continue
-			}
-		}
-		if nameOnly[pid] || len(byName) > 0 {
-			continue
-		}
-
-		cmdline, err := os.ReadFile("/proc/" + e.Name() + "/cmdline")
-		if err == nil {
-			cmd := strings.ReplaceAll(string(cmdline), "\x00", " ")
-			cmdLower := strings.ToLower(cmd)
-			var match bool
-			if exact {
-				match = MatchesExactToken(cmdLower, lowerName)
-			} else {
-				match = strings.Contains(cmdLower, lowerName)
-			}
-			if match {
-				byCmdline = append(byCmdline, pid)
-			}
+		switch {
+		// The name cut at CommLen, as ps, top and pgrep show it, names the
+		// process too.
+		case strings.ToLower(r.name) == lower, len(r.comm) == procpkg.CommLen && strings.ToLower(r.comm) == lower:
+			byName = append(byName, r.pid)
+		case !nameOnly[r.pid] && MatchesExactToken(strings.ToLower(r.cmdline), lower):
+			byCmdline = append(byCmdline, r.pid)
 		}
 	}
-	procPIDs := byName
-	if len(procPIDs) == 0 {
-		procPIDs = byCmdline
-	}
-
 	// Only consult systemd when the /proc scan found nothing. A running
 	// service's main process is virtually always caught by the comm/cmdline
 	// match above, so this skips a systemctl fork on the common path and only
 	// pays it when resolving a service whose process name differs (or a service
 	// that isn't currently running).
-	var servicePID int
-	if len(procPIDs) == 0 {
+	servicePID := 0
+	if len(byName)+len(byCmdline) == 0 {
 		servicePID, _ = resolveSystemdServiceMainPID(name)
 	}
+	return mergeExact(name, servicePID, byName, byCmdline)
+}
 
-	seen := map[int]bool{}
-	var procUnique []int
-	for _, pid := range procPIDs {
-		if pid == servicePID || seen[pid] {
+// nameRow is what a name lookup goes by for one process: its whole name, the
+// kernel's own copy of it, cut at CommLen, and its command line.
+type nameRow struct {
+	pid                 int
+	name, comm, cmdline string
+}
+
+func nameRows() []nameRow {
+	entries, _ := os.ReadDir("/proc")
+	var rows []nameRow
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
 			continue
 		}
-		seen[pid] = true
-		procUnique = append(procUnique, pid)
+		r := nameRow{pid: pid}
+		if comm, err := os.ReadFile("/proc/" + e.Name() + "/comm"); err == nil {
+			r.comm = strings.TrimSpace(string(comm))
+			r.name = programNameOf(e.Name(), r.comm)
+		}
+		if cmdline, err := os.ReadFile("/proc/" + e.Name() + "/cmdline"); err == nil {
+			r.cmdline = strings.TrimSpace(strings.ReplaceAll(string(cmdline), "\x00", " "))
+		}
+		rows = append(rows, r)
 	}
-	sort.Ints(procUnique)
-
-	var pids []int
-	if servicePID > 0 {
-		pids = append(pids, servicePID)
-	}
-	pids = append(pids, procUnique...)
-
-	if len(pids) == 0 {
-		return nil, nameNotFound(name)
-	}
-	return pids, nil
+	return rows
 }
 
 // programNameOf is a process's name: its comm, or its whole name from its

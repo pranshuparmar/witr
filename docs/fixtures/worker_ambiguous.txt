@@ -1,0 +1,10 @@
+Multiple matching processes found:
+
+[1] systemd (pid 1) → nginx (pid 1201) → nginx (pid 1202, 1203)
+    nginx: worker process
+
+Re-run with:
+  witr --pid <pid> --env
+
+Or explain every match:
+  witr all worker --env

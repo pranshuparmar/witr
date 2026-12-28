@@ -1,6 +1,7 @@
 package target
 
 import (
+	"cmp"
 	"path"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ type Match struct {
 	Process      model.Process
 	Under        []model.Process
 	SharesSocket bool
+	Fit          Fit // of Process, for a name (GroupFound)
 }
 
 // startsOthers are the programs that start others of every kind: init
@@ -59,6 +61,21 @@ func Group(t model.Target, pids []int) []Match {
 		query = strings.TrimSpace(t.Value)
 	}
 	return GroupMatches(stillRunning(pids, list, procpkg.Gone), query, list, procpkg.GetCmdline)
+}
+
+// GroupNamed sorts what FindName found into separate programs, the closest
+// first.
+func GroupNamed(name string, found []Found) []Match {
+	if !NeedsGroup(model.Target{Type: model.TargetName}, pidsOf(found)) {
+		return []Match{{Process: model.Process{PID: found[0].PID}, Fit: found[0].Fit}}
+	}
+	list, err := procpkg.SharedProcessSnapshot()
+	if err != nil {
+		list = nil
+	}
+	running := stillRunning(pidsOf(found), list, procpkg.Gone)
+	found = slices.DeleteFunc(slices.Clone(found), func(f Found) bool { return !slices.Contains(running, f.PID) })
+	return GroupFound(found, strings.TrimSpace(name), list, procpkg.GetCmdline)
 }
 
 // GroupOwners sorts a port's owners (socketOwners) into separate answers.
@@ -133,6 +150,64 @@ func stillRunning(pids []int, list []model.Process, gone func(int) bool) []int {
 // (carriesName: conmon -n app). A container's name finds its conmon even when
 // the container's own program doesn't hold it; that program is the answer.
 func GroupMatches(pids []int, query string, list []model.Process, cmdline func(int) string) []Match {
+	return groupMatches(pids, query, list, cmdline, nil)
+}
+
+// GroupFound sorts what a name lookup found into separate programs, the
+// closest first, as GroupMatches does. A process goes under one that started
+// it only when the name fits that one as closely: git started by GitHub
+// Desktop is what "git" means.
+func GroupFound(found []Found, query string, list []model.Process, cmdline func(int) string) []Match {
+	fits := make(map[int]Fit, len(found))
+	for _, f := range found {
+		fits[f.PID] = f.Fit
+	}
+	parent := make(map[int]int, len(list))
+	for _, p := range list {
+		parent[p.PID] = p.PPID
+	}
+	// contained reports whether pid is the program of a container of that
+	// name, whose conmon gives way to it.
+	contained := func(pid int) bool {
+		conmon := parent[pid]
+		if fits[conmon] != Container {
+			return false
+		}
+		_, _, isExec := procpkg.ConmonContainer(cmdline(conmon))
+		return !isExec
+	}
+	fit := func(pid int) Fit {
+		if f, ok := fits[pid]; ok && (f < Container || !contained(pid)) {
+			return f
+		}
+		return Container
+	}
+	out := groupMatches(pidsOf(found), query, list, cmdline, fit)
+	if len(out) == 0 { // each only carried the name for another
+		for _, f := range found {
+			out = append(out, Match{Process: model.Process{PID: f.PID}})
+		}
+	}
+	for i := range out {
+		out[i].Fit = fit(out[i].Process.PID)
+	}
+	slices.SortStableFunc(out, func(a, b Match) int { return cmp.Compare(a.Fit, b.Fit) })
+	return out
+}
+
+// Closest splits groups, as GroupFound gives them, into those with the
+// closest fit and the rest.
+func Closest(groups []Match) (best, others []Match) {
+	i := slices.IndexFunc(groups, func(m Match) bool { return m.Fit != groups[0].Fit })
+	if i < 0 {
+		return groups, nil
+	}
+	return groups[:i], groups[i:]
+}
+
+// groupMatches is GroupMatches; fit, unless it's nil, is how closely the name
+// fits each match.
+func groupMatches(pids []int, query string, list []model.Process, cmdline func(int) string, fit func(int) Fit) []Match {
 	byPID := make(map[int]model.Process, len(list))
 	for _, p := range list {
 		byPID[p.PID] = p
@@ -196,7 +271,7 @@ func GroupMatches(pids []int, query string, list []model.Process, cmdline func(i
 			}
 			seen[pp] = true
 			at = pp
-			if !carrier[pp] {
+			if !carrier[pp] && (fit == nil || fit(pp) <= fit(pid)) {
 				pid = pp
 			}
 		}

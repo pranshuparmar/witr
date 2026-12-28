@@ -1,0 +1,12 @@
+no running process or service named "modules"
+
+2 processes mention it on their command lines:
+  systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → node (pid 2400) → esbuild (pid 2455)
+    pid 2400: node /home/pranshu/projects/shop/node_modules/.bin/vite
+    pid 2455: /home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.23.0 --ping
+
+If that's what you mean, run:
+  witr --pid <pid>
+
+Or explain every one:
+  witr all modules

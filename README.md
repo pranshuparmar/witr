@@ -869,25 +869,27 @@ The tree includes the target's direct child processes (up to 10).
 ### 6.4 Multiple Matches
 
 ```bash
-witr ssh
+witr node
 ```
 
 ```
 Multiple matching processes found:
 
-[1] sshd (pid 711), and 2 under it (pid 40122, 40140)
-    sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
-[2] ssh (pid 27311)
-    ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
+[1] systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → node (pid 2400)
+    node /home/pranshu/projects/shop/node_modules/.bin/vite
+[2] systemd (pid 1) → systemd (pid 2200) → code (pid 3400) → code (pid 3520) → node (pid 3560)
+    node /home/pranshu/.vscode/extensions/typescript/tsserver.js
 
 Re-run with:
   witr --pid <pid>
 
 Or explain every match:
-  witr all ssh
+  witr all node
 ```
 
-witr asks only when the matches are separate programs. When one of them started the others, as a server starts its workers, it explains that one and names the rest:
+witr asks only when separate programs match equally well, and shows what started each. Processes that the same parent started with the same command line share an entry, with every PID: `nginx (pid 1202, 1203)`.
+
+When one match started the others, as a server starts its workers, witr explains that one and names the rest:
 
 ```
 Process     : nginx (pid 1201)
@@ -896,7 +898,27 @@ Also matched: 2 nginx processes under it (pid 1202, 1203)
 
 `--port` and `--file` do the same. `witr all nginx` explains each one.
 
-Names match as substrings, so `ssh` also finds every `sshd`; `witr ssh -x` matches only the whole name. [Finding a process](docs/reference.md#finding-a-process) has the exact rules.
+**The closest match wins.** A process, service or script of that name comes before one that only has it as part of a longer name. `witr ssh` explains `ssh`, and names `sshd` beside it:
+
+```
+Process     : ssh (pid 27311)
+Near matches: sshd (pid 711)
+```
+
+**A mention isn't a match.** When the word is only somewhere on a command line, witr says so (exit `2`) instead of explaining the wrong process:
+
+```
+no running process or service named "expense"
+
+1 process mentions it on its command line:
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+    node /srv/expense-manager/index.js
+
+If that's what you mean, run:
+  witr --pid 14233
+```
+
+`witr ssh -x` matches only the whole name. [Finding a process](docs/reference.md#finding-a-process) has the exact rules.
 
 ---
 
@@ -1216,7 +1238,7 @@ witr keeps no history: storing and comparing snapshots is up to you. The filters
       --warnings            show only warnings and notes
 ```
 
-- **Names** match as substrings, in process names first and in command lines only when no process has the name.
+- **Names:** the closest match wins, from a process, service or script of that name to a part of one. An argument or file on the command line (`witr checkout.jar`) counts only when no process has the name. `witr all <name>` explains every match, the closest first.
 - **Lists:** `--pid`, `--port` and `--container` also take comma-separated values (`--pid 1234,5678`). `--file` takes one path per flag, since a path may contain a comma.
 - **No target** opens the TUI. In a script, a pipe or CI, or with an output mode such as `--json`, it's an error instead (exit `4`).
 - **Color** is used only in a terminal. `--no-color` or a `NO_COLOR` environment variable turns it off. `--force-color` keeps it in a pipe, for a pager (`witr nginx --force-color | less -R`) or the preview of [fzf or skim](docs/reference.md#fzf-and-skim).
@@ -1261,9 +1283,9 @@ witr keeps no history: storing and comparing snapshots is up to you. The filters
 |------|---------|
 | 0 | Clean: process found, no warnings (it may have notes) |
 | 1 | Warnings: process found but has one or more warnings |
-| 2 | Not found: no matching process, service or container, or none you may see (the message then says so) |
+| 2 | Not found: no matching process, service or container (a word that is only mentioned on a command line is no match), or none you may see (the message then says so) |
 | 3 | Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo; see [9.2](#92-permissions-note)) |
-| 4 | Invalid input: bad arguments, or several separate programs match |
+| 4 | Invalid input: bad arguments, or several separate programs match equally well |
 | 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
 | 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why) |
 
@@ -1338,7 +1360,7 @@ They don't change the exit code:
 |---------|--------|
 | `witr <target> --json` | The full report: `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` and the rest. Environment variables are left out: use `--env --json` |
 | `--short`, `--tree`, `--warnings` or `--env` with `--json` | Only that part of the report |
-| A failed lookup | `{Target, Error}`, plus `Matches` when several programs match |
+| A failed lookup | `{Target, Error}`, plus `Matches` when several programs match and `NearMatches` for those that match less closely or only mention the name |
 | Several targets | A list, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}`; with `--summary`, `Sources` in place of `Processes`, and with `--summary --tree`, `Tree` |
 

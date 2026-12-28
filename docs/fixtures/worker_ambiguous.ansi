@@ -1,0 +1,10 @@
+Multiple matching processes found:
+
+[1] systemd[0m ([90mpid 1[0m)[95m → [0mnginx[0m ([90mpid 1201[0m)[95m → [0m[92mnginx[0m ([90mpid 1202, 1203[0m)
+    nginx: worker process
+
+Re-run with:
+  witr --pid <pid> --env
+
+Or explain every match:
+  witr all worker --env

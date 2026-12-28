@@ -26,7 +26,7 @@ func TestAlsoMatched(t *testing.T) {
 		{named("code", "code-tunnel"), "2 processes under it (pid 11, 12)", ", and 2 under it (pid 11, 12)"},
 		{named(""), "1 process under it (pid 11)", ", and 1 under it (pid 11)"},
 		{named("a\nb"), `1 a\nb process under it (pid 11)`, ", and 1 under it (pid 11)"},
-		{many, "12 chrome processes under it (pid 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, and 2 more)", ", and 12 under it (pid 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, and 2 more)"},
+		{many, "12 chrome processes under it (pid 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, and 2 more)", ", and 12 under it (pid 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22)"},
 	}
 	for _, tt := range tests {
 		if got := AlsoMatched(tt.under, true); got != tt.line {

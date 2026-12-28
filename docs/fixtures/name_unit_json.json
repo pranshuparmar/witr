@@ -1,0 +1,15 @@
+[
+  {
+    "PID": 1,
+    "Command": "systemd"
+  },
+  {
+    "PID": 33871,
+    "Command": "unattended-upgr",
+    "Target": {
+      "Type": "name",
+      "Value": "apt-daily-upgrade"
+    },
+    "MatchedBy": "name"
+  }
+]

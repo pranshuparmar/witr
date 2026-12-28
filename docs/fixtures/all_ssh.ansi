@@ -1,0 +1,4 @@
+systemd[0m ([90mpid 1[0m)[95m → [0m[93m? (original parent exited)[0m[95m → [0mrsync[0m ([90mpid 27310[0m)[95m → [0m[92mssh[0m ([90mpid 27311[0m)
+systemd[0m ([90mpid 1[0m)[95m → [0m[92msshd[0m ([90mpid 711[0m)
+systemd[0m ([90mpid 1[0m)[95m → [0msshd[0m ([90mpid 711[0m)[95m → [0m[92msshd[0m ([90mpid 40122[0m)
+systemd[0m ([90mpid 1[0m)[95m → [0msshd[0m ([90mpid 711[0m)[95m → [0msshd[0m ([90mpid 40122[0m)[95m → [0m[92msshd[0m ([90mpid 40140[0m)

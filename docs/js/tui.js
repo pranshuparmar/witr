@@ -11,7 +11,7 @@
 
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
-import { cutName, formatBytes, goFixed, listeningSocket, matchesExactToken, ownName, sourceName } from './engine.js';
+import { answersOf, cutName, formatBytes, goFixed, listeningSocket, matchesExactToken, matching, sourceName } from './engine.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
 const PROCS = 0;
@@ -177,18 +177,12 @@ export class TUI {
   // _namedProcess mirrors namedProcess: the process `witr -i <name>` opens
   // on, the one `witr <name>` explains, or null.
   _namedProcess(rows, name) {
-    const lower = name.toLowerCase();
-    let first = nameMatch(rows, name);
-    let named = (p) => ownName((p.command || '').toLowerCase()).includes(lower);
-    if (first < 0) {
-      const { skip, nameOnly } = this.engine.callerChain();
-      named = (p) => !skip.has(p.pid) && !nameOnly.has(p.pid) && (p.cmdline || '').toLowerCase().includes(lower);
-      first = rows.findIndex(named);
-      if (first < 0) return null;
-    }
-    const groups = this.engine.groupMatches(rows.filter(named).map((p) => p.pid), name);
-    const pid = rows[first].pid;
-    return (groups.find((g) => g.pid === pid || g.under.includes(pid)) || groups[0]).pid;
+    const found = this.engine.findName(name);
+    const answers = answersOf(found);
+    const pick = new Map((answers.length > 0 ? answers : matching(found)).map((f) => [f.pid, f]));
+    const listed = rows.filter((p) => pick.has(p.pid)).map((p) => pick.get(p.pid));
+    if (listed.length === 0) return null;
+    return this.engine.groupFound(listed, name)[0].pid;
   }
 
   // withTargets: the first target of each type picks the tab, the search and
@@ -1637,14 +1631,6 @@ function hasWords(words, ...fields) {
 
 // processMatches: name, PID, user or command line.
 function processMatches(p, words) { return hasWords(words, p.command, p.pid, p.user, p.cmdline); }
-
-// nameMatch: the first process named name, or else the first whose name
-// contains it.
-function nameMatch(procs, name) {
-  const lower = name.toLowerCase();
-  const i = procs.findIndex((p) => (p.command || '').toLowerCase() === lower);
-  return i >= 0 ? i : procs.findIndex((p) => ownName((p.command || '').toLowerCase()).includes(lower));
-}
 
 // comparePorts: by the column, then port, protocol, address, state and PID.
 function comparePorts(a, b, col) {

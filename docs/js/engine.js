@@ -87,32 +87,60 @@ export class Engine {
     return { skip, nameOnly };
   }
 
-  // resolveName mirrors target.ResolveName: processes by name, and by command
-  // line only when none has the name; --exact matches the whole name (or the
-  // 15 characters ps shows of a longer one), or a whole command-line argument
-  // or path segment of one. witr's own shell
-  // isn't matched, nor the rest of its ancestry by command line. With no
-  // process, a systemd unit of that name gives its main process.
+  // findName mirrors target.FindName: every process the name fits in any
+  // way as {pid, fit}, the closest first. witr's own shell isn't matched, nor
+  // the rest of its ancestry by command line. When no process is called that,
+  // a systemd unit of that name gives its main process.
+  findName(name) {
+    const { skip, nameOnly } = this.callerChain();
+    const fits = new Map();
+    for (const p of this.world.processes) {
+      if (skip.has(p.pid) || name === String(p.pid)) continue;
+      const fit = fitOf(name, { names: [p.command || ''], cmdline: p.cmdline || '' });
+      if (fit !== FIT.NONE && !(nameOnly.has(p.pid) && !byName(fit))) fits.set(p.pid, fit);
+    }
+    if (![...fits.values()].includes(FIT.IS_NAME)) {
+      const unit = name.endsWith('.service') ? name : `${name}.service`;
+      const svc = this.world.processes.find((p) => p.source && p.source.type === 'systemd' && p.source.name === unit);
+      if (svc) fits.set(svc.pid, FIT.IS_NAME);
+    }
+    return [...fits].map(([pid, fit]) => ({ pid, fit })).sort((x, y) => x.fit - y.fit || x.pid - y.pid);
+  }
+
+  // resolveName mirrors target.ResolveName, the processes a list of a name's
+  // matches has, the closest first. --exact matches the whole name (or the 15
+  // characters ps shows of a longer one), or when no process has it, a whole
+  // command-line argument or path segment of one.
   resolveName(name, exact) {
+    if (!exact) return matching(this.findName(name)).map((f) => f.pid);
     const lower = name.toLowerCase();
     const { skip, nameOnly } = this.callerChain();
-    const byName = [];
+    const named = [];
     const byCmdline = [];
     for (const p of this.world.processes) {
       if (lower === String(p.pid) || skip.has(p.pid)) continue;
       const comm = (p.command || '').toLowerCase();
-      if (exact ? comm === lower || cutName(comm) === lower : ownName(comm).includes(lower)) { byName.push(p.pid); continue; }
-      if (byName.length > 0 || nameOnly.has(p.pid)) continue;
-      const cmd = (p.cmdline || '').toLowerCase();
-      if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
+      if (comm === lower || cutName(comm) === lower) named.push(p.pid);
+      else if (!nameOnly.has(p.pid) && matchesExactToken((p.cmdline || '').toLowerCase(), lower)) byCmdline.push(p.pid);
     }
-    let out = byName.length ? byName : byCmdline;
+    let out = named.length ? named : byCmdline;
     if (out.length === 0) {
       const unit = name.endsWith('.service') ? name : `${name}.service`;
       const svc = this.world.processes.find((p) => p.source && p.source.type === 'systemd' && p.source.name === unit);
       if (svc) out = [svc.pid];
     }
-    return [...out].sort((a, b) => a - b);
+    return [...out].sort((x, y) => x - y);
+  }
+
+  // nameAnswers is what app.processName makes of a name: the programs it fits
+  // closest and the others it fits, as groupFound gives them, or none and the
+  // processes that only mention it.
+  nameAnswers(name) {
+    const found = this.findName(name);
+    const answers = answersOf(found);
+    if (answers.length === 0) return { best: [], others: [], mentions: matching(found) };
+    const groups = this.groupFound(answers, name);
+    return { best: groups.filter((g) => g.fit === groups[0].fit), others: groups.filter((g) => g.fit !== groups[0].fit), mentions: [] };
   }
 
   // portHolders mirrors target.portHolders on Linux: the sockets listening
@@ -375,6 +403,7 @@ export class Engine {
     const bad = targetValueError(t);
     if (bad) return this.report(t, ctx, bad, EXIT.INVALID_INPUT);
     if (t.type === 'container') return this.processContainerTarget(t, ctx);
+    if (t.type === 'name' && !flags.exact) return this.processName(t, ctx);
 
     const value = String(t.value).trim();
     let pids;
@@ -410,24 +439,64 @@ export class Engine {
     let under = [];
     if (this.needsGroup(t, pids)) {
       const groups = this.group(t, pids);
-      if (groups.length > 1) {
-        if (flags.json) {
-          const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u, g.sharesSocket), Under: g.pid }))]);
-          return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches)), exit: EXIT.INVALID_INPUT };
-        }
-        const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
-        return { text: this.printMultiMatch(groups, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
-      }
+      if (groups.length > 1) return this.reportChoices(t, ctx, groups, []);
       pid = groups[0].pid;
       under = groups[0].under.map((u) => this.processMatch(u, groups[0].sharesSocket));
     }
 
     if (!this.procByPid.has(pid)) return this.report(t, ctx, `process ${pid} does not exist`, EXIT.NOT_FOUND);
-    if (flags.env) return this.renderEnv(t, pid, ctx, under);
-    const r = this.buildResult(pid, { verbose: flags.verbose, tree: flags.tree, target: t });
-    r.alsoMatched = under;
-    if (t.type === 'port') r.socketInfo = this.socketState(parseInt(value, 10));
+    return this.explainProcess(t, ctx, pid, { alsoMatched: under });
+  }
+
+  // processName mirrors app.processName: the process a name fits closest is
+  // explained, programs it fits less closely are named beside it, and ones
+  // that only mention it answer nothing.
+  processName(t, ctx) {
+    const name = String(t.value).trim();
+    const { best, others, mentions } = this.nameAnswers(name);
+    if (best.length === 0) {
+      const msg = `no running process or service named ${goQuote(name)}`;
+      if (mentions.length === 0) return this.report(t, ctx, msg, EXIT.NOT_FOUND);
+      if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, msg, null, mentions.map((f) => this.nearMatch(f)))), exit: EXIT.NOT_FOUND };
+      const inName = byName(mentions[0].fit);
+      const list = mentions.map(({ pid }) => {
+        const p = this.procByPid.get(pid);
+        return listedMention(this.ancestryOf(p), name, inName ? '' : mentionIn(name, p.cmdline || ''));
+      });
+      return this.report(t, ctx, msg, EXIT.NOT_FOUND, `${msg}\n\n${mentionsText(list, inName, ctx.flags.env, allHint(t, false, ctx.flags.env), ctx.flags.color)}`);
+    }
+    const nearMatches = others.map((g) => this.nearMatch(g));
+    if (best.length > 1) return this.reportChoices(t, ctx, best, nearMatches);
+    const { pid, under, fit } = best[0];
+    const how = { alsoMatched: under.map((u) => this.processMatch(u)), matchedBy: FIT_NAMES[fit], nearMatches };
+    if (fit === FIT.ARGUMENT) how.matchedArgument = matchedArgument(argumentsOf(this.procByPid.get(pid).cmdline || ''), name.toLowerCase());
+    return this.explainProcess(t, ctx, pid, how);
+  }
+
+  // explainProcess mirrors app.explainProcess; how says how t matched pid.
+  explainProcess(t, ctx, pid, how) {
+    const { flags } = ctx;
+    if (flags.env) return this.renderEnv(t, pid, ctx, how);
+    const r = Object.assign(this.buildResult(pid, { verbose: flags.verbose, tree: flags.tree, target: t }), how);
+    if (t.type === 'port') r.socketInfo = this.socketState(parseInt(String(t.value).trim(), 10));
     return this.renderResult(r, ctx);
+  }
+
+  // reportChoices mirrors app.reportChoices: the programs that answer t
+  // equally well, to pick from.
+  reportChoices(t, ctx, groups, near) {
+    const { flags } = ctx;
+    if (flags.json) {
+      const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u, g.sharesSocket), Under: g.pid }))]);
+      return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches, near)), exit: EXIT.INVALID_INPUT };
+    }
+    const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
+    return { text: this.printMultiMatch(groups, near, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
+  }
+
+  // nearMatch mirrors app.nearMatches, for one found process or group.
+  nearMatch({ pid, fit }) {
+    return { ...this.processMatch(pid), MatchedBy: FIT_NAMES[fit] };
   }
 
   // processMatch is app.processMatch, one candidate of an ambiguous target.
@@ -474,7 +543,10 @@ export class Engine {
   // name looked up; one that only carries the name for the match it started
   // (sh -c "devserver", flock /tmp/lock python3 app.py, conmon -n app) is left
   // out.
-  groupMatches(pids, query) {
+  //
+  // fitFor, unless it's left out, is how closely the name fits each match: one
+  // goes only under one it fits as closely.
+  groupMatches(pids, query, fitFor = null) {
     const lower = query.toLowerCase();
     const carrier = new Set();
     if (lower !== '') pids = this.containerPrograms(pids, lower, carrier);
@@ -500,7 +572,7 @@ export class Engine {
       const seen = new Set([pid]);
       for (let pp = parent(pid); pp !== null && !seen.has(pp) && !separate.has(pp); pp = parent(pp)) {
         seen.add(pp);
-        if (!carrier.has(pp)) pid = pp;
+        if (!carrier.has(pp) && (!fitFor || fitFor(pp) <= fitFor(pid))) pid = pp;
       }
       return pid;
     };
@@ -514,6 +586,23 @@ export class Engine {
     return [...groups.values()];
   }
 
+  // groupFound mirrors target.GroupFound: what findName found, sorted into
+  // separate programs, the closest first.
+  groupFound(found, query) {
+    const fits = new Map(found.map((f) => [f.pid, f.fit]));
+    // The program of a container of that name, whose conmon gives way to it.
+    const contained = (pid) => {
+      const conmon = (this.procByPid.get(pid) || {}).ppid;
+      return fits.get(conmon) === FIT.CONTAINER && !conmonContainer(this.procByPid.get(conmon).cmdline || '').exec;
+    };
+    const fitFor = (pid) => {
+      const f = fits.get(pid);
+      return f && (f < FIT.CONTAINER || !contained(pid)) ? f : FIT.CONTAINER;
+    };
+    return this.groupMatches(found.map((f) => f.pid), query, fitFor)
+      .map((g) => ({ ...g, fit: fitFor(g.pid) })).sort((x, y) => x.fit - y.fit);
+  }
+
   // containerPrograms mirrors target.containerPrograms: pids with the main
   // program of each container whose name holds lower and whose conmon matched.
   // The conmons of programs `podman exec` started there become carriers.
@@ -525,18 +614,9 @@ export class Engine {
       out.push(pid);
       const p = this.procByPid.get(pid);
       if (!p || programName(p.command) !== 'conmon') continue;
-      const words = splitWords(p.cmdline || '');
-      const flag = (short, long) => {
-        for (let i = 0; i < words.length; i++) {
-          if ((words[i] === short || words[i] === long) && i + 1 < words.length) return words[i + 1];
-          for (const f of [short, long]) if (words[i].startsWith(`${f}=`)) return words[i].slice(f.length + 1);
-        }
-        return '';
-      };
-      const id = flag('-c', '--cid');
-      const session = flag('-u', '--cuuid');
-      if (!flag('-n', '--name').toLowerCase().includes(lower)) continue;
-      if (session !== '' && session !== id) { execs.push({ pid, id }); continue; }
+      const { id, name, exec } = conmonContainer(p.cmdline || '');
+      if (!name.toLowerCase().includes(lower)) continue;
+      if (exec) { execs.push({ pid, id }); continue; }
       const started = this.world.processes.filter((c) => c.ppid === pid && c.pid !== pid);
       if (started.length === 0) continue;
       const main = started.reduce((a, b) => {
@@ -550,15 +630,15 @@ export class Engine {
     return out;
   }
 
-  // renderEnv mirrors app.renderEnv: the environment of pid, for --env, with
-  // the target's other matches that belong to it.
-  renderEnv(t, pid, ctx, under = []) {
+  // renderEnv mirrors app.renderEnv: the environment of pid, for --env; how
+  // says how the target matched it.
+  renderEnv(t, pid, ctx, how = {}) {
     const proc = this.procByPid.get(pid);
     // An environment witr isn't allowed to read is not an empty one.
     if (!this.envReadable(proc)) {
       return this.report(t, ctx, `can't read the environment of process ${pid} (insufficient permissions)`, EXIT.PERMISSION);
     }
-    const r = { target: t, process: proc, ancestry: [proc], alsoMatched: under };
+    const r = { target: t, process: proc, ancestry: [proc], ...how };
     if (ctx.flags.json) return { text: this.emit(ctx, toEnvJSON(r, t)), exit: EXIT.OK };
     return { text: renderEnvOnly(r, ctx.flags.color), exit: EXIT.OK };
   }
@@ -633,20 +713,12 @@ export class Engine {
     return { text: renderContainerFallback(label, match, flags.color, flags.verbose, this), exit };
   }
 
-  printMultiMatch(groups, color, hint, everyHint) {
-    let s = 'Multiple matching processes found:\n\n';
-    groups.forEach(({ pid, under, sharesSocket }, i) => {
-      const m = this.processMatch(pid);
-      const cmdline = commandLine(m.Cmdline);
-      const more = under.length > 0 ? `, and ${under.length} ${sharesSocket ? 'more sharing its socket' : 'under it'} (${pidList(under)})` : '';
-      if (color) {
-        s += `[${i + 1}] ${ESC.green}${m.Command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})${more}\n    ${cmdline}\n`;
-      } else {
-        s += `[${i + 1}] ${m.Command} (pid ${pid})${more}\n    ${cmdline}\n`;
-      }
-    });
-    s += '\nRe-run with:\n';
-    s += `  ${hint}\n`;
+  // printMultiMatch mirrors output.PrintChoices.
+  printMultiMatch(groups, near, color, hint, everyHint) {
+    const list = groups.map(({ pid, under, sharesSocket }) => listedChoice(this.ancestryOf(this.procByPid.get(pid)), under, sharesSocket));
+    let s = `Multiple matching processes found:\n\n${entriesText(list, true, color)}`;
+    if (near.length > 0) s += `\nNear matches: ${nearMatchesText(near)}\n`;
+    s += `\nRe-run with:\n  ${hint}\n`;
     if (everyHint) s += `\nOr explain every match:\n  ${everyHint}\n`;
     return s;
   }
@@ -674,6 +746,7 @@ export class Engine {
     }
     o += '\n';
     o += alsoMatchedLine(r, color);
+    o += matchedLines(r, color);
 
     if (proc.user && proc.user !== 'unknown') {
       const user = proc.user + integrityNote(proc.integrityLevel);
@@ -950,11 +1023,14 @@ export class Engine {
     const fail = (type, value, error) => ({ target: { type, value }, error });
 
     let allowed = null;
+    const rank = new Map(); // how closely a name fits each process
     const hidden = [];
     if (spec.hasTargets) {
       allowed = new Set();
       for (const name of spec.names) {
-        const hits = this.resolveName(name.trim(), spec.exact);
+        const found = spec.exact ? [] : matching(this.findName(name.trim()));
+        found.forEach(({ pid, fit }) => { if (!allowed.has(pid) || fit < rank.get(pid)) rank.set(pid, fit); });
+        const hits = spec.exact ? this.resolveName(name.trim(), true) : found.map((f) => f.pid);
         if (hits.length === 0) snap.errors.push(fail('name', name, notFoundMessage({ type: 'name', value: name.trim() })));
         hits.forEach((pid) => allowed.add(pid));
       }
@@ -1000,7 +1076,9 @@ export class Engine {
     const opts = { verbose: spec.verbose && view === VIEW.STANDARD, tree: view === VIEW.TREE };
     // Each result answers its PID, as AnalyzeAll's AnalyzeConfig.Target.
     let unknownOwners = 0;
-    for (const p of procs) {
+    const flat = view !== VIEW.SUMMARY && view !== VIEW.SUMMARY_TREE;
+    const ordered = flat ? [...procs].sort((a, b) => (rank.get(a.pid) || 0) - (rank.get(b.pid) || 0)) : procs;
+    for (const p of ordered) {
       if (allowed && !allowed.has(p.pid)) continue;
       snap.targeted++;
       const r = this.buildResult(p.pid, { ...opts, target: { type: 'pid', value: String(p.pid) } });
@@ -1057,19 +1135,23 @@ function chainName(p) {
 }
 
 function renderShort(r, color) {
+  return `${chainText(r.ancestry, color, new Set(), r.ancestry.slice(-1).map((p) => p.pid))}\n`;
+}
+
+// chainText mirrors output.printChain: what started a process on one line, down
+// to the process itself or several alike.
+function chainText(chain, color, matched, pids) {
   let o = '';
-  r.ancestry.forEach((proc, i) => {
+  chain.forEach((proc, i) => {
     if (i > 0) o += color ? `${ESC.magenta} → ${ESC.reset}` : ` → `;
-    const gap = parentGap(r.ancestry, i);
+    const gap = parentGap(chain, i);
     if (gap) o += color ? `${ESC.dimYellow}${gap}${ESC.reset}${ESC.magenta} → ${ESC.reset}` : `${gap} → `;
-    if (color) {
-      const nameColor = i === r.ancestry.length - 1 ? ESC.green : '';
-      o += `${nameColor}${chainName(proc)}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})`;
-    } else {
-      o += `${chainName(proc)} (pid ${proc.pid})`;
-    }
+    const last = i === chain.length - 1;
+    const pid = last ? pids.join(', ') : proc.pid;
+    if (color) o += `${last || matched.has(proc.pid) ? ESC.green : ''}${chainName(proc)}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})`;
+    else o += `${chainName(proc)} (pid ${pid})`;
   });
-  return o + '\n';
+  return o;
 }
 
 function renderTree(r, color) {
@@ -1149,10 +1231,10 @@ function printChildren(root, children, color) {
   return o;
 }
 
-// pidList mirrors output.pidList: the first 10 PIDs and how many more.
-function pidList(pids) {
-  const more = pids.length - 10;
-  return `pid ${pids.slice(0, 10).join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+// pidList mirrors output.pidList: the first of the PIDs and how many more.
+function pidList(pids, limit = 10) {
+  const more = pids.length - limit;
+  return `pid ${pids.slice(0, limit).join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
 }
 
 // alsoMatchedLine mirrors output.printAlsoMatched: the target's other matches
@@ -1168,6 +1250,118 @@ function alsoMatchedLine(r, color) {
     ? `${under.length} more ${proc && proc.parentExited ? 'orphaned ' : ''}${name}${noun} sharing its socket (${pids})`
     : `${under.length} ${name}${noun} under it (${pids})`;
   return color ? `${ESC.blue}Also matched${ESC.reset}: ${line}\n` : `Also matched: ${line}\n`;
+}
+
+// nearMatchesText mirrors output.NearMatches.
+function nearMatchesText(near) {
+  const more = near.length - 5;
+  return near.slice(0, 5).map((m) => `${m.Command} (pid ${m.PID})`).join(', ') + (more > 0 ? `, and ${more} more` : '');
+}
+
+// matchedLines mirrors output.printMatched: how the name fits the process
+// when its own name doesn't have it, and the programs it fits less closely.
+function matchedLines(r, color) {
+  const line = (label, value) => `${color ? `${ESC.blue}${label}${ESC.reset}` : label}${' '.repeat(12 - label.length)}: ${value}\n`;
+  let o = '';
+  if (r.matchedBy === 'argument') {
+    const arg = r.matchedArgument.length > 200 ? excerpt(r.matchedArgument, String(r.target.value).trim()) : r.matchedArgument;
+    o += line('Matched', `by ${arg} on its command line`);
+  }
+  else if (r.matchedBy === 'container') o += line('Matched', "by its container's name");
+  if (r.nearMatches && r.nearMatches.length > 0) o += line('Near matches', nearMatchesText(r.nearMatches));
+  return o;
+}
+
+// excerpt mirrors output.Excerpt: cmdline around the first place it holds
+// word.
+function excerpt(cmdline, word) {
+  const line = [...cmdline];
+  const i = cmdline.toLowerCase().indexOf(word.toLowerCase());
+  const at = i > 0 ? [...cmdline.slice(0, i)].length : 0;
+  const from = Math.max(at - 40, 0);
+  const to = Math.min(at + [...word].length + 60, line.length);
+  return (from > 0 ? '…' : '') + line.slice(from, to).join('') + (to < line.length ? '…' : '');
+}
+
+// listedChoice, listedMention, entriesOf, linesBelow and entriesText mirror
+// output's listed.go: the processes of a list to pick from, or that only
+// mention a name, on one line where nothing shown would tell them apart.
+function listedChoice(chain, under, sharesSocket) {
+  const { cmdline = '' } = chain[chain.length - 1];
+  return { chain, under, sharesSocket, key: cmdline, shared: commandLine(cmdline), own: commandLine(cmdline) };
+}
+
+function listedMention(chain, word, argument) {
+  const own = argument ? excerpt(chain[chain.length - 1].cmdline || '', word) : '';
+  return { chain, under: [], key: argument, shared: [...argument].length > 100 ? excerpt(argument, word) : argument, own };
+}
+
+const lastPID = (l) => l.chain[l.chain.length - 1].pid;
+
+function entriesOf(list) {
+  const byPID = new Map(list.map((l) => [lastPID(l), l]));
+  const linked = new Set(); // the matches in the chain of one they started
+  for (const l of list) {
+    for (const { pid } of l.chain.slice(0, -1)) {
+      const m = byPID.get(pid);
+      if (m && m.under.length === 0 && m.chain.length < l.chain.length) linked.add(pid);
+    }
+  }
+  const alike = new Map();
+  for (const l of list) {
+    if (linked.has(lastPID(l))) continue;
+    const last = l.chain[l.chain.length - 1];
+    const k = JSON.stringify([l.chain.slice(0, -1).map((p) => p.pid), !!last.parentExited, last.ppid, chainName(last), l.key, l.under.length > 0 ? last.pid : 0]);
+    alike.set(k, [...(alike.get(k) || []), l]);
+  }
+  const said = new Set();
+  return [...alike.values()].map((group) => {
+    const { chain, under, sharesSocket } = group[0];
+    const matched = new Set(chain.slice(0, -1).map((p) => p.pid).filter((pid) => linked.has(pid)));
+    const about = [...matched].filter((pid) => !said.has(pid)).map((pid) => byPID.get(pid));
+    for (const pid of matched) said.add(pid);
+    return { chain, under, sharesSocket, matched, pids: group.map(lastPID), lines: linesBelow([...about, ...group], matched.size + group.length) };
+  });
+}
+
+function linesBelow(about, matched) {
+  const by = new Map();
+  for (const l of about) by.set(l.key, [...(by.get(l.key) || []), l]);
+  const out = [];
+  for (const ls of by.values()) {
+    const line = ls.length === 1 ? ls[0].own : ls[0].shared;
+    if (line) out.push(ls.length < matched ? `pid ${ls.map(lastPID).join(', ')}: ${line}` : line);
+  }
+  return out;
+}
+
+function entriesText(list, numbered, color) {
+  let o = '';
+  entriesOf(list).forEach((e, i) => {
+    const more = e.under.length > 0 ? `, and ${e.under.length} ${e.sharesSocket ? 'more sharing its socket' : 'under it'} (${pidList(e.under, e.under.length)})` : '';
+    o += `${numbered ? `[${i + 1}] ` : '  '}${chainText(e.chain, color, e.matched, e.pids)}${more}\n`;
+    for (const line of e.lines) o += `    ${line}\n`;
+  });
+  return o;
+}
+
+// mentionIn mirrors target.MentionIn: the word of a command line that has name
+// in it, or all of it when no single one does.
+function mentionIn(name, cmdline) {
+  const query = pathQuery(name.trim().toLowerCase());
+  return splitWords(cmdline).find((w) => slashes(w.toLowerCase()).includes(query)) || cmdline;
+}
+
+// mentionsText mirrors output.PrintMentions: the processes that only mention
+// a name nothing running has, and how to explain them.
+function mentionsText(list, inName, env, every, color) {
+  const n = list.length;
+  let o;
+  if (n === 1) o = inName ? '1 process has it only as part of a word in its name:\n' : '1 process mentions it on its command line:\n';
+  else o = inName ? `${n} processes have it only as part of a word in their names:\n` : `${n} processes mention it on their command lines:\n`;
+  o += entriesText(list, false, color);
+  o += `\nIf that's what you mean, run:\n  witr --pid ${n === 1 ? lastPID(list[0]) : '<pid>'}${env ? ' --env' : ''}`;
+  return n > 1 ? `${o}\n\nOr explain every one:\n  ${every}` : o;
 }
 
 function renderWarnings(r, color) {
@@ -1654,7 +1848,7 @@ function resultObject(r, engine) {
   };
   o.Warnings = r.warnings.length ? r.warnings : null;
   if (r.notes.length) o.Notes = r.notes;
-  Object.assign(o, alsoEntry(r));
+  Object.assign(o, matchedEntry(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;
   o.SocketInfo = si ? { Port: si.port, State: si.state, LocalAddr: si.localAddr || '', RemoteAddr: si.remoteAddr || '', Explanation: si.explanation || '', Workaround: si.workaround || '' } : null;
@@ -1691,22 +1885,27 @@ function targetEntry(t) {
   return t ? { Target: { Type: t.type, Value: String(t.value) } } : {};
 }
 
-// alsoEntry is the AlsoMatched field of a main-command result's JSON, left
-// out when the target matched nothing else.
-function alsoEntry(r) {
-  return r.alsoMatched && r.alsoMatched.length > 0 ? { AlsoMatched: r.alsoMatched } : {};
+// matchedEntry mirrors output.matched, the fields of a main-command result's
+// JSON that say how the target matched it, each left out when it's empty.
+function matchedEntry(r) {
+  const o = {};
+  if (r.alsoMatched && r.alsoMatched.length > 0) o.AlsoMatched = r.alsoMatched;
+  if (r.matchedBy) o.MatchedBy = r.matchedBy;
+  if (r.matchedArgument) o.MatchedArgument = r.matchedArgument;
+  if (r.nearMatches && r.nearMatches.length > 0) o.NearMatches = r.nearMatches;
+  return o;
 }
 
 function toShortJSON(r, t) {
   const list = r.ancestry.map(shortEntry);
-  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t), alsoEntry(r));
+  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t), matchedEntry(r));
   return goJSON(list);
 }
 
 function treeObject(r, t) {
   const obj = { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry) };
   if (r.children.length > 0) obj.Children = r.children.map(shortEntry);
-  return Object.assign(obj, alsoEntry(r));
+  return Object.assign(obj, matchedEntry(r));
 }
 
 function toTreeJSON(r, t) {
@@ -1718,7 +1917,7 @@ function warningsObject(r, t) {
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || r.process.command, Warnings: r.warnings || [],
-    ...(r.notes.length ? { Notes: r.notes } : {}), ...alsoEntry(r),
+    ...(r.notes.length ? { Notes: r.notes } : {}), ...matchedEntry(r),
   };
 }
 
@@ -1733,7 +1932,7 @@ function envObject(r, t) {
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || '', Env: env.length ? env : null,
-    ...alsoEntry(r),
+    ...matchedEntry(r),
   };
 }
 
@@ -1770,10 +1969,11 @@ function rfc3339(ms) {
 }
 
 // jsonErrorEntry mirrors app.jsonMatchEntry: a failed lookup, with the
-// candidates of an ambiguous one.
-function jsonErrorEntry(t, msg, matches = null) {
+// candidates of an ambiguous one and the programs a name fits less closely.
+function jsonErrorEntry(t, msg, matches = null, near = []) {
   const o = { Target: { Type: t.type, Value: String(t.value) }, Error: msg };
   if (matches && matches.length) o.Matches = matches;
+  if (near.length) o.NearMatches = near;
   return goJSON(o);
 }
 
@@ -2244,6 +2444,21 @@ function carriesName(name, cmdline) {
 
 const splitWords = (cmdline) => cmdline.split(/\s+/).filter(Boolean);
 
+// conmonContainer mirrors proc.ConmonContainer.
+function conmonContainer(cmdline) {
+  const words = splitWords(cmdline);
+  const flag = (short, long) => {
+    for (let i = 0; i < words.length; i++) {
+      if ((words[i] === short || words[i] === long) && i + 1 < words.length) return words[i + 1];
+      for (const f of [short, long]) if (words[i].startsWith(`${f}=`)) return words[i].slice(f.length + 1);
+    }
+    return '';
+  };
+  const id = flag('-c', '--cid');
+  const session = flag('-u', '--cuuid');
+  return { id, name: flag('-n', '--name'), exec: session !== '' && session !== id };
+}
+
 // runsCommand mirrors target.runsCommand: whether the program with the
 // command line parent, another one than child's, was told to run child.
 function runsCommand(parent, child) {
@@ -2329,6 +2544,322 @@ function commandProgram(cmdline) {
     if (VALUE_OPTIONS[interp].includes(words[i])) i++;
   }
   return name;
+}
+
+// ---- how closely a name fits a process (target/fit.go) ----------------
+
+// FIT mirrors target.Fit, the closest first, and FIT_NAMES its String.
+export const FIT = { NONE: 0, IS_NAME: 1, NAME_WORD: 2, NAME_START: 3, NAME_PART: 4, IN_APP: 5, CONTAINER: 6, ARGUMENT: 7, INSIDE_NAME: 8, IN_COMMAND_LINE: 9 };
+export const FIT_NAMES = ['', 'name', 'name-word', 'name-start', 'name-part', 'app', 'container', 'argument', 'name-part', 'command-line'];
+
+const byName = (fit) => (fit >= FIT.IS_NAME && fit <= FIT.IN_APP) || fit === FIT.INSIDE_NAME;
+const explains = (fit) => fit >= FIT.IS_NAME && fit <= FIT.ARGUMENT;
+const closer = (a, b) => (a === FIT.NONE || (b !== FIT.NONE && b < a) ? b : a);
+
+// matching and answersOf mirror target.Matching and target.Answers.
+export function matching(found) {
+  const named = found.filter((f) => byName(f.fit));
+  return named.length > 0 ? named : found;
+}
+export function answersOf(found) {
+  const named = found.filter((f) => explains(f.fit) && byName(f.fit));
+  return named.length > 0 ? named : found.filter((f) => explains(f.fit));
+}
+
+// fitOf mirrors target.FitOf, without the path macOS tells apart.
+export function fitOf(query, { names, cmdline }) {
+  const name = query.trim().toLowerCase();
+  if (name === '') return FIT.NONE;
+  let best = FIT.NONE;
+  for (const n of names) best = closer(best, nameFit(n, name));
+  if (best === FIT.IS_NAME) return best;
+  best = closer(best, scriptFit(cmdline, name));
+  if (best !== FIT.NONE && best !== FIT.INSIDE_NAME) return best;
+  return closer(best, cmdlineFit(cmdline, name));
+}
+
+// nameFit mirrors target.nameFit: how closely query, in lower case, fits a
+// process's name.
+function nameFit(full, query) {
+  const name = ownName(full);
+  const lower = name.toLowerCase();
+  if (nameForms(lower).includes(query)) return FIT.IS_NAME;
+  let best = FIT.NONE;
+  for (let i = lower.indexOf(query); i >= 0; i = lower.indexOf(query, i + 1)) {
+    const end = i + query.length;
+    if (wordEdge(name, i) && (wordEdge(name, end) || lower.slice(end) === 'd')) return FIT.NAME_WORD;
+    if (shortQuery(query)) best = FIT.INSIDE_NAME;
+    else if (wordEdge(name, i)) best = FIT.NAME_START;
+    else best = closer(best, FIT.NAME_PART);
+  }
+  return best;
+}
+
+// shortQuery mirrors target.short: one or two letters or digits, which names
+// hold by chance; two Chinese letters are a word.
+const shortQuery = (query) => [...query].length <= 2 && !/[\p{Lo}\p{Lm}]/u.test(query);
+
+// nameForms mirrors target.nameForms: the names a process goes by.
+function nameForms(lower) {
+  const forms = [lower];
+  const add = (s) => { const f = s.trim(); if (f) forms.push(f); return f; };
+  let n = add(lower.replace(/^-/, '').replace(/\.exe$/, ''));
+  const i = n.search(/[:(]/);
+  if (i > 0 && (n[i] === '(' ? n[i - 1] === ' ' : i + 1 === n.length || n[i + 1] === ' ')) n = add(n.slice(0, i));
+  add(withoutVersion(n));
+  return forms;
+}
+
+function withoutVersion(name) {
+  let bare = name.replace(/[0-9.]+$/, '');
+  if (bare === name) return name;
+  bare = bare.replace(/[-_ ]+$/, '');
+  return bare.length < 2 ? name : bare;
+}
+
+// wordEdge mirrors target.wordEdge: whether a word begins or ends at i.
+function wordEdge(s, i) {
+  if (i <= 0 || i >= s.length) return true;
+  const [a, b] = [s[i - 1], s[i]];
+  const word = /[\p{L}\p{Nd}]/u;
+  if (!word.test(a) || !word.test(b)) return true;
+  if (/\p{Nd}/u.test(a)) return false;
+  if (/\p{Nd}/u.test(b)) return true;
+  if (/\p{Ll}/u.test(a) && /\p{Lu}/u.test(b)) return true;
+  return /\p{Lu}/u.test(a) && /\p{Lu}/u.test(b) && /\p{Ll}/u.test(s[i + 1] || '');
+}
+
+// scriptFit and what follows, down to pathFit, mirror their namesakes in
+// target, without what only Windows has (cmd).
+function scriptFit(cmdline, query) {
+  const script = scriptRun(cmdline);
+  if (script === '') return FIT.NONE;
+  if (fileForms(script.toLowerCase()).includes(query)) return FIT.IS_NAME;
+  const fit = nameFit(script, query);
+  return fit === FIT.INSIDE_NAME ? FIT.NONE : fit;
+}
+
+function scriptRun(cmdline) {
+  const words = splitWords(cmdline);
+  if (words.length < 2 || codeOf(words)) return '';
+  const script = shellScript(firstProgram(words), cmdline) || powershellFile(words) || scriptWord(words);
+  return script.slice(Math.max(script.lastIndexOf('/'), script.lastIndexOf('\\')) + 1);
+}
+
+// scriptWord is the word an interpreter's command line gives as its script or
+// module, or "".
+function scriptWord(words) {
+  const program = firstProgram(words);
+  const options = VALUE_OPTIONS[program];
+  if (!options) return '';
+  for (let i = 1; i < words.length; i++) {
+    if (words[i] === '-m' && program === 'python') return words[i + 1] || '';
+    if (!words[i].startsWith('-')) return words[i];
+    if (options.includes(words[i])) i++;
+  }
+  return '';
+}
+
+// powershellFile is target.shellScript for PowerShell.
+function powershellFile(words) {
+  if (!['powershell', 'pwsh'].includes(firstProgram(words))) return '';
+  const i = words.findIndex((w, i) => i > 0 && i < words.length - 1 && /^-f(?:ile)?$/i.test(w));
+  return i < 0 ? '' : words[i + 1];
+}
+
+// codeIn finds the code a command line gives a shell or an interpreter, as
+// { at, text, shell }: the word it starts in, and that word without the option
+// it may follow; also behind a program that starts the shell. null for none.
+function codeIn(words) {
+  for (let i = 0; i < words.length; i++) {
+    if (i > 0 && !startsCommand(words, i)) continue;
+    const c = codeOf(words.slice(i));
+    if (c) return { ...c, at: c.at + i };
+  }
+  return null;
+}
+
+function startsCommand(words, i) {
+  const [before, w] = [words[i - 1], words[i]];
+  if (w.startsWith('-')) return false;
+  if (LAUNCHERS.has(firstProgram(words))) return true;
+  if (before.startsWith('-') && before !== '--' && !before.startsWith('-exec')) return false;
+  if (!w.startsWith('/') && w.includes('/')) return false;
+  return SCRIPT_SHELLS.has(firstProgram(words.slice(i)));
+}
+
+const codeFrom = (words, at, shell) => (at < words.length ? { at, text: words[at], shell } : null);
+
+function codeOf(words) {
+  if (words.length < 2) return null;
+  const program = firstProgram(words);
+  if (SCRIPT_SHELLS.has(program)) return shellCode(words);
+  if (program === 'powershell' || program === 'pwsh') return powershellCode(words);
+  return VALUE_LETTERS[program] ? interpreterCode(program, words) : null;
+}
+
+function shellCode(words) {
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w.startsWith('--command=')) return { at: i, text: w.slice('--command='.length), shell: true };
+    if (w === '--command') return codeFrom(words, i + 1, true);
+    if (w === '--rcfile' || w === '--init-file') i++;
+    else if (w.startsWith('--')) continue;
+    else if (w.startsWith('-') && w.includes('c')) return codeFrom(words, i + (/o/i.test(w) ? 2 : 1), true);
+    else if (/^[-+]/.test(w)) { if (/o$/i.test(w)) i++; }
+    else return null;
+  }
+  return null;
+}
+
+function powershellCode(words) {
+  for (const [i, w] of words.entries()) {
+    if (/^-f(?:ile)?$/i.test(w)) return null;
+    if (/^-(?:command|c|encodedcommand|enc|e|ec)$/i.test(w)) return codeFrom(words, i + 1, true);
+  }
+  return null;
+}
+
+const VALUE_LETTERS = {
+  python: { code: 'c', value: 'mWXQ', nextWord: 'WXQ' },
+  node: { code: 'ep', value: 'rC', nextWord: 'rC' },
+  ruby: { code: 'e', value: 'rICEFKTWxiX', nextWord: 'rICE' },
+  perl: { code: 'eE', value: 'ImMFiCDxV', nextWord: 'I' },
+};
+
+function interpreterCode(program, words) {
+  const letters = VALUE_LETTERS[program];
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (!w.startsWith('-') || (program === 'python' && w === '-m')) return null;
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const option = eq < 0 ? w : w.slice(0, eq);
+      if (program === 'node' && (option === '--eval' || option === '--print')) {
+        return eq < 0 ? codeFrom(words, i + 1, false) : { at: i, text: w.slice(eq + 1), shell: false };
+      }
+      if (eq < 0 && VALUE_OPTIONS[program].includes(option)) i++;
+      continue;
+    }
+    const flags = [...w.slice(1)];
+    for (const [j, l] of flags.entries()) {
+      const rest = flags.slice(j + 1);
+      if (letters.code.includes(l)) {
+        return rest.some((x) => !letters.code.includes(x)) ? { at: i, text: rest.join(''), shell: false } : codeFrom(words, i + 1, false);
+      }
+      if (letters.value.includes(l)) {
+        if (rest.length === 0 && letters.nextWord.includes(l)) i++;
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+function argumentsOf(cmdline) {
+  const words = splitWords(cmdline);
+  const c = codeIn(words);
+  if (!c) return words;
+  const args = words.slice(0, c.at);
+  if (c.shell && c.text !== '') args.push(c.text);
+  return args;
+}
+
+function fileForms(lower) {
+  const forms = [lower];
+  for (let i = lower.lastIndexOf('.'); i > 0; i = lower.lastIndexOf('.')) {
+    lower = lower.slice(0, i);
+    forms.push(lower);
+  }
+  return forms;
+}
+
+function cmdlineFit(cmdline, query) {
+  if (!slashes(cmdline.toLowerCase()).includes(pathQuery(query))) return FIT.NONE;
+  const args = argumentsOf(cmdline);
+  if (firstProgram(args) === 'conmon') {
+    if (nameFit(conmonContainer(cmdline).name, query) !== FIT.NONE) return FIT.CONTAINER;
+  }
+  return matchedArgument(args, query) ? FIT.ARGUMENT : FIT.IN_COMMAND_LINE;
+}
+
+function matchedArgument(args, query) {
+  const n = splitWords(query).length;
+  for (let i = 0; i + n <= args.length; i++) {
+    const arg = args.slice(i, i + n).join(' ');
+    if (argumentFit(arg, query) === FIT.ARGUMENT) return arg;
+  }
+  return '';
+}
+
+function argumentFit(arg, query) {
+  const lower = arg.toLowerCase();
+  if (!slashes(lower).includes(pathQuery(query))) return FIT.NONE;
+  const option = arg.startsWith('-');
+  const eq = arg.indexOf('=');
+  const isValue = eq >= 0 && (option || !/[/\\]/.test(arg.slice(0, eq)));
+  const value = isValue ? arg.slice(eq + 1) : arg;
+  if (lower === query || value.toLowerCase() === query) return FIT.ARGUMENT;
+  if (arg.includes('://')) return FIT.IN_COMMAND_LINE;
+  const parts = /[:;]/.test(query) ? [value] : listed(value);
+  const fits = parts.some((part) => partFit(part, query, option, isValue, parts.length <= 2) === FIT.ARGUMENT);
+  return fits ? FIT.ARGUMENT : FIT.IN_COMMAND_LINE;
+}
+
+function listed(value) {
+  const parts = [];
+  let start = 0;
+  const add = (end) => { if (end > start) parts.push(value.slice(start, end)); start = end + 1; };
+  for (let i = 0; i < value.length; i++) {
+    const drive = i - start === 1 && /[/\\]/.test(value[i + 1] || '') && /[a-z]/i.test(value[start]);
+    if (value[i] === ';' || (value[i] === ':' && !drive)) add(i);
+  }
+  add(value.length);
+  return parts.length < 2 ? [value] : parts;
+}
+
+function partFit(value, query, option, isValue, words) {
+  if (/[/\\]/.test(query)) return pathFit(value.toLowerCase(), query);
+  const parts = value.split(/[/\\]/).filter(Boolean);
+  if (parts.length === 1 && (option || isValue)) return valueFit(value.toLowerCase(), query, isValue);
+  for (const [i, part] of parts.entries()) {
+    const p = part.toLowerCase();
+    const last = i === parts.length - 1;
+    if (p === query || withoutVersion(p) === query || p.replace(/\.app$/, '') === query) return FIT.ARGUMENT;
+    if (last && fileForms(p).includes(query)) return FIT.ARGUMENT;
+    if (((last && words) || withoutVersion(p) !== p) && [FIT.IS_NAME, FIT.NAME_WORD].includes(nameFit(part, query))) return FIT.ARGUMENT;
+  }
+  return FIT.IN_COMMAND_LINE;
+}
+
+function valueFit(value, query, isValue) {
+  if (!isValue) return FIT.IN_COMMAND_LINE;
+  let stem = withoutVersion(value);
+  if (stem === query) return FIT.ARGUMENT;
+  const dot = stem.lastIndexOf('.');
+  if (dot > 0 && stem.length - dot <= 6) stem = stem.slice(0, dot);
+  if (stem === query) return FIT.ARGUMENT;
+  return !/[., ]/.test(stem) && !shortQuery(query) && nameFit(stem, query) === FIT.NAME_WORD ? FIT.ARGUMENT : FIT.IN_COMMAND_LINE;
+}
+
+const slashes = (path) => path.replaceAll('\\', '/');
+
+function pathQuery(query) {
+  const q = slashes(query).replace(/^\.\//, '');
+  return q.length > 1 ? q.replace(/\/$/, '') : q;
+}
+
+function pathFit(value, query) {
+  value = slashes(value);
+  query = pathQuery(query);
+  if (query === '') return FIT.IN_COMMAND_LINE;
+  const file = value.slice(value.lastIndexOf('/') + 1);
+  const folder = value.slice(0, value.length - file.length);
+  const fits = fileForms(file).some((form) => {
+    const whole = `${folder}${form}/`;
+    return whole.startsWith(`${query}/`) || (!query.startsWith('/') && whole.includes(`/${query}/`));
+  });
+  return fits ? FIT.ARGUMENT : FIT.IN_COMMAND_LINE;
 }
 
 // listeningSocket mirrors model.Socket.Listening (snapshot.Listening for one

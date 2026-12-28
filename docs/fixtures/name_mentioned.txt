@@ -1,0 +1,8 @@
+no running process or service named "expense"
+
+1 process mentions it on its command line:
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+    node /srv/expense-manager/index.js
+
+If that's what you mean, run:
+  witr --pid 14233

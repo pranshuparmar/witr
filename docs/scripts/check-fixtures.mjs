@@ -15,7 +15,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Shell } from '../js/shell.js';
-import { formatBytes } from '../js/engine.js';
+import { FIT_NAMES, fitOf, formatBytes } from '../js/engine.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturesDir = join(here, '..', 'fixtures');
@@ -66,6 +66,15 @@ for (const c of meta.cases) {
     const r = shell(c.world).exec(line);
     check(`${c.name}${ext} (${line})`, golden, r.output, c.exit, r.exit, r.action);
   }
+}
+
+// How closely a name fits a process, as witr's own ranking has it.
+{
+  const { names, candidates, fits } = JSON.parse(readFileSync(join(fixturesDir, '_fits.json'), 'utf8'));
+  candidates.forEach((c, i) => names.forEach((name, j) => {
+    const [want, got] = [fits[i][j], fitOf(name, c)];
+    check(`how "${name}" fits ${JSON.stringify(c)}`, `${want} ${FIT_NAMES[want]}`, `${got} ${FIT_NAMES[got]}`, 0, 0);
+  }));
 }
 
 // Sizes read as witr writes them, in the report and the interactive view.

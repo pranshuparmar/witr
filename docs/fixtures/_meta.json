@@ -665,13 +665,195 @@
       "world": "devbox"
     },
     {
-      "exit": 4,
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr ssh",
+      "name": "ssh_near",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
       "exts": [
         ".json"
       ],
       "kind": "cmd",
       "line": "witr ssh --json",
-      "name": "ssh_ambiguous_json",
+      "name": "ssh_near_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr ssh --json --short",
+      "name": "ssh_near_short_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr postgr",
+      "name": "name_start",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr unattended-upgrade --short",
+      "name": "name_script",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr expense-manager",
+      "name": "name_argument",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr expense-manager --json --warnings",
+      "name": "name_argument_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr apt-daily-upgrade --json --short",
+      "name": "name_unit_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr expense",
+      "name": "name_mentioned",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr shop --env",
+      "name": "name_argument_env",
+      "world": "devbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr mai",
+      "name": "name_mentioned_several",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr modules",
+      "name": "name_mentioned_linked",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr typescript --json",
+      "name": "name_mentioned_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr sy",
+      "name": "name_inside",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr node",
+      "name": "node_ambiguous",
+      "world": "devbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr node --json",
+      "name": "node_ambiguous_json",
+      "world": "devbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr systemd",
+      "name": "systemd_ambiguous",
+      "world": "devbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr worker --env",
+      "name": "worker_ambiguous",
       "world": "webbox"
     },
     {
@@ -906,6 +1088,28 @@
       "kind": "all",
       "line": "witr all nginx",
       "name": "all_nginx",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all ssh --short",
+      "name": "all_ssh",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all ssh node --summary",
+      "name": "all_ssh_summary",
       "world": "webbox"
     },
     {

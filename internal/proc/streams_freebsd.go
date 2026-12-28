@@ -32,7 +32,7 @@ type fileRecord struct {
 	locked              bool
 	dev, ino            uint64
 	path                string
-	pipe                uint64 // a pipe's address
+	pipe, pipePeer      uint64 // a pipe's address, and its other end's
 	gone                bool   // the file has no links left
 }
 
@@ -47,12 +47,13 @@ func fileRecords(buf []byte) []fileRecord {
 		rec := buf[:size]
 		buf = buf[size:]
 		flags := readInt32(rec, kfFlagsOff)
-		var pipe uint64
+		var pipe, peer uint64
 		if readInt32(rec, kfTypeOff) == kfTypePipe {
 			pipe = binary.NativeEndian.Uint64(rec[kfPipeAddrOff:])
+			peer = binary.NativeEndian.Uint64(rec[kfPipePeerOff:])
 		}
 		out = append(out, fileRecord{
-			pipe:   pipe,
+			pipe: pipe, pipePeer: peer,
 			fd:     readInt32(rec, kfFDOff),
 			typ:    readInt32(rec, kfTypeOff),
 			vtype:  readInt32(rec, kfFileTypeOff),

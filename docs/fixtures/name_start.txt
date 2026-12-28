@@ -1,0 +1,16 @@
+Target      : postgres
+
+Process     : postgres (pid 2010)
+Also matched: 3 postgres processes under it (pid 2011, 2012, 2013)
+User        : postgres
+Command     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
+Started     : 6 days ago (Thu 2026-12-17 10:52:49 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → postgres (pid 2010)
+
+Source      : postgresql@16-main.service (systemd)
+Description : PostgreSQL Cluster 16-main
+Unit File   : /lib/systemd/system/postgresql@.service
+Logs        : journalctl -u postgresql@16-main.service
+Sockets     : 127.0.0.1:5432 (TCP | LISTENING)

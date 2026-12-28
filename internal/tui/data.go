@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/table"
@@ -661,67 +662,58 @@ func exactMatch(procs []model.Process, name string) func(model.Process) bool {
 // and pgrep show it cut: Linux's TASK_COMM_LEN - 1, FreeBSD's MAXCOMLEN.
 var commLen = map[string]int{"linux": 15, "freebsd": 19}
 
-// pathIsName is whether a name lookup matches a program's whole path. A
-// variable for tests.
-var pathIsName = runtime.GOOS == "darwin"
+// programHasNames is whether a name lookup also goes by the name of a
+// program's file and of its app, as on macOS. A variable for tests.
+var programHasNames = runtime.GOOS == "darwin"
 
-// nameMatch returns the index of the first process named name (ignoring
-// case), or else of the first whose name contains it, or -1.
-func nameMatch(procs []model.Process, name string) int {
-	if i := slices.IndexFunc(procs, func(p model.Process) bool { return strings.EqualFold(p.Command, name) }); i >= 0 {
-		return i
+// callers are the processes above witr that `witr <name>` leaves out, and
+// those it goes by the name of only, read once. A variable for tests.
+var callers = sync.OnceValues(target.CallerChain)
+
+// nameFit is how closely name fits p, as `witr <name>` ranks it: the shell
+// witr was started from isn't what "bash" means.
+func nameFit(p model.Process, name string) target.Fit {
+	skip, nameOnly := callers()
+	if skip[p.PID] {
+		return target.NoFit
 	}
-	lower := strings.ToLower(name)
-	return slices.IndexFunc(procs, func(p model.Process) bool { return nameHolds(p, lower) })
-}
-
-// nameHolds reports whether a process's own name contains lower, as the CLI's
-// name lookup asks.
-func nameHolds(p model.Process, lower string) bool {
-	return strings.Contains(target.OwnName(strings.ToLower(p.Command)), lower)
+	c := target.Candidate{PID: p.PID, Names: []string{p.Command}, Cmdline: p.Cmdline}
+	if programHasNames {
+		c.Path = p.Exe
+		c.Names = append(c.Names, p.Exe[strings.LastIndex(p.Exe, "/")+1:], target.AppName(p.Exe))
+	}
+	fit := target.FitOf(name, c)
+	if !fit.ByName() && nameOnly[p.PID] {
+		return target.NoFit
+	}
+	return fit
 }
 
 // namedProcess is the process `witr -i <name>` opens on, among shown: the one
 // `witr <name>` explains, which started the other matches of its program
-// (target.GroupMatches). When several programs match it is the first one's,
-// as nameMatch picks, by command line only when no process has the name. On
-// macOS a program's whole path counts as its name, as the CLI matches what ps
-// calls it. all is every process, for what started each.
+// (target.GroupFound). When several programs fit the name equally well it is
+// the first one's in the list, and when none is called that, the first that
+// mentions it. all is every process, for what started each.
 func namedProcess(shown, all []model.Process, name string) (int, bool) {
-	lower := strings.ToLower(name)
-	named := func(p model.Process) bool {
-		return nameHolds(p, lower) || pathIsName && strings.Contains(strings.ToLower(p.Exe), lower)
-	}
-	first := nameMatch(shown, name)
-	if first < 0 {
-		first = slices.IndexFunc(shown, named)
-	}
-	if first < 0 {
-		named = func(p model.Process) bool {
-			return p.PID != os.Getpid() && !witrAncestors()[p.PID] && strings.Contains(strings.ToLower(p.Cmdline), lower)
-		}
-		if first = slices.IndexFunc(shown, named); first < 0 {
-			return 0, false
-		}
-	}
-	var pids []int
+	var found []target.Found
 	for _, p := range shown {
-		if named(p) {
-			pids = append(pids, p.PID)
+		if fit := nameFit(p, name); fit != target.NoFit {
+			found = append(found, target.Found{PID: p.PID, Fit: fit})
 		}
 	}
-	groups := target.GroupMatches(pids, name, all, func(pid int) string {
+	answers := target.Answers(found)
+	if len(answers) == 0 {
+		answers = target.Matching(found)
+	}
+	if len(answers) == 0 {
+		return 0, false
+	}
+	groups := target.GroupFound(answers, name, all, func(pid int) string {
 		if i := slices.IndexFunc(all, func(p model.Process) bool { return p.PID == pid }); i >= 0 {
 			return all[i].Cmdline
 		}
 		return ""
 	})
-	isFirst := func(p model.Process) bool { return p.PID == shown[first].PID }
-	for _, g := range groups {
-		if isFirst(g.Process) || slices.ContainsFunc(g.Under, isFirst) {
-			return g.Process.PID, true
-		}
-	}
 	return groups[0].Process.PID, true
 }
 

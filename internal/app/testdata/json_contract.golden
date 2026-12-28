@@ -132,6 +132,12 @@ FileContext.FileLimit number
 FileContext.LockNote string
 FileContext.LockedFiles[] string
 FileContext.OpenFiles number
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
 Notes[] string
 Process.CPUPercent number
 Process.Capabilities[] string
@@ -216,6 +222,12 @@ Warnings[] string
 [].AlsoMatched[].PID number
 [].AlsoMatched[].SharesSocket bool
 [].Command string
+[].MatchedArgument string
+[].MatchedBy string
+[].NearMatches[].Cmdline string
+[].NearMatches[].Command string
+[].NearMatches[].MatchedBy string
+[].NearMatches[].PID number
 [].PID number
 [].PPID number
 [].ParentExited bool
@@ -235,6 +247,12 @@ Children[].Command string
 Children[].PID number
 Children[].PPID number
 Children[].ParentExited bool
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
 Target.Type string
 Target.Value string
 
@@ -244,6 +262,12 @@ AlsoMatched[].Command string
 AlsoMatched[].PID number
 AlsoMatched[].SharesSocket bool
 Command string
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
 Notes[] string
 PID number
 Process string
@@ -258,6 +282,12 @@ AlsoMatched[].PID number
 AlsoMatched[].SharesSocket bool
 Command string
 Env[] string
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
 PID number
 Process string
 Target.Type string
@@ -296,12 +326,25 @@ Error string
 Target.Type string
 Target.Value string
 
+# failed lookup of a name some processes mention
+Error string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
+Target.Type string
+Target.Value string
+
 # ambiguous process
 Error string
 Matches[].Cmdline string
 Matches[].Command string
 Matches[].PID number
 Matches[].Under number
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
 Target.Type string
 Target.Value string
 

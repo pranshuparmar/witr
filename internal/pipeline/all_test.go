@@ -596,3 +596,21 @@ func TestAnalyzeAllJobPorts(t *testing.T) {
 		t.Errorf("--pid 1 --port 22: %v, want %v", got, want)
 	}
 }
+
+// The processes a name fits closest come first, the rest by PID.
+func TestAnalyzeAllRank(t *testing.T) {
+	f := newFake()
+	f.install(t)
+	var streamed []int
+	snap, _, err := AnalyzeAll(AllConfig{
+		Only:     map[int]bool{1: true, 100: true, 101: true, 300: true},
+		Rank:     map[int]int{1: 3, 100: 2, 101: 2, 300: 1},
+		OnResult: func(r model.Result) { streamed = append(streamed, r.Process.PID) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{300, 100, 101, 1}; !reflect.DeepEqual(streamed, want) || !reflect.DeepEqual(pids(snap), want) {
+		t.Errorf("streamed %v, listed %v, want %v", streamed, pids(snap), want)
+	}
+}

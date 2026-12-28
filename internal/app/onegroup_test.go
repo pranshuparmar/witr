@@ -18,14 +18,16 @@ import (
 // started the rest, in every view, with the report's own exit code; separate
 // programs are still listed, each once.
 func TestOneProgramIsOneAnswer(t *testing.T) {
-	origResolve, origGroup := resolveTarget, groupMatches
-	defer func() { resolveTarget, groupMatches = origResolve, origGroup }()
+	origFind, origGroup := findName, groupNamed
+	defer func() { findName, groupNamed = origFind, origGroup }()
 	self := os.Getpid()
 	under := []model.Process{{PID: 900001, Command: "helper"}, {PID: 900002, Command: "helper"}}
-	resolveTarget = func(model.Target, bool) ([]int, error) { return []int{self, 900001, 900002}, nil }
+	findName = func(string) ([]target.Found, error) {
+		return []target.Found{{PID: self, Fit: target.IsName}, {PID: 900001, Fit: target.IsName}, {PID: 900002, Fit: target.IsName}}, nil
+	}
 	tgt := model.Target{Type: model.TargetName, Value: "x"}
 
-	groupMatches = func(model.Target, []int) []target.Match {
+	groupNamed = func(string, []target.Found) []target.Match {
 		return []target.Match{{Process: model.Process{PID: self}, Under: under}}
 	}
 	line := "Also matched: 2 helper processes under it (pid 900001, 900002)\n"
@@ -55,7 +57,7 @@ func TestOneProgramIsOneAnswer(t *testing.T) {
 		}
 	}
 
-	groupMatches = func(model.Target, []int) []target.Match {
+	groupNamed = func(string, []target.Found) []target.Match {
 		return []target.Match{{Process: model.Process{PID: self}, Under: under[:1]}, {Process: under[1]}}
 	}
 	code, out, _ := runTarget(tgt, appFlags{})

@@ -20,13 +20,16 @@ var launchers = map[string]bool{
 	"xargs": true, "go": true,
 }
 
-// callerChain says which processes a name lookup treats differently. skip
+// CallerChain says which processes a name lookup treats differently. skip
 // holds witr and the launchers directly above it, so `witr bash` run from bash
 // doesn't list that bash. nameOnly holds the rest of witr's ancestry: those
 // match by their own name, but never through a command line that carries
 // witr's arguments (`sudo witr nginx`, `tmux new 'witr nginx'`). So a
 // terminal, tmux, a desktop or PID 1 above them is found like any other
 // process: `witr launchd` finds launchd.
+func CallerChain() (skip, nameOnly map[int]bool) { return callerChain() }
+
+// callerChain is CallerChain.
 func callerChain() (skip, nameOnly map[int]bool) {
 	self := os.Getpid()
 	chain, err := procpkg.ResolveAncestry(self)

@@ -5,7 +5,6 @@ package target
 import (
 	"fmt"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -25,21 +24,91 @@ func isValidServiceLabel(label string) bool {
 	return validServiceLabelRegex.MatchString(label)
 }
 
-// ResolveName finds processes by name, and by command line only when no
-// process has that name, as on every OS.
-func ResolveName(name string, exact bool) ([]int, error) {
+// FindName finds the processes name fits in any way, the closest first.
+func FindName(name string) ([]Found, error) {
+	rows, err := nameRows()
+	if err != nil {
+		return nil, err
+	}
+	l := lookup{name: name, service: func(name string) int {
+		pid, _ := resolveLaunchdServicePID(name)
+		return pid
+	}}
+	l.skip, l.nameOnly = callerChain()
+	l.pipeline = pipelineMates
+	for _, r := range rows {
+		c := Candidate{PID: r.pid, Names: []string{r.name()}, Cmdline: r.args}
+		if strings.HasPrefix(r.comm, "/") {
+			c.Path = r.comm
+		}
+		for _, n := range []string{r.exe, AppName(r.comm)} {
+			if n != "" && n != c.Names[0] {
+				c.Names = append(c.Names, n)
+			}
+		}
+		l.candidates = append(l.candidates, c)
+	}
+	found := l.find()
+	if len(found) == 0 {
+		return nil, NameNotFound(name)
+	}
+	return found, nil
+}
+
+// resolveExact finds processes whose whole name is name, or when there are
+// none, those with it as a whole argument, as on every OS.
+func resolveExact(name string) ([]int, error) {
+	rows, err := nameRows()
+	if err != nil {
+		return nil, err
+	}
 	var byName, byCmdline []int
-
-	lowerName := strings.ToLower(name)
+	lower := strings.ToLower(name)
 	skip, nameOnly := callerChain()
+	for _, r := range rows {
+		// Prevent matching the PID itself as a name
+		if lower == strconv.Itoa(r.pid) || skip[r.pid] {
+			continue
+		}
+		comm := strings.ToLower(r.comm)
+		switch {
+		case comm == lower, comm[strings.LastIndex(comm, "/")+1:] == lower, strings.ToLower(r.exe) == lower:
+			byName = append(byName, r.pid)
+		case !nameOnly[r.pid] && MatchesExactToken(strings.ToLower(r.args), lower):
+			byCmdline = append(byCmdline, r.pid)
+		}
+	}
+	servicePID, _ := resolveLaunchdServicePID(name)
+	return mergeExact(name, servicePID, byName, byCmdline)
+}
 
-	// The executable (comm, a full path that may hold spaces) and the command
-	// line come from separate listings, so neither is split at a space.
+// nameRow is what a name lookup goes by for one process: what ps calls its
+// executable (a full path that may hold spaces), the name of the file it
+// runs, which the process list shows, and its command line.
+type nameRow struct {
+	pid             int
+	comm, exe, args string
+}
+
+// name is the process's name: the file name when ps gives a path, all of it
+// when a program or a login shell called itself something else ("-zsh",
+// "postgres: writer", "npm exec vite").
+func (r nameRow) name() string {
+	program, _, _ := strings.Cut(r.comm, " ")
+	if strings.HasPrefix(r.comm, "/") || strings.Contains(program, "/") {
+		return r.comm[strings.LastIndex(r.comm, "/")+1:]
+	}
+	return r.comm
+}
+
+// nameRows lists every process. The executable and the command line come
+// from separate listings, so neither is split at a space.
+func nameRows() ([]nameRow, error) {
 	comms, err := psColumn("comm")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list processes: %w", err)
 	}
-	argsByPID, err := psColumn("args")
+	args, err := psColumn("args")
 	if err != nil {
 		return nil, fmt.Errorf("failed to list processes: %w", err)
 	}
@@ -48,85 +117,21 @@ func ResolveName(name string, exact bool) ([]int, error) {
 		listed = append(listed, pid)
 	}
 	exes := procpkg.ExecutableNames(listed)
-
-	for pid, rawComm := range comms {
-		// Prevent matching the PID itself as a name
-		if lowerName == strconv.Itoa(pid) {
-			continue
-		}
-
-		if skip[pid] {
-			continue
-		}
-
-		rawArgs := argsByPID[pid]
+	rows := make([]nameRow, 0, len(comms))
+	for pid, comm := range comms {
+		r := nameRow{pid: pid, comm: comm, exe: exes[pid], args: args[pid]}
 		// ps names a zombie "<defunct>" in both columns; every report and
 		// list names it after its command, as Linux and FreeBSD do, so the
 		// lookup does too.
-		if kernelName := procpkg.Undefunct(pid, rawComm); kernelName != rawComm {
-			rawComm = kernelName
-			if rawArgs == procpkg.DefunctName {
-				rawArgs = kernelName
+		if kernelName := procpkg.Undefunct(pid, comm); kernelName != comm {
+			r.comm = kernelName
+			if r.args == procpkg.DefunctName {
+				r.args = kernelName
 			}
 		}
-		comm := strings.ToLower(rawComm)
-		exe := strings.ToLower(exes[pid])
-		args := strings.ToLower(rawArgs)
-		// Match against what ps calls the executable: its name exactly, or
-		// anywhere in its path for a substring search. Then against the name
-		// of the file it runs, which the process list shows.
-		var match bool
-		if exact {
-			match = comm == lowerName || comm[strings.LastIndex(comm, "/")+1:] == lowerName || exe == lowerName
-		} else {
-			match = strings.Contains(OwnName(comm), lowerName) || strings.Contains(exe, lowerName)
-		}
-		if match {
-			byName = append(byName, pid)
-			continue
-		}
-		if nameOnly[pid] {
-			continue
-		}
-		if exact {
-			match = MatchesExactToken(args, lowerName)
-		} else {
-			match = strings.Contains(args, lowerName)
-		}
-		if match {
-			byCmdline = append(byCmdline, pid)
-		}
+		rows = append(rows, r)
 	}
-	procPIDs := byName
-	if len(procPIDs) == 0 {
-		procPIDs = byCmdline
-	}
-
-	// Service detection (launchd)
-	servicePID, _ := resolveLaunchdServicePID(name)
-
-	// Merge and dedupe matches, keeping service PID first.
-	seen := map[int]bool{}
-	var procUnique []int
-	for _, pid := range procPIDs {
-		if pid == servicePID || seen[pid] {
-			continue
-		}
-		seen[pid] = true
-		procUnique = append(procUnique, pid)
-	}
-	sort.Ints(procUnique)
-
-	var pids []int
-	if servicePID > 0 {
-		pids = append(pids, servicePID)
-	}
-	pids = append(pids, procUnique...)
-
-	if len(pids) == 0 {
-		return nil, NotFound("no running process or service named %q", name)
-	}
-	return pids, nil
+	return rows, nil
 }
 
 // psColumn lists one ps column for every process, by PID, in the locale witr

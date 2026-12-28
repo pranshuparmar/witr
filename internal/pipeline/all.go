@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,6 +30,9 @@ type AllConfig struct {
 	// Only, when set, limits the run to these PIDs: what the name, PID, port
 	// and file filters found.
 	Only map[int]bool
+	// Rank orders the processes of Only, the lowest first and by PID among
+	// equals: those a name fits closest come first.
+	Rank map[int]int
 	// JobPorts are the target ports whose socket launchd (PID 1) holds for a
 	// job: each is explained by its job, as witr --port explains it.
 	JobPorts []int
@@ -38,8 +42,8 @@ type AllConfig struct {
 	// OnStart, when set, receives the snapshot's header (when and where it was
 	// taken) once the processes are listed, before any result.
 	OnStart func(model.Snapshot)
-	// OnResult, when set, receives each matching result in PID order as soon
-	// as it is known, so output can stream.
+	// OnResult, when set, receives each matching result in that order as
+	// soon as it is known, so output can stream.
 	OnResult func(model.Result)
 	// Discard leaves the results out of the snapshot, for a caller that has
 	// all it needs from OnResult; a long run then holds none of them.
@@ -151,6 +155,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 		todo = append(todo, p)
 	}
+	slices.SortStableFunc(todo, func(a, b model.Process) int { return cmp.Compare(cfg.Rank[a.PID], cfg.Rank[b.PID]) })
 	todoPIDs := make([]int, len(todo))
 	for i, p := range todo {
 		todoPIDs[i] = p.PID

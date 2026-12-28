@@ -1,0 +1,12 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "expense-manager"
+  },
+  "PID": 14233,
+  "Process": "node",
+  "Command": "node /srv/expense-manager/index.js",
+  "Warnings": [],
+  "MatchedBy": "argument",
+  "MatchedArgument": "/srv/expense-manager/index.js"
+}

@@ -155,7 +155,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 	// finding them listed, such as each container runtime's containers.
 	end := batch.Begin()
 	defer end()
-	only, jobPorts, matches, targetErrs, targetCode, err := resolveAllTargets(spec, flags.exact)
+	found, err := resolveAllTargets(spec, flags.exact)
 	if err != nil {
 		return allFailed(cmd, flags, view, ExitInvalidInput, err)
 	}
@@ -164,10 +164,13 @@ func runAll(cmd *cobra.Command, args []string) error {
 		Verbose:    flags.verbose && view == output.AllStandard,
 		Tree:       view == output.AllTree,
 		Env:        view == output.AllEnv,
-		Only:       only,
-		JobPorts:   jobPorts,
-		Containers: matches,
+		Only:       found.only,
+		JobPorts:   found.jobPorts,
+		Containers: found.containers,
 		Filter:     spec.filter,
+	}
+	if view != output.AllSummary && view != output.AllSummaryTree {
+		cfg.Rank = found.rank // the summaries order what they group themselves
 	}
 	// Per-process views print each process as it is explained and keep none.
 	streaming := view.PerProcess()
@@ -208,7 +211,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 	}
 	snap.Version = version
 	snap.Filters = spec.record
-	snap.Errors = append(targetErrs, snap.Errors...)
+	snap.Errors = append(found.errs, snap.Errors...)
 	if spec.filter.Listening {
 		if n, users := hiddenListeners(); n > 0 {
 			snap.Notes = append(snap.Notes, hiddenListenersNote(n, users))
@@ -242,7 +245,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 
 	if spec.hasTargets() && targeted == 0 {
 		cmd.SilenceErrors = true
-		return withExitCode(targetCode, errors.New("no process matched"))
+		return withExitCode(found.code, errors.New("no process matched"))
 	}
 	return nil
 }
@@ -676,21 +679,32 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid --since %q: use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)", s)
 }
 
+// allTargets are the processes witr all's target filters found, and what they
+// didn't find.
+type allTargets struct {
+	only       map[int]bool
+	rank       map[int]int // how closely a name fits each, the closest lowest
+	jobPorts   []int
+	containers []pipeline.ContainerTarget
+	errs       []model.SnapshotError
+	code       int // when nothing was found
+}
+
 // resolveAllTargets finds the processes the name, PID, port and file filters
 // match, the ports launchd holds for jobs, and the containers the container
 // filter names. A filter that finds nothing becomes an error entry; code is
 // the exit code for when none of them finds anything. err is a usage error,
 // such as a filter this OS can't do.
-func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []int, containers []pipeline.ContainerTarget, errs []model.SnapshotError, code int, err error) {
+func resolveAllTargets(spec allSpec, exact bool) (found allTargets, err error) {
+	found.code = ExitNotFound
 	if !spec.hasTargets() {
-		return nil, nil, nil, nil, ExitNotFound, nil
+		return found, nil
 	}
-	only = map[int]bool{}
-	code = ExitNotFound
+	found.only, found.rank = map[int]bool{}, map[int]int{}
 	fail := func(t model.Target, msg string, c int) {
-		errs = append(errs, model.SnapshotError{Target: &t, Error: msg})
-		if exitSeverity[c] > exitSeverity[code] {
-			code = c
+		found.errs = append(found.errs, model.SnapshotError{Target: &t, Error: msg})
+		if exitSeverity[c] > exitSeverity[found.code] {
+			found.code = c
 		}
 	}
 	record := func(t model.Target, pids []int, err error) error {
@@ -704,7 +718,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 			fail(t, "no matching process found", ExitNotFound)
 		}
 		for _, pid := range pids {
-			only[pid] = true
+			found.only[pid] = true
 		}
 		return nil
 	}
@@ -714,8 +728,22 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 	}
 
 	for _, name := range spec.names {
-		if err := resolve(model.Target{Type: model.TargetName, Value: name}); err != nil {
-			return nil, nil, nil, nil, 0, err
+		t := model.Target{Type: model.TargetName, Value: name}
+		if exact {
+			if err := resolve(t); err != nil {
+				return found, err
+			}
+			continue
+		}
+		var pids []int
+		matches, err := target.FindName(strings.TrimSpace(name))
+		for _, m := range target.Matching(matches) {
+			if pids = append(pids, m.PID); !found.only[m.PID] || int(m.Fit) < found.rank[m.PID] {
+				found.rank[m.PID] = int(m.Fit)
+			}
+		}
+		if err := record(t, pids, err); err != nil {
+			return found, err
 		}
 	}
 	var listed map[int]bool
@@ -735,7 +763,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 			fail(t, msg, c)
 			continue
 		}
-		only[pid] = true
+		found.only[pid] = true
 	}
 	for _, port := range spec.ports {
 		t := model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)}
@@ -746,7 +774,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 		if rerr == nil && len(pids) > 0 {
 			match, names, perr := procpkg.PublishedContainer(port, pids)
 			if match != nil {
-				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
+				found.containers = append(found.containers, pipeline.ContainerTarget{Match: match, Target: t})
 				continue
 			}
 			if perr != nil {
@@ -757,7 +785,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 		if rerr != nil && portUnheld(rerr, t) {
 			match, cerr := containerByPort(port, "")
 			if match != nil {
-				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
+				found.containers = append(found.containers, pipeline.ContainerTarget{Match: match, Target: t})
 				continue
 			}
 			if cerr != nil && !runtimeDenied(cerr) {
@@ -767,32 +795,32 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 			rerr = maybePublished(rerr, cerr)
 		}
 		if slices.Contains(pids, 1) && heldForJob(port) {
-			jobPorts = append(jobPorts, port)
+			found.jobPorts = append(found.jobPorts, port)
 			if pids = slices.DeleteFunc(pids, func(pid int) bool { return pid == 1 }); len(pids) == 0 {
 				continue
 			}
 		}
 		if err := record(t, pids, rerr); err != nil {
-			return nil, nil, nil, nil, 0, err
+			return found, err
 		}
 	}
 	for _, file := range spec.files {
 		if err := resolve(model.Target{Type: model.TargetFile, Value: file}); err != nil {
-			return nil, nil, nil, nil, 0, err
+			return found, err
 		}
 	}
 	for _, name := range spec.containers {
-		found, rerr := procpkg.ResolveContainer(name, exact)
-		if len(found) == 0 {
+		matches, rerr := procpkg.ResolveContainer(name, exact)
+		if len(matches) == 0 {
 			t := model.Target{Type: model.TargetContainer, Value: name}
 			brief, _, code := resolveFailure(t, noContainerError(name, exact, rerr))
 			fail(t, brief, code)
 		}
-		for _, m := range found {
-			containers = append(containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})
+		for _, m := range matches {
+			found.containers = append(found.containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})
 		}
 	}
-	return only, jobPorts, containers, errs, code, nil
+	return found, nil
 }
 
 // unlistedPID explains a --pid that exists but isn't among the processes the

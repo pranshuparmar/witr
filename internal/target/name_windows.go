@@ -5,94 +5,107 @@ package target
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// ResolveName matches running processes by name (and, when needed, command
-// line). The first pass uses ToolHelp32 (instant, no PowerShell) and matches
-// against the executable basename. If nothing matches and the user wants
-// fuzzy/exact-token matching that includes the command line, only then do we
-// pay for per-PID PEB reads — bounded to candidates that survive a cheap
-// pre-filter.
-func ResolveName(name string, exact bool) ([]int, error) {
+// FindName finds the processes name fits in any way, the closest first.
+// Names come from ToolHelp32 (instant, no PowerShell). A command line means
+// reading the process's PEB, which costs more, so only programs that run a
+// script are asked for theirs, and the others only when no process's name or
+// script has the name.
+func FindName(name string) ([]Found, error) {
 	procs, err := procpkg.ListProcessSnapshot()
 	if err != nil {
 		return nil, fmt.Errorf("enumerate processes: %w", err)
 	}
+	l := lookup{name: name, service: procpkg.ServicePID}
+	l.skip, l.nameOnly = windowsCallers(procs)
+	l.pipeline = pipelineMates
+	for _, p := range procs {
+		c := Candidate{PID: p.PID, Names: []string{p.Command}}
+		if runsScripts(p.Command) {
+			c.Cmdline = commandLine(p.PID)
+		}
+		l.candidates = append(l.candidates, c)
+	}
+	found := l.find()
+	if !slices.ContainsFunc(found, func(f Found) bool { return f.Fit.Explains() && f.Fit.ByName() }) {
+		for i, c := range l.candidates {
+			if c.Cmdline == "" && !l.skip[c.PID] && !l.nameOnly[c.PID] {
+				l.candidates[i].Cmdline = commandLine(c.PID)
+			}
+		}
+		found = l.find()
+	}
+	if len(found) == 0 {
+		return nil, NameNotFound(name)
+	}
+	return found, nil
+}
 
-	lowerName := strings.ToLower(name)
-	skip, nameOnly := callerChain()
-	// So is witr's own console host: the conhost.exe Windows starts for a
-	// console program that got a console of its own.
+// commandLine is pid's command line, "" where Windows denies it (a service's,
+// for a user).
+func commandLine(pid int) string {
+	info, err := procpkg.GetProcessDetailedInfo(pid)
+	if err != nil {
+		return ""
+	}
+	return info.CommandLine
+}
+
+// runsScripts reports whether a program is an interpreter or a shell.
+func runsScripts(exe string) bool {
+	switch firstProgram([]string{exe}) {
+	case "python", "node", "ruby", "perl", "cmd", "powershell", "pwsh",
+		"sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "mksh", "csh", "tcsh", "nu", "elvish", "xonsh":
+		return true
+	}
+	return false
+}
+
+// windowsCallers is callerChain with witr's own console host: the conhost.exe
+// Windows starts for a console program that got a console of its own.
+func windowsCallers(procs []model.Process) (skip, nameOnly map[int]bool) {
+	skip, nameOnly = callerChain()
 	self := os.Getpid()
 	for _, p := range procs {
 		if p.PPID == self && strings.EqualFold(p.Command, "conhost.exe") {
 			skip[p.PID] = true
 		}
 	}
+	return skip, nameOnly
+}
 
-	// Pass 1: name-only match against the executable basename. This is
-	// equivalent to what `Get-CimInstance Win32_Process | Select Name`
-	// returned and covers the typical `witr chrome.exe` case.
-	var pids []int
-	var nameMatched bool
+// resolveExact finds processes whose whole name is name, or when there are
+// none, those with it as a whole argument, as on every OS. "-x notepad" finds
+// notepad.exe, as typing it at a prompt does.
+func resolveExact(name string) ([]int, error) {
+	procs, err := procpkg.ListProcessSnapshot()
+	if err != nil {
+		return nil, fmt.Errorf("enumerate processes: %w", err)
+	}
+	lower := strings.ToLower(name)
+	skip, nameOnly := windowsCallers(procs)
+	var byName, byCmdline []int
 	for _, p := range procs {
-		if skip[p.PID] {
-			continue
-		}
-		exeLower := strings.ToLower(p.Command)
-		var match bool
-		if exact {
-			// "-x notepad" finds notepad.exe, as typing it at a prompt does.
-			match = exeLower == lowerName || exeLower == lowerName+".exe"
-		} else {
-			match = strings.Contains(exeLower, lowerName)
-		}
-		if match {
-			pids = append(pids, p.PID)
-			nameMatched = true
+		if exe := strings.ToLower(p.Command); !skip[p.PID] && (exe == lower || exe == lower+".exe") {
+			byName = append(byName, p.PID)
 		}
 	}
-	if nameMatched {
-		return pids, nil
-	}
-
-	// A service goes by its own name and the one the Services console shows,
-	// which its program often doesn't have: Spooler runs spoolsv.exe.
-	if pid := procpkg.ServicePID(name); pid > 0 && !skip[pid] {
-		return []int{pid}, nil
-	}
-
-	// Pass 2: cmdline match. Resolving the command line on Windows requires
-	// reading each candidate's PEB, which is more expensive than the snapshot
-	// scan. Only do it when the names gave nothing, and bound the
-	// work by skipping witr's callers.
-	for _, p := range procs {
-		if skip[p.PID] || nameOnly[p.PID] {
-			continue
-		}
-		// Best-effort PEB read; if denied (e.g. SYSTEM-owned), skip.
-		info, err := procpkg.GetProcessDetailedInfo(p.PID)
-		if err != nil {
-			continue
-		}
-		cmdLower := strings.ToLower(info.CommandLine)
-		var match bool
-		if exact {
-			match = MatchesExactToken(cmdLower, lowerName) ||
-				!strings.HasSuffix(lowerName, ".exe") && MatchesExactToken(cmdLower, lowerName+".exe")
-		} else {
-			match = strings.Contains(cmdLower, lowerName)
-		}
-		if match {
-			pids = append(pids, p.PID)
+	if len(byName) == 0 {
+		for _, p := range procs {
+			if skip[p.PID] || nameOnly[p.PID] {
+				continue
+			}
+			line := strings.ToLower(commandLine(p.PID))
+			if MatchesExactToken(line, lower) || !strings.HasSuffix(lower, ".exe") && MatchesExactToken(line, lower+".exe") {
+				byCmdline = append(byCmdline, p.PID)
+			}
 		}
 	}
-
-	if len(pids) == 0 {
-		return nil, NotFound("no process found matching: %s", name)
-	}
-	return pids, nil
+	return mergeExact(name, procpkg.ServicePID(name), byName, byCmdline)
 }

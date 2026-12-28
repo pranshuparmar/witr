@@ -1,0 +1,12 @@
+no running process or service named "mai"
+
+4 processes mention it on their command lines:
+  systemd[0m ([90mpid 1[0m)[95m → [0m[92mpostgres[0m ([90mpid 2010[0m)[95m → [0m[92mpostgres[0m ([90mpid 2011, 2012, 2013[0m)
+    pid 2010: …/bin/postgres -D /var/lib/postgresql/16/main
+    pid 2011, 2012, 2013: 16/main:
+
+If that's what you mean, run:
+  witr --pid <pid>
+
+Or explain every one:
+  witr all mai

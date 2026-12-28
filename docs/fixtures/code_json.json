@@ -124,6 +124,7 @@
       "Cmdline": "/usr/share/code/code --type=extensionHost"
     }
   ],
+  "MatchedBy": "name",
   "SocketInfo": null,
   "ResourceContext": null,
   "FileContext": null

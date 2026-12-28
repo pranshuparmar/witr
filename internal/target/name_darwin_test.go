@@ -74,3 +74,33 @@ func ownPSListed(t *testing.T, named int) int {
 	}
 	return 0
 }
+
+// A macOS app is called by its bundle's name, whatever its program is called,
+// and a folder on a program's path is no name of it.
+func TestFindNameAppAndPath(t *testing.T) {
+	id := strconv.Itoa(os.Getpid())
+	dir := filepath.Join(t.TempDir(), "witrfolder"+id, "Witr App"+id+".app", "Contents", "MacOS")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pid := startNamed(t, dir, "witrmain"+id).Process.Pid
+	for name, want := range map[string]Fit{
+		"witr app" + id:       IsName,
+		"witrmain" + id:       IsName,
+		"witrfolder" + id:     Argument,
+		"itrfolder" + id[:2]:  InCommandLine,
+		"witrmain" + id + "x": NoFit,
+	} {
+		got := NoFit
+		resolveUntil("witrmain"+id, false, func(p []int) bool { return slices.Contains(p, pid) })
+		found, _ := FindName(name)
+		for _, f := range found {
+			if f.PID == pid {
+				got = f.Fit
+			}
+		}
+		if got != want {
+			t.Errorf("FindName(%q) fits %q, want %q", name, got, want)
+		}
+	}
+}

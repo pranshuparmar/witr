@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -578,18 +579,20 @@ func printDivider(w io.Writer, t model.Target, colorEnabled bool, needsNewline b
 
 // jsonErrorEntry returns a JSON string representing a failed target lookup.
 func jsonErrorEntry(t model.Target, errMsg string) string {
-	return jsonMatchEntry(t, errMsg, nil)
+	return jsonMatchEntry(t, errMsg, nil, nil)
 }
 
-// jsonMatchEntry is a failed lookup of an ambiguous target: matches lists the
-// candidates, so a script can re-run against the one it wants.
-func jsonMatchEntry(t model.Target, errMsg string, matches any) string {
+// jsonMatchEntry is a failed lookup. For an ambiguous target matches lists the
+// candidates, so a script can re-run against the one it wants; near lists the
+// programs a name fits less closely than those, or not closely enough.
+func jsonMatchEntry(t model.Target, errMsg string, matches any, near []model.NearMatch) string {
 	type errorEntry struct {
-		Target  model.Target
-		Error   string
-		Matches any `json:",omitempty"`
+		Target      model.Target
+		Error       string
+		Matches     any               `json:",omitempty"`
+		NearMatches []model.NearMatch `json:",omitempty"`
 	}
-	data, _ := output.MarshalJSON(errorEntry{Error: errMsg, Target: t, Matches: matches})
+	data, _ := output.MarshalJSON(errorEntry{Error: errMsg, Target: t, Matches: matches, NearMatches: near})
 	return data
 }
 
@@ -625,14 +628,14 @@ func emitJSONResult(outw io.Writer, t model.Target, jsonStr string, err error, m
 var (
 	resolveTarget      = target.Resolve
 	groupMatches       = target.Group
+	findName           = target.FindName
+	groupNamed         = target.GroupNamed
 	publishedContainer = procpkg.PublishedContainer
 )
 
 // processTarget handles resolving and rendering a single target.
 // Returns the exit code for this target.
 func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, flags appFlags, multiMode bool, jsonResults *[]string) int {
-	colorEnabled := useColor(flags, outw)
-
 	if err := target.Validate(t); err != nil {
 		reportFailure(cmd, outp, t, err.Error(), errorWithHint(err), flags, multiMode, jsonResults)
 		return ExitInvalidInput
@@ -640,6 +643,10 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 
 	if t.Type == model.TargetContainer {
 		return processContainerTarget(cmd, outw, outp, t, flags, multiMode, jsonResults)
+	}
+
+	if t.Type == model.TargetName && !flags.exact {
+		return processName(cmd, outw, outp, t, flags, multiMode, jsonResults)
 	}
 
 	pids, err := resolveTarget(t, flags.exact)
@@ -677,24 +684,46 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 	if target.NeedsGroup(t, pids) {
 		groups := groupMatches(t, pids)
 		if len(groups) > 1 {
-			if flags.json {
-				matches := processMatches(groups)
-				emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches), multiMode, jsonResults)
-			} else {
-				hint := "witr --pid <pid>"
-				if flags.env {
-					hint = "witr --pid <pid> --env"
-				}
-				printMultiMatch(outp, groups, colorEnabled, hint, allHint(t, flags.exact, flags.env))
-			}
-			return ExitInvalidInput
+			return reportChoices(outw, outp, t, groups, nil, flags, multiMode, jsonResults)
 		}
 		pid = groups[0].Process.PID
 		under = underMatches(groups[0], flags.json)
 	}
+	return explainProcess(cmd, outw, outp, t, pid, model.Result{AlsoMatched: under}, flags, multiMode, jsonResults)
+}
 
+// processName explains the process a name fits closest. Programs it fits less
+// closely are named beside it; ones that only mention the name, on their
+// command line or inside a longer word, answer nothing: the lookup fails and
+// names them.
+func processName(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, flags appFlags, multiMode bool, jsonResults *[]string) int {
+	name := strings.TrimSpace(t.Value)
+	found, err := findName(name)
+	if err != nil {
+		return handleResolveError(cmd, outw, outp, t, err, flags, multiMode, jsonResults)
+	}
+	answers := target.Answers(found)
+	if len(answers) == 0 {
+		return reportMentions(cmd, outw, outp, t, target.Matching(found), flags, multiMode, jsonResults)
+	}
+	best, others := target.Closest(groupNamed(name, answers))
+	near := nearMatches(others, flags.json)
+	if len(best) > 1 {
+		return reportChoices(outw, outp, t, best, near, flags, multiMode, jsonResults)
+	}
+	pid := best[0].Process.PID
+	how := model.Result{AlsoMatched: underMatches(best[0], flags.json), MatchedBy: best[0].Fit.String(), NearMatches: near}
+	if best[0].Fit == target.Argument {
+		how.MatchedArgument = target.MatchedArgument(name, procpkg.GetCmdline(pid))
+	}
+	return explainProcess(cmd, outw, outp, t, pid, how, flags, multiMode, jsonResults)
+}
+
+// explainProcess explains pid, which answers t; how says how t matched it, in
+// the fields of a result that are about that.
+func explainProcess(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, how model.Result, flags appFlags, multiMode bool, jsonResults *[]string) int {
 	if flags.env {
-		return renderEnv(cmd, outw, outp, t, pid, under, flags, multiMode, jsonResults)
+		return renderEnv(cmd, outw, outp, t, pid, how, flags, multiMode, jsonResults)
 	}
 
 	var systemdService string
@@ -721,14 +750,20 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 		res.ResolvedTarget = strings.TrimSuffix(systemdService, ".service")
 	}
 
-	res.AlsoMatched = under
+	setMatched(&res, how)
 	addSocketInfo(&res, t)
 	return renderResult(outw, res, flags, multiMode, jsonResults)
 }
 
-// renderEnv shows the environment of process pid, for --env; under holds the
-// target's other matches that belong to it.
-func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, under []model.ProcessMatch, flags appFlags, multiMode bool, jsonResults *[]string) int {
+// setMatched copies to res how its target matched the process.
+func setMatched(res *model.Result, how model.Result) {
+	res.AlsoMatched, res.NearMatches = how.AlsoMatched, how.NearMatches
+	res.MatchedBy, res.MatchedArgument = how.MatchedBy, how.MatchedArgument
+}
+
+// renderEnv shows the environment of process pid, for --env; how is as in
+// explainProcess.
+func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, how model.Result, flags appFlags, multiMode bool, jsonResults *[]string) int {
 	procInfo, err := procpkg.ReadProcess(pid)
 	if err != nil {
 		return reportError(cmd, outp, t, err, flags, multiMode, jsonResults)
@@ -743,7 +778,7 @@ func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.
 
 	// Workers sharing a port's socket are "orphaned" when their master exited,
 	// which only the ancestry shows.
-	if len(under) > 0 && under[0].SharesSocket {
+	if under := how.AlsoMatched; len(under) > 0 && under[0].SharesSocket {
 		if chain, err := procpkg.ResolveAncestry(pid); err == nil && len(chain) > 0 {
 			procInfo.ParentExited = chain[len(chain)-1].ParentExited
 		}
@@ -752,9 +787,8 @@ func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.
 		Target:   t,
 		Process:  procInfo,
 		Ancestry: []model.Process{procInfo},
-
-		AlsoMatched: under,
 	}
+	setMatched(&resEnv, how)
 
 	if flags.json {
 		jsonStr, err := output.ToEnvJSON(resEnv)
@@ -1002,26 +1036,109 @@ func underMatches(g target.Match, cmdlines bool) []model.ProcessMatch {
 	return out
 }
 
-func printMultiMatch(outp output.Printer, groups []target.Match, colorEnabled bool, hint, allHint string) {
-	outp.Printf("Multiple matching processes found:\n\n")
-	for i, g := range groups {
-		m := describeMatch(g.Process.PID)
-		under := output.UnderMatch(underMatches(g, false))
-		if colorEnabled {
-			outp.Printf("[%d] %s%s%s (%spid %d%s)%s\n    %s\n",
-				i+1, output.ColorGreen, m.Command, output.ColorReset,
-				output.ColorDim, m.PID, output.ColorReset, under,
-				output.CommandLine(m.Cmdline))
-		} else {
-			outp.Printf("[%d] %s (pid %d)%s\n    %s\n", i+1, m.Command, m.PID, under, output.CommandLine(m.Cmdline))
+// nearMatches are the programs a name fits less closely than the answer. Only
+// JSON carries their command lines.
+func nearMatches(groups []target.Match, cmdlines bool) []model.NearMatch {
+	var out []model.NearMatch
+	for _, g := range groups {
+		m := model.NearMatch{PID: g.Process.PID, Command: g.Process.Command, MatchedBy: g.Fit.String()}
+		if cmdlines {
+			m.Cmdline = procpkg.GetCmdline(m.PID)
 		}
+		out = append(out, m)
 	}
-	outp.Printf("\nRe-run with:\n")
-	outp.Printf("  %s\n", hint)
-	if allHint != "" {
-		outp.Printf("\nOr explain every match:\n")
-		outp.Printf("  %s\n", allHint)
+	return out
+}
+
+// chainsOf is what started each of pids, from the top down to itself, for a
+// list of them.
+func chainsOf(pids []int) [][]model.Process {
+	defer batch.Begin()() // most have the same processes above them
+	procpkg.Prefetch(pids, false)
+	out := make([][]model.Process, len(pids))
+	for i, pid := range pids {
+		chain, err := procpkg.ResolveAncestry(pid)
+		if err != nil || len(chain) == 0 {
+			m := describeMatch(pid)
+			chain = []model.Process{{PID: pid, Command: m.Command, Cmdline: m.Cmdline}}
+		}
+		out[i] = chain
 	}
+	return out
+}
+
+// reportChoices lists the programs that answer t equally well, for the user
+// to pick from, and names those a name fits less closely.
+func reportChoices(outw io.Writer, outp output.Printer, t model.Target, groups []target.Match, near []model.NearMatch, flags appFlags, multiMode bool, jsonResults *[]string) int {
+	if flags.json {
+		matches := processMatches(groups)
+		emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches, near), multiMode, jsonResults)
+		return ExitInvalidInput
+	}
+	pids := make([]int, len(groups))
+	for i, g := range groups {
+		pids[i] = g.Process.PID
+	}
+	var list []output.Listed
+	for i, chain := range chainsOf(pids) {
+		list = append(list, output.Choice(chain, underMatches(groups[i], false)))
+	}
+	pick := "witr --pid <pid>"
+	if flags.env {
+		pick += " --env"
+	}
+	output.PrintChoices(outp, list, near, pick, allHint(t, flags.exact, flags.env), useColor(flags, outw))
+	return ExitInvalidInput
+}
+
+// reportMentions reports a name that nothing running has, with the processes
+// that only mention it and how to explain them.
+func reportMentions(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, mentions []target.Found, flags appFlags, multiMode bool, jsonResults *[]string) int {
+	name := strings.TrimSpace(t.Value)
+	msg := target.NameNotFound(name).Error()
+	if flags.json {
+		var near []model.NearMatch
+		for _, f := range mentions {
+			m := describeMatch(f.PID)
+			near = append(near, model.NearMatch{PID: m.PID, Command: m.Command, Cmdline: m.Cmdline, MatchedBy: f.Fit.String()})
+		}
+		emitJSON(outw, jsonMatchEntry(t, msg, nil, near), multiMode, jsonResults)
+		return ExitNotFound
+	}
+	pids := make([]int, len(mentions))
+	for i, f := range mentions {
+		pids[i] = f.PID
+	}
+	inName := mentions[0].Fit.ByName()
+	var list []output.Listed
+	for _, chain := range chainsOf(pids) {
+		argument := ""
+		if !inName {
+			argument = target.MentionIn(name, chain[len(chain)-1].Cmdline)
+		}
+		list = append(list, output.Mention(chain, name, argument))
+	}
+	// As reportFailure: several targets have their failures on stdout, in
+	// their own sections.
+	if multiMode {
+		outp.Printf("Error: ")
+	} else {
+		outw = stderrOf(cmd)
+		outp = output.NewPrinter(outw)
+	}
+	outp.Printf("%s\n\n", msg)
+	output.PrintMentions(outp, list, inName, flags.env, allHint(t, false, flags.env), useColor(flags, outw))
+	return ExitNotFound
+}
+
+// stderrOf is stderr for a Printer, which makes safe what it prints but keeps
+// witr's own colors.
+func stderrOf(cmd *cobra.Command) io.Writer {
+	w := cmd.ErrOrStderr()
+	if safe, ok := w.(output.SafeTerminalWriter); ok {
+		return safe.W
+	}
+	return w
 }
 
 func printContainerMultiMatch(outp output.Printer, matches []*model.ContainerMatch, colorEnabled bool) {
@@ -1195,7 +1312,7 @@ func processContainerTarget(cmd *cobra.Command, outw io.Writer, outp output.Prin
 
 	if len(matches) > 1 {
 		if flags.json {
-			emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple containers matched (%d results)", len(matches)), matches), multiMode, jsonResults)
+			emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple containers matched (%d results)", len(matches)), matches, nil), multiMode, jsonResults)
 		} else {
 			printContainerMultiMatch(outp, matches, colorEnabled)
 		}
@@ -1276,7 +1393,7 @@ func explainContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 		if pid == 0 {
 			return reportCode(cmd, outp, t, fmt.Sprintf("container %s has no process visible from here", match.Name), ExitNotFound, flags, multiMode, jsonResults)
 		}
-		return renderEnv(cmd, outw, outp, t, pid, nil, flags, multiMode, jsonResults)
+		return renderEnv(cmd, outw, outp, t, pid, model.Result{}, flags, multiMode, jsonResults)
 	}
 	procpkg.EnrichContainer(match)
 	if pid == 0 {

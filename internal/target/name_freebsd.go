@@ -5,7 +5,6 @@ package target
 import (
 	"fmt"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -28,84 +27,52 @@ func isValidServiceLabel(label string) bool {
 // maxComLen is the longest name FreeBSD keeps for a process (MAXCOMLEN).
 const maxComLen = 19
 
-// ResolveName finds processes by name, and by command line only when no
-// process has that name, as on every OS.
-func ResolveName(name string, exact bool) ([]int, error) {
-	var byName, byCmdline []int
-
-	lowerName := strings.ToLower(name)
-	skip, nameOnly := callerChain()
-
+// FindName finds the processes name fits in any way, the closest first.
+func FindName(name string) ([]Found, error) {
 	rows, err := nameRows()
 	if err != nil {
 		return nil, err
 	}
+	l := lookup{name: name, service: func(name string) int {
+		pid, _ := resolveRcServicePID(name)
+		return pid
+	}}
+	l.skip, l.nameOnly = callerChain()
+	l.pipeline = pipelineMates
 	for _, r := range rows {
-		pid := r.pid
+		l.candidates = append(l.candidates, Candidate{PID: r.pid, Names: []string{r.comm}, Cmdline: r.args})
+	}
+	found := l.find()
+	if len(found) == 0 {
+		return nil, NameNotFound(name)
+	}
+	return found, nil
+}
+
+// resolveExact finds processes whose whole name is name, or when there are
+// none, those with it as a whole argument, as on every OS.
+func resolveExact(name string) ([]int, error) {
+	rows, err := nameRows()
+	if err != nil {
+		return nil, err
+	}
+	var byName, byCmdline []int
+	lower := strings.ToLower(name)
+	skip, nameOnly := callerChain()
+	for _, r := range rows {
 		// Prevent matching the PID itself as a name
-		if lowerName == strconv.Itoa(pid) {
+		if lower == strconv.Itoa(r.pid) || skip[r.pid] {
 			continue
 		}
-		if skip[pid] {
-			continue
-		}
-
-		comm := strings.ToLower(r.comm)
-		args := strings.ToLower(r.args)
-
-		// Match against command name
-		var match bool
-		if exact {
-			match = r.namedExactly(lowerName)
-		} else {
-			match = strings.Contains(OwnName(comm), lowerName)
-		}
-		if match {
-			byName = append(byName, pid)
-			continue
-		}
-		if nameOnly[pid] {
-			continue
-		}
-		if exact {
-			match = MatchesExactToken(args, lowerName)
-		} else {
-			match = strings.Contains(args, lowerName)
-		}
-		if match {
-			byCmdline = append(byCmdline, pid)
+		switch {
+		case r.namedExactly(lower):
+			byName = append(byName, r.pid)
+		case !nameOnly[r.pid] && MatchesExactToken(strings.ToLower(r.args), lower):
+			byCmdline = append(byCmdline, r.pid)
 		}
 	}
-	procPIDs := byName
-	if len(procPIDs) == 0 {
-		procPIDs = byCmdline
-	}
-
-	// Service detection (rc.d)
 	servicePID, _ := resolveRcServicePID(name)
-
-	// Merge and dedupe matches, keeping service PID first.
-	seen := map[int]bool{}
-	var procUnique []int
-	for _, pid := range procPIDs {
-		if pid == servicePID || seen[pid] {
-			continue
-		}
-		seen[pid] = true
-		procUnique = append(procUnique, pid)
-	}
-	sort.Ints(procUnique)
-
-	var pids []int
-	if servicePID > 0 {
-		pids = append(pids, servicePID)
-	}
-	pids = append(pids, procUnique...)
-
-	if len(pids) == 0 {
-		return nil, nameNotFound(name)
-	}
-	return pids, nil
+	return mergeExact(name, servicePID, byName, byCmdline)
 }
 
 // nameRow is one process's name (untruncated where its first argument shows

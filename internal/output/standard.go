@@ -158,6 +158,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	// ancestry already shows (JSON keeps it).
 	out.Println("")
 	printAlsoMatched(out, r, colorEnabled)
+	printMatched(out, r, colorEnabled)
 	if proc.User != "" && proc.User != "unknown" {
 		user := proc.User + integrityNote(proc.IntegrityLevel)
 		if colorEnabled {

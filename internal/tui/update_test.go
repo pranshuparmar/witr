@@ -1444,8 +1444,9 @@ func TestInitialNameOpensOnANameMatch(t *testing.T) {
 	}{
 		{"witre2e-leaf", 12}, // named so exactly
 		{"Witre2e-Leaf", 12}, // case doesn't matter
-		{"leaf", 11},         // no exact name: the first name that contains it
-		{"300", 10},          // no name matches: the first row, as before
+		{"leaf", 12},         // a whole word of its name
+		{"lea", 11},          // both names have it: the first row
+		{"300", 12},          // its argument, which sh only mentions
 	} {
 		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 		m = m.withTargets([]model.Target{{Type: model.TargetName, Value: tc.name}}, false)

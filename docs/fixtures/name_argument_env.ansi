@@ -1,0 +1,7 @@
+[94mProcess[0m     : [92mnode[0m ([90mpid 2400[0m)
+[94mAlso matched[0m: 1 esbuild process under it (pid 2455)
+[94mCommand[0m     : node /home/pranshu/projects/shop/node_modules/.bin/vite
+[94mEnvironment[0m :
+  NODE_ENV=development
+  VITE_API_URL=http://localhost:8080
+  PATH=/usr/local/bin:/usr/bin:/bin

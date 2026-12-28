@@ -16,5 +16,6 @@
       "PID": 14233,
       "Command": "node"
     }
-  ]
+  ],
+  "MatchedBy": "name"
 }

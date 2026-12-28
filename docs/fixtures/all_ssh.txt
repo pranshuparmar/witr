@@ -1,0 +1,4 @@
+systemd (pid 1) → ? (original parent exited) → rsync (pid 27310) → ssh (pid 27311)
+systemd (pid 1) → sshd (pid 711)
+systemd (pid 1) → sshd (pid 711) → sshd (pid 40122)
+systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140)

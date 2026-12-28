@@ -209,6 +209,7 @@
     }
   },
   "Warnings": null,
+  "MatchedBy": "name",
   "SocketInfo": null,
   "ResourceContext": {
     "EnergyImpact": "Low",

@@ -44,7 +44,7 @@ func TestJSONContract(t *testing.T) {
 	var snap model.Snapshot
 	contractFill(reflect.ValueOf(&snap).Elem())
 	base := snap.Results[0]
-	base.AlsoMatched = nil // witr all explains each match itself
+	base.AlsoMatched, base.MatchedBy, base.MatchedArgument, base.NearMatches = nil, "", "", nil // witr all explains each match itself
 	result := func(chain ...int) model.Result {
 		r := base
 		r.Ancestry = nil
@@ -74,11 +74,14 @@ func TestJSONContract(t *testing.T) {
 			return output.ContainerFallbackToJSON("container x", &cm, []string{"w"}, []string{"n"}, "note")
 		}},
 		{"failed lookup", func() (string, error) { return jsonErrorEntry(target, "error"), nil }},
+		{"failed lookup of a name some processes mention", func() (string, error) {
+			return jsonMatchEntry(target, "error", nil, []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}), nil
+		}},
 		{"ambiguous process", func() (string, error) {
-			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}), nil
+			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}, []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}), nil
 		}},
 		{"ambiguous container", func() (string, error) {
-			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}), nil
+			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}, nil), nil
 		}},
 		{"witr all --json", all(output.AllStandard)},
 		{"witr all --short --json", all(output.AllShort)},

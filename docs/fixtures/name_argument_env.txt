@@ -1,0 +1,7 @@
+Process     : node (pid 2400)
+Also matched: 1 esbuild process under it (pid 2455)
+Command     : node /home/pranshu/projects/shop/node_modules/.bin/vite
+Environment :
+  NODE_ENV=development
+  VITE_API_URL=http://localhost:8080
+  PATH=/usr/local/bin:/usr/bin:/bin

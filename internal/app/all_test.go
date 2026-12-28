@@ -257,7 +257,8 @@ func TestResolveAllTargetsLeftOutPID(t *testing.T) {
 		return 0
 	}
 
-	only, _, _, errs, code, err := resolveAllTargets(allSpec{pids: []int{1, 2, 99, 301, 5, 7}}, false)
+	found, err := resolveAllTargets(allSpec{pids: []int{1, 2, 99, 301, 5, 7}}, false)
+	only, errs, code := found.only, found.errs, found.code
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,8 @@ func TestResolveAllTargetsLeftOutPID(t *testing.T) {
 	}
 
 	// Without the hidden one, nothing matched is "not found".
-	if _, _, _, _, code, _ := resolveAllTargets(allSpec{pids: []int{2, 301}}, false); code != ExitNotFound {
+	if found, _ := resolveAllTargets(allSpec{pids: []int{2, 301}}, false); found.code != ExitNotFound {
+		code := found.code
 		t.Errorf("kernel process and thread: code %d, want %d", code, ExitNotFound)
 	}
 }
@@ -293,11 +295,13 @@ func TestResolveAllTargetsJobPort(t *testing.T) {
 	portHolders = func(t model.Target, _ bool) ([]int, error) { return holders[t.Value], nil }
 	heldForJob = func(port int) bool { return port != 111 }
 
-	only, jobPorts, _, errs, _, err := resolveAllTargets(allSpec{ports: []int{22, 80}}, false)
+	found, err := resolveAllTargets(allSpec{ports: []int{22, 80}}, false)
+	only, jobPorts, errs := found.only, found.jobPorts, found.errs
 	if err != nil || len(errs) != 0 || !slices.Equal(jobPorts, []int{22, 80}) || !reflect.DeepEqual(only, map[int]bool{math.MaxInt32: true}) {
 		t.Errorf("ports 22 and 80: only %v, job ports %v, errors %v, %v; want the other holder of 80 and both ports", only, jobPorts, errs, err)
 	}
-	only, jobPorts, _, _, _, _ = resolveAllTargets(allSpec{ports: []int{111}}, false)
+	found, _ = resolveAllTargets(allSpec{ports: []int{111}}, false)
+	only, jobPorts = found.only, found.jobPorts
 	if len(jobPorts) != 0 || !reflect.DeepEqual(only, map[int]bool{1: true}) {
 		t.Errorf("a port of PID 1's own: only %v, job ports %v; want just pid 1", only, jobPorts)
 	}

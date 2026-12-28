@@ -1,0 +1,9 @@
+Snapshot    : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+systemd · 4 processes
+  ssh.service      3  sshd
+  session-3.scope  1  ssh
+supervisor · 1 process
+  pm2              1  node
+
+Processes   : 5 of 26 match

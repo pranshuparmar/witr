@@ -21,6 +21,7 @@
         "Command": "nginx",
         "Cmdline": "nginx: worker process"
       }
-    ]
+    ],
+    "MatchedBy": "name"
   }
 ]

@@ -2,6 +2,7 @@ package proc
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -40,6 +41,12 @@ func ScriptArg(interpreter string, args []string) (i int, module, ok bool) {
 		}
 	}
 	return 0, false, false
+}
+
+// TakesValue reports whether an interpreter's option has its value in the
+// next word.
+func TakesValue(interpreter, option string) bool {
+	return slices.Contains(valueOptions[interpreter], option)
 }
 
 // CommandProgram is the program a command line runs: its first word's file

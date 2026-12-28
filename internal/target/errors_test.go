@@ -54,7 +54,7 @@ func TestNameNotFound(t *testing.T) {
 		"security.bsd.see_jail_proc":  `no running process or service named "nginx" that you can see: security.bsd.see_jail_proc=0 hides processes in jails (sudo can check them)`,
 	} {
 		othersHidden = func() string { return setting }
-		err := nameNotFound("nginx")
+		err := NameNotFound("nginx")
 		if err.Error() != want || !errors.Is(err, ErrNotFound) {
 			t.Errorf("%q: %v, want %q (not found)", setting, err, want)
 		}

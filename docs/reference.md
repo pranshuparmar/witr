@@ -16,7 +16,24 @@ The [README](../README.md) covers everyday use. This page has the fine print: ho
 
 ### Names
 
-- witr looks for the name in process names first, and in command lines (a script's name, an argument) only when no process has it.
+witr explains the closest match. From the closest to the least close, upper and lower case being the same:
+
+| `MatchedBy` | The name is | Example |
+|-------------|-------------|---------|
+| `name` | what the process, its program or its service is called, or the script it runs. A version, the script's extension, a login shell's dash and what a server adds about its state don't count | `python` for `python3.12`, `app` or `app.py` for `python3 /srv/app.py`, `postgres` for `postgres: writer` |
+| `name-word` | a whole word of that name, or all of it but a daemon's final d | `code` in `Code Helper`, `bluetooth` in `bluetoothd` |
+| `name-start` | the start of a word of it | `postgr` in `postgres` |
+| `name-part` | inside a word of it | `gres` in `postgres` |
+| `app` | the name of the macOS app that its program is part of, or a word of it | `visual studio code` for a program inside `Visual Studio Code.app` |
+| `container` | in the name of its Podman container | `web` for the program `conmon -n web` runs |
+| `argument` | an argument on its command line or an option's value, or a file or folder one leads to, or a word of the file's name | `checkout` for `java -jar /opt/checkout.jar`, `/srv/app` for `python3 /srv/app/main.py` |
+
+- Several programs that match equally well are listed to pick from (exit `4`). Programs that match less closely are named (`Near matches`), but an argument or a container's name counts only when no process has the name.
+- When the process isn't called that, the report says how it matched (`Matched     : by /opt/checkout.jar on its command line`).
+- A name that is only somewhere else on a command line answers nothing (exit `2`): `node` in `/app/node_modules/esbuild`, a word in the code given to `sh -c` or `python3 -c`, a part of a web address, an option's own name (`sandbox` in `--no-sandbox`) or a part of a dotted name or a list with commas it's set to (`--type=node.mojom.Service`). In a longer list with colons, as a Java program's libraries are, a file counts only by its whole name. The message lists the processes that mention it. One or two letters that are only part of a word (`sh` in `crashpad`) are a mention too.
+- Both lists, the one to pick from and the one of mentions, show every process with what started it, as `--short` does, and a line below: its command line, or the part of it with the name. Processes of one program share an entry when the same process started them and the line below is the same. A match that started another one is in that one's entry, and a line about only some of an entry's processes begins with their PIDs (`pid 2400: node …`).
+- In `witr nginx | grep nginx`, the `grep` isn't a match: what reads witr's output, directly or through others, counts only by its own name, and so does what that starts. Where a pipe's other end can't be read (another user's program, or any on Windows), those are the programs the same shell started within two seconds of witr.
+- `witr all <name>` explains every process whose name has it, the closest first, or when there are none, every one whose command line does.
 - `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`).
 - On Linux and FreeBSD, `--exact` also takes the start of a longer name as the kernel keeps it and `ps`, `top` and `pgrep` show it: 15 characters on Linux (`systemd-resolve` for `systemd-resolved`), 19 on FreeBSD.
 
@@ -166,7 +183,8 @@ The README's [JSON Output](../README.md#83-json-output) says what is stable. The
 | `--env --json` | `{Target, PID, Process, Command, Env}` |
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Notes, Note}`. Here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}`, and `Note` says why only the container is shown |
 | Several processes of one program | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}` (with `--short`, on the process's own entry). For a port they carry `SharesSocket: true`: workers holding the same socket, left by a server that exited |
-| A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every match, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to |
+| A process found by name | Any of the above, plus `MatchedBy` (see [Names](#names)), `MatchedArgument` when it was an argument, and `NearMatches`: the programs that match less closely, as `{PID, Command, Cmdline, MatchedBy}` (with `--short`, on the process's own entry). With `--exact` there are none of these |
+| A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every program that matches equally well, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to. For a name also `NearMatches`: those that match less closely, or when nothing has the name, those that only mention it (`MatchedBy: "command-line"`, or `name-part`) |
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}` |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |

@@ -12,6 +12,18 @@ type ProcessMatch struct {
 	SharesSocket bool `json:",omitempty"`
 }
 
+// NearMatch is a process a name fits less closely than the one explained, or
+// in a failed lookup, not closely enough to explain it.
+type NearMatch struct {
+	PID     int
+	Command string
+	Cmdline string
+
+	// MatchedBy says how the name fits it, as in Result, or "command-line"
+	// when it is only somewhere on its command line.
+	MatchedBy string
+}
+
 type Result struct {
 	Target         Target
 	ResolvedTarget string
@@ -31,6 +43,19 @@ type Result struct {
 	// the same program: this process started them, directly or through one
 	// another, or for a port they share its socket (SharesSocket).
 	AlsoMatched []ProcessMatch `json:",omitempty"`
+
+	// MatchedBy says how a name that was looked up fits the process, the
+	// closest first: "name" (the process, its program or service, or the
+	// script it runs is called that), "name-word" (a whole word of its name:
+	// code in Code Helper), "name-start" (postgr in postgres), "name-part"
+	// (gres in postgres), "app" (it's part of a macOS app of that name),
+	// "container" (its container's name has it) or "argument"
+	// (MatchedArgument).
+	MatchedBy       string `json:",omitempty"`
+	MatchedArgument string `json:",omitempty"`
+
+	// NearMatches lists the programs the name fits less closely.
+	NearMatches []NearMatch `json:",omitempty"`
 
 	// Container describes the container the process runs in (image, Compose
 	// project and files), when the runtime can be queried.

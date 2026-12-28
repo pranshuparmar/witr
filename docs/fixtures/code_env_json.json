@@ -28,5 +28,6 @@
       "Command": "code",
       "Cmdline": "/usr/share/code/code --type=extensionHost"
     }
-  ]
+  ],
+  "MatchedBy": "name"
 }
