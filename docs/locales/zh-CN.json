@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "已回收 {cmd}（pid {pid}）",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd}（pid {pid}）继续运行，已被 pid {ppid} 收养",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "演练场不提供 shell 补全脚本。请在你自己的机器上运行 {cmd}。",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} 供 AI 智能体使用，演练场不提供。请在你自己的机器上运行。",
     "this machine is simulated": "这台机器是模拟的",
     "terminal input": "终端输入",
     "no processes": "没有进程",

@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "회수됨: {cmd} (pid {pid})",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}): pid {ppid}에 입양되어 계속 실행 중",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "셸 자동 완성 스크립트는 플레이그라운드에 포함되어 있지 않습니다. 실제 머신에서 {cmd} 명령을 실행하세요.",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} 명령은 AI 에이전트용이며 플레이그라운드에 포함되어 있지 않습니다. 실제 머신에서 실행하세요.",
     "this machine is simulated": "시뮬레이션된 머신입니다",
     "terminal input": "터미널 입력",
     "no processes": "프로세스 없음",

@@ -110,6 +110,7 @@ Available Commands:
   all         Explain every running process, or every one that matches
   completion  Generate the autocompletion script for the specified shell
   help        Help about any command
+  skill       Print the guide that teaches an AI agent to use witr
 
 Flags:
   -c, --container strings   container(s) to look up (repeatable)
@@ -192,6 +193,30 @@ Flags:
       --verbose             show extended process information
       --warnings            show only processes with warnings
 `;
+
+// The help of witr skill, which the playground doesn't run (see outside).
+const OUTSIDE_HELP = {
+  skill: `witr skill prints witr's agent skill, a guide for AI coding agents: which command answers which question, how to read the JSON and the exit codes, and how to stop a process through what manages it. It is built into witr, so it describes the version you have and needs no network. An agent can run it, or you can save it where your agent looks for skills.
+
+Usage:
+  witr skill [flags]
+
+Examples:
+
+  # Let an agent read it
+  witr skill
+
+  # Save it as a skill for Claude Code
+  mkdir -p ~/.claude/skills/witr && witr skill > ~/.claude/skills/witr/SKILL.md
+
+  # Explain a process named "skill"
+  witr -- skill
+
+
+Flags:
+  -h, --help   help for skill
+`,
+};
 
 // witr help completion (= witr completion --help), its shells' help, and witr
 // help help, as cobra prints them.
@@ -509,6 +534,7 @@ export class Shell {
       return { output: `${doc}Error: ${errors[0]}\n`, exit: EXIT.INVALID_INPUT };
     }
     if (parsed.command === 'completion') return this.completion(parsed.args, flags, parsed.shell);
+    if (OUTSIDE_HELP[parsed.command]) return this.outside(parsed.command, parsed.args, flags);
     if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
     if (parsed.command === 'all') {
       const { text, exit, pids } = this.engine.runAll(parsed, this.version, this.cwd);
@@ -558,6 +584,14 @@ export class Shell {
     return { output: `${bidi(t('Shell completion scripts aren\'t part of the playground. On your machine, run {cmd}.', { cmd: `${ESC.cyan}witr completion ${shell}${ESC.reset}` }))}\n`, exit: 0 };
   }
 
+  // outside answers for witr skill, which is for an AI agent on a real machine:
+  // its help and usage errors are witr's own.
+  outside(command, args, flags) {
+    if (flags.help) return { output: OUTSIDE_HELP[command], exit: 0 };
+    if (args.length > 0) return { output: `Error: unknown command ${goQuote(args[0])} for ${goQuote(`witr ${command}`)}\n`, exit: EXIT.INVALID_INPUT };
+    return { output: `${bidi(t('{cmd} is for AI agents and isn\'t part of the playground. Run it on your machine.', { cmd: `${ESC.cyan}witr ${command}${ESC.reset}` }))}\n`, exit: 0 };
+  }
+
   // witrHelp mirrors cobra's help command, witr help [command], with witr's
   // RunE: a topic it doesn't know is a usage error.
   witrHelp(args, flags, errors) {
@@ -569,6 +603,7 @@ export class Shell {
     if (topic === 'all') return { output: WITR_ALL_HELP, exit: 0 };
     if (topic === 'help') return { output: HELP_HELP, exit: 0 };
     if (topic === 'completion') return { output: COMPLETION_HELP, exit: 0 };
+    if (Object.hasOwn(OUTSIDE_HELP, topic)) return { output: OUTSIDE_HELP[topic], exit: 0 };
     if (args.length === 2 && args[0] === 'completion' && shells.includes(args[1])) return { output: COMPLETION_SHELL_HELP[args[1]], exit: 0 };
     return { output: `Error: unknown help topic ${goQuote(topic)}; run witr --help for usage\n`, exit: EXIT.INVALID_INPUT };
   }

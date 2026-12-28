@@ -40,3 +40,15 @@ func TestRootVersionMatchesRelease(t *testing.T) {
 		t.Errorf("VERSION = %q, want %q (internal/version/VERSION)", got, want)
 	}
 }
+
+// The agent skill, which `witr skill` prints, says which version it describes.
+// A test beside it keeps the plugin's copy the same.
+func TestSkillVersionMatchesRelease(t *testing.T) {
+	data, err := os.ReadFile("../skill/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "This skill describes witr " + strings.TrimSpace(embedded) + ". "; !strings.Contains(string(data), want) {
+		t.Errorf("internal/skill/SKILL.md doesn't say %q; update it and plugins/witr/skills/witr/SKILL.md", want)
+	}
+}

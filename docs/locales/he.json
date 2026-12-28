@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "{cmd} (pid {pid}) נאסף",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}) ממשיך לרוץ, ואומץ על ידי pid {ppid}",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "סקריפטים של השלמה אוטומטית למעטפת אינם חלק מסביבת ההתנסות. במחשב שלכם, הריצו {cmd}.",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} מיועדת לסוכני AI ואינה חלק מסביבת ההתנסות. הריצו אותה במחשב שלכם.",
     "this machine is simulated": "המכונה הזו מדומה",
     "terminal input": "קלט הטרמינל",
     "no processes": "אין תהליכים",

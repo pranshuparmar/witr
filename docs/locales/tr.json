@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "{cmd} (pid {pid}) toplandı",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}) çalışmaya devam ediyor; onu pid {ppid} sahiplendi",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "Kabuk tamamlama betikleri deneme alanında yok. Kendi makinenizde {cmd} komutunu çalıştırın.",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} yapay zekâ ajanları içindir ve deneme alanında yok. Kendi makinenizde çalıştırın.",
     "this machine is simulated": "bu makine simüle ediliyor",
     "terminal input": "terminal girişi",
     "no processes": "süreç yok",

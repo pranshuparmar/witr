@@ -1774,6 +1774,46 @@
         ".txt"
       ],
       "kind": "usage",
+      "line": "witr help skill",
+      "name": "usage_help_skill",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr skill --help",
+      "name": "usage_skill_help",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr skill nginx",
+      "name": "usage_skill_argument",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr skill --json",
+      "name": "usage_skill_flag",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
       "line": "witr --version",
       "name": "usage_version",
       "world": "webbox"

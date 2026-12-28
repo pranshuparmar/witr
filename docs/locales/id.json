@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "{cmd} (pid {pid}) dibersihkan",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}) tetap berjalan, diadopsi oleh pid {ppid}",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "Skrip pelengkapan otomatis shell tidak tersedia di playground. Di mesin Anda, jalankan {cmd}.",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} ditujukan untuk agen AI dan tidak tersedia di playground. Jalankan di mesin Anda.",
     "this machine is simulated": "ini mesin simulasi",
     "terminal input": "input terminal",
     "no processes": "tidak ada proses",

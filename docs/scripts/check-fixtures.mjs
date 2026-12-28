@@ -102,6 +102,13 @@ for (const [grouped, spelled] of [
   check(`${grouped} vs ${spelled}`, b.output, a.output, b.exit, a.exit, a.action);
 }
 
+// After --, a word that is also one of witr's commands is a name.
+for (const name of ['all', 'skill', 'completion', 'help']) {
+  const golden = shell('webbox').exec('witr nosuchname');
+  const r = shell('webbox').exec(`witr -- ${name}`);
+  check(`witr -- ${name}`, golden.output.replaceAll('nosuchname', name), r.output, golden.exit, r.exit, r.action);
+}
+
 console.log(`\n${failed === 0 ? '✓' : '✗'} fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
 

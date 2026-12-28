@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "{cmd} (pid {pid}) を回収しました",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}) は pid {ppid} に引き取られて動き続けます",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "シェル補完スクリプトはプレイグラウンドには含まれていません。お使いのマシンで {cmd} を実行してください。",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} は AI エージェント向けで、プレイグラウンドには含まれていません。お使いのマシンで実行してください。",
     "this machine is simulated": "このマシンはシミュレーションです",
     "terminal input": "ターミナル入力",
     "no processes": "プロセスがありません",

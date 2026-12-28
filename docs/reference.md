@@ -36,6 +36,7 @@ witr explains the closest match. From the closest to the least close, upper and 
 - `witr all <name>` explains every process whose name has it, the closest first, or when there are none, every one whose command line does.
 - `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`). When no program is called that, it takes a macOS app's name for its main program: `visual studio code` for `Code`.
 - On Linux and FreeBSD, `--exact` also takes the start of a longer name as the kernel keeps it and `ps`, `top` and `pgrep` show it: 15 characters on Linux (`systemd-resolve` for `systemd-resolved`), 19 on FreeBSD.
+- The first word is one of witr's commands when it is `all`, `skill`, `completion` or `help`. After `--` it's a name: `witr -- all`, or `witr --exact --json -- skill`. `witr all skill` needs none, since `witr all` has no commands of its own.
 
 ### Several matches of one program
 

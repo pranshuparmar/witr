@@ -1573,6 +1573,10 @@ func usageCases() []usageCase {
 		{"usage_completion_bash_help", []string{"completion", "bash", "-h"}},
 		{"usage_completion", []string{"completion"}},
 		{"usage_completion_shell", []string{"completion", "tcsh"}},
+		{"usage_help_skill", []string{"help", "skill"}},
+		{"usage_skill_help", []string{"skill", "--help"}},
+		{"usage_skill_argument", []string{"skill", "nginx"}},
+		{"usage_skill_flag", []string{"skill", "--json"}},
 		{"usage_version", []string{"--version"}},
 		{"usage_version_false", []string{"--version=false", "--pid", ""}},
 		// Lookups no machine answers.

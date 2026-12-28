@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "{cmd} (pid {pid}) recogido",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}) sigue en ejecución, adoptado por el pid {ppid}",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "Los scripts de autocompletado del shell no forman parte de la zona de pruebas. En tu equipo, ejecuta {cmd}.",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} es para agentes de IA y no forma parte de la zona de pruebas. Ejecútalo en tu equipo.",
     "this machine is simulated": "esta máquina es simulada",
     "terminal input": "entrada de la terminal",
     "no processes": "sin procesos",

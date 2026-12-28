@@ -133,6 +133,16 @@ The script will:
 
 </details>
 
+#### With an AI coding agent
+
+Paste this into your agent (Claude Code, Codex, Cursor and others). It installs witr and learns how to use it:
+
+```text
+Set up witr from https://github.com/pranshuparmar/witr and read its skill.
+```
+
+An agent can't type the password that `sudo` asks for. It can install without one through a package manager such as Homebrew, or with the script and `INSTALL_PREFIX="$HOME/.local"` (see Script Details above). Then `witr skill` prints the guide to read.
+
 ---
 
 ### 2.2 Package Managers
@@ -565,6 +575,47 @@ Remove-Item -Recurse .\witr-zip
 ### 2.4 Run Without Installation
 
 <details>
+<summary><strong>Download the file and run it</strong></summary>
+<br>
+
+witr is a single file that needs nothing else, so you can download it, run it, and delete it when you're done.
+
+**Unix (Linux, macOS, FreeBSD)**
+
+```bash
+OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+ARCH=$(uname -m)
+[ "$ARCH" = "x86_64" ] && ARCH="amd64"
+[ "$ARCH" = "aarch64" ] && ARCH="arm64"
+[ "$ARCH" = "loongarch64" ] && ARCH="loong64"
+case "$ARCH" in i[3-6]86) ARCH="386" ;; armv[6-8]l) ARCH="armv6" ;; esac
+
+curl -fsSL "https://github.com/pranshuparmar/witr/releases/latest/download/witr-${OS}-${ARCH}" -o witr
+chmod +x witr
+./witr --port 8080
+```
+
+The Linux file runs on every distribution, Alpine included. You can also copy it to another Linux machine with the same kind of processor, such as a server without internet access:
+
+```bash
+scp witr user@server:/tmp/witr
+ssh user@server /tmp/witr all --summary
+```
+
+**Windows (PowerShell)**
+
+```powershell
+$Arch = $env:PROCESSOR_ARCHITECTURE.ToLower()
+Invoke-WebRequest -Uri "https://github.com/pranshuparmar/witr/releases/latest/download/witr-windows-$Arch.zip" -OutFile witr.zip
+Expand-Archive witr.zip -DestinationPath witr
+.\witr\witr.exe --port 8080
+```
+
+To check a download before running it, see step 3 of the manual installation in [2.3](#23-source--manual-installation).
+
+</details>
+
+<details>
 <summary><strong>Nix</strong></summary>
 <br>
 
@@ -708,6 +759,8 @@ AI coding agents (Claude Code, Codex, Cursor and others) regularly run into busy
 - **Exit codes** say what happened without parsing any text. Exit code `1` means the process was found and has warnings; it is not a failure of witr. See [8.1 Exit Codes](#81-exit-codes).
 - **Docs for agents:** [llms.txt](llms.txt) lists every page as plain Markdown, and [witr in detail](docs/reference.md) has the exact rules, every JSON shape and what each system hides.
 
+If witr isn't installed yet, [one sentence](#with-an-ai-coding-agent) has your agent install it and read its guide.
+
 Add a short note like this to your project's agent instructions (`AGENTS.md`, `CLAUDE.md` or similar):
 
 ```markdown
@@ -735,6 +788,7 @@ For fuller guidance, install the official skill: it tells an agent which command
 
 - **Claude Code:** run `/plugin marketplace add pranshuparmar/witr`, then `/plugin install witr@witr`.
 - **Other agents that read Agent Skills, or a manual install:** copy [`plugins/witr/skills/witr`](plugins/witr/skills/witr) into the agent's skills folder (for Claude Code, `~/.claude/skills/`).
+- **From witr itself:** `witr skill` prints the guide that matches the witr you have, with no network. An agent can run it, or save it with `witr skill > SKILL.md`. In Windows PowerShell 5.1, whose `>` writes UTF-16, save it with `cmd /c "witr skill > SKILL.md"`.
 
 ---
 
@@ -1239,6 +1293,7 @@ witr keeps no history: storing and comparing snapshots is up to you. The filters
 ```
 
 - **Names:** the closest match wins, from a process, service or script of that name to a part of one. An argument or file on the command line (`witr checkout.jar`) counts only when no process has the name. `witr all <name>` explains every match, the closest first.
+- **A process named like one of witr's own commands** (`all`, `skill`, `completion`, `help`) needs `--` before its name: `witr -- all`. Other flags go before the `--`.
 - **Lists:** `--pid`, `--port` and `--container` also take comma-separated values (`--pid 1234,5678`). `--file` takes one path per flag, since a path may contain a comma.
 - **No target** opens the TUI. In a script, a pipe or CI, or with an output mode such as `--json`, it's an error instead (exit `4`).
 - **Color** is used only in a terminal. `--no-color` or a `NO_COLOR` environment variable turns it off. `--force-color` keeps it in a pipe, for a pager (`witr nginx --force-color | less -R`) or the preview of [fzf or skim](docs/reference.md#fzf-and-skim).
@@ -1272,6 +1327,13 @@ witr keeps no history: storing and comparing snapshots is up to you. The filters
 - An empty value (`--pid "$PID"` with `PID` unset) is an error, never a filter that quietly matches everything.
 - `--container` needs the container's processes to run on this host (Linux, FreeBSD). For a container in a VM (Docker Desktop, macOS, Windows), use `witr --container <name>`.
 - witr itself and kernel threads are left out. Processes that can't be read are listed at the end.
+
+### 7.2 Other commands
+
+| Command | What it does |
+|---------|--------------|
+| `witr skill` | Prints the [guide for AI agents](#official-agent-skill) |
+| `witr completion <shell>` | Prints the completion script for bash, zsh, fish or PowerShell |
 
 ---
 

@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "убран зомби {cmd} (pid {pid})",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}) продолжает работать: его усыновил pid {ppid}",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "Скриптов автодополнения для оболочки в песочнице нет. На своей машине выполните {cmd}.",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} предназначена для ИИ-агентов, и в песочнице её нет. Выполните её на своей машине.",
     "this machine is simulated": "это симулированная машина",
     "terminal input": "поле ввода терминала",
     "no processes": "нет процессов",

@@ -6,7 +6,8 @@
 // lists (pflag StringSlice) and are repeatable.
 //
 // Like cobra, the first word that isn't a flag (or a flag's value) picks a
-// subcommand: `all`, `help` or `completion`; anything else is a process name.
+// subcommand: `all`, `skill`, `help` or `completion`; anything else is a
+// process name.
 
 const BOOL_FLAGS = {
   '--short': 'short', '-s': 'short',
@@ -54,7 +55,7 @@ const ALL_VALUE_FLAGS = {
   '--parent': 'parent',
 };
 
-// help and completion: cobra's own commands.
+// help and completion (cobra's own commands), and skill.
 const HELP_BOOL_FLAGS = { '--help': 'help', '-h': 'help' };
 
 // Targets of the main command; the other value flags of witr all are filters.
@@ -139,7 +140,7 @@ function readCSV(val) {
   }
 }
 
-const SUBCOMMANDS = new Set(['all', 'help', 'completion']);
+const SUBCOMMANDS = new Set(['all', 'skill', 'help', 'completion']);
 
 // tokenize splits a command line into words as a shell does, with quotes.
 // Given home, a word's unquoted leading ~ (alone or before /) becomes home,
@@ -218,9 +219,9 @@ export function parse(tokens) {
     parsed.args = [...(shell ? [shell] : []), ...parsed.targets.map((t) => t.value)];
     return parsed;
   }
-  // witr's flags are its commands' own, none persistent: help knows only
-  // --help.
-  const own = command === 'help';
+  // witr's flags are its commands' own, none persistent: help and skill
+  // know only --help.
+  const own = command !== 'witr';
   const parsed = parseWith(rest, own ? HELP_BOOL_FLAGS : BOOL_FLAGS, own ? {} : VALUE_FLAGS, command);
   if (command !== 'witr') parsed.args = parsed.targets.map((t) => t.value);
   return parsed;

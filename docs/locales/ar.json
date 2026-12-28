@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "حُصدت العملية {cmd} (pid {pid})",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "تواصل العملية {cmd} (pid {pid}) العمل، بعد أن تبنّتها العملية pid {ppid}",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "سكربتات الإكمال التلقائي للصدفة ليست جزءًا من ساحة التجربة. على جهازك، شغّل {cmd}.",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} مخصّص لوكلاء الذكاء الاصطناعي وليس جزءًا من ساحة التجربة. شغّله على جهازك.",
     "this machine is simulated": "هذا الجهاز مُحاكى",
     "terminal input": "إدخال الطرفية",
     "no processes": "لا توجد عمليات",

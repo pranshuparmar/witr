@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "прибрано {cmd} (pid {pid})",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}) працює далі, його всиновив pid {ppid}",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "Скриптів автодоповнення для оболонки в пісочниці немає. На своїй машині виконайте {cmd}.",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} призначено для ШІ-агентів, і в пісочниці її немає. Виконайте її на своїй машині.",
     "this machine is simulated": "ця машина змодельована",
     "terminal input": "поле введення термінала",
     "no processes": "немає процесів",

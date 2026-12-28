@@ -81,3 +81,10 @@ if ($UserPath -notlike "*$InstallDir*") {
 
 Write-Host "`nwitr ($LatestTag) installed successfully!"
 Write-Host "Try running: witr --help"
+
+# For an AI agent that ran this script; versions before 0.6.0 have no guide.
+$Exe = Join-Path $InstallDir "witr.exe"
+try { $HasGuide = (& $Exe --help) -match '^  skill ' } catch { $HasGuide = $false }
+if ($HasGuide) {
+    Write-Host "AI agents: run & `"$Exe`" skill to learn how to use witr"
+}

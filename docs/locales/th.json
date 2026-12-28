@@ -58,6 +58,7 @@
     "reaped {cmd} (pid {pid})": "เก็บกวาด {cmd} (pid {pid}) แล้ว",
     "{cmd} (pid {pid}) keeps running, adopted by pid {ppid}": "{cmd} (pid {pid}) ยังทำงานต่อไป โดยมี pid {ppid} รับเป็นโปรเซสแม่แทน",
     "Shell completion scripts aren't part of the playground. On your machine, run {cmd}.": "สคริปต์เติมคำสั่งอัตโนมัติในเชลล์ไม่มีในเพลย์กราวด์ บนเครื่องของคุณให้รัน {cmd}",
+    "{cmd} is for AI agents and isn't part of the playground. Run it on your machine.": "{cmd} มีไว้สำหรับเอเจนต์ AI และไม่มีในเพลย์กราวด์ ให้รันบนเครื่องของคุณ",
     "this machine is simulated": "เครื่องนี้เป็นเครื่องจำลอง",
     "terminal input": "ช่องพิมพ์คำสั่งในเทอร์มินัล",
     "no processes": "ไม่มีโปรเซส",

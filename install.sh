@@ -180,3 +180,8 @@ for name in $MAN_NAMES; do
 done
 echo "witr installed successfully to $INSTALL_PATH (version: $LATEST, os: $OS, arch: $ARCH)"
 echo "Man pages installed to $INSTALL_MAN_DIR: ${MAN_NAMES//$'\n'/ }"
+
+# For an AI agent that ran this script; versions before 0.6.0 have no guide.
+if "$INSTALL_PATH" help skill >/dev/null 2>&1; then
+    echo "AI agents: run \"$INSTALL_PATH\" skill to learn how to use witr"
+fi
