@@ -112,13 +112,32 @@ func pipeline(witr int, launchers map[int]bool, procs map[int]pipeUser, started 
 			return !from.IsZero() && !at.Before(from) && at.Sub(from) < pipelineSpread
 		})
 	}
+	// What follows such a program (witr nginx | sudo tee nginx.txt | grep nginx)
+	// reads a pipe that nobody is seen to write to, and that what started witr
+	// doesn't read too, as a script's own input.
+	written := map[string]bool{}
+	for _, p := range procs {
+		for _, e := range p.pipes {
+			written[e.ID] = written[e.ID] || e.Write
+		}
+	}
+	readsHidden := func(p pipeUser) bool {
+		return slices.ContainsFunc(p.pipes, func(e procpkg.PipeEnd) bool {
+			return !e.Write && !written[e.ID] && !captured[e.ID]
+		})
+	}
+	hidden := false // the pipeline has a program whose pipes can't be read
 	for more := true; more; {
 		more = false
 		for pid, p := range procs {
-			if mates[pid] || above[pid] || !mates[p.parent] && !reads(p) && (!p.closed || !beside(pid)) {
+			if mates[pid] || above[pid] {
+				continue
+			}
+			if !mates[p.parent] && !reads(p) && (!p.closed && (!hidden || !readsHidden(p)) || !beside(pid)) {
 				continue
 			}
 			mates[pid], more = true, true
+			hidden = hidden || p.closed
 			for _, e := range p.pipes {
 				output[e.ID] = output[e.ID] || e.Write
 			}

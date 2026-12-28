@@ -51,6 +51,16 @@ func TestPipeline(t *testing.T) {
 			witr: proc(shell, 0, w(1, "a")), 40: closed(shell, 10*time.Millisecond),
 			41: closed(shell, -time.Second), 42: closed(shell, time.Minute), 43: closed(1, 0),
 		}, nil, []int{40}},
+		{"witr | sudo tee | cat | grep, and what else the script runs", map[int]process{
+			shell: proc(1, -time.Second, r(0, "in")), witr: proc(shell, 0, r(0, "in"), w(1, "a")), 40: closed(shell, 10*time.Millisecond),
+			41: proc(shell, 20*time.Millisecond, r(0, "b"), w(1, "c")), 42: proc(shell, 30*time.Millisecond, r(0, "c")),
+			43: proc(shell, 40*time.Millisecond, r(0, "in")), // reads the script's own input
+			44: proc(shell, 40*time.Millisecond, r(0, "d")), 45: proc(1, 0, w(1, "d")),
+			46: proc(shell, time.Minute, r(0, "e")), 47: proc(1, 0, r(0, "e")),
+		}, nil, []int{40, 41, 42}},
+		{"witr | grep, and a reader of a pipe nobody is seen to write to", map[int]process{
+			witr: proc(shell, 0, w(1, "a")), 40: proc(shell, 0, r(0, "a")), 41: proc(shell, 0, r(0, "b")),
+		}, nil, []int{40}},
 		{"su alice -c witr | tee, run by root", map[int]process{
 			25: closed(shell, 0), witr: proc(25, time.Second, w(1, "a")), 40: closed(shell, 0), 41: closed(shell, -time.Second),
 		}, []int{25}, []int{40}},
