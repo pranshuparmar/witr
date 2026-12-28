@@ -147,7 +147,10 @@ func TestListLockedFilesFindsHeldLock(t *testing.T) {
 	self := os.Getpid()
 	for _, l := range ListLockedFiles() {
 		if l.PID == self {
-			return // our lock surfaced — resolveLockPath/lockProcessName/statKey exercised
+			if l.Path != f.Name() {
+				t.Errorf("our lock is on %q, want %q", l.Path, f.Name())
+			}
+			return
 		}
 	}
 	t.Errorf("ListLockedFiles did not include a lock held by self (PID %d)", self)

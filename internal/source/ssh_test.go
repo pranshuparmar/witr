@@ -107,6 +107,10 @@ func TestSSHTerminalOfConnection(t *testing.T) {
 	}{
 		{"a login without one", []model.Process{sshd("root", "alice [priv]"), sshd("alice", "alice@notty"), sh, fake, sh}, "SSH session from 10.0.2.2 (alice)"},
 		{"a login with one", []model.Process{sshd("root", "alice [priv]"), sshd("alice", "alice@pts/3"), sh, fake, sh}, "SSH session from 10.0.2.2 (alice@pts/3)"},
+		{"a name with an @, without one", []model.Process{sshd("root", "w2.a@corp.com [priv]"), sshd("w2.a@corp.com", "w2.a@corp.com@notty"), sh, sh}, "SSH session from 10.0.2.2 (w2.a@corp.com)"},
+		{"a name with an @, with two", []model.Process{sshd("root", "w2.a@corp.com [priv]"), sshd("w2.a@corp.com", "w2.a@corp.com@pts/3,pts/4"), sh, sh}, "SSH session from 10.0.2.2 (w2.a@corp.com@pts/3,pts/4)"},
+		{"a name with an @, only forwarding", []model.Process{sshd("root", "w2.a@corp.com [priv]"), sshd("w2.a@corp.com", "w2.a@corp.com"), sh, sh}, "SSH session from 10.0.2.2 (w2.a@corp.com)"},
+		{"sftp, a login without one", []model.Process{sshd("root", "alice [priv]"), sshd("alice", "alice@internal-sftp"), sh, sh}, "SSH session from 10.0.2.2 (alice)"},
 		{"the user's own server", []model.Process{sshd("alice", "alice@ttys003"), sh, sh}, "SSH session from 10.0.2.2 (alice@ttys003)"},
 	} {
 		if got := detectSSH(tc.chain); got == nil || got.Description != tc.want {

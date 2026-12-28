@@ -354,10 +354,8 @@ func readExe(pid int) (path string, deleted bool) {
 	}
 	// A file can itself be named "… (deleted)": it's the one running when
 	// that path is the executable's own file.
-	if named, err := os.Stat(link); err == nil {
-		if running, err := os.Stat(exe); err == nil && os.SameFile(named, running) {
-			return link, false
-		}
+	if running, ok := statID(exe); ok && namesFile(pid, link, running) {
+		return link, false
 	}
 	return trimmed, true
 }

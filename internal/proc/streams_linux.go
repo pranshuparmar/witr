@@ -56,7 +56,7 @@ func readStream(pid, fd int, journal string) Stream {
 		s.Kind = StreamTerminal
 	case stx.Mode&unix.S_IFMT == unix.S_IFREG && openForWriting(pid, fd):
 		s.Kind = StreamFile
-		if namesFile(link, dev, stx.Ino) { // even one named "x (deleted)"
+		if namesFile(pid, link, fileID{dev, stx.Ino}) { // even one named "x (deleted)"
 			s.Path = link
 			break
 		}
@@ -82,14 +82,32 @@ func openForWriting(pid, fd int) bool {
 	return false
 }
 
-// namesFile reports whether path names the file with device dev and inode
-// ino here: a path in another mount namespace may name another file, or none.
-func namesFile(path string, dev, ino uint64) bool {
+// namesFile reports whether path, the kernel's name for a file pid has open,
+// names that file here too: a path in another mount namespace may name another
+// file, or none. Where witr may not look, the kernel's word is taken: the name
+// is right in witr's own namespace, unless it's marked as deleted.
+func namesFile(pid int, path string, file fileID) bool {
+	if !MayLook(path) {
+		own, err := os.Readlink("/proc/self/ns/mnt")
+		theirs, err2 := os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", pid))
+		return err == nil && err2 == nil && own == theirs && !strings.HasSuffix(path, " (deleted)")
+	}
+	id, ok := statID(path)
+	return ok && id == file
+}
+
+// fileID is a file's device and inode.
+type fileID struct{ dev, ino uint64 }
+
+// statID is the file at path, from what the kernel holds
+// (AT_STATX_DONT_SYNC): asked about a process's descriptor or executable
+// under /proc, it never waits for a file system that doesn't answer.
+func statID(path string) (fileID, bool) {
 	var stx unix.Statx_t
 	if unix.Statx(unix.AT_FDCWD, path, unix.AT_STATX_DONT_SYNC, unix.STATX_INO, &stx) != nil {
-		return false
+		return fileID{}, false
 	}
-	return unix.Mkdev(stx.Dev_major, stx.Dev_minor) == dev && stx.Ino == ino
+	return fileID{unix.Mkdev(stx.Dev_major, stx.Dev_minor), stx.Ino}, true
 }
 
 // processRuns reports whether pid's descriptor folder can still be read, so

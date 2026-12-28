@@ -1,7 +1,9 @@
 package proc
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -22,6 +24,61 @@ func TestOthersMounts(t *testing.T) {
 	}
 	if got := othersMounts(mountinfo, 0); !slices.Equal(got, []string{"/home/ann/my disk", "/home/bob/.git"}) {
 		t.Errorf("as root: got %q", got)
+	}
+}
+
+// othersDisk has dir count as another user's FUSE disk for the test.
+func othersDisk(t *testing.T, dir string) {
+	t.Helper()
+	set := func(points []string, read time.Time) (oldPoints []string, oldRead time.Time) {
+		ownView.Lock()
+		defer ownView.Unlock()
+		oldPoints, oldRead = ownView.points, ownView.read
+		ownView.points, ownView.read = points, read
+		return oldPoints, oldRead
+	}
+	points, read := set([]string{dir}, time.Now().Add(time.Hour))
+	t.Cleanup(func() { set(points, read) })
+}
+
+// A file a process has open on another user's FUSE disk is named by the
+// kernel's word alone: looking for it there could hold witr for good.
+func TestNamesFileOthersDisk(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "app.log")
+	mustWrite(t, path, "")
+	pid, other := os.Getpid(), fileID{} // no file is this one, which only a look would tell
+	if id, ok := statID(path); !ok || !namesFile(pid, path, id) || namesFile(pid, path, other) {
+		t.Error("a file witr may look at isn't told by its device and inode")
+	}
+	othersDisk(t, dir)
+	if !namesFile(pid, path, other) {
+		t.Error("witr looked at the file")
+	}
+	if namesFile(pid, path+" (deleted)", other) {
+		t.Error("a file marked as deleted is taken to be there")
+	}
+
+	// In a view of its own, the same path can be another file.
+	cmd := exec.Command("unshare", "-rm", "sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Skip("no unshare")
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	own, _ := os.Readlink("/proc/self/ns/mnt")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if ns, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", cmd.Process.Pid)); err == nil && ns != own {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Skip("no mount namespace (unprivileged user namespaces off?)")
+		}
+	}
+	if namesFile(cmd.Process.Pid, path, other) {
+		t.Error("a path in another mount namespace is taken to name the file here")
 	}
 }
 
@@ -64,15 +121,7 @@ func TestDetectGitInfoOthersDisk(t *testing.T) {
 		{head, "head", "own"},
 		{root, filepath.Base(root), "above"},
 	}
-	ownView.Lock()
-	before, read := ownView.points, ownView.read
-	ownView.points, ownView.read = []string{disk}, time.Now().Add(time.Hour)
-	ownView.Unlock()
-	defer func() {
-		ownView.Lock()
-		ownView.points, ownView.read = before, read
-		ownView.Unlock()
-	}()
+	othersDisk(t, disk)
 	for _, tt := range tests {
 		if repo, branch, _ := detectGitInfo(tt.cwd); repo != tt.repo || branch != tt.branch {
 			t.Errorf("%s: got (%q, %q), want (%q, %q)", tt.cwd, repo, branch, tt.repo, tt.branch)

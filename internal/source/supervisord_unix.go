@@ -80,6 +80,9 @@ func supervisordPrograms(path string) map[string]programLogs {
 // ownedBy reports whether path is a socket, not a link to one, that user
 // owns.
 func ownedBy(path, user string) bool {
+	if !mayLook(path) {
+		return false
+	}
 	st, err := os.Lstat(path)
 	if err != nil || st.Mode().Type() != os.ModeSocket {
 		return false

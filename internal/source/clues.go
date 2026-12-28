@@ -220,8 +220,7 @@ func readClues(env map[string]string) []model.Clue {
 }
 
 // isProgram reports whether file is one. The path is one that a process gave,
-// so it is looked at only where nobody can keep witr waiting for an answer. A
-// variable for tests, as is mayLook.
+// so mayLook is asked first. A variable for tests.
 var isProgram = func(file string) bool {
 	if !mayLook(file) {
 		return false
@@ -230,6 +229,8 @@ var isProgram = func(file string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
+// mayLook is asked before witr looks at a path that a process's environment or
+// title gave: on another user's disk, nobody may answer. A variable for tests.
 var mayLook = procpkg.MayLook
 
 // maxClueValue is how much of a variable's value a clue shows.

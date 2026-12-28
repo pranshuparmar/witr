@@ -175,16 +175,11 @@ func sshTitleTTY(chain []model.Process) string {
 		chain = chain[c.first : c.last+1]
 	}
 	for i := len(chain) - 1; i >= 0; i-- {
-		if !isSSHDaemon(chain[i].Command) {
+		if chain[i].Cmdline == "" || !isSSHDaemon(chain[i].Command) {
 			continue
 		}
-		_, title, _ := strings.Cut(chain[i].Cmdline, ": ")
-		fields := strings.Fields(title)
-		if len(fields) == 0 {
-			continue
-		}
-		if _, tty, ok := strings.Cut(fields[0], "@"); ok && tty != "" && tty != "notty" {
-			return tty
+		if m := titleTerminal.FindStringSubmatch(sshTitle(chain[i])); m != nil && m[2] != "" {
+			return m[1]
 		}
 	}
 	return ""

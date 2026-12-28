@@ -212,9 +212,9 @@ func containerStores(bin string) []containerStore {
 // is listed at once, each within the limit.
 func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
 	args := append([]string{"ps", "--no-trunc", "--format", listFormat(bin)}, filters...)
-	if bin == "podman" && !slices.Contains(filters, "--all") {
+	if bin != "docker" && !slices.Contains(filters, "--all") {
 		// Docker's ps has the paused containers among those that are up.
-		// Podman's leaves them out, unless it's asked for them.
+		// Podman's and nerdctl's leave them out, unless they're asked for them.
 		args = append(args, "--filter", "status=running", "--filter", "status=paused")
 	}
 	stores := containerStores(bin)

@@ -63,18 +63,20 @@ func listRow(id, name string) string {
 }
 
 // A paused container is up. Docker's ps lists it with those that run, and
-// Podman's only when it's asked to.
-func TestPausedPodmanContainersListed(t *testing.T) {
+// Podman's and nerdctl's only when they're asked to.
+func TestPausedContainersListed(t *testing.T) {
 	paused := strings.ReplaceAll(strings.ReplaceAll(listRow(strings.Repeat("a", 64), "web"), "running", "paused"), "Up", "Paused")
-	fakeRuntime(t, "podman", `case "$*" in
+	for bin, row := range map[string]string{"podman": paused, "nerdctl": strings.Replace(paused, "paused", "", 1)} { // nerdctl has no State
+		fakeRuntime(t, bin, `case "$*" in
 *--all*status=*) ;;
-*--all*|*status=running*status=paused*) printf '%s\n' '`+paused+`' ;;
+*--all*|*status=running*status=paused*) printf '%s\n' '`+row+`' ;;
 esac
 `)
-	for _, filters := range [][]string{nil, {"--filter", "id=aaaa"}, {"--all"}} {
-		got, err := dockerLikeList("podman", "podman", filters...)
-		if err != nil || len(got) != 1 || got[0].State != "paused" {
-			t.Errorf("podman ps %v: %v, %v; want the paused container", filters, got, err)
+		for _, filters := range [][]string{nil, {"--filter", "id=aaaa"}, {"--all"}} {
+			got, err := dockerLikeList(bin, bin, filters...)
+			if err != nil || len(got) != 1 || got[0].State != "paused" {
+				t.Errorf("%s ps %v: %v, %v; want the paused container", bin, filters, got, err)
+			}
 		}
 	}
 	// Docker needs no filter, and one would drop those that restart.
