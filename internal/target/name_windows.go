@@ -22,7 +22,7 @@ func FindName(name string) ([]Found, error) {
 	if err != nil {
 		return nil, fmt.Errorf("enumerate processes: %w", err)
 	}
-	l := lookup{name: name, service: procpkg.ServicePID}
+	l := lookup{name: name, services: procpkg.ServicePIDs}
 	l.skip, l.nameOnly = windowsCallers(procs)
 	l.pipeline = pipelineMates
 	for _, p := range procs {
@@ -107,5 +107,5 @@ func resolveExact(name string) ([]int, error) {
 			}
 		}
 	}
-	return mergeExact(name, procpkg.ServicePID(name), byName, byCmdline)
+	return mergeExact(name, procpkg.ServicePIDs(name), byName, byCmdline)
 }

@@ -704,7 +704,19 @@ func cutLast(s, sep string) (before, after string, ok bool) {
 
 // FindIn is FindName among candidates, for the playground's fixture generator.
 func FindIn(name string, candidates []Candidate, skip, nameOnly map[int]bool, service func(string) int) []Found {
-	return lookup{name: name, candidates: candidates, skip: skip, nameOnly: nameOnly, service: service}.find()
+	services := oneService(func(name string) (int, error) { return service(name), nil })
+	return lookup{name: name, candidates: candidates, skip: skip, nameOnly: nameOnly, services: services}.find()
+}
+
+// oneService is for a service manager that has at most one service by a name:
+// pidOf gives its main process.
+func oneService(pidOf func(name string) (int, error)) func(name string) []int {
+	return func(name string) []int {
+		if pid, err := pidOf(name); err == nil && pid > 0 {
+			return []int{pid}
+		}
+		return nil
+	}
 }
 
 // lookup is one name lookup, as each system fills it in.
@@ -714,10 +726,10 @@ type lookup struct {
 	// skip holds witr and what launched it, nameOnly the rest of its
 	// ancestry (callerChain).
 	skip, nameOnly map[int]bool
-	// service asks the system's service manager for the main process of the
-	// service of that name, 0 for none. Asked only when no process is called
-	// that, as it may start a program.
-	service func(name string) int
+	// services asks the system's service manager for the main processes of the
+	// services of that name (Windows can have several). Asked only when no
+	// process is called that, as it may start a program.
+	services func(name string) []int
 	// pipeline finds those of pids that run in the same pipeline as witr, or
 	// as launchers, the programs that launched it.
 	pipeline func(launchers map[int]bool, pids []int) map[int]bool
@@ -752,8 +764,8 @@ func (l lookup) find() []Found {
 		fits[c.PID] = fit
 		named = named || fit == IsName
 	}
-	if !named && l.service != nil {
-		if pid := l.service(l.name); pid > 0 {
+	if !named && l.services != nil {
+		for _, pid := range l.services(l.name) {
 			fits[pid] = IsName
 		}
 	}

@@ -168,8 +168,12 @@ func isTCP(s model.Socket) bool { return strings.HasPrefix(s.Protocol, "TCP") }
 
 // sshTitleTTY returns the terminal an sshd process in chain names in its
 // title ("sshd: alice@pts/3", "sshd-session: alice@ttys003"), or "" for a
-// session without one ("@notty").
+// session without one ("@notty"). Any program can call itself sshd, so where
+// the system's serves the connection, only its own title counts.
 func sshTitleTTY(chain []model.Process) string {
+	if c, ok := nearestSSHConnection(chain); ok {
+		chain = chain[c.first : c.last+1]
+	}
 	for i := len(chain) - 1; i >= 0; i-- {
 		if !isSSHDaemon(chain[i].Command) {
 			continue

@@ -4,6 +4,7 @@ package proc
 
 import (
 	"encoding/binary"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,22 +62,46 @@ func TestServiceDisplayName(t *testing.T) {
 }
 
 // A running service is found by either of its names, in any case.
-func TestServicePID(t *testing.T) {
-	pid := ServicePID("EventLog")
-	if pid == 0 {
-		t.Fatal("the event log's service isn't running")
+func TestServicePIDs(t *testing.T) {
+	pids := ServicePIDs("EventLog")
+	if len(pids) != 1 {
+		t.Fatalf("the event log's service runs as %v, want one process", pids)
 	}
+	pid := pids[0]
 	services, err := serviceMapForPIDs()
 	if err != nil || !strings.Contains(services[pid], "EventLog") {
 		t.Errorf("pid %d runs %q, %v", pid, services[pid], err)
 	}
 	for _, name := range []string{"eventlog", ServiceDisplayName("EventLog")} {
-		if got := ServicePID(name); got != pid {
-			t.Errorf("ServicePID(%q) = %d, want %d", name, got, pid)
+		if got := ServicePIDs(name); !slices.Equal(got, pids) {
+			t.Errorf("ServicePIDs(%q) = %v, want %v", name, got, pids)
 		}
 	}
-	if got := ServicePID("witr-no-such-service"); got != 0 {
-		t.Errorf("ServicePID(missing) = %d", got)
+	if got := ServicePIDs("witr-no-such-service"); len(got) != 0 {
+		t.Errorf("ServicePIDs(missing) = %v", got)
+	}
+}
+
+// Windows lets several services have one display name, which then stands for
+// each that runs. A service's own name is that service's alone.
+func TestServiceTableNames(t *testing.T) {
+	running := newServiceTable([]installedService{
+		{"AgentTwo", "Backup Agent", 40},
+		{"AgentOne", "Backup Agent", 30},
+		{"AgentOff", "Backup Agent", 0},
+		{"HostedA", "Hosted Pair", 50},
+		{"HostedB", "Hosted Pair", 50},
+		{"Stopped", "Its Name", 0},
+		{"Other", "Stopped", 60},
+		{"NoDisplay", "", 70},
+	}).running
+	for name, want := range map[string][]int{
+		"backup agent": {30, 40}, "agentone": {30}, "agenttwo": {40}, "agentoff": nil,
+		"hosted pair": {50}, "stopped": nil, "its name": nil, "other": {60}, "nodisplay": {70}, "": nil,
+	} {
+		if got := running[name]; !slices.Equal(got, want) {
+			t.Errorf("%q runs as %v, want %v", name, got, want)
+		}
 	}
 }
 

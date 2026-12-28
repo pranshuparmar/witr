@@ -2,6 +2,7 @@ package target
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -163,12 +164,12 @@ func TestLookupFind(t *testing.T) {
 
 	// The service manager is asked only when no process is called that.
 	asked := 0
-	l.service = func(string) int { asked++; return 99 }
+	l.services = func(string) []int { asked++; return []int{99, 98} }
 	if l.find(); asked != 0 {
 		t.Error("asked for a service although a process has the name")
 	}
 	l.name = "config"
-	if found := l.find(); asked != 1 || found[0] != (Found{99, IsName}) {
+	if found := l.find(); asked != 1 || !slices.Equal(found[:2], []Found{{98, IsName}, {99, IsName}}) {
 		t.Errorf("service lookup: asked %d, found %v", asked, found)
 	}
 

@@ -30,10 +30,7 @@ func FindName(name string) ([]Found, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := lookup{name: name, service: func(name string) int {
-		pid, _ := resolveLaunchdServicePID(name)
-		return pid
-	}}
+	l := lookup{name: name, services: oneService(resolveLaunchdServicePID)}
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
 	for _, r := range rows {
@@ -78,8 +75,7 @@ func resolveExact(name string) ([]int, error) {
 			byCmdline = append(byCmdline, r.pid)
 		}
 	}
-	servicePID, _ := resolveLaunchdServicePID(name)
-	return mergeExact(name, servicePID, byName, byCmdline)
+	return mergeExact(name, oneService(resolveLaunchdServicePID)(name), byName, byCmdline)
 }
 
 // nameRow is what a name lookup goes by for one process: what ps calls its

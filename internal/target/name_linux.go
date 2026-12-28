@@ -14,10 +14,7 @@ import (
 
 // FindName finds the processes name fits in any way, the closest first.
 func FindName(name string) ([]Found, error) {
-	l := lookup{name: name, service: func(name string) int {
-		pid, _ := resolveSystemdServiceMainPID(name)
-		return pid
-	}}
+	l := lookup{name: name, services: oneService(resolveSystemdServiceMainPID)}
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
 	for _, r := range nameRows() {
@@ -54,11 +51,11 @@ func resolveExact(name string) ([]int, error) {
 	// match above, so this skips a systemctl fork on the common path and only
 	// pays it when resolving a service whose process name differs (or a service
 	// that isn't currently running).
-	servicePID := 0
+	var services []int
 	if len(byName)+len(byCmdline) == 0 {
-		servicePID, _ = resolveSystemdServiceMainPID(name)
+		services = oneService(resolveSystemdServiceMainPID)(name)
 	}
-	return mergeExact(name, servicePID, byName, byCmdline)
+	return mergeExact(name, services, byName, byCmdline)
 }
 
 // nameRow is what a name lookup goes by for one process: its whole name, the

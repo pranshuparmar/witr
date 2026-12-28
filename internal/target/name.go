@@ -17,18 +17,16 @@ func ResolveName(name string, exact bool) ([]int, error) {
 	return pidsOf(Matching(found)), nil
 }
 
-// mergeExact is what an exact lookup found: the service's main process first,
+// mergeExact is what an exact lookup found: the services' main processes first,
 // and the processes with that name, or else those with it on their command
 // line.
-func mergeExact(name string, servicePID int, byName, byCmdline []int) ([]int, error) {
+func mergeExact(name string, services, byName, byCmdline []int) ([]int, error) {
 	pids := byName
 	if len(pids) == 0 {
 		pids = byCmdline
 	}
 	slices.Sort(pids)
-	if servicePID > 0 {
-		pids = append([]int{servicePID}, slices.DeleteFunc(pids, func(pid int) bool { return pid == servicePID })...)
-	}
+	pids = append(slices.Clone(services), slices.DeleteFunc(pids, func(pid int) bool { return slices.Contains(services, pid) })...)
 	if len(pids) == 0 {
 		return nil, NameNotFound(name)
 	}

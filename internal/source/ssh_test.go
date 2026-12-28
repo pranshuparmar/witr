@@ -1,6 +1,7 @@
 package source
 
 import (
+	"io/fs"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -88,6 +89,32 @@ func TestDetectSSH(t *testing.T) {
 // A session's sshd also holds its port forwards' connections; the client's is
 // the one on the server's port (another sshd's listener), else on the lowest
 // local port, whichever order the sockets come in.
+// The terminal comes from the connection's own sshd: a program the user calls
+// sshd, further down, can claim any.
+func TestSSHTerminalOfConnection(t *testing.T) {
+	client := []model.Socket{{Port: 22, Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "10.0.2.2", RemotePort: 5000}}
+	sshd := func(user, title string) model.Process {
+		return model.Process{Command: "sshd-session", User: user, Cmdline: "sshd-session: " + title, Sockets: client}
+	}
+	sh, fake := model.Process{Command: "sh", User: "alice"}, model.Process{Command: "sshd-session", User: "alice", Cmdline: "sshd-session: root@pts/0"}
+	old := programOf
+	defer func() { programOf = old }()
+	programOf = func(model.Process) (fs.FileInfo, error) { return nil, fs.ErrPermission }
+	for _, tc := range []struct {
+		name  string
+		chain []model.Process
+		want  string
+	}{
+		{"a login without one", []model.Process{sshd("root", "alice [priv]"), sshd("alice", "alice@notty"), sh, fake, sh}, "SSH session from 10.0.2.2 (alice)"},
+		{"a login with one", []model.Process{sshd("root", "alice [priv]"), sshd("alice", "alice@pts/3"), sh, fake, sh}, "SSH session from 10.0.2.2 (alice@pts/3)"},
+		{"the user's own server", []model.Process{sshd("alice", "alice@ttys003"), sh, sh}, "SSH session from 10.0.2.2 (alice@ttys003)"},
+	} {
+		if got := detectSSH(tc.chain); got == nil || got.Description != tc.want {
+			t.Errorf("%s: %+v, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestSSHPeer(t *testing.T) {
 	client := model.Socket{Protocol: "TCP", State: "ESTABLISHED", Port: 22, RemoteAddress: "203.0.113.7", RemotePort: 51000}
 	forwardL := model.Socket{Protocol: "TCP", State: "ESTABLISHED", Port: 54012, RemoteAddress: "10.0.0.5", RemotePort: 5432}
