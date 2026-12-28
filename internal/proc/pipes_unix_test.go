@@ -11,6 +11,16 @@ import (
 // Both ends of a pipe have one ID, and which of them is written to is told
 // for every descriptor, as in "a | b 3> >(c)".
 func TestPipeEnds(t *testing.T) {
+	// Every program inherits the pipes that what runs the tests left open, as
+	// GitHub's runner does.
+	inherited := map[string]bool{}
+	before, err := PipeEnds(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range before {
+		inherited[e.ID] = true
+	}
 	pipe := func() (r, w *os.File) {
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -39,7 +49,9 @@ func TestPipeEnds(t *testing.T) {
 		}
 		byFD := map[int]PipeEnd{}
 		for _, e := range ends {
-			byFD[e.FD] = e
+			if !inherited[e.ID] {
+				byFD[e.FD] = e
+			}
 		}
 		return byFD
 	}
