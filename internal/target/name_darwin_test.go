@@ -104,3 +104,30 @@ func TestFindNameAppAndPath(t *testing.T) {
 		}
 	}
 }
+
+// --exact finds an app by its own name when no program is called that. A
+// program of that name comes first, and part of the app's name finds nothing.
+func TestResolveExactApp(t *testing.T) {
+	id := strconv.Itoa(os.Getpid())
+	contents := filepath.Join(t.TempDir(), "Witr Exact"+id+".app", "Contents")
+	for _, dir := range []string{"MacOS", "Resources"} {
+		if err := os.MkdirAll(filepath.Join(contents, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	main := startNamed(t, filepath.Join(contents, "MacOS"), "witrexactmain"+id).Process.Pid
+	tool := startNamed(t, filepath.Join(contents, "Resources"), "witrexacttool"+id).Process.Pid
+	for _, name := range []string{"witrexactmain" + id, "witrexacttool" + id} {
+		resolveUntil(name, true, func(p []int) bool { return len(p) == 1 })
+	}
+	if pids, err := resolveExact("witr exact" + id); err != nil || !slices.Equal(pids, []int{main}) {
+		t.Errorf("the app's name: %v, %v; want its main program (%d), not its tool (%d)", pids, err, main, tool)
+	}
+	if pids, err := resolveExact("exact" + id); err == nil {
+		t.Errorf("a part of the app's name found %v", pids)
+	}
+	named := startNamed(t, t.TempDir(), "witr exact"+id).Process.Pid
+	if pids := resolveUntil("Witr Exact"+id, true, func(p []int) bool { return slices.Equal(p, []int{named}) }); !slices.Equal(pids, []int{named}) {
+		t.Errorf("with a program of that name: %v, want only it (%d)", pids, named)
+	}
+}

@@ -121,6 +121,40 @@ func TestNamedProcessByProgram(t *testing.T) {
 	}
 }
 
+// With --exact an app's name finds its main program, when no program is called
+// that itself, and comes before a command line that has the name.
+func TestExactMatchApp(t *testing.T) {
+	defer func(v bool) { programHasNames = v }(programHasNames)
+	list := []model.Process{
+		{PID: 20, PPID: 1, Command: "vim", Exe: "/usr/bin/vim", Cmdline: "vim editor"},
+		{PID: 21, PPID: 1, Command: "Main", Exe: "/Applications/Editor.app/Contents/MacOS/Main", Cmdline: "Main"},
+		{PID: 22, PPID: 21, Command: "tool", Exe: "/Applications/Editor.app/Contents/Resources/tool", Cmdline: "tool"},
+		{PID: 23, PPID: 1, Command: "editor", Exe: "/usr/local/bin/editor", Cmdline: "editor x"},
+	}
+	for _, tc := range []struct {
+		has  bool
+		list []model.Process
+		want []int
+	}{
+		{true, list, []int{23}},
+		{true, list[:3], []int{21}},
+		{true, list[:1], []int{20}},
+		{false, list[:3], []int{20}},
+	} {
+		programHasNames = tc.has
+		var got []int
+		matches := exactMatch(tc.list, "Editor")
+		for _, p := range tc.list {
+			if matches(p) {
+				got = append(got, p.PID)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("a program's names count = %v, among %d: %v, want %v", tc.has, len(tc.list), got, tc.want)
+		}
+	}
+}
+
 // A refresh keeps the selected row selected wherever it moved to. Of rows
 // that are alike (a file open twice in one process) it keeps the same one,
 // so the cursor doesn't jump to the first.

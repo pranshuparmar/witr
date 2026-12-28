@@ -53,13 +53,14 @@ func FindName(name string) ([]Found, error) {
 }
 
 // resolveExact finds processes whose whole name is name, or when there are
-// none, those with it as a whole argument, as on every OS.
+// none, the programs of the app called that ("Visual Studio Code" runs Code),
+// and then those with it as a whole argument, as on every OS.
 func resolveExact(name string) ([]int, error) {
 	rows, err := nameRows()
 	if err != nil {
 		return nil, err
 	}
-	var byName, byCmdline []int
+	var byName, byApp, byCmdline []int
 	lower := strings.ToLower(name)
 	skip, nameOnly := callerChain()
 	for _, r := range rows {
@@ -71,9 +72,14 @@ func resolveExact(name string) ([]int, error) {
 		switch {
 		case comm == lower, comm[strings.LastIndex(comm, "/")+1:] == lower, strings.ToLower(r.exe) == lower:
 			byName = append(byName, r.pid)
+		case strings.ToLower(AppName(r.comm)) == lower:
+			byApp = append(byApp, r.pid)
 		case !nameOnly[r.pid] && MatchesExactToken(strings.ToLower(r.args), lower):
 			byCmdline = append(byCmdline, r.pid)
 		}
+	}
+	if len(byName) == 0 {
+		byName = byApp
 	}
 	return mergeExact(name, oneService(resolveLaunchdServicePID)(name), byName, byCmdline)
 }

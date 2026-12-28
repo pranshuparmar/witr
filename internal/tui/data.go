@@ -643,11 +643,17 @@ func namedExactly(command, name string) bool {
 }
 
 // exactMatch is how witr -x <name> picks among procs: by name, or, when no
-// process has that name, by a whole argument of its command line, leaving out
-// witr's own ancestors there, whose command lines hold witr's arguments.
+// process has that name, by the name of its app (macOS), or else by a whole
+// argument of its command line, leaving out witr's own ancestors there, whose
+// command lines hold witr's arguments.
 func exactMatch(procs []model.Process, name string) func(model.Process) bool {
-	if slices.ContainsFunc(procs, func(p model.Process) bool { return namedExactly(p.Command, name) }) {
-		return func(p model.Process) bool { return namedExactly(p.Command, name) }
+	for _, called := range []func(model.Process) bool{
+		func(p model.Process) bool { return namedExactly(p.Command, name) },
+		func(p model.Process) bool { return programHasNames && strings.EqualFold(target.AppName(p.Exe), name) },
+	} {
+		if slices.ContainsFunc(procs, called) {
+			return called
+		}
 	}
 	ancestors := witrAncestors()
 	name = strings.ToLower(name)

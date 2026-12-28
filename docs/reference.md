@@ -20,11 +20,11 @@ witr explains the closest match. From the closest to the least close, upper and 
 
 | `MatchedBy` | The name is | Example |
 |-------------|-------------|---------|
-| `name` | what the process, its program or its service is called, or the script it runs. A version, the script's extension, a login shell's dash and what a server adds about its state don't count | `python` for `python3.12`, `app` or `app.py` for `python3 /srv/app.py`, `postgres` for `postgres: writer` |
+| `name` | what the process, its program or its service is called, the script it runs, or the macOS app whose main program it is. A version, the script's extension, a login shell's dash and what a server adds about its state don't count | `python` for `python3.12`, `app` or `app.py` for `python3 /srv/app.py`, `postgres` for `postgres: writer`, `visual studio code` for `Code`, the main program of `Visual Studio Code.app` |
 | `name-word` | a whole word of that name, or all of it but a daemon's final d | `code` in `Code Helper`, `bluetooth` in `bluetoothd` |
 | `name-start` | the start of a word of it | `postgr` in `postgres` |
 | `name-part` | inside a word of it | `gres` in `postgres` |
-| `app` | the name of the macOS app that its program is part of, or a word of it | `visual studio code` for a program inside `Visual Studio Code.app` |
+| `app` | the name of the macOS app that its program is inside without being the main one, such as a helper or a tool, or a whole word of it | `visual studio code` for the `rg` inside `Visual Studio Code.app` |
 | `container` | in the name of its Podman container | `web` for the program `conmon -n web` runs |
 | `argument` | an argument on its command line or an option's value, or a file or folder one leads to, or a word of the file's name | `checkout` for `java -jar /opt/checkout.jar`, `/srv/app` for `python3 /srv/app/main.py` |
 
@@ -34,7 +34,7 @@ witr explains the closest match. From the closest to the least close, upper and 
 - Both lists, the one to pick from and the one of mentions, show every process with what started it, as `--short` does, and a line below: its command line, or the part of it with the name. Processes of one program share an entry when the same process started them and the line below is the same. A match that started another one is in that one's entry, and a line about only some of an entry's processes begins with their PIDs (`pid 2400: node …`).
 - In `witr nginx | grep nginx`, the `grep` isn't a match: what reads witr's output, directly or through others, counts only by its own name, and so does what that starts. Where a pipe's other end can't be read (another user's program, or any on Windows), those are the programs the same shell started within two seconds of witr.
 - `witr all <name>` explains every process whose name has it, the closest first, or when there are none, every one whose command line does.
-- `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`).
+- `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`). When no program is called that, it takes a macOS app's name for its main program: `visual studio code` for `Code`.
 - On Linux and FreeBSD, `--exact` also takes the start of a longer name as the kernel keeps it and `ps`, `top` and `pgrep` show it: 15 characters on Linux (`systemd-resolve` for `systemd-resolved`), 19 on FreeBSD.
 
 ### Several matches of one program

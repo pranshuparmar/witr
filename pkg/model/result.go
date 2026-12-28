@@ -50,12 +50,12 @@ type Result struct {
 	AlsoMatched []ProcessMatch `json:",omitempty"`
 
 	// MatchedBy says how a name that was looked up fits the process, the
-	// closest first: "name" (the process, its program or service, or the
-	// script it runs is called that), "name-word" (a whole word of its name:
-	// code in Code Helper), "name-start" (postgr in postgres), "name-part"
-	// (gres in postgres), "app" (it's part of a macOS app of that name),
-	// "container" (its container's name has it) or "argument"
-	// (MatchedArgument).
+	// closest first: "name" (the process, its program or service, the script it
+	// runs, or the macOS app whose main program it is, is called that),
+	// "name-word" (a whole word of its name: code in Code Helper),
+	// "name-start" (postgr in postgres), "name-part" (gres in postgres), "app"
+	// (it's another program inside a macOS app of that name), "container" (its
+	// container's name has it) or "argument" (MatchedArgument).
 	MatchedBy       string `json:",omitempty"`
 	MatchedArgument string `json:",omitempty"`
 
