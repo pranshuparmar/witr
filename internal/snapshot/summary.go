@@ -26,7 +26,7 @@ func Summarize(results []model.Result) []Group {
 	index := map[[2]string]int{}
 	var groups []Group
 	for _, r := range sortedByPID(results) {
-		key := [2]string{string(r.Source.Type), groupName(r)}
+		key := [2]string{string(r.Source.Type), GroupName(r)}
 		i, ok := index[key]
 		if !ok {
 			i = len(groups)
@@ -69,9 +69,9 @@ func Summarize(results []model.Result) []Group {
 	return groups
 }
 
-// groupName names the source within its type. Containers are told apart by
+// GroupName names the source within its type. Containers are told apart by
 // the container, not by their shared runtime.
-func groupName(r model.Result) string {
+func GroupName(r model.Result) string {
 	if r.Source.Type == model.SourceContainer {
 		switch {
 		case r.Container != nil && r.Container.Name != "" && r.Container.Runtime != "":

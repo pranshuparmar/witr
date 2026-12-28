@@ -110,6 +110,7 @@ Available Commands:
   all         Explain every running process, or every one that matches
   completion  Generate the autocompletion script for the specified shell
   help        Help about any command
+  mcp         Let an AI app ask witr, over the Model Context Protocol (MCP)
   skill       Print the guide that teaches an AI agent to use witr
 
 Flags:
@@ -194,7 +195,7 @@ Flags:
       --warnings            show only processes with warnings
 `;
 
-// The help of witr skill, which the playground doesn't run (see outside).
+// The help of the commands the playground doesn't run (see outside).
 const OUTSIDE_HELP = {
   skill: `witr skill prints witr's agent skill, a guide for AI coding agents: which command answers which question, how to read the JSON and the exit codes, and how to stop a process through what manages it. It is built into witr, so it describes the version you have and needs no network. An agent can run it, or you can save it where your agent looks for skills.
 
@@ -215,6 +216,33 @@ Examples:
 
 Flags:
   -h, --help   help for skill
+`,
+  mcp: `witr mcp is an MCP server: an AI app starts it and asks it why something is running, and it answers with witr's JSON. You add it to the app's settings once, rather than run it yourself.
+
+It offers two tools. explain is witr for one port, PID, name, file or container, and list is witr all with its filters. Both only read: nothing can be stopped or changed through it, and it never shows environment variables. The app sees processes' command lines, which can hold secrets, as witr --json shows them.
+
+It talks over its input and output, opens no port, and has the rights of the user who runs the app. To ask another machine that has witr, let the app start it there through ssh.
+
+Usage:
+  witr mcp [flags]
+
+Examples:
+
+  # Add it to Claude Code
+  claude mcp add witr -- witr mcp
+
+  # Add a server you reach over ssh, under its own name
+  claude mcp add web1 -- ssh web1 witr mcp
+
+  # Most other apps take the same thing as JSON in their settings
+  {"mcpServers": {"witr": {"command": "witr", "args": ["mcp"]}}}
+
+  # Explain a process named "mcp"
+  witr -- mcp
+
+
+Flags:
+  -h, --help   help for mcp
 `,
 };
 
@@ -584,8 +612,8 @@ export class Shell {
     return { output: `${bidi(t('Shell completion scripts aren\'t part of the playground. On your machine, run {cmd}.', { cmd: `${ESC.cyan}witr completion ${shell}${ESC.reset}` }))}\n`, exit: 0 };
   }
 
-  // outside answers for witr skill, which is for an AI agent on a real machine:
-  // its help and usage errors are witr's own.
+  // outside answers for witr skill and witr mcp, which are for an AI agent on
+  // a real machine: their help and usage errors are witr's own.
   outside(command, args, flags) {
     if (flags.help) return { output: OUTSIDE_HELP[command], exit: 0 };
     if (args.length > 0) return { output: `Error: unknown command ${goQuote(args[0])} for ${goQuote(`witr ${command}`)}\n`, exit: EXIT.INVALID_INPUT };

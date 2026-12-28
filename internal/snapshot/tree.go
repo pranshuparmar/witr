@@ -72,7 +72,7 @@ func Tree(results []model.Result) []*Node {
 		n := nodes[r.Process.PID]
 		n.Context = false
 		n.Command = r.Process.Command
-		n.Source = &NodeSource{Type: r.Source.Type, Name: groupName(r)}
+		n.Source = &NodeSource{Type: r.Source.Type, Name: GroupName(r)}
 		n.Warnings = r.Warnings
 	}
 

@@ -385,6 +385,20 @@ Matches[].Status string
 Target.Type string
 Target.Value string
 
+# witr mcp (either tool)
+Advice string
+Error string
+Outcome string
+Ports[].Addresses[] string
+Ports[].Command string
+Ports[].OwnNetwork bool
+Ports[].PIDs[] number
+Ports[].Port number
+Ports[].Protocol string
+Ports[].Source string
+Ports[].User string
+Report.* string
+
 # witr all --json
 BootedAt string
 CapturedAt string

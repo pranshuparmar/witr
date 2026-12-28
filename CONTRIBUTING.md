@@ -105,6 +105,7 @@ Dependencies are vendored in `vendor/`, so there is nothing to download.
 - A version bump edits `internal/version/VERSION`, the root `VERSION`, the plugin's `version` in `plugins/witr/.claude-plugin/plugin.json`, the version that the agent skill says it describes, in both copies (tests fail until these match), and the playground's `WITR_VERSION_FALLBACK` in `docs/js/shell.js`, which no test checks.
 - Changing what witr prints (`internal/output`)? Mirror it in the playground engine (`docs/js/engine.js`), regenerate its fixtures with `go run -tags fixtures ./docs/fixtures/gen` and check them with `node docs/scripts/check-fixtures.mjs`; CI does the same.
 - Adding a `--json` field? Record it with `go test ./internal/app -run TestJSONContract -update` and commit the updated golden file. Renaming, removing or retyping a field breaks the JSON contract.
+- A new filter of `witr all`, or a new kind of target? Offer it in `witr mcp` too (`internal/app/mcp.go`). Its tools' names, arguments and outcomes are a contract, like the JSON.
 - Changing dependencies? Run `go mod tidy && go mod vendor`; CI checks that `vendor/` is in sync.
 
 #### Pull Request Process

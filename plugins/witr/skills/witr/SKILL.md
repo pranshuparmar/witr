@@ -28,7 +28,7 @@ Always give a target and `--json`, or use `witr all`. Without a target, `--json`
 |-----------|---------|
 | Port already in use (`EADDRINUSE`) | `witr --port 3000 --json` |
 | A process by name | `witr node --json` (the closest match is explained, and `MatchedBy` says how it matched; `--exact` takes only the whole name (on Linux and FreeBSD also the start of a longer one that `ps` shows: 15 characters, 19 on FreeBSD), or a whole command-line argument or path segment) |
-| A process named like one of witr's own commands (`all`, `skill`, `completion`, `help`) | `witr --json -- all` (flags before the `--`) |
+| A process named like one of witr's own commands (`all`, `skill`, `mcp`, `completion`, `help`) | `witr --json -- all` (flags before the `--`) |
 | A known PID | `witr --pid 1234 --json` |
 | A container | `witr --container web --json` (name, image, Compose service or ID prefix) |
 | What holds a file or lock | `witr --file /var/lib/dpkg/lock --json` |

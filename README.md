@@ -17,7 +17,7 @@ One command, machine-readable JSON, or an [interactive TUI](#5-interactive-mode-
 <a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN of the Month on Hacker News, December 2025" width="250" height="55" /></a>
 <a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - Why is this running? Trace process, port, container or file. | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
 
-🖥️ [**`witr all`**](#69-every-process-witr-all) for every process at once &nbsp;·&nbsp; 🤖 [**AI agents**](#3-using-witr-with-ai-coding-agents) with JSON and a skill &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-using-witr-in-github-actions) with setup-witr
+🖥️ [**`witr all`**](#69-every-process-witr-all) for every process at once &nbsp;·&nbsp; 🤖 [**AI agents**](#3-using-witr-with-ai-coding-agents) with JSON, a skill and an MCP server &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-using-witr-in-github-actions) with setup-witr
 
 ### 🎮 [**Try witr in your browser →**](https://pranshuparmar.github.io/witr/)
 *Investigate a simulated Linux box in a guided tutorial or a free-play sandbox, no install required.*<br>
@@ -757,6 +757,7 @@ AI coding agents (Claude Code, Codex, Cursor and others) regularly run into busy
 
 - **`--json`** prints the full report, and a failed lookup as `{Target, Error}`. `witr all --json` does the same for every process, or every one matching a name or filter. See [8.3 JSON Output](#83-json-output).
 - **Exit codes** say what happened without parsing any text. Exit code `1` means the process was found and has warnings; it is not a failure of witr. See [8.1 Exit Codes](#81-exit-codes).
+- **`witr mcp`** lets an AI app ask witr directly, on this machine or on your servers. See [MCP server](#mcp-server).
 - **Docs for agents:** [llms.txt](llms.txt) lists every page as plain Markdown, and [witr in detail](docs/reference.md) has the exact rules, every JSON shape and what each system hides.
 
 If witr isn't installed yet, [one sentence](#with-an-ai-coding-agent) has your agent install it and read its guide.
@@ -789,6 +790,37 @@ For fuller guidance, install the official skill: it tells an agent which command
 - **Claude Code:** run `/plugin marketplace add pranshuparmar/witr`, then `/plugin install witr@witr`.
 - **Other agents that read Agent Skills, or a manual install:** copy [`plugins/witr/skills/witr`](plugins/witr/skills/witr) into the agent's skills folder (for Claude Code, `~/.claude/skills/`).
 - **From witr itself:** `witr skill` prints the guide that matches the witr you have, with no network. An agent can run it, or save it with `witr skill > SKILL.md`. In Windows PowerShell 5.1, whose `>` writes UTF-16, save it with `cmd /c "witr skill > SKILL.md"`.
+
+### MCP server
+
+`witr mcp` lets AI apps that speak the [Model Context Protocol](https://modelcontextprotocol.io) ask witr on their own: "what is on port 3000?", "is node running on any of my servers?", "what is listening on web1, and why?". You add it to the app once, and the app starts it when needed.
+
+In Claude Code:
+
+```bash
+claude mcp add witr -- witr mcp
+```
+
+Most other apps take the same thing in their settings:
+
+```json
+{
+  "mcpServers": {
+    "witr": { "command": "witr", "args": ["mcp"] },
+    "web1": { "command": "ssh", "args": ["web1", "witr", "mcp"] }
+  }
+}
+```
+
+The second entry is how you ask **other machines**: one entry per server that has witr, over the `ssh` login you already use. It must log in without asking anything (a key, not a password).
+
+The app gets two tools: `explain`, for one port, PID, name, file or container, and `list`, for everything running or everything that matches a filter. Both answer with the same JSON as the command line, shortened.
+
+- **It only reads.** Nothing can be stopped or changed through it, and it never shows environment variables. It opens no port: only the app that started it can talk to it.
+- **The app sees what `witr --json` prints,** command lines included, and these sometimes hold passwords or tokens.
+- **It has the rights of the user who runs the app.** When something is hidden, the answer says so, with the command to run yourself.
+
+The tools' arguments and answers are in [witr in detail](docs/reference.md#mcp-server).
 
 ---
 
@@ -1293,7 +1325,7 @@ witr keeps no history: storing and comparing snapshots is up to you. The filters
 ```
 
 - **Names:** the closest match wins, from a process, service or script of that name to a part of one. An argument or file on the command line (`witr checkout.jar`) counts only when no process has the name. `witr all <name>` explains every match, the closest first.
-- **A process named like one of witr's own commands** (`all`, `skill`, `completion`, `help`) needs `--` before its name: `witr -- all`. Other flags go before the `--`.
+- **A process named like one of witr's own commands** (`all`, `skill`, `mcp`, `completion`, `help`) needs `--` before its name: `witr -- all`. Other flags go before the `--`.
 - **Lists:** `--pid`, `--port` and `--container` also take comma-separated values (`--pid 1234,5678`). `--file` takes one path per flag, since a path may contain a comma.
 - **No target** opens the TUI. In a script, a pipe or CI, or with an output mode such as `--json`, it's an error instead (exit `4`).
 - **Color** is used only in a terminal. `--no-color` or a `NO_COLOR` environment variable turns it off. `--force-color` keeps it in a pipe, for a pager (`witr nginx --force-color | less -R`) or the preview of [fzf or skim](docs/reference.md#fzf-and-skim).
@@ -1333,6 +1365,7 @@ witr keeps no history: storing and comparing snapshots is up to you. The filters
 | Command | What it does |
 |---------|--------------|
 | `witr skill` | Prints the [guide for AI agents](#official-agent-skill) |
+| `witr mcp` | Answers an AI app, as an [MCP server](#mcp-server) |
 | `witr completion <shell>` | Prints the completion script for bash, zsh, fish or PowerShell |
 
 ---

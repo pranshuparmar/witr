@@ -36,7 +36,7 @@ witr explains the closest match. From the closest to the least close, upper and 
 - `witr all <name>` explains every process whose name has it, the closest first, or when there are none, every one whose command line does.
 - `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`). When no program is called that, it takes a macOS app's name for its main program: `visual studio code` for `Code`.
 - On Linux and FreeBSD, `--exact` also takes the start of a longer name as the kernel keeps it and `ps`, `top` and `pgrep` show it: 15 characters on Linux (`systemd-resolve` for `systemd-resolved`), 19 on FreeBSD.
-- The first word is one of witr's commands when it is `all`, `skill`, `completion` or `help`. After `--` it's a name: `witr -- all`, or `witr --exact --json -- skill`. `witr all skill` needs none, since `witr all` has no commands of its own.
+- The first word is one of witr's commands when it is `all`, `skill`, `mcp`, `completion` or `help`. After `--` it's a name: `witr -- all`, or `witr --exact --json -- skill`. `witr all skill` needs none, since `witr all` has no commands of its own.
 
 ### Several matches of one program
 
@@ -210,6 +210,7 @@ The README's [JSON Output](../README.md#83-json-output) says what is stable. The
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}` |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |
 | `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Children}`, with `PPID` and `ParentExited` where the parent exited (and `SessionLeader`, as above), and `Context` on ancestors shown only to connect the processes that matched |
+| `witr mcp`, either tool | `{Outcome, Advice, Error, Ports, Report}`, where `Report` is one of these shapes. See [MCP server](#mcp-server) |
 
 In `witr all`'s document:
 
@@ -224,6 +225,50 @@ About single fields:
 - `Clues` is a list of `{Type, Name, Variable, PID}`, left out when there are none: `Name` as on the Clues line, the environment variable that says so, and the process whose environment has it. `Type` is `script`, `agent`, `ci`, `manager`, `job`, `sudo`, `multiplexer`, `terminal`, `ssh` or `app`.
 - `Memory` and `IO` come only with `--verbose`, and only on the process itself; `MemoryRSS` is always there. A number that's left out is one witr couldn't read or the system doesn't give, and 0 is a real 0.
 - `Forked` is `forked` when the process's parent isn't PID 1, `not-forked` when it is (or the process is itself the init system), and always `unknown` on Windows. It doesn't say whether the process put itself in the background: a service systemd started reads `not-forked`.
+
+---
+
+## MCP server
+
+`witr mcp` answers an AI app over the [Model Context Protocol](https://modelcontextprotocol.io), on its input and output. The README shows [how to add it](../README.md#mcp-server). It speaks every version of the protocol from 2024-11-05 to 2026-07-28, and offers two tools. Their names, arguments and outcomes are a contract, as the JSON is.
+
+**`explain`** takes exactly one of `port`, `pid`, `name`, `file` or `container`, and answers as `witr <target> --json` does. `exact` and `verbose` are those flags.
+
+**`list`** answers as `witr all --json` does. Its filters are `witr all`'s: `name`, `user`, `source`, `since`, `listening`, `warnings`, `parent`, `port`, `pid`, `file`, `container` and `exact`. Those that can be repeated take a list. `view` picks what comes back:
+
+| `view` | Same as | |
+|--------|---------|---|
+| `summary` (the default) | `--summary` | What started the processes, with counts and PIDs |
+| `tree` | `--summary --tree` | All of them as one tree |
+| `short` | `--short` | Each one's chain of parents |
+| `full` | no mode | Each one's full report, or with `warnings`, only its warnings and notes |
+
+Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that have nothing to say. `Outcome` stands for the command line's exit code, `Advice` says what to do next or how to read the answer, and `Error` replaces a `Report` that couldn't be made:
+
+| `Outcome` | Meaning |
+|-----------|---------|
+| `found` | Found, no warnings (exit 0) |
+| `found_with_warnings` | Found, with warnings (exit 1) |
+| `found_cause_unknown` | Found, but what started it can't be traced (exit 6) |
+| `listed` | `list` ran, whether or not anything matched its filters |
+| `not_found` | Nothing matches; `Error` in the report says when something may be hidden (exit 2) |
+| `no_access` | It exists, or may, but this user can't see it (exit 3). `Advice` has the command to run with more rights, since the server can't ask for a password |
+| `ambiguous` | Several separate programs match: `Matches` in the report lists them (exit 4) |
+| `invalid_input` | A wrong or missing argument (exit 4) |
+| `too_large` | A `list` answer over 48 KB in the views `tree`, `short` or `full` (about 20 full reports): add filters, or use `summary`, which always answers |
+| `failed` | witr failed, or a container runtime didn't answer in time (exit 5) |
+
+- `invalid_input`, `too_large` and `failed` are marked as errors, so that the app's model tries again. The others are answers.
+- `Report` is what the command line prints, shortened: command lines end after 1,000 characters, as in the text report, and `Capabilities` needs `verbose`. In a report that would still pass 48 KB, such as a busy server's with a socket for every connection, lists end after 50 entries (or 20, or 8), listening sockets first, and `Advice` says so.
+- A `summary` over 48 KB, as on a Mac, which runs hundreds of system jobs, is shortened, and `Advice` says so: a source without `Count` is one process and comes without `Commands`, one without `WarningPIDs` has no warnings, and lists end after 50 entries. All sources of an ordinary Mac fit then, and `Advice` says that none is left out. When they don't, whole sources go, those that say least first: one process, no warnings, no open port, Apple's own. `Advice` counts them by type.
+- `Ports` comes with `list`'s `listening`: one `{Port, Protocol, Addresses, OwnNetwork, Command, Source, PIDs, User}` per program and port, in port order. `OwnNetwork` marks a port open only inside a network of its own, such as a container's. A process this user can't see has no `PIDs`, `Command` or `Source`, and `User` says who owns the socket. Those are left out when another filter is given, since nobody can say whether they match it. With hundreds of ports, `Ports` ends early, and `Advice` says how many there are.
+- A name is matched [as on the command line](#names). When nothing is called exactly that, `Advice` says so and what the answer is worth: the closest name, a program with it on its command line, or for `list`, programs that only mention it, as `nodev` does `node`.
+- There is no way to ask for environment variables, or to stop, pause or change a process.
+- Each answer reads the system again, one at a time. The server keeps nothing, and stops when the app closes its input.
+- A server's name is up to you. Give each machine its own (`web1`, `db1`), so that the app can tell them apart. The server also tells the app its hostname and system, and every `list` carries `Hostname`.
+- On macOS 27, an app with only an ad-hoc signature, such as Homebrew's `node`, is shown no other user's sockets, and neither is a witr it starts ([macOS](#macos)). A free port then answers `no_access`, since witr can't tell it from a hidden one. The same question in a terminal works.
+- The arguments of one call can have up to 16 KB together.
+- Over ssh, the far machine needs witr on the `PATH` that a command run by ssh gets, which can be shorter than your login's. A full path always works: `ssh web1 /usr/local/bin/witr mcp`.
 
 ---
 

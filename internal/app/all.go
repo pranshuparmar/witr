@@ -128,6 +128,11 @@ func (s allSpec) hasTargets() bool {
 }
 
 func runAll(cmd *cobra.Command, args []string) error {
+	return runAllSeen(cmd, args, func(model.Result) {})
+}
+
+// runAllSeen is runAll, giving seen each process that matches as well.
+func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) error {
 	flags := appFlags{
 		short:      boolFlag(cmd, "short"),
 		tree:       boolFlag(cmd, "tree"),
@@ -168,6 +173,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 		JobPorts:   found.jobPorts,
 		Containers: found.containers,
 		Filter:     spec.filter,
+		OnResult:   seen,
 	}
 	if view != output.AllSummary && view != output.AllSummaryTree {
 		cfg.Rank = found.rank // the summaries order what they group themselves
@@ -188,6 +194,7 @@ func runAll(cmd *cobra.Command, args []string) error {
 			}
 		}
 		cfg.OnResult = func(r model.Result) {
+			seen(r)
 			if jw != nil {
 				jw.Add(r)
 			} else {
@@ -344,28 +351,32 @@ func badFilter(t model.TargetType, value, msg string) error {
 	return e
 }
 
-// hiddenListeners counts the listening sockets whose process witr can't see
-// without root, and their owners. A variable for tests.
-var hiddenListeners = func() (int, []string) {
+// hiddenPorts are the listening sockets whose process witr can't see without
+// root. A variable for tests.
+var hiddenPorts = func() []model.OpenPort {
 	if !ownersHidden() {
-		return 0, nil
+		return nil
 	}
 	ports, err := procpkg.ListOpenPorts()
 	if err != nil {
-		return 0, nil
+		return nil
 	}
 	// --listening explains listeners in networks of their own too.
 	ports = append(ports, procpkg.ListOwnNetworkPorts()...)
-	n, users := 0, map[string]bool{}
+	return slices.DeleteFunc(slices.Clone(ports), func(p model.OpenPort) bool {
+		return p.PID != 0 || p.Port <= 0 || p.State != "LISTEN" && (p.State != "OPEN" || p.RemotePort != 0)
+	})
+}
+
+// hiddenListeners counts hiddenPorts, and names their owners.
+func hiddenListeners() (int, []string) {
+	ports, users := hiddenPorts(), map[string]bool{}
 	for _, p := range ports {
-		if p.PID == 0 && p.Port > 0 && (p.State == "LISTEN" || (p.State == "OPEN" && p.RemotePort == 0)) {
-			n++
-			if p.User != "" {
-				users[p.User] = true
-			}
+		if p.User != "" {
+			users[p.User] = true
 		}
 	}
-	return n, slices.Sorted(maps.Keys(users))
+	return len(ports), slices.Sorted(maps.Keys(users))
 }
 
 // socketTableHidden reports whether the kernel hides every socket but this

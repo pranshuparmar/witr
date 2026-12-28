@@ -1,0 +1,769 @@
+package app
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/pranshuparmar/witr/internal/mcp"
+	"github.com/pranshuparmar/witr/internal/skill"
+	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/target"
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// The tools' names, arguments and outcomes are a contract, as the JSON output
+// is: apps and saved prompts name them. Adding is fine; a change or a removal
+// breaks them.
+func TestMCPToolsContract(t *testing.T) {
+	const want = `explain
+  container string
+  exact boolean
+  file string
+  name string
+  pid integer
+  port integer
+  verbose boolean
+list
+  container [string]
+  exact boolean
+  file [string]
+  listening boolean
+  name [string]
+  parent [integer]
+  pid [integer]
+  port [integer]
+  since string
+  source [string] container|ssh|shell|systemd|launchd|bsdrc|supervisor|cron|windows_service|init|unknown
+  user [string]
+  view string summary|tree|short|full
+  warnings boolean
+`
+	var b strings.Builder
+	for _, tool := range mcpTools() {
+		fmt.Fprintln(&b, tool.Name)
+		data, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		type prop struct {
+			Type, Description string
+			Enum              []string
+			Items             *struct {
+				Type string
+				Enum []string
+			}
+		}
+		var s struct {
+			Type                 string
+			Properties           map[string]prop
+			AdditionalProperties *bool
+		}
+		if err := json.Unmarshal(data, &s); err != nil {
+			t.Fatal(err)
+		}
+		if s.Type != "object" || s.AdditionalProperties == nil || *s.AdditionalProperties {
+			t.Errorf("%s should take an object with only its own arguments: %s", tool.Name, data)
+		}
+		// Some apps refuse a schema with alternatives at its top.
+		for _, key := range []string{`"oneOf"`, `"anyOf"`, `"allOf"`} {
+			if strings.Contains(string(data), key) {
+				t.Errorf("%s's schema has %s", tool.Name, key)
+			}
+		}
+		names := make([]string, 0, len(s.Properties))
+		for name := range s.Properties {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			p := s.Properties[name]
+			typ, enum := p.Type, p.Enum
+			if p.Items != nil {
+				typ, enum = "["+p.Items.Type+"]", p.Items.Enum
+			}
+			line := "  " + name + " " + typ
+			if enum != nil {
+				line += " " + strings.Join(enum, "|")
+			}
+			fmt.Fprintln(&b, line)
+			if p.Description == "" {
+				t.Errorf("%s's %s has no description", tool.Name, name)
+			}
+		}
+	}
+	if b.String() != want {
+		t.Errorf("the tools changed:\n%s\nwant:\n%s", b.String(), want)
+	}
+	// What nothing here may offer: environments hold secrets.
+	if strings.Contains(b.String(), "env") {
+		t.Error("the tools must not offer environment variables")
+	}
+}
+
+// ask calls a tool with arguments as an app sends them.
+func ask(t *testing.T, tool, args string) (toolAnswer, mcp.Answer) {
+	t.Helper()
+	tools := mcpTools()
+	i := slices.IndexFunc(tools, func(x mcp.Tool) bool { return x.Name == tool })
+	raw := tools[i].Call(json.RawMessage(args))
+	var a toolAnswer
+	if err := json.Unmarshal([]byte(raw.Text), &a); err != nil {
+		t.Fatalf("%s %s: not JSON: %v\n%s", tool, args, err, raw.Text)
+	}
+	if strings.Contains(raw.Text, "\n") {
+		t.Errorf("%s %s: the answer should have no indentation", tool, args)
+	}
+	return a, raw
+}
+
+func TestMCPExplain(t *testing.T) {
+	pid := strconv.Itoa(os.Getpid())
+	for _, args := range []string{`{"pid":` + pid + `}`, `{"pid":"` + pid + `"}`, `{"pid":` + pid + `.0,"name":null}`} {
+		a, raw := ask(t, "explain", args)
+		if !strings.HasPrefix(a.Outcome, "found") || raw.Failed {
+			t.Fatalf("%s: outcome %q: %.300s", args, a.Outcome, raw.Text)
+		}
+		var r model.Result
+		if err := json.Unmarshal(a.Report, &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Process.PID != os.Getpid() || r.Target != (model.Target{Type: model.TargetPID, Value: pid}) {
+			t.Errorf("%s: explained %v (pid %d)", args, r.Target, r.Process.PID)
+		}
+	}
+	if a, _ := ask(t, "explain", `{"pid":`+pid+`,"verbose":true}`); !strings.Contains(string(a.Report), `"ThreadCount":`) {
+		t.Error("verbose should add the threads")
+	}
+}
+
+// sleeper starts a process with a secret in its environment. The secret is
+// made here, so that no command line above the test can hold it.
+func sleeper(t *testing.T) (pid, secret string) {
+	t.Helper()
+	secret = rand.Text()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(self, "-test.run=TestMCPSleeper")
+	child.Env = append(os.Environ(), "WITR_MCP_SLEEPER="+secret)
+	in, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = in.Close(); _ = child.Wait() })
+	if _, err := out.Read(make([]byte, 1)); err != nil { // it runs
+		t.Fatal(err)
+	}
+	return strconv.Itoa(child.Process.Pid), secret
+}
+
+// TestMCPSleeper is the process sleeper starts.
+func TestMCPSleeper(t *testing.T) {
+	if os.Getenv("WITR_MCP_SLEEPER") == "" {
+		t.Skip("run by sleeper")
+	}
+	fmt.Print(".")
+	_, _ = os.Stdin.Read(make([]byte, 1))
+}
+
+// Never an environment variable, whatever is asked: they hold secrets. (That
+// list shows none is checked with the real binary, since witr leaves out of
+// its lists what it started itself.)
+func TestMCPShowsNoEnvironment(t *testing.T) {
+	pid, secret := sleeper(t)
+	a, raw := ask(t, "explain", `{"verbose":true,"pid":`+pid+`}`)
+	if !strings.HasPrefix(a.Outcome, "found") || !strings.Contains(raw.Text, `"PID":`+pid) {
+		t.Errorf("explain should find the process: %.300s", raw.Text)
+	}
+	if strings.Contains(raw.Text, secret) {
+		t.Error("explain shows the process's environment")
+	}
+	for _, tool := range []string{"explain", "list"} {
+		if a, raw := ask(t, tool, `{"env":true}`); a.Outcome != outcomeInvalid || !raw.Failed {
+			t.Errorf("%s took env: %s", tool, raw.Text)
+		}
+	}
+}
+
+func TestMCPExplainOutcomes(t *testing.T) {
+	oldResolve, oldFind, oldHidden, oldPtrace, oldElevated, oldByPort := resolveTarget, findName, ownersHidden, rootLacksPtrace, elevated, containerByPort
+	t.Cleanup(func() {
+		resolveTarget, findName, ownersHidden, rootLacksPtrace, elevated, containerByPort = oldResolve, oldFind, oldHidden, oldPtrace, oldElevated, oldByPort
+	})
+	ownersHidden = func() bool { return true }
+	rootLacksPtrace = func() bool { return false }
+	elevated = func() bool { return false }
+	containerByPort = func(int, string) (*model.ContainerMatch, error) { return nil, nil }
+	resolveTarget = func(t model.Target, _ bool) ([]int, error) {
+		if t.Value == "81" {
+			return nil, target.ErrSocketOwnerUnknown
+		}
+		return nil, target.NotFound("no process on port %s", t.Value)
+	}
+	findName = func(name string) ([]target.Found, error) {
+		if name == "broken" {
+			return nil, errors.New("it went wrong")
+		}
+		return nil, target.NameNotFound(name)
+	}
+	long := strings.Repeat("x", maxArguments)
+	for _, tc := range []struct {
+		args, outcome, says string
+		failed              bool
+	}{
+		{`{"name":"nope"}`, outcomeNotFound, `named \"nope\"`, false},
+		{`{"port":81}`, outcomeNoAccess, `--port 81`, false},
+		{`{"name":"broken"}`, outcomeFailed, `it went wrong`, true},
+		{`{"port":70000}`, outcomeInvalid, `invalid port`, true},
+		{`{"port":80.5}`, outcomeInvalid, `invalid port`, true},
+		{`{"name":""}`, outcomeInvalid, `must not be empty`, true},
+		{`{"port":[80,81]}`, outcomeInvalid, `port takes one value`, true},
+		{`{"port":true}`, outcomeInvalid, `port: must be a whole number`, true},
+		{`{"name":{"a":1}}`, outcomeInvalid, `name: must be a string`, true},
+		{`{"pid":1,"exact":"maybe"}`, outcomeInvalid, `exact: must be true or false`, true},
+		{`{}`, outcomeInvalid, `exactly one`, true},
+		{`{"exact":true}`, outcomeInvalid, `exactly one`, true},
+		{`{"port":80,"pid":1}`, outcomeInvalid, `exactly one`, true},
+		{`{"prot":80}`, outcomeInvalid, `unknown argument \"prot\": use port, pid`, true},
+		{`{"name":"` + long + `"}`, outcomeInvalid, `the arguments are too long: 16395 bytes, at most 16384`, true},
+		{`{"` + long + long + `":1}`, outcomeInvalid, `too long: 32774 bytes`, true},
+		{`[1]`, outcomeInvalid, `must be a JSON object`, true},
+		{`null`, outcomeInvalid, `exactly one`, true},
+	} {
+		a, raw := ask(t, "explain", tc.args)
+		if a.Outcome != tc.outcome || raw.Failed != tc.failed || !strings.Contains(raw.Text, tc.says) {
+			t.Errorf("%.200s: want %s (failed %v) saying %q, got failed %v: %.500s", tc.args, tc.outcome, tc.failed, tc.says, raw.Failed, raw.Text)
+		}
+		if len(raw.Text) > 1000 {
+			t.Errorf("%.200s: the answer repeats too much: %d bytes", tc.args, len(raw.Text))
+		}
+	}
+}
+
+func TestMCPExplainAmbiguous(t *testing.T) {
+	oldFind, oldGroup := findName, groupNamed
+	t.Cleanup(func() { findName, groupNamed = oldFind, oldGroup })
+	self := os.Getpid()
+	findName = func(string) ([]target.Found, error) {
+		return []target.Found{{PID: self, Fit: target.IsName}, {PID: os.Getppid(), Fit: target.IsName}}, nil
+	}
+	groupNamed = func(string, []target.Found) []target.Match {
+		return []target.Match{{Process: model.Process{PID: self}, Fit: target.IsName}, {Process: model.Process{PID: os.Getppid()}, Fit: target.IsName}}
+	}
+	a, raw := ask(t, "explain", `{"name":"x"}`)
+	var r struct{ Matches []processMatch }
+	if err := json.Unmarshal(a.Report, &r); err != nil {
+		t.Fatal(err)
+	}
+	if a.Outcome != outcomeAmbiguous || raw.Failed || len(r.Matches) != 2 || !strings.Contains(a.Advice, "pid") {
+		t.Errorf("got %s", raw.Text)
+	}
+}
+
+func TestMCPAccessAdvice(t *testing.T) {
+	oldPtrace, oldElevated := rootLacksPtrace, elevated
+	t.Cleanup(func() { rootLacksPtrace, elevated = oldPtrace, oldElevated })
+	rootLacksPtrace = func() bool { return false }
+	elevated = func() bool { return false }
+	for _, tc := range []struct {
+		target model.Target
+		exact  bool
+		want   string
+	}{
+		{model.Target{Type: model.TargetPort, Value: "80"}, false, " --port 80"},
+		{model.Target{Type: model.TargetName, Value: "all"}, true, " --exact -- all"},
+		{model.Target{Type: model.TargetFile, Value: "/a"}, false, " --file /a"},
+	} {
+		if got := accessAdvice(explainCommand(tc.target, tc.exact)); !strings.HasSuffix(got, tc.want) {
+			t.Errorf("%v: %q should end with %q", tc.target, got, tc.want)
+		}
+	}
+	elevated = func() bool { return true }
+	if got := accessAdvice([]string{"all"}); got != "" {
+		t.Errorf("no advice helps an administrator, got %q", got)
+	}
+	rootLacksPtrace = func() bool { return true }
+	if got := accessAdvice([]string{"all"}); !strings.Contains(got, "CAP_SYS_PTRACE") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestMCPList(t *testing.T) {
+	pid := strconv.Itoa(os.Getpid())
+	parent := strconv.Itoa(os.Getppid())
+	// witr leaves itself out of its lists, and here it is this test: its
+	// parent stands for a process that is listed.
+	for _, tc := range []struct{ args, outcome, has string }{
+		{`{}`, outcomeListed, `"Sources":[{`},
+		{`{"view":"summary","pid":[` + parent + `]}`, outcomeListed, `"PIDs":[` + parent + `]`},
+		{`{"view":"tree","pid":` + parent + `}`, outcomeListed, `"Tree":[{`},
+		{`{"view":"short","pid":["` + parent + `"]}`, outcomeListed, `"Processes":[[{`},
+		{`{"view":"full","pid":[` + parent + `],"listening":false}`, outcomeListed, `"Ancestry":[{`},
+		{`{"view":"full","pid":[` + parent + `],"source":[]}`, outcomeListed, `"Filters":{"PIDs":[` + parent + `]}`},
+		{`{"warnings":true,"view":"full"}`, outcomeListed, `"Warnings":true`},
+		{`{"parent":[1],"since":"1000d"}`, outcomeListed, `"Since":`},
+		{`{"name":["witr-no-such-process"]}`, outcomeNotFound, `"Errors":[{`},
+		{`{"view":"everything"}`, outcomeInvalid, `use one of summary, tree, short, full`},
+		{`{"source":["magic"]}`, outcomeInvalid, `use one of container, ssh`},
+		{`{"since":"soon"}`, outcomeInvalid, `invalid --since`},
+		{`{"user":[""]}`, outcomeInvalid, `must not be empty`},
+		{`{"port":[80,"x"]}`, outcomeInvalid, `invalid port`},
+		{`{"pid":[-1]}`, outcomeInvalid, `invalid pid`},
+		{`{"names":["x"]}`, outcomeInvalid, `unknown argument`},
+	} {
+		a, raw := ask(t, "list", tc.args)
+		if a.Outcome != tc.outcome || !strings.Contains(raw.Text, tc.has) || raw.Failed != (tc.outcome == outcomeInvalid) {
+			t.Errorf("%s: want %s with %s, got failed %v: %.400s", tc.args, tc.outcome, tc.has, raw.Failed, raw.Text)
+		}
+	}
+	if _, raw := ask(t, "list", `{"view":"full","pid":[`+parent+`]}`); strings.Contains(raw.Text, `"Processes":[{"Target":{"Type":"pid","Value":"`+pid+`"`) {
+		t.Error("witr shouldn't list itself")
+	}
+}
+
+func TestMCPTooLargeAList(t *testing.T) {
+	doc := func(n int, one string) json.RawMessage {
+		return json.RawMessage(`{"Processes":[` + strings.TrimSuffix(strings.Repeat(one+",", n), ",") + `]}`)
+	}
+	kb := `{"Command":"` + strings.Repeat("x", 1000) + `"}`
+	small := toolAnswer{Outcome: outcomeListed, Report: doc(45, kb)}
+	if got := fitReport(small, nil); got.Outcome != outcomeListed || len(got.Report) != len(small.Report) || got.Advice != "" {
+		t.Errorf("an answer that fits was changed: %+v", got)
+	}
+	got := fitReport(toolAnswer{Outcome: outcomeListed, Ports: []mcpPort{{Port: 80}}, Report: doc(60, kb)}, nil)
+	if got.Outcome != outcomeTooLarge || got.Report != nil || !strings.Contains(got.Error, "60 processes") || got.Advice == "" || len(got.Ports) != 1 {
+		t.Errorf("got %+v", got)
+	}
+
+	// Lists inside the processes are cut first; the list of processes never is.
+	busy := `{"Sockets":[` + strings.TrimSuffix(strings.Repeat(`{"Port":80,"RemotePort":5},`, 1000), ",") + `,{"Port":81}]}`
+	got = fitReport(toolAnswer{Outcome: outcomeListed, Report: doc(3, busy)}, nil)
+	if got.Outcome != outcomeListed || !strings.Contains(got.Advice, "first 50 entries") {
+		t.Fatalf("got %.300s", fmt.Sprintf("%+v", got))
+	}
+	if n, want := strings.Count(string(got.Report), `"Port":`), 3*maxEntries[0]; n != want {
+		t.Errorf("%d sockets left, want %d", n, want)
+	}
+	if n := strings.Count(string(got.Report), `"Port":81`); n != 3 {
+		t.Errorf("listeners should come before connections: %d of 3 left", n)
+	}
+	tree := toolAnswer{Outcome: outcomeListed, Report: json.RawMessage(`{"Tree":[` + strings.TrimSuffix(strings.Repeat(kb+",", 60), ",") + `]}`)}
+	if got := fitReport(tree, nil); got.Outcome != outcomeTooLarge {
+		t.Errorf("a tree must not lose processes: %s", got.Outcome)
+	}
+
+	// Lists of long command lines are cut further.
+	mentions := json.RawMessage(`{"Error":"none","NearMatches":[` + strings.TrimSuffix(strings.Repeat(kb+",", 100), ",") + `]}`)
+	short, advice := fitLists(mentions, "", maxReport)
+	if n := strings.Count(string(short), `"Command":`); len(short) > maxReport || n != 20 || !strings.Contains(advice, "first 20 entries") {
+		t.Errorf("%d bytes, %d entries, advice %q", len(short), n, advice)
+	}
+
+	var ports []mcpPort
+	for i := range 1000 {
+		ports = append(ports, mcpPort{Port: i + 1, Protocol: "TCP", Addresses: []string{"0.0.0.0", "::"}, Command: "server", PIDs: []int{100000 + i}})
+	}
+	got = fitReport(toolAnswer{Outcome: outcomeListed, Ports: ports, Report: doc(40, kb)}, nil)
+	if got.Outcome != outcomeTooLarge || len(got.Ports) < 100 || len(got.Ports) == 1000 {
+		t.Errorf("%s with %d ports", got.Outcome, len(got.Ports))
+	}
+	got = fitReport(toolAnswer{Outcome: outcomeListed, Ports: ports, Report: doc(1, kb)}, nil)
+	if size := len(plainJSON(got)); got.Outcome != outcomeListed || size > maxReport+1000 || !strings.Contains(got.Advice, "of 1000 open ports") {
+		t.Errorf("%s, %d bytes, advice %q", got.Outcome, size, got.Advice)
+	}
+}
+
+// A summary always answers, however many groups a machine has: a Mac runs
+// hundreds of system jobs, each a group of its own.
+func TestMCPSummaryAlwaysFits(t *testing.T) {
+	var groups []snapshot.Group
+	add := func(typ model.SourceType, name string, count int, warned ...int) {
+		g := snapshot.Group{Type: typ, Name: name, Count: count, PIDs: []int{}, WarningPIDs: append([]int{}, warned...), Commands: []string{"a <b>", "c"}}
+		for i := range count {
+			g.PIDs = append(g.PIDs, 10000+len(groups)+i)
+		}
+		groups = append(groups, g)
+	}
+	add(model.SourceLaunchd, "com.apple.many", 9000)
+	add(model.SourceLaunchd, "com.apple.busy", 3)
+	for i := range 700 {
+		add(model.SourceLaunchd, fmt.Sprintf("com.apple.some.system.service.with.a.long.name.%d", i), 1)
+	}
+	add(model.SourceLaunchd, "com.apple.syslogd", 1)
+	listens := map[int]bool{groups[702].PIDs[0]: true}
+	add(model.SourceLaunchd, "com.apple.warned", 1, 7)
+	add(model.SourceLaunchd, "homebrew.mxcl.postgresql@17", 1)
+	add(model.SourceShell, "zsh", 1)
+	add(model.SourceUnknown, "", 1)
+	doc := func(groups []snapshot.Group, errs int) json.RawMessage {
+		return plainJSON(map[string]any{"Total": 9708, "Hostname": "mac", "Sources": groups, "Errors": slices.Repeat([]string{strings.Repeat("e", 60)}, errs)})
+	}
+
+	small := toolAnswer{Outcome: outcomeListed, Report: doc(groups[701:], 1)}
+	if got := fitReport(small, nil); string(got.Report) != string(small.Report) || got.Advice != "" {
+		t.Errorf("a summary that fits was changed: %+v", got)
+	}
+
+	if got := fitReport(toolAnswer{Outcome: outcomeListed, Report: doc([]snapshot.Group{}, 2000)}, nil); got.Outcome != outcomeListed || len(got.Report) > maxReport || !strings.Contains(string(got.Report), `"Sources":[]`) {
+		t.Errorf("a summary of nothing should fit too: %.300s", plainJSON(got))
+	}
+
+	got := fitReport(toolAnswer{Outcome: outcomeListed, Report: doc(groups, 2000)}, listens)
+	var r struct {
+		Total   int
+		Sources []struct {
+			snapshot.Group
+			Count       *int
+			WarningPIDs *[]int
+			Commands    *[]string
+		}
+		Errors []string
+	}
+	if err := json.Unmarshal(got.Report, &r); err != nil || got.Outcome != outcomeListed || got.Error != "" {
+		t.Fatalf("%v: %.500s", err, plainJSON(got))
+	}
+	if len(got.Report) > maxReport || len(got.Report) < maxReport*9/10 || r.Total != 9708 || len(r.Errors) != 50 {
+		t.Errorf("%d bytes, total %d, %d errors", len(got.Report), r.Total, len(r.Errors))
+	}
+	var order []int
+	processes := 0
+	for _, g := range r.Sources {
+		order = append(order, slices.IndexFunc(groups, func(o snapshot.Group) bool { return o.Name == g.Name }))
+		count := groups[order[len(order)-1]].Count
+		processes += count
+		if one := count == 1; one != (g.Count == nil) || one != (g.Commands == nil) || !one && *g.Count != count || len(g.PIDs) != min(count, 50) {
+			t.Errorf("%s: count %v, commands %v, %d PIDs of %d", g.Name, g.Count, g.Commands, len(g.PIDs), count)
+		}
+		if (g.Name == "com.apple.warned") != (g.WarningPIDs != nil) {
+			t.Errorf("%s: WarningPIDs %v", g.Name, g.WarningPIDs)
+		}
+	}
+	if !slices.IsSorted(order) {
+		t.Error("the groups should stay in their order")
+	}
+	for _, i := range []int{0, 1, 702, 703, 704, 705, 706} {
+		if !slices.Contains(order, i) {
+			t.Errorf("%q should be kept", groups[i].Name)
+		}
+	}
+	const whole = "No source is left out."
+	left := len(groups) - len(r.Sources)
+	if want := fmt.Sprintf("%d sources with %d processes are left out altogether (%d launchd), none with warnings.", left, 9708-processes, left); left == 0 || !strings.Contains(got.Advice, want+" To see them, filter by user,") || strings.Contains(got.Advice, whole) {
+		t.Errorf("advice %q should say %q", got.Advice, want)
+	}
+
+	// An ordinary Mac's sources all fit: 579 of them on one.
+	groups = groups[:2]
+	for i := range 577 {
+		add(model.SourceLaunchd, fmt.Sprintf("com.apple.%-22d", i), 1)
+	}
+	got = fitReport(toolAnswer{Outcome: outcomeListed, Report: doc(groups, 0)}, nil)
+	if n := strings.Count(string(got.Report), `"Name":`); n != 579 || !strings.HasSuffix(got.Advice, whole) || strings.Contains(got.Advice, "left out altogether") {
+		t.Errorf("%d of 579 sources in %d bytes, advice %q", n, len(got.Report), got.Advice)
+	}
+}
+
+// Reports are shortened without harm to what they say.
+func TestMCPShortenedReport(t *testing.T) {
+	long := strings.Repeat("é", 1500)
+	doc := `{
+  "Process": {"PID": 1, "Capabilities": ["CAP_CHOWN", "CAP_KILL"], "Cmdline": "app --x=\"Cmdline\":\"y\" ,\"Capabilities\":[1] <a>&", "User": "root"},
+  "Ancestry": [{"PID": 1, "Cmdline": "` + long + `", "Capabilities": ["CAP_CHOWN"]}]
+}`
+	var got struct {
+		Process  model.Process
+		Ancestry []model.Process
+	}
+	short := shorten([]byte(doc), false)
+	if err := json.Unmarshal(short, &got); err != nil {
+		t.Fatalf("%v: %s", err, short)
+	}
+	if want := `app --x="Cmdline":"y" ,"Capabilities":[1] <a>&`; got.Process.Cmdline != want || got.Process.User != "root" {
+		t.Errorf("command line %q, want %q", got.Process.Cmdline, want)
+	}
+	if got.Process.Capabilities != nil || got.Ancestry[0].Capabilities != nil {
+		t.Error("capabilities should go")
+	}
+	if c := got.Ancestry[0].Cmdline; !strings.HasPrefix(c, strings.Repeat("é", 1000)+" …") || strings.HasPrefix(c, strings.Repeat("é", 1001)) {
+		t.Errorf("a long command line should end after 1000 characters: %d bytes", len(c))
+	}
+	if !strings.Contains(string(shorten([]byte(doc), true)), `"Capabilities":["CAP_CHOWN","CAP_KILL"]`) {
+		t.Error("verbose keeps the capabilities")
+	}
+}
+
+// With listening, list sums up the ports, those of hidden processes too.
+func TestMCPListPorts(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	port := l.Addr().(*net.TCPAddr).Port
+	old := hiddenPorts // the ones here have a port no system has
+	t.Cleanup(func() { hiddenPorts = old })
+	hiddenPorts = func() []model.OpenPort {
+		return []model.OpenPort{
+			{Port: 70001, Protocol: "TCP", Address: "127.0.0.1", State: "LISTEN", User: "postgres"},
+			{Port: 70001, Protocol: "TCP6", Address: "::1", State: "LISTEN", User: "postgres"},
+		}
+	}
+	find := func(a toolAnswer, port int) *mcpPort {
+		for i := range a.Ports {
+			if a.Ports[i].Port == port {
+				return &a.Ports[i]
+			}
+		}
+		return nil
+	}
+
+	a, raw := ask(t, "list", `{"listening":true}`)
+	// witr leaves itself out of its lists, so this test's own port isn't there.
+	if find(a, port) != nil {
+		t.Errorf("witr's own port is listed: %s", raw.Text)
+	}
+	pg := find(a, 70001)
+	if pg == nil || !slices.Equal(pg.Addresses, []string{"127.0.0.1", "::1"}) || pg.User != "postgres" || pg.PIDs != nil {
+		t.Errorf("the hidden port should be one entry with its owner: %+v", pg)
+	}
+	if !slices.IsSortedFunc(a.Ports, func(x, y mcpPort) int { return x.Port - y.Port }) {
+		t.Error("ports should be in order")
+	}
+	if want := accessAdvice([]string{"all", "--listening"}); want != "" && !strings.Contains(a.Advice, want) {
+		t.Errorf("advice %q, want %q", a.Advice, want)
+	}
+	// Nobody can say whether a hidden process passes another filter.
+	if a, _ := ask(t, "list", `{"listening":true,"user":["witr-nobody"],"exact":false}`); find(a, 70001) != nil {
+		t.Error("a filtered list should leave out what it can't check")
+	}
+	if a, _ := ask(t, "list", `{"listening":true,"warnings":false,"exact":false,"view":"tree"}`); find(a, 70001) == nil {
+		t.Error("arguments that filter nothing shouldn't hide ports")
+	}
+	if a, _ := ask(t, "list", `{}`); a.Ports != nil {
+		t.Error("Ports come only with listening")
+	}
+
+	docker := model.Result{Source: model.Source{Type: model.SourceContainer, Name: "docker"}, Process: model.Process{Container: "docker: web"}}
+	if got := portSource(docker); got != "web (docker)" {
+		t.Errorf("a container should be named: %q", got)
+	}
+	systemd := model.Result{Source: model.Source{Type: model.SourceSystemd, Name: "nginx.service"}}
+	if got := portSource(systemd); got != "nginx.service (systemd)" {
+		t.Errorf("a unit should be named: %q", got)
+	}
+
+	var ports []mcpPort
+	for _, p := range []mcpPort{
+		{Port: 80, Protocol: "TCP", Addresses: []string{"0.0.0.0"}, Command: "nginx", Source: "nginx.service (systemd)", PIDs: []int{10}},
+		{Port: 80, Protocol: "TCP6", Addresses: []string{"::"}, Command: "nginx", Source: "nginx.service (systemd)", PIDs: []int{10}},
+		{Port: 80, Protocol: "TCP", Addresses: []string{"0.0.0.0"}, Command: "nginx", Source: "nginx.service (systemd)", PIDs: []int{11}},
+		{Port: 80, Protocol: "UDP", Addresses: []string{"0.0.0.0"}, Command: "nginx", Source: "nginx.service (systemd)", PIDs: []int{10}},
+	} {
+		ports = addPort(ports, p)
+	}
+	if len(ports) != 2 || !slices.Equal(ports[0].PIDs, []int{10, 11}) || !slices.Equal(ports[0].Addresses, []string{"0.0.0.0", "::"}) {
+		t.Errorf("one program's sockets on a port should be one entry: %+v", ports)
+	}
+}
+
+// What a name found is said to be worth when no process is called that:
+// snapfuse's "nodev" isn't node.
+func TestMCPNameAdvice(t *testing.T) {
+	fuse := target.Candidate{Names: []string{"snapfuse"}, Path: "/usr/bin/snapfuse", Cmdline: "snapfuse -o ro,nodev /snap"}
+	for _, c := range []struct {
+		names  []string
+		listed []target.Candidate
+		want   string
+	}{
+		{[]string{"node"}, []target.Candidate{fuse}, `No process is named "node":`},
+		{[]string{"NODE"}, []target.Candidate{fuse, {Names: []string{"node"}, Cmdline: "node app.js"}}, ""},
+		{[]string{"snapfuse", "node"}, []target.Candidate{fuse}, `No process is named "node":`},
+		{[]string{"web"}, []target.Candidate{{Names: []string{"app", "app", "web.service"}, Cmdline: "app --web"}}, ""},
+		// A script's name is a name.
+		{[]string{"checkout"}, []target.Candidate{{Names: []string{"python3"}, Cmdline: "python3 /srv/checkout.py"}}, ""},
+		{[]string{"node"}, nil, ""},
+		// Found some other way, such as by its container.
+		{[]string{"db"}, []target.Candidate{{Names: []string{"postgres"}, Cmdline: "postgres"}}, ""},
+	} {
+		if got := onlyInCommandLines(c.names, c.listed); c.want == "" && got != "" || !strings.HasPrefix(got, c.want) {
+			t.Errorf("%v: got %q, want %q", c.names, got, c.want)
+		}
+	}
+	for report, want := range map[string]string{
+		`{"Process":{},"MatchedBy":"name"}`:                        "",
+		`{"Process":{},"MatchedBy":"name","NearMatches":[{}]}`:     "",
+		`{"Process":{},"MatchedBy":"name-start"}`:                  `No process is called exactly "x"`,
+		`{"Process":{},"MatchedBy":"argument","NearMatches":[{}]}`: `No process is named "x": this one has it on its command line`,
+		`{"Error":"none","NearMatches":[{}]}`:                      `the ones in NearMatches only mention it`,
+		`{"Error":"none"}`:                                         "",
+		`{"Error":"several","Matches":[{},{}],"NearMatches":[{}]}`: "",
+	} {
+		if got := nameAdvice("x", json.RawMessage(report)); want == "" && got != "" || !strings.Contains(got, want) {
+			t.Errorf("%s: got %q, want %q", report, got, want)
+		}
+	}
+	pid, _ := sleeper(t)
+	a, raw := ask(t, "explain", `{"name":"test.run=TestMCPSleeper"}`)
+	if !strings.Contains(raw.Text, pid) || !strings.Contains(a.Advice, "No process is named") {
+		t.Errorf("got %.600s", raw.Text)
+	}
+}
+
+// A server with many connections still fits in one answer.
+func TestMCPExplainBusyServer(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	for range 200 {
+		c, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Skip("can't open enough connections:", err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		s, err := l.Accept()
+		if err != nil {
+			t.Skip("can't open enough connections:", err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	a, raw := ask(t, "explain", fmt.Sprintf(`{"port":%d}`, port))
+	if len(a.Report) > maxReport || !strings.Contains(a.Advice, "The report was too long") {
+		t.Errorf("%d bytes, advice %q", len(a.Report), a.Advice)
+	}
+	if !strings.HasPrefix(a.Outcome, "found") || !strings.Contains(raw.Text, `"State":"LISTEN"`) {
+		t.Errorf("the listening socket should be kept: %.300s", raw.Text)
+	}
+}
+
+// Each answer shows the system as it is, not as an earlier answer read it: an
+// app asks again right after stopping something.
+func TestMCPAnswersAreFresh(t *testing.T) {
+	bySelf := fmt.Sprintf(`{"pid":%d}`, os.Getpid())
+	listen := func() (l net.Listener, byPort, listed string) {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		return l, fmt.Sprintf(`{"port":%d}`, port), fmt.Sprintf(`"Port":%d,`, port)
+	}
+	explained := func(byPort, listed string) {
+		t.Helper()
+		if _, raw := ask(t, "explain", bySelf); !strings.Contains(raw.Text, listed) {
+			t.Error("the open socket isn't in the process's report")
+		}
+		if a, raw := ask(t, "explain", byPort); !strings.HasPrefix(a.Outcome, "found") {
+			t.Errorf("the open port should be found: %.400s", raw.Text)
+		}
+	}
+	gone := func(byPort, listed string) {
+		t.Helper()
+		if _, raw := ask(t, "explain", bySelf); strings.Contains(raw.Text, listed) {
+			t.Error("the closed socket is still in the process's report")
+		}
+		want := outcomeNotFound
+		if socketTableHidden() {
+			want = outcomeNoAccess // macOS hides others' sockets from what an ad-hoc-signed app starts
+		}
+		if a, raw := ask(t, "explain", byPort); a.Outcome != want {
+			t.Errorf("the closed port should not be found: %.400s", raw.Text)
+		}
+	}
+
+	first, byPort, listed := listen()
+	explained(byPort, listed)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	gone(byPort, listed)
+
+	// A list reads in a run, where what was read stays fresh at any age.
+	ask(t, "list", `{"listening":true}`)
+	second, byPort, listed := listen()
+	t.Cleanup(func() { _ = second.Close() })
+	explained(byPort, listed)
+}
+
+// The real binary, over its input and output, as an app runs it.
+func TestMCPAndSkillCommands(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	pid, secret := sleeper(t)
+
+	cmd := exec.Command(bin, "mcp")
+	cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"explain","arguments":{"pid":` + pid + `}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list","arguments":{"view":"full","pid":[` + pid + `]}}}
+`)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil || stderr.Len() > 0 {
+		t.Fatalf("witr mcp: %v, stderr %q", err, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("want 4 answers, got %d:\n%.1000s", len(lines), out)
+	}
+	for i, l := range lines {
+		var r struct {
+			ID     int
+			Result json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(l), &r); err != nil || r.ID != i+1 || r.Result == nil {
+			t.Errorf("answer %d: %v: %.300s", i+1, err, l)
+		}
+	}
+	for _, l := range lines[2:] {
+		if !strings.Contains(l, `\"PID\":`+pid) || !strings.Contains(l, `\"Ancestry\"`) {
+			t.Errorf("the process should be explained: %.300s", l)
+		}
+	}
+	if strings.Contains(string(out), secret) {
+		t.Error("an answer shows the process's environment")
+	}
+
+	out, err = exec.Command(bin, "skill").Output()
+	if err != nil || string(out) != skill.Guide {
+		t.Errorf("witr skill should print the guide byte for byte (%v, %d bytes, want %d)", err, len(out), len(skill.Guide))
+	}
+	for args, want := range map[string]int{
+		"skill x": ExitInvalidInput, "skill --json": ExitInvalidInput, "mcp x": ExitInvalidInput, "mcp --port 80": ExitInvalidInput,
+	} {
+		if got := runExit(t, bin, strings.Fields(args)...); got != want {
+			t.Errorf("witr %s: exit %d, want %d", args, got, want)
+		}
+	}
+	// After --, they are names to look up, whatever this machine runs.
+	for _, name := range []string{"all", "skill", "mcp", "completion", "help"} {
+		out, _ := exec.Command(bin, "--json", "--", name).Output()
+		var got struct{ Target model.Target }
+		if err := json.Unmarshal(out, &got); err != nil || got.Target != (model.Target{Type: model.TargetName, Value: name}) {
+			t.Errorf("witr --json -- %s should look the name up: %v, %.200s", name, err, out)
+		}
+	}
+}

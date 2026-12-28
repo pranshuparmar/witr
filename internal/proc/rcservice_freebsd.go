@@ -35,8 +35,8 @@ type rcScripts struct {
 	byName    map[string]rcService
 }
 
-// rcScriptsRead is what the rc.d scripts said when last read: the TUI stays
-// up while services are installed.
+// rcScriptsRead is what the rc.d scripts said when last read: the TUI and
+// witr mcp stay up while services are installed.
 var rcScriptsRead batch.Cached[rcScripts]
 
 const rcScriptsTTL = 10 * time.Second
@@ -338,7 +338,7 @@ const rcServiceTTL = 2 * time.Second
 func detectRcService(pid int) string {
 	rcServiceMu.Lock()
 	defer rcServiceMu.Unlock()
-	if rcServiceByID == nil || !batch.Fresh(time.Since(rcServiceAt), rcServiceTTL) {
+	if rcServiceByID == nil || !batch.Fresh(rcServiceAt, rcServiceTTL) {
 		rcServiceByID = readRcServicePIDs(loadRcScripts())
 		rcServiceAt = time.Now()
 	}

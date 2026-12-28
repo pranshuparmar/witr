@@ -1814,6 +1814,36 @@
         ".txt"
       ],
       "kind": "usage",
+      "line": "witr help mcp",
+      "name": "usage_help_mcp",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr mcp -h",
+      "name": "usage_mcp_help",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr mcp nginx",
+      "name": "usage_mcp_argument",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
       "line": "witr --version",
       "name": "usage_version",
       "world": "webbox"

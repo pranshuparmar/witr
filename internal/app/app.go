@@ -176,7 +176,7 @@ func Execute() {
 func init() {
 	addAllFlags(allCmd)
 	allCmd.SetFlagErrorFunc(allFlagError)
-	rootCmd.AddCommand(allCmd, skillCmd)
+	rootCmd.AddCommand(allCmd, skillCmd, mcpCmd)
 	rootCmd.InitDefaultCompletionCmd()
 	// Cobra's help command shows the root help and succeeds for a topic it
 	// doesn't know.

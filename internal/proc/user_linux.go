@@ -13,7 +13,7 @@ import (
 )
 
 // userNames is /etc/passwd's names by uid, read again now and then: the TUI
-// stays up while users come and go.
+// and witr mcp stay up while users come and go.
 var userNames batch.Cached[map[uint32]string]
 
 const userNamesTTL = 10 * time.Second

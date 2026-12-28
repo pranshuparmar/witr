@@ -65,7 +65,7 @@ var keptLogs = func(daemon model.Process, url, name string) (logs programLogs, o
 func supervisordPrograms(path string) map[string]programLogs {
 	supervisordMu.Lock()
 	defer supervisordMu.Unlock()
-	if a, ok := supervisordAnswers[path]; ok && batch.Fresh(time.Since(a.at), supervisordTTL) {
+	if a, ok := supervisordAnswers[path]; ok && batch.Fresh(a.at, supervisordTTL) {
 		return a.programs
 	}
 	var a supervisordAnswer

@@ -98,6 +98,7 @@ witr [process name...] [flags]
 
 * [witr all](witr_all.md)	 - Explain every running process, or every one that matches
 * [witr completion](witr_completion.md)	 - Generate the autocompletion script for the specified shell
+* [witr mcp](witr_mcp.md)	 - Let an AI app ask witr, over the Model Context Protocol (MCP)
 * [witr skill](witr_skill.md)	 - Print the guide that teaches an AI agent to use witr
 
 

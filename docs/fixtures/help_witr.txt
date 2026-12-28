@@ -68,6 +68,7 @@ Available Commands:
   all         Explain every running process, or every one that matches
   completion  Generate the autocompletion script for the specified shell
   help        Help about any command
+  mcp         Let an AI app ask witr, over the Model Context Protocol (MCP)
   skill       Print the guide that teaches an AI agent to use witr
 
 Flags:

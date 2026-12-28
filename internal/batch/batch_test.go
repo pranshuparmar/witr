@@ -98,17 +98,39 @@ func TestOnEndRunsWhenTheRunEnds(t *testing.T) {
 }
 
 func TestFresh(t *testing.T) {
-	if !Fresh(time.Second, 2*time.Second) || Fresh(3*time.Second, 2*time.Second) {
+	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
+	if !Fresh(ago(time.Second), 2*time.Second) || Fresh(ago(3*time.Second), 2*time.Second) {
 		t.Error("outside a run a cached value is fresh only within its lifetime")
 	}
 	end := Begin()
 	defer end()
-	if !Fresh(time.Hour, time.Second) {
+	if !Fresh(ago(time.Hour), time.Second) {
 		t.Error("during a run a cached value stays fresh")
 	}
 }
 
+// A witr that answers many questions must not answer one from what an earlier
+// one read, not even in a run, where a cached value otherwise stays fresh at
+// any age.
+func TestExpireEndsWhatWasReadBefore(t *testing.T) {
+	t.Cleanup(func() { expired.Store(nil) })
+	read := time.Now()
+	Expire() // at once: a clock may not have moved since the read
+	if Fresh(read, time.Hour) {
+		t.Error("a value read before Expire should be too old")
+	}
+	end := Begin()
+	defer end()
+	if Fresh(read, time.Hour) {
+		t.Error("a value read before Expire should be too old during a run too")
+	}
+	if !Fresh(time.Now(), time.Hour) {
+		t.Error("a value read after Expire should be fresh")
+	}
+}
+
 func TestCachedReadsAgainWhenTooOld(t *testing.T) {
+	t.Cleanup(func() { expired.Store(nil) })
 	var c Cached[int]
 	reads := 0
 	get := func(ttl time.Duration) int { return c.Get(ttl, func() int { reads++; return reads }) }
@@ -120,9 +142,13 @@ func TestCachedReadsAgainWhenTooOld(t *testing.T) {
 	if get(time.Millisecond) != 2 {
 		t.Error("a value past its lifetime should be read again")
 	}
+	Expire()
+	if get(time.Hour) != 3 {
+		t.Error("an expired value should be read again")
+	}
 	defer Begin()()
 	time.Sleep(2 * time.Millisecond)
-	if get(time.Millisecond) != 2 {
+	if get(time.Millisecond) != 3 {
 		t.Error("during a run the value should stay")
 	}
 }

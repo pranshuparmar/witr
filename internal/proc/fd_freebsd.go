@@ -24,7 +24,7 @@ func listOpenPortsCached() []model.OpenPort {
 	openPortsCacheMu.Lock()
 	defer openPortsCacheMu.Unlock()
 
-	if openPortsCache != nil && batch.Fresh(time.Since(openPortsCacheTime), openPortsCacheTTL) {
+	if openPortsCache != nil && batch.Fresh(openPortsCacheTime, openPortsCacheTTL) {
 		return openPortsCache
 	}
 	ports, err := ListOpenPorts()

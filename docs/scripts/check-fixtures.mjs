@@ -103,7 +103,7 @@ for (const [grouped, spelled] of [
 }
 
 // After --, a word that is also one of witr's commands is a name.
-for (const name of ['all', 'skill', 'completion', 'help']) {
+for (const name of ['all', 'skill', 'mcp', 'completion', 'help']) {
   const golden = shell('webbox').exec('witr nosuchname');
   const r = shell('webbox').exec(`witr -- ${name}`);
   check(`witr -- ${name}`, golden.output.replaceAll('nosuchname', name), r.output, golden.exit, r.exit, r.action);

@@ -1577,6 +1577,9 @@ func usageCases() []usageCase {
 		{"usage_skill_help", []string{"skill", "--help"}},
 		{"usage_skill_argument", []string{"skill", "nginx"}},
 		{"usage_skill_flag", []string{"skill", "--json"}},
+		{"usage_help_mcp", []string{"help", "mcp"}},
+		{"usage_mcp_help", []string{"mcp", "-h"}},
+		{"usage_mcp_argument", []string{"mcp", "nginx"}},
 		{"usage_version", []string{"--version"}},
 		{"usage_version_false", []string{"--version=false", "--pid", ""}},
 		// Lookups no machine answers.

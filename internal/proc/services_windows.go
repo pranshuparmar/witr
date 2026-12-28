@@ -139,7 +139,7 @@ func scanServices() (*serviceTable, error) {
 	serviceMapCacheMu.Lock()
 	defer serviceMapCacheMu.Unlock()
 
-	if serviceMapCache != nil && batch.Fresh(time.Since(serviceMapCacheTime), serviceMapCacheTTL) {
+	if serviceMapCache != nil && batch.Fresh(serviceMapCacheTime, serviceMapCacheTTL) {
 		return serviceMapCache, nil
 	}
 

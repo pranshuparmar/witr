@@ -1238,12 +1238,12 @@ func (c *cache[V]) get(key string, f func() V) V {
 	c.mu.Lock()
 	e, ok := c.entries[key]
 	c.mu.Unlock()
-	if ok && batch.Fresh(time.Since(e.at), cacheTTL) {
+	if ok && batch.Fresh(e.at, cacheTTL) {
 		return e.v
 	}
 	v := f()
 	c.mu.Lock()
-	maps.DeleteFunc(c.entries, func(_ string, e cacheEntry[V]) bool { return !batch.Fresh(time.Since(e.at), cacheTTL) })
+	maps.DeleteFunc(c.entries, func(_ string, e cacheEntry[V]) bool { return !batch.Fresh(e.at, cacheTTL) })
 	c.entries[key] = cacheEntry[V]{v, time.Now()}
 	c.mu.Unlock()
 	return v

@@ -56,11 +56,11 @@ type networkTable struct {
 func socketsIn(id uint64, pid int) map[string]model.Socket {
 	networkSocketsMu.Lock()
 	defer networkSocketsMu.Unlock()
-	if t, ok := networkSockets[id]; ok && batch.Fresh(time.Since(t.at), socketCacheTTL) {
+	if t, ok := networkSockets[id]; ok && batch.Fresh(t.at, socketCacheTTL) {
 		return t.sockets
 	}
 	sockets, _ := readSockets("/proc/" + strconv.Itoa(pid) + "/net")
-	maps.DeleteFunc(networkSockets, func(_ uint64, t networkTable) bool { return !batch.Fresh(time.Since(t.at), socketCacheTTL) })
+	maps.DeleteFunc(networkSockets, func(_ uint64, t networkTable) bool { return !batch.Fresh(t.at, socketCacheTTL) })
 	networkSockets[id] = networkTable{sockets, time.Now()}
 	return sockets
 }

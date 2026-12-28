@@ -139,7 +139,7 @@ func getentPasswd(key string) (*user.User, error) {
 	passwdMu.Lock()
 	a, ok := passwdAnswers[key]
 	passwdMu.Unlock()
-	if ok && batch.Fresh(time.Since(a.at), accountTTL) {
+	if ok && batch.Fresh(a.at, accountTTL) {
 		return a.u, a.err
 	}
 	u, err := askPasswd(key)

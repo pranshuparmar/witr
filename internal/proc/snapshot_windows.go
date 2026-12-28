@@ -56,7 +56,7 @@ func enumerateProcesses() ([]processSnapshot, error) {
 func cachedSystemProcesses() (*systemProcesses, error) {
 	snapshotCacheMu.Lock()
 	defer snapshotCacheMu.Unlock()
-	if snapshotCache != nil && batch.Fresh(time.Since(snapshotCacheTime), snapshotCacheTTL) {
+	if snapshotCache != nil && batch.Fresh(snapshotCacheTime, snapshotCacheTTL) {
 		return snapshotCache, nil
 	}
 	s, err := readSystemProcesses()

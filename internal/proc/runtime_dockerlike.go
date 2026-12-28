@@ -632,7 +632,7 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 	inspectMu.Lock()
 	c, hit := inspectCache[key]
 	inspectMu.Unlock()
-	if hit && batch.Fresh(time.Since(c.at), inspectCacheTTL) {
+	if hit && batch.Fresh(c.at, inspectCacheTTL) {
 		return c.doc, c.ok
 	}
 	stalled := runtimeStalled(bin)
@@ -651,7 +651,7 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 	// the calls that follow it.
 	c.at = time.Now()
 	inspectMu.Lock()
-	maps.DeleteFunc(inspectCache, func(_ string, c cachedInspect) bool { return !batch.Fresh(time.Since(c.at), inspectCacheTTL) })
+	maps.DeleteFunc(inspectCache, func(_ string, c cachedInspect) bool { return !batch.Fresh(c.at, inspectCacheTTL) })
 	inspectCache[key] = c
 	inspectMu.Unlock()
 	return c.doc, c.ok

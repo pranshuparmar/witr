@@ -83,6 +83,10 @@ func TestJSONContract(t *testing.T) {
 		{"ambiguous container", func() (string, error) {
 			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}, nil), nil
 		}},
+		{"witr mcp (either tool)", func() (string, error) {
+			return output.MarshalJSON(toolAnswer{Outcome: "x", Advice: "x", Error: "x", Report: json.RawMessage(`{"*":"x"}`),
+				Ports: []mcpPort{{Port: 1, Protocol: "x", Addresses: []string{"x"}, OwnNetwork: true, Command: "x", Source: "x", PIDs: []int{1}, User: "x"}}})
+		}},
 		{"witr all --json", all(output.AllStandard)},
 		{"witr all --short --json", all(output.AllShort)},
 		{"witr all --tree --json", all(output.AllTree)},
