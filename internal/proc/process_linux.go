@@ -247,7 +247,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	// SNAP_NAME or FLATPAK_ID only names it, since every program it starts
 	// inherits them, inside the sandbox or not (a terminal in a classic snap).
 	if container == "" {
-		if name, ok := snapOf(pid, cmdline); ok {
+		mounts, _ := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
+		if name, ok := snapOf(string(mounts), cmdline); ok {
 			if name == "" {
 				name = envValue(env, "SNAP_NAME")
 			}
@@ -255,7 +256,7 @@ func ReadProcess(pid int) (model.Process, error) {
 			if name != "" {
 				container = "snap: " + name
 			}
-		} else if app, ok := flatpakOf(pid, env); ok {
+		} else if app, ok := flatpakOf(pid, string(mounts), env); ok {
 			container = "flatpak"
 			if app != "" {
 				container = "flatpak: " + app

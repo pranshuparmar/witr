@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -601,9 +602,12 @@ func (m MainModel) Init() tea.Cmd {
 // resolvedPath is path made absolute with its links followed, as the
 // systems list an open file; path as it is when it can't be.
 func resolvedPath(path string) string {
-	abs, err := filepath.Abs(path)
+	abs, err := proc.AbsPath(path)
 	if err != nil {
 		return path
+	}
+	if there, theirs := proc.OnOthersMount(abs); theirs {
+		return there // looking further could hang
 	}
 	if real, err := filepath.EvalSymlinks(abs); err == nil {
 		return real

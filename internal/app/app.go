@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -1204,7 +1203,7 @@ func classifyLookupError(err error, t model.Target) int {
 func withoutValue(msg string, t model.Target) string {
 	forms := []string{t.Value}
 	if t.Type == model.TargetFile {
-		if abs, err := filepath.Abs(t.Value); err == nil {
+		if abs, err := procpkg.AbsPath(t.Value); err == nil {
 			forms = append(forms, abs)
 		}
 	}

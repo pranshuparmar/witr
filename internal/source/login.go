@@ -2,14 +2,13 @@ package source
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -19,19 +18,24 @@ import (
 // own.
 type sshConnection struct{ first, last int }
 
-// programOf is the file of the program p runs. A variable for tests.
-var programOf = func(p model.Process) (fs.FileInfo, error) {
-	if runtime.GOOS == "linux" {
-		// Leads to the running file itself, renamed or deleted since as it may
-		// be, unless the process has ended since.
-		if fi, err := os.Stat(fmt.Sprintf("/proc/%d/exe", p.PID)); !errors.Is(err, fs.ErrNotExist) {
-			return fi, err
-		}
+// programMode is the mode of the file that p runs. A variable for tests.
+var programMode = func(p model.Process) (fs.FileMode, error) {
+	if !mayLook(p.Exe) {
+		return 0, fs.ErrNotExist // a program on another user's disk isn't the system's
+	}
+	// The running file itself, renamed or deleted since as it may be, unless
+	// the process has ended since.
+	if mode, err := procpkg.ExeMode(p.PID); !errors.Is(err, fs.ErrNotExist) {
+		return mode, err
 	}
 	if p.Exe == "" || p.ExeDeleted {
-		return nil, fs.ErrNotExist
+		return 0, fs.ErrNotExist
 	}
-	return os.Stat(p.Exe)
+	fi, err := os.Stat(p.Exe)
+	if err != nil {
+		return 0, err
+	}
+	return fi.Mode(), nil
 }
 
 // isSystemSSHD reports whether p, which is called sshd, is the system's own:
@@ -41,11 +45,11 @@ func isSystemSSHD(p model.Process) bool {
 	if p.User != "root" {
 		return false
 	}
-	fi, err := programOf(p)
+	mode, err := programMode(p)
 	if err != nil {
 		return errors.Is(err, fs.ErrPermission) // another user's, seen without root
 	}
-	return fi.Mode()&fs.ModeSetuid == 0
+	return mode&fs.ModeSetuid == 0
 }
 
 // titledSSHUser is the user the system's sshd names in its title, for the

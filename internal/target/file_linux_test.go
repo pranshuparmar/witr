@@ -1,11 +1,14 @@
 package target
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -73,7 +76,7 @@ func TestSameOpenFile(t *testing.T) {
 		t.Skip("fdinfo or mountinfo unreadable here")
 	}
 	ino := func(w wanted) string { return fmt.Sprintf("mnt_id:\t7\nino:\t%d\n", w.st.Ino) }
-	here := map[int]uint64{7: wantA.mountDev}
+	here := map[int]mount{7: {dev: wantA.mountDev}}
 	// The stat decides even where fdinfo's inode agrees: btrfs subvolumes
 	// share a filesystem and inode numbers, so a stat device that differs is
 	// another file.
@@ -81,7 +84,7 @@ func TestSameOpenFile(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		info        string
-		mounts      map[int]uint64
+		mounts      map[int]mount
 		want        wanted
 		same, known bool
 	}{
@@ -89,12 +92,12 @@ func TestSameOpenFile(t *testing.T) {
 		{"no inode (before 5.14)", "mnt_id:\t7\n", here, wantA, true, true},
 		{"another file's inode", ino(wantB), here, wantA, false, true},
 		{"no inode, another file", "mnt_id:\t7\n", here, wantB, false, true},
-		{"another filesystem (a container's own file)", ino(wantA), map[int]uint64{7: wantA.mountDev + 1}, wantA, false, true},
+		{"another filesystem (a container's own file)", ino(wantA), map[int]mount{7: {dev: wantA.mountDev + 1}}, wantA, false, true},
 		{"another subvolume, same inode number", ino(wantA), here, otherSubvol, false, true},
-		{"unknown mount", ino(wantA), map[int]uint64{}, wantA, false, false},
+		{"unknown mount", ino(wantA), map[int]mount{}, wantA, false, false},
 		{"no fdinfo", "", here, wantA, false, false},
 	} {
-		same, known := sameOpenFile(fdPath, []byte(tc.info), tc.mounts, tc.want)
+		same, known := sameOpenFile(fdPath, a, []byte(tc.info), tc.mounts, tc.want)
 		if same != tc.same || known != tc.known {
 			t.Errorf("%s: sameOpenFile = %v, %v; want %v, %v", tc.name, same, known, tc.same, tc.known)
 		}
@@ -141,7 +144,7 @@ func TestProcessMountsChroot(t *testing.T) {
 	}
 	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
 
-	byView := map[string]map[int]uint64{}
+	byView := map[string]map[int]mount{}
 	chrooted := processMounts(child.Process.Pid, byView)
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -178,11 +181,184 @@ func TestParseFdinfo(t *testing.T) {
 func TestParseMountinfo(t *testing.T) {
 	in := "36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw,errors=continue\n" +
 		"1234 36 259:3 /srv/pgdata /var/lib/postgresql/data rw - xfs /dev/nvme0n1p3 rw\n" +
+		"50 1 259:2 / / rw shared:1 - ext4 /dev/root rw\n" +
+		"51 50 0:45 / /home/ann/my\\040disk rw shared:9 - fuse.sshfs h:/x rw,user_id=1001\n" +
+		"52 50 0:46 / /home/ann/my\\040disk rw shared:9 - fuse.sshfs h:/y rw,user_id=1001\n" +
 		"bad line\n" +
 		"40 36 x:1 / /x rw - tmpfs tmpfs rw\n"
 	got := parseMountinfo([]byte(in))
-	want := map[int]uint64{36: unix.Mkdev(98, 0), 1234: unix.Mkdev(259, 3)}
-	if len(got) != len(want) || got[36] != want[36] || got[1234] != want[1234] {
+	want := map[int]mount{
+		36: {unix.Mkdev(98, 0), "/mnt1", "/mnt2"}, 1234: {unix.Mkdev(259, 3), "/srv/pgdata", "/var/lib/postgresql/data"},
+		50: {unix.Mkdev(259, 2), "", ""}, 51: {unix.Mkdev(0, 45), "", "/home/ann/my disk"}, 52: {unix.Mkdev(0, 46), "", "/home/ann/my disk"},
+	}
+	if !maps.Equal(got, want) {
 		t.Errorf("parseMountinfo = %v, want %v", got, want)
+	}
+
+	// Which mount holds a file, and where on its filesystem the file is.
+	for path, want := range map[string]struct {
+		dev    uint64
+		inside string
+	}{
+		"/mnt2/a/b":              {unix.Mkdev(98, 0), "/mnt1/a/b"},
+		"/mnt2":                  {unix.Mkdev(98, 0), "/mnt1/"},
+		"/mnt20/a":               {unix.Mkdev(259, 2), "/mnt20/a"},
+		"/":                      {unix.Mkdev(259, 2), "/"},
+		"/home/ann/my disk/file": {unix.Mkdev(0, 46), "/file"}, // of two on one folder, the one on top
+	} {
+		if m, ok := mountOf([]byte(in), path); !ok || m.dev != want.dev || m.inside(path) != want.inside {
+			t.Errorf("mountOf(%s) = %v, %v, inside %q; want device %d, %q", path, m, ok, m.inside(path), want.dev, want.inside)
+		}
+	}
+}
+
+// A file on another user's FUSE disk is found by its name alone: a look at it
+// could hold witr for good. The path asked for doesn't exist here, so a look
+// at it finds nothing.
+func TestResolveFileOthersDisk(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, "held"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		t.Skip(err)
+	}
+	orig := onOthersMount
+	t.Cleanup(func() { onOthersMount = orig })
+	leadsTo := func(path string) { onOthersMount = func(string) (string, bool) { return path, true } }
+
+	for _, path := range []string{f.Name(), exe} {
+		leadsTo(path)
+		if pids, err := ResolveFile("/no/such/link"); err != nil || !slices.Contains(pids, os.Getpid()) {
+			t.Errorf("a link to %s: %v, %v; want this process (%d)", path, pids, err, os.Getpid())
+		}
+	}
+	leadsTo(filepath.Join(dir, "other"))
+	pids, err := ResolveFile("/no/such/link")
+	if len(pids) != 0 || err == nil || strings.Contains(err.Error(), "does not exist") {
+		t.Errorf("a file nobody has open: %v, %v; want an error that doesn't say it's missing, which witr can't know", pids, err)
+	}
+	if hidden := os.Geteuid() != 0 || rootLacksPtrace(); errors.Is(err, ErrFileHolderHidden) != hidden || errors.Is(err, ErrNotFound) == hidden {
+		t.Errorf("a file nobody has open: %v; want its holder called hidden: %v", err, hidden)
+	}
+}
+
+// A process in a chroot has the disk under another folder than witr does, in
+// its list of mounts though not in the kernel's links to its files.
+func TestResolveFileOthersDiskChroot(t *testing.T) {
+	if os.Getenv("WITR_TEST_CHROOTED") == "1" {
+		_, _ = os.Stdin.Read(make([]byte, 1))
+		os.Exit(0)
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("chroot and mount need root")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount(dir, dir, "", unix.MS_BIND, ""); err != nil {
+		t.Skipf("can't mount here: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(dir, unix.MNT_DETACH) })
+	// The disk itself as the root, and a folder on it, from where the process
+	// doesn't see the disk's mount.
+	for _, root := range []string{dir, filepath.Join(dir, "jail")} {
+		t.Run(filepath.Base(root), func(t *testing.T) { othersDiskChroot(t, root, bin) })
+	}
+}
+
+func othersDiskChroot(t *testing.T, dir string, bin []byte) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prog, held := filepath.Join(dir, "t"), filepath.Join(dir, "held")
+	if err := os.WriteFile(prog, bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	stdin, release, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	defer release.Close()
+	child := &exec.Cmd{
+		Path:        "/t",
+		Args:        []string{"/t", "-test.run=^TestResolveFileOthersDiskChroot$"},
+		Env:         []string{"WITR_TEST_CHROOTED=1"},
+		Stdin:       stdin,
+		ExtraFiles:  []*os.File{f},
+		SysProcAttr: &syscall.SysProcAttr{Chroot: dir},
+	}
+	if err := child.Start(); err != nil {
+		t.Skipf("can't start a chrooted process (a static test binary is needed): %v", err)
+	}
+	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
+
+	orig := onOthersMount
+	t.Cleanup(func() { onOthersMount = orig })
+	for _, path := range []string{held, prog} {
+		onOthersMount = func(string) (string, bool) { return path, true }
+		if pids, err := ResolveFile("/no/such/link"); err != nil || !slices.Contains(pids, child.Process.Pid) {
+			t.Errorf("%s: %v, %v; want the process in the chroot (%d)", path, pids, err, child.Process.Pid)
+		}
+	}
+}
+
+func TestUnderRoot(t *testing.T) {
+	for _, tc := range []struct{ path, root, want string }{
+		{"/srv/jail/data/f", "/srv/jail", "/data/f"},
+		{"/data/f", "/", "/data/f"},
+		{"/data/f", "", "/data/f"},                    // its root can't be read
+		{"/srv/jail2/f", "/srv/jail", "/srv/jail2/f"}, // opened before the chroot
+	} {
+		if got := underRoot(tc.path, tc.root); got != tc.want {
+			t.Errorf("underRoot(%s, %s) = %s, want %s", tc.path, tc.root, got, tc.want)
+		}
+	}
+}
+
+// Without a stat of the file, its place on its filesystem decides: a container
+// has the disk under another folder, and another file under the same path.
+func TestSameOpenFileByName(t *testing.T) {
+	disk, other := unix.Mkdev(0, 45), unix.Mkdev(0, 99)
+	want := wanted{mountDev: disk, inside: "/films/a.mkv"}
+	for _, tc := range []struct {
+		name, link  string
+		mounts      map[int]mount
+		same, known bool
+	}{
+		{"where witr sees it", "/mnt/cloud/films/a.mkv", map[int]mount{7: {disk, "", "/mnt/cloud"}}, true, true},
+		{"in a container, the disk under /data", "/data/films/a.mkv", map[int]mount{7: {disk, "", "/data"}}, true, true},
+		{"in a container, one folder of it", "/a.mkv", map[int]mount{7: {disk, "/films", ""}}, true, true},
+		{"another file of it", "/mnt/cloud/films/b.mkv", map[int]mount{7: {disk, "", "/mnt/cloud"}}, false, true},
+		{"the same path on another disk", "/mnt/cloud/films/a.mkv", map[int]mount{7: {other, "", "/mnt/cloud"}}, false, true},
+		{"an unknown mount", "/mnt/cloud/films/a.mkv", nil, false, false},
+	} {
+		if same, known := sameOpenFile("/no/such/fd", tc.link, []byte("mnt_id:\t7\nino:\t5\n"), tc.mounts, want); same != tc.same || known != tc.known {
+			t.Errorf("%s: sameOpenFile = %v, %v; want %v, %v", tc.name, same, known, tc.same, tc.known)
+		}
 	}
 }

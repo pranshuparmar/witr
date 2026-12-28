@@ -18,12 +18,19 @@ import (
 // a socket file hard-linked under another name, or renamed after binding,
 // is missed.
 type socketMatcher struct {
-	target os.FileInfo
+	target os.FileInfo     // nil for a file witr may not look at (MayLook)
+	names  map[string]bool // that one's paths
 	bases  map[string]bool // the file's own name, and its name behind links
 	seen   map[string]bool // paths already compared, and whether they matched
 }
 
 func newSocketMatcher(path string) (*socketMatcher, error) {
+	if there, theirs := OnOthersMount(path); theirs {
+		return &socketMatcher{
+			names: map[string]bool{path: true, there: true},
+			bases: map[string]bool{filepath.Base(path): true, filepath.Base(there): true},
+		}, nil
+	}
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -49,6 +56,12 @@ func (m *socketMatcher) boundTo(name string, cwd func() string) bool {
 			return false
 		}
 		name = filepath.Join(dir, name)
+	}
+	if m.target == nil {
+		return m.names[name]
+	}
+	if !MayLook(name) {
+		return false // the file is somewhere else
 	}
 	ok, done := m.seen[name]
 	if !done {

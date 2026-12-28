@@ -2,6 +2,7 @@ package proc
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -126,5 +127,97 @@ func TestDetectGitInfoOthersDisk(t *testing.T) {
 		if repo, branch, _ := detectGitInfo(tt.cwd); repo != tt.repo || branch != tt.branch {
 			t.Errorf("%s: got (%q, %q), want (%q, %q)", tt.cwd, repo, branch, tt.repo, tt.branch)
 		}
+	}
+}
+
+// Where a path leads on another user's FUSE disk is told without a look there:
+// links before the disk are followed, and those on it stay as they are.
+func TestOnOthersMount(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := filepath.Join(root, "disk")
+	mustMkdir(t, disk)
+	for at, to := range map[string]string{"link": "disk/sub", "far": "link", filepath.Join("disk", "inner"): "/etc"} {
+		if err := os.Symlink(to, filepath.Join(root, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if there, theirs := OnOthersMount(filepath.Join(disk, "file")); theirs {
+		t.Errorf("no such disk: got %q", there)
+	}
+	othersDisk(t, disk)
+	for path, want := range map[string]string{
+		"disk": "disk", "disk/a/b": "disk/a/b", "link/a": "disk/sub/a", "far/a/../b": "disk/sub/b", "disk/inner/hosts": "disk/inner/hosts", "disk2": "", "x/y": "",
+	} {
+		if want != "" {
+			want = filepath.Join(root, want)
+		}
+		if there, theirs := OnOthersMount(root + "/" + path); there != want || theirs != (want != "") {
+			t.Errorf("OnOthersMount(%s) = %q, %v; want %q", path, there, theirs, want)
+		}
+	}
+}
+
+// A relative path is made absolute without a look at a working directory on
+// another user's FUSE disk. PWD names it by a link, which only a look confirms.
+func TestAbsPathOthersDisk(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, link := filepath.Join(root, "disk"), filepath.Join(root, "link")
+	mustMkdir(t, disk)
+	if err := os.Symlink(disk, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(link) // sets PWD too
+	for _, tc := range []struct{ path, want string }{{"a", link + "/a"}, {"/b/../c", "/c"}} {
+		if got, err := AbsPath(tc.path); err != nil || got != tc.want {
+			t.Errorf("AbsPath(%s) = %q, %v; want %q", tc.path, got, err, tc.want)
+		}
+	}
+	othersDisk(t, disk)
+	for _, tc := range []struct{ path, want string }{{"a", disk + "/a"}, {"../x", root + "/x"}, {"/b/../c", "/c"}} {
+		if got, err := AbsPath(tc.path); err != nil || got != tc.want {
+			t.Errorf("on the disk, AbsPath(%s) = %q, %v; want %q", tc.path, got, err, tc.want)
+		}
+	}
+}
+
+// A socket on another user's FUSE disk is told by the name it was bound to, and
+// one there is never taken for a file elsewhere: neither is looked at.
+func TestUnixSocketHoldersOthersDisk(t *testing.T) {
+	dir, err := os.MkdirTemp("", "w") // a socket's path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		t.Fatal(err)
+	}
+	disk, own := filepath.Join(dir, "disk"), filepath.Join(dir, "own")
+	mustMkdir(t, disk)
+	mustMkdir(t, own)
+	bound := filepath.Join(disk, "s")
+	l, err := net.Listen("unix", bound)
+	if err != nil {
+		t.Skipf("can't make a socket here: %v", err)
+	}
+	defer l.Close()
+	elsewhere := filepath.Join(own, "s")
+	if err := os.Link(bound, elsewhere); err != nil {
+		t.Skipf("can't hard-link a socket here: %v", err)
+	}
+	if pids, err := UnixSocketHolders(elsewhere); err != nil || !slices.Contains(pids, os.Getpid()) {
+		t.Fatalf("before: %v, %v; want this process", pids, err)
+	}
+	othersDisk(t, disk)
+	if pids, err := UnixSocketHolders(elsewhere); err != nil || len(pids) != 0 {
+		t.Errorf("a file elsewhere: %v, %v; the socket on the disk was looked at", pids, err)
+	}
+	if pids, err := UnixSocketHolders(bound); err != nil || !slices.Contains(pids, os.Getpid()) {
+		t.Errorf("the socket on the disk: %v, %v; want this process", pids, err)
 	}
 }

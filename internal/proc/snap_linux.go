@@ -5,6 +5,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,17 +16,16 @@ import (
 // files) or /var/snap/<name>/ (its data).
 var snapPath = regexp.MustCompile(`(?:^|[\s=])(/var)?/snap/([a-z0-9][a-z0-9-]*)/`)
 
-// snapOf tells whether pid belongs to a snap, and which, from what anyone can
-// read: an executable (or the script an interpreter runs) under
-// /snap/<name>/; or the snap's own mount namespace, where snapd mounts the host
-// at /var/lib/snapd/hostfs, named by the snap folders its command line uses.
-// The name is "" when only the namespace tells.
-func snapOf(pid int, cmdline string) (name string, ok bool) {
+// snapOf tells whether a process belongs to a snap, and which, from what anyone
+// can read, its command line and its mountinfo: an executable (or the script an
+// interpreter runs) under /snap/<name>/; or the snap's own mount namespace,
+// where snapd mounts the host at /var/lib/snapd/hostfs, named by the snap
+// folders its command line uses. The name is "" when only the namespace tells.
+func snapOf(mounts, cmdline string) (name string, ok bool) {
 	if name := snapOfProgram(cmdline); name != "" {
 		return name, true
 	}
-	mounts, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
-	if err != nil || !strings.Contains(string(mounts), " /var/lib/snapd/hostfs ") {
+	if !strings.Contains(mounts, " /var/lib/snapd/hostfs ") {
 		return "", false
 	}
 	if m := snapPath.FindStringSubmatch(cmdline); m != nil {
@@ -78,12 +78,15 @@ const maxFlatpakInfo = 1 << 20
 // flatpakOf tells whether pid runs in a Flatpak sandbox, and which app's:
 // from its cgroup's app-flatpak-<id>-<n>.scope, or the /.flatpak-info that
 // every sandbox holds at its root. The ID comes from the scope, the info
-// file or FLATPAK_ID in env, and is "" when none says.
-func flatpakOf(pid int, env []string) (app string, ok bool) {
+// file or FLATPAK_ID in env, and is "" when none says. mounts is its mountinfo.
+func flatpakOf(pid int, mounts string, env []string) (app string, ok bool) {
 	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid)); err == nil {
 		if m := flatpakScope.FindStringSubmatch(string(data)); m != nil {
 			return unescapeUnit(m[1]), true
 		}
+	}
+	if !looksInRoot(mounts, os.Geteuid()) {
+		return "", false
 	}
 	info, err := flatpakInfo(fmt.Sprintf("/proc/%d/root", pid))
 	if err != nil {
@@ -93,6 +96,19 @@ func flatpakOf(pid int, env []string) (app string, ok bool) {
 		return name, true
 	}
 	return envValue(env, "FLATPAK_ID"), true
+}
+
+// looksInRoot reports whether the root folder of a process with that mountinfo
+// is worth a look for a sandbox's file, and safe. A sandbox's root is a mount of
+// its own, so a plain folder, as in most chroots, isn't one; and on another
+// user's FUSE disk a look could hang (MayLook).
+func looksInRoot(mounts string, uid int) bool {
+	for line := range strings.Lines(mounts) {
+		if f := strings.Fields(line); len(f) > 4 && f[4] == "/" {
+			return !slices.Contains(othersMounts(mounts, uid), "/")
+		}
+	}
+	return false
 }
 
 // flatpakInfo reads the .flatpak-info at the root folder root of a process,

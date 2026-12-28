@@ -2,43 +2,27 @@ package source
 
 import (
 	"io/fs"
-	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
-
-// program is a file by its path: su's and sudo's are setuid.
-type program string
-
-func (f program) Name() string     { return filepath.Base(string(f)) }
-func (program) Size() int64        { return 0 }
-func (program) ModTime() time.Time { return time.Time{} }
-func (program) IsDir() bool        { return false }
-func (program) Sys() any           { return nil }
-func (f program) Mode() fs.FileMode {
-	if strings.Contains(string(f), "/su") {
-		return 0o755 | fs.ModeSetuid
-	}
-	return 0o755
-}
 
 // The user who logged in is the one the system's sshd names, also when sudo is
 // the first thing the login runs, and never one that a program only called
 // sshd names.
 func TestSSHLoginUserFromTitle(t *testing.T) {
-	old := programOf
-	t.Cleanup(func() { programOf = old })
-	programOf = func(p model.Process) (fs.FileInfo, error) {
+	old := programMode
+	t.Cleanup(func() { programMode = old })
+	programMode = func(p model.Process) (fs.FileMode, error) {
 		switch p.Exe {
 		case "":
-			return nil, fs.ErrPermission
+			return 0, fs.ErrPermission
 		case "gone":
-			return nil, fs.ErrNotExist
+			return 0, fs.ErrNotExist
+		case "/usr/bin/su":
+			return 0o755 | fs.ModeSetuid, nil
 		}
-		return program(p.Exe), nil
+		return 0o755, nil
 	}
 	sshd := func(user, title, exe string) model.Process {
 		return model.Process{Command: "sshd-session", User: user, Cmdline: "sshd-session: " + title, Exe: exe}

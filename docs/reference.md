@@ -60,7 +60,7 @@ The report and its warnings are about the process shown. `witr all <name>` expla
 
 ### Files
 
-`--file` finds the processes that hold a file open: a lock file, a log, a named pipe, a running program (what "Text file busy" is about), or the server behind a Unix socket (the server and the connections it accepted, not its clients). It goes by the file itself, so a container's program at the same path isn't counted.
+`--file` finds the processes that hold a file open: a lock file, a log, a named pipe, a running program (what "Text file busy" is about), or the server behind a Unix socket (the server and the connections it accepted, not its clients). It goes by the file itself, so a container's program at the same path isn't counted. On Linux, a file on another user's FUSE disk (`sshfs`, `rclone mount`) goes by its path on that disk instead, as the kernel keeps it: such a disk may never answer, and would hold witr with it. There a hard link, or a link on the disk itself, doesn't find the process, and witr can't say whether the file exists.
 
 ### Containers
 

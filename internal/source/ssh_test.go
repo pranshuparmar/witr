@@ -97,9 +97,9 @@ func TestSSHTerminalOfConnection(t *testing.T) {
 		return model.Process{Command: "sshd-session", User: user, Cmdline: "sshd-session: " + title, Sockets: client}
 	}
 	sh, fake := model.Process{Command: "sh", User: "alice"}, model.Process{Command: "sshd-session", User: "alice", Cmdline: "sshd-session: root@pts/0"}
-	old := programOf
-	defer func() { programOf = old }()
-	programOf = func(model.Process) (fs.FileInfo, error) { return nil, fs.ErrPermission }
+	old := programMode
+	defer func() { programMode = old }()
+	programMode = func(model.Process) (fs.FileMode, error) { return 0, fs.ErrPermission }
 	for _, tc := range []struct {
 		name  string
 		chain []model.Process

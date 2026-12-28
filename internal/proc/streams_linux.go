@@ -110,6 +110,27 @@ func statID(path string) (fileID, bool) {
 	return fileID{unix.Mkdev(stx.Dev_major, stx.Dev_minor), stx.Ino}, true
 }
 
+// ExeMode is the mode of the file pid runs, from what the kernel holds, as
+// statID has it: the file can be on a disk that only pid's own mounts have, so
+// its path doesn't say whether a look at it could hang (MayLook).
+func ExeMode(pid int) (fs.FileMode, error) {
+	exe := fmt.Sprintf("/proc/%d/exe", pid)
+	var stx unix.Statx_t
+	if unix.Statx(unix.AT_FDCWD, exe, unix.AT_STATX_DONT_SYNC, unix.STATX_MODE, &stx) != nil {
+		// No such process, not one's own, or no statx here (Linux before 4.11).
+		fi, err := os.Stat(exe)
+		if err != nil {
+			return 0, err
+		}
+		return fi.Mode(), nil
+	}
+	mode := fs.FileMode(stx.Mode) & fs.ModePerm
+	if stx.Mode&unix.S_ISUID != 0 {
+		mode |= fs.ModeSetuid
+	}
+	return mode, nil
+}
+
 // processRuns reports whether pid's descriptor folder can still be read, so
 // a descriptor missing from it is closed rather than the process gone.
 func processRuns(pid int) bool {

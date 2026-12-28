@@ -78,8 +78,38 @@ func TestFlatpakScopeAndInfo(t *testing.T) {
 		t.Errorf("iniValue of a missing section = %q", got)
 	}
 	// This test runs in no sandbox: FLATPAK_ID alone isn't one.
-	if app, ok := flatpakOf(os.Getpid(), []string{"FLATPAK_ID=org.gimp.GIMP"}); ok {
+	mounts, _ := os.ReadFile("/proc/self/mountinfo")
+	if app, ok := flatpakOf(os.Getpid(), string(mounts), []string{"FLATPAK_ID=org.gimp.GIMP"}); ok {
 		t.Errorf("flatpakOf(self) = %q, true; want no sandbox", app)
+	}
+}
+
+// Only a root that is a mount can be a sandbox's, and one on another user's FUSE
+// disk isn't looked at.
+func TestLooksInRoot(t *testing.T) {
+	const (
+		disk    = "50 1 259:2 / / rw shared:1 - ext4 /dev/root rw\n"
+		sandbox = "60 59 0:50 /newroot / rw,nosuid,nodev - tmpfs tmpfs rw\n"
+		proc    = "61 60 0:51 / /proc rw - proc proc rw\n"
+		theirs  = "70 1 0:45 /jail / rw - fuse.sshfs h:/x rw,user_id=1001,group_id=1001,allow_other\n"
+		inside  = "71 1 0:45 / /data rw - fuse.sshfs h:/x rw,user_id=1001,group_id=1001,allow_other\n"
+	)
+	for _, tc := range []struct {
+		name, mounts string
+		uid          int
+		want         bool
+	}{
+		{"an ordinary process", disk + proc, 0, true},
+		{"a sandbox", sandbox + proc, 0, true},
+		{"their disk elsewhere", disk + inside, 0, true},
+		{"their disk as the root", theirs + proc, 0, false},
+		{"one's own disk as the root", theirs + proc, 1001, true},
+		{"a chroot in a folder, whose mount it doesn't see", proc, 0, false},
+		{"unreadable", "", 0, false},
+	} {
+		if got := looksInRoot(tc.mounts, tc.uid); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

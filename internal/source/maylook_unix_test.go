@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // The tmux and supervisord sockets and the pm2 home come from a process's
@@ -45,5 +47,23 @@ func TestPathsOfProcessesNotLookedAt(t *testing.T) {
 	}
 	if want := []string{sock, sock, sock, pids}; !slices.Equal(asked, want) {
 		t.Errorf("asked about %q, want %q", asked, want)
+	}
+}
+
+// A root process called sshd that runs a program on another user's disk isn't
+// the system's, and its program isn't looked at.
+func TestProgramModeOthersDisk(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := model.Process{PID: os.Getpid(), User: "root", Command: "sshd", Exe: exe}
+	if !isSystemSSHD(p) {
+		t.Fatal("a root process whose program isn't setuid: want the system's")
+	}
+	defer func(f func(string) bool) { mayLook = f }(mayLook)
+	mayLook = func(path string) bool { return path != exe }
+	if mode, err := programMode(p); err == nil || isSystemSSHD(p) {
+		t.Errorf("programMode = %v, %v; want no look at it, and not the system's", mode, err)
 	}
 }
