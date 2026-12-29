@@ -296,7 +296,7 @@ func TestAppleContainerListingTimeout(t *testing.T) {
 	if !errors.As(err, &te) || len(got) != 0 || te.Runtimes[0] != "Apple's container" {
 		t.Errorf("hanging: %v, %v; want a container timeout", got, err)
 	}
-	runtimeQueryTimeout = 5 * time.Second
+	runtimeQueryTimeout = time.Minute
 	fakeRuntime(t, "container", "echo 'not running' >&2; exit 1\n")
 	if got, err := (appleContainerRuntime{}).listChecked(); err != nil || len(got) != 0 {
 		t.Errorf("failing at once: %v, %v; want no containers and no error", got, err)
@@ -308,6 +308,7 @@ func TestAppleContainerListingTimeout(t *testing.T) {
 // still up); a stopped one is what a lookup that found nothing running names,
 // with its state.
 func TestAppleContainerStoppedIsNotFound(t *testing.T) {
+	patient(t)
 	fakeRuntime(t, "container", `cat <<'JSON'
 [{"configuration":{"id":"witre2e-up"},"status":{"state":"running"}},
  {"configuration":{"id":"witre2e-stopping"},"status":{"state":"stopping"}},

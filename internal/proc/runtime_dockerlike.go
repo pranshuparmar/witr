@@ -25,6 +25,10 @@ import (
 // (RuntimeTimeoutError), never read as having no containers.
 var runtimeQueryTimeout = 10 * time.Second // a variable for tests
 
+// runtimeWaitDelay is how long runtimeOutput still reads a runtime's output
+// once it exited or ran out of time. A variable for tests.
+var runtimeWaitDelay = time.Second
+
 var (
 	healthRe               = regexp.MustCompile(`\(([^)]+)\)\s*$`)
 	dockerCreatedAtLayouts = []string{
@@ -313,7 +317,7 @@ func commandAsOwner(ctx context.Context, uid int, bin string, args ...string) *e
 // answered, even when something it started still holds the output open.
 func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
 	if cmd.WaitDelay == 0 {
-		cmd.WaitDelay = time.Second
+		cmd.WaitDelay = runtimeWaitDelay
 	}
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrWaitDelay) { // only after exit status 0

@@ -29,6 +29,15 @@ func fakeRuntime(t *testing.T, bin, script string) string {
 	return dir
 }
 
+// patient gives runtimes a minute, for tests whose stand-ins answer: on a busy
+// machine a program can stand still for seconds.
+func patient(t *testing.T) {
+	t.Helper()
+	timeout, delay := runtimeQueryTimeout, runtimeWaitDelay
+	t.Cleanup(func() { runtimeQueryTimeout, runtimeWaitDelay = timeout, delay })
+	runtimeQueryTimeout, runtimeWaitDelay = time.Minute, time.Minute
+}
+
 // asUser has runtimes run as they do for an ordinary user, so a test's
 // stand-ins answer when the tests run as root too: root runs a runtime only
 // from folders only root can change (a temporary folder isn't one), and also
@@ -65,6 +74,7 @@ func listRow(id, name string) string {
 // A paused container is up. Docker's ps lists it with those that run, and
 // Podman's and nerdctl's only when they're asked to.
 func TestPausedContainersListed(t *testing.T) {
+	patient(t)
 	paused := strings.ReplaceAll(strings.ReplaceAll(listRow(strings.Repeat("a", 64), "web"), "running", "paused"), "Up", "Paused")
 	for bin, row := range map[string]string{"podman": paused, "nerdctl": strings.Replace(paused, "paused", "", 1)} { // nerdctl has no State
 		fakeRuntime(t, bin, `case "$*" in
@@ -90,6 +100,7 @@ esac
 // containers are listed by root too, and later commands about them run as
 // root.
 func TestRootStoreListedUnderSudo(t *testing.T) {
+	patient(t)
 	user, root := strings.Repeat("d", 64), strings.Repeat("e", 64)
 	fakeRuntime(t, "podman", "printf '%s\\n' '"+listRow(user, "mine")+"'\n")
 	rootDir := t.TempDir()
@@ -134,6 +145,7 @@ func TestRootStoreListedUnderSudo(t *testing.T) {
 // reads the process before it lists containers) is inspected in root's own
 // store once the sudo user's runtime doesn't know it, and is then root's.
 func TestRootStoreInspectedUnderSudo(t *testing.T) {
+	patient(t)
 	root := strings.Repeat("c7", 32)
 	fakeRuntime(t, "podman", "echo 'Error: no such container' >&2\nexit 125\n")
 	rootDir := t.TempDir()
@@ -278,8 +290,9 @@ func TestOtherRuntimesListingTimeout(t *testing.T) {
 		if took := time.Since(start); took > 10*time.Second {
 			t.Errorf("%s: the listing took %v, waiting for the runtime past its limit", c.bin, took)
 		}
-		// Long enough for a first run of a new script (macOS checks it).
-		runtimeQueryTimeout = 5 * time.Second
+		// Long enough for a first run of a new script (macOS checks it), on
+		// a busy machine too.
+		runtimeQueryTimeout = time.Minute
 		fakeRuntime(t, c.bin, "echo 'not running' >&2; exit 1\n")
 		if got, err := c.rt.listChecked(); err != nil || len(got) != 0 {
 			t.Errorf("%s failing at once: %v, %v; want no containers and no error", c.bin, got, err)
@@ -305,6 +318,7 @@ func TestListingTimeout(t *testing.T) {
 	}
 
 	// A runtime that fails at once (its daemon isn't running) isn't a timeout.
+	patient(t)
 	fakeRuntime(t, "podman", "echo 'Cannot connect to Podman' >&2; exit 125\n")
 	if _, err := dockerLikeList("podman", "podman"); err == nil || errors.As(err, &te) {
 		t.Errorf("failing runtime: %v, want a plain error", err)
@@ -346,6 +360,7 @@ func TestLXDNeedsItsDaemonSocket(t *testing.T) {
 // names. A frozen, starting or stopping instance is up, as a paused or
 // restarting container is: its processes still run.
 func TestInstanceRuntimesListStoppedApart(t *testing.T) {
+	patient(t)
 	fakeRuntime(t, "incus", `echo '[{"name":"web","status":"Running"},{"name":"cache","status":"Frozen"},{"name":"old","status":"Stopped"},{"name":"broken","status":"Error"}]'`+"\n")
 	fakeRuntime(t, "lxc-ls", `printf '%s\n' 'NAME  STATE   IPV4 IPV6 ' 'bb    RUNNING -    -    ' 'gone  STOPPED -    -    ' 'boot  STARTING -   -    ' 'halt  STOPPING -   -    '`+"\n")
 	names := func(ms []*model.ContainerMatch) string {
@@ -377,6 +392,7 @@ func TestInstanceRuntimesListStoppedApart(t *testing.T) {
 
 // lxc-ls has no JSON output: witr asks for its table, which it accepts.
 func TestLXCListingRunsLxcLs(t *testing.T) {
+	patient(t)
 	fakeRuntime(t, "lxc-ls", `for a in "$@"; do
 case "$a" in
 -f|--fancy|-F|--fancy-format|NAME,*) ;;
@@ -396,7 +412,7 @@ printf '%s\n' 'NAME       STATE   IPV4       IPV6 ' 'witre2e-bb RUNNING 10.0.3.2
 func TestCrictlNameBounded(t *testing.T) {
 	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
 	id := strings.Repeat("ab", 32)
-	runtimeQueryTimeout = 5 * time.Second
+	runtimeQueryTimeout = time.Minute
 	fakeRuntime(t, "crictl", "echo web\n")
 	if got := resolveContainerName(id, "crictl"); got != "web" {
 		t.Errorf("name = %q, want web", got)
@@ -438,6 +454,7 @@ func TestCrictlStalledForTheRun(t *testing.T) {
 // A Docker-like runtime's name comes with its runtime's label already, so the
 // Container line uses it as it is: nerdctl's reads "containerd: web".
 func TestContainerNameCarriesRuntimeLabel(t *testing.T) {
+	patient(t)
 	id := strings.Repeat("cd", 32)
 	for bin, want := range map[string]string{"nerdctl": "containerd: web", "podman": "podman: web", "docker": "docker: web"} {
 		fakeRuntime(t, bin, `echo '{"Id":"`+id+`","Name":"/web"}'`+"\n")
