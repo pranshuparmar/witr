@@ -37,11 +37,21 @@ var cases = map[string]testCase{
 		h.need(t, isRoot(), "to run as root, who alone can read the pidfile")
 		h.rcService(t, "/usr/sbin/daemon", "-f -r "+h.probe+" -pidfile ${pidfile}", "procname="+h.probe, "umask 077")
 	},
+	// daemon(8) becomes a script that runs the program, which writes its
+	// pidfile in a folder closed to others, as MySQL's server does.
+	"rc-service-closed-folder": func(t *testing.T, h *harness) {
+		h.need(t, isRoot(), "to run as root, who alone can read the pidfile")
+		dir := "/var/db/witr_" + h.suffix
+		h.root(t, "install", "-d", "-m", "750", dir)
+		cleanUp(t, rootCommand, "rmdir", dir)
+		run := h.write(t, "run.sh", 0o755, "#!/bin/sh\ntrap 'kill $!' TERM\n"+h.probe+" \"$@\" &\nwait $!\n")
+		h.rcServiceIn(t, dir, "/usr/sbin/daemon", "-c -f "+run+" -pidfile ${pidfile}", "procname="+h.probe)
+	},
 	// A daemon(8) that was killed leaves its pidfile, which says nothing of a
 	// copy of the program that someone starts later.
 	"rc-service-daemon-left-over": func(t *testing.T, h *harness) {
 		h.need(t, canRoot(), "root")
-		name, _, pidFile := h.rcScript(t, "/usr/sbin/daemon", "-f -p ${pidfile} ${procname} -pidfile "+h.path(t, "pid"), "procname="+h.probe)
+		name, _, pidFile := h.rcScript(t, "/var/run", "/usr/sbin/daemon", "-f -p ${pidfile} ${procname} -pidfile "+h.path(t, "pid"), "procname="+h.probe)
 		h.root(t, "service", name, "onestart")
 		cleanUp(t, rootCommand, "sh", "-c", "service "+name+" onestop || ! service "+name+" onestatus") // killed below
 		pid := pidIn(t, h.path(t, "pid"), 30*time.Second)
@@ -74,8 +84,14 @@ var cases = map[string]testCase{
 // lines of the script.
 func (h *harness) rcService(t *testing.T, program, args string, more ...string) {
 	t.Helper()
+	h.rcServiceIn(t, "/var/run", program, args, more...)
+}
+
+// rcServiceIn is rcService with the pidfile in dir.
+func (h *harness) rcServiceIn(t *testing.T, dir, program, args string, more ...string) {
+	t.Helper()
 	h.need(t, canRoot(), "root")
-	name, file, pidFile := h.rcScript(t, program, args, more...)
+	name, file, pidFile := h.rcScript(t, dir, program, args, more...)
 	h.root(t, "service", name, "onestart")
 	path, stop := h.path(t, "pid"), []string{"service", name, "onestop"}
 	if strings.Contains(args, "-pidfile ${pidfile}") {
@@ -100,11 +116,11 @@ func (h *harness) checkRc(t *testing.T, w want, pid int) {
 	}
 }
 
-// rcScript installs an rc.d script named after the case.
-func (h *harness) rcScript(t *testing.T, program, args string, more ...string) (name, file, pidFile string) {
+// rcScript installs an rc.d script named after the case, its pidfile in dir.
+func (h *harness) rcScript(t *testing.T, dir, program, args string, more ...string) (name, file, pidFile string) {
 	t.Helper()
 	name = "witr_" + h.suffix + "_" + strings.ReplaceAll(filepath.Base(t.Name()), "-", "_")
-	pidFile = "/var/run/" + name + ".pid"
+	pidFile = filepath.Join(dir, name+".pid")
 	script := h.write(t, name, 0o755, fmt.Sprintf(`#!/bin/sh
 
 # PROVIDE: %[1]s

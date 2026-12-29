@@ -296,7 +296,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 
 - Every user's sockets are visible without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0, or `see_jail_proc` is 0 while a jail runs. Then witr says which sockets it can't see and exits `2`, and a name or PID it can't find may be hidden.
 - A jail with a network stack of its own (VNET) keeps its sockets out of the host's list. witr reads them as root; without root, a port it can't find says so.
-- Many services are started through `daemon`, whose PID files only root can read. Without root, witr goes by the file's owner and by what the rc.d script has `daemon` run, and names the same service. A PID file that `daemon` wrote and doesn't hold locked is left over from an earlier run and doesn't count. When two programs fit, or the script doesn't say which program it runs, `Source` is `init`.
+- Many services are started through `daemon`, whose PID files only root can read. Without root, witr goes by the file's owner and by what the rc.d script has `daemon` run, and names the same service. A PID file that `daemon` wrote and doesn't hold locked is left over from an earlier run and doesn't count. Where the script shows that the program writes the file itself, as MySQL's and MariaDB's do in a folder closed to other users, the service is the process that runs the script's program and was given that file, as the file's or the folder's owner or as root. When two programs fit, or the script doesn't say which program it runs, `Source` is `init`.
 - Podman has no rootless mode here, so witr runs it only as root.
 - The Locks tab needs FreeBSD 13.2 or later. A jail isn't shown locks on file systems it can't see, and a note says so.
 

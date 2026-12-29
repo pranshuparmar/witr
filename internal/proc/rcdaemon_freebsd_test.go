@@ -167,6 +167,8 @@ func TestDaemonServices(t *testing.T) {
 		{"one program, two services", []hiddenPidfile{shop, viaP("bar", nc+" -lk 0.0.0.0 9999")},
 			[]running{{0, nc, []string{nc, "-lk", "0.0.0.0", "9999"}}, {0, nc, []string{nc, "-lk", "0.0.0.0", "8088"}}}, map[int]string{100: "bar", 200: "shop"}},
 		{"a program that writes the pidfile", []hiddenPidfile{own("app", app)}, []running{{0, app, []string{app, "-pidfile", at("app")}}, {0, app, []string{app, "-pidfile", "/tmp/x"}}}, map[int]string{101: "app"}},
+		{"a program that runs as root, its pidfile another user's", []hiddenPidfile{owned(own("app", app), 80)}, []running{{0, app, []string{app, "-pidfile", at("app")}}}, map[int]string{101: "app"}},
+		{"two that were told one pidfile", []hiddenPidfile{own("app", app)}, []running{{0, app, []string{app, "-pidfile", at("app")}}, {0, app, []string{app, "-pidfile", at("app")}}}, nil},
 		{"a copy of that program", []hiddenPidfile{own("app", app)}, []running{{0, app, []string{app, "-pidfile", "/tmp/x"}}}, nil},
 		{"told apart by the pidfile, which a variable holds", []hiddenPidfile{piped}, []running{{0, app, []string{app, "--pid-file=/tmp/x"}}, {0, app, []string{app, "--pid-file=" + at("app")}}}, map[int]string{201: "app"}},
 		{"two services that can't be told apart", []hiddenPidfile{proc("a", app, app), proc("b", app, app)}, []running{{0, app, []string{app}}}, nil},
@@ -208,6 +210,55 @@ func TestDaemonServices(t *testing.T) {
 		processTable = func() ([]tableEntry, error) { return table, nil }
 		if got := daemonServices([]hiddenPidfile{shop}); len(got) != 0 {
 			t.Errorf("daemonServices with %v = %v, want none", table, got)
+		}
+	}
+}
+
+// Where the program writes the pidfile, the process is the one that was told
+// it, whatever became of the daemon(8) that started it: MySQL's is a script
+// by then, which runs the server.
+func TestPidfileWriters(t *testing.T) {
+	oldNames, oldJail := processNames, processJail
+	t.Cleanup(func() { processNames, processJail = oldNames, oldJail })
+	processJail = func(pid int) (int, bool) { return 0, true }
+
+	const mysqld, safe, path, uid = "/usr/local/libexec/mysqld", "/usr/local/bin/mysqld_safe", "/var/db/mysql/host.pid", 88
+	svc := rcService{name: "mysql-server", rcName: "mysql", program: mysqld}
+	svc.daemon = daemonCommand("-c -f "+safe+" --datadir=${db} --pid-file=${pidfile}", map[string]string{"pidfile": path})
+	script := []string{"/bin/sh", safe, "--pid-file=" + path}
+	server := []string{mysqld, "--datadir=/var/db/mysql", "--pid-file=" + path}
+	type running struct {
+		pid, ppid int
+		uid       uint32
+		argv      []string
+	}
+	for _, c := range []struct {
+		name string
+		runs []running
+		want []int
+	}{
+		{"the script's server", []running{{10, 1, uid, script}, {11, 10, uid, server}}, []int{11}},
+		{"the script runs as root", []running{{10, 1, 0, script}, {11, 10, uid, server}}, []int{11}},
+		{"the script was killed", []running{{11, 1, uid, server}}, []int{11}},
+		{"the server's own processes", []running{{11, 1, 0, server}, {12, 11, uid, server}, {13, 11, uid, server}}, []int{11}},
+		{"the script alone", []running{{10, 1, uid, script}}, nil},
+		{"another pidfile", []running{{11, 1, uid, []string{mysqld, "--pid-file=/tmp/x.pid"}}}, nil},
+		{"a pidfile of the same name elsewhere", []running{{11, 1, uid, []string{mysqld, "--pid-file=/copy" + path}}}, nil},
+		{"a pidfile as an argument of its own", []running{{11, 1, uid, []string{mysqld, "--pid-file", path}}}, []int{11}},
+		{"another user's copy, who can't write there", []running{{11, 1, 1001, server}}, nil},
+		{"another program told the file", []running{{11, 1, uid, []string{"/bin/cat", path}}}, nil},
+		{"two that say so", []running{{11, 1, uid, server}, {21, 1, uid, server}}, []int{11, 21}},
+	} {
+		var table []tableEntry
+		argvs := map[int][]string{}
+		for _, r := range c.runs {
+			table, argvs[r.pid] = append(table, tableEntry{r.pid, r.ppid, r.uid, filepath.Base(r.argv[0])}), r.argv
+		}
+		processNames = func(pid int) (string, []string) { return "", argvs[pid] }
+		got := hiddenPidfile{path: path, owner: uid, svc: svc}.writers(table)
+		slices.Sort(got)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: writers = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
@@ -373,6 +424,43 @@ func TestHiddenPidfile(t *testing.T) {
 	}
 	if RcPidfileDisowns(svc.name, copied) {
 		t.Error("a pidfile left over says nothing")
+	}
+}
+
+// A pidfile in a folder closed to witr's user is hidden when the script shows
+// that the service's program writes it; whose the folder is counts then.
+func TestHiddenInClosedFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("no folder is closed to root")
+	}
+	dir := filepath.Join(t.TempDir(), "db")
+	path := filepath.Join(dir, "run", "app.pid")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	own := rcService{name: "app", program: "/usr/local/bin/app"}
+	own.daemon = daemonCommand("-f /usr/local/bin/app -pidfile "+path, nil)
+	byDaemon := own
+	byDaemon.daemon = daemonCommand("-f -p "+path+" /usr/local/bin/app", nil)
+	if _, ok := hidden(path, own); ok {
+		t.Error("a missing pidfile in an open folder isn't hidden")
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Error(err)
+		}
+	})
+	if f, ok := hidden(path, own); !ok || f.owner != uint32(os.Geteuid()) {
+		t.Errorf("hidden = %+v, %v; want uid %d", f, ok, os.Geteuid())
+	}
+	if files := inUse([]hiddenPidfile{{path: path, svc: own}}); len(files) != 1 {
+		t.Error("no lock is needed on a file the program writes")
+	}
+	if _, ok := hidden(path, byDaemon); ok {
+		t.Error("daemon's lock on a file in a closed folder can't be seen, so the file says nothing")
 	}
 }
 

@@ -17,7 +17,9 @@ import (
 // pidfiles only their owner can read. To anyone else such a service's
 // processes come from nowhere, so the pidfile's process is found by what
 // everyone can see: whose file it is, which daemon runs as that user, and
-// whether what it started is what the script has it start.
+// whether what it started is what the script has it start. Where the script
+// shows that the program writes the file, the process is the one that was
+// told that file.
 
 // rcWord is a word of the command an rc.d script gives daemon(8).
 type rcWord struct {
@@ -43,22 +45,33 @@ func (a daemonArgs) notDaemons(path string) bool {
 // hiddenPidfile is a service's pidfile that witr's user can't read.
 type hiddenPidfile struct {
 	path  string
-	key   fileKey
-	owner uint32
+	key   fileKey // zero when the file is in a closed folder
+	owner uint32  // the file's, or the closed folder's
 	svc   rcService
 }
 
 // hidden returns the pidfile at path when it exists and only the right to
-// read it is missing.
+// read it is missing. In a folder that's closed to witr's user (MySQL's
+// data) nothing shows whether the file is there, nor daemon(8)'s lock on it:
+// that one counts when the service's program writes it, as its arguments say
+// then which file.
 func hidden(path string, svc rcService) (hiddenPidfile, bool) {
 	if _, err := pidfileOwner(path); !errors.Is(err, fs.ErrPermission) {
 		return hiddenPidfile{}, false
 	}
 	var st unix.Stat_t
-	if unix.Lstat(path, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
+	err := unix.Lstat(path, &st)
+	if err == nil && st.Mode&unix.S_IFMT == unix.S_IFREG {
+		return hiddenPidfile{path: path, key: fileKey{st.Dev, st.Ino}, owner: st.Uid, svc: svc}, true
+	}
+	if err != unix.EACCES || !svc.daemon.notDaemons(path) {
 		return hiddenPidfile{}, false
 	}
-	return hiddenPidfile{path: path, key: fileKey{st.Dev, st.Ino}, owner: st.Uid, svc: svc}, true
+	for dir := path; err == unix.EACCES; {
+		dir = filepath.Dir(dir)
+		err = unix.Stat(dir, &st)
+	}
+	return hiddenPidfile{path: path, owner: st.Uid, svc: svc}, err == nil
 }
 
 // inUse returns the files that a service may run by now, without those left
@@ -109,9 +122,10 @@ var (
 )
 
 // daemonServices returns the processes that the pidfiles in files name, as
-// far as daemon(8) wrote them, with their services. A file left over from an
-// earlier run (inUse), one that fits two processes, whose arguments don't
-// tell them apart either, or a process that fits two services, names none.
+// far as daemon(8) or the program it ran (writers) wrote them, with their
+// services. A file left over from an earlier run (inUse), one that fits two
+// processes, whose arguments don't tell them apart either, or a process that
+// fits two services, names none.
 func daemonServices(files []hiddenPidfile) map[int]string {
 	files = inUse(files)
 	if len(files) == 0 {
@@ -144,6 +158,13 @@ func daemonServices(files []hiddenPidfile) map[int]string {
 			}
 			found = append(found, pid)
 		}
+		if f.svc.daemon.notDaemons(f.path) {
+			for _, pid := range f.writers(table) {
+				if !slices.Contains(told, pid) {
+					found, told = append(found, pid), append(told, pid)
+				}
+			}
+		}
 		if len(found) > 1 {
 			found = told
 		}
@@ -158,6 +179,39 @@ func daemonServices(files []hiddenPidfile) map[int]string {
 		}
 	}
 	return services
+}
+
+// writers returns the processes that write f themselves, by what everyone can
+// see: they run the service's program, as the user whose file or folder it is
+// or as root, and were told its path. daemon(8) may be gone by then, or have
+// become a script that runs the program, as MySQL's does (mysqld_safe).
+func (f hiddenPidfile) writers(table []tableEntry) []int {
+	parent := map[int]int{}
+	for _, p := range table {
+		if p.uid != f.owner && p.uid != 0 {
+			continue
+		}
+		if _, argv := processNames(p.pid); toldPath(argv, f.path) && runsService(p.pid, f.svc) {
+			parent[p.pid] = p.ppid
+		}
+	}
+	// What the program forked has its arguments too.
+	var first []int
+	for pid, ppid := range parent {
+		if _, forked := parent[ppid]; !forked {
+			first = append(first, pid)
+		}
+	}
+	return first
+}
+
+// toldPath reports whether an argument is path, or an option's value that is:
+// --pid-file=/var/run/app.pid.
+func toldPath(argv []string, path string) bool {
+	return slices.ContainsFunc(argv, func(arg string) bool {
+		option, ok := strings.CutSuffix(arg, path)
+		return ok && !strings.Contains(option, "/")
+	})
 }
 
 // pidUnder returns the process svc's pidfile names when daemon, a daemon(8),
