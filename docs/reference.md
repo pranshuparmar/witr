@@ -187,6 +187,8 @@ A program that crashed counts as running again when another of its name has star
 
 On macOS, Apple's own jobs count only when they crashed or ran out of memory: they exit with errors, and end one another, as a matter of course. A job that launchd starts a process of for each connection, such as Remote Login, isn't down because one connection ended with an error.
 
+macOS's launchd remembers how a loaded job's last run ended, but not who asked for it: only its log says that, where any user can add lines. So a job that was killed, crashed or failed isn't listed when the log has a request to stop it, but a note names it: "Not listed: com.example.db (ended by SIGKILL). …". Jobs you stopped yourself are in it too when they ended that way, until they run again. So is a killed job whose end the log no longer has, with "not in the log", whatever `--since` says. The exit code goes by the list alone. `witr <name>` shows what the log says of the job.
+
 It exits `1` when anything is down, `0` when nothing is, and `4` on bad input. When there is something it couldn't read (a log only root may read, a container runtime that refused or didn't answer), a note says so, and an empty list says "as far as witr could read".
 
 ### Where it comes from

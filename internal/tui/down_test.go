@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,47 @@ func TestDownTabMouse(t *testing.T) {
 	}
 	if m.state != stateDetail || m.selectedEnding.Name != "web.service" {
 		t.Errorf("a double click on the second row: state %d, %+v", m.state, m.selectedEnding)
+	}
+}
+
+// The note about jobs that aren't listed names as many as there is room for, so
+// that what it says of them can be read.
+func TestDownNoteFits(t *testing.T) {
+	const why = "Only launchd's log tells whether somebody asked for that, and any user can add lines there"
+	other := "launchd didn't answer, so some of its jobs may be missing"
+	for _, width := range []int{60, 80, 150, 220} {
+		for _, n := range []int{1, 2, 8, 40} {
+			for _, more := range []bool{false, true} {
+				var jobs []string
+				for i := range n {
+					jobs = append(jobs, fmt.Sprintf("com.example.job-%02d (ended by SIGKILL)", i))
+				}
+				notes := []string{ending.NotListed(jobs, n)}
+				if more {
+					notes = append([]string{other}, notes...)
+				}
+				m := withDown(t, width, 24)
+				m, _ = step(t, m, downListMsg{scan: m.scans[tabDown].shown, report: ending.Report{Endings: m.down, Notes: notes, Unlisted: jobs}})
+				screen := ansi.Strip(m.render())
+				if got := strings.Count(screen, "\n") + 1; got != 24 {
+					t.Errorf("%d columns, %d jobs: the screen has %d lines", width, n, got)
+				}
+				text := strings.Join(strings.Fields(strings.ReplaceAll(screen, "│", " ")), " ")
+				named := strings.Count(text, "com.example.job-")
+				if width == 60 && more { // too narrow for both, which shows
+					if !strings.Contains(text, other) || !strings.Contains(text, "…") {
+						t.Errorf("%d columns, %d jobs: a cut that doesn't show:\n%s", width, n, screen)
+					}
+					continue
+				}
+				if !strings.Contains(text, why) || more && !strings.Contains(text, other) {
+					t.Errorf("%d columns, %d jobs: the note's end is cut off:\n%s", width, n, screen)
+				}
+				if rest := fmt.Sprintf(" and %d more. Only", n-named); named < n && !strings.Contains(text, rest) || named == 0 || n > 8 && named == n {
+					t.Errorf("%d columns: it names %d of %d jobs:\n%s", width, named, n, screen)
+				}
+			}
+		}
 	}
 }
 

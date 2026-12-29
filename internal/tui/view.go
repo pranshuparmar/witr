@@ -262,10 +262,10 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	}
 	aboveFooter := spacerStyle.Render("")
 	if m.activeTab == tabLocks && m.lockNote != "" {
-		aboveFooter = noteStyle.Width(m.width - 4).Render(output.SanitizeTerminalLine(m.lockNote))
+		aboveFooter = m.renderNote(m.lockNote)
 	}
 	if note := m.downNote(); m.activeTab == tabDown && note != "" {
-		aboveFooter = noteStyle.Width(m.width - 4).Render(output.SanitizeTerminalLine(note))
+		aboveFooter = m.renderNote(note)
 	}
 	if m.actionActive() && m.actionTarget != nil {
 		footerContent = m.actionFooter()
@@ -665,9 +665,25 @@ const maxNoteLines = 3
 // noteLines is how many lines a note above the footer takes at the window's
 // width.
 func (m MainModel) noteLines(above string) int {
-	if above == "" || m.width <= 4 {
+	if m.width <= 4 {
 		return 1
 	}
-	note := noteStyle.UnsetMaxHeight().Width(m.width - 4).Render(output.SanitizeTerminalLine(above))
-	return min(lipgloss.Height(note), maxNoteLines)
+	return min(len(m.wrapNote(above)), maxNoteLines)
+}
+
+// wrapNote is a note above the footer in lines of the window's width.
+func (m MainModel) wrapNote(note string) []string {
+	return strings.Split(ansi.Wrap(output.SanitizeTerminalLine(note), max(1, m.width-4-noteStyle.GetHorizontalFrameSize()), ""), "\n")
+}
+
+// renderNote is a note above the footer, its end cut, with a sign of that,
+// when it takes more than maxNoteLines.
+func (m MainModel) renderNote(note string) string {
+	lines := m.wrapNote(note)
+	if len(lines) > maxNoteLines {
+		lines = lines[:maxNoteLines]
+		last := ansi.Truncate(lines[maxNoteLines-1], max(0, m.width-4-noteStyle.GetHorizontalFrameSize()-1), "")
+		lines[maxNoteLines-1] = strings.TrimRight(last, " ") + "…"
+	}
+	return noteStyle.Width(m.width - 4).Render(strings.Join(lines, "\n"))
 }

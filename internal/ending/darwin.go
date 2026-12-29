@@ -65,6 +65,11 @@ func systemEndings(s search) results {
 			told[e.PID] = true
 		}
 		if !ok || s.everything() && !worthListing(e, j) {
+			if ok && s.everything() {
+				if d := j.doubt(e, s.since, func() *launchd.JobHistory { return launchd.AllHistories()[key] }); d != "" {
+					r.unlisted = append(r.unlisted, d)
+				}
+			}
 			return
 		}
 		if plist == "" && info != nil {
@@ -191,6 +196,8 @@ func systemEndings(s search) results {
 		}
 		r.found = append(r.found, found{Ending: e, match: match})
 	}
+	slices.Sort(r.unlisted)
+	r.unlisted = slices.Compact(r.unlisted)
 	return r
 }
 
@@ -198,11 +205,7 @@ func systemEndings(s search) results {
 // jobs exit with errors, and end one another, as a matter of course: only
 // their crashes say something. A job that runs again now isn't down.
 func worthListing(e model.Ending, j job) bool {
-	if !e.State.Bad() {
-		return false
-	}
-	own := strings.HasPrefix(e.Name, "com.apple.") || strings.HasPrefix(j.domain, "pid/")
-	return !own || e.State == model.EndCrashed && e.Report != "" || e.OutOfMemory
+	return e.State.Bad() && (!j.macOSOwn() || e.State == model.EndCrashed && e.Report != "" || e.OutOfMemory)
 }
 
 func anyLoaded(loaded map[string]launchd.LoadedJob, p launchd.JobPlist) bool {

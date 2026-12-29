@@ -151,6 +151,48 @@ func noted(e model.Ending, logged bool) model.Ending {
 	return e
 }
 
+// macOSOwn reports whether the job is one of macOS itself, or one that launchd
+// runs for a single process.
+func (j job) macOSOwn() bool {
+	return strings.HasPrefix(launchd.CleanLabel(j.label), "com.apple.") || strings.HasPrefix(j.domain, "pid/")
+}
+
+// doubt names the job, and says how it ended, when launchd itself has its last
+// run as one that was killed, crashed or failed, but `witr down` leaves it out:
+// the log says that somebody asked for it, or no longer has that end. e is what
+// ending gives. "" for any other job, and for one that ended before since.
+// whole reads the job's history from all of the log, as the one it has may
+// begin at since.
+func (j job) doubt(e model.Ending, since time.Time, whole func() *launchd.JobHistory) string {
+	st := j.state
+	badly, how := st.Signal == "SIGKILL" || ownFault(st.Signal), "ended by "+st.Signal
+	if st.Signal == "" {
+		badly, how = st.Code != 0, exitText(st.Code)
+	}
+	switch {
+	case !st.Exited, !badly, st.PID > 0, j.disabled, e.State.Bad():
+		return ""
+	case j.macOSOwn() && j.crash == nil && j.killed == nil:
+		return "" // as worthListing has it
+	}
+	end := func(h *launchd.JobHistory) *launchd.JobRun {
+		if h == nil {
+			return nil
+		}
+		return h.LastAs(st, j.booted)
+	}
+	last := end(j.history)
+	if last == nil && since.After(j.booted) {
+		last = end(whole())
+	}
+	if last == nil {
+		how += ", not in the log"
+	} else if !endedSince(model.Ending{EndedAt: last.EndedAt()}, since, j.booted) {
+		return ""
+	}
+	return e.Name + " (" + how + ")"
+}
+
 // lastRun puts the job's last run into e.
 func (j job) lastRun(e *model.Ending, run *launchd.JobRun) {
 	e.PID, e.Command = run.PID, run.Program

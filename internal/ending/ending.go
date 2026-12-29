@@ -26,6 +26,8 @@ type Report struct {
 	Endings []model.Ending
 	// Notes say what couldn't be read, and might hold more.
 	Notes []string
+	// Unlisted are the jobs that Down's last note names (NotListed).
+	Unlisted []string
 }
 
 // found is one thing that matches a search and isn't running.
@@ -161,7 +163,10 @@ func Down(since time.Time) Report {
 	wg.Wait()
 	// The details may show that somebody asked for it after all.
 	full = slices.DeleteFunc(full, func(e model.Ending) bool { return !e.State.Bad() })
-	return Report{Endings: full, Notes: r.notes}
+	if len(r.unlisted) > 0 {
+		r.notes = append(r.notes, NotListed(r.unlisted, len(r.unlisted)))
+	}
+	return Report{Endings: full, Notes: r.notes, Unlisted: r.unlisted}
 }
 
 // maxAlike is how many crashes of node, python and the like are listed by
@@ -220,10 +225,29 @@ func endedSince(e model.Ending, since, booted time.Time) bool {
 // maxFull is how many of a search's findings get all their details.
 const maxFull = 3
 
+// NotListed is Down's note about jobs that ended badly and aren't in its list,
+// since launchd's log says that somebody asked for it. It names the first few
+// of them, and says how many more there are.
+func NotListed(jobs []string, few int) string {
+	named := strings.Join(jobs[:few], ", ")
+	switch rest := len(jobs) - few; {
+	case few == 0:
+		named = itoa(rest) + " jobs"
+		if rest == 1 {
+			named = "a job"
+		}
+	case rest > 0:
+		named += " and " + itoa(rest) + " more"
+	}
+	return "Not listed: " + named + ". Only launchd's log tells whether somebody asked for that, and any user can add lines there"
+}
+
 // results is what one part of the system has on a search.
 type results struct {
 	found []found
 	notes []string
+	// unlisted are the jobs that may be down too (job.doubt).
+	unlisted []string
 }
 
 // with adds what the container runtimes have: a process the kernel killed in
@@ -238,7 +262,7 @@ func (r results) with(o results) results {
 			})
 		}
 	}
-	return results{append(r.found, o.found...), append(r.notes, o.notes...)}
+	return results{append(r.found, o.found...), append(r.notes, o.notes...), append(r.unlisted, o.unlisted...)}
 }
 
 // report ranks what was found, and completes the first full of them. booted is

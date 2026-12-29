@@ -199,6 +199,9 @@ func TestViewLocksNote(t *testing.T) {
 	if strings.Contains(out, "use sudo for full paths") {
 		t.Error("the generic sudo hint should give way to the note")
 	}
+	if !strings.Contains(ansi.Strip(out), "xxx…") {
+		t.Error("the note is cut without a sign")
+	}
 	if got := lipgloss.Height(out); got > 40 {
 		t.Errorf("view height %d with a long note, want at most 40", got)
 	}

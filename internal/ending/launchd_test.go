@@ -216,6 +216,92 @@ func TestLastRun(t *testing.T) {
 	}
 }
 
+// A request to stop a job can be made up too. What launchd remembers of the
+// end can't, so `witr down` names a job that it leaves out for such a request.
+func TestDoubt(t *testing.T) {
+	const (
+		start  = "2026-12-24 10:00:01.000000 (gui/501/com.example.db [104]) <Notice>: Successfully spawned db[104] because speculative\n"
+		ask    = "2026-12-24 10:00:02.000000 (gui/501/com.example.db [104]) <Notice>: signal service: caller = launchctl[103]<-zsh[90]<-Terminal[80], value = 0x%x\n"
+		idle   = "2026-12-24 10:00:02.000000 (gui/501/com.example.db [104]) <Notice>: exited with exit reason (namespace: 1 code: 0x9) - OS_REASON_JETSAM | <x>, ran for 100ms\n"
+		end    = "2026-12-24 10:00:03.000000 (gui/501/com.example.db [104]) <Notice>: exited due to %s, ran for 2000ms\n"
+		killed = "2026-12-24 09:30:00.000000 (gui/501/com.example.db [100]) <Notice>: exited due to SIGKILL | sent by zsh[90], ran for 1000ms\n"
+	)
+	asked := func(signal int, how string) string { return start + fmt.Sprintf(ask, signal) + fmt.Sprintf(end, how) }
+	kill := launchd.JobState{Loaded: true, Exited: true, Signal: "SIGKILL"}
+	booted := time.Date(2026, 12, 24, 9, 0, 0, 0, time.Local)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 24, h, m, 0, 0, time.Local) }
+	for _, tt := range []struct {
+		name, log string
+		whole     string // what the log has from before since
+		state     launchd.JobState
+		since     time.Time
+		set       func(*job)
+		want      string
+	}{
+		{name: "killed, and a request in the log", log: killed + asked(9, "SIGKILL"), state: kill, want: "com.example.db (ended by SIGKILL)"},
+		{name: "asked to stop, then killed", log: asked(15, "SIGKILL | sent by launchd[1]"), state: kill, want: "com.example.db (ended by SIGKILL)"},
+		{name: "killed as idle, by the log", log: start + idle + fmt.Sprintf(end, "SIGKILL"), state: kill, want: "com.example.db (ended by SIGKILL)"},
+		{name: "failed, and a request in the log", log: asked(15, "exit(3)"), state: launchd.JobState{Loaded: true, Exited: true, Code: 3}, want: "com.example.db (exited with code 3)"},
+		{name: "crashed, and a request in the log", log: asked(11, "SIGSEGV"), state: launchd.JobState{Loaded: true, Exited: true, Signal: "SIGSEGV"}, want: "com.example.db (ended by SIGSEGV)"},
+		{name: "killed, and nothing in the log", state: kill, want: "com.example.db (ended by SIGKILL, not in the log)"},
+
+		{name: "listed as killed", log: killed, state: kill},
+		{name: "listed as killed, with another end in the log", log: asked(9, "exit(0)"), state: kill},
+		{name: "ended by SIGTERM", log: asked(15, "SIGTERM"), state: launchd.JobState{Loaded: true, Exited: true, Signal: "SIGTERM"}},
+		{name: "finished", log: asked(15, "exit(0)"), state: launchd.JobState{Loaded: true, Exited: true}},
+		{name: "never exited, as launchd has it", log: asked(9, "SIGKILL"), state: launchd.JobState{Loaded: true}},
+		{name: "not loaded", log: asked(9, "SIGKILL")},
+		{name: "disabled", log: asked(9, "SIGKILL"), state: kill, set: func(j *job) { j.disabled = true }},
+		{name: "running again", log: asked(9, "SIGKILL"), state: launchd.JobState{Loaded: true, Exited: true, Signal: "SIGKILL", PID: 7}},
+		{name: "macOS's own", log: asked(9, "SIGKILL"), state: kill, set: func(j *job) { j.label = "com.apple.db" }},
+		{name: "an app of macOS", log: asked(9, "SIGKILL"), state: kill, set: func(j *job) { j.label = "application.com.apple.db.11.12" }},
+		{name: "of one process", log: asked(9, "SIGKILL"), state: kill, set: func(j *job) { j.domain = "pid/80" }},
+		{name: "macOS's own, with a report", log: asked(9, "SIGKILL"), state: kill, want: "com.apple.db (ended by SIGKILL)", set: func(j *job) {
+			j.label, j.killed = "com.apple.db", &memoryKill{pid: 104, why: "the system ran out of memory"}
+		}},
+
+		{name: "since a time before", log: asked(9, "SIGKILL"), state: kill, since: at(9, 45), want: "com.example.db (ended by SIGKILL)"},
+		{name: "since a time after", log: asked(9, "SIGKILL"), state: kill, since: at(10, 30)},
+		{name: "since a time after, not in what was read", whole: asked(9, "SIGKILL"), state: kill, since: at(10, 30)},
+		{name: "since a time after, not in the log at all", state: kill, since: at(10, 30), want: "com.example.db (ended by SIGKILL, not in the log)"},
+		{name: "since the day before", log: asked(9, "SIGKILL"), state: kill, since: at(10, 0).AddDate(0, 0, -1), want: "com.example.db (ended by SIGKILL)"},
+	} {
+		history := func(log string) *launchd.JobHistory {
+			return launchd.Histories(launchd.ParseLog([]byte(log)))["gui/501/com.example.db"]
+		}
+		j := job{domain: "gui/501", label: "com.example.db", booted: booted, state: tt.state, history: history(tt.log)}
+		if tt.set != nil {
+			tt.set(&j)
+		}
+		since := tt.since
+		if since.IsZero() {
+			since = booted
+		}
+		e, _ := j.ending()
+		if got := j.doubt(e, since, func() *launchd.JobHistory { return history(tt.whole) }); got != tt.want {
+			t.Errorf("%s: %q, want %q ([%s] %s)", tt.name, got, tt.want, e.State, chainText(e.Chain))
+		}
+	}
+}
+
+func TestNotListed(t *testing.T) {
+	jobs := []string{"a (exited with code 3)", "b (ended by SIGKILL)", "c (exited with code 1)"}
+	for few, want := range []string{
+		"3 jobs",
+		"a (exited with code 3) and 2 more",
+		"a (exited with code 3), b (ended by SIGKILL) and 1 more",
+		"a (exited with code 3), b (ended by SIGKILL), c (exited with code 1)",
+	} {
+		want = "Not listed: " + want + ". Only launchd's log tells whether somebody asked for that, and any user can add lines there"
+		if got := NotListed(jobs, few); got != want {
+			t.Errorf("%d of them:\ngot  %s\nwant %s", few, got, want)
+		}
+	}
+	if got := NotListed(jobs[:1], 0); !strings.HasPrefix(got, "Not listed: a job. ") {
+		t.Error(got)
+	}
+}
+
 func TestParseCrash(t *testing.T) {
 	c, ok := parseCrash([]byte(ipsHead + `{
   "captureTime" : "2026-12-24 23:20:13.8472 +0530", "pid" : 61507, "procLaunch" : "2026-12-24 23:20:13.7885 +0530",

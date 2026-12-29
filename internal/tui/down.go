@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -41,7 +42,7 @@ func (m MainModel) handleDownList(msg downListMsg) (tea.Model, tea.Cmd) {
 		return m, nil // a newer list is shown
 	}
 	m.down = msg.report.Endings
-	m.downNotes = msg.report.Notes
+	m.downNotes, m.downUnlisted = msg.report.Notes, msg.report.Unlisted
 	m.downRead = time.Now()
 	m.fitDownTable()
 	m.updateDownTable()
@@ -193,10 +194,19 @@ func (m MainModel) handleDownAreaMouse(msg tea.Mouse, contentX int, isClick bool
 	return m, nil
 }
 
-// downNote is what the Down tab says above its footer.
+// downNote is what the Down tab says above its footer. Where there isn't room
+// for the jobs it names, it names fewer, so that what it says of them stays.
 func (m MainModel) downNote() string {
 	if m.scans[tabDown].shown > 0 && len(m.down) == 0 && len(m.downNotes) == 0 {
 		return "Nothing has failed, crashed or been killed since the system started and stayed down."
 	}
-	return strings.Join(m.downNotes, "; ")
+	note := strings.Join(m.downNotes, "; ")
+	n := len(m.downUnlisted)
+	if n == 0 || len(m.wrapNote(note)) <= maxNoteLines {
+		return note
+	}
+	all := ending.NotListed(m.downUnlisted, n)
+	naming := func(few int) string { return strings.Replace(note, all, ending.NotListed(m.downUnlisted, few), 1) }
+	tooMany := sort.Search(n-1, func(i int) bool { return len(m.wrapNote(naming(i+1))) > maxNoteLines }) + 1
+	return naming(tooMany - 1)
 }

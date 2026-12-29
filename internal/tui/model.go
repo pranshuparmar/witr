@@ -222,6 +222,7 @@ type MainModel struct {
 	down               []model.Ending
 	filteredDown       []model.Ending
 	downNotes          []string  // what the Down tab's list may be missing
+	downUnlisted       []string  // the jobs one of them names
 	downRead           time.Time // when its list came back
 	downHeight         int       // the height its table was last given
 	selectedEnding     *model.Ending
