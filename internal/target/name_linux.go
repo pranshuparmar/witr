@@ -15,16 +15,23 @@ import (
 // FindName finds the processes name fits in any way, the closest first.
 func FindName(name string) ([]Found, error) {
 	l := lookup{name: name, services: oneService(resolveSystemdServiceMainPID)}
+	l.candidates, _ = candidates()
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
-	for _, r := range nameRows() {
-		l.candidates = append(l.candidates, Candidate{PID: r.pid, Names: []string{r.name}, Cmdline: r.cmdline})
-	}
 	found := l.find()
 	if len(found) == 0 {
 		return nil, NameNotFound(name)
 	}
 	return found, nil
+}
+
+// candidates are the running processes as a name lookup sees them.
+func candidates() ([]Candidate, error) {
+	var out []Candidate
+	for _, r := range nameRows() {
+		out = append(out, Candidate{PID: r.pid, Names: []string{r.name}, Cmdline: r.cmdline})
+	}
+	return out, nil
 }
 
 // resolveExact finds processes whose whole name is name, or when there are

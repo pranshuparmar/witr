@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -37,6 +39,41 @@ type stoppedLister interface {
 	listStopped() []*model.ContainerMatch
 }
 
+// listingsBy is when every listing has to be done, nil for no such time.
+var listingsBy atomic.Pointer[listingLimit]
+
+type listingLimit struct {
+	by     time.Time
+	within time.Duration
+}
+
+// ListingsWithin runs f, in which the listings of all container runtimes have
+// limit together: a command that hasn't answered by then is stopped, and its
+// runtime didn't answer in time.
+func ListingsWithin(limit time.Duration, f func()) {
+	listingsBy.Store(&listingLimit{time.Now().Add(limit), limit})
+	defer listingsBy.Store(nil)
+	f()
+}
+
+// listingContext is the context of a runtime's listing, which gets limit, or
+// what is left for all of them (ListingsWithin).
+func listingContext(limit time.Duration) (context.Context, context.CancelFunc) {
+	if l := listingsBy.Load(); l != nil {
+		limit = min(limit, time.Until(l.by))
+	}
+	return context.WithTimeout(context.Background(), limit)
+}
+
+// listingTimeout is the error of a runtime whose listing took too long.
+func listingTimeout(runtime string) error {
+	e := &RuntimeTimeoutError{Runtimes: []string{runtime}}
+	if l := listingsBy.Load(); l != nil {
+		e.Within = l.within
+	}
+	return e
+}
+
 // listingCommand starts toolListing's command. A variable for tests.
 var listingCommand = sysbin.Tool
 
@@ -48,11 +85,11 @@ var listingCommand = sysbin.Tool
 // error, which listChecked callers drop (unanswered): a runtime that fails
 // at once, as one that isn't running does, has no containers to show.
 func toolListing(name, bin string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := listingContext(runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(listingCommand(ctx, bin, args...))
 	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, &RuntimeTimeoutError{Runtimes: []string{name}}
+		return nil, listingTimeout(name)
 	}
 	if refused(err) {
 		return nil, &RuntimeDeniedError{Runtimes: []string{name}}

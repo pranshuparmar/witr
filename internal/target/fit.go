@@ -75,6 +75,9 @@ type Candidate struct {
 	// Names are what the process is called: its own name, and where they
 	// differ its program file's and its app's.
 	Names []string
+	// App is the one of Names that is only its app's (macOS), which --exact
+	// goes by when no process has that name itself.
+	App string
 	// Path is its program's whole path, where the system tells it apart from
 	// the command line (macOS).
 	Path    string
@@ -772,6 +775,11 @@ func (l lookup) find() []Found {
 			fits[pid] = IsName
 		}
 	}
+	return foundBy(fits)
+}
+
+// foundBy is the fits by PID as a list, the closest first.
+func foundBy(fits map[int]Fit) []Found {
 	found := make([]Found, 0, len(fits))
 	for pid, fit := range fits {
 		found = append(found, Found{PID: pid, Fit: fit})

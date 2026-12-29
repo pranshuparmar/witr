@@ -447,6 +447,9 @@ func TestEnvPublishedPort(t *testing.T) {
 // The sudo hint's command can be pasted: each argument stays one word, and
 // nothing in it runs.
 func TestSudoCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no hint there names sudo")
+	}
 	for _, tc := range []struct {
 		args []string
 		want string

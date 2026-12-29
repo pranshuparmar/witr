@@ -29,21 +29,31 @@ const maxComLen = 19
 
 // FindName finds the processes name fits in any way, the closest first.
 func FindName(name string) ([]Found, error) {
-	rows, err := nameRows()
-	if err != nil {
+	l := lookup{name: name, services: oneService(resolveRcServicePID)}
+	var err error
+	if l.candidates, err = candidates(); err != nil {
 		return nil, err
 	}
-	l := lookup{name: name, services: oneService(resolveRcServicePID)}
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
-	for _, r := range rows {
-		l.candidates = append(l.candidates, Candidate{PID: r.pid, Names: []string{r.comm}, Cmdline: r.args})
-	}
 	found := l.find()
 	if len(found) == 0 {
 		return nil, NameNotFound(name)
 	}
 	return found, nil
+}
+
+// candidates are the running processes as a name lookup sees them.
+func candidates() ([]Candidate, error) {
+	rows, err := nameRows()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Candidate, len(rows))
+	for i, r := range rows {
+		out[i] = Candidate{PID: r.pid, Names: []string{r.comm}, Cmdline: r.args}
+	}
+	return out, nil
 }
 
 // resolveExact finds processes whose whole name is name, or when there are

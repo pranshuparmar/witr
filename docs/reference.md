@@ -39,6 +39,39 @@ witr explains the closest match. From the closest to the least close, upper and 
 - On Linux and FreeBSD, `--exact` also takes the start of a longer name as the kernel keeps it and `ps`, `top` and `pgrep` show it: 15 characters on Linux (`systemd-resolve` for `systemd-resolved`), 19 on FreeBSD.
 - The first word is one of witr's commands when it is `all`, `skill`, `mcp`, `completion` or `help`. After `--` it's a name: `witr -- all`, or `witr --exact --json -- skill`. `witr all skill` needs none, since `witr all` has no commands of its own.
 
+### When nothing matches
+
+After a lookup that finds nothing, or a value or an option it can't use, witr says what else the command may have meant, as whole commands to run. With `--json` they are in `Suggestions`. The exit code stays the same.
+
+| You typed | witr suggests | When |
+|-----------|---------------|------|
+| `ngnix` | `witr nginx` | a running process, its script or a word of its name is spelled almost like that |
+| `postgresql@16-mian`, `com.example.taks` | `witr postgresql@16-main`, `witr com.example.tasks` | a running service is called almost that: a systemd unit, a launchd job, an rc.d or a Windows service |
+| `5432`, `:5432`, `localhost:5432`, `http://localhost:5432/login` | `witr --port 5432` | something uses the port, and the address is this machine's |
+| `813` | `witr --pid 813` | a process has that PID |
+| `/etc/hosts`, `app.log` | `witr --file /etc/hosts` | the file exists |
+| `checkout` | `witr --container checkout` | a container is called exactly that |
+| `port 22`, `pid 813` | `witr --port 22`, `witr --pid 813` | always |
+| `--port http`, `--port :8080` | `witr --port 80`, `witr --port 8080` | the system knows a service of that name; the address is this machine's |
+| `--pid nginx`, `--port nginx`, `--container nginx` | `witr nginx` | a process is called that |
+| `--pid 5432` | `witr --port 5432` | there is no such process, and something uses that port |
+| `--prot 80`, `-port 80`, `--name nginx` | `witr --port 80`, `witr nginx` | always |
+| `nginx --summary`, `al`, `dwon` | `witr all nginx --summary`, `witr all`, `witr down` | the option or the command is that command's |
+| `down --pid 813` | `witr --pid 813` | always: `witr down` takes no process |
+| `mcp --exact` | `witr --exact -- mcp` | always: a process called that |
+
+- When something of exactly that name isn't running and the system has on record why, that comes first ([When it isn't running](#when-it-isnt-running)). Only another reading of what you typed follows it, such as a port for a number. After something that has the name only in part, every suggestion does; the word `port` in `witr port 22` isn't looked up that way. `--short` gives none there.
+- One letter may be wrong, missing or too many, or two swapped, and in a name of seven letters or more, two such mistakes. The first letter has to be right, or swapped with the second. In names of up to five letters a wrong letter doesn't count (`node` and `code` are different programs), and in names of three only a swap does.
+- Names of three parts or more, such as `com.example.tasks`, are compared part by part, with two mistakes at most in all: `com.example.main` isn't taken for `com.example.mail`.
+- A name that is only an argument of a running process finds that process ([Names](#names)). When it's a number, or is written as in `port 22`, the port or the PID is suggested after the report, or in the report's `Suggestions` with `--json`. `--short`, `--tree`, `--warnings` and `--env` have none there.
+- An option is only suggested when it can take the value you gave: `--prot nginx` isn't `--port nginx`.
+- A suggestion that is the same for two targets is printed once. With `--json`, each target's entry has it.
+- A name that can't be shown as it is, one with a tab for example, is never suggested.
+- With `--exact`, only names that `--exact` finds are suggested.
+- The other options of the command stay as they were. After a lookup of several targets, each one's suggestion is about that target alone.
+- Container runtimes have a second to answer for this. One that takes longer, or that took too long for the lookup itself, is left out.
+- In `witr all`, a `--source` or a `--user` that doesn't exist gets the closest one that does.
+
 ### Several matches of one program
 
 When one match started the others, witr explains that one and names the rest (`Also matched`). These stay separate matches:
@@ -68,7 +101,7 @@ The report and its warnings are about the process shown. `witr all <name>` expla
 
 - `--container` matches a name, image, command, Compose project or service, or an ID (or a prefix of at least 4 characters).
 - When only stopped containers match, witr explains why they aren't running (exit `2`). See [When it isn't running](#when-it-isnt-running).
-- Each runtime gets 10 seconds to answer. When one doesn't and nothing else matches, witr says it can't tell (exit `5`) rather than that no container exists.
+- Each runtime gets 10 seconds to answer. A lookup of a name or a port that finds nothing running waits only 2 for the containers that aren't, 2 in all when several find nothing, and names a runtime that took longer, once for the whole command. When one doesn't and nothing else matches, witr says it can't tell (exit `5`) rather than that no container exists.
 
 ### `witr all` filters
 
@@ -263,8 +296,8 @@ The README's [JSON Output](../README.md#83-json-output) says what is stable. The
 | `--env --json` | `{Target, PID, Process, Command, Env}` |
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Notes, Note}`. Here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}`, and `Note` says why only the container is shown |
 | Several processes of one program | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}` (with `--short`, on the process's own entry). For a port they carry `SharesSocket: true`: workers holding the same socket, left by a server that exited |
-| A process found by name | Any of the above, plus `MatchedBy` (see [Names](#names)), `MatchedArgument` when it was an argument, and `NearMatches`: the programs that match less closely, as `{PID, Command, Cmdline, MatchedBy}` (with `--short`, on the process's own entry). With `--exact` there are none of these |
-| A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every program that matches equally well, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to. For a name also `NearMatches`: those that match less closely, or when nothing has the name, those that only mention it (`MatchedBy: "command-line"`, or `name-part`). When the system has on record how what you asked for ended, `NotRunning`: a list, the best match first, and `Notes` on what witr couldn't read |
+| A process found by name | Any of the above, plus `MatchedBy` (see [Names](#names)), `MatchedArgument` when it was an argument, and `NearMatches`: the programs that match less closely, as `{PID, Command, Cmdline, MatchedBy}` (with `--short`, on the process's own entry). The full report of an argument's match can have `Suggestions` too, as a failed lookup has. With `--exact` there are none of these |
+| A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every program that matches equally well, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to. For a name also `NearMatches`: those that match less closely, or when nothing has the name, those that only mention it (`MatchedBy: "command-line"`, or `name-part`). When the system has on record how what you asked for ended, `NotRunning`: a list, the best match first, and `Notes` on what witr couldn't read. `Suggestions` lists what else may have been meant ([When nothing matches](#when-nothing-matches)), as `{Args, Reason}`: the arguments to run witr with, and what speaks for it |
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}` |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |
@@ -278,7 +311,7 @@ In `witr all`'s document:
 
 - `Processes` has one entry per process, in PID order, in the shape of the mode used. The full report's `Target` is the PID, or on macOS the `--port` that launchd holds for a job; the other modes leave `Target` out.
 - `Total` counts every process before filtering.
-- `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start.
+- `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start. The last two have `Suggestions` when something else may have been meant.
 - The document's own `Notes` says what the results may miss for lack of access. Each process's `Notes` are about that process.
 
 About single fields:

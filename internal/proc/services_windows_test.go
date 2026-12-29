@@ -77,6 +77,15 @@ func TestServicePIDs(t *testing.T) {
 			t.Errorf("ServicePIDs(%q) = %v, want %v", name, got, pids)
 		}
 	}
+	names := RunningServiceNames()
+	if !slices.Contains(names, "EventLog") || !slices.Contains(names, ServiceDisplayName("EventLog")) {
+		t.Errorf("RunningServiceNames has not both of the event log's: %q", names)
+	}
+	for _, n := range names[:min(len(names), 40)] {
+		if !strings.EqualFold(n, strings.TrimSpace(n)) || n == "" {
+			t.Errorf("a service called %q", n)
+		}
+	}
 	if got := ServicePIDs("witr-no-such-service"); len(got) != 0 {
 		t.Errorf("ServicePIDs(missing) = %v", got)
 	}

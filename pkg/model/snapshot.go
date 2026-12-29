@@ -43,4 +43,6 @@ type SnapshotError struct {
 	Command string  `json:",omitempty"`
 	Target  *Target `json:",omitempty"`
 	Error   string
+	// Suggestions are the command lines that Target may have been meant as.
+	Suggestions []Suggestion `json:",omitempty"`
 }

@@ -1,0 +1,16 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": "ngnx"
+  },
+  "Error": "no running process or service named \"ngnx\"",
+  "Suggestions": [
+    {
+      "Args": [
+        "nginx",
+        "--json"
+      ],
+      "Reason": "3 processes have that name"
+    }
+  ]
+}

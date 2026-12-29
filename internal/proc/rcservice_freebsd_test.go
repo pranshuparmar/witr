@@ -5,8 +5,11 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // mariadbScript is the shape of the MariaDB port's rc.d script (10.11 to
@@ -254,6 +257,10 @@ func TestRcServicePID(t *testing.T) {
 		}
 		if got := RcServicePID(c.name); got != c.want {
 			t.Errorf("RcServicePID(%q) with %q = %d, want %d", c.name, c.content, got, c.want)
+		}
+		batch.Expire()
+		if got := slices.Contains(RcServiceNames(), c.name); got != (c.want > 0) {
+			t.Errorf("RcServiceNames with %q has %q: %v", c.content, c.name, got)
 		}
 	}
 }

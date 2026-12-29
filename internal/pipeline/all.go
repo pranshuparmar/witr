@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/hint"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
 	"github.com/pranshuparmar/witr/internal/sysbin"
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -247,7 +249,11 @@ func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) 
 		var unasked *sysbin.NameServicesError
 		switch err := lookupUser(u); {
 		case noSuchUser(err):
-			notes = append(notes, fmt.Sprintf("--user %q: no such user on this system", u))
+			note := fmt.Sprintf("--user %q: no such user on this system", u)
+			if meant := hint.Value(u, slices.Concat(owners, usersOf(list)), target.Misspelt); meant != "" {
+				note += fmt.Sprintf("; did you mean %q?", meant)
+			}
+			notes = append(notes, note)
 		case errors.As(err, &unasked):
 			notes = append(notes, fmt.Sprintf("--user %q: can't ask the system's name services (%v), so processes shown by its uid don't match", u, unasked.Err))
 		}
@@ -258,6 +264,14 @@ func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) 
 		}
 	}
 	return notes
+}
+
+func usersOf(list []model.Process) []string {
+	users := make([]string, len(list))
+	for i, p := range list {
+		users[i] = p.User
+	}
+	return users
 }
 
 // noSuchUser reports whether a user lookup failed because no account has the

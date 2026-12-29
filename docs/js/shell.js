@@ -4,7 +4,8 @@
 // offers just enough coreutils flavour (ls, cat, ps, ...) to make the box feel
 // real to poke at. Everything routes through the world data.
 
-import { Engine, EXIT, targetValueError, withHint } from './engine.js';
+import { Engine, EXIT, targetValueError, withHint, withMeant } from './engine.js';
+import { badFlag, failed } from './hint.js';
 import { ESC } from './ansi.js';
 import { tokenize, parse, goQuote, colorConflict } from './parser.js';
 import { t, bidi } from './i18n.js';
@@ -591,8 +592,9 @@ export class Shell {
     // pflag stops at the first bad flag, and cobra reports it before --help.
     // witr all --json still prints its snapshot document (allFlagError).
     if (errors.length > 0) {
-      const doc = parsed.command === 'all' && flags.json ? this.engine.allFailedJSON(flags, this.version, errors[0]) : '';
-      return { output: `${doc}Error: ${errors[0]}\n`, exit: EXIT.INVALID_INPUT };
+      const hints = badFlag(this.engine.commandLine(parsed), errors[0]);
+      const doc = parsed.command === 'all' && flags.json ? this.engine.allFailedJSON(flags, this.version, errors[0], hints) : '';
+      return { output: `${doc}Error: ${withMeant(errors[0], hints)}\n`, exit: EXIT.INVALID_INPUT };
     }
     if (parsed.command === 'completion') return this.completion(parsed.args, flags, parsed.shell);
     if (OUTSIDE_HELP[parsed.command]) return this.outside(parsed.command, parsed.args, flags);
@@ -615,8 +617,11 @@ export class Shell {
     if (flags.interactive) {
       const mode = modes.find((m) => flags[m]);
       if (mode) return { output: `Error: --${mode} can't be used with --interactive\n`, exit: EXIT.INVALID_INPUT };
-      const bad = targets.map(targetValueError).find(Boolean);
-      if (bad) return { output: withHint(bad, EXIT.INVALID_INPUT) + '\n', exit: EXIT.INVALID_INPUT };
+      const bad = targets.find((x) => targetValueError(x));
+      if (bad) {
+        const hints = failed(this.engine.commandLine(parsed), bad, this.engine.hintSystem(this.cwd));
+        return { output: withHint(targetValueError(bad), EXIT.INVALID_INPUT, hints) + '\n', exit: EXIT.INVALID_INPUT };
+      }
       // The TUI opens on the targets, as tui.Start does.
       return { output: '', exit: 0, action: 'tui', tui: { targets, exact: flags.exact, cwd: this.cwd } };
     }
@@ -628,7 +633,7 @@ export class Shell {
       }
       return { output: '', exit: 0, action: 'tui', tui: { targets: [], exact: flags.exact } };
     }
-    const { text, exit } = this.engine.run({ targets, flags, cwd: this.cwd });
+    const { text, exit } = this.engine.run({ ...parsed, cwd: this.cwd });
     return { output: text, exit };
   }
 

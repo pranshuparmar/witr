@@ -77,6 +77,13 @@ for (const c of meta.cases) {
   }));
 }
 
+// What a command line that names nothing may have been meant as.
+for (const { world, line, want } of JSON.parse(readFileSync(join(fixturesDir, '_hints.json'), 'utf8'))) {
+  const out = shell(world).exec(line).output;
+  const got = [...out.matchAll(/^ *Did you mean:(?:\n +witr .*)+/gm)].map((m) => m[0]);
+  check(`hints of ${line}`, want.join('\n'), got.join('\n'), 0, 0);
+}
+
 // Sizes read as witr writes them, in the report and the interactive view.
 for (const [n, golden] of Object.entries(meta.sizes)) check(`size of ${n} bytes`, golden, formatBytes(Number(n)), 0, 0);
 

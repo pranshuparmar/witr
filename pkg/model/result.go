@@ -65,6 +65,10 @@ type Result struct {
 	// NearMatches lists the programs the name fits less closely.
 	NearMatches []NearMatch `json:",omitempty"`
 
+	// Suggestions are what else the name may have been meant as, when it is
+	// only an argument of the process: a port, a PID.
+	Suggestions []Suggestion `json:",omitempty"`
+
 	// Container describes the container the process runs in (image, Compose
 	// project and files), when the runtime can be queried.
 	Container *ContainerMatch `json:",omitempty"`

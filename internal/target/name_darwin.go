@@ -5,6 +5,7 @@ package target
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,30 +28,41 @@ func isValidServiceLabel(label string) bool {
 
 // FindName finds the processes name fits in any way, the closest first.
 func FindName(name string) ([]Found, error) {
-	rows, err := nameRows()
-	if err != nil {
+	l := lookup{name: name, services: jobPIDs}
+	var err error
+	if l.candidates, err = candidates(); err != nil {
 		return nil, err
 	}
-	l := lookup{name: name, services: jobPIDs}
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
-	for _, r := range rows {
-		c := Candidate{PID: r.pid, Names: []string{r.name()}, Cmdline: r.args}
-		if strings.HasPrefix(r.comm, "/") {
-			c.Path = r.comm
-		}
-		for _, n := range []string{r.exe, AppName(r.comm)} {
-			if n != "" && n != c.Names[0] {
-				c.Names = append(c.Names, n)
-			}
-		}
-		l.candidates = append(l.candidates, c)
-	}
 	found := l.find()
 	if len(found) == 0 {
 		return nil, NameNotFound(name)
 	}
 	return found, nil
+}
+
+// candidates are the running processes as a name lookup sees them.
+func candidates() ([]Candidate, error) {
+	rows, err := nameRows()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Candidate, 0, len(rows))
+	for _, r := range rows {
+		c := Candidate{PID: r.pid, Names: []string{r.name()}, Cmdline: r.args}
+		if strings.HasPrefix(r.comm, "/") {
+			c.Path = r.comm
+		}
+		if r.exe != "" && r.exe != c.Names[0] {
+			c.Names = append(c.Names, r.exe)
+		}
+		if app := AppName(r.comm); app != "" && !slices.Contains(c.Names, app) {
+			c.App, c.Names = app, append(c.Names, app)
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // resolveExact finds processes whose whole name is name, or when there are

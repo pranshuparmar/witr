@@ -56,6 +56,7 @@ type serviceTable struct {
 	display map[string]string // lower-cased service name → display name
 	shared  map[int]bool      // PIDs that run more than one service
 	running map[string][]int  // lower-cased service or display name → PIDs of the running services with it
+	names   []string          // the names in running, as Windows writes them
 	stopped []StoppedService
 }
 
@@ -79,6 +80,10 @@ func newServiceTable(services []installedService) *serviceTable {
 		}
 		hosted[s.pid] = append(hosted[s.pid], s.name)
 		t.running[strings.ToLower(s.name)] = []int{s.pid}
+		t.names = append(t.names, s.name)
+		if s.display != "" && !strings.EqualFold(s.display, s.name) {
+			t.names = append(t.names, s.display)
+		}
 		// Windows lets several services have one display name.
 		if display := strings.ToLower(s.display); display != "" && !slices.Contains(shown[display], s.pid) {
 			shown[display] = append(shown[display], s.pid)
@@ -188,6 +193,15 @@ func ServicePIDs(name string) []int {
 		return nil
 	}
 	return t.running[strings.ToLower(name)]
+}
+
+// RunningServiceNames are the names that ServicePIDs knows.
+func RunningServiceNames() []string {
+	t, err := scanServices()
+	if err != nil {
+		return nil
+	}
+	return t.names
 }
 
 // scanServices lists the installed Windows services. Cached so an ancestry

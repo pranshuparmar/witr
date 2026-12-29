@@ -1,0 +1,18 @@
+{
+  "Target": {
+    "Type": "name",
+    "Value": ":5432"
+  },
+  "Error": "no running process or service named \":5432\"",
+  "Suggestions": [
+    {
+      "Args": [
+        "--port",
+        "5432",
+        "--json",
+        "--short"
+      ],
+      "Reason": "postgres (pid 2010) uses port 5432"
+    }
+  ]
+}

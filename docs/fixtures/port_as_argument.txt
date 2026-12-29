@@ -1,0 +1,19 @@
+Target      : ngrok
+
+Process     : ngrok (pid 14290)
+Matched     : by 5000 on its command line
+User        : deploy
+Command     : ngrok http 5000
+Started     : 50 min ago (Wed 2026-12-23 10:02:49 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140) → bash (pid 40141) → ngrok (pid 14290)
+
+Source      : sshd (ssh)
+Description : SSH session from 203.0.113.24 (deploy@pts/0)
+
+Working Dir : /home/deploy
+Sockets     : 127.0.0.1:4040 (TCP | LISTENING)
+
+Did you mean:
+  witr --port 5000 --no-color    node (pid 14233) uses port 5000

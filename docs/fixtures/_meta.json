@@ -963,6 +963,78 @@
       "world": "webbox"
     },
     {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr ngnix --json",
+      "name": "mistyped_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr ngnx --json",
+      "name": "mistyped_mentioned_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr postgresql@16-mian --json",
+      "name": "mistyped_service_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr 5000",
+      "name": "port_as_argument",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr 5000 --json",
+      "name": "port_as_argument_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr 5000 --short",
+      "name": "port_as_argument_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr :5432 --json --short",
+      "name": "port_as_name_json",
+      "world": "webbox"
+    },
+    {
       "exit": 0,
       "exts": [
         ".json"
@@ -1423,6 +1495,16 @@
       "world": "webbox"
     },
     {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all ngnix --port 40141 --summary --json",
+      "name": "all_mistyped_json",
+      "world": "webbox"
+    },
+    {
       "exit": 0,
       "exts": [
         ".txt",
@@ -1544,7 +1626,7 @@
       "exts": [
         ".txt"
       ],
-      "kind": "all",
+      "kind": "usage",
       "line": "witr all --bogus --json",
       "name": "all_bad_flag_json",
       "world": "webbox"
@@ -1554,9 +1636,19 @@
       "exts": [
         ".txt"
       ],
-      "kind": "all",
+      "kind": "usage",
       "line": "witr all --summary --json --bogus",
       "name": "all_bad_flag_summary_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --json --listenin",
+      "name": "all_mistyped_flag_json",
       "world": "webbox"
     },
     {
@@ -1665,7 +1757,7 @@
         ".txt"
       ],
       "kind": "usage",
-      "line": "witr --port http",
+      "line": "witr --port zz-none",
       "name": "usage_port_word",
       "world": "webbox"
     },
@@ -1915,6 +2007,46 @@
         ".txt"
       ],
       "kind": "usage",
+      "line": "witr down --pid 5 --short",
+      "name": "usage_down_pid",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr down --shrt",
+      "name": "usage_down_misspelt_flag",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr mcp --exact",
+      "name": "usage_exact_mcp",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr -x skill --json",
+      "name": "usage_exact_skill",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
       "line": "witr help nosuch",
       "name": "usage_help_topic",
       "world": "webbox"
@@ -2057,6 +2189,126 @@
       "kind": "usage",
       "line": "witr mcp nginx",
       "name": "usage_mcp_argument",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --bogus",
+      "name": "usage_flag_unknown",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --prot 80 --json",
+      "name": "usage_flag_mistyped",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --usr=root --summry",
+      "name": "usage_flag_mistyped_value",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr node --summary",
+      "name": "usage_flag_of_all",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr -u root --sinc 1h",
+      "name": "usage_flag_of_all_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --interactive",
+      "name": "usage_flag_of_witr",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr al --listening",
+      "name": "usage_flag_near_all",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr 'my app' --summry",
+      "name": "usage_flag_near_of_all",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --all --tree",
+      "name": "usage_flag_command",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr --name node",
+      "name": "usage_flag_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr -json --pid 1",
+      "name": "usage_flag_one_dash",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --source systmd",
+      "name": "usage_source_mistyped",
       "world": "webbox"
     },
     {

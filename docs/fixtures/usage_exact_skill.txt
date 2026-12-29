@@ -1,0 +1,4 @@
+Error: unknown shorthand flag: 'x' in -x
+
+Did you mean:
+  witr -x --json -- skill    a process called skill

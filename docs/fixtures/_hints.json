@@ -1,0 +1,595 @@
+[
+ {
+  "world": "webbox",
+  "line": "witr ngnix",
+  "want": [
+   "Did you mean:\n  witr nginx    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr ngnix --short",
+  "want": [
+   "Did you mean:\n  witr nginx --short    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all ngnix --summary",
+  "want": [
+   "    Did you mean:\n      witr all nginx --summary    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all psotgers rysnc --short",
+  "want": [
+   "    Did you mean:\n      witr all postgres rysnc --short    4 processes have that name",
+   "    Did you mean:\n      witr all psotgers rsync --short    rsync (pid 27310) is running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr ngnix postgers --short",
+  "want": [
+   "Did you mean:\n  witr --short nginx    3 processes have that name",
+   "Did you mean:\n  witr --short postgres    4 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr pyhton3",
+  "want": [
+   "Did you mean:\n  witr python3    python3 (pid 8123) is running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr unatended-upgrade",
+  "want": [
+   "Did you mean:\n  witr unattended-upgrade    unattended-upgr (pid 33871) is running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr nothing-like-it",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr 5432",
+  "want": [
+   "Did you mean:\n  witr --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr 8081",
+  "want": [
+   "Did you mean:\n  witr --port 8081    container expense-manager-api-1 (docker) publishes port 8081"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr :5432 --tree",
+  "want": [
+   "Did you mean:\n  witr --port 5432 --tree    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr localhost:5432",
+  "want": [
+   "Did you mean:\n  witr --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr http://localhost:5432/",
+  "want": [
+   "Did you mean:\n  witr --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr http://webbox",
+  "want": [
+   "Did you mean:\n  witr --port 80    nginx (pid 1201) uses port 80"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr http://example.com:5432",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr 14233",
+  "want": [
+   "Did you mean:\n  witr --pid 14233    process 14233 is node"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr port 5432",
+  "want": [
+   "Did you mean:\n  witr --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr pid 14233 --short",
+  "want": [
+   "Did you mean:\n  witr --pid 14233 --short    process 14233 is node"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr process ngnix",
+  "want": [
+   "Did you mean:\n  witr nginx    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr /var/lib/dpkg/lock",
+  "want": [
+   "Did you mean:\n  witr --file /var/lib/dpkg/lock    that file exists"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr /var/lib",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr expense-manager-cache-1",
+  "want": [
+   "Did you mean:\n  witr --container expense-manager-cache-1    container expense-manager-cache-1 (docker, running)"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --container expense-manager-cahce-1",
+  "want": [
+   "Did you mean:\n  witr --container expense-manager-cache-1    container expense-manager-cache-1 (docker, running)"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --container ngnix",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr --container cron",
+  "want": [
+   "Did you mean:\n  witr cron    process 690 has that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --port ssh",
+  "want": [
+   "Did you mean:\n  witr --port 22    ssh is port 22\n  witr ssh          process 27311 has that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --port http",
+  "want": [
+   "Did you mean:\n  witr --port 80    http is port 80\n  witr http         process 8123 has that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --port :5432 --short",
+  "want": [
+   "Did you mean:\n  witr --port 5432 --short    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all --port :5432 --short",
+  "want": [
+   "Did you mean:\n  witr all --port 5432 --short    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --port 1",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr --pid nginx",
+  "want": [
+   "Did you mean:\n  witr nginx    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --pid 5432",
+  "want": [
+   "Did you mean:\n  witr --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all --pid sshd --tree",
+  "want": [
+   "Did you mean:\n  witr all sshd --tree    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -port 5432",
+  "want": [
+   "Did you mean:\n  witr --port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -file /var/lib/dpkg/lock",
+  "want": [
+   "Did you mean:\n  witr --file /var/lib/dpkg/lock"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr al",
+  "want": [
+   "Did you mean:\n  witr all    explain every running process, or every one that matches"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -- ngnix",
+  "want": [
+   "Did you mean:\n  witr -- nginx    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -i --port :5432",
+  "want": [
+   "Did you mean:\n  witr -i --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -i nginx --port :5432",
+  "want": [
+   "Did you mean:\n  witr -i nginx --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all -pnginx --short --user root",
+  "want": [
+   "Did you mean:\n  witr all nginx --short --user root    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all --pid 1,nginx --short --user root",
+  "want": [
+   "Did you mean:\n  witr all --pid 1 nginx --short --user root    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -so postgres --tree",
+  "want": [
+   "Did you mean:\n  witr -s --port 5432 --tree    postgres is port 5432\n  witr -s postgres --tree       4 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --short -- :5432",
+  "want": [
+   "Did you mean:\n  witr --short --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -sx ngnix",
+  "want": [
+   "Did you mean:\n  witr -sx nginx    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -x --pid python",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr nginx al --short",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr al nginx --short",
+  "want": [
+   "Did you mean:\n  witr all nginx --short    explain every running process, or every one that matches"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -sp 1 al",
+  "want": [
+   "Did you mean:\n  witr all -sp 1    explain every running process, or every one that matches"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr pid 14233 all",
+  "want": [
+   "Did you mean:\n  witr --pid 14233 -- all    process 14233 is node"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr pid 14233 -xo help",
+  "want": [
+   "Did you mean:\n  witr --pid 14233 -x -o help    process 14233 is node"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --pid 1,nginx all --short",
+  "want": [
+   "Did you mean:\n  witr all --pid 1 nginx --short    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --port ssh all --user root",
+  "want": [
+   "Did you mean:\n  witr all --port 22 --user root    ssh is port 22\n  witr all ssh --user root          4 processes match that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all systmed",
+  "want": [
+   "    Did you mean:\n      witr all systemd    3 processes match that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all systmed --exact",
+  "want": [
+   "    Did you mean:\n      witr all systemd --exact    systemd (pid 1) is running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -xs=false --pid python",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr process help",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr unatended",
+  "want": [
+   "Did you mean:\n  witr unattended    unattended-upgr (pid 33871) is running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr certbot",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr process certbot",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr 1",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr 1 --short",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr dwon",
+  "want": [
+   "Did you mean:\n  witr down    explain what isn't running: what failed, crashed or was killed"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr dwon --short",
+  "want": [
+   "Did you mean:\n  witr down --short    explain what isn't running: what failed, crashed or was killed"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr dwon --tree",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr skil",
+  "want": [
+   "Did you mean:\n  witr skill    print the guide that teaches an AI agent to use witr"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr skil nginx --short",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr kill",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr mpc",
+  "want": [
+   "Did you mean:\n  witr mcp    let an AI app ask witr, over the Model Context Protocol (MCP)"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr postgresql@16-mian",
+  "want": [
+   "Did you mean:\n  witr postgresql@16-main    postgres (pid 2010) runs as that service"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr postgresql@16-mian.service --short",
+  "want": [
+   "Did you mean:\n  witr postgresql@16-main --short    postgres (pid 2010) runs as that service"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr pm2-depoly --exact",
+  "want": [
+   "Did you mean:\n  witr pm2-deploy --exact    PM2 v5.3.1: God (pid 5034) runs as that service"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all dokcer",
+  "want": [
+   "    Did you mean:\n      witr all docker    dockerd (pid 1480) runs as that service"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr conatinerd",
+  "want": [
+   "Did you mean:\n  witr containerd    containerd (pid 1450) is running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --container pm2-deploy",
+  "want": [
+   "Did you mean:\n  witr pm2-deploy    PM2 v5.3.1: God (pid 5034) runs as that service"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --pid postgresql@16-main all",
+  "want": [
+   "Did you mean:\n  witr all postgresql@16-main    postgres (pid 2010) runs as that service"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr -ngnix",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr -- -ngnix",
+  "want": [
+   "Did you mean:\n  witr -- nginx    3 processes have that name"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all port 5432",
+  "want": [
+   "    Did you mean:\n      witr all --port 5432    postgres (pid 2010) uses port 5432"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr 5000",
+  "want": [
+   "Did you mean:\n  witr --port 5000    node (pid 14233) uses port 5000"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr 5000 --tree",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr port 5000",
+  "want": [
+   "Did you mean:\n  witr --port 5000    node (pid 14233) uses port 5000"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr 5000 8000 --verbose",
+  "want": [
+   "Did you mean:\n  witr --verbose --port 5000    node (pid 14233) uses port 5000",
+   "Did you mean:\n  witr --verbose --port 8000    python3 (pid 8123) uses port 8000"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr 0",
+  "want": []
+ },
+ {
+  "world": "devbox",
+  "line": "witr gnome-terminal-sevrer",
+  "want": [
+   "Did you mean:\n  witr gnome-terminal-server    gnome-terminal- (pid 2280) runs as that service"
+  ]
+ },
+ {
+  "world": "devbox",
+  "line": "witr ndoe",
+  "want": [
+   "Did you mean:\n  witr node    2 processes have that name"
+  ]
+ },
+ {
+  "world": "devbox",
+  "line": "witr 3560",
+  "want": [
+   "Did you mean:\n  witr --pid 3560    process 3560 is node"
+  ]
+ },
+ {
+  "world": "devbox",
+  "line": "witr shop-web-1",
+  "want": [
+   "Did you mean:\n  witr --container shop-web-1    container shop-web-1 (docker, running)"
+  ]
+ },
+ {
+  "world": "devbox",
+  "line": "witr 5173 --short",
+  "want": [
+   "Did you mean:\n  witr --port 5173 --short    node (pid 2400) uses port 5173"
+  ]
+ },
+ {
+  "world": "devbox",
+  "line": "witr projects",
+  "want": []
+ },
+ {
+  "world": "devbox",
+  "line": "witr videos/out.mp4",
+  "want": [
+   "Did you mean:\n  witr --file videos/out.mp4    that file exists"
+  ]
+ }
+]

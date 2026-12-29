@@ -1,0 +1,4 @@
+Error: unknown flag: --exact
+
+Did you mean:
+  witr --exact -- mcp    a process called mcp

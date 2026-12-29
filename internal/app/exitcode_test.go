@@ -521,9 +521,9 @@ func TestFailureOutput(t *testing.T) {
 			t.Errorf("witr %q: stdout %q, stderr %q; want the message and hint on stderr", args, out, errOut)
 		}
 	}
-	out, errOut := run("--pid", ghost, "--pid", "x", "--no-color")
+	out, errOut := run("--pid", ghost, "--pid", "zz-none", "--no-color")
 	first := "----- [pid: " + ghost + "] -----\nError: process " + ghost + " does not exist\n\nNo matching process or service found."
-	if errOut != "" || !strings.HasPrefix(out, first) || !strings.Contains(out, "----- [pid: x] -----\nError: invalid pid\n\nFor usage and options, run: witr --help\n") {
+	if errOut != "" || !strings.HasPrefix(out, first) || !strings.Contains(out, "----- [pid: zz-none] -----\nError: invalid pid\n\nFor usage and options, run: witr --help\n") {
 		t.Errorf("several targets: stdout %q, stderr %q", out, errOut)
 	}
 }

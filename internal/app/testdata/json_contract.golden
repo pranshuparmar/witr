@@ -250,6 +250,8 @@ Source.Logs string
 Source.Name string
 Source.Type string
 Source.UnitFile string
+Suggestions[].Args[] string
+Suggestions[].Reason string
 Target.Type string
 Target.Value string
 Warnings[] string
@@ -411,6 +413,8 @@ NotRunning[].Type string
 NotRunning[].Under string
 NotRunning[].User string
 Notes[] string
+Suggestions[].Args[] string
+Suggestions[].Reason string
 Target.Type string
 Target.Value string
 
@@ -449,6 +453,13 @@ Hostname string
 Notes[] string
 Since string
 Version string
+
+# failed lookup with suggestions
+Error string
+Suggestions[].Args[] string
+Suggestions[].Reason string
+Target.Type string
+Target.Value string
 
 # ambiguous process
 Error string
@@ -507,6 +518,8 @@ CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -748,6 +761,8 @@ CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -778,6 +793,8 @@ CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -813,6 +830,8 @@ CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -843,6 +862,8 @@ CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -872,6 +893,8 @@ CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -903,6 +926,8 @@ CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string

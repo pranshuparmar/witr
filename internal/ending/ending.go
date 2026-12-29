@@ -24,10 +24,19 @@ import (
 type Report struct {
 	// Endings are what matches and isn't running, the best match first.
 	Endings []model.Ending
+	// Named is whether the first of them is what was asked for: the PID, the
+	// port, or something called exactly that, not only partly.
+	Named bool
 	// Notes say what couldn't be read, and might hold more.
 	Notes []string
 	// Unlisted are the jobs that Down's last note names (NotListed).
 	Unlisted []string
+	// Late says which container runtime took longer than a lookup that isn't
+	// about a container waits for, "" for none.
+	Late string
+	// Missing says which container runtimes' containers weren't read, and why,
+	// "" for none. One of the notes has it too.
+	Missing string
 }
 
 // found is one thing that matches a search and isn't running.
@@ -63,6 +72,7 @@ type search struct {
 	exact bool
 	pid   int
 	since time.Time
+	soon  bool // whether slow container runtimes are left out
 }
 
 func (s search) everything() bool { return s.name == "" && s.pid == 0 }
@@ -105,19 +115,19 @@ func matchName(query, name string, exact bool) int {
 func Find(t model.Target, exact bool) Report {
 	switch t.Type {
 	case model.TargetName:
-		return allEndings(search{name: strings.TrimSpace(t.Value), exact: exact}).report(maxFull, procpkg.BootTime())
+		return allEndings(search{name: strings.TrimSpace(t.Value), exact: exact, soon: true}).report(maxFull, procpkg.BootTime())
 	case model.TargetPID:
 		pid, err := strconv.Atoi(t.Value)
 		if err != nil || pid <= 0 {
 			return Report{}
 		}
-		return systemEndings(search{pid: pid}).report(1, procpkg.BootTime())
+		return systemEndings(search{pid: pid}).report(1, procpkg.BootTime()).named()
 	case model.TargetPort:
 		port, err := strconv.Atoi(t.Value)
 		if err != nil {
 			return Report{}
 		}
-		return portEndings(port).report(maxFull, procpkg.BootTime())
+		return portEndings(port).report(maxFull, procpkg.BootTime()).named()
 	case model.TargetContainer:
 		return containerEndings(search{name: strings.TrimSpace(t.Value), exact: exact}).report(maxFull, procpkg.BootTime())
 	}
@@ -248,6 +258,8 @@ type results struct {
 	notes []string
 	// unlisted are the jobs that may be down too (job.doubt).
 	unlisted []string
+	late     string // Report.Late
+	missing  string // Report.Missing
 }
 
 // with adds what the container runtimes have: a process the kernel killed in
@@ -262,7 +274,7 @@ func (r results) with(o results) results {
 			})
 		}
 	}
-	return results{append(r.found, o.found...), append(r.notes, o.notes...), append(r.unlisted, o.unlisted...)}
+	return results{append(r.found, o.found...), append(r.notes, o.notes...), append(r.unlisted, o.unlisted...), cmp.Or(r.late, o.late), cmp.Or(r.missing, o.missing)}
 }
 
 // report ranks what was found, and completes the first full of them. booted is
@@ -276,7 +288,7 @@ func (r results) report(full int, booted time.Time) Report {
 			cmp.Compare(a.Name, b.Name),
 		)
 	})
-	out := Report{Notes: r.notes}
+	out := Report{Notes: r.notes, Late: r.late, Missing: r.missing, Named: len(r.found) > 0 && r.found[0].match == matchExact}
 	for i, f := range r.found {
 		if i < full {
 			out.Endings = append(out.Endings, f.full())
@@ -285,6 +297,12 @@ func (r results) report(full int, booted time.Time) Report {
 		}
 	}
 	return out
+}
+
+// named is r for a search by number, which finds nothing by half.
+func (r Report) named() Report {
+	r.Named = len(r.Endings) > 0
+	return r
 }
 
 // weight ranks things that match a name equally well: one that ended badly

@@ -25,13 +25,7 @@ func FindName(name string) ([]Found, error) {
 	l := lookup{name: name, services: procpkg.ServicePIDs}
 	l.skip, l.nameOnly = windowsCallers(procs)
 	l.pipeline = pipelineMates
-	for _, p := range procs {
-		c := Candidate{PID: p.PID, Names: []string{p.Command}}
-		if runsScripts(p.Command) {
-			c.Cmdline = commandLine(p.PID)
-		}
-		l.candidates = append(l.candidates, c)
-	}
+	l.candidates = candidatesOf(procs)
 	found := l.find()
 	if !slices.ContainsFunc(found, func(f Found) bool { return f.Fit.Explains() && f.Fit.ByName() }) {
 		for i, c := range l.candidates {
@@ -45,6 +39,23 @@ func FindName(name string) ([]Found, error) {
 		return nil, NameNotFound(name)
 	}
 	return found, nil
+}
+
+// candidates are the running processes as a name lookup sees them at first.
+func candidates() ([]Candidate, error) {
+	procs, err := procpkg.ListProcessSnapshot()
+	return candidatesOf(procs), err
+}
+
+func candidatesOf(procs []model.Process) []Candidate {
+	out := make([]Candidate, len(procs))
+	for i, p := range procs {
+		out[i] = Candidate{PID: p.PID, Names: []string{p.Command}}
+		if runsScripts(p.Command) {
+			out[i].Cmdline = commandLine(p.PID)
+		}
+	}
+	return out
 }
 
 // commandLine is pid's command line, "" where Windows denies it (a service's,

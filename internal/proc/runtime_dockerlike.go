@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,21 +53,25 @@ var rootlessBins = map[string]bool{
 // time, so a lookup that found nothing can't say that nothing matches.
 type RuntimeTimeoutError struct {
 	Runtimes []string
+	// Within is how long they had, zero for runtimeQueryTimeout.
+	Within time.Duration
 }
 
 func (e *RuntimeTimeoutError) Error() string {
-	return strings.Join(e.Runtimes, " and ") + " didn't answer within " + runtimeQueryTimeout.String()
+	return strings.Join(e.Runtimes, " and ") + " didn't answer within " + cmp.Or(e.Within, runtimeQueryTimeout).String()
 }
 
 // timeoutOf combines the runtimes of the errors that are RuntimeTimeoutErrors
 // into one, or returns nil when none is.
 func timeoutOf(errs ...error) error {
 	var names []string
+	var within time.Duration
 	for _, err := range errs {
 		var te *RuntimeTimeoutError
 		if !errors.As(err, &te) {
 			continue
 		}
+		within = te.Within
 		for _, n := range te.Runtimes {
 			if !slices.Contains(names, n) {
 				names = append(names, n)
@@ -76,7 +81,7 @@ func timeoutOf(errs ...error) error {
 	if len(names) == 0 {
 		return nil
 	}
-	return &RuntimeTimeoutError{Runtimes: names}
+	return &RuntimeTimeoutError{Runtimes: names, Within: within}
 }
 
 // RuntimeDeniedError names the container runtimes that don't let witr ask
@@ -251,7 +256,7 @@ func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...s
 	}
 	switch {
 	case timedOut:
-		return matches, &RuntimeTimeoutError{Runtimes: []string{bin}}
+		return matches, listingTimeout(bin)
 	case slices.ContainsFunc(errs, refused) && !answered:
 		return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
 	case !answered:
@@ -262,7 +267,7 @@ func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...s
 
 // listStore runs one store's listing within limit.
 func listStore(limit time.Duration, s containerStore, args []string, runtime string) ([]*model.ContainerMatch, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	ctx, cancel := listingContext(limit)
 	defer cancel()
 	cmd := s.command(ctx, args...)
 	if cmd == nil {
@@ -318,6 +323,9 @@ func commandAsOwner(ctx context.Context, uid int, bin string, args ...string) *e
 func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
 	if cmd.WaitDelay == 0 {
 		cmd.WaitDelay = runtimeWaitDelay
+		if listingsBy.Load() != nil {
+			cmd.WaitDelay = min(runtimeWaitDelay, 100*time.Millisecond)
+		}
 	}
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrWaitDelay) { // only after exit status 0
@@ -681,6 +689,9 @@ type listing struct {
 // it counts as stalled for the run (runtimeStalled), and nothing more is
 // asked of it.
 func listedContainers(bin string) ([]*model.ContainerMatch, error) {
+	if listingsBy.Load() != nil {
+		return listedInTime(bin)
+	}
 	l := runtimeListings.Get(bin, func() listing {
 		label, ok := dockerLikeRuntimeLabels[bin]
 		if !ok {
@@ -704,6 +715,21 @@ func listedContainers(bin string) ([]*model.ContainerMatch, error) {
 	return l.matches, l.err
 }
 
+// listedInTime is listedContainers within ListingsWithin's time. A listing that
+// wasn't done by then says nothing about the runtime, so the run doesn't keep
+// it: the lookups that need it ask again, with the time they have.
+func listedInTime(bin string) ([]*model.ContainerMatch, error) {
+	if l, ok := runtimeListings.Kept(bin); ok {
+		return l.matches, l.err
+	}
+	matches, err := dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
+	if err != nil {
+		return matches, err
+	}
+	l := runtimeListings.Get(bin, func() listing { return listing{matches: matches} })
+	return l.matches, l.err
+}
+
 // stalledRuntimes marks, for a batch run, each runtime that didn't answer in
 // time. Each inspect of a stalled runtime would wait out its own timeout
 // again, so a run of many containers would take minutes; once one has, the
@@ -720,6 +746,11 @@ func runtimeStalled(bin string) *atomic.Bool {
 // shares the run's one listing (copied, so no caller changes another's);
 // outside one each call lists afresh.
 func runtimeContainers(bin string) ([]*model.ContainerMatch, error) {
+	if listingsBy.Load() != nil {
+		if up, ok := fullListings.running(bin); ok {
+			return up, nil
+		}
+	}
 	if !batch.Active() {
 		return dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
 	}

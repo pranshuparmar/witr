@@ -33,7 +33,7 @@ func (jailRuntime) List() []*model.ContainerMatch {
 // or command: its hostname (a service jail keeps the host's) and its root
 // path aren't either, so they're left out.
 func jailListJSON() ([]*model.ContainerMatch, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := listingContext(runtimeQueryTimeout)
 	defer cancel()
 	out, err := sysbin.CommandContext(ctx, "jls", "--libxo=json", "jid", "name", "dying").Output()
 	if err != nil {
@@ -69,7 +69,7 @@ func jailListJSON() ([]*model.ContainerMatch, bool) {
 // jailListText is the legacy whitespace-parsing fallback for FreeBSD
 // releases without libxo support in jls.
 func jailListText() []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := listingContext(runtimeQueryTimeout)
 	defer cancel()
 	out, err := sysbin.CommandContext(ctx, "jls", "-h", "jid", "name", "dying").Output()
 	if err != nil {

@@ -463,3 +463,58 @@ func TestContainerNameCarriesRuntimeLabel(t *testing.T) {
 		}
 	}
 }
+
+// A listing cut short for a hint isn't what the run keeps: a lookup after it
+// asks again, with the time it has, and one that was done in time is shared.
+func TestListingsWithinInARun(t *testing.T) {
+	dir := t.TempDir()
+	stuck, asked := filepath.Join(dir, "stuck"), filepath.Join(dir, "asked")
+	fakeRuntime(t, "podman", "[ -e "+stuck+" ] && exec sleep 5\necho x >> "+asked+"\n")
+	if err := os.WriteFile(stuck, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	end := batch.Begin()
+	defer end()
+	var short, inTime, full error
+	ListingsWithin(300*time.Millisecond, func() { _, short = listedContainers("podman") })
+	var timeout *RuntimeTimeoutError
+	if !errors.As(short, &timeout) {
+		t.Fatalf("a listing within 0.3s = %v, want a timeout", short)
+	}
+	if runtimeStalled("podman").Load() {
+		t.Error("a listing cut short marks the runtime as stalled")
+	}
+	if err := os.Remove(stuck); err != nil {
+		t.Fatal(err)
+	}
+	ListingsWithin(5*time.Second, func() { _, inTime = listedContainers("podman") })
+	_, full = listedContainers("podman")
+	if inTime != nil || full != nil {
+		t.Errorf("the listings after it: %v, %v", inTime, full)
+	}
+	if b, err := os.ReadFile(asked); err != nil || strings.Count(string(b), "x") != 1 {
+		t.Errorf("podman answered %d times, want once for both: %v", strings.Count(string(b), "x"), err)
+	}
+}
+
+// Listings that have a time together are stopped when it's over, each
+// runtime's as one that didn't answer.
+func TestListingsWithin(t *testing.T) {
+	fakeRuntime(t, "podman", "exec sleep 5\n")
+	start := time.Now()
+	var errs [2]error
+	ListingsWithin(300*time.Millisecond, func() {
+		for i := range errs {
+			_, errs[i] = dockerLikeList("podman", "podman")
+		}
+	})
+	var timeout *RuntimeTimeoutError
+	if took := time.Since(start); !errors.As(errs[0], &timeout) || !errors.As(errs[1], &timeout) || took > 3*time.Second {
+		t.Errorf("listings within 0.3s: %v, after %v", errs, took)
+	}
+	ctx, cancel := listingContext(time.Minute)
+	defer cancel()
+	if by, _ := ctx.Deadline(); time.Until(by) < 50*time.Second {
+		t.Errorf("a later listing still has only %v", time.Until(by))
+	}
+}

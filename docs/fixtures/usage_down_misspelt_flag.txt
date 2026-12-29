@@ -1,0 +1,4 @@
+Error: unknown flag: --shrt
+
+Did you mean:
+  witr down --short

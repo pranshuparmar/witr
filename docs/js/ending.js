@@ -7,6 +7,7 @@
 
 import { ESC } from './ansi.js';
 import { FIT, commandLine, formatStartedAt, goJSON, nameFit, rfc3339 } from './engine.js';
+import { suggestionsJSON } from './hint.js';
 
 const BAD = new Set(['failed', 'crashed', 'killed', 'restarting', 'ended']);
 const PLAIN = Object.fromEntries(Object.keys(ESC).map((k) => [k, '']));
@@ -44,7 +45,8 @@ function weight(engine, e) {
   return { stopped: 2, exited: 2, disabled: 1 }[e.state] || 0;
 }
 
-// findEndings mirrors ending.Find on the world: the best match first.
+// findEndings mirrors ending.Find on the world: the best match first. The
+// list's named is whether that one is called exactly what was asked for.
 export function findEndings(engine, t, exact) {
   const all = engine.world.endings || [];
   const value = String(t.value).trim();
@@ -56,8 +58,9 @@ export function findEndings(engine, t, exact) {
       .map((e) => ({ e, match: Math.max(...names(e).map((n) => matchName(value, n, exact, !!e.container))) }))
       .filter((f) => f.match > 0);
   }
-  return found.sort((a, b) => b.match - a.match || weight(engine, b.e) - weight(engine, a.e) ||
-    (a.e.endedAgo ?? Infinity) - (b.e.endedAgo ?? Infinity) || (a.e.name < b.e.name ? -1 : 1)).map((f) => f.e);
+  found.sort((a, b) => b.match - a.match || weight(engine, b.e) - weight(engine, a.e) ||
+    (a.e.endedAgo ?? Infinity) - (b.e.endedAgo ?? Infinity) || (a.e.name < b.e.name ? -1 : 1));
+  return Object.assign(found.map((f) => f.e), { named: found.length > 0 && found[0].match === 3 });
 }
 
 // downEndings mirrors ending.Down: what ended since a time without anyone
@@ -245,9 +248,10 @@ function endingObject(engine, e) {
 }
 
 // endingsJSON is a failed lookup's entry with why it isn't running.
-export function endingsJSON(engine, t, msg, list, near = []) {
+export function endingsJSON(engine, t, msg, list, near = [], hints = []) {
   const o = { Target: { Type: t.type, Value: String(t.value) }, Error: msg, NotRunning: list.map((e) => endingObject(engine, e)) };
   if (near.length) o.NearMatches = near;
+  if (hints.length) o.Suggestions = suggestionsJSON(hints);
   return goJSON(o);
 }
 

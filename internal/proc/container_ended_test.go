@@ -2,8 +2,12 @@ package proc
 
 import (
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 func TestParseContainerEvents(t *testing.T) {
@@ -51,5 +55,64 @@ func TestLinesBetween(t *testing.T) {
 	got := linesBetween(lines, at("2026-12-24T18:25:39Z"), at("2026-12-24T18:25:44.136445349Z"))
 	if want := []string{"cannot reach db", " indented"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// What a failed lookup suggests goes by the listing the lookup made, instead of
+// asking the runtime again.
+func TestListingUsedAgain(t *testing.T) {
+	var r recentListings
+	if _, ok := r.running("podman"); ok {
+		t.Error("containers without a listing")
+	}
+	r.keep("podman", []*model.ContainerMatch{{Name: "web", State: "running"}, {Name: "old", State: "exited"}, {Name: "held", State: "paused"}})
+	up, ok := r.running("podman")
+	if !ok || len(up) != 2 || up[0].Name != "web" || up[1].Name != "held" {
+		t.Errorf("running: %v, %v", up, ok)
+	}
+	if _, ok := r.running("docker"); ok {
+		t.Error("another runtime's containers")
+	}
+	r.by["podman"] = recentListing{up, time.Now().Add(-time.Minute)}
+	if _, ok := r.running("podman"); ok {
+		t.Error("an old listing was used")
+	}
+}
+
+// The names of one command line have ListingsWithin's time together: what the
+// first one's lookup listed, or waited for in vain, stands for the others.
+func TestEndedContainersInTime(t *testing.T) {
+	old, oldRuntimes := listWithStopped, registeredRuntimes
+	t.Cleanup(func() { listWithStopped, registeredRuntimes = old, oldRuntimes; batch.Expire() })
+	registeredRuntimes = nil
+	batch.Expire()
+	var asked atomic.Int32
+	listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+		asked.Add(1)
+		switch bin {
+		case "docker":
+			return []*model.ContainerMatch{{Runtime: "docker", Name: "web", State: "exited"}, {Runtime: "docker", Name: "db", State: "exited"}, {Runtime: "docker", Name: "up", State: "running"}}, nil
+		case "podman":
+			return nil, listingTimeout("podman")
+		}
+		return nil, nil
+	}
+	for _, name := range []string{"web", "db", "up", "web"} {
+		ListingsWithin(2*time.Second, func() {
+			list, err := EndedContainers(name, false)
+			if want := name != "up"; len(list) == 1 != want || want && list[0].Name != name {
+				t.Errorf("EndedContainers(%s) = %v", name, list)
+			}
+			if err == nil || err.Error() != "podman didn't answer within 2s" {
+				t.Errorf("EndedContainers(%s): %v", name, err)
+			}
+		})
+	}
+	if n := asked.Load(); n != 3 {
+		t.Errorf("the runtimes were asked %d times, want once each", n)
+	}
+	// A lookup with all the time there is asks them.
+	if _, err := EndedContainers("web", false); err == nil || asked.Load() != 6 {
+		t.Errorf("without a limit: %v, asked %d times", err, asked.Load())
 	}
 }

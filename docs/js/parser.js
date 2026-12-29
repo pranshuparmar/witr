@@ -65,8 +65,20 @@ const DOWN_BOOL_FLAGS = {
   '--help': 'help', '-h': 'help',
 };
 
+const DOWN_VALUE_FLAGS = { '--since': 'since' };
+
 // help and completion (cobra's own commands), skill and mcp.
 const HELP_BOOL_FLAGS = { '--help': 'help', '-h': 'help' };
+
+// COMMAND_FLAGS are the flags of witr itself (named "") and its commands, in
+// cobra's order; noNames are those that take nothing but options.
+export const COMMAND_FLAGS = [
+  { name: '', bools: BOOL_FLAGS, values: VALUE_FLAGS },
+  { name: 'all', bools: ALL_BOOL_FLAGS, values: ALL_VALUE_FLAGS },
+  { name: 'down', bools: DOWN_BOOL_FLAGS, values: DOWN_VALUE_FLAGS, noNames: true },
+  { name: 'mcp', bools: HELP_BOOL_FLAGS, values: {}, noNames: true },
+  { name: 'skill', bools: HELP_BOOL_FLAGS, values: {}, noNames: true },
+];
 
 // Targets of the main command; the other value flags of witr all are filters.
 const TARGET_TYPES = new Set(['pid', 'port', 'file', 'container']);
@@ -86,7 +98,7 @@ function flagName(long) {
 function longKey(name) { return { 'no-color': 'noColor', 'force-color': 'forceColor' }[name] || name; }
 
 // parseBool mirrors strconv.ParseBool, which pflag uses for --flag=value.
-function parseBool(v) {
+export function parseBool(v) {
   if (['1', 't', 'T', 'TRUE', 'true', 'True'].includes(v)) return true;
   if (['0', 'f', 'F', 'FALSE', 'false', 'False'].includes(v)) return false;
   return null;
@@ -212,12 +224,17 @@ function subcommandAt(tokens, names = SUBCOMMANDS, bools = BOOL_FLAGS) {
 const SHELLS = new Set(['bash', 'zsh', 'fish', 'powershell']);
 const SHELL_BOOL_FLAGS = { ...HELP_BOOL_FLAGS, '--no-descriptions': 'noDescriptions' };
 
+// parse reads the words after "witr"; the result has them as words too.
 export function parse(tokens) {
+  return { ...parseCommand(tokens), words: tokens };
+}
+
+function parseCommand(tokens) {
   const at = subcommandAt(tokens);
   const command = at >= 0 ? tokens[at] : 'witr';
   const rest = at >= 0 ? [...tokens.slice(0, at), ...tokens.slice(at + 1)] : tokens;
   if (command === 'all') return parseWith(rest, ALL_BOOL_FLAGS, ALL_VALUE_FLAGS, 'all');
-  if (command === 'down') return parseWith(rest, DOWN_BOOL_FLAGS, { '--since': 'since' }, 'down');
+  if (command === 'down') return parseWith(rest, DOWN_BOOL_FLAGS, DOWN_VALUE_FLAGS, 'down');
   // completion finds its shell as cobra finds a subcommand, where it knows no
   // flags yet: witr completion -h bash is completion's help. A shell found so
   // is parsed.shell, and its script takes --no-descriptions.
@@ -334,7 +351,7 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
         }
         if (boolFlags[c] !== undefined) { flags[boolFlags[c]] = true; continue; }
         stop = true;
-        if (valueFlags[c] === undefined) { errors.push(`unknown shorthand flag: '${tok[j]}' in ${c}`); break; }
+        if (valueFlags[c] === undefined) { errors.push(`unknown shorthand flag: '${tok[j]}' in -${tok.slice(j)}`); break; }
         let val = tok.slice(j + 1);
         if (val.startsWith('=')) val = val.slice(1);
         else if (val === '') {

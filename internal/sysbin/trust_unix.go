@@ -5,13 +5,18 @@ package sysbin
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // Hooks for tests.
@@ -203,20 +208,44 @@ func Tool(ctx context.Context, name string, args ...string) *exec.Cmd {
 	return refused(name, args)
 }
 
-// Available reports whether Tool would run the program name.
+// missingTTL is how long a program that isn't there is taken to be missing.
+const missingTTL = 10 * time.Second
+
+var (
+	missingMu sync.Mutex
+	missing   = map[string]time.Time{} // by name and PATH, when it was looked for
+)
+
+// Available reports whether Tool would run the program name. That one isn't
+// there is kept for a while: most container tools aren't, one lookup asks about
+// them several times, and under WSL, whose PATH has Windows' folders too, each
+// search takes a tenth of a second or more.
 func Available(name string) bool {
-	if geteuid() != 0 {
-		_, err := exec.LookPath(name)
-		return err == nil
+	key := name + "\x00" + os.Getenv("PATH")
+	missingMu.Lock()
+	at, ok := missing[key]
+	missingMu.Unlock()
+	if ok && batch.Fresh(at, missingTTL) {
+		return false
 	}
-	path, trusted := Find(name)
+	start := time.Now()
+	path, trusted := "", true
+	if geteuid() == 0 {
+		path, trusted = Find(name)
+	} else if p, err := exec.LookPath(name); err == nil {
+		path = p
+	}
 	if path == "" {
+		missingMu.Lock()
+		maps.DeleteFunc(missing, func(_ string, at time.Time) bool { return !batch.Fresh(at, missingTTL) })
+		missing[key] = start
+		missingMu.Unlock()
 		return false
 	}
 	if trusted {
 		return true
 	}
-	_, ok := sudoUser()
+	_, ok = sudoUser()
 	return ok
 }
 

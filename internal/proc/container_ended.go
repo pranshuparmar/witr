@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -52,35 +53,109 @@ type endedInspect struct {
 	}
 }
 
+// fullListings are the last listings of every container, stopped ones
+// included, by runtime. What a failed lookup suggests goes by the ones that the
+// lookup itself just made.
+var fullListings recentListings
+
+type recentListings struct {
+	mu sync.Mutex
+	by map[string]recentListing
+}
+
+type recentListing struct {
+	matches []*model.ContainerMatch
+	at      time.Time
+}
+
+func (r *recentListings) keep(bin string, matches []*model.ContainerMatch) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.by == nil {
+		r.by = map[string]recentListing{}
+	}
+	r.by[bin] = recentListing{matches, time.Now()}
+}
+
+// running are the containers that a listing of the last seconds has as
+// running; false without one.
+func (r *recentListings) running(bin string) ([]*model.ContainerMatch, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l, ok := r.by[bin]
+	if !ok || !batch.Fresh(l.at, 5*time.Second) {
+		return nil, false
+	}
+	var up []*model.ContainerMatch
+	for _, c := range l.matches {
+		if runningState(c.State) {
+			up = append(up, c)
+		}
+	}
+	return up, true
+}
+
+// endedListing is every container that isn't up, as the runtimes list them,
+// with EndedContainers' error.
+type endedListing struct {
+	matches []*model.ContainerMatch
+	err     error
+}
+
+// endedInTime is the last listing that ListingsWithin's time allowed. A command
+// line can have several names that nothing goes by, and they have that time
+// together: a runtime that took too long for one isn't asked for the next.
+var endedInTime batch.Cached[endedListing]
+
 // EndedContainers lists the containers that query names (all of them for ""),
 // as ResolveContainer matches them, that exist but aren't up: stopped,
 // exited, never started, or between two restarts. The error is a
 // RuntimeTimeoutError or a RuntimeDeniedError when some runtime's are missing.
 func EndedContainers(query string, exact bool) ([]EndedContainer, error) {
+	var l endedListing
+	if listingsBy.Load() != nil {
+		l = endedInTime.Get(time.Minute, listEnded)
+	} else {
+		l = listEnded()
+	}
 	q := strings.ToLower(query)
+	var out []EndedContainer
+	for _, c := range l.matches {
+		if q == "" || matchContainer(c, q, exact) {
+			own := *c // inspectEnded changes it
+			out = append(out, EndedContainer{ContainerMatch: &own, bin: binOf(c.Runtime)})
+		}
+	}
+	inspectEnded(out)
+	return out, l.err
+}
+
+func listEnded() endedListing {
 	bins := []string{"podman", "docker", "nerdctl"}
 	found, errs := make([][]*model.ContainerMatch, len(bins)), make([]error, len(bins))
 	var wg sync.WaitGroup
 	for i, bin := range bins {
 		wg.Add(1)
-		go func() { defer wg.Done(); found[i], errs[i] = listWithStopped(bin) }()
+		go func() {
+			defer wg.Done()
+			if found[i], errs[i] = listWithStopped(bin); errs[i] == nil {
+				fullListings.keep(bin, found[i])
+			}
+		}()
 	}
+	var others []*model.ContainerMatch
+	wg.Add(1)
+	go func() { defer wg.Done(); others = stoppedInstances("", false) }()
 	wg.Wait()
-	var out []EndedContainer
 	var matches []*model.ContainerMatch
 	for _, list := range found {
 		for _, c := range list {
-			if (!runningState(c.State) || strings.EqualFold(c.State, "restarting")) && (q == "" || matchContainer(c, q, exact)) {
+			if !runningState(c.State) || strings.EqualFold(c.State, "restarting") {
 				matches = append(matches, c)
 			}
 		}
 	}
-	matches = append(matches, stoppedInstances(q, exact)...)
-	for _, c := range dedupeContainers(matches) {
-		out = append(out, EndedContainer{ContainerMatch: c, bin: binOf(c.Runtime)})
-	}
-	inspectEnded(out)
-	return out, unanswered(errs...)
+	return endedListing{dedupeContainers(append(matches, others...)), unanswered(errs...)}
 }
 
 // inspectEnded fills in what the runtimes' inspect tells, with one call for

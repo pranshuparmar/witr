@@ -67,6 +67,7 @@ type Memo[K comparable, V any] struct {
 
 type entry[V any] struct {
 	once sync.Once
+	done atomic.Bool // v is set
 	v    V
 }
 
@@ -87,8 +88,23 @@ func (m *Memo[K, V]) Get(k K, f func() V) V {
 		m.entries[k] = e
 	}
 	m.mu.Unlock()
-	e.once.Do(func() { e.v = f() })
+	e.once.Do(func() {
+		e.v = f()
+		e.done.Store(true)
+	})
 	return e.v
+}
+
+// Kept returns the run's value for k if there is one already; ok is false when
+// there isn't, when it is still being computed, and outside a run.
+func (m *Memo[K, V]) Kept(k K) (v V, ok bool) {
+	gen := current.Load()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e := m.entries[k]; gen != 0 && m.gen == gen && e != nil && e.done.Load() {
+		return e.v, true
+	}
+	return v, false
 }
 
 // expired is when Expire was last called, nil when it never was.

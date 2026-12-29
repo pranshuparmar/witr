@@ -1,0 +1,4 @@
+Error: unknown flag: --listening
+
+Did you mean:
+  witr all --listening

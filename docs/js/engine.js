@@ -12,8 +12,9 @@
 // over both worlds) against scripts/check-fixtures.mjs.
 
 import { ESC } from './ansi.js';
-import { goQuote, colorConflict } from './parser.js';
+import { goQuote, colorConflict, COMMAND_FLAGS } from './parser.js';
 import { downEndings, downJSON, endingsJSON, findEndings, renderDown, renderEnding, renderEndingShort } from './ending.js';
+import { closestValue, commandsOf, didYouMean, failed, misspelt, near, saysType, shellQuote, suggestionsJSON, unclear } from './hint.js';
 
 const MAX_DISPLAY_ITEMS = 10;
 
@@ -31,6 +32,12 @@ export const EXIT = {
 // Severity across several targets (app.go exitSeverity): cause unknown is a
 // finding, ranked below every failure.
 const SEVERITY = { 0: 0, 1: 1, 6: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
+
+// The commands that explain processes and their flags, for hints.
+const COMMANDS = commandsOf(COMMAND_FLAGS);
+
+// Ports the system knows by name (/etc/services).
+const SERVICE_PORTS = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, http: 80, https: 443, mysql: 3306, postgresql: 5432, postgres: 5432 };
 
 export class Engine {
   constructor(world) {
@@ -362,7 +369,7 @@ export class Engine {
 
   run(parsed) {
     const { targets, flags } = parsed;
-    const ctx = { flags, cwd: parsed.cwd, multiMode: targets.length > 1, jsonResults: [] };
+    const ctx = { flags, cwd: parsed.cwd, multiMode: targets.length > 1, jsonResults: [], line: this.commandLine(parsed), given: new Set() };
     let out = '';
     let highest = EXIT.OK;
 
@@ -383,6 +390,70 @@ export class Engine {
     return { text: out, exit: highest };
   }
 
+  // commandLine mirrors app.commandLine, for what a line that names nothing
+  // may have been meant as.
+  commandLine(parsed) {
+    return { args: parsed.words, several: parsed.targets.length > 1 && parsed.command === 'witr' && !parsed.flags.interactive, command: parsed.command === 'witr' ? '' : parsed.command, commands: COMMANDS };
+  }
+
+  // hintSystem mirrors app.hintSystem: what hints check on the machine.
+  hintSystem(cwd) {
+    const abs = (path) => cleanPath(path.startsWith('/') ? path : `${cwd || `/home/${this.world.promptUser}`}/${path}`);
+    return {
+      processes: () => ({
+        candidates: this.world.processes.map((p) => ({ pid: p.pid, names: [p.command || ''], cmdline: p.cmdline || '' })),
+        skip: this.callerChain().skip,
+      }),
+      services: (alike) => {
+        const found = new Map(); // the first process of each, as the lookup has it
+        for (const p of this.world.processes) {
+          if (!p.source || p.source.type !== 'systemd' || !p.source.name.endsWith('.service')) continue;
+          const name = p.source.name.slice(0, -'.service'.length);
+          if (!found.has(name) && alike(name)) found.set(name, { name, pids: [p.pid] });
+        }
+        return [...found.values()];
+      },
+      portUse: (port) => {
+        const [pid] = this.resolvePorts(port);
+        if (pid !== undefined) return `${this.procByPid.get(pid).command} (pid ${pid}) uses port ${port}`;
+        const c = this.resolveContainerByPort(port);
+        return c ? `container ${c.name} (${c.runtime}) publishes port ${port}` : '';
+      },
+      containers: () => (this.world.containers || []).map((c) => ({ name: c.name, runtime: c.runtime, state: c.state || '' })),
+      pathKind: (path) => {
+        const full = abs(path);
+        const fs = this.world.fs || {};
+        if (fs[full] || fs[`${full}/`] || full === '/') return 'folder';
+        const listed = Object.entries(fs).some(([dir, entries]) => entries.some((e) => e.endsWith('/') && `${dir.replace(/\/$/, '')}/${e}` === `${full}/`));
+        if (listed) return 'folder';
+        return this.fileExists(full) || this.resolveFile(full).pids.length > 0 ? 'file' : '';
+      },
+      portOf: (service) => SERVICE_PORTS[service] || 0,
+      isHere: (host) => {
+        const h = host.toLowerCase().replace(/\.$/, '');
+        const own = this.world.hostname.toLowerCase();
+        return h === 'localhost' || h.endsWith('.localhost') || /^127(\.[0-9]{1,3}){3}$/.test(h) || ['::1', '0.0.0.0', '::'].includes(h)
+          || (h !== '' && (h === own || h === own.split('.')[0]));
+      },
+    };
+  }
+
+  // suggestions mirrors app.suggestions, for a target of the main command.
+  suggestions(t, ctx, exit) {
+    if (exit !== EXIT.NOT_FOUND && exit !== EXIT.INVALID_INPUT) return [];
+    return this.once(failed(ctx.line, t, this.hintSystem(ctx.cwd)), ctx);
+  }
+
+  // unclear mirrors app.unclear, or app.notAName with asFlag.
+  unclear(t, ctx, asFlag = false) {
+    return this.once(unclear(ctx.line, t, this.hintSystem(ctx.cwd), asFlag), ctx);
+  }
+
+  // once mirrors app.once: in text, a suggestion is given once.
+  once(hints, ctx) {
+    return ctx.flags.json ? hints : newHints(hints, ctx.given);
+  }
+
   // emit is app.emitJSON: an entry of several targets' list, or the whole
   // output of one.
   emit(ctx, js) {
@@ -390,14 +461,14 @@ export class Engine {
     return js + '\n';
   }
 
-  // report is app.reportCode/reportFailure: JSON gets the {Target, Error}
-  // entry with brief; text gets full, the message with its next step, in the
-  // target's section when there are several (one target's goes to stderr,
-  // which the playground shows in the same place).
-  report(t, ctx, brief, exit, full = withHint(brief, exit)) {
+  // report is app.reportHinted/reportFailure: JSON gets the {Target, Error}
+  // entry with brief and the hints; text gets full, the message with its next
+  // step, in the target's section when there are several (one target's goes
+  // to stderr, which the playground shows in the same place).
+  report(t, ctx, brief, exit, hints = this.suggestions(t, ctx, exit), full = withHint(brief, exit, hints)) {
     const why = exit === EXIT.NOT_FOUND && this.explainEnding(t, ctx, brief);
     if (why) return { text: why, exit };
-    if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, brief)), exit };
+    if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, brief, null, [], hints)), exit };
     return { text: (ctx.multiMode ? 'Error: ' : '') + full + '\n', exit };
   }
 
@@ -408,10 +479,13 @@ export class Engine {
     const { flags } = ctx;
     if (flags.env || flags.tree || flags.warnings) return '';
     const list = findEndings(this, t, flags.exact);
-    if (list.length === 0) return '';
-    if (flags.json) return this.emit(ctx, endingsJSON(this, t, brief, list, near));
-    if (flags.short) return renderEndingShort(list[0], flags.color);
-    return renderEnding(this, String(t.value), list, flags.color, flags.verbose);
+    if (list.length === 0 || !list.named && saysType(ctx.line, t, this.hintSystem(ctx.cwd))) return '';
+    if (flags.short && !flags.json) return renderEndingShort(list[0], flags.color);
+    let hints = [];
+    if (!flags.short) hints = list.named ? this.unclear(t, ctx) : this.suggestions(t, ctx, EXIT.NOT_FOUND);
+    if (flags.json) return this.emit(ctx, endingsJSON(this, t, brief, list, near, hints));
+    const meant = hints.length > 0 ? `\n${didYouMean(hints)}\n` : '';
+    return renderEnding(this, String(t.value), list, flags.color, flags.verbose) + meant;
   }
 
   // runDown is `witr down` (internal/app/down.go).
@@ -494,19 +568,25 @@ export class Engine {
       const near = ctx.flags.json ? mentions.map((f) => this.nearMatch(f)) : [];
       const why = this.explainEnding(t, ctx, msg, near);
       if (why) return { text: why, exit: EXIT.NOT_FOUND };
-      if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, msg, null, near)), exit: EXIT.NOT_FOUND };
+      const hints = this.suggestions(t, ctx, EXIT.NOT_FOUND);
+      if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, msg, null, near, hints)), exit: EXIT.NOT_FOUND };
       const inName = byName(mentions[0].fit);
       const list = mentions.map(({ pid }) => {
         const p = this.procByPid.get(pid);
         return listedMention(this.ancestryOf(p), name, inName ? '' : mentionIn(name, p.cmdline || ''));
       });
-      return this.report(t, ctx, msg, EXIT.NOT_FOUND, `${msg}\n\n${mentionsText(list, inName, ctx.flags.env, allHint(t, false, ctx.flags.env), ctx.flags.color)}`);
+      const meant = hints.length > 0 ? `${didYouMean(hints)}\n\n` : '';
+      return this.report(t, ctx, msg, EXIT.NOT_FOUND, hints, `${msg}\n\n${meant}${mentionsText(list, inName, ctx.flags.env, allHint(t, false, ctx.flags.env), ctx.flags.color)}`);
     }
     const nearMatches = others.map((g) => this.nearMatch(g));
     if (best.length > 1) return this.reportChoices(t, ctx, best, nearMatches);
     const { pid, under, fit } = best[0];
     const how = { alsoMatched: under.map((u) => this.processMatch(u)), matchedBy: FIT_NAMES[fit], nearMatches };
-    if (fit === FIT.ARGUMENT) how.matchedArgument = matchedArgument(argumentsOf(this.procByPid.get(pid).cmdline || ''), name.toLowerCase());
+    if (fit === FIT.ARGUMENT) {
+      how.matchedArgument = matchedArgument(argumentsOf(this.procByPid.get(pid).cmdline || ''), name.toLowerCase());
+      const { env, short, tree, warnings } = ctx.flags;
+      if (!env && !short && !tree && !warnings) how.hints = this.unclear(t, ctx, true);
+    }
     return this.explainProcess(t, ctx, pid, how);
   }
 
@@ -523,12 +603,14 @@ export class Engine {
   // equally well, to pick from.
   reportChoices(t, ctx, groups, near) {
     const { flags } = ctx;
+    const hints = this.unclear(t, ctx);
     if (flags.json) {
       const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u, g.sharesSocket), Under: g.pid }))]);
-      return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches, near)), exit: EXIT.INVALID_INPUT };
+      return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches, near, hints)), exit: EXIT.INVALID_INPUT };
     }
     const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
-    return { text: this.printMultiMatch(groups, near, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
+    const meant = hints.length > 0 ? `\n${didYouMean(hints)}\n` : '';
+    return { text: this.printMultiMatch(groups, near, flags.color, hint, allHint(t, flags.exact, flags.env)) + meant, exit: EXIT.INVALID_INPUT };
   }
 
   // nearMatch mirrors app.nearMatches, for one found process or group.
@@ -710,7 +792,7 @@ export class Engine {
     const { flags } = ctx;
     const pid = this.containerMainPID(match);
     if (flags.env) {
-      if (pid === 0) return this.report(t, ctx, `container ${match.name} has no process visible from here`, EXIT.NOT_FOUND);
+      if (pid === 0) return this.report(t, ctx, `container ${match.name} has no process visible from here`, EXIT.NOT_FOUND, []);
       return this.renderEnv(t, pid, ctx);
     }
     if (pid === 0) return this.renderContainerMatch(t, label, match, ctx);
@@ -739,7 +821,10 @@ export class Engine {
     if (flags.warnings) text = renderWarnings(r, flags.color);
     else if (flags.tree) text = renderTree(r, flags.color) + ((r.alsoMatched || []).some((m) => m.SharesSocket) ? alsoMatchedLine(r, flags.color) : '');
     else if (flags.short) text = renderShort(r, flags.color);
-    else text = this.renderStandard(r, flags.color, flags.verbose);
+    else {
+      text = this.renderStandard(r, flags.color, flags.verbose);
+      if (r.hints && r.hints.length > 0) text += `\n${didYouMean(r.hints)}\n`;
+    }
     return { text, exit: exitFor(r) };
   }
 
@@ -1013,6 +1098,7 @@ export class Engine {
   runAll(parsed, version, cwd) {
     const { targets, flags, filters } = parsed;
     const view = allView(flags);
+    const line = this.commandLine(parsed);
     let spec;
     try {
       if (colorConflict(flags)) throw new Error(colorConflict(flags));
@@ -1020,10 +1106,11 @@ export class Engine {
     } catch (e) {
       // As allFailed: with --json, the snapshot document with the reason in
       // Errors, and nothing on stderr.
-      if (!flags.json) return { text: `Error: ${e.message}\n`, exit: EXIT.INVALID_INPUT };
-      return { text: this.failedSnapshotJSON(view, version, e.message, e.target) + '\n', exit: EXIT.INVALID_INPUT };
+      const hints = e.target ? failed(line, e.target, this.hintSystem(cwd)) : [];
+      if (!flags.json) return { text: `Error: ${withMeant(e.message, hints)}\n`, exit: EXIT.INVALID_INPUT };
+      return { text: this.failedSnapshotJSON(view, version, e.message, hints, e.target) + '\n', exit: EXIT.INVALID_INPUT };
     }
-    const snap = this.analyzeAll(spec, view, cwd || `/home/${this.world.promptUser}`);
+    const snap = this.analyzeAll(spec, view, cwd || `/home/${this.world.promptUser}`, line);
     snap.version = version || '';
 
     let text;
@@ -1038,16 +1125,16 @@ export class Engine {
   // allFailedJSON is the snapshot document witr all --json prints when its
   // command line can't be parsed (allFlagError); the message itself goes to
   // stderr.
-  allFailedJSON(flags, version, msg) {
-    return this.failedSnapshotJSON(allView(flags), version, msg) + '\n';
+  allFailedJSON(flags, version, msg, hints) {
+    return this.failedSnapshotJSON(allView(flags), version, msg, hints) + '\n';
   }
 
   // failedSnapshotJSON mirrors printFailedSnapshot: a run that couldn't
   // start, with the reason in Errors.
-  failedSnapshotJSON(view, version, msg, target) {
+  failedSnapshotJSON(view, version, msg, hints, target) {
     const failed = {
       capturedAt: this.now(), hostname: this.world.hostname, version: version || '', bootedAt: null, total: 0,
-      filters: null, results: [], errors: [target ? { target, error: msg } : { error: msg }],
+      filters: null, results: [], errors: [{ target, error: msg, hints }],
     };
     return allToJSON(failed, view, this);
   }
@@ -1059,13 +1146,16 @@ export class Engine {
   }
 
   // analyzeAll mirrors resolveAllTargets and pipeline.AnalyzeAll on the world.
-  analyzeAll(spec, view, cwd) {
+  analyzeAll(spec, view, cwd, line) {
     const procs = [...this.world.processes].sort((a, b) => a.pid - b.pid);
     const snap = {
       capturedAt: this.now(), hostname: this.world.hostname, bootedAt: this.bootedAt(), total: procs.length,
       filters: spec.record, results: [], errors: [], targeted: 0,
     };
     const fail = (type, value, error) => ({ target: { type, value }, error });
+    // missing is fail for a target that nothing answers, with what it may
+    // have been meant as.
+    const missing = (type, value, error) => ({ ...fail(type, value, error), hints: failed(line, { type, value }, this.hintSystem(cwd)) });
 
     let allowed = null;
     const rank = new Map(); // how closely a name fits each process
@@ -1076,11 +1166,11 @@ export class Engine {
         const found = spec.exact ? [] : matching(this.findName(name.trim()));
         found.forEach(({ pid, fit }) => { if (!allowed.has(pid) || fit < rank.get(pid)) rank.set(pid, fit); });
         const hits = spec.exact ? this.resolveName(name.trim(), true) : found.map((f) => f.pid);
-        if (hits.length === 0) snap.errors.push(fail('name', name, notFoundMessage({ type: 'name', value: name.trim() })));
+        if (hits.length === 0) snap.errors.push(missing('name', name, notFoundMessage({ type: 'name', value: name.trim() })));
         hits.forEach((pid) => allowed.add(pid));
       }
       for (const pid of spec.pids) {
-        if (!this.procByPid.has(pid)) snap.errors.push(fail('pid', String(pid), `process ${pid} does not exist`));
+        if (!this.procByPid.has(pid)) snap.errors.push(missing('pid', String(pid), `process ${pid} does not exist`));
         else allowed.add(pid);
       }
       const containerTargets = [];
@@ -1091,18 +1181,18 @@ export class Engine {
           // for that container.
           const c = this.resolveContainerByPort(port);
           if (c) containerTargets.push({ match: c, target: { type: 'port', value: String(port) } });
-          else snap.errors.push(fail('port', String(port), notFoundMessage({ type: 'port', value: port })));
+          else snap.errors.push(missing('port', String(port), notFoundMessage({ type: 'port', value: port })));
         }
         hits.forEach((pid) => allowed.add(pid));
       }
       for (const file of spec.files) {
         const f = this.resolveFile(file, cwd);
-        if (f.pids.length === 0) snap.errors.push(fail('file', file, f.error));
+        if (f.pids.length === 0) snap.errors.push(missing('file', file, f.error));
         f.pids.forEach((pid) => allowed.add(pid));
       }
       for (const q of spec.containers) {
         const matches = this.resolveContainer(q, spec.exact);
-        if (matches.length === 0) snap.errors.push(fail('container', q, notFoundMessage({ type: 'container', value: q })));
+        if (matches.length === 0) snap.errors.push(missing('container', q, notFoundMessage({ type: 'container', value: q })));
         for (const m of matches) containerTargets.push({ match: m, target: { type: 'container', value: q } });
       }
       for (const { match: m, target } of containerTargets) {
@@ -1142,7 +1232,8 @@ export class Engine {
     snap.notes = [];
     for (const u of spec.filter.users) {
       if (/^[+-]?\d+$/.test(u) || procs.some((p) => matchUser([u], p.user || '')) || Object.hasOwn(this.world.uids || {}, u)) continue;
-      snap.notes.push(`--user ${goQuote(u)}: no such user on this system`);
+      const meant = closestValue(u, procs.map((p) => p.user || ''), misspelt);
+      snap.notes.push(`--user ${goQuote(u)}: no such user on this system${meant ? `; did you mean ${goQuote(meant)}?` : ''}`);
     }
     for (const pid of spec.filter.parents) {
       if (!this.procByPid.has(pid)) snap.notes.push(`--parent ${pid}: no such process is running`);
@@ -1678,8 +1769,13 @@ function containerLine(p) {
 // brief; text gets full, the message with its next step, in the target's
 // section when there are several (one target's goes to stderr, which the
 // playground shows in the same place).
-// withHint mirrors app.withHint: the next step for a failure, by exit code.
-export function withHint(msg, exit) {
+// withMeant is a message with what may have been meant, if anything.
+export const withMeant = (msg, hints) => (hints.length > 0 ? `${msg}\n\n${didYouMean(hints)}` : msg);
+
+// withHint mirrors app.withSuggestions and app.withHint: the next step for a
+// failure, what it may have been meant as or by its exit code.
+export function withHint(msg, exit, hints = []) {
+  if (hints.length > 0) return `${withMeant(msg, hints)}\n\nFor usage and options, run: witr --help`;
   if (exit === EXIT.NOT_FOUND) {
     return `${msg}\n\nNo matching process or service found. Please check your query or try a different name/port/PID.\nFor usage and options, run: witr --help`;
   }
@@ -1915,7 +2011,7 @@ function resultObject(r, engine) {
   o.Warnings = r.warnings.length ? r.warnings : null;
   if (r.notes.length) o.Notes = r.notes;
   if (r.clues.length) o.Clues = r.clues.map((c) => ({ Type: c.type, Name: c.name, Variable: c.variable, PID: c.pid }));
-  Object.assign(o, matchedEntry(r));
+  Object.assign(o, matchedEntry(r), suggested(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;
   o.SocketInfo = si ? { Port: si.port, State: si.state, LocalAddr: si.localAddr || '', RemoteAddr: si.remoteAddr || '', Explanation: si.explanation || '', Workaround: si.workaround || '' } : null;
@@ -2035,12 +2131,15 @@ export function rfc3339(ms) {
   return new Date(ms).toISOString().replace(/\.000Z$/, 'Z').replace(/(\.\d*?)0+Z$/, '$1Z');
 }
 
+const suggested = (e) => (e.hints && e.hints.length > 0 ? { Suggestions: suggestionsJSON(e.hints) } : {});
+
 // jsonErrorEntry mirrors app.jsonMatchEntry: a failed lookup, with the
 // candidates of an ambiguous one and the programs a name fits less closely.
-function jsonErrorEntry(t, msg, matches = null, near = []) {
+function jsonErrorEntry(t, msg, matches = null, near = [], hints = []) {
   const o = { Target: { Type: t.type, Value: String(t.value) }, Error: msg };
   if (matches && matches.length) o.Matches = matches;
   if (near.length) o.NearMatches = near;
+  if (hints.length) o.Suggestions = suggestionsJSON(hints);
   return goJSON(o);
 }
 
@@ -2365,7 +2464,10 @@ function allSpec(targets, flags, filters, nowMs, uids = {}) {
   if (filters.user.includes('')) throw new Error('invalid user: must not be empty');
   const sources = filters.source.map((s) => {
     const st = s.toLowerCase();
-    if (!SOURCE_TYPES.includes(st)) throw new Error(`invalid source ${goQuote(s)}: use one of ${SOURCE_TYPES.join(', ')}`);
+    if (!SOURCE_TYPES.includes(st)) {
+      const meant = closestValue(s, SOURCE_TYPES, near);
+      throw new Error(`invalid source ${goQuote(s)}${meant ? ` (did you mean ${meant}?)` : ''}: use one of ${SOURCE_TYPES.join(', ')}`);
+    }
     return st;
   });
   const since = filters.since || filters.sinceGiven ? parseSince(filters.since, nowMs) : null;
@@ -2667,7 +2769,7 @@ export function nameFit(full, query) {
 const shortQuery = (query) => [...query].length <= 2 && !/[\p{Lo}\p{Lm}]/u.test(query);
 
 // nameForms mirrors target.nameForms: the names a process goes by.
-function nameForms(lower) {
+export function nameForms(lower) {
   const forms = [lower];
   const add = (s) => { const f = s.trim(); if (f) forms.push(f); return f; };
   let n = add(lower.replace(/^-/, '').replace(/\.exe$/, ''));
@@ -2677,7 +2779,7 @@ function nameForms(lower) {
   return forms;
 }
 
-function withoutVersion(name) {
+export function withoutVersion(name) {
   let bare = name.replace(/[0-9.]+$/, '');
   if (bare === name) return name;
   bare = bare.replace(/[-_ ]+$/, '');
@@ -2685,7 +2787,7 @@ function withoutVersion(name) {
 }
 
 // wordEdge mirrors target.wordEdge: whether a word begins or ends at i.
-function wordEdge(s, i) {
+export function wordEdge(s, i) {
   if (i <= 0 || i >= s.length) return true;
   const [a, b] = [s[i - 1], s[i]];
   const word = /[\p{L}\p{Nd}]/u;
@@ -2706,7 +2808,7 @@ function scriptFit(cmdline, query) {
   return fit === FIT.INSIDE_NAME ? FIT.NONE : fit;
 }
 
-function scriptRun(cmdline) {
+export function scriptRun(cmdline) {
   const words = splitWords(cmdline);
   if (words.length < 2 || codeOf(words)) return '';
   const script = shellScript(firstProgram(words), cmdline) || powershellFile(words) || scriptWord(words);
@@ -3119,10 +3221,26 @@ function renderAllErrors(snap, color) {
   let o = '';
   if (snap.errors.length > 0) {
     o += `${red}Not read${reset}    : ${snap.errors.length}\n`;
-    for (const e of snap.errors) o += `  ${errorSubject(e)}: ${e.error}\n`;
+    const given = new Set();
+    for (const e of snap.errors) {
+      o += `  ${errorSubject(e)}: ${e.error}\n`;
+      const hints = newHints(e.hints || [], given);
+      if (hints.length > 0) o += `${didYouMean(hints, '    ')}\n`;
+    }
   }
   for (const n of snap.notes || []) o += `${yellow}Note${reset}        : ${n}\n`;
   return o;
+}
+
+// newHints are the hints that aren't in given, which gets them: "port 80" is
+// two names that were meant as one.
+function newHints(hints, given) {
+  return hints.filter((h) => {
+    const line = h.args.join('\0');
+    const first = !given.has(line);
+    given.add(line);
+    return first;
+  });
 }
 
 function errorSubject(e) {
@@ -3290,8 +3408,8 @@ function allToJSON(snap, view, engine) {
     doc.Processes = snap.results.map(one);
   }
   doc.Errors = snap.errors.map((e) => (e.target
-    ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error }
-    : { PID: e.pid, Command: e.command, Error: e.error }));
+    ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error, ...suggested(e) }
+    : { PID: e.pid, Command: e.command, Error: e.error, ...suggested(e) }));
   if ((snap.notes || []).length > 0) doc.Notes = snap.notes;
   return goJSON(doc);
 }
@@ -3311,13 +3429,6 @@ function allHint(t, exact, env) {
   if (exact && t.type === 'name') cmd += ' --exact';
   if (env) cmd += ' --env';
   return cmd;
-}
-
-// shellQuote mirrors app.shellQuote. In zsh, a word that starts with "=" is a
-// command's path, so it is quoted.
-function shellQuote(s) {
-  if (/^[A-Za-z0-9._/:@%+=,-]+$/.test(s) && !s.startsWith('=')) return s;
-  return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 
 // sourceName mirrors output.SourceName: a source's name and kind,

@@ -1,0 +1,4 @@
+Error: unknown flag: --name
+
+Did you mean:
+  witr node

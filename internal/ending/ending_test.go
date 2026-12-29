@@ -52,6 +52,12 @@ func TestResultsReport(t *testing.T) {
 	}}
 	r.found[5].loaded = true
 	rep := r.report(2, at.Add(-time.Hour))
+	if !rep.Named {
+		t.Error("the first is called what was asked for, but isn't Named")
+	}
+	if part := (results{found: []found{mk("word", matchWord, model.EndCrashed, at)}}); part.report(1, at).Named || (results{}).report(1, at).Named {
+		t.Error("something that only has the name in it, or nothing, is Named")
+	}
 	var names, read []string
 	for _, e := range rep.Endings {
 		names = append(names, e.Name)

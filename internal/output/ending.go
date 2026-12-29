@@ -248,15 +248,16 @@ func startsText(e model.Ending) string {
 }
 
 // EndingsJSON is a failed lookup's JSON entry, with why what it names isn't
-// running.
-func EndingsJSON(t model.Target, msg string, near []model.NearMatch, r ending.Report) (string, error) {
+// running. hints are the command lines t may have been meant as.
+func EndingsJSON(t model.Target, msg string, near []model.NearMatch, r ending.Report, hints ...model.Suggestion) (string, error) {
 	return MarshalJSON(struct {
 		Target      model.Target
 		Error       string
-		NotRunning  []model.Ending    `json:",omitempty"`
-		NearMatches []model.NearMatch `json:",omitempty"`
-		Notes       []string          `json:",omitempty"`
-	}{t, msg, r.Endings, near, r.Notes})
+		NotRunning  []model.Ending     `json:",omitempty"`
+		NearMatches []model.NearMatch  `json:",omitempty"`
+		Suggestions []model.Suggestion `json:",omitempty"`
+		Notes       []string           `json:",omitempty"`
+	}{t, msg, r.Endings, near, hints, r.Notes})
 }
 
 // DownToJSON is `witr down --json`.

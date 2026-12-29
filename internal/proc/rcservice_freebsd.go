@@ -537,6 +537,12 @@ func readRcServicePIDs(s rcScripts) map[int]string {
 	return byPID
 }
 
+// RcServiceNames lists the rc.d services that detectRcService finds a process
+// of.
+func RcServiceNames() []string {
+	return slices.Compact(slices.Sorted(maps.Values(rcServicePIDs())))
+}
+
 // RcServicePID returns the PID of the rc.d service name, from the pidfile its
 // script declares or else /var/run/<name>.pid, when that PID runs what the
 // script starts (see runsService); 0 otherwise, as for a name no script

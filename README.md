@@ -1010,6 +1010,17 @@ If that's what you mean, run:
   witr --pid 14233
 ```
 
+**A mistype gets a hint.** When a lookup finds nothing, witr checks what else you may have meant, and gives the whole command to run:
+
+```
+no running process or service named "localhost:5432"
+
+Did you mean:
+  witr --port 5432    postgres (pid 2010) uses port 5432
+```
+
+It does the same for a mistyped name (`ngnix`), a bare port or PID, a file, a container's name and a mistyped option (`--prot`). Names, ports in use, files and containers are checked first, so what it suggests for them is there.
+
 `witr ssh -x` matches only the whole name. [Finding a process](docs/reference.md#finding-a-process) has the exact rules.
 
 ---
@@ -1548,7 +1559,7 @@ They don't change the exit code:
 |---------|--------|
 | `witr <target> --json` | The full report: `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` and the rest. Environment variables are left out: use `--env --json` |
 | `--short`, `--tree`, `--warnings` or `--env` with `--json` | Only that part of the report |
-| A failed lookup | `{Target, Error}`, plus `Matches` when several programs match and `NearMatches` for those that match less closely or only mention the name. `NotRunning` says how what you asked for ended, when the system has that on record |
+| A failed lookup | `{Target, Error}`, plus `Matches` when several programs match, `NearMatches` for those that match less closely or only mention the name, and `Suggestions` for what else may have been meant. `NotRunning` says how what you asked for ended, when the system has that on record |
 | Several targets | A list, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}`; with `--summary`, `Sources` in place of `Processes`, and with `--summary --tree`, `Tree` |
 | `witr down --json` | `{CapturedAt, Hostname, Version, BootedAt, Since, Down, Notes}` |

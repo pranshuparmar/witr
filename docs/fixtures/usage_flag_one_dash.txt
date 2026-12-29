@@ -1,0 +1,4 @@
+Error: unknown shorthand flag: 'j' in -json
+
+Did you mean:
+  witr --json --pid 1

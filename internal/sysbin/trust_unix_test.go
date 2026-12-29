@@ -468,3 +468,25 @@ func TestRunAsKeepsGroups(t *testing.T) {
 		}
 	}
 }
+
+// A program that isn't there isn't searched for again at once, but is found
+// when PATH changes.
+func TestAvailableRemembersMissing(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	if Available("witre2e-late") {
+		t.Fatal("found before it's there")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "witre2e-late"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if Available("witre2e-late") {
+		t.Error("searched for again within a moment")
+	}
+	missingMu.Lock()
+	clear(missing)
+	missingMu.Unlock()
+	if os.Geteuid() != 0 && !Available("witre2e-late") {
+		t.Error("not found later")
+	}
+}

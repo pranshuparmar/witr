@@ -159,8 +159,19 @@ func renderSnapshotErrors(p Printer, errs []model.SnapshotError, red, reset ansi
 		return
 	}
 	p.Printf("%sNot read%s    : %d\n", red, reset, len(errs))
+	given := map[string]bool{} // "port 80" is two names that were meant as one
 	for _, e := range errs {
 		p.Printf("  %s: %s\n", errorSubject(e), e.Error)
+		var hints []model.Suggestion
+		for _, h := range e.Suggestions {
+			if line := strings.Join(h.Args, "\x00"); !given[line] {
+				given[line] = true
+				hints = append(hints, h)
+			}
+		}
+		if len(hints) > 0 {
+			p.Printf("%s\n", ansiString(DidYouMean(hints, "    ")))
+		}
 	}
 }
 

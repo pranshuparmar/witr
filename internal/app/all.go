@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -150,7 +151,7 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 	}
 	spec, err := parseAllSpec(cmd, args, flags, time.Now())
 	if err != nil {
-		return allFailed(cmd, flags, view, ExitInvalidInput, err)
+		return allFailed(cmd, flags, view, ExitInvalidInput, hintFilter(cmd, err))
 	}
 
 	outw := cmd.OutOrStdout()
@@ -160,7 +161,7 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 	// finding them listed, such as each container runtime's containers.
 	end := batch.Begin()
 	defer end()
-	found, err := resolveAllTargets(spec, flags.exact)
+	found, err := resolveAllTargets(cmd, spec, flags.exact)
 	if err != nil {
 		return allFailed(cmd, flags, view, ExitInvalidInput, err)
 	}
@@ -273,6 +274,10 @@ func allFailed(cmd *cobra.Command, flags appFlags, view output.AllView, code int
 // start, with err in Errors.
 func printFailedSnapshot(cmd *cobra.Command, view output.AllView, err error) {
 	e := model.SnapshotError{Error: err.Error()}
+	var hinted *hintedError
+	if errors.As(err, &hinted) {
+		e.Error, e.Suggestions = hinted.err.Error(), hinted.hints
+	}
 	var bad *filterError
 	if errors.As(err, &bad) {
 		e.Target = bad.target
@@ -292,6 +297,7 @@ func allFlagError(cmd *cobra.Command, err error) error {
 	if errors.Is(err, pflag.ErrHelp) {
 		return err
 	}
+	err = hintFlag(cmd, err)
 	if typed := typedBools(cmd, os.Args[1:]); typed["json"] {
 		flags := appFlags{json: true, short: typed["short"], tree: typed["tree"], warn: typed["warnings"], env: typed["env"]}
 		printFailedSnapshot(cmd, allView(flags, typed["summary"]), err)
@@ -509,7 +515,11 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 	for _, s := range stringsFlag(cmd, "source") {
 		st := model.SourceType(strings.ToLower(s))
 		if !slices.Contains(sourceTypes(), string(st)) {
-			return spec, fmt.Errorf("invalid source %q: use one of %s", s, strings.Join(sourceTypes(), ", "))
+			meant := ""
+			if near := hint.Value(s, sourceTypes(), target.Near); near != "" {
+				meant = " (did you mean " + near + "?)"
+			}
+			return spec, fmt.Errorf("invalid source %q%s: use one of %s", s, meant, strings.Join(sourceTypes(), ", "))
 		}
 		spec.filter.Sources = append(spec.filter.Sources, st)
 		rec.Sources = append(rec.Sources, string(st))
@@ -706,14 +716,14 @@ type allTargets struct {
 // filter names. A filter that finds nothing becomes an error entry; code is
 // the exit code for when none of them finds anything. err is a usage error,
 // such as a filter this OS can't do.
-func resolveAllTargets(spec allSpec, exact bool) (found allTargets, err error) {
+func resolveAllTargets(cmd *cobra.Command, spec allSpec, exact bool) (found allTargets, err error) {
 	found.code = ExitNotFound
 	if !spec.hasTargets() {
 		return found, nil
 	}
 	found.only, found.rank = map[int]bool{}, map[int]int{}
-	fail := func(t model.Target, msg string, c int) {
-		found.errs = append(found.errs, model.SnapshotError{Target: &t, Error: msg})
+	fail := func(t model.Target, msg string, c int, hints ...model.Suggestion) {
+		found.errs = append(found.errs, model.SnapshotError{Target: &t, Error: msg, Suggestions: hints})
 		if exitSeverity[c] > exitSeverity[found.code] {
 			found.code = c
 		}
@@ -724,7 +734,11 @@ func resolveAllTargets(spec allSpec, exact bool) (found allTargets, err error) {
 			return badFilter(t.Type, t.Value, err.Error())
 		case err != nil:
 			brief, _, code := resolveFailure(t, err)
-			fail(t, brief, code)
+			var hints []model.Suggestion
+			if hintable(err) {
+				hints = suggestions(cmd, t, code, false)
+			}
+			fail(t, brief, code, hints...)
 		case len(pids) == 0:
 			fail(t, "no matching process found", ExitNotFound)
 		}
@@ -761,7 +775,7 @@ func resolveAllTargets(spec allSpec, exact bool) (found allTargets, err error) {
 	for _, pid := range spec.pids {
 		t := model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}
 		if gonePID(pid) {
-			fail(t, procpkg.NoSuchProcess(pid), ExitNotFound)
+			fail(t, procpkg.NoSuchProcess(pid), ExitNotFound, suggestions(cmd, t, ExitNotFound, false)...)
 			continue
 		}
 		// A process the run leaves out (a kernel thread), or can't list, would
@@ -825,7 +839,7 @@ func resolveAllTargets(spec allSpec, exact bool) (found allTargets, err error) {
 		if len(matches) == 0 {
 			t := model.Target{Type: model.TargetContainer, Value: name}
 			brief, _, code := resolveFailure(t, noContainerError(name, exact, rerr))
-			fail(t, brief, code)
+			fail(t, brief, code, suggestions(cmd, t, code, false)...)
 		}
 		for _, m := range matches {
 			found.containers = append(found.containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})
@@ -893,13 +907,13 @@ func allHint(t model.Target, exact, env bool) string {
 			if env {
 				cmd += " --env"
 			}
-			return cmd + " -- " + shellQuote(t.Value)
+			return cmd + " -- " + output.ShellQuote(t.Value)
 		}
-		cmd = "witr all " + shellQuote(t.Value)
+		cmd = "witr all " + output.ShellQuote(t.Value)
 	case model.TargetPort:
-		cmd = "witr all --port " + shellQuote(t.Value)
+		cmd = "witr all --port " + output.ShellQuote(t.Value)
 	case model.TargetFile:
-		cmd = "witr all --file " + shellQuote(t.Value)
+		cmd = "witr all --file " + output.ShellQuote(t.Value)
 	default:
 		return ""
 	}
@@ -910,16 +924,4 @@ func allHint(t model.Target, exact, env bool) string {
 		cmd += " --env"
 	}
 	return cmd
-}
-
-var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._/:@%+=,-]+$`)
-
-// shellQuote quotes s for a POSIX shell when it needs it. In zsh, macOS's
-// default shell, a word that starts with "=" is a command's path (=ls is
-// /bin/ls), so such a word is quoted too.
-func shellQuote(s string) string {
-	if shellSafe.MatchString(s) && !strings.HasPrefix(s, "=") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

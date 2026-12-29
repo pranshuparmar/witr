@@ -1,0 +1,4 @@
+Error: unknown flag: --interactive
+
+Did you mean:
+  witr --interactive

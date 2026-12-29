@@ -48,7 +48,7 @@ func TestJSONContract(t *testing.T) {
 	contractFill(reflect.ValueOf(&snap).Elem())
 	base := snap.Results[0]
 	base.AlsoMatched, base.MatchedBy, base.MatchedArgument, base.NearMatches = nil, "", "", nil // witr all explains each match itself
-	base.LastExit = nil                                                                         // nor does it look for the runs before
+	base.LastExit, base.Suggestions = nil, nil                                                  // nor does it look for the runs before, or say what else was meant
 	result := func(chain ...int) model.Result {
 		r := base
 		r.Ancestry = nil
@@ -82,9 +82,12 @@ func TestJSONContract(t *testing.T) {
 			return jsonMatchEntry(target, "error", nil, []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}), nil
 		}},
 		{"failed lookup, with why it isn't running", func() (string, error) {
-			return output.EndingsJSON(target, "error", []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, ending.Report{Endings: down.Down, Notes: down.Notes})
+			return output.EndingsJSON(target, "error", []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, ending.Report{Endings: down.Down, Notes: down.Notes}, model.Suggestion{Args: []string{"x"}, Reason: "x"})
 		}},
 		{"witr down --json", func() (string, error) { return output.DownToJSON(down) }},
+		{"failed lookup with suggestions", func() (string, error) {
+			return jsonMatchEntry(target, "error", nil, nil, model.Suggestion{Args: []string{"x"}, Reason: "x"}), nil
+		}},
 		{"ambiguous process", func() (string, error) {
 			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}, []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}), nil
 		}},

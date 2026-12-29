@@ -16,14 +16,35 @@ import (
 // endedContainers is procpkg.EndedContainers; a variable for tests.
 var endedContainers = procpkg.EndedContainers
 
+// runtimeWait is how long a lookup of a name or a port, which may have nothing
+// to do with containers, waits for the runtimes to list theirs. One of a
+// container gives them all the time they have, as witr down does.
+const runtimeWait = 2 * time.Second
+
+// containersSoon is endedContainers within runtimeWait. late says which runtime
+// took longer.
+func containersSoon(name string, exact bool) (list []procpkg.EndedContainer, late string, missing error) {
+	procpkg.ListingsWithin(runtimeWait, func() { list, missing = endedContainers(name, exact) })
+	if slow, ok := errors.AsType[*procpkg.RuntimeTimeoutError](missing); ok {
+		late = slow.Error()
+	}
+	return list, late, missing
+}
+
 // containerEndings searches the containers that aren't running.
 func containerEndings(s search) results {
 	if s.pid > 0 {
 		return results{} // a runtime forgets the PIDs of what ended
 	}
 	var r results
-	list, missing := endedContainers(s.name, s.exact)
-	r.notes = append(r.notes, containerNotes(missing)...)
+	var list []procpkg.EndedContainer
+	var missing error
+	if s.soon {
+		list, r.late, missing = containersSoon(s.name, s.exact)
+	} else {
+		list, missing = endedContainers(s.name, s.exact)
+	}
+	r.addMissing(missing)
 	findMemoryKills(list)
 	for _, c := range list {
 		e := containerEnding(c)
@@ -44,6 +65,14 @@ func containerEndings(s search) results {
 		r.found = append(r.found, found{Ending: e, match: match, container: c.ID, more: func(e *model.Ending) { containerDetails(e, c) }})
 	}
 	return r
+}
+
+// addMissing notes whose containers are missing, by the error of a listing.
+func (r *results) addMissing(missing error) {
+	if missing != nil {
+		r.missing = missing.Error()
+	}
+	r.notes = append(r.notes, containerNotes(missing)...)
 }
 
 // containerNotes says which runtimes' containers are missing.
@@ -83,8 +112,9 @@ func findMemoryKills(list []procpkg.EndedContainer) {
 // containerPorts finds the containers that would publish port, if they ran.
 func containerPorts(port int) results {
 	var r results
-	list, missing := endedContainers("", false)
-	r.notes = append(r.notes, containerNotes(missing)...)
+	list, late, missing := containersSoon("", false)
+	r.late = late
+	r.addMissing(missing)
 	findMemoryKills(list)
 	for _, c := range list {
 		if !slices.Contains(c.HostPorts, port) {

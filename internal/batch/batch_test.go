@@ -19,8 +19,14 @@ func TestMemoOnlyKeepsValuesDuringARun(t *testing.T) {
 	}
 
 	end := Begin()
+	if v, ok := m.Kept("k"); ok {
+		t.Errorf("Kept = %d before the run looked it up", v)
+	}
 	if a, b := get(), get(); a != 3 || b != 3 {
 		t.Errorf("during a run the first value should be kept, got %d then %d", a, b)
+	}
+	if v, ok := m.Kept("k"); !ok || v != 3 {
+		t.Errorf("Kept = %d, %v during the run, want 3", v, ok)
 	}
 	end()
 
