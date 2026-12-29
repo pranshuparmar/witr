@@ -235,6 +235,11 @@ func TestExeMode(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.Chmod(prog, want); err != nil {
+			// A Nix build may not make a file setuid, not even its own.
+			if want&fs.ModeSetuid != 0 && errors.Is(err, fs.ErrPermission) {
+				t.Logf("not checked, a setuid file can't be made here: %v", err)
+				continue
+			}
 			t.Fatal(err)
 		}
 		cmd := exec.Command(prog, "30")
