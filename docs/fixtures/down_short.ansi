@@ -1,0 +1,3 @@
+[92mexpense-manager-worker-1[0m [91m[killed][0m [93mit went over its memory limit of 256 MB[0m [95m→[0m the kernel [91mkilled celery[0m
+[92mcertbot.service[0m [91m[failed][0m nginx ([90mpid 1201[0m) holds port 80[0m [95m→[0m certbot ([90mpid 21877[0m) [91mexited with code 1[0m
+[92mconvert-im6.q16[0m [91m[crashed][0m convert-im6.q16 ([90mpid 19344[0m) [91mcrashed with SIGSEGV[0m

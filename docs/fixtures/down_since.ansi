@@ -1,0 +1,7 @@
+[94mDown[0m        : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+[92mexpense-manager-worker-1[0m [91m[killed][0m [90mdocker[0m [90m· 2 hours ago[0m
+  [93mit went over its memory limit of 256 MB[0m [95m→[0m the kernel [91mkilled celery[0m
+  [90m│[0m [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+
+[94mTotal[0m       : 1 down since Wed 2026-12-23 07:52:49

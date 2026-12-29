@@ -653,14 +653,29 @@ func printedDomain(domain string) []domainJob {
 	})
 }
 
+// instancePIDs are the running processes that launchd started for the job
+// label, or the app of that name, under labels of their own, which begin with
+// it: one for each connection to Remote Login.
+func instancePIDs(jobs []domainJob, label string) []int {
+	var pids []int
+	for _, j := range jobs {
+		if j.pid > 0 && j.label != label && CleanLabel(j.label) == label {
+			pids = append(pids, j.pid)
+		}
+	}
+	return pids
+}
+
 var printedDomains = newCache[[]domainJob]()
 
 // launchctlPrint is `launchctl print <target>`, for a domain or a job. A
 // variable for tests.
 var launchctlPrint = func(target string) (string, error) {
-	out, err := sysbin.Command("launchctl", "print", target).Output()
+	out, err := launchctl("print", target)
 	return string(out), err
 }
+
+func launchctl(args ...string) ([]byte, error) { return sysbin.Command("launchctl", args...).Output() }
 
 // jobByPID finds the job pid runs as in the launchd domains it can belong to:
 // its owner's login session and background domains, then the system's.
@@ -696,10 +711,12 @@ func processUID(pid int) (int, bool) {
 }
 
 // domainJob is a job loaded in a domain, with its process's PID, 0 when it
-// isn't running.
+// isn't running, and the status its last run ended with: an exit code, or a
+// signal's number below 0.
 type domainJob struct {
-	pid   int
-	label string
+	pid    int
+	label  string
+	status int
 }
 
 // parseDomainJobs reads the services block of `launchctl print <domain>`,
@@ -730,7 +747,8 @@ func parseDomainJobs(out string) []domainJob {
 			continue
 		}
 		if pid, err := strconv.Atoi(f[0]); err == nil || f[0] == "-" {
-			jobs = append(jobs, domainJob{max(pid, 0), afterFields(t, 2)})
+			status, _ := strconv.Atoi(f[1]) // "-" and "(pe)" are none
+			jobs = append(jobs, domainJob{max(pid, 0), afterFields(t, 2), status})
 		}
 	}
 	return jobs
@@ -1019,44 +1037,6 @@ func pathStateCondition(text string) string {
 		return "while " + path + " doesn't exist"
 	}
 	return ""
-}
-
-// CleanLabel is how a job's label reads to a person: an app's launchd label
-// ("application.com.apple.Terminal.1152921500311915999.1152921500311916004")
-// loses its "application." prefix and instance numbers, and any job's its
-// instance's UUID ("com.apple.mdworker.shared.0E000000-0700-0000-0000-000000000000").
-func CleanLabel(label string) string {
-	rest, app := strings.CutPrefix(label, "application.")
-	parts := strings.Split(rest, ".")
-	for len(parts) > 1 && (isUUID(parts[len(parts)-1]) || app && isNumber(parts[len(parts)-1])) {
-		parts = parts[:len(parts)-1]
-	}
-	return strings.Join(parts, ".")
-}
-
-func isNumber(part string) bool {
-	_, err := strconv.ParseUint(part, 10, 64)
-	return err == nil
-}
-
-// isUUID reports whether part reads "8B626215-8817-4D00-B9E7-0EB28D9A0536".
-func isUUID(part string) bool {
-	if len(part) != 36 {
-		return false
-	}
-	for i, c := range part {
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // A batch run lists launchd jobs, parses each plist and asks launchctl about

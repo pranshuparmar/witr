@@ -1,8 +1,8 @@
 // tui.js — a DOM rendition of witr's interactive TUI (`witr -i`, internal/tui).
 //
 // It mirrors the bubbletea dashboard of witr 0.5.0: the purple "witr" badge
-// and the four tabs (Processes / Ports / Containers / Locks), each with its
-// own search box, sort keys and header clicks; the side panes (the ancestry
+// and the five tabs (Processes / Ports / Containers / Locks / Down), each with
+// its own search box, sort keys and header clicks; the side panes (the ancestry
 // tree beside the process list, a port's owners beside the port list) that
 // Tab, ←/→ and h/l move the focus to; the detail view (witr's verbose output
 // beside the environment, or a container's runtime view); and the action
@@ -11,13 +11,15 @@
 
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
-import { answersOf, cutName, formatBytes, goFixed, listeningSocket, matchesExactToken, matching, sourceName } from './engine.js';
+import { chainText, downEndings, endedAt, managerOf, renderEnding } from './ending.js';
+import { answersOf, cutName, formatBytes, formatStartedAt, goFixed, listeningSocket, matchesExactToken, matching, sourceName } from './engine.js';
 
-const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
+const TABS = ['Processes', 'Ports', 'Containers', 'Locks', 'Down'];
 const PROCS = 0;
 const PORTS = 1;
 const CONTAINERS = 2;
 const LOCKS = 3;
+const DOWN = 4;
 // The playground's note under the TUI, in the visitor's language (i18n.t).
 const disclaimer = () => `<div class="tui-disclaimer">${t('A simulated recreation for the playground — the real witr TUI may look and behave slightly differently.')}</div>`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -28,6 +30,7 @@ const PLACEHOLDERS = [
   'Search Port, Protocol, Address, State...',
   'Search ID, Name, Runtime, Image, Status, Ports, Command...',
   'Search PID, Process, Type, Mode, Path...',
+  'Search Name, State, Source, Command, Reason...',
 ];
 const NICE_PLACEHOLDER = '−20…19';
 const SEARCH_LIMIT = 156;
@@ -50,6 +53,7 @@ const SORT_KEYS = [
   { p: 'port', t: 'proto', n: 'addr', s: 'state' },
   { i: 'id', n: 'name', r: 'runtime', g: 'image', s: 'status' },
   { p: 'pid', n: 'process', t: 'type', m: 'mode', f: 'path' },
+  { t: 'ended', n: 'name', s: 'state', r: 'source' },
 ];
 // handle*HeaderClick: the column a click on each header sorts by.
 const HEAD_COLS = [
@@ -57,12 +61,14 @@ const HEAD_COLS = [
   ['port', 'proto', 'addr', 'state'],
   ['id', 'name', 'runtime', 'image', 'status', '', ''],
   ['pid', 'process', 'type', 'mode', 'path'],
+  ['ended', 'name', 'state', 'source', ''],
 ];
 const DEFAULT_SORT = [
   { col: 'mem', desc: true },
   { col: 'port', desc: false },
   { col: 'name', desc: false },
   { col: 'pid', desc: false },
+  { col: 'ended', desc: true },
 ];
 
 // sendSignal's error names the signal as Go's syscall.Signal prints it on Linux.
@@ -112,8 +118,8 @@ export class TUI {
     this.inputs = TABS.map(() => newInput(SEARCH_LIMIT));
     this.sort = DEFAULT_SORT.map((s) => ({ ...s }));
     this.selPid = null;           // the process list's selection
-    this.cursor = [0, 0, 0, 0];   // the other tables' cursors
-    this.selKey = [null, null, null, null];
+    this.cursor = TABS.map(() => 0);   // the other tables' cursors
+    this.selKey = TABS.map(() => null);
     this.ownerKey = '';
     this.ownerCursor = 0;
     this.ownerPid = null;
@@ -456,8 +462,26 @@ export class TUI {
     return [rows, error];
   }
 
+  // sortDown + updateDownTable: what `witr down` lists.
+  _downRows() {
+    const { col, desc } = this.sort[DOWN];
+    const list = [...downEndings(this.engine)].sort((a, b) => {
+      let n = 0;
+      if (col === 'ended') n = b.endedAgo - a.endedAgo;
+      else if (col === 'state') n = cmp(a.state, b.state);
+      else if (col === 'source') n = cmp(managerOf(a), managerOf(b));
+      n = n || cmp(a.name.toLowerCase(), b.name.toLowerCase()) || cmp(a.pid || 0, b.pid || 0);
+      return desc ? -n : n;
+    });
+    const words = searchWords(this.inputs[DOWN].value);
+    return list
+      .filter((e) => hasWords(words, e.name, e.description, e.state, managerOf(e), e.cmdline, chainText(e)))
+      .map((e) => ({ e, key: `${e.type}|${e.name}|${e.pid}|${e.endedAgo}` }));
+  }
+
   _rows(t) {
     switch (t) {
+      case DOWN: return this._downRows();
       case PORTS: return this._portRows();
       case CONTAINERS: return this._containerRows();
       case LOCKS: return this._lockData().rows;
@@ -547,7 +571,7 @@ export class TUI {
     if (k === 'ctrl+c') { this.close(); return; }
     if (this._acting()) this._actionKey(k);
     else if (k === 'up' || k === 'down') this._pressArrows(k === 'up' ? -1 : 1);
-    else if (/^[1-4]$/.test(k) && !this._searchFocused()) this._switchTab(+k - 1);
+    else if (/^[1-5]$/.test(k) && !this._searchFocused()) this._switchTab(+k - 1);
     else if (this.state === 'list') this._listKey(k);
     else this._detailKey(k);
     if (this.open) this.render();
@@ -590,7 +614,7 @@ export class TUI {
 
   // moveSelection.
   _moveSelection(steps) {
-    if (this.listFocus === 'main' || this.tab === CONTAINERS || this.tab === LOCKS) this._moveCursor(this.tab, steps);
+    if (this.listFocus === 'main' || this.tab >= CONTAINERS) this._moveCursor(this.tab, steps);
     else if (this.tab === PORTS) this._moveOwner(steps);
     else this._stepTree(steps);
   }
@@ -698,6 +722,12 @@ export class TUI {
       if (r && r.l.pid > 0) this._openProcess(r.l.pid);
       return;
     }
+    if (this.tab === DOWN) {
+      const rows = this._rows(DOWN);
+      const r = rows[this._cursorOf(DOWN, rows)];
+      if (r) this._openDown(r.e);
+      return;
+    }
     if (this.tab === CONTAINERS) {
       const rows = this._rows(CONTAINERS);
       const r = rows[this._cursorOf(CONTAINERS, rows)];
@@ -722,7 +752,7 @@ export class TUI {
   // handleListNavKey: the focused table's keys (bubbles' table KeyMap), or
   // the tree pane's cursor (j/k) and viewport keys.
   _navKey(k) {
-    if (this.listFocus === 'main' || this.tab === CONTAINERS || this.tab === LOCKS) {
+    if (this.listFocus === 'main' || this.tab >= CONTAINERS) {
       const d = tableMove(k, this._pageRows(`list-${this.tab}`));
       if (d != null) this._moveCursor(this.tab, d);
     } else if (this.tab === PORTS) {
@@ -755,7 +785,7 @@ export class TUI {
   _setSort(t, col) {
     const s = this.sort[t];
     if (s.col === col) s.desc = !s.desc;
-    else { s.col = col; s.desc = t === PROCS; }
+    else { s.col = col; s.desc = t === PROCS || col === 'ended'; }
   }
 
   // handleDetailKey.
@@ -991,6 +1021,9 @@ export class TUI {
     this._enterDetail({ kind: pid ? 'process' : 'container', pid, container: c });
   }
 
+  // openDown: the report of what isn't running.
+  _openDown(e) { this._enterDetail({ kind: 'ending', ending: e }); }
+
   // openPort: a port's only owner opens; several get the focus, to pick one.
   _openPort() {
     if (this._owners(this._selectedPort()).length === 1) this._openPortOwner();
@@ -1029,7 +1062,9 @@ export class TUI {
     const eng = this.engine;
     const flags = { color: true, verbose: true, exact: true };
     let text = '';
-    if (d.kind === 'container') {
+    if (d.kind === 'ending') {
+      text = renderEnding(eng, d.ending.name, [d.ending], true, true);
+    } else if (d.kind === 'container') {
       text = eng.run({ targets: [{ type: 'container', value: d.container.id || d.container.name }], flags }).text;
     } else {
       const proc = this._proc(d.pid);
@@ -1121,6 +1156,7 @@ export class TUI {
     else if (this.tab === PORTS) this._openPort();
     else if (this.tab === CONTAINERS) this._openContainer(r.c);
     else if (this.tab === LOCKS && r.l.pid > 0) this._openProcess(r.l.pid);
+    else if (this.tab === DOWN) this._openDown(r.e);
   }
 
   _ownerClick(i, dbl) {
@@ -1277,6 +1313,11 @@ export class TUI {
       if (note) above = `<div class="tui-note">${esc(note)}</div>`;
       const count = rows.length < total ? `${rows.length} of ${total}` : `Total: ${total}`;
       footer = this._listFooter(`${count} [${this.showAllFiles ? 'OPEN' : 'LOCKED'}] | Enter: Detail | a: Toggle Open Files | p/n/t/m/f: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
+    } else if (t === DOWN) {
+      const rows = this._downRows();
+      main = this._downView(rows);
+      if (!downEndings(this.engine).length) above = '<div class="tui-note">Nothing has failed, crashed or been killed since the system started and stayed down.</div>';
+      footer = this._listFooter(`Total: ${rows.length} | Enter: Why | t/n/s/r: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
     } else {
       const rows = this._procRows();
       main = this._procsView(rows);
@@ -1425,6 +1466,17 @@ export class TUI {
     return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-3" data-wheel>${head}${body}</div></div>`;
   }
 
+  _downView(rows) {
+    const sel = this._cursorOf(DOWN, rows);
+    const now = this.engine.now();
+    const head = this._head('t-down', [['Ended', 'ended'], ['Name', 'name'], ['State', 'state'], ['Source', 'source'], ["Why It Isn't Running", '']], this.sort[DOWN], true);
+    const body = rows.map(({ e }, i) =>
+      `<div class="tui-r t-down${i === sel ? ' sel' : ''}" data-act="row" data-i="${i}">` +
+      `<span>${esc(e.endedAgo == null ? '' : formatStartedAt(endedAt(this.engine, e), now)[0])}</span>${midCell(e.name)}<span>${esc(e.state)}</span>` +
+      `<span>${esc(managerOf(e))}</span><span>${esc(chainText(e))}</span></div>`).join('');
+    return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-4" data-wheel>${head}${body}</div></div>`;
+  }
+
   // actionFooter: the menu, a confirmation, or the renice prompt.
   _actionFooter() {
     const label = esc(targetLabel(this.actionTarget));
@@ -1452,7 +1504,12 @@ export class TUI {
     let main;
     let foot;
     let footClass = '';
-    if (d.kind === 'container') {
+    if (d.kind === 'ending') {
+      badge = `<span class="tui-pidbadge">${esc(d.ending.name)}</span>`;
+      main = `<div class="tui-pane tui-pane-full"><div class="tui-hdr accent" data-arrows="detail" data-base="Why It Isn't Running">Why It Isn't Running</div>` +
+        `<div class="tui-body-scroll" data-scroll="detail"><pre>${d.html}</pre></div></div>`;
+      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll');
+    } else if (d.kind === 'container') {
       const id = shortId(d.container.id);
       if (id) badge = `<span class="tui-pidbadge">ID ${esc(id)}</span>`;
       main = `<div class="tui-pane tui-pane-full"><div class="tui-hdr accent" data-arrows="detail" data-base="Container Detail">Container Detail</div>` +

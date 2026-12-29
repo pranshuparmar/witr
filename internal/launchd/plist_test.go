@@ -389,8 +389,8 @@ func TestParseDomainJobs(t *testing.T) {
 `
 	got := parseDomainJobs(out)
 	want := []domainJob{
-		{1109, "com.apple.Finder"}, {0, "com.apple.idle"}, {0, "com.apple.never"},
-		{12668, "application.com.microsoft.VSCode.1152921500311915999.1152921500311916004"}, {735, "witre2e label with spaces"},
+		{pid: 1109, label: "com.apple.Finder"}, {label: "com.apple.idle"}, {label: "com.apple.never", status: 78},
+		{pid: 12668, label: "application.com.microsoft.VSCode.1152921500311915999.1152921500311916004"}, {pid: 735, label: "witre2e label with spaces"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("parseDomainJobs = %v, want %v", got, want)
@@ -687,6 +687,24 @@ func TestJobInfoKeepsLoadedLabel(t *testing.T) {
 		info := jobInfo(label, "gui/501", path, jobFiles{plist: path})
 		if info.Label != label || info.Comment != "nightly" {
 			t.Errorf("jobInfo(%q) = label %q, comment %q, want launchd's label and the plist's comment", label, info.Label, info.Comment)
+		}
+	}
+}
+
+// Remote Login has a process for each connection, with labels of their own.
+func TestInstancePIDs(t *testing.T) {
+	jobs := []domainJob{
+		{label: "com.openssh.sshd"},
+		{label: "com.openssh.sshd.E85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F", pid: 100},
+		{label: "com.openssh.sshd.F85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F", pid: 101},
+		{label: "com.openssh.sshd.A85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F"},
+		{label: "com.openssh.sshd-keygen", pid: 102},
+		{label: "application.com.apple.Terminal.1152921500311915999.1152921500311916004", pid: 103},
+		{label: "com.example.web", pid: 104},
+	}
+	for label, want := range map[string][]int{"com.openssh.sshd": {100, 101}, "com.apple.Terminal": {103}, "com.example.web": nil, "com.openssh": nil} {
+		if got := instancePIDs(jobs, label); !slices.Equal(got, want) {
+			t.Errorf("instancePIDs(%s) = %v, want %v", label, got, want)
 		}
 	}
 }

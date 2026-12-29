@@ -17,7 +17,7 @@ One command, machine-readable JSON, or an [interactive TUI](#5-interactive-mode-
 <a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN of the Month on Hacker News, December 2025" width="250" height="55" /></a>
 <a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - Why is this running? Trace process, port, container or file. | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
 
-🖥️ [**`witr all`**](#69-every-process-witr-all) for every process at once &nbsp;·&nbsp; 🤖 [**AI agents**](#3-using-witr-with-ai-coding-agents) with JSON, a skill and an MCP server &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-using-witr-in-github-actions) with setup-witr
+🖥️ [**`witr all`**](#69-every-process-witr-all) for every process at once &nbsp;·&nbsp; 💥 [**`witr down`**](#610-what-isnt-running-witr-down) for what isn't running, and why &nbsp;·&nbsp; 🤖 [**AI agents**](#3-using-witr-with-ai-coding-agents) with JSON, a skill and an MCP server &nbsp;·&nbsp; ⚙️ [**GitHub Actions**](#4-using-witr-in-github-actions) with setup-witr
 
 ### 🎮 [**Try witr in your browser →**](https://pranshuparmar.github.io/witr/)
 *Investigate a simulated Linux box in a guided tutorial or a free-play sandbox, no install required.*<br>
@@ -56,6 +56,7 @@ Existing tools (`ps`, `top`, `lsof`, `ss`, `systemctl`, `docker ps`) show _what_
 3. What manages it?
 4. What context does it belong to?
 5. What else is running on this system, and why?
+6. If it isn't running: how did it end, who or what ended it, and what is in its way now?
 
 The answer comes as a single human-readable report, as JSON for scripts and AI agents, or in an **interactive TUI dashboard**.
 
@@ -65,6 +66,8 @@ witr --port 8080          # what is holding port 8080, and why?
 witr --pid 1234 --tree    # its ancestry and children as a tree
 witr --container redis    # a container, across Docker, Podman, Kubernetes and more
 witr all --summary --tree # every process on the machine, and why each one runs
+witr nginx                # nginx isn't running? how it ended, and what ended it
+witr down                 # everything that failed, crashed or was killed since the system started
 witr --port 8080 --json   # the same answer for scripts and AI agents
 witr                      # browse everything in the interactive TUI
 ```
@@ -755,7 +758,7 @@ $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 
 AI coding agents (Claude Code, Codex, Cursor and others) regularly run into busy ports, leftover dev servers and confusing containers, and chain `lsof`, `ps`, `netstat` and `docker ps` to work them out. witr answers in one command:
 
-- **`--json`** prints the full report, and a failed lookup as `{Target, Error}`. `witr all --json` does the same for every process, or every one matching a name or filter. See [8.3 JSON Output](#83-json-output).
+- **`--json`** prints the full report, and a failed lookup as `{Target, Error}`, with `NotRunning` when the system has on record how what you asked for ended. `witr all --json` does the same for every process, or every one matching a name or filter. See [8.3 JSON Output](#83-json-output).
 - **Exit codes** say what happened without parsing any text. Exit code `1` means the process was found and has warnings; it is not a failure of witr. See [8.1 Exit Codes](#81-exit-codes).
 - **`witr mcp`** lets an AI app ask witr directly, on this machine or on your servers. See [MCP server](#mcp-server).
 - **Docs for agents:** [llms.txt](llms.txt) lists every page as plain Markdown, and [witr in detail](docs/reference.md) has the exact rules, every JSON shape and what each system hides.
@@ -774,13 +777,15 @@ Use `witr` instead of chaining lsof/ps/netstat/docker commands:
 - Container: `witr --container <name or ID> --json`
 - Every match of a name, or everything running: `witr all <name> --json`,
   `witr all --json` (filters: --user, --source, --listening, --since, --parent)
+- A service, container or process that should be running and isn't:
+  `witr <name> --json` says why in `NotRunning`; `witr down --json` lists all
 
 Exit codes: 0 found, 1 found with warnings (not a failure), 2 not found,
 3 permission denied (retry with sudo), 4 ambiguous name or bad input
 (re-run with --pid, or witr all <name>), 5 internal error (retry),
 6 found but what started it can't be traced. witr all exits 0 whenever
-it ran, and 2 when its targets match nothing. Run `witr --help` for all
-options.
+it ran, and 2 when its targets match nothing. witr down exits 1 when
+anything is down, 0 when nothing is. Run `witr --help` for all options.
 ```
 
 ### Official agent skill
@@ -841,7 +846,7 @@ steps:
     run: witr --port 5432 || true
 ```
 
-`|| true` keeps witr's own exit code from failing the step (see [8.1 Exit Codes](#81-exit-codes)).
+`|| true` keeps witr's own exit code from failing the step (see [8.1 Exit Codes](#81-exit-codes)). When it was the database that went down, `witr down || true` says why.
 
 On a self-hosted runner, `witr all` lists what a job left running, and what started each process. It exits 0 whenever it runs, so it needs no `|| true`:
 
@@ -868,18 +873,19 @@ Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard.
 - **Ports:** listening ports and the processes that own them; `a` shows every socket.
 - **Containers:** running containers from every runtime witr finds, in one list.
 - **Locks:** file locks across the system; `a` adds every open file. Not on Windows.
+- **Down:** what failed, crashed or was killed since the system started and isn't running now; Enter opens why, with its last output.
 - **Details:** Enter opens the full report, with child processes, open files and environment variables.
 - **Actions:** kill, terminate, hang up, interrupt, pause, resume or renice a process, after a confirmation that names it. witr won't act on itself or on the shell and terminal it runs in. Windows has no hang up or interrupt.
 
-Every tab refreshes by itself every 3 seconds, less often when the machine is too busy to keep up. The colors follow a light or dark terminal.
+Every tab refreshes by itself every 3 seconds (Down every 15), less often when the machine is too busy to keep up. The colors follow a light or dark terminal.
 
 ### Keys
 
 | Where | Keys |
 |-------|------|
-| Everywhere | `1`–`4` switch tabs (`1`–`3` on Windows); `/` searches the current tab for rows with every word typed, in any order (`python 8000`); `q` or Esc goes back or quits; Ctrl+C always quits |
+| Everywhere | `1`–`5` switch tabs (`1`–`4` on Windows); `/` searches the current tab for rows with every word typed, in any order (`python 8000`); `q` or Esc goes back or quits; Ctrl+C always quits |
 | Lists | ↑/↓ or `j`/`k` move; Enter opens the row; Tab, ←/→ or `h`/`l` move between the list and its side panel; `a` opens the actions (Processes), or shows all sockets (Ports) or open files (Locks) |
-| Sorting (again to reverse) | Processes: `p` PID, `n` name, `u` user, `c` CPU, `m` memory, `t` start time · Ports: `p` port, `t` protocol, `n` address, `s` state · Containers: `i` ID, `n` name, `r` runtime, `g` image, `s` status · Locks: `p` PID, `n` process, `t` type, `m` mode, `f` path |
+| Sorting (again to reverse) | Processes: `p` PID, `n` name, `u` user, `c` CPU, `m` memory, `t` start time · Ports: `p` port, `t` protocol, `n` address, `s` state · Containers: `i` ID, `n` name, `r` runtime, `g` image, `s` status · Locks: `p` PID, `n` process, `t` type, `m` mode, `f` path · Down: `t` time, `n` name, `s` state, `r` source |
 | Process details | ↑/↓ scroll; Tab, ←/→ or `h`/`l` switch between the report and the environment variables; `a` opens the actions |
 | Actions (after `a`) | `k` kill, `t` terminate, `h` hang up (SIGHUP), `i` interrupt (SIGINT, as Ctrl+C), `p` pause, `r` resume, `n` renice; then `y` confirms, and `n` or Esc cancels. Renice asks for a nice value (−20 to 19) instead |
 
@@ -1303,6 +1309,74 @@ witr keeps no history: storing and comparing snapshots is up to you. The filters
 
 ---
 
+### 6.10 What Isn't Running (`witr down`)
+
+When nothing you name is running, witr looks for how it ended. Here a web server can't start, because another one has its port:
+
+```bash
+witr web
+```
+
+<details>
+<summary>Output</summary>
+
+```
+Target      : web
+
+Not Running : web.service [failed]
+Description : The shop's web server
+Command     : /usr/bin/python3 -m http.server 8080
+Started     : 2 min ago (Thu 2026-12-24 18:07:52 +00:00)
+Ended       : 2 min ago (Thu 2026-12-24 18:07:52 +00:00), after 42 ms
+Restarts    : 5 (policy: on-failure)
+
+Why It Isn't Running :
+  node (pid 990) holds port 8080, which its command names → python3 (pid 5428) exited with code 1 → systemd (pid 1) gave up after 5 restarts
+
+Source      : web.service (systemd)
+Unit File   : /etc/systemd/system/web.service
+Starts      : at boot
+Logs        : journalctl -u web.service
+
+Last Output :
+    File "/usr/lib/python3.12/socketserver.py", line 473, in server_bind
+      self.socket.bind(self.server_address)
+  OSError: [Errno 98] Address already in use
+```
+</details>
+
+It works for services, launchd jobs, containers and plain programs, by name, `--pid`, `--container`, or the `--port` a stopped container publishes. The exit code stays `2`: it isn't running.
+
+`witr down` lists everything that ended since the system started without anyone asking for it, and hasn't come back:
+
+```bash
+witr down
+```
+
+<details>
+<summary>Output</summary>
+
+```
+Down        : shop · Thu 2026-12-24 18:10:14 +00:00
+
+report.service [killed] systemd · just now
+  it went over its memory limit of 60 MB → the kernel killed python3 (pid 5432), which had 59 MB
+
+web.service [failed] systemd · 2 min ago
+  node (pid 990) holds port 8080, which its command names → python3 (pid 5428) exited with code 1 → systemd (pid 1) gave up after 5 restarts
+  │ OSError: [Errno 98] Address already in use
+
+cache [crashed] docker · 9 min ago
+  redis-server crashed with SIGSEGV (exit code 139)
+
+Total       : 3 down since the system started
+```
+</details>
+
+witr records nothing for this. It reads what the system already keeps: the service manager, its journal or event log, the kernel's messages, crash reports, `sudo`'s log and the container runtimes. Where none of them says how something ended, neither does witr. [When it isn't running](docs/reference.md#when-it-isnt-running) has the sources on each system.
+
+---
+
 ## 7. Flags & Options
 
 ```
@@ -1360,7 +1434,21 @@ witr keeps no history: storing and comparing snapshots is up to you. The filters
 - `--container` needs the container's processes to run on this host (Linux, FreeBSD). For a container in a VM (Docker Desktop, macOS, Windows), use `witr --container <name>`.
 - witr itself and kernel threads are left out. Processes that can't be read are listed at the end.
 
-### 7.2 Other commands
+### 7.2 `witr down`
+
+```
+      --force-color    colorize output even in a pipe or a file
+  -h, --help           help for down
+      --json           show result as JSON
+      --no-color       disable colorized output
+  -s, --short          show one line each
+      --since string   only what ended at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)
+      --verbose        show more of each program's last output
+```
+
+It takes no names: `witr <name>` explains one thing that isn't running in full. For a process that is itself called `down`, use `witr --exact -- down`.
+
+### 7.3 Other commands
 
 | Command | What it does |
 |---------|--------------|
@@ -1388,13 +1476,15 @@ With several targets, the most severe result wins. Cause unknown ranks above war
 
 `witr all` exits `0` whenever it ran, with or without warnings. It exits `2` when its names, `--pid`, `--port`, `--file` or `--container` match nothing (`3` when what you asked for may be hidden from you), `4` on bad input, and `5` or `3` when it can't read the process list.
 
+A lookup that explains why something isn't running still exits `2`. `witr down` exits `1` when anything is down, `0` when nothing is, and `4` on bad input.
+
 ---
 
 ### 8.2 Standard Output Sections
 
 | Section | What it shows |
 |---------|---------------|
-| **Process** | Name, PID, user, command, start time and health (`zombie`, `stopped`, `high-cpu`, `high-mem`). Where they apply: restarts with the restart policy, the container with its image, ports and Compose project, and how the process is confined (AppArmor, SELinux, App Sandbox, elevated, …) |
+| **Process** | Name, PID, user, command, start time and health (`zombie`, `stopped`, `high-cpu`, `high-mem`). Where they apply: restarts with the restart policy and how the last run ended, the container with its image, ports and Compose project, and how the process is confined (AppArmor, SELinux, App Sandbox, elevated, …) |
 | **Why It Exists** | The chain of processes that led to this one. `? (original parent exited)` marks where a link is gone, instead of crediting whatever adopted the process |
 | **Source** | What started or manages the process, with its unit file, schedule and restart setting where there are any |
 | **Logs** | Where to read its logs: the files its output goes to, or the command that shows them, such as `journalctl -u nginx.service` |
@@ -1402,6 +1492,8 @@ With several targets, the most severe result wins. Cause unknown ranks above war
 | **Context** | Working directory, Git repository and branch, and sockets: listeners first, then connections as `local → remote` |
 | **Notes** | Facts that are normal for many processes |
 | **Warnings** | Signs that something is wrong |
+
+For something that isn't running, the report has **Not Running** (its name and state, and its last run), **Why It Isn't Running** (what led to the end, from what came first to what keeps it down now), Source, and **Last Output**.
 
 #### Source
 
@@ -1456,9 +1548,10 @@ They don't change the exit code:
 |---------|--------|
 | `witr <target> --json` | The full report: `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` and the rest. Environment variables are left out: use `--env --json` |
 | `--short`, `--tree`, `--warnings` or `--env` with `--json` | Only that part of the report |
-| A failed lookup | `{Target, Error}`, plus `Matches` when several programs match and `NearMatches` for those that match less closely or only mention the name |
+| A failed lookup | `{Target, Error}`, plus `Matches` when several programs match and `NearMatches` for those that match less closely or only mention the name. `NotRunning` says how what you asked for ended, when the system has that on record |
 | Several targets | A list, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, …, Processes, Errors, Notes}`; with `--summary`, `Sources` in place of `Processes`, and with `--summary --tree`, `Tree` |
+| `witr down --json` | `{CapturedAt, Hostname, Version, BootedAt, Since, Down, Notes}` |
 
 [JSON shapes](docs/reference.md#json-shapes) lists every one in full.
 
@@ -1489,7 +1582,7 @@ They don't change the exit code:
 | CPU, memory, health | ✅ | ✅ | ✅ | ✅ | |
 | How a process is confined | ✅ | ✅ | ✅ | ✅ | AppArmor or SELinux; App Sandbox, hardened runtime; integrity level; Capsicum, MAC label |
 | Warnings and notes, JSON output | ✅ | ✅ | ✅ | ✅ | |
-| Processes, Ports and Containers tabs (TUI) | ✅ | ✅ | ✅ | ✅ | |
+| Processes, Ports, Containers and Down tabs (TUI) | ✅ | ✅ | ✅ | ✅ | |
 
 #### Depends on the system
 
@@ -1499,6 +1592,8 @@ They don't change the exit code:
 | Schedules | ✅ | ✅ | ❌ | ❌ | systemd timers, launchd intervals and calendars |
 | Restart setting | ✅ | ✅ | ✅ | ❌ | systemd's `Restart=`, launchd's KeepAlive, Windows' recovery actions. A container's restart policy everywhere |
 | Restart count | ✅ | ⚠️ | ⚠️ | ⚠️ | systemd services on Linux, containers everywhere. On FreeBSD, only root's Podman containers looked up with `--container` |
+| Why something isn't running, `witr down` | ✅ | ✅ | ⚠️ | ⚠️ | Containers everywhere. Windows: services and crashes, but no last output. FreeBSD: rc.d services and crashes; a service that exits by itself leaves no record |
+| How the last run ended (`Last Exit`) | ✅ | ✅ | ✅ | ⚠️ | For services and containers that were started again by themselves. FreeBSD: containers only |
 | Log location | ✅ | ✅ | ⚠️ | ✅ | Windows: Event Viewer for services, but not the files a process writes to |
 | Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
 | tmux/screen session name | ✅ | ✅ | ❌ | ✅ | |
@@ -1522,6 +1617,7 @@ sudo witr [your arguments]
 - **`witr: command not found` under sudo:** sudo doesn't search the folder witr is in (often `~/go/bin`). Give the full path: `sudo "$(command -v witr)" [your arguments]`.
 - **In a container,** root usually can't see other users' processes either. Start the container with `--cap-add SYS_PTRACE`.
 - **On macOS,** some system processes stay private even with sudo. macOS 27 also hides other users' sockets from a copy of witr that was re-signed, or one run inside a Homebrew-built tmux. witr then says so, and sudo shows them.
+- **What isn't running:** on Linux, reading the system's journal takes `sudo` or membership of `adm` or `systemd-journal`; on FreeBSD, who stopped a service is in a log only root may read. witr says so when it matters.
 - **Containers under sudo:** witr asks your own rootless Podman or nerdctl as well as root's.
 
 > [!WARNING]

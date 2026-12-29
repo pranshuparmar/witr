@@ -10,7 +10,7 @@ witr - Why is this running?
 
 
 .SH DESCRIPTION
-witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
+witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it. When it isn't running, witr explains how it ended and what ended it.
 
 
 .SH OPTIONS
@@ -164,8 +164,11 @@ With several targets, the most severe result wins. Cause unknown ranks above war
   witr all --summary
   witr all nginx
 
+  # What failed, crashed or was killed, and why (see witr down --help)
+  witr down
+
 .EE
 
 
 .SH SEE ALSO
-\fBwitr-all(1)\fP, \fBwitr-completion(1)\fP, \fBwitr-mcp(1)\fP, \fBwitr-skill(1)\fP
+\fBwitr-all(1)\fP, \fBwitr-completion(1)\fP, \fBwitr-down(1)\fP, \fBwitr-mcp(1)\fP, \fBwitr-skill(1)\fP

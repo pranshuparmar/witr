@@ -1,0 +1,129 @@
+//go:build linux || darwin || freebsd || windows
+
+package app
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/ending"
+	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/pkg/model"
+	"github.com/spf13/cobra"
+)
+
+func deadWeb() model.Ending {
+	return model.Ending{Type: model.SourceSystemd, Name: "web.service", State: model.EndFailed, PID: 812,
+		Chain: []model.EndStep{{Program: "caddy", PID: 812, What: "exited with code 1"}}, EndedAt: time.Now().Add(-time.Minute), LastOutput: []string{"no config"}}
+}
+
+func down(t *testing.T, found ending.Report, args ...string) (stdout, stderr string, since time.Time, err error) {
+	t.Helper()
+	old := findDown
+	t.Cleanup(func() { findDown = old })
+	findDown = func(s time.Time) ending.Report { since = s; return found }
+	cmd := &cobra.Command{Use: "down", Args: downArgs, RunE: runDown, SilenceUsage: true}
+	addDownFlags(cmd)
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs(append([]string{}, args...))
+	err = cmd.Execute()
+	return out.String(), errOut.String(), since, err
+}
+
+func TestDown(t *testing.T) {
+	found := ending.Report{Endings: []model.Ending{deadWeb()}, Notes: []string{"sudo shows more"}}
+	out, _, since, err := down(t, found)
+	var code *exitCodeError
+	if !errors.As(err, &code) || code.code != ExitWarnings {
+		t.Errorf("something is down: %v, want exit code %d", err, ExitWarnings)
+	}
+	if !strings.Contains(out, "web.service [failed] systemd") || !strings.Contains(out, "Total       : 1 down since the system started") || !strings.Contains(out, "sudo shows more") {
+		t.Errorf("report:\n%s", out)
+	}
+	if since.IsZero() || since.After(time.Now()) {
+		t.Errorf("without --since: %v, want when the system started", since)
+	}
+
+	out, errOut, since, _ := down(t, found, "--short", "--since", "1h")
+	if out != "web.service [failed] caddy (pid 812) exited with code 1\n" || !strings.Contains(errOut, "sudo shows more") {
+		t.Errorf("--short: %q, stderr %q", out, errOut)
+	}
+	if d := time.Since(since); d < time.Hour || d > time.Hour+time.Minute {
+		t.Errorf("--since 1h: %v ago", d)
+	}
+
+	out, _, _, _ = down(t, found, "--json")
+	var r model.DownReport
+	if err := json.Unmarshal([]byte(out), &r); err != nil || len(r.Down) != 1 || r.Down[0].Name != "web.service" || len(r.Notes) != 1 {
+		t.Errorf("--json: %v\n%s", err, out)
+	}
+
+	out, _, _, err = down(t, ending.Report{})
+	if err != nil || !strings.Contains(out, "Nothing has failed, crashed or been killed since the system started and stayed down.") {
+		t.Errorf("nothing down: %v\n%s", err, out)
+	}
+
+	for _, args := range [][]string{{"nginx"}, {"--since", "yesterdayish"}} {
+		if _, _, _, err = down(t, found, args...); !errors.As(err, &code) || code.code != ExitInvalidInput {
+			t.Errorf("%q: %v, want exit code %d", args, err, ExitInvalidInput)
+		}
+	}
+}
+
+// A lookup that finds nothing running explains why, and still says so by its
+// exit code.
+func TestLookupExplainsEnding(t *testing.T) {
+	old := findEnding
+	t.Cleanup(func() { findEnding = old })
+	findEnding = func(model.Target, bool) ending.Report {
+		return ending.Report{Endings: []model.Ending{deadWeb()}}
+	}
+	look := func(flags appFlags) (string, int) {
+		cmd := &cobra.Command{}
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		var results []string
+		code := handleResolveError(cmd, &out, output.NewPrinter(&out), model.Target{Type: model.TargetName, Value: "web"}, errors.New("no running process or service named \"web\""), flags, false, &results)
+		return out.String() + errOut.String(), code
+	}
+	out, code := look(appFlags{noColor: true})
+	if code != ExitNotFound || !strings.Contains(out, "Not Running : web.service [failed]") || strings.Contains(out, "No matching process") {
+		t.Errorf("exit code %d:\n%s", code, out)
+	}
+	if out, _ := look(appFlags{noColor: true, short: true}); out != "web.service [failed] caddy (pid 812) exited with code 1\n" {
+		t.Errorf("--short: %q", out)
+	}
+	if out, _ := look(appFlags{json: true}); !strings.Contains(out, `"NotRunning"`) || !strings.Contains(out, `"Error"`) {
+		t.Errorf("--json:\n%s", out)
+	}
+	// The views that are about a process have nothing to show of one that's gone.
+	for _, flags := range []appFlags{{tree: true}, {env: true}, {warn: true}} {
+		if out, _ := look(flags); strings.Contains(out, "caddy") {
+			t.Errorf("%+v:\n%s", flags, out)
+		}
+	}
+}
+
+func TestLastExitOnlyWhereShown(t *testing.T) {
+	old := previousEnding
+	t.Cleanup(func() { previousEnding = old })
+	asked := 0
+	previousEnding = func(model.Result) *model.Ending { asked++; e := deadWeb(); return &e }
+	for _, flags := range []appFlags{{short: true}, {tree: true}, {warn: true}} {
+		var r model.Result
+		if addLastExit(&r, flags); r.LastExit != nil || asked > 0 {
+			t.Errorf("%+v: looked for the last exit", flags)
+		}
+	}
+	var r model.Result
+	if addLastExit(&r, appFlags{}); r.LastExit == nil {
+		t.Error("the report has no last exit")
+	}
+}

@@ -49,6 +49,20 @@ func TakesValue(interpreter, option string) bool {
 	return slices.Contains(valueOptions[interpreter], option)
 }
 
+// RunsAnything reports whether program (a path, or a process's name) runs
+// whatever it's told to, so that its name alone doesn't say what it is: a
+// shell or a language's runtime, with or without its version.
+func RunsAnything(program string) bool {
+	name := strings.ToLower(program[strings.LastIndexAny(program, `/\`)+1:])
+	switch strings.TrimRight(strings.TrimSuffix(name, ".exe"), "0123456789.-") {
+	case "sh", "bash", "csh", "tcsh", "ksh", "zsh", "fish", "dash", "ash", "cmd", "powershell", "pwsh",
+		"python", "pythonw", "py", "node", "nodejs", "perl", "ruby", "php", "php-cgi", "java", "javaw", "lua", "luajit", "tclsh",
+		"bun", "deno", "mono", "dotnet", "erl", "beam.smp", "rscript", "guile":
+		return true
+	}
+	return false
+}
+
 // CommandProgram is the program a command line runs: its first word's file
 // name, or for an interpreter the script it's given (python3
 // /usr/bin/supervisord) or the module (python3 -m supervisor.supervisord).

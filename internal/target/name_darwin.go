@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/launchd"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
@@ -30,7 +31,7 @@ func FindName(name string) ([]Found, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := lookup{name: name, services: oneService(resolveLaunchdServicePID)}
+	l := lookup{name: name, services: jobPIDs}
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
 	for _, r := range rows {
@@ -81,7 +82,11 @@ func resolveExact(name string) ([]int, error) {
 	if len(byName) == 0 {
 		byName = byApp
 	}
-	return mergeExact(name, oneService(resolveLaunchdServicePID)(name), byName, byCmdline)
+	services := oneService(resolveLaunchdServicePID)(name)
+	if len(services) == 0 && len(byName) == 0 && len(byCmdline) == 0 {
+		services = userJobPIDs(name)
+	}
+	return mergeExact(name, services, byName, byCmdline)
 }
 
 // nameRow is what a name lookup goes by for one process: what ps calls its
@@ -163,6 +168,46 @@ func parsePSColumn(out string) map[int]string {
 		}
 	}
 	return rows
+}
+
+// jobPIDs are the processes of the launchd job labelled name: its own, or the
+// several that launchd started of it, one for each connection for example.
+func jobPIDs(name string) []int {
+	if pid, err := resolveLaunchdServicePID(name); err == nil {
+		return []int{pid}
+	}
+	return userJobPIDs(name)
+}
+
+// userJobPIDs is jobPIDs without the system's jobs of a single process.
+func userJobPIDs(name string) []int {
+	if pid := agentPID(name); pid > 0 {
+		return []int{pid}
+	}
+	if !strings.Contains(name, ".") {
+		return nil // no job of several processes has such a label, and asking takes a while
+	}
+	return instancePIDs(name)
+}
+
+// instancePIDs is launchd.InstancePIDs. A variable for tests.
+var instancePIDs = launchd.InstancePIDs
+
+// agentPID is the PID of the user's own launchd job labelled name, an agent's
+// or an app's, 0 when none runs. A variable for tests.
+var agentPID = func(name string) int {
+	if !isValidServiceLabel(name) {
+		return 0
+	}
+	for _, domain := range launchd.UserDomains() {
+		if domain == "system" {
+			continue // resolveLaunchdServicePID's
+		}
+		if st, _ := launchd.StateOf(domain, name); st.PID > 0 {
+			return st.PID
+		}
+	}
+	return 0
 }
 
 // resolveLaunchdServicePID tries to resolve a launchd service and returns its PID if running.

@@ -31,6 +31,7 @@ type rcWord struct {
 type daemonArgs struct {
 	supervisor string   // the pidfile daemon writes its own PID to (-P)
 	child      string   // the one it writes its child's PID to (-p)
+	user       string   // who runs the command (-u), "" when it's daemon's own user
 	complete   bool     // the script alone says all of daemon's options
 	command    []rcWord // what it runs, nil when the script alone doesn't say
 }
@@ -225,7 +226,7 @@ func (svc rcService) pidUnder(daemon, child int, pidfile string) int {
 		}
 		return 0
 	}
-	if runsService(child, svc) && (svc.interp != "" || !runsAnything(svc.program) || svc.started(daemon, child, pidfile)) {
+	if runsService(child, svc) && (svc.interp != "" || !RunsAnything(svc.program) || svc.started(daemon, child, pidfile)) {
 		return child
 	}
 	return 0
@@ -252,7 +253,7 @@ func (svc rcService) started(daemon, child int, pidfile string) bool {
 	if !told && !given {
 		return false
 	}
-	if runsAnything(program) {
+	if RunsAnything(program) {
 		return hasSureWords(argv, args) && slices.ContainsFunc(args, func(w rcWord) bool {
 			return w.text != "" && w.text[0] != '-' && slices.Contains(argv, w.text)
 		})
@@ -262,19 +263,6 @@ func (svc rcService) started(daemon, child int, pidfile string) bool {
 
 func hasSureWords(argv []string, words []rcWord) bool {
 	return !slices.ContainsFunc(words, func(w rcWord) bool { return w.sure && !slices.Contains(argv, w.text) })
-}
-
-// runsAnything reports whether program runs whatever it's told to, so that
-// its path alone doesn't say which service it is: a shell or a language's
-// runtime, with or without its version.
-func runsAnything(program string) bool {
-	name := strings.TrimRight(filepath.Base(program), "0123456789.-")
-	switch name {
-	case "sh", "bash", "csh", "tcsh", "ksh", "zsh", "fish", "dash",
-		"python", "node", "nodejs", "perl", "ruby", "php", "php-cgi", "java", "lua", "luajit", "tclsh", "bun", "deno", "mono", "dotnet", "erl", "beam.smp", "Rscript", "guile":
-		return true
-	}
-	return false
 }
 
 // daemonValue are the options of daemon(8) that take a value.
@@ -337,6 +325,10 @@ func daemonCommand(args string, vars map[string]string) daemonArgs {
 		}
 		var pidfile *string
 		switch option {
+		case "u", "user":
+			read.user = value
+			read.complete = read.complete && value != ""
+			continue
 		case "P", "supervisor-pidfile":
 			pidfile = &read.supervisor
 		case "p", "child-pidfile":

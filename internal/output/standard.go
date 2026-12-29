@@ -278,6 +278,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
+	renderLastExit(out, r.LastExit, colorEnabled)
+
 	if schedule, ok := r.Source.Details["schedule"]; ok {
 		if colorEnabled {
 			out.Printf("%sSchedule%s    : %s\n", ColorMagenta, ColorReset, schedule)

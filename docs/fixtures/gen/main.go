@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -45,6 +46,7 @@ import (
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/pranshuparmar/witr/internal/app"
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
@@ -116,6 +118,7 @@ type world struct {
 	Containers    []container         `json:"containers"`
 	Locks         []lock              `json:"locks"`
 	OpenFiles     []lock              `json:"openFiles"`
+	Endings       []worldEnding       `json:"endings"`
 	FS            map[string][]string `json:"fs"`
 	Files         map[string]string   `json:"files"`
 }
@@ -133,6 +136,18 @@ type container struct {
 type lock struct {
 	PID  int
 	Path string
+}
+
+// worldEnding is what the machine has on record of something that isn't
+// running, with its times in seconds before the pinned clock.
+type worldEnding struct {
+	model.Ending
+	StartedAgo, EndedAgo *float64
+	Container            *struct { // for a container, what lookups match
+		Runtime, Status, Image         string
+		ComposeProject, ComposeService string
+		Ports                          []int
+	}
 }
 
 // machine is a world as witr would find it, at the pinned time, for the
@@ -814,7 +829,7 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 		matches := m.resolveContainer(t.Value, f.exact)
 		switch {
 		case len(matches) == 0:
-			return fail(fmt.Sprintf("no container found matching %q", t.Value), app.ExitNotFound)
+			return m.notFound(t, m.noContainer(t.Value, f.exact), f, color)
 		case len(matches) > 1:
 			if !f.json {
 				return fail("ambiguous", app.ExitInvalidInput)
@@ -836,7 +851,7 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 				return m.explainContainer(t, "port "+t.Value, c, f, color)
 			}
 		}
-		return fail(err.Error(), app.ExitNotFound)
+		return m.notFound(t, err.Error(), f, color)
 	}
 	pid := pids[0]
 	var under []model.ProcessMatch
@@ -849,7 +864,7 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 		pid = groups[0].Process.PID
 	}
 	if _, ok := m.byPID[pid]; !ok {
-		return fail(fmt.Sprintf("process %d does not exist", pid), app.ExitNotFound)
+		return m.notFound(t, fmt.Sprintf("process %d does not exist", pid), f, color)
 	}
 	if f.env {
 		return m.renderEnv(t, pid, model.Result{AlsoMatched: under}, f, color)
@@ -875,11 +890,9 @@ func (m *machine) routeName(t model.Target, f flags, color bool) (string, int, e
 		for _, f := range target.Matching(found) {
 			mentions = append(mentions, near(f.PID, f.Fit))
 		}
-		switch {
-		case f.json:
-			return jsonEntry(t, msg, nil, mentions...), app.ExitNotFound, nil
-		case len(mentions) == 0:
-			return "", 0, fmt.Errorf("%w: %s", errTextFailure, msg)
+		shown := !f.env && !f.tree && !f.warn && len(m.find(t, f.exact)) > 0
+		if shown || f.json || len(mentions) == 0 {
+			return m.notFound(t, msg, f, color, mentions...)
 		}
 		inName := target.Matching(found)[0].Fit.ByName()
 		var list []output.Listed
@@ -1174,6 +1187,16 @@ func cmdCases() []cmdCase {
 		{"rsync_short", "webbox", pid("27310"), []string{"--short"}},
 		{"rsync_tree", "webbox", pid("27310"), []string{"--tree"}},
 		{"init_json", "webbox", pid("1"), []string{j}},
+		// What isn't running: a service, a container, a program that crashed.
+		{"ending_service", "webbox", named("certbot"), nil},
+		{"ending_service_verbose", "webbox", named("certbot.service"), []string{"--verbose", "--exact"}},
+		{"ending_service_short", "webbox", named("certbot"), []string{"--short"}},
+		{"ending_service_json", "webbox", named("certbot"), []string{j}},
+		{"ending_service_json_tree", "webbox", named("certbot"), []string{j, "--tree"}},
+		{"ending_container", "webbox", model.Target{Type: model.TargetContainer, Value: "worker"}, nil},
+		{"ending_container_json", "webbox", model.Target{Type: model.TargetContainer, Value: "worker"}, []string{j}},
+		{"ending_crash", "webbox", pid("19344"), nil},
+		{"ending_crash_json", "webbox", pid("19344"), []string{j}},
 		// Precedence: --warnings over --tree over --short in text, the
 		// other way round in JSON.
 		{"short_tree", "webbox", named("node"), []string{"--short", "--tree"}},
@@ -1243,7 +1266,8 @@ func cmdCases() []cmdCase {
 		{"name_argument", "webbox", named("expense-manager"), nil},
 		{"name_argument_json", "webbox", named("expense-manager"), []string{j, "--warnings"}},
 		{"name_unit_json", "webbox", named("apt-daily-upgrade"), []string{j, "--short"}},
-		{"name_mentioned", "webbox", named("expense"), nil},
+		{"name_mentioned", "webbox", named("download"), nil},
+		{"name_mentioned_ended", "webbox", named("expense"), nil}, // a container of that name has ended
 		{"name_argument_env", "devbox", named("shop"), []string{"--env"}},
 		{"name_mentioned_several", "webbox", named("mai"), nil},
 		{"name_mentioned_linked", "devbox", named("modules"), nil},
@@ -1454,6 +1478,20 @@ func main() {
 		cases = append(cases, map[string]any{"name": c.name, "kind": "all", "world": c.world, "line": "witr all " + c.args, "exit": exit, "exts": exts})
 	}
 
+	for _, c := range downCases() {
+		exts := []string{".txt", ".ansi"}
+		if c.json {
+			exts = []string{".json"}
+		}
+		exit := 0
+		for _, ext := range exts {
+			var out string
+			out, exit = machines[c.world].down(root, c, ext == ".ansi")
+			write(c.name+ext, []byte(out))
+		}
+		cases = append(cases, map[string]any{"name": c.name, "kind": "down", "world": c.world, "line": strings.TrimSpace("witr down " + c.args), "exit": exit, "exts": exts})
+	}
+
 	// A witr all --json command line that can't be parsed still prints the
 	// snapshot document, with the error in Errors (allFlagError); cobra's
 	// message follows on stderr.
@@ -1479,7 +1517,8 @@ func main() {
 	witr.InitDefaultHelpCmd()
 	witr.InitDefaultVersionFlag()
 	allCmd, _, _ := witr.Find([]string{"all"})
-	for name, cmd := range map[string]*cobra.Command{"help_witr": witr, "help_witr_all": allCmd} {
+	downCmd, _, _ := witr.Find([]string{"down"})
+	for name, cmd := range map[string]*cobra.Command{"help_witr": witr, "help_witr_all": allCmd, "help_witr_down": downCmd} {
 		cmd.InitDefaultHelpFlag()
 		var buf bytes.Buffer
 		cmd.SetOut(&buf)
@@ -1565,6 +1604,10 @@ func usageCases() []usageCase {
 		{"usage_csv_bare_quote", []string{"--pid", `1"2`}},
 		{"usage_bad_since", []string{"all", "--since", "soon"}},
 		{"usage_bad_source", []string{"all", "--source", "magic"}},
+		{"usage_down_name", []string{"down", "nginx", "web"}},
+		{"usage_down_bad_since", []string{"down", "--since", "soon"}},
+		{"usage_down_color_flags", []string{"down", "--force-color", "--no-color"}},
+		{"usage_down_bad_flag", []string{"down", "--tree"}},
 		{"usage_help_topic", []string{"help", "nosuch"}},
 		{"usage_help_flag", []string{"help", "--no-color"}},
 		{"usage_help_help_bogus", []string{"--help", "--bogus"}},
@@ -1590,12 +1633,17 @@ func usageCases() []usageCase {
 	}
 }
 
+// machineNotes are a failure's notes in JSON: what witr couldn't read on the
+// machine that generates the fixtures, such as its journal.
+var machineNotes = regexp.MustCompile(`,\n  "Notes": \[[^\]]*\]`)
+
 // runWitr runs witr with args, without a terminal, and returns what it
 // printed and its exit code.
 func runWitr(args []string) ([]byte, int) {
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(), runWitrEnv+"=1")
 	out, err := cmd.CombinedOutput()
+	out = machineNotes.ReplaceAll(out, nil)
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -1622,6 +1670,150 @@ func quote(a string) string {
 		return "'" + a + "'"
 	}
 	return a
+}
+
+// ---- what isn't running (internal/ending, app.explainEnding, app.runDown) ---
+
+// endings are the world's, as witr would have them.
+func (m *machine) endings() []worldEnding {
+	at := func(ago *float64) time.Time {
+		if ago == nil {
+			return time.Time{}
+		}
+		return m.now.Add(-time.Duration(math.Round(*ago*1000)) * time.Millisecond)
+	}
+	out := slices.Clone(m.w.Endings)
+	for i := range out {
+		out[i].Ending.StartedAt, out[i].Ending.EndedAt = at(out[i].StartedAgo), at(out[i].EndedAgo)
+	}
+	return out
+}
+
+// find answers ending.Find's search of the world for one match: a name by how
+// it fits, a container by any part of its names, a process by its PID. The playground's
+// worlds have no two endings that one search finds.
+func (m *machine) find(t model.Target, exact bool) []model.Ending {
+	var out []model.Ending
+	for _, e := range m.endings() {
+		names := []string{e.Name, strings.TrimSuffix(e.Name, ".service")}
+		if c := e.Container; c != nil {
+			names = []string{e.Name, c.ComposeService, c.ComposeProject, c.Image}
+		}
+		match := func(n string) bool {
+			if exact || e.Container != nil {
+				return strings.EqualFold(n, t.Value) || !exact && strings.Contains(strings.ToLower(n), strings.ToLower(t.Value))
+			}
+			fit := target.NameFit(n, t.Value)
+			return fit >= target.IsName && fit <= target.NameStart
+		}
+		switch t.Type {
+		case model.TargetPID:
+			if strconv.Itoa(e.PID) != t.Value {
+				continue
+			}
+		case model.TargetName, model.TargetContainer:
+			if t.Type == model.TargetContainer && e.Container == nil || !slices.ContainsFunc(names, match) {
+				continue
+			}
+		default:
+			continue
+		}
+		out = append(out, e.Ending)
+	}
+	if len(out) > 1 {
+		panic(fmt.Sprintf("%s finds several endings, which this doesn't rank", t.Value))
+	}
+	return out
+}
+
+// notFound is app.explainEnding for a lookup that found nothing running.
+func (m *machine) notFound(t model.Target, msg string, f flags, color bool, near ...model.NearMatch) (string, int, error) {
+	found := m.find(t, f.exact)
+	switch {
+	case len(found) == 0 || f.env || f.tree || f.warn:
+		if !f.json {
+			return "", 0, fmt.Errorf("%w: %s", errTextFailure, msg)
+		}
+		return jsonEntry(t, msg, nil, near...), app.ExitNotFound, nil
+	case f.json:
+		js, err := output.EndingsJSON(t, msg, near, ending.Report{Endings: found})
+		return js + "\n", app.ExitNotFound, err
+	}
+	var b bytes.Buffer
+	if f.short {
+		output.RenderEndingShort(&b, found[0], color)
+	} else {
+		output.RenderEnding(&b, t.Value, ending.Report{Endings: found}, color, f.verbose)
+	}
+	return b.String(), app.ExitNotFound, nil
+}
+
+// noContainer is app.findContainer's message for no running container.
+func (m *machine) noContainer(query string, exact bool) string {
+	for _, e := range m.w.Endings {
+		if found := m.find(model.Target{Type: model.TargetContainer, Value: query}, exact); len(found) > 0 && found[0].Name == e.Name {
+			return fmt.Sprintf("container %s (%s) is not running: %s", e.Name, e.Container.Runtime, e.Container.Status)
+		}
+	}
+	return fmt.Sprintf("no container found matching %q", query)
+}
+
+// downCases are `witr down` fixtures.
+type downCase struct {
+	name, world, args    string
+	short, json, verbose bool
+	since                time.Duration
+}
+
+func downCases() []downCase {
+	return []downCase{
+		{name: "down", world: "webbox"},
+		{name: "down_short", world: "webbox", args: "--short", short: true},
+		{name: "down_verbose", world: "webbox", args: "--verbose", verbose: true},
+		{name: "down_json", world: "webbox", args: "--json", json: true},
+		{name: "down_since", world: "webbox", args: "--since 3h", since: 3 * time.Hour},
+		{name: "down_since_none_json", world: "webbox", args: "--since 5m --json", json: true, since: 5 * time.Minute},
+		{name: "down_none", world: "devbox"},
+	}
+}
+
+// down renders `witr down`, as app.runDown does, with its exit code.
+func (m *machine) down(root string, c downCase, color bool) (string, int) {
+	r := model.DownReport{CapturedAt: m.now, Hostname: m.w.Hostname, Version: playgroundVersion(root)}
+	for _, p := range m.w.Processes {
+		if p.PID == 1 {
+			r.BootedAt = m.now.Add(-time.Duration(p.StartedAgo) * time.Second)
+		}
+	}
+	r.Since = r.BootedAt
+	if c.since > 0 {
+		r.Since = m.now.Add(-c.since)
+	}
+	for _, e := range m.endings() {
+		if e.State.Bad() && !e.EndedAt.Before(r.Since) {
+			r.Down = append(r.Down, e.Ending)
+		}
+	}
+	slices.SortFunc(r.Down, func(a, b model.Ending) int { return b.EndedAt.Compare(a.EndedAt) })
+	var b bytes.Buffer
+	switch {
+	case c.json:
+		js, err := output.DownToJSON(r)
+		if err != nil {
+			panic(err)
+		}
+		b.WriteString(js + "\n")
+	case c.short:
+		for _, e := range r.Down {
+			output.RenderEndingShort(&b, e, color)
+		}
+	default:
+		output.RenderDown(&b, r, color, c.verbose)
+	}
+	if len(r.Down) > 0 {
+		return b.String(), app.ExitWarnings
+	}
+	return b.String(), app.ExitOK
 }
 
 // ---- witr all (app.resolveAllTargets, pipeline.AnalyzeAll) ------------------

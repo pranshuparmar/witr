@@ -64,10 +64,10 @@ func (m MainModel) render() string {
 	case stateList:
 		return m.viewList(outerStyle)
 	case stateDetail:
-		if m.selectedDetail == nil && m.selectedContainer == nil {
+		if m.selectedDetail == nil && !m.onePane() {
 			return m.viewDetailLoading(outerStyle)
 		}
-		if m.selectedContainer != nil {
+		if m.onePane() {
 			return m.viewContainerDetail(outerStyle)
 		}
 		return m.viewProcessDetail(outerStyle)
@@ -98,6 +98,11 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 			status = "Mode: Searching (↑↓ to navigate, Esc/Enter to stop)"
 		}
 		inputView = m.lockInput.View()
+	case tabDown:
+		if m.downInput.Focused() {
+			status = "Mode: Searching (↑↓ to navigate, Esc/Enter to stop)"
+		}
+		inputView = m.downInput.View()
 	default:
 		if m.input.Focused() {
 			status = "Mode: Searching (↑↓ to navigate, Esc/Enter to stop)"
@@ -172,6 +177,10 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		mainContent = pane(m.lockTable.View(), m.width-4)
 	}
 
+	if m.activeTab == tabDown {
+		mainContent = pane(m.downTable.View(), m.width-4)
+	}
+
 	if m.activeTab == tabPorts {
 		sideBorderColor := dimBorderColor
 		sideHeaderColor := colorHeaderDim
@@ -241,6 +250,9 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 		helpText = fmt.Sprintf("%s [%s]%s | Enter: Detail | a: Toggle Open Files | p/n/t/m/f: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", countText, mode, hint)
 	}
+	if m.activeTab == tabDown {
+		helpText = fmt.Sprintf("%s | Enter: Why | t/n/s/r: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", m.listCount(tabDown, len(m.filteredDown)))
+	}
 	footerContent := helpText
 	if m.version != "" {
 		gap := m.width - 6 - lipgloss.Width(helpText) - lipgloss.Width(m.version)
@@ -252,6 +264,9 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	if m.activeTab == tabLocks && m.lockNote != "" {
 		aboveFooter = noteStyle.Width(m.width - 4).Render(output.SanitizeTerminalLine(m.lockNote))
 	}
+	if note := m.downNote(); m.activeTab == tabDown && note != "" {
+		aboveFooter = noteStyle.Width(m.width - 4).Render(output.SanitizeTerminalLine(note))
+	}
 	if m.actionActive() && m.actionTarget != nil {
 		footerContent = m.actionFooter()
 		aboveFooter = actionTargetStyle.Width(m.width - 4).Render(actionTargetLine(*m.actionTarget, m.width-6))
@@ -261,7 +276,10 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	portsTab := inactiveTabStyle.Render("2. Ports")
 	containersTab := inactiveTabStyle.Render("3. Containers")
 	locksTab := inactiveTabStyle.Render("4. Locks")
+	downTab := inactiveTabStyle.Render(downKey + ". Down")
 	switch m.activeTab {
+	case tabDown:
+		downTab = activeTabStyle.Render(downKey + ". Down")
 	case tabProcesses:
 		processesTab = activeTabStyle.Render("1. Processes")
 	case tabPorts:
@@ -281,7 +299,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	if locksTabEnabled {
 		headerSegs = append(headerSegs, locksTab)
 	}
-	header := lipgloss.JoinHorizontal(lipgloss.Top, headerSegs...)
+	header := lipgloss.JoinHorizontal(lipgloss.Top, append(headerSegs, downTab)...)
 
 	return m.frame(outerStyle,
 		[]string{
@@ -409,12 +427,17 @@ func (m MainModel) viewDetailLoading(outerStyle lipgloss.Style) string {
 	)
 }
 
+// viewContainerDetail draws the detail of a container, or of what isn't
+// running, in one pane.
 func (m MainModel) viewContainerDetail(outerStyle lipgloss.Style) string {
 	activeBorderColor := colorAccent
 	detailHeader := tableHeaderStyle.
 		BorderForeground(activeBorderColor).
 		Foreground(activeBorderColor)
 	title := "Container Detail"
+	if m.selectedEnding != nil {
+		title = "Why It Isn't Running"
+	}
 	if !m.viewport.AtTop() && !m.viewport.AtBottom() {
 		title += " ↕"
 	} else if !m.viewport.AtTop() {
@@ -424,7 +447,9 @@ func (m MainModel) viewContainerDetail(outerStyle lipgloss.Style) string {
 	}
 
 	headerComponents := []string{titleStyle.Render("witr")}
-	if id := output.ShortContainerID(m.selectedContainer.ID); id != "" {
+	if m.selectedEnding != nil {
+		headerComponents = append(headerComponents, pidStyle.Render(truncateMiddle(output.SanitizeTerminalLine(m.selectedEnding.Name), max(10, m.width-14))))
+	} else if id := output.ShortContainerID(m.selectedContainer.ID); id != "" {
 		headerComponents = append(headerComponents, pidStyle.Render("ID "+id))
 	}
 
@@ -637,11 +662,12 @@ func (m MainModel) listCount(t tab, n int) string {
 // maxNoteLines is how many lines the note above the footer may take.
 const maxNoteLines = 3
 
-// noteLines is how many lines the Locks note takes at the window's width.
-func (m MainModel) noteLines() int {
-	if m.lockNote == "" || m.width <= 4 {
+// noteLines is how many lines a note above the footer takes at the window's
+// width.
+func (m MainModel) noteLines(above string) int {
+	if above == "" || m.width <= 4 {
 		return 1
 	}
-	note := noteStyle.UnsetMaxHeight().Width(m.width - 4).Render(output.SanitizeTerminalLine(m.lockNote))
+	note := noteStyle.UnsetMaxHeight().Width(m.width - 4).Render(output.SanitizeTerminalLine(above))
 	return min(lipgloss.Height(note), maxNoteLines)
 }

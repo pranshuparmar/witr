@@ -1,0 +1,21 @@
+Target      : certbot.service
+
+Not Running : certbot.service [failed]
+Description : Certbot
+Command     : /usr/bin/python3 /usr/bin/certbot -q renew --no-random-sleep-on-renew
+Started     : 5 hours ago (Wed 2026-12-23 05:12:36 +00:00)
+Ended       : 5 hours ago (Wed 2026-12-23 05:12:39 +00:00), after 3.4 s
+
+Why It Isn't Running :
+  nginx (pid 1201) holds port 80 → certbot (pid 21877) exited with code 1
+
+Source      : certbot.service (systemd)
+Unit File   : /lib/systemd/system/certbot.service
+Starts      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
+Logs        : journalctl -u certbot.service
+
+Last Output :
+  Failed to renew certificate webbox.example.com with error: Could not bind TCP port 80 because it is already in use by another process on this system (such as a web server). Please stop the program in question and then try again.
+  All renewals failed. The following certificates could not be renewed:
+    /etc/letsencrypt/live/webbox.example.com/fullchain.pem (failure)
+  1 renew failure(s), 0 parse failure(s)

@@ -104,6 +104,15 @@ var allExitCodes = [][2]string{
 
 const allNote = "Processes witr couldn't read are listed at the end of the output (Errors in JSON) and don't change the exit code."
 
+// downExitCodes mirrors runDown in internal/app.
+var downExitCodes = [][2]string{
+	{"0", "Nothing is down"},
+	{"1", "Something is down"},
+	{"4", "Invalid input"},
+}
+
+const downNote = "What witr couldn't read is said at the end of the output (Notes in JSON) and doesn't change the exit code."
+
 // exitPages are the generated pages that get an exit-status section.
 var exitPages = []struct {
 	command string
@@ -112,6 +121,7 @@ var exitPages = []struct {
 }{
 	{"witr", exitCodes, severityNote},
 	{"witr all", allExitCodes, allNote},
+	{"witr down", downExitCodes, downNote},
 }
 
 // insertSection adds text to a generated page just before marker, or at the

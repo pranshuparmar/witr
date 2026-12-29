@@ -27,12 +27,14 @@ func sized(t *testing.T, w, h int) MainModel {
 	m.updateContainerTable()
 	m.locks = []*model.LockedFile{{PID: 1, Process: "nginx", Path: "/var/run/nginx.pid"}}
 	m.updateLockTable()
+	m.down = []model.Ending{{Name: "web.service", State: model.EndFailed, Chain: []model.EndStep{{Program: "caddy", What: "exited with code 1"}}}}
+	m.updateDownTable()
 	return m
 }
 
 func TestViewListRendersEveryTab(t *testing.T) {
 	for _, sz := range [][2]int{{120, 40}, {80, 24}} {
-		for _, tabName := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks} {
+		for _, tabName := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks, tabDown} {
 			m := sized(t, sz[0], sz[1])
 			m.activeTab = tabName
 			out := m.render()
@@ -248,7 +250,7 @@ func TestScreensFitTheWindow(t *testing.T) {
 		w, h := sz[0], sz[1]
 		base := layoutModel(t, w, h)
 		screens := map[string]MainModel{}
-		for _, tb := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks} {
+		for _, tb := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks, tabDown} {
 			m := base
 			m.activeTab = tb
 			screens[fmt.Sprintf("tab %d", tb)] = m

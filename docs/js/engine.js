@@ -5,7 +5,7 @@
 // including ANSI colour escapes. The port mirrors, function for function:
 //   internal/output/standard.go, short.go, tree.go, children.go, docker.go,
 //   json.go, envonly.go, started.go, all.go; internal/app/app.go and all.go
-//   (routing); and internal/target's lookups as they answer on Linux, for a
+//   (routing); ending.js has what isn't running; and internal/target's lookups as they answer on Linux, for a
 //   user who isn't root.
 //
 // Fidelity is verified by fixtures/gen (Go, rendering with witr's own code
@@ -13,6 +13,7 @@
 
 import { ESC } from './ansi.js';
 import { goQuote, colorConflict } from './parser.js';
+import { downEndings, downJSON, endingsJSON, findEndings, renderDown, renderEnding, renderEndingShort } from './ending.js';
 
 const MAX_DISPLAY_ITEMS = 10;
 
@@ -394,8 +395,40 @@ export class Engine {
   // target's section when there are several (one target's goes to stderr,
   // which the playground shows in the same place).
   report(t, ctx, brief, exit, full = withHint(brief, exit)) {
+    const why = exit === EXIT.NOT_FOUND && this.explainEnding(t, ctx, brief);
+    if (why) return { text: why, exit };
     if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, brief)), exit };
     return { text: (ctx.multiMode ? 'Error: ' : '') + full + '\n', exit };
+  }
+
+  // explainEnding mirrors app.explainEnding: why what the target names isn't
+  // running, when the world has something on that; '' otherwise. brief is
+  // the lookup's message, near the processes that only mention the name.
+  explainEnding(t, ctx, brief, near = []) {
+    const { flags } = ctx;
+    if (flags.env || flags.tree || flags.warnings) return '';
+    const list = findEndings(this, t, flags.exact);
+    if (list.length === 0) return '';
+    if (flags.json) return this.emit(ctx, endingsJSON(this, t, brief, list, near));
+    if (flags.short) return renderEndingShort(list[0], flags.color);
+    return renderEnding(this, String(t.value), list, flags.color, flags.verbose);
+  }
+
+  // runDown is `witr down` (internal/app/down.go).
+  runDown(parsed, version) {
+    const { targets, flags, filters } = parsed;
+    const bad = (msg) => ({ text: `Error: ${msg}\n`, exit: EXIT.INVALID_INPUT });
+    if (targets.length) return bad(`witr down takes no names; run witr ${targets.map((x) => x.value).join(' ')} for why it isn't running`);
+    if (colorConflict(flags)) return bad(colorConflict(flags));
+    let since = this.bootedAt();
+    if (filters.sinceGiven) {
+      try { since = parseSince(filters.since.trim(), this.now()); } catch (e) { return bad(e.message); }
+    }
+    const list = downEndings(this, since);
+    const exit = list.length ? EXIT.WARNINGS : EXIT.OK;
+    if (flags.json) return { text: downJSON(this, list, since, version) + '\n', exit };
+    if (flags.short) return { text: list.map((e) => renderEndingShort(e, flags.color)).join(''), exit };
+    return { text: renderDown(this, list, since, flags.color, flags.verbose), exit };
   }
 
   // processTarget mirrors app.processTarget.
@@ -458,7 +491,10 @@ export class Engine {
     if (best.length === 0) {
       const msg = `no running process or service named ${goQuote(name)}`;
       if (mentions.length === 0) return this.report(t, ctx, msg, EXIT.NOT_FOUND);
-      if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, msg, null, mentions.map((f) => this.nearMatch(f)))), exit: EXIT.NOT_FOUND };
+      const near = ctx.flags.json ? mentions.map((f) => this.nearMatch(f)) : [];
+      const why = this.explainEnding(t, ctx, msg, near);
+      if (why) return { text: why, exit: EXIT.NOT_FOUND };
+      if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, msg, null, near)), exit: EXIT.NOT_FOUND };
       const inName = byName(mentions[0].fit);
       const list = mentions.map(({ pid }) => {
         const p = this.procByPid.get(pid);
@@ -649,7 +685,13 @@ export class Engine {
     const { flags } = ctx;
     const matches = this.resolveContainer(t.value, flags.exact);
     if (matches.length === 0) {
-      return this.report(t, ctx, `no container found matching ${goQuote(t.value)}`, EXIT.NOT_FOUND);
+      // app.findContainer: the stopped ones that match, by name.
+      const stopped = findEndings(this, t, flags.exact).filter((e) => e.container);
+      const named = stopped.map((e) => `${e.name} (${e.container.runtime}, ${e.container.status})`);
+      let msg = `no container found matching ${goQuote(t.value)}`;
+      if (stopped.length === 1) msg = `container ${stopped[0].name} (${stopped[0].container.runtime}) is not running: ${stopped[0].container.status}`;
+      else if (stopped.length) msg = `no running container matches ${goQuote(t.value)}; stopped: ${named.join(', ')}`;
+      return this.report(t, ctx, msg, EXIT.NOT_FOUND);
     }
     if (matches.length > 1) {
       if (flags.json) {
@@ -1497,7 +1539,7 @@ function containerStateTag(m) {
 
 // commandLine mirrors output.CommandLine: a command line cut after 1000
 // characters, saying how many more there are.
-function commandLine(s) {
+export function commandLine(s) {
   const chars = [...(s || '')];
   if (chars.length <= 1000) return s || '';
   return `${chars.slice(0, 1000).join('')} … (${chars.length - 1000} more characters)`;
@@ -1989,7 +2031,7 @@ function containerToJSON(label, m, engine) {
 
 // rfc3339 formats a time as Go's time.RFC3339Nano does in UTC, the
 // playground's zone: no fraction when it is zero.
-function rfc3339(ms) {
+export function rfc3339(ms) {
   return new Date(ms).toISOString().replace(/\.000Z$/, 'Z').replace(/(\.\d*?)0+Z$/, '$1Z');
 }
 
@@ -2605,7 +2647,7 @@ export function fitOf(query, { names, cmdline }) {
 
 // nameFit mirrors target.nameFit: how closely query, in lower case, fits a
 // process's name.
-function nameFit(full, query) {
+export function nameFit(full, query) {
   const name = ownName(full);
   const lower = name.toLowerCase();
   if (nameForms(lower).includes(query)) return FIT.IS_NAME;

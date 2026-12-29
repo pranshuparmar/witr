@@ -1,6 +1,6 @@
 # witr
 
-> A single static-binary CLI (Linux, macOS, Windows, FreeBSD) that answers "why is this running?" by tracing any process, port, container, or open file back to the exact causal chain that started it (supervisors, containers, services, shells), as human-readable output, JSON, or an interactive TUI. `witr all` does the same for every running process at once, or every one matching a filter.
+> A single static-binary CLI (Linux, macOS, Windows, FreeBSD) that answers "why is this running?" by tracing any process, port, container, or open file back to the exact causal chain that started it (supervisors, containers, services, shells), as human-readable output, JSON, or an interactive TUI. `witr all` does the same for every running process at once, or every one matching a filter. When something isn't running, witr says how it ended and what ended it, and `witr down` lists everything that failed, crashed or was killed.
 
 ## Docs
 
@@ -10,6 +10,7 @@
 - [MCP server](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/reference.md#mcp-server): `witr mcp`, for AI apps that speak the Model Context Protocol: its two read-only tools, their arguments and answers.
 - [CLI reference](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/cli/witr.md): every flag, the exit codes and example commands, generated from `witr --help`.
 - [witr all reference](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/cli/witr_all.md): explaining every running process at once, or every one that matches a name or filter, with its flags and exit codes.
+- [witr down reference](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/cli/witr_down.md): what failed, crashed or was killed since the system started and isn't running now, and why, with its flags and exit codes.
 - [GitHub Action](https://raw.githubusercontent.com/pranshuparmar/setup-witr/main/README.md): setup-witr installs witr on GitHub Actions runners, with recipes for explaining a busy port when a step fails, listing what a job left running, and keeping a snapshot of every process with the job's results.
 
 ## Optional

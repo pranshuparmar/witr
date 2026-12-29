@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -43,6 +44,7 @@ func TestNameAnswers(t *testing.T) {
 		MatchedBy   string
 		Matches     []struct{ PID int }
 		NearMatches []model.NearMatch
+		NotRunning  []model.Ending
 	}
 	asJSON := func() (int, entry) {
 		code, out, _ := runTarget(tgt, appFlags{json: true})
@@ -102,6 +104,20 @@ func TestNameAnswers(t *testing.T) {
 	if code != ExitNotFound || !strings.HasPrefix(multi.String(), "Error: no running process or service named \"x\"\n\n1 process mentions it on its command line:\n  ") || multiErr.String() != "" {
 		t.Errorf("mentioned, among several: exit %d:\n%s%s", code, multi.String(), multiErr.String())
 	}
+
+	// What stopped under that name comes before who mentions it.
+	origEnding := findEnding
+	defer func() { findEnding = origEnding }()
+	findEnding = func(model.Target, bool) ending.Report {
+		return ending.Report{Endings: []model.Ending{{Name: "x.service", State: "failed"}}}
+	}
+	if code, out, errOut := runTarget(tgt, appFlags{}); code != ExitNotFound || !strings.Contains(out, "x.service") || strings.Contains(out+errOut, "mentions it") {
+		t.Errorf("stopped, and mentioned: exit %d:\n%s%s", code, out, errOut)
+	}
+	if code, e := asJSON(); code != ExitNotFound || len(e.NotRunning) != 1 || !slices.Equal(nearPIDs(e), []int{self}) {
+		t.Errorf("stopped, and mentioned, as JSON: exit %d, %+v", code, e)
+	}
+	findEnding = origEnding
 
 	// A long list has every PID.
 	var many []target.Found

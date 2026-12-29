@@ -56,6 +56,7 @@ type serviceTable struct {
 	display map[string]string // lower-cased service name → display name
 	shared  map[int]bool      // PIDs that run more than one service
 	running map[string][]int  // lower-cased service or display name → PIDs of the running services with it
+	stopped []StoppedService
 }
 
 // installedService is a service as the Service Control Manager lists it, with
@@ -94,6 +95,62 @@ func newServiceTable(services []installedService) *serviceTable {
 		t.shared[pid] = len(names) > 1
 	}
 	return t
+}
+
+// StoppedService is an installed service that isn't running, with how its
+// last run ended: ExitCode is a Windows error, or for 1066 the service's own
+// code in ServiceCode.
+type StoppedService struct {
+	Name, Display         string
+	ExitCode, ServiceCode uint32
+
+	// From its configuration in the registry.
+	Start       int // 2 automatic, 3 on demand, 4 disabled
+	Delayed     bool
+	Triggered   bool // something else than the system's start starts it
+	ImagePath   string
+	Account     string
+	Description string
+}
+
+// StoppedServices lists the installed services that aren't running.
+func StoppedServices() []StoppedService {
+	t, err := scanServices()
+	if err != nil {
+		return nil
+	}
+	out := slices.Clone(t.stopped)
+	for i := range out {
+		out[i].configure()
+	}
+	return out
+}
+
+func (s *StoppedService) configure() {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+s.Name, registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return
+	}
+	defer func() { _ = k.Close() }()
+	if v, _, err := k.GetIntegerValue("Start"); err == nil {
+		s.Start = int(v)
+	}
+	if v, _, err := k.GetIntegerValue("DelayedAutostart"); err == nil {
+		s.Delayed = v != 0
+	}
+	if v, _, err := k.GetStringValue("ImagePath"); err == nil {
+		if s.ImagePath, err = registry.ExpandString(v); err != nil {
+			s.ImagePath = v
+		}
+	}
+	s.Account, _, _ = k.GetStringValue("ObjectName")
+	if v, _, err := k.GetStringValue("Description"); err == nil && !strings.HasPrefix(v, "@") {
+		s.Description = v
+	}
+	if t, err := registry.OpenKey(k, "TriggerInfo", registry.QUERY_VALUE); err == nil {
+		s.Triggered = true
+		_ = t.Close()
+	}
 }
 
 var (
@@ -188,16 +245,22 @@ func scanServices() (*serviceTable, error) {
 	}
 
 	services := make([]installedService, 0, count)
+	var stopped []StoppedService
 	entrySize := unsafe.Sizeof(enumServiceStatusProcessW{})
 	base := unsafe.Pointer(&buf[0])
 	for i := uintptr(0); i < uintptr(count); i++ {
 		entry := (*enumServiceStatusProcessW)(unsafe.Pointer(uintptr(base) + i*entrySize))
 		if name := utf16PtrToString(entry.ServiceName); name != "" {
 			services = append(services, installedService{name, utf16PtrToString(entry.DisplayName), int(entry.ServiceStatusProcess.ProcessId)})
+			if st := entry.ServiceStatusProcess; st.CurrentState == uint32(windows.SERVICE_STOPPED) {
+				stopped = append(stopped, StoppedService{Name: name, Display: utf16PtrToString(entry.DisplayName),
+					ExitCode: st.Win32ExitCode, ServiceCode: st.ServiceSpecificExitCode})
+			}
 		}
 	}
 
 	t := newServiceTable(services)
+	t.stopped = stopped
 	serviceMapCache = t
 	serviceMapCacheTime = time.Now()
 	return t, nil

@@ -150,10 +150,11 @@ const (
 	tabPorts
 	tabContainers
 	tabLocks
+	tabDown
 )
 
 // tabNames are the tabs as the header names them.
-var tabNames = map[tab]string{tabProcesses: "Processes", tabPorts: "Ports", tabContainers: "Containers", tabLocks: "Locks"}
+var tabNames = map[tab]string{tabProcesses: "Processes", tabPorts: "Ports", tabContainers: "Containers", tabLocks: "Locks", tabDown: "Down"}
 
 type modelState int
 
@@ -214,8 +215,16 @@ type MainModel struct {
 	locks              []*model.LockedFile
 	filteredLocks      []*model.LockedFile
 	lockNote           string // what the lock scan couldn't cover (macOS, FreeBSD)
-	lockRows           int    // the Locks table's height without a note's extra lines
+	lockRows           int    // the Locks and Down tables' height without a note's extra lines
 	lockHeight         int    // the height the Locks table was last given
+	downTable          table.Model
+	downInput          textInput
+	down               []model.Ending
+	filteredDown       []model.Ending
+	downNotes          []string  // what the Down tab's list may be missing
+	downRead           time.Time // when its list came back
+	downHeight         int       // the height its table was last given
+	selectedEnding     *model.Ending
 	statusMsg          string // transient status/error message shown in status line
 	width              int
 	height             int
@@ -231,6 +240,8 @@ type MainModel struct {
 	sortContainerDesc bool
 	sortLockCol       string
 	sortLockDesc      bool
+	sortDownCol       string
+	sortDownDesc      bool
 	showAllPorts      bool
 	showAllFiles      bool
 	showCmdCol        bool
@@ -263,9 +274,9 @@ type MainModel struct {
 	slowStreak       int
 	fastStreak       int
 
-	// scans tracks the list scans of the Ports, Containers and Locks tabs,
+	// scans tracks the list scans of the Ports, Containers, Locks and Down tabs,
 	// indexed by tab.
-	scans [tabLocks + 1]scanState
+	scans [tabDown + 1]scanState
 
 	// detailReq numbers the detail view's reads; only the reply to the
 	// latest is shown.
@@ -384,8 +395,15 @@ func InitialModel(version string) MainModel {
 		table.WithHeight(20),
 	)
 
+	dt := table.New(
+		table.WithColumns((&MainModel{}).getDownColumns()),
+		table.WithFocused(true),
+		table.WithHeight(20),
+	)
+
 	li := newTextInput("Search PID, Process, Type, Mode, Path...", 156, 50)
 	ci := newTextInput("Search ID, Name, Runtime, Image, Status, Ports, Command...", 156, 50)
+	di := newTextInput("Search Name, State, Source, Command, Reason...", 156, 50)
 	ti := newTextInput("Search PID, Name, User, Command...", 156, 50)
 	pi := newTextInput("Search Port, Protocol, Address, State...", 156, 50)
 
@@ -408,6 +426,8 @@ func InitialModel(version string) MainModel {
 		containerInput:    ci,
 		lockTable:         lt,
 		lockInput:         li,
+		downTable:         dt,
+		downInput:         di,
 		input:             ti,
 		portInput:         pi,
 		viewport:          vp,
@@ -425,6 +445,8 @@ func InitialModel(version string) MainModel {
 		sortContainerDesc: false,
 		sortLockCol:       "pid",
 		sortLockDesc:      false,
+		sortDownCol:       "ended",
+		sortDownDesc:      true,
 		version:           version,
 		refreshEvery:      refreshInterval,
 	}
@@ -460,6 +482,7 @@ func (m *MainModel) syncTableStyles() {
 	m.portTable.SetStyles(list)
 	m.containerTable.SetStyles(list)
 	m.lockTable.SetStyles(list)
+	m.downTable.SetStyles(list)
 	m.portDetailTable.SetStyles(side)
 }
 

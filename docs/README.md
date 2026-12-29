@@ -56,8 +56,8 @@ playground links to it from the scenario picker and the welcome text.
   else dims — the text says the chain, the map shows it. Nodes and the legend
   (pid 1 / listener / process / warning) are both clickable.
 - **Interactive TUI.** `witr` with no arguments opens a live dashboard
-  (Processes / Ports / Containers / Locks, where `a` adds open files) with an
-  ancestry side-panel — the same shape as witr's real bubbletea TUI.
+  (Processes / Ports / Containers / Locks, where `a` adds open files, and Down)
+  with an ancestry side-panel — the same shape as witr's real bubbletea TUI.
 - **In 17 languages.** The playground's own text (the page, the tutorial, the
   help list and its notes) follows the browser's language, with a picker in
   the top bar. What a real machine prints stays in English. See
@@ -73,6 +73,9 @@ The whole point is that the playground never lies about what witr prints.
   Linux for a user who isn't root, with one deliberate exception: every
   process's ports and open files are visible, as root would see them, so each
   story can be traced to its owner.
+- `js/ending.js` is the same for what isn't running: `witr down`, and a lookup
+  of something that has ended. A world's `endings` are what the system would
+  have on record of it.
 - `fixtures/gen/` is a small Go program that renders **golden fixtures with
   witr's own code** for both worlds: text, colour and `--json` for every view,
   `witr all`, and exit codes. Help texts and usage errors come from running

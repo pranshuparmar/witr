@@ -603,6 +603,7 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui-r.t-attached { grid-template-columns: 72px 110px 96px minmax(120px, 1fr); }
 .tui-r.t-containers { grid-template-columns: 112px 168px 78px 200px 150px 150px minmax(150px, 1fr); }
 .tui-r.t-locks { grid-template-columns: 66px 150px 90px 84px 1fr; }
+.tui-r.t-down { grid-template-columns: 100px 210px 90px 90px minmax(240px, 1fr); }
 .tui-num { text-align: right; }
 .tui-empty { color: var(--t-dim); padding: 12px 2px; }
 /* side pane (ancestry tree) */

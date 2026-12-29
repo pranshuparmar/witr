@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -36,6 +37,8 @@ func TestJSONContract(t *testing.T) {
 	contractFill(reflect.ValueOf(&r).Elem())
 	var cm model.ContainerMatch
 	contractFill(reflect.ValueOf(&cm).Elem())
+	var down model.DownReport
+	contractFill(reflect.ValueOf(&down).Elem())
 	target := model.Target{Type: model.TargetName, Value: "x"}
 
 	// A snapshot whose --summary --tree has every kind of node: a root that
@@ -45,6 +48,7 @@ func TestJSONContract(t *testing.T) {
 	contractFill(reflect.ValueOf(&snap).Elem())
 	base := snap.Results[0]
 	base.AlsoMatched, base.MatchedBy, base.MatchedArgument, base.NearMatches = nil, "", "", nil // witr all explains each match itself
+	base.LastExit = nil                                                                         // nor does it look for the runs before
 	result := func(chain ...int) model.Result {
 		r := base
 		r.Ancestry = nil
@@ -77,6 +81,10 @@ func TestJSONContract(t *testing.T) {
 		{"failed lookup of a name some processes mention", func() (string, error) {
 			return jsonMatchEntry(target, "error", nil, []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}), nil
 		}},
+		{"failed lookup, with why it isn't running", func() (string, error) {
+			return output.EndingsJSON(target, "error", []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, ending.Report{Endings: down.Down, Notes: down.Notes})
+		}},
+		{"witr down --json", func() (string, error) { return output.DownToJSON(down) }},
 		{"ambiguous process", func() (string, error) {
 			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}, []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}), nil
 		}},

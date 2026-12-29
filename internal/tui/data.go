@@ -18,6 +18,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/reflow/wrap"
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	"github.com/pranshuparmar/witr/internal/proc"
@@ -87,6 +88,8 @@ func (m *MainModel) startScan(t tab) tea.Cmd {
 		return refreshContainers(s.started)
 	case tabLocks:
 		return refreshLocks(s.started, m.showAllFiles, m.fileTarget())
+	case tabDown:
+		return refreshDown(s.started)
 	}
 	return nil
 }
@@ -405,6 +408,7 @@ func (m *MainModel) openDetail(fetch tea.Cmd) tea.Cmd {
 	m.state = stateDetail
 	m.selectedDetail = nil
 	m.selectedContainer = nil
+	m.selectedEnding = nil
 	m.detailFocus = focusDetail
 	m.viewport.GotoTop()
 	m.envViewport.GotoTop()
@@ -416,13 +420,20 @@ func (m *MainModel) closeDetail() {
 	m.state = stateList
 	m.selectedDetail = nil
 	m.selectedContainer = nil
+	m.selectedEnding = nil
 	m.detailFocus = focusDetail
 }
 
 // envFocused reports whether the keys scroll a process detail's environment
-// pane. A container's detail has only the one pane.
+// pane.
 func (m MainModel) envFocused() bool {
-	return m.detailFocus == focusEnv && m.selectedContainer == nil
+	return m.detailFocus == focusEnv && !m.onePane()
+}
+
+// onePane reports whether the detail view has only the one pane: a
+// container's, and that of what isn't running.
+func (m MainModel) onePane() bool {
+	return m.selectedContainer != nil || m.selectedEnding != nil
 }
 
 // selectedPortProtocol returns the protocol family of the selected Ports-tab
@@ -1128,6 +1139,11 @@ func (m *MainModel) updateDetailViewport() {
 			m.viewport.SetWidth(max(1, detailViewWidth-4))
 		}
 		output.RenderStandard(&b, *m.selectedDetail, !noColor, true)
+	case m.selectedEnding != nil:
+		if w := m.width - 6; w > 0 {
+			m.viewport.SetWidth(w)
+		}
+		output.RenderEnding(&b, m.selectedEnding.Name, ending.Report{Endings: []model.Ending{*m.selectedEnding}}, !noColor, true)
 	case m.selectedContainer != nil:
 		// Container detail occupies the full width — no env pane to share with.
 		if w := m.width - 6; w > 0 {

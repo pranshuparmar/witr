@@ -4,7 +4,7 @@ Why is this running?
 
 ### Synopsis
 
-witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
+witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it. When it isn't running, witr explains how it ended and what ended it.
 
 ```
 witr [process name...] [flags]
@@ -71,6 +71,9 @@ witr [process name...] [flags]
   witr all --summary
   witr all nginx
 
+  # What failed, crashed or was killed, and why (see witr down --help)
+  witr down
+
 ```
 
 ### Options
@@ -98,6 +101,7 @@ witr [process name...] [flags]
 
 * [witr all](witr_all.md)	 - Explain every running process, or every one that matches
 * [witr completion](witr_completion.md)	 - Generate the autocompletion script for the specified shell
+* [witr down](witr_down.md)	 - Explain what isn't running: what failed, crashed or was killed
 * [witr mcp](witr_mcp.md)	 - Let an AI app ask witr, over the Model Context Protocol (MCP)
 * [witr skill](witr_skill.md)	 - Print the guide that teaches an AI agent to use witr
 

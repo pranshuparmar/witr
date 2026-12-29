@@ -155,6 +155,40 @@
       "pid": 3141
     }
   ],
+  "endings": [
+    {
+      "type": "container", "manager": "docker", "name": "expense-manager-worker-1", "description": "expense-manager-worker:1.4.2",
+      "file": "/srv/expense-manager/docker-compose.yml", "state": "killed",
+      "chain": [ { "what": "it went over its memory limit of 256 MB" }, { "program": "the kernel", "what": "killed celery" } ],
+      "command": "celery", "cmdline": "celery -A app.tasks worker --concurrency 4",
+      "startedAgo": 432000, "endedAgo": 7985.4, "exitCode": 137, "signal": "SIGKILL", "outOfMemory": true,
+      "lastOutput": [
+        "[INFO/MainProcess] Task app.tasks.export_year[5d0c] received",
+        "[INFO/ForkPoolWorker-2] export_year: loading 1841220 rows"
+      ],
+      "starts": [ "by hand: docker start expense-manager-worker-1" ], "logs": "docker logs expense-manager-worker-1",
+      "container": { "runtime": "docker", "status": "Exited (137) 2 hours ago", "image": "expense-manager-worker:1.4.2", "composeProject": "expense-manager", "composeService": "worker" }
+    },
+    {
+      "type": "systemd", "name": "certbot.service", "description": "Certbot", "file": "/lib/systemd/system/certbot.service", "state": "failed",
+      "chain": [ { "program": "nginx", "pid": 1201, "what": "holds port 80" }, { "program": "certbot", "pid": 21877, "what": "exited with code 1" } ],
+      "pid": 21877, "command": "certbot", "cmdline": "/usr/bin/python3 /usr/bin/certbot -q renew --no-random-sleep-on-renew",
+      "startedAgo": 20412.913, "endedAgo": 20409.5, "exitCode": 1,
+      "lastOutput": [
+        "Failed to renew certificate webbox.example.com with error: Could not bind TCP port 80 because it is already in use by another process on this system (such as a web server). Please stop the program in question and then try again.",
+        "All renewals failed. The following certificates could not be renewed:",
+        "  /etc/letsencrypt/live/webbox.example.com/fullchain.pem (failure)",
+        "1 renew failure(s), 0 parse failure(s)"
+      ],
+      "starts": [ "on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h" ], "logs": "journalctl -u certbot.service"
+    },
+    {
+      "type": "unknown", "name": "convert-im6.q16", "state": "crashed", "under": "session-198.scope",
+      "chain": [ { "program": "convert-im6.q16", "pid": 19344, "what": "crashed with SIGSEGV" } ],
+      "pid": 19344, "command": "convert-im6.q16", "cmdline": "convert scan-0412.tiff -resize 1600x scan-0412.webp", "user": "deploy",
+      "endedAgo": 93720.02, "signal": "SIGSEGV", "report": "/var/crash/_usr_bin_convert-im6.q16.1000.crash"
+    }
+  ],
   "locks": [
     { "pid": 33871, "process": "unattended-upgr", "path": "/var/lib/dpkg/lock-frontend", "type": "FLOCK", "mode": "WRITE" },
     { "pid": 33871, "process": "unattended-upgr", "path": "/var/lib/dpkg/lock", "type": "POSIX", "mode": "WRITE" },

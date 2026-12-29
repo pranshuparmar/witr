@@ -138,6 +138,8 @@ func (m MainModel) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleContainerList(msg)
 	case lockListMsg:
 		return m.handleLockList(msg)
+	case downListMsg:
+		return m.handleDownList(msg)
 	case treeMsg:
 		return m.handleTree(msg)
 	case detailReply:
@@ -158,7 +160,7 @@ func (m MainModel) handleTick(msg tickMsg) (tea.Model, tea.Cmd) {
 		cmd = m.refreshProcesses()
 		// The process list is quick; the tab's own scan may not be, so it
 		// isn't started again while one is running.
-		if t := m.activeTab; t != tabProcesses && !m.scanRunning(t) {
+		if t := m.activeTab; t != tabProcesses && !m.scanRunning(t) && !(t == tabDown && time.Since(m.downRead) < downEvery) {
 			cmd = tea.Batch(cmd, m.startScan(t))
 		}
 	}
@@ -273,7 +275,8 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Tabs. X ranges are inactiveTabStyle widths: "1. Processes"=14,
-	// "2. Ports"=10, "3. Containers"=15, "4. Locks"=10 (inc. 1ch padding).
+	// "2. Ports"=10, "3. Containers"=15, "4. Locks"=10,
+	// "5. Down"=9 (inc. 1ch padding).
 	if msg.Y == 1 && isClick {
 		if msg.X >= 8 && msg.X < 22 { // "1. Processes"
 			if m.activeTab != tabProcesses {
@@ -295,6 +298,11 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 				cmd := m.showTab(tabLocks)
 				return m, cmd
 			}
+		} else if x := 47 + locksTabWidth; msg.X >= x && msg.X < x+9 { // "5. Down"
+			if m.activeTab != tabDown {
+				cmd := m.showTab(tabDown)
+				return m, cmd
+			}
 		}
 	}
 
@@ -309,6 +317,8 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.containerInput.Focus()
 		case tabLocks:
 			m.lockInput.Focus()
+		case tabDown:
+			m.downInput.Focus()
 		}
 		return m, nil
 	}
@@ -332,6 +342,8 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m.handleContainerAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
 		case tabLocks:
 			return m.handleLockAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
+		case tabDown:
+			return m.handleDownAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
 		}
 	}
 	return m, nil
@@ -505,6 +517,8 @@ func (m MainModel) scrollWheel(msg tea.Mouse, rows int) (tea.Model, tea.Cmd) {
 		return m.handleContainerAreaMouse(msg, contentX, false, rows, false)
 	case tabLocks:
 		return m.handleLockAreaMouse(msg, contentX, false, rows, false)
+	case tabDown:
+		return m.handleDownAreaMouse(msg, contentX, false, rows, false)
 	}
 	return m, nil
 }
@@ -562,6 +576,9 @@ func (m MainModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if locksTabEnabled && !m.searchFocused() {
 			return m.switchTab(tabLocks)
 		}
+	}
+	if msg.String() == downKey && !m.searchFocused() {
+		return m.switchTab(tabDown)
 	}
 
 	if m.state == stateList {
@@ -707,6 +724,16 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	lockCols[4].Width = 10
 	fitColumns(lockCols, availableWidth, 4, []colMin{{1, 10}}, nil) // Process
 	m.lockTable.SetColumns(lockCols)
+
+	m.downTable.SetWidth(availableWidth)
+	m.fitDownTable()
+	downCols := m.getDownColumns()
+	downCols[4].Width = 40
+	fitColumns(downCols, availableWidth, 4,
+		[]colMin{{3, 9}, {1, 14}, {4, 20}}, // Source, Name, the reason
+		[]int{3})                           // Source
+	m.downTable.SetColumns(downCols)
+	m.updateDownTable() // its reasons are cut to the width
 
 	vpHeight := msg.Height - 9
 	if vpHeight < 0 {
@@ -914,9 +941,17 @@ func (m MainModel) handleLockList(msg lockListMsg) (tea.Model, tea.Cmd) {
 // leaves, so the frame never cuts a row of it. Resizing a table renders its
 // rows, so it's done only when the height changes.
 func (m *MainModel) fitLockTable() {
-	if h := max(1, m.lockRows-(m.noteLines()-1)); h != m.lockHeight {
+	if h := max(1, m.lockRows-(m.noteLines(m.lockNote)-1)); h != m.lockHeight {
 		m.lockTable.SetHeight(h)
 		m.lockHeight = h
+	}
+}
+
+// fitDownTable does the same for the Down table.
+func (m *MainModel) fitDownTable() {
+	if h := max(1, m.lockRows-(m.noteLines(m.downNote())-1)); h != m.downHeight {
+		m.downTable.SetHeight(h)
+		m.downHeight = h
 	}
 }
 
@@ -963,7 +998,7 @@ func (m MainModel) handleDetailReply(msg detailReply) (tea.Model, tea.Cmd) {
 
 func (m MainModel) handleResult(msg model.Result) (tea.Model, tea.Cmd) {
 	m.selectedDetail = &msg
-	m.selectedContainer = nil
+	m.selectedContainer, m.selectedEnding = nil, nil
 	m.updateDetailViewport()
 	m.updateEnvViewport()
 	return m, nil
@@ -1006,9 +1041,9 @@ func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
 }
 
 func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick bool, wheel int) (tea.Model, tea.Cmd) {
-	// Container detail has a single full-width viewport — no env pane,
-	// so the wheel goes straight to m.viewport.
-	if m.selectedContainer != nil {
+	// A container's detail, or an ending's, has a single full-width viewport —
+	// no env pane, so the wheel goes straight to m.viewport.
+	if m.onePane() {
 		var cmd tea.Cmd
 		detailMsg := msg
 		detailMsg.Y -= 3
@@ -1337,6 +1372,9 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		if m.activeTab == tabDown {
+			return m.openDown()
+		}
 		if m.activeTab == tabContainers {
 			cursor := m.containerTable.Cursor()
 			if cursor >= 0 && cursor < len(m.filteredContainers) {
@@ -1381,7 +1419,7 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		// Tabs without a side panel — these keys are no-ops there.
-		if m.activeTab == tabContainers || m.activeTab == tabLocks {
+		if m.activeTab == tabContainers || m.activeTab == tabLocks || m.activeTab == tabDown {
 			return m, nil
 		}
 		if msg.String() == "tab" || msg.String() == "right" || msg.String() == "l" || msg.String() == "L" {
@@ -1472,6 +1510,8 @@ func (m MainModel) moveSelection(steps int) (MainModel, tea.Cmd) {
 			move(&m.containerTable)
 		case tabLocks:
 			move(&m.lockTable)
+		case tabDown:
+			move(&m.downTable)
 		default:
 			prev := m.portTable.Cursor()
 			move(&m.portTable)
@@ -1519,7 +1559,7 @@ func (m MainModel) actionActive() bool {
 
 // searchFocused reports whether one of the search boxes has the keyboard.
 func (m MainModel) searchFocused() bool {
-	return m.input.Focused() || m.portInput.Focused() || m.containerInput.Focused() || m.lockInput.Focused()
+	return m.input.Focused() || m.portInput.Focused() || m.containerInput.Focused() || m.lockInput.Focused() || m.downInput.Focused()
 }
 
 // blurSearch takes the keyboard away from every search box.
@@ -1528,6 +1568,7 @@ func (m *MainModel) blurSearch() {
 	m.portInput.Blur()
 	m.containerInput.Blur()
 	m.lockInput.Blur()
+	m.downInput.Blur()
 }
 
 // openActionMenu opens the action menu for a snapshot of p. witr's own
@@ -1816,12 +1857,12 @@ func (m MainModel) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.detailFocus = focusDetail
 		return m, nil
 	case "right", "l", "L":
-		if m.selectedContainer == nil {
+		if !m.onePane() {
 			m.detailFocus = focusEnv
 		}
 		return m, nil
 	case "tab", "shift+tab":
-		if m.detailFocus == focusDetail && m.selectedContainer == nil {
+		if m.detailFocus == focusDetail && !m.onePane() {
 			m.detailFocus = focusEnv
 		} else {
 			m.detailFocus = focusDetail
@@ -1865,6 +1906,8 @@ func (m *MainModel) searchInput() *textInput {
 	switch m.activeTab {
 	case tabLocks:
 		return &m.lockInput
+	case tabDown:
+		return &m.downInput
 	case tabContainers:
 		return &m.containerInput
 	case tabPorts:
@@ -1899,6 +1942,9 @@ func (m MainModel) editSearch(msg tea.Msg) (MainModel, tea.Cmd) {
 	case tabContainers:
 		m.containerTable.SetRows(nil)
 		m.updateContainerTable()
+	case tabDown:
+		m.downTable.SetRows(nil)
+		m.updateDownTable()
 	case tabPorts:
 		m.exactPort = false
 		m.portTable.SetRows(nil)
@@ -2008,6 +2054,13 @@ func (m MainModel) handleSortKey(msg tea.KeyPressMsg) (MainModel, tea.Cmd, bool)
 			return m, nil, true
 		}
 
+	case tabDown:
+		col := map[string]string{"t": "ended", "n": "name", "s": "state", "r": "source"}[strings.ToLower(msg.String())]
+		if col != "" {
+			m.sortDownBy(col)
+			return m, nil, true
+		}
+
 	case tabContainers:
 		newCol := ""
 		switch msg.String() {
@@ -2074,6 +2127,9 @@ func (m MainModel) handleListNavKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		} else if m.activeTab == tabLocks {
 			m.lockTable, cmd = m.lockTable.Update(msg)
+			return m, cmd
+		} else if m.activeTab == tabDown {
+			m.downTable, cmd = m.downTable.Update(msg)
 			return m, cmd
 		} else {
 			prevSelected := m.portTable.Cursor()

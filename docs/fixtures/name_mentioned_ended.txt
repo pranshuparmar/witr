@@ -1,0 +1,19 @@
+Target      : expense
+
+Not Running : expense-manager-worker-1 [killed]
+Description : expense-manager-worker:1.4.2
+Command     : celery -A app.tasks worker --concurrency 4
+Started     : 5 days ago (Fri 2026-12-18 10:52:49 +00:00)
+Ended       : 2 hours ago (Wed 2026-12-23 08:39:43 +00:00), after 4 days
+
+Why It Isn't Running :
+  it went over its memory limit of 256 MB → the kernel killed celery
+
+Source      : expense-manager-worker-1 (docker)
+Compose File : /srv/expense-manager/docker-compose.yml
+Starts      : by hand: docker start expense-manager-worker-1
+Logs        : docker logs expense-manager-worker-1
+
+Last Output :
+  [INFO/MainProcess] Task app.tasks.export_year[5d0c] received
+  [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows

@@ -38,9 +38,9 @@ ${bidi(t('Everything here runs against a {start}simulated{end} machine — nothi
 ${bidi(t('Type {cmd} to start, or open the tutorial with the Tutorial button at the top.', { cmd: c('witr node') }))}`;
 }
 
-// witr --help and witr all --help, exactly as cobra prints them;
+// witr --help, witr all --help and witr down --help, exactly as cobra prints them;
 // scripts/check-fixtures.mjs compares them with docs/fixtures/help_*.txt.
-export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
+export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it. When it isn't running, witr explains how it ended and what ended it.
 
 Usage:
   witr [process name...] [flags]
@@ -105,10 +105,14 @@ Examples:
   witr all --summary
   witr all nginx
 
+  # What failed, crashed or was killed, and why (see witr down --help)
+  witr down
+
 
 Available Commands:
   all         Explain every running process, or every one that matches
   completion  Generate the autocompletion script for the specified shell
+  down        Explain what isn't running: what failed, crashed or was killed
   help        Help about any command
   mcp         Let an AI app ask witr, over the Model Context Protocol (MCP)
   skill       Print the guide that teaches an AI agent to use witr
@@ -245,6 +249,35 @@ Flags:
   -h, --help   help for mcp
 `,
 };
+export const WITR_DOWN_HELP = `witr down lists what ended since the system started without anyone asking for it, and isn't running now: services that failed, programs that crashed or were killed, containers that exited with an error. For each it says why, from what the system has on record. witr <name> explains one of them in full.
+
+Usage:
+  witr down [flags]
+
+Examples:
+
+  # What failed, crashed or was killed since the system started
+  witr down
+
+  # Only the last hour
+  witr down --since 1h
+
+  # One line each
+  witr down --short
+
+  # Why one of them isn't running, in full
+  witr nginx
+
+
+Flags:
+      --force-color    colorize output even in a pipe or a file
+  -h, --help           help for down
+      --json           show result as JSON
+      --no-color       disable colorized output
+  -s, --short          show one line each
+      --since string   only what ended at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)
+      --verbose        show more of each program's last output
+`;
 
 // witr help completion (= witr completion --help), its shells' help, and witr
 // help help, as cobra prints them.
@@ -563,7 +596,11 @@ export class Shell {
     }
     if (parsed.command === 'completion') return this.completion(parsed.args, flags, parsed.shell);
     if (OUTSIDE_HELP[parsed.command]) return this.outside(parsed.command, parsed.args, flags);
-    if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
+    if (flags.help) return { output: { all: WITR_ALL_HELP, down: WITR_DOWN_HELP }[parsed.command] || WITR_HELP, exit: 0 };
+    if (parsed.command === 'down') {
+      const { text, exit } = this.engine.runDown(parsed, this.version);
+      return { output: text, exit };
+    }
     if (parsed.command === 'all') {
       const { text, exit, pids } = this.engine.runAll(parsed, this.version, this.cwd);
       return { output: text, exit, pids };
@@ -629,6 +666,7 @@ export class Shell {
     const shells = ['bash', 'zsh', 'fish', 'powershell'];
     if (args.length === 0) return { output: WITR_HELP, exit: 0 };
     if (topic === 'all') return { output: WITR_ALL_HELP, exit: 0 };
+    if (topic === 'down') return { output: WITR_DOWN_HELP, exit: 0 };
     if (topic === 'help') return { output: HELP_HELP, exit: 0 };
     if (topic === 'completion') return { output: COMPLETION_HELP, exit: 0 };
     if (Object.hasOwn(OUTSIDE_HELP, topic)) return { output: OUTSIDE_HELP[topic], exit: 0 };

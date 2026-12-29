@@ -1,0 +1,20 @@
+Down        : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+expense-manager-worker-1 [killed] docker · 2 hours ago
+  it went over its memory limit of 256 MB → the kernel killed celery
+  │ [INFO/MainProcess] Task app.tasks.export_year[5d0c] received
+  │ [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+
+certbot.service [failed] systemd · 5 hours ago
+  nginx (pid 1201) holds port 80 → certbot (pid 21877) exited with code 1
+  │ Failed to renew certificate webbox.example.com with error: Could not bind TCP port 80 because it is already in use by another process on this system (such as a web server). Please stop the program in question and then try again.
+  │ All renewals failed. The following certificates could not be renewed:
+  │   /etc/letsencrypt/live/webbox.example.com/fullchain.pem (failure)
+  │ 1 renew failure(s), 0 parse failure(s)
+
+convert-im6.q16 [crashed] · 1 day ago
+  convert-im6.q16 (pid 19344) crashed with SIGSEGV
+  command convert scan-0412.tiff -resize 1600x scan-0412.webp
+  ran under session-198.scope
+
+Total       : 3 down since the system started

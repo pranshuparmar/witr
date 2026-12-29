@@ -1,0 +1,16 @@
+[94mDown[0m        : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+[92mexpense-manager-worker-1[0m [91m[killed][0m [90mdocker[0m [90m· 2 hours ago[0m
+  [93mit went over its memory limit of 256 MB[0m [95m→[0m the kernel [91mkilled celery[0m
+  [90m│[0m [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+
+[92mcertbot.service[0m [91m[failed][0m [90msystemd[0m [90m· 5 hours ago[0m
+  nginx ([90mpid 1201[0m) holds port 80[0m [95m→[0m certbot ([90mpid 21877[0m) [91mexited with code 1[0m
+  [90m│[0m Failed to renew certificate webbox.example.com with error: Could not bind TCP port 80 because it is already in use by another process on this system (such as a web server). Please stop the program in question and then try again.
+
+[92mconvert-im6.q16[0m [91m[crashed][0m [90m· 1 day ago[0m
+  convert-im6.q16 ([90mpid 19344[0m) [91mcrashed with SIGSEGV[0m
+  [90mcommand[0m convert scan-0412.tiff -resize 1600x scan-0412.webp
+  [90mran under[0m session-198.scope
+
+[94mTotal[0m       : 3 down since the system started

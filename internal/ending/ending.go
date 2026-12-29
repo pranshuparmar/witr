@@ -1,0 +1,442 @@
+// Package ending explains what isn't running: how the last run of a service,
+// job, container or process ended, who or what ended it, and what keeps it
+// from running now. It keeps no records of its own. All of it is what the
+// system already has: launchd's log and crash reports, systemd and its
+// journal, the kernel's messages, the service manager's and event log's
+// entries, and what the container runtimes say.
+package ending
+
+import (
+	"cmp"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/target"
+	"github.com/pranshuparmar/witr/pkg/model"
+)
+
+// Report is what a search found.
+type Report struct {
+	// Endings are what matches and isn't running, the best match first.
+	Endings []model.Ending
+	// Notes say what couldn't be read, and might hold more.
+	Notes []string
+}
+
+// found is one thing that matches a search and isn't running.
+type found struct {
+	model.Ending
+	// match is how well it matches: matchNone, …, matchExact.
+	match int
+	// container is its ID, for a container.
+	container string
+	// loaded is whether its manager has it and may start it: a job that
+	// launchd has loaded, rather than one that was unloaded.
+	loaded bool
+	// other is when the manager's log has another end of it than the one the
+	// manager remembers, whose own time isn't on record.
+	other time.Time
+	// more reads the details that take longer, for the ones that are shown
+	// in full.
+	more func(*model.Ending)
+}
+
+// How well a name matches what was asked for.
+const (
+	matchNone = iota
+	matchPart // a word of the name starts with it
+	matchWord // it's a whole word of the name
+	matchExact
+)
+
+// search is what to look for: a name or a PID; or with neither, everything
+// that ended badly since a time.
+type search struct {
+	name  string
+	exact bool
+	pid   int
+	since time.Time
+}
+
+func (s search) everything() bool { return s.name == "" && s.pid == 0 }
+
+// matches is how well the best of names matches the name searched for.
+func (s search) matches(names ...string) int {
+	best := matchNone
+	for _, n := range names {
+		best = max(best, matchName(s.name, n, s.exact))
+	}
+	return best
+}
+
+// matchName is how well name matches, as witr ranks the names of what runs
+// (target.NameFit). What only has the query inside a word isn't meant: "node"
+// isn't com.apple.ionodecache.
+func matchName(query, name string, exact bool) int {
+	q := strings.TrimSpace(query)
+	switch {
+	case q == "" || name == "":
+		return matchNone
+	case strings.EqualFold(q, name):
+		return matchExact
+	case exact:
+		return matchNone
+	}
+	switch target.NameFit(name, q) {
+	case target.IsName:
+		return matchExact
+	case target.NameWord:
+		return matchWord
+	case target.NameStart:
+		return matchPart
+	}
+	return matchNone
+}
+
+// Find explains why nothing that t names is running. With nothing on record,
+// the report is empty.
+func Find(t model.Target, exact bool) Report {
+	switch t.Type {
+	case model.TargetName:
+		return allEndings(search{name: strings.TrimSpace(t.Value), exact: exact}).report(maxFull, procpkg.BootTime())
+	case model.TargetPID:
+		pid, err := strconv.Atoi(t.Value)
+		if err != nil || pid <= 0 {
+			return Report{}
+		}
+		return systemEndings(search{pid: pid}).report(1, procpkg.BootTime())
+	case model.TargetPort:
+		port, err := strconv.Atoi(t.Value)
+		if err != nil {
+			return Report{}
+		}
+		return portEndings(port).report(maxFull, procpkg.BootTime())
+	case model.TargetContainer:
+		return containerEndings(search{name: strings.TrimSpace(t.Value), exact: exact}).report(maxFull, procpkg.BootTime())
+	}
+	return Report{}
+}
+
+// allEndings searches the system and the container runtimes, both at once,
+// since either can take a second to answer.
+func allEndings(s search) results {
+	containers := make(chan results, 1)
+	go func() { containers <- containerEndings(s) }()
+	r := systemEndings(s)
+	return r.with(<-containers)
+}
+
+// Down explains everything that ended since a time without anyone asking for
+// it, and isn't running now: services that failed, programs that crashed or
+// were killed, containers that exited with an error.
+func Down(since time.Time) Report {
+	booted := procpkg.BootTime()
+	if since.IsZero() {
+		since = booted
+	}
+	s := search{since: since}
+	r := allEndings(s)
+	r.found = slices.DeleteFunc(r.found, func(f found) bool {
+		return !f.State.Bad() || !endedSince(f.Ending, since, booted) && !f.other.After(since)
+	})
+	slices.SortStableFunc(r.found, func(a, b found) int { return b.EndedAt.Compare(a.EndedAt) })
+	r.found = onePerProgram(r.found)
+	full := make([]model.Ending, len(r.found))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 6)
+	for i, f := range r.found {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			full[i] = f.full()
+		}()
+	}
+	wg.Wait()
+	// The details may show that somebody asked for it after all.
+	full = slices.DeleteFunc(full, func(e model.Ending) bool { return !e.State.Bad() })
+	return Report{Endings: full, Notes: r.notes}
+}
+
+// maxAlike is how many crashes of node, python and the like are listed by
+// themselves when nothing on record says what each of them ran.
+const maxAlike = 3
+
+// onePerProgram keeps the last of a program's crashes, the newest first in
+// ends: one that crashes again and again is one thing that's down. For one that
+// runs others (node), that takes its command line. Without it, two may have
+// been different programs, so that a few are kept, the last with a note that
+// names the rest.
+func onePerProgram(ends []found) []found {
+	kept := map[string][]int{} // where a program's crashes are in out
+	rest := map[string][]string{}
+	var out []found
+	for _, f := range ends {
+		if f.Type != model.SourceUnknown {
+			out = append(out, f)
+			continue
+		}
+		program, most := programOf(f.Ending), 1
+		if procpkg.RunsAnything(f.Name) && (f.Cmdline == "" || strings.EqualFold(baseName(f.Cmdline), f.Command)) { // Windows has its path
+			most = maxAlike
+		}
+		if len(kept[program]) < most {
+			kept[program] = append(kept[program], len(out))
+			out = append(out, f)
+		} else if most > 1 {
+			rest[program] = append(rest[program], "pid "+itoa(f.PID)+", "+agoText(f.EndedAt))
+		}
+	}
+	for program, others := range rest {
+		e := &out[kept[program][maxAlike-1]].Ending
+		note := itoa(len(others)) + " more " + e.Name + " ended badly before it (" + strings.Join(others[:min(len(others), maxAlike)], "; ")
+		if len(others) > maxAlike {
+			note += "; …"
+		}
+		e.Notes = append(slices.Clone(e.Notes), note+"); nothing on record says what each of them ran")
+	}
+	return out
+}
+
+// endedSince reports whether e ended since a time. One whose end isn't on
+// record counts as long as that covers the whole time the system has been up,
+// and one that's between two runs always does.
+func endedSince(e model.Ending, since, booted time.Time) bool {
+	switch {
+	case e.State == model.EndRestarting:
+		return true
+	case e.EndedAt.IsZero():
+		return !since.After(booted.Add(time.Second))
+	}
+	return !e.EndedAt.Before(since.Add(-time.Second))
+}
+
+// maxFull is how many of a search's findings get all their details.
+const maxFull = 3
+
+// results is what one part of the system has on a search.
+type results struct {
+	found []found
+	notes []string
+}
+
+// with adds what the container runtimes have: a process the kernel killed in
+// one of those containers is that container's to explain.
+func (r results) with(o results) results {
+	for _, c := range o.found {
+		if c.container != "" {
+			r.found = slices.DeleteFunc(r.found, func(f found) bool {
+				d := f.EndedAt.Sub(c.EndedAt)
+				return strings.Contains(f.Under, c.container) ||
+					f.Type == model.SourceUnknown && f.State == model.EndCrashed && c.State == model.EndCrashed && f.Signal == c.Signal && -2*time.Second < d && d < 2*time.Second
+			})
+		}
+	}
+	return results{append(r.found, o.found...), append(r.notes, o.notes...)}
+}
+
+// report ranks what was found, and completes the first full of them. booted is
+// when the system started.
+func (r results) report(full int, booted time.Time) Report {
+	slices.SortStableFunc(r.found, func(a, b found) int {
+		return cmp.Or(
+			-cmp.Compare(a.match, b.match),
+			-cmp.Compare(a.weight(booted), b.weight(booted)),
+			b.EndedAt.Compare(a.EndedAt),
+			cmp.Compare(a.Name, b.Name),
+		)
+	})
+	out := Report{Notes: r.notes}
+	for i, f := range r.found {
+		if i < full {
+			out.Endings = append(out.Endings, f.full())
+		} else {
+			out.Endings = append(out.Endings, f.Ending)
+		}
+	}
+	return out
+}
+
+// weight ranks things that match a name equally well: one that ended badly
+// since the system started is more likely the one meant than one that waits to
+// be started, and that more than one its manager no longer has, or that ended
+// before.
+func (f found) weight(booted time.Time) int {
+	switch s := f.State; {
+	case s.Bad() && (f.EndedAt.IsZero() || !f.EndedAt.Before(booted)):
+		return 4
+	case f.loaded:
+		return 3
+	case s.Bad(), s == model.EndStopped, s == model.EndExited:
+		return 2
+	case s == model.EndDisabled:
+		return 1
+	}
+	return 0
+}
+
+// full is the finding with all its details.
+func (f found) full() model.Ending {
+	e := f.Ending
+	if f.more != nil {
+		f.more(&e)
+	}
+	e.LastOutput = lastOutput(e.LastOutput)
+	addObstacle(&e)
+	return e
+}
+
+// step is a program that did something.
+func step(program string, pid int, what string) model.EndStep {
+	return model.EndStep{Program: program, PID: pid, What: what}
+}
+
+// happened is a step with no program to name.
+func happened(what string) model.EndStep { return model.EndStep{What: what} }
+
+// exitText says how a program that exited with code ended. Shells and
+// container runtimes report a signal as 128 and its number.
+func exitText(code int) string {
+	s := "exited with code " + strconv.Itoa(code)
+	if sig := signalOf(code - 128); sig != "" {
+		s += ", as after " + sig
+	}
+	return s
+}
+
+// signalOf names the signals that end programs, whose numbers are the same
+// everywhere; "" for any other.
+func signalOf(n int) string {
+	switch n {
+	case 1:
+		return "SIGHUP"
+	case 2:
+		return "SIGINT"
+	case 3:
+		return "SIGQUIT"
+	case 4:
+		return "SIGILL"
+	case 5:
+		return "SIGTRAP"
+	case 6:
+		return "SIGABRT"
+	case 8:
+		return "SIGFPE"
+	case 9:
+		return "SIGKILL"
+	case 11:
+		return "SIGSEGV"
+	case 13:
+		return "SIGPIPE"
+	case 14:
+		return "SIGALRM"
+	case 15:
+		return "SIGTERM"
+	}
+	return ""
+}
+
+// ownFault reports whether sig is one that a program brings on itself.
+func ownFault(sig string) bool {
+	switch sig {
+	case "SIGILL", "SIGTRAP", "SIGABRT", "SIGFPE", "SIGBUS", "SIGSEGV", "SIGSYS", "SIGEMT", "SIGXCPU", "SIGXFSZ":
+		return true
+	}
+	return false
+}
+
+// baseName is the last part of a program's path.
+func baseName(p string) string {
+	if p == "" {
+		return ""
+	}
+	return path.Base(strings.ReplaceAll(p, `\`, "/"))
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// running are the processes that run now, by name (plainName).
+type running map[string][]model.Process
+
+// plainName is a program's name in lower case, that of an interpreter without
+// its version: what one record calls python3.12 is python3 in another.
+func plainName(name string) string {
+	name = strings.ToLower(name)
+	if procpkg.RunsAnything(name) {
+		name = strings.TrimRight(strings.TrimSuffix(name, ".exe"), "0123456789.-")
+	}
+	return name
+}
+
+func runningNow(list []model.Process) running {
+	r := running{}
+	for _, p := range list {
+		name := plainName(p.Command)
+		r[name] = append(r[name], p)
+	}
+	return r
+}
+
+// again reports whether the program called name, which ended at a time, runs
+// again: one of its name has started since. One that ran before that is
+// another. So is, for a program that runs whatever it's told to (node, java, a
+// shell), one with another command line; unsure says that this can't be
+// compared, as only some systems record what the one that ended was told.
+func (r running) again(name, cmdline string, ended time.Time) (again, unsure bool) {
+	for _, p := range r[plainName(name)] {
+		switch {
+		case !p.StartedAt.IsZero() && p.StartedAt.Before(ended.Add(-clockSteps)):
+		case !procpkg.RunsAnything(name):
+			return true, false
+		case cmdline == "" || p.Cmdline == "":
+			unsure = true
+		case plainCommand(cmdline) == plainCommand(p.Cmdline):
+			return true, false
+		}
+	}
+	return false, unsure
+}
+
+// clockSteps is how far a start and an end that are told in whole seconds can
+// be off.
+const clockSteps = 2 * time.Second
+
+// plainCommand is a command line without its quotes, which each source of
+// them writes in its own way.
+func plainCommand(cmdline string) string {
+	return strings.Join(strings.Fields(strings.NewReplacer(`"`, "", `'`, "", `\`, "", "$", "").Replace(cmdline)), " ")
+}
+
+// programOf tells the programs that ended apart: by name, and by command line
+// where the name is that of what runs them.
+func programOf(e model.Ending) string {
+	if procpkg.RunsAnything(e.Name) {
+		return e.Name + " " + plainCommand(e.Cmdline)
+	}
+	return e.Name
+}
+
+// mayRunAgain is the note for an ending of which running.again isn't sure.
+func mayRunAgain(name string) string {
+	return "Another " + name + " has started since; nothing on record says what this one ran"
+}
+
+// agoText is how long ago t was: "5 min ago".
+func agoText(t time.Time) string {
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < 48*time.Hour:
+		return spell(d) + " ago"
+	}
+	return count(int(d.Hours())/24, "day") + " ago"
+}

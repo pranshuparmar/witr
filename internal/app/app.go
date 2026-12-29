@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -35,7 +36,7 @@ var (
 var rootCmd = &cobra.Command{
 	Use:   "witr [process name...]",
 	Short: "Why is this running?",
-	Long:  "witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.",
+	Long:  "witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it. When it isn't running, witr explains how it ended and what ended it.",
 	Args:  cobra.ArbitraryArgs,
 	CompletionOptions: cobra.CompletionOptions{
 		HiddenDefaultCmd:  false,
@@ -105,6 +106,9 @@ func _genExamples() string {
   # Every running process, or every one that matches (see witr all --help)
   witr all --summary
   witr all nginx
+
+  # What failed, crashed or was killed, and why (see witr down --help)
+  witr down
 `
 }
 
@@ -176,7 +180,8 @@ func Execute() {
 func init() {
 	addAllFlags(allCmd)
 	allCmd.SetFlagErrorFunc(allFlagError)
-	rootCmd.AddCommand(allCmd, skillCmd, mcpCmd)
+	addDownFlags(downCmd)
+	rootCmd.AddCommand(allCmd, downCmd, skillCmd, mcpCmd)
 	rootCmd.InitDefaultCompletionCmd()
 	// Cobra's help command shows the root help and succeeds for a topic it
 	// doesn't know.
@@ -751,6 +756,7 @@ func explainProcess(cmd *cobra.Command, outw io.Writer, outp output.Printer, t m
 
 	setMatched(&res, how)
 	addSocketInfo(&res, t)
+	addLastExit(&res, flags)
 	return renderResult(outw, res, flags, multiMode, jsonResults)
 }
 
@@ -800,7 +806,11 @@ func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.
 // reportError reports a target that failed with err and returns its exit
 // code.
 func reportError(cmd *cobra.Command, outp output.Printer, t model.Target, err error, flags appFlags, multiMode bool, jsonResults *[]string) int {
-	return reportCode(cmd, outp, t, err.Error(), classifyLookupError(err, t), flags, multiMode, jsonResults)
+	code := classifyLookupError(err, t)
+	if code == ExitNotFound && t.Type == model.TargetPID && explainEnding(cmd.OutOrStdout(), t, err.Error(), nil, flags, multiMode, jsonResults) {
+		return code
+	}
+	return reportCode(cmd, outp, t, err.Error(), code, flags, multiMode, jsonResults)
 }
 
 // reportCode reports a target that failed with msg and exit code, with the
@@ -824,8 +834,53 @@ func handleResolveError(cmd *cobra.Command, outw io.Writer, outp output.Printer,
 		err = maybePublished(err, cerr)
 	}
 	brief, full, code := resolveFailure(t, err)
+	// A port that something out of sight holds is in use, whatever else
+	// would use it isn't running.
+	inUse := errors.Is(err, target.ErrSocketOwnerUnknown)
+	if code == ExitNotFound && !inUse && explainEnding(outw, t, brief, nil, flags, multiMode, jsonResults) {
+		return code
+	}
 	reportFailure(cmd, outp, t, brief, full, flags, multiMode, jsonResults)
 	return code
+}
+
+// previousEnding is ending.Previous; a variable for tests.
+var previousEnding = ending.Previous
+
+// addLastExit adds how the run before this one ended, for the views that
+// show it.
+func addLastExit(res *model.Result, flags appFlags) {
+	if !flags.short && !flags.tree && !flags.warn {
+		res.LastExit = previousEnding(*res)
+	}
+}
+
+// findEnding looks for why a target isn't running; a variable for tests.
+var findEnding = ending.Find
+
+// explainEnding explains why what t names isn't running, when the system has
+// something on that, and reports whether it did. msg is the lookup's message,
+// near the processes that only mention the name.
+// The output modes that are about a process (--tree, --env, --warnings) have
+// nothing to show for one that is gone.
+func explainEnding(outw io.Writer, t model.Target, msg string, near []model.NearMatch, flags appFlags, multiMode bool, jsonResults *[]string) bool {
+	if flags.env || flags.tree || flags.warn {
+		return false
+	}
+	r := findEnding(t, flags.exact)
+	if len(r.Endings) == 0 && len(r.Notes) == 0 || len(r.Endings) == 0 && !flags.json {
+		return false
+	}
+	switch {
+	case flags.json:
+		entry, err := output.EndingsJSON(t, msg, near, r)
+		return emitJSONResult(outw, t, entry, err, multiMode, jsonResults) == ExitOK
+	case flags.short:
+		output.RenderEndingShort(outw, r.Endings[0], useColor(flags, outw))
+	default:
+		output.RenderEnding(outw, t.Value, r, useColor(flags, outw), flags.verbose)
+	}
+	return true
 }
 
 // maybePublished adds to err, a port lookup that found no process, that a
@@ -1095,12 +1150,18 @@ func reportChoices(outw io.Writer, outp output.Printer, t model.Target, groups [
 func reportMentions(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, mentions []target.Found, flags appFlags, multiMode bool, jsonResults *[]string) int {
 	name := strings.TrimSpace(t.Value)
 	msg := target.NameNotFound(name).Error()
+	var near []model.NearMatch
 	if flags.json {
-		var near []model.NearMatch
 		for _, f := range mentions {
 			m := describeMatch(f.PID)
 			near = append(near, model.NearMatch{PID: m.PID, Command: m.Command, Cmdline: m.Cmdline, MatchedBy: f.Fit.String()})
 		}
+	}
+	// What stopped under that name says more than who mentions it.
+	if explainEnding(outw, t, msg, near, flags, multiMode, jsonResults) {
+		return ExitNotFound
+	}
+	if flags.json {
 		emitJSON(outw, jsonMatchEntry(t, msg, nil, near), multiMode, jsonResults)
 		return ExitNotFound
 	}
@@ -1408,6 +1469,7 @@ func explainContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 	if err != nil {
 		return reportError(cmd, outp, t, err, flags, multiMode, jsonResults)
 	}
+	addLastExit(&res, flags)
 	res.Process.Container = output.FormatContainerLine(match)
 	if len(res.Ancestry) > 0 {
 		res.Ancestry[len(res.Ancestry)-1].Container = res.Process.Container

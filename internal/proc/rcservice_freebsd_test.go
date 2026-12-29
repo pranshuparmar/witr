@@ -5,6 +5,7 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -353,5 +354,46 @@ func TestServiceJailName(t *testing.T) {
 	computed := rcService{name: "zope", rcName: scriptName("name=${0##*/}\n")}
 	if got := computed.jailName(); got != "svcj-zope" {
 		t.Errorf("a computed name= gives %q, want svcj-zope", got)
+	}
+}
+
+func TestRcScripts(t *testing.T) {
+	old := loadRcScripts
+	t.Cleanup(func() { loadRcScripts = old })
+	daemon := func(user, args string) rcService {
+		vars := readScript("name=ghost\npidfile=/var/run/ghost.pid\ncommand=/usr/sbin/daemon\n" + user + "command_args=\"" + args + "\"\n")
+		pidfile, program, _ := vars.service()
+		return rcService{name: "ghost", program: program, pidfile: pidfile, daemon: vars.daemon(pidfile), viaDaemon: true}
+	}
+	for _, tt := range []struct {
+		name          string
+		svc           rcService
+		program, user string
+		args          string
+	}{
+		{"its own program", rcService{name: "webd", program: "/usr/local/sbin/webd"}, "/usr/local/sbin/webd", "", ""},
+		{"daemon's", daemon("", "-f -p ${pidfile} /usr/local/bin/node /srv/a.js --x"), "/usr/local/bin/node", "root", "/srv/a.js --x"},
+		{"daemon's, as a user", daemon("", "-u www -P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "www", ""},
+		{"daemon's, as a user of rc.conf's", daemon("", "-u ${ghost_runas} -P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, unknown", daemon("", "-p ${pidfile} ${ghost_program}"), "/usr/sbin/daemon", "", ""},
+	} {
+		loadRcScripts = func() rcScripts { return rcScripts{byName: map[string]rcService{"x": tt.svc}} }
+		got := RcScripts()[0]
+		if got.Program != tt.program || got.User != tt.user || strings.Join(got.Args, " ") != tt.args {
+			t.Errorf("%s: %q as %q with %q", tt.name, got.Program, got.User, got.Args)
+		}
+	}
+}
+
+func TestCallsDaemon(t *testing.T) {
+	for script, want := range map[string]bool{
+		"command=\"/usr/sbin/daemon\"\nprocname=/usr/local/bin/x\n":               true,
+		"start_cmd=go\ngo() { /usr/sbin/daemon -p $pidfile $command; }\n":         true,
+		"command=/usr/local/sbin/nginx\n# not run by /usr/sbin/daemon\n":          false,
+		"command=\"/usr/local/libexec/git-core/git-daemon\"\ncommand_args=\"\"\n": false,
+	} {
+		if got := callsDaemon.MatchString(script); got != want {
+			t.Errorf("%q: %v", script, got)
+		}
 	}
 }

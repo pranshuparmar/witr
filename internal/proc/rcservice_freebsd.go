@@ -29,8 +29,12 @@ type rcService struct {
 	rcName  string // what the script calls itself (name=), which names its jail
 	program string // what its process runs: procname, else command ("" when the script doesn't say)
 	interp  string // command_interpreter, when the program is a script
+	path    string // the script's file
+	pidfile string
+	rcvar   string // the rc.conf setting that enables it, "" for one that always runs
 
-	daemon daemonArgs // of a script whose command is daemon(8)
+	daemon    daemonArgs // of a script whose command is daemon(8)
+	viaDaemon bool       // daemon(8) runs the program, wherever the script calls it
 }
 
 // rcScripts is what the rc.d scripts say about their services: each
@@ -60,13 +64,14 @@ func readRcScripts() rcScripts {
 			if !e.Type().IsRegular() {
 				continue
 			}
-			svc, pidfile := rcService{name: e.Name()}, ""
-			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			svc, pidfile := rcService{name: e.Name(), path: filepath.Join(dir, e.Name())}, ""
+			data, err := os.ReadFile(svc.path)
 			if err == nil && len(data) <= 1<<20 {
 				vars := readScript(string(data))
 				pidfile, svc.program, svc.interp = vars.service()
-				svc.rcName = scriptName(string(data))
+				svc.rcName, svc.rcvar = scriptName(string(data)), scriptVar(string(data))
 				svc.daemon = vars.daemon(pidfile)
+				svc.pidfile, svc.viaDaemon = pidfile, callsDaemon.MatchString(string(data))
 			}
 			if _, seen := s.byName[svc.name]; !seen {
 				s.byName[svc.name] = svc
@@ -102,6 +107,67 @@ func scriptName(script string) string {
 		}
 	}
 	return ""
+}
+
+// callsDaemon finds a call of daemon(8) anywhere in a script, in a function of
+// its own too.
+var callsDaemon = regexp.MustCompile(`(?m)^[^#\n]*/usr/sbin/daemon\b`)
+
+var rcvarName = regexp.MustCompile(`(?m)^\s*rcvar=["']?((?:\$\{?name\}?|[A-Za-z0-9_])*)["']?\s*(?:#.*)?$`)
+
+// scriptVar is the rc.conf setting that enables the script's service: rcvar,
+// by default its name with _enable; "" for a script that needs none.
+func scriptVar(script string) string {
+	name := strings.NewReplacer("-", "_", ".", "_").Replace(scriptName(script))
+	m := rcvarName.FindStringSubmatch(script)
+	if m == nil {
+		if name == "" {
+			return ""
+		}
+		return name + "_enable"
+	}
+	return strings.NewReplacer("${name}", name, "$name", name).Replace(m[1])
+}
+
+// RcScript is a service of the rc.d scripts.
+type RcScript struct {
+	Name    string // the script's
+	RcName  string // what the script calls itself
+	Path    string
+	Program string // "" when the script doesn't say, as one without a daemon
+	// Args are the arguments of a Program that daemon(8) runs, as far as the
+	// script says them, and User is who runs it, "" when the script doesn't
+	// say all of that.
+	Args    []string
+	User    string
+	Pidfile string
+	Var     string // the rc.conf setting that enables it
+	Daemon  bool   // daemon(8) runs the program
+}
+
+// RcScripts lists the services of the rc.d scripts, by name.
+func RcScripts() []RcScript {
+	byName := loadRcScripts().byName
+	out := make([]RcScript, 0, len(byName))
+	for _, n := range slices.Sorted(maps.Keys(byName)) {
+		s := byName[n]
+		script := RcScript{Name: s.name, RcName: s.rcName, Path: s.path, Program: s.program, Pidfile: s.pidfile, Var: s.rcvar, Daemon: s.viaDaemon}
+		if d := s.daemon; len(d.command) > 0 {
+			if filepath.Base(s.program) == "daemon" {
+				script.Program = d.command[0].text
+			}
+			for _, w := range d.command[1:] {
+				if w.text != "" {
+					script.Args = append(script.Args, w.text)
+				}
+			}
+			if script.User = d.user; d.user == "" && d.complete {
+				script.User = "root"
+			}
+		}
+		out = append(out, script)
+	}
+	return out
 }
 
 // jailName is the service jail rc.subr runs svc in: svcj-${name}.

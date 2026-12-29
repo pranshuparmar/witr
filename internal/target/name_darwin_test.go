@@ -131,3 +131,26 @@ func TestResolveExactApp(t *testing.T) {
 		t.Errorf("with a program of that name: %v, want only it (%d)", pids, named)
 	}
 }
+
+// A job whose processes have labels of their own is found by the job's label,
+// with every process it has now.
+func TestResolveNameOfJobWithInstances(t *testing.T) {
+	old := instancePIDs
+	t.Cleanup(func() { instancePIDs = old })
+	self := os.Getpid()
+	asked := 0
+	instancePIDs = func(label string) []int {
+		if asked++; label != "com.example.witr-connections" {
+			return nil
+		}
+		return []int{self, 1}
+	}
+	for _, exact := range []bool{true, false} {
+		if pids, err := ResolveName("com.example.witr-connections", exact); err != nil || !slices.Contains(pids, self) || !slices.Contains(pids, 1) {
+			t.Errorf("exact %v: %v, %v", exact, pids, err)
+		}
+	}
+	if asked = 0; len(jobPIDs("no-such-witr-job")) != 0 || asked != 0 {
+		t.Errorf("a name that is no label was looked up %d times", asked)
+	}
+}

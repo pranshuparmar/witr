@@ -119,18 +119,26 @@ func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 	for _, list := range found {
 		out = append(out, list...)
 	}
+	return dedupeContainers(append(out, stoppedInstances(q, exact)...))
+}
+
+// stoppedInstances lists what q matches (everything for "") among the
+// instances that aren't running of the runtimes that aren't
+// docker-compatible.
+func stoppedInstances(q string, exact bool) []*model.ContainerMatch {
+	var out []*model.ContainerMatch
 	for _, rt := range registeredRuntimes {
 		sl, ok := rt.(stoppedLister)
 		if !ok || !rt.Available() {
 			continue
 		}
 		for _, c := range sl.listStopped() {
-			if matchContainer(c, q, exact) {
+			if q == "" || matchContainer(c, q, exact) {
 				out = append(out, c)
 			}
 		}
 	}
-	return dedupeContainers(out)
+	return out
 }
 
 // instancesByState splits LXC, LXD or Incus instances into those that are up,
@@ -164,11 +172,17 @@ func runningState(state string) bool {
 // runtime, stopped ones included, or nothing when witr can't ask it
 // (runtimeAvailable). A variable for tests.
 var listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
-	if !runtimeAvailable(bin) {
-		return nil
-	}
-	ms, _ := dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
+	ms, _ := listWithStopped(bin)
 	return ms
+}
+
+// listWithStopped is listAllRuntimeContainers with dockerLikeList's error, for
+// a runtime that refused or didn't answer. A variable for tests.
+var listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+	if !runtimeAvailable(bin) {
+		return nil, nil
+	}
+	return dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
 }
 
 // publishesPort reports whether a container's published ports, as `ps` lists

@@ -114,6 +114,9 @@ func closer(a, b Fit) Fit {
 	return a
 }
 
+// NameFit is how closely query fits name, of anything that has one.
+func NameFit(name, query string) Fit { return nameFit(name, strings.ToLower(query)) }
+
 // nameFit is how closely query, in lower case, fits a process's name.
 func nameFit(name, query string) Fit {
 	name = OwnName(name)

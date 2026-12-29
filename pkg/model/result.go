@@ -29,10 +29,13 @@ type Result struct {
 	ResolvedTarget string
 	Process        Process
 	RestartCount   int
-	Ancestry       []Process
-	Children       []Process `json:",omitempty"`
-	Source         Source
-	Warnings       []string
+	// LastExit is how the run before this one ended, when what manages the
+	// process started it again after that.
+	LastExit *Ending `json:",omitempty"`
+	Ancestry []Process
+	Children []Process `json:",omitempty"`
+	Source   Source
+	Warnings []string
 
 	// Notes are facts worth knowing that are normal for many processes
 	// (running as root, listening on all interfaces). Unlike Warnings, they

@@ -81,7 +81,7 @@ for (const c of meta.cases) {
 for (const [n, golden] of Object.entries(meta.sizes)) check(`size of ${n} bytes`, golden, formatBytes(Number(n)), 0, 0);
 
 // The playground's help texts are cobra's own.
-for (const [name, line] of [['help_witr', 'witr --help'], ['help_witr', 'witr help'], ['help_witr_all', 'witr all --help'], ['help_witr_all', 'witr help all']]) {
+for (const [name, line] of [['help_witr', 'witr --help'], ['help_witr', 'witr help'], ['help_witr_all', 'witr all --help'], ['help_witr_all', 'witr help all'], ['help_witr_down', 'witr down --help'], ['help_witr_down', 'witr help down']]) {
   const golden = readFileSync(join(fixturesDir, name + '.txt'), 'utf8');
   const r = shell('webbox').exec(line);
   check(`${name}.txt (${line})`, golden, r.output, 0, r.exit, r.action);
