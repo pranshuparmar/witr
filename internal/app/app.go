@@ -1455,7 +1455,11 @@ func processContainerTarget(cmd *cobra.Command, outw io.Writer, outp output.Prin
 
 	matches, rerr := procpkg.ResolveContainer(t.Value, flags.exact)
 	if len(matches) == 0 {
-		return handleResolveError(cmd, outw, outp, t, noContainerError(t.Value, flags.exact, rerr), flags, multiMode, jsonResults)
+		var code int
+		procpkg.WithoutAsking(rerr, func() {
+			code = handleResolveError(cmd, outw, outp, t, noContainerError(t.Value, flags.exact, rerr), flags, multiMode, jsonResults)
+		})
+		return code
 	}
 
 	if len(matches) > 1 {
@@ -1490,12 +1494,9 @@ var stoppedContainers = procpkg.StoppedContainers
 // noContainerError explains a container lookup that found nothing running: the
 // stopped containers that match, or that none exists. missing is the
 // lookup's error for the runtimes whose containers weren't listed, whose
-// container it may be: one that didn't answer in time isn't asked again, and
-// one that refused leaves the others' stopped containers to name.
+// container it may be when no other has a stopped one to name. Call it in
+// procpkg.WithoutAsking, so one that didn't answer isn't waited for again.
 func noContainerError(query string, exact bool, missing error) error {
-	if missing != nil && !runtimeDenied(missing) {
-		return unansweredError(query, missing)
-	}
 	stopped := stoppedContainers(query, exact)
 	if len(stopped) == 0 && missing != nil {
 		return unansweredError(query, missing)
@@ -1506,18 +1507,22 @@ func noContainerError(query string, exact bool, missing error) error {
 		}
 		return c.State
 	}
+	slow := ""
+	if missing != nil && !runtimeDenied(missing) {
+		slow = "; " + missing.Error()
+	}
 	switch len(stopped) {
 	case 0:
 		return target.NotFound("no container found matching %q", query)
 	case 1:
 		c := stopped[0]
-		return target.NotFound("container %s (%s) is not running: %s", c.Name, c.Runtime, state(c))
+		return target.NotFound("container %s (%s) is not running: %s%s", c.Name, c.Runtime, state(c), slow)
 	}
 	parts := make([]string, len(stopped))
 	for i, c := range stopped {
 		parts[i] = fmt.Sprintf("%s (%s, %s)", c.Name, c.Runtime, state(c))
 	}
-	return target.NotFound("no running container matches %q; stopped: %s", query, strings.Join(parts, ", "))
+	return target.NotFound("no running container matches %q; stopped: %s%s", query, strings.Join(parts, ", "), slow)
 }
 
 // containerMainPID is the PID of match's main process when it is visible

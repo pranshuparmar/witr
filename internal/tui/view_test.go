@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -240,6 +241,10 @@ func layoutModel(t *testing.T, w, h int) MainModel {
 			Path: "/Users/someone/Library/Application Support/Some App/a/very/long/path/to/database.sqlite-wal"}},
 		note: "a note long enough that a narrow window has to wrap it onto a second line, or cut it short",
 	})
+	m, _ = step(t, m, downListMsg{scan: m.scans[tabDown].started, report: ending.Report{Endings: []model.Ending{{
+		Type: model.SourceSystemd, Manager: "systemd", Name: "a-service-with-a-long-name.service", State: model.EndRestarting, EndedAt: time.Now().Add(-23 * time.Hour),
+		Chain: []model.EndStep{{Program: "a-service", PID: 100, What: "exited with code 1"}, {Program: "systemd", PID: 1, What: "waits before it starts it again: 10 s"}},
+	}}}})
 	m.activeTab = tabProcesses
 	return m
 }

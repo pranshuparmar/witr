@@ -115,8 +115,10 @@ func TestResolveExactApp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	main := startNamed(t, filepath.Join(contents, "MacOS"), "witrexactmain"+id).Process.Pid
-	tool := startNamed(t, filepath.Join(contents, "Resources"), "witrexacttool"+id).Process.Pid
+	// macOS lets nobody add a file to an app that has been started.
+	startMain := copyNamed(t, filepath.Join(contents, "MacOS"), "witrexactmain"+id)
+	startTool := copyNamed(t, filepath.Join(contents, "Resources"), "witrexacttool"+id)
+	main, tool := startMain().Process.Pid, startTool().Process.Pid
 	for _, name := range []string{"witrexactmain" + id, "witrexacttool" + id} {
 		resolveUntil(name, true, func(p []int) bool { return len(p) == 1 })
 	}

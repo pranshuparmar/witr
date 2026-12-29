@@ -101,7 +101,7 @@ The report and its warnings are about the process shown. `witr all <name>` expla
 
 - `--container` matches a name, image, command, Compose project or service, or an ID (or a prefix of at least 4 characters).
 - When only stopped containers match, witr explains why they aren't running (exit `2`). See [When it isn't running](#when-it-isnt-running).
-- Each runtime gets 10 seconds to answer. A lookup of a name or a port that finds nothing running waits only 2 for the containers that aren't, 2 in all when several find nothing, and names a runtime that took longer, once for the whole command. When one doesn't and nothing else matches, witr says it can't tell (exit `5`) rather than that no container exists.
+- Each runtime gets 10 seconds to answer. A lookup of a name or a port that finds nothing running waits only 2 for the containers that aren't, 2 in all when several find nothing, and names a runtime that took longer, once for the whole command. When one doesn't answer, a stopped container of another runtime is still found, and the answer says whose containers weren't read. When nothing else matches, witr says it can't tell (exit `5`) rather than that no container exists.
 
 ### `witr all` filters
 
@@ -374,6 +374,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 - On a port, Enter opens its owner, or the container it's published for. When a port has several owners, it moves to them first, to pick one.
 - The **Locks** tab says what the scan couldn't cover, such as other users' locks without sudo. `a` adds every open file, the programs that processes run included.
 - The **Down** tab is `witr down`. It reads the system's logs, so it looks again every 15 seconds only.
+- In a narrow window, names come first: other columns are left out (Command, then Started, User and Avg CPU) before a name gets less than 20 columns, and a longer name loses its middle, not its end. The report has everything.
 - **Actions** refuse witr itself and the shell, `sudo`, tmux or terminal it runs under. On Windows, Terminate is the same as Kill, Renice sets the priority class, and witr won't end or pause a process that Windows would crash without.
 
 ---

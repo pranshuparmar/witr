@@ -25,6 +25,13 @@ func TestHelperSleeper(t *testing.T) {
 // copy of the system's sleep won't do: macOS kills copies of its own programs.
 func startNamed(t *testing.T, dir, name string) *exec.Cmd {
 	t.Helper()
+	return copyNamed(t, dir, name)()
+}
+
+// copyNamed is startNamed in two steps: it makes the copy, and what it returns
+// starts it.
+func copyNamed(t *testing.T, dir, name string) (start func() *exec.Cmd) {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Skip(err)
@@ -37,13 +44,16 @@ func startNamed(t *testing.T, dir, name string) *exec.Cmd {
 	if err := os.WriteFile(path, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(path, "-test.run=^TestHelperSleeper$")
-	cmd.Env = append(os.Environ(), "WITR_TEST_SLEEPER=1")
-	if err := cmd.Start(); err != nil {
-		t.Skip(err)
+	return func() *exec.Cmd {
+		t.Helper()
+		cmd := exec.Command(path, "-test.run=^TestHelperSleeper$")
+		cmd.Env = append(os.Environ(), "WITR_TEST_SLEEPER=1")
+		if err := cmd.Start(); err != nil {
+			t.Skip(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+		return cmd
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
-	return cmd
 }
 
 // startHolding runs a shell whose command line holds name.

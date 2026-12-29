@@ -227,6 +227,8 @@ type MainModel struct {
 	downHeight         int       // the height its table was last given
 	selectedEnding     *model.Ending
 	statusMsg          string // transient status/error message shown in status line
+	helpOpen           bool   // the help covers the screen
+	helpTop            int    // the help's first line in view
 	width              int
 	height             int
 	quitting           bool
@@ -246,6 +248,7 @@ type MainModel struct {
 	showAllPorts      bool
 	showAllFiles      bool
 	showCmdCol        bool
+	need              [ownersTable + 1]widths // what the tables have to show, by tab
 	version           string
 
 	// Mouse double-click tracking

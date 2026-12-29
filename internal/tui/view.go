@@ -60,6 +60,9 @@ func (m MainModel) render() string {
 		Height(m.height).
 		Padding(0, 1)
 
+	if m.helpOpen {
+		return m.viewHelp(outerStyle)
+	}
 	switch m.state {
 	case stateList:
 		return m.viewList(outerStyle)
@@ -76,7 +79,7 @@ func (m MainModel) render() string {
 }
 
 func (m MainModel) viewList(outerStyle lipgloss.Style) string {
-	status := "Mode: Navigation (Press / to search)"
+	status := "Mode: Navigation (Press / to search, ? for the keys)"
 	if m.statusMsg != "" {
 		status = errorStyle.Render(m.statusMsg)
 	}
@@ -411,7 +414,7 @@ func actionTargetLine(p model.Process, width int) string {
 }
 
 func (m MainModel) viewDetailLoading(outerStyle lipgloss.Style) string {
-	helpText := "Esc/q: Back"
+	helpText := "Esc/q: Back | ?: Keys"
 	footerContent := helpText
 	if m.version != "" {
 		gap := m.width - 6 - lipgloss.Width(helpText) - lipgloss.Width(m.version)
@@ -453,7 +456,7 @@ func (m MainModel) viewContainerDetail(outerStyle lipgloss.Style) string {
 		headerComponents = append(headerComponents, pidStyle.Render("ID "+id))
 	}
 
-	helpText := "Esc/q: Back | Up/Down: Scroll"
+	helpText := "Esc/q: Back | Up/Down: Scroll | ?: Keys"
 	footerContent := helpText
 	if m.version != "" {
 		gap := m.width - 6 - lipgloss.Width(helpText) - lipgloss.Width(m.version)
@@ -562,9 +565,9 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 		helpText = errorStyle.Render(m.statusMsg)
 	default:
 		if actionsSupported {
-			helpText = "a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll"
+			helpText = "a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll | ?: Keys"
 		} else {
-			helpText = "Esc/q: Back | Tab: Focus | Up/Down: Scroll"
+			helpText = "Esc/q: Back | Tab: Focus | Up/Down: Scroll | ?: Keys"
 		}
 	}
 	footerContent := helpText

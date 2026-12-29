@@ -15,6 +15,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Shell } from '../js/shell.js';
+import { helpSections } from '../js/tui-help.js';
 import { FIT_NAMES, fitOf, formatBytes } from '../js/engine.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -82,6 +83,13 @@ for (const { world, line, want } of JSON.parse(readFileSync(join(fixturesDir, '_
   const out = shell(world).exec(line).output;
   const got = [...out.matchAll(/^ *Did you mean:(?:\n +witr .*)+/gm)].map((m) => m[0]);
   check(`hints of ${line}`, want.join('\n'), got.join('\n'), 0, 0);
+}
+
+// The keys the interactive view's help shows.
+const keyScreens = { Processes: 0, Ports: 1, Containers: 2, Locks: 3, Down: 4, process: 'process', container: 'container', ending: 'ending' };
+const goldenKeys = JSON.parse(readFileSync(join(fixturesDir, '_keys.json'), 'utf8'));
+for (const [name, screen] of Object.entries(keyScreens)) {
+  check(`keys of ${name}`, JSON.stringify(goldenKeys[name], null, 1), JSON.stringify(helpSections(screen), null, 1), 0, 0);
 }
 
 // Sizes read as witr writes them, in the report and the interactive view.

@@ -53,6 +53,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/snapshot"
 	witrsource "github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/internal/target"
+	"github.com/pranshuparmar/witr/internal/tui"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
 )
@@ -1576,6 +1577,11 @@ func main() {
 
 	write("_fits.json", fits(machines))
 	write("_hints.json", hints(machines))
+	keys, err := json.MarshalIndent(tui.HelpScreens(), "", " ")
+	if err != nil {
+		panic(err)
+	}
+	write("_keys.json", append(keys, '\n'))
 
 	meta := map[string]any{"generatedAtMs": now.UnixMilli(), "cases": cases, "sizes": sizes}
 	b, _ := json.MarshalIndent(meta, "", "  ")

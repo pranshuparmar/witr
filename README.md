@@ -883,7 +883,7 @@ Every tab refreshes by itself every 3 seconds (Down every 15), less often when t
 
 | Where | Keys |
 |-------|------|
-| Everywhere | `1`–`5` switch tabs (`1`–`4` on Windows); `/` searches the current tab for rows with every word typed, in any order (`python 8000`); `q` or Esc goes back or quits; Ctrl+C always quits |
+| Everywhere | `1`–`5` switch tabs (`1`–`4` on Windows); `/` searches the current tab for rows with every word typed, in any order (`python 8000`); `?` lists the keys that work on the screen you are on; `q` or Esc goes back or quits; Ctrl+C always quits |
 | Lists | ↑/↓ or `j`/`k` move; Enter opens the row; Tab, ←/→ or `h`/`l` move between the list and its side panel; `a` opens the actions (Processes), or shows all sockets (Ports) or open files (Locks) |
 | Sorting (again to reverse) | Processes: `p` PID, `n` name, `u` user, `c` CPU, `m` memory, `t` start time · Ports: `p` port, `t` protocol, `n` address, `s` state · Containers: `i` ID, `n` name, `r` runtime, `g` image, `s` status · Locks: `p` PID, `n` process, `t` type, `m` mode, `f` path · Down: `t` time, `n` name, `s` state, `r` source |
 | Process details | ↑/↓ scroll; Tab, ←/→ or `h`/`l` switch between the report and the environment variables; `a` opens the actions |

@@ -50,6 +50,17 @@ func TestContainerLookupDenied(t *testing.T) {
 	if brief, _, code := resolveFailure(web, noContainerError(web.Value, false, deniedDocker)); code != ExitNotFound || !strings.Contains(brief, "is not running: Exited") {
 		t.Errorf("a stopped container: exit %d, %q", code, brief)
 	}
+
+	// So does one that didn't answer in time, which the message names.
+	slow := &procpkg.RuntimeTimeoutError{Runtimes: []string{"nerdctl", "podman"}}
+	if brief, _, code := resolveFailure(web, noContainerError(web.Value, false, slow)); code != ExitNotFound ||
+		brief != "container not-running-1 (podman) is not running: Exited (0) 2 days ago; nerdctl and podman didn't answer within 10s" {
+		t.Errorf("a stopped container, others slow: exit %d, %q", code, brief)
+	}
+	stopped = nil
+	if brief, _, code := resolveFailure(web, noContainerError(web.Value, false, slow)); code != ExitInternalError || !strings.HasPrefix(brief, "can't tell whether") {
+		t.Errorf("no container, others slow: exit %d, %q", code, brief)
+	}
 }
 
 // A port nothing holds is still not found, but may be published by the

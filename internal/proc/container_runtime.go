@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,8 +36,9 @@ type checkedLister interface {
 
 // stoppedLister is a runtime that can also list its instances that exist but
 // aren't running, which StoppedContainers names when nothing running matches.
+// Its error is as listChecked's.
 type stoppedLister interface {
-	listStopped() []*model.ContainerMatch
+	listStopped() ([]*model.ContainerMatch, error)
 }
 
 // listingsBy is when every listing has to be done, nil for no such time.
@@ -74,6 +76,29 @@ func listingTimeout(runtime string) error {
 	return e
 }
 
+// silent is what WithoutAsking leaves out, nil for nothing.
+var silent atomic.Pointer[RuntimeTimeoutError]
+
+// WithoutAsking runs f, in which the runtimes that err, the error of a listing
+// just made, says didn't answer in time aren't asked to list their containers:
+// each would take all its time once more. Their listings have that error at
+// once, so what f finds still says whose containers are missing.
+func WithoutAsking(err error, f func()) {
+	if te, ok := errors.AsType[*RuntimeTimeoutError](err); ok {
+		silent.Store(te)
+		defer silent.Store(nil)
+	}
+	f()
+}
+
+// silentError is the error of a runtime that WithoutAsking leaves out, else nil.
+func silentError(runtime string) error {
+	if te := silent.Load(); te != nil && slices.Contains(te.Runtimes, runtime) {
+		return &RuntimeTimeoutError{Runtimes: []string{runtime}, Within: te.Within}
+	}
+	return nil
+}
+
 // listingCommand starts toolListing's command. A variable for tests.
 var listingCommand = sysbin.Tool
 
@@ -85,6 +110,9 @@ var listingCommand = sysbin.Tool
 // error, which listChecked callers drop (unanswered): a runtime that fails
 // at once, as one that isn't running does, has no containers to show.
 func toolListing(name, bin string, args ...string) ([]byte, error) {
+	if err := silentError(name); err != nil {
+		return nil, err
+	}
 	ctx, cancel := listingContext(runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(listingCommand(ctx, bin, args...))
@@ -119,28 +147,37 @@ func ResolveContainer(query string, exact bool) ([]*model.ContainerMatch, error)
 	return dedupeContainers(out), err
 }
 
+// eachRuntime runs list for every runtime at once, since each can take all its
+// time, and returns what they list in the runtimes' order.
+func eachRuntime(list func(rt ContainerRuntime) ([]*model.ContainerMatch, error)) (found [][]*model.ContainerMatch, errs []error) {
+	found, errs = make([][]*model.ContainerMatch, len(registeredRuntimes)), make([]error, len(registeredRuntimes))
+	var wg sync.WaitGroup
+	for i, rt := range registeredRuntimes {
+		wg.Go(func() { found[i], errs[i] = list(rt) })
+	}
+	wg.Wait()
+	return found, errs
+}
+
 // listContainers is every available runtime's containers, as each runtime
 // lists them, with ResolveContainer's error.
 func listContainers() ([]*model.ContainerMatch, error) {
-	var out []*model.ContainerMatch
-	var errs []error
-	seen := make(map[string]bool)
-	for _, rt := range registeredRuntimes {
+	found, errs := eachRuntime(func(rt ContainerRuntime) ([]*model.ContainerMatch, error) {
 		if !rt.Available() {
 			if needsRoot(rt.Name()) {
-				errs = append(errs, &RuntimeDeniedError{Runtimes: []string{rt.Name()}})
+				return nil, &RuntimeDeniedError{Runtimes: []string{rt.Name()}}
 			}
-			continue
+			return nil, nil
 		}
-		listed := rt.List
 		if cl, ok := rt.(checkedLister); ok {
-			listed = func() []*model.ContainerMatch {
-				ms, err := cl.listChecked()
-				errs = append(errs, err)
-				return ms
-			}
+			return cl.listChecked()
 		}
-		for _, c := range listed() {
+		return rt.List(), nil
+	})
+	var out []*model.ContainerMatch
+	seen := make(map[string]bool)
+	for i, rt := range registeredRuntimes {
+		for _, c := range found[i] {
 			key := rt.Name() + "|" + c.ID
 			if seen[key] {
 				continue

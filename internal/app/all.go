@@ -838,8 +838,10 @@ func resolveAllTargets(cmd *cobra.Command, spec allSpec, exact bool) (found allT
 		matches, rerr := procpkg.ResolveContainer(name, exact)
 		if len(matches) == 0 {
 			t := model.Target{Type: model.TargetContainer, Value: name}
-			brief, _, code := resolveFailure(t, noContainerError(name, exact, rerr))
-			fail(t, brief, code, suggestions(cmd, t, code, false)...)
+			procpkg.WithoutAsking(rerr, func() {
+				brief, _, code := resolveFailure(t, noContainerError(name, exact, rerr))
+				fail(t, brief, code, suggestions(cmd, t, code, false)...)
+			})
 		}
 		for _, m := range matches {
 			found.containers = append(found.containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})

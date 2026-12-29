@@ -621,6 +621,10 @@ a.brand-mark:hover { text-decoration: underline; }
 /* detail panes: witr output + env */
 .tui-body-scroll { flex: 1 1 auto; overflow: auto; padding-right: 6px; }
 .tui-body-scroll pre { margin: 0; font: inherit; white-space: pre-wrap; word-break: break-all; }
+/* the help: keys, and what they do */
+.tui-help-group + .tui-help-group { margin-top: 1lh; }
+.tui-help-row { display: grid; grid-template-columns: 16ch 1fr; gap: 1ch; padding-left: 2ch; }
+.tui-key { color: var(--t-accent); }
 /* footer */
 .tui-note { flex: 0 0 auto; margin-top: 6px; padding: 0 2px; color: var(--t-dim); }
 .tui-foot { flex: 0 0 auto; border-top: 1px solid var(--t-border); margin-top: 8px; padding: 6px 2px 0;

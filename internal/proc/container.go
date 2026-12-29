@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,26 +120,23 @@ func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 	for _, list := range found {
 		out = append(out, list...)
 	}
-	return dedupeContainers(append(out, stoppedInstances(q, exact)...))
+	others, _ := stoppedInstances(q, exact)
+	return dedupeContainers(append(out, others...))
 }
 
 // stoppedInstances lists what q matches (everything for "") among the
 // instances that aren't running of the runtimes that aren't
-// docker-compatible.
-func stoppedInstances(q string, exact bool) []*model.ContainerMatch {
-	var out []*model.ContainerMatch
-	for _, rt := range registeredRuntimes {
-		sl, ok := rt.(stoppedLister)
-		if !ok || !rt.Available() {
-			continue
+// docker-compatible, with the errors of their listings.
+func stoppedInstances(q string, exact bool) ([]*model.ContainerMatch, []error) {
+	found, errs := eachRuntime(func(rt ContainerRuntime) ([]*model.ContainerMatch, error) {
+		if sl, ok := rt.(stoppedLister); ok && rt.Available() {
+			return sl.listStopped()
 		}
-		for _, c := range sl.listStopped() {
-			if q == "" || matchContainer(c, q, exact) {
-				out = append(out, c)
-			}
-		}
-	}
-	return out
+		return nil, nil
+	})
+	return slices.DeleteFunc(slices.Concat(found...), func(c *model.ContainerMatch) bool {
+		return q != "" && !matchContainer(c, q, exact)
+	}), errs
 }
 
 // instancesByState splits LXC, LXD or Incus instances into those that are up,

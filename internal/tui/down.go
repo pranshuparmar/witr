@@ -112,11 +112,9 @@ func (m *MainModel) sortDown() {
 func (m *MainModel) updateDownTable() {
 	m.sortDown()
 	words := searchWords(m.downInput.Value())
-	cols := m.getDownColumns()
-	for i, c := range m.downTable.Columns() {
-		cols[i].Width = c.Width // as the window's size set it
-	}
-	m.downTable.SetColumns(cols)
+	m.needDown()
+	m.fitDown()
+	cols := m.downTable.Columns()
 
 	rows := make([]table.Row, 0, len(m.down))
 	filtered := make([]model.Ending, 0, len(m.down))

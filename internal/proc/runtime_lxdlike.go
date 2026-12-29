@@ -57,10 +57,10 @@ func lxdLikeListChecked(bin, runtime string) ([]*model.ContainerMatch, error) {
 }
 
 // lxdLikeListStopped is bin's instances that aren't up.
-func lxdLikeListStopped(bin, runtime string) []*model.ContainerMatch {
-	all, _ := lxdLikeListAll(bin, runtime)
+func lxdLikeListStopped(bin, runtime string) ([]*model.ContainerMatch, error) {
+	all, err := lxdLikeListAll(bin, runtime)
 	_, stopped := instancesByState(all)
-	return stopped
+	return stopped, err
 }
 
 // lxdLikeListAll is every instance bin lists, whatever its state.

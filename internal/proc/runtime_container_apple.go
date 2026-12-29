@@ -32,9 +32,9 @@ func (appleContainerRuntime) listChecked() ([]*model.ContainerMatch, error) {
 
 // listStopped lists the containers that exist but aren't running, which a
 // lookup that found nothing running names (StoppedContainers).
-func (appleContainerRuntime) listStopped() []*model.ContainerMatch {
-	ms, _ := appleContainerList()
-	return slices.DeleteFunc(ms, func(m *model.ContainerMatch) bool { return appleRunning(m.State) })
+func (appleContainerRuntime) listStopped() ([]*model.ContainerMatch, error) {
+	ms, err := appleContainerList()
+	return slices.DeleteFunc(ms, func(m *model.ContainerMatch) bool { return appleRunning(m.State) }), err
 }
 
 // appleContainerRunning lists the running containers; the error is

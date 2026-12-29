@@ -220,6 +220,9 @@ func containerStores(bin string) []containerStore {
 // dockerLikeListWithin is dockerLikeList with its own time limit. Every store
 // is listed at once, each within the limit.
 func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
+	if err := silentError(bin); err != nil {
+		return nil, err
+	}
 	args := append([]string{"ps", "--no-trunc", "--format", listFormat(bin)}, filters...)
 	if bin != "docker" && !slices.Contains(filters, "--all") {
 		// Docker's ps has the paused containers among those that are up.

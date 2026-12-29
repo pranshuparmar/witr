@@ -1297,8 +1297,9 @@ func TestSortKeepsSelection(t *testing.T) {
 		m, _ = step(t, m, keyRunes(k))
 		check("sort key " + k)
 	}
-	// The Name header: the PID and User columns take 10 and 14 columns.
-	m, _ = step(t, m, tea.MouseClickMsg{X: 2 + 30, Y: 7, Button: tea.MouseLeft})
+	// The Name header, after the PID and User columns.
+	name := tableWidth(m.table.Columns()[:colName]) + 2
+	m, _ = step(t, m, tea.MouseClickMsg{X: 2 + name, Y: 7, Button: tea.MouseLeft})
 	if m.sortCol != "name" {
 		t.Fatalf("the header click sorted by %q, want name", m.sortCol)
 	}

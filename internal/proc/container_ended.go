@@ -144,8 +144,8 @@ func listEnded() endedListing {
 		}()
 	}
 	var others []*model.ContainerMatch
-	wg.Add(1)
-	go func() { defer wg.Done(); others = stoppedInstances("", false) }()
+	var otherErrs []error
+	wg.Go(func() { others, otherErrs = stoppedInstances("", false) })
 	wg.Wait()
 	var matches []*model.ContainerMatch
 	for _, list := range found {
@@ -154,6 +154,10 @@ func listEnded() endedListing {
 				matches = append(matches, c)
 			}
 		}
+	}
+	errs = append(errs, otherErrs...)
+	if te := silent.Load(); te != nil {
+		errs = append(errs, te) // one that can't list what isn't running, such as crictl, doesn't say so
 	}
 	return endedListing{dedupeContainers(append(matches, others...)), unanswered(errs...)}
 }

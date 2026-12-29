@@ -33,10 +33,10 @@ func (lxcRuntime) listChecked() ([]*model.ContainerMatch, error) {
 }
 
 // listStopped is lxc-ls's containers that aren't up.
-func (lxcRuntime) listStopped() []*model.ContainerMatch {
-	all, _ := lxcListAll()
+func (lxcRuntime) listStopped() ([]*model.ContainerMatch, error) {
+	all, err := lxcListAll()
 	_, stopped := instancesByState(all)
-	return stopped
+	return stopped, err
 }
 
 // lxcListAll is every container lxc-ls lists, whatever its state.

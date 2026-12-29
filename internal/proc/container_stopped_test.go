@@ -1,8 +1,11 @@
 package proc
 
 import (
+	"errors"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -12,13 +15,16 @@ type stoppedRuntime struct {
 	name      string
 	available bool
 	stopped   []*model.ContainerMatch
+	err       error
 }
 
-func (r stoppedRuntime) Name() string                         { return r.name }
-func (r stoppedRuntime) Available() bool                      { return r.available }
-func (r stoppedRuntime) List() []*model.ContainerMatch        { return nil }
-func (r stoppedRuntime) HostPID(string) int                   { return 0 }
-func (r stoppedRuntime) listStopped() []*model.ContainerMatch { return r.stopped }
+func (r stoppedRuntime) Name() string                  { return r.name }
+func (r stoppedRuntime) Available() bool               { return r.available }
+func (r stoppedRuntime) List() []*model.ContainerMatch { return nil }
+func (r stoppedRuntime) HostPID(string) int            { return 0 }
+func (r stoppedRuntime) listStopped() ([]*model.ContainerMatch, error) {
+	return r.stopped, r.err
+}
 
 // listOnlyRuntime can't list stopped instances; what it lists is running.
 type listOnlyRuntime struct{}
@@ -60,5 +66,87 @@ func TestStoppedContainersAsksStoppedListers(t *testing.T) {
 	}
 	if got, want := names(StoppedContainers("web-old", true)), []string{"lxd:web-old"}; !slices.Equal(got, want) {
 		t.Errorf("exact: StoppedContainers(web-old) = %v, want %v", got, want)
+	}
+}
+
+// A runtime that isn't docker-compatible and doesn't answer, or refuses witr, is
+// named by what it couldn't list, as Docker, Podman and nerdctl are.
+func TestEndedContainersNamesEveryRuntime(t *testing.T) {
+	origList, origRuntimes := listWithStopped, registeredRuntimes
+	t.Cleanup(func() { listWithStopped, registeredRuntimes = origList, origRuntimes })
+	var docker error
+	listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+		if bin == "docker" {
+			return []*model.ContainerMatch{{Runtime: "docker", Name: "web", State: "exited"}}, docker
+		}
+		return nil, nil
+	}
+	slow, denied := &RuntimeTimeoutError{Runtimes: []string{"lxd"}}, &RuntimeDeniedError{Runtimes: []string{"incus"}}
+	for _, tt := range []struct {
+		docker, other error
+		want          string
+	}{
+		{nil, slow, "lxd didn't answer within 10s"},
+		{&RuntimeTimeoutError{Runtimes: []string{"docker"}}, slow, "docker and lxd didn't answer within 10s"},
+		{nil, denied, "no access to incus"},
+		{nil, errors.New("no daemon"), ""},
+		{nil, nil, ""},
+	} {
+		docker = tt.docker
+		registeredRuntimes = []ContainerRuntime{stoppedRuntime{name: "other", available: true, err: tt.other}}
+		list, err := EndedContainers("web", false)
+		got := ""
+		if err != nil {
+			got = err.Error()
+		}
+		if got != tt.want || len(list) != 1 {
+			t.Errorf("docker %v, other %v: found %d, %q, want %q", tt.docker, tt.other, len(list), got, tt.want)
+		}
+	}
+	// Each passes its listing's error on (Apple's container: TestAppleContainerStoppedIsNotFound).
+	for name, rt := range map[string]stoppedLister{"lxc-ls": lxcRuntime{}, "lxd": lxdRuntime{}, "incus": incusRuntime{}} {
+		WithoutAsking(&RuntimeTimeoutError{Runtimes: []string{name}}, func() {
+			if _, err := rt.listStopped(); err == nil || err.Error() != name+" didn't answer within 10s" {
+				t.Errorf("%s: %v", name, err)
+			}
+		})
+	}
+}
+
+// slowRuntime answers after a while, and only once the others were asked too.
+type slowRuntime struct {
+	name   string
+	others *sync.WaitGroup
+}
+
+func (r slowRuntime) Name() string       { return r.name }
+func (r slowRuntime) Available() bool    { return true }
+func (r slowRuntime) HostPID(string) int { return 0 }
+func (r slowRuntime) List() []*model.ContainerMatch {
+	r.others.Done()
+	r.others.Wait()
+	return []*model.ContainerMatch{{Runtime: r.name, ID: r.name, Name: "web"}}
+}
+
+// Each runtime can take all its time to answer, so they're asked at once; what
+// they list keeps their order.
+func TestRuntimesAreAskedAtOnce(t *testing.T) {
+	orig := registeredRuntimes
+	t.Cleanup(func() { registeredRuntimes = orig })
+	var others sync.WaitGroup
+	others.Add(3)
+	registeredRuntimes = []ContainerRuntime{slowRuntime{"one", &others}, slowRuntime{"two", &others}, slowRuntime{"three", &others}}
+	done := make(chan []*model.ContainerMatch, 1)
+	go func() {
+		found, _ := ResolveContainer("web", false)
+		done <- found
+	}()
+	select {
+	case found := <-done:
+		if len(found) != 3 || found[0].Runtime != "one" || found[1].Runtime != "two" || found[2].Runtime != "three" {
+			t.Errorf("found %v", found)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runtimes are asked one after the other")
 	}
 }

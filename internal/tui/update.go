@@ -226,6 +226,9 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if wheel, ok := event.(tea.MouseWheelMsg); ok {
 		return m.handleWheel(wheel.Mouse())
 	}
+	if m.helpOpen { // it covers what a click would be on
+		return m, nil
+	}
 	// A new click clears a transient error. The release or drag that ends a
 	// click doesn't: the error may be that click's own answer, which can come
 	// before the button is let go.
@@ -434,6 +437,10 @@ func (m MainModel) handleArrowFlush() (tea.Model, tea.Cmd) {
 // pressArrows does what steps presses of the down arrow (up when negative)
 // do in the list or the detail view.
 func (m MainModel) pressArrows(steps int) (MainModel, tea.Cmd) {
+	if m.helpOpen {
+		m.scrollHelp(steps)
+		return m, nil
+	}
 	switch m.state {
 	case stateList:
 		if in := m.searchInput(); in.Focused() {
@@ -501,6 +508,13 @@ func (m MainModel) settleFrames(msg tea.Msg) (MainModel, tea.Cmd) {
 // scrollWheel scrolls what's under the pointer rows times the way msg's
 // wheel turned.
 func (m MainModel) scrollWheel(msg tea.Mouse, rows int) (tea.Model, tea.Cmd) {
+	if m.helpOpen {
+		if msg.Button == tea.MouseWheelUp {
+			rows = -rows
+		}
+		m.scrollHelp(rows)
+		return m, nil
+	}
 	if m.state == stateDetail {
 		return m.handleDetailMouse(msg, false, rows)
 	}
@@ -546,6 +560,9 @@ func moveByWheel(t *table.Model, button tea.MouseButton, rows int) {
 }
 
 func (m MainModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.helpOpen && msg.String() != "ctrl+c" {
+		return m.handleHelpKey(msg)
+	}
 	cleared := m.statusMsg != ""
 	m.statusMsg = "" // clear any transient error on interaction
 	if msg.String() == "ctrl+c" {
@@ -575,6 +592,11 @@ func (m MainModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "4":
 		if locksTabEnabled && !m.searchFocused() {
 			return m.switchTab(tabLocks)
+		}
+	case "?":
+		if m.state == stateDetail || !m.searchFocused() {
+			m.helpOpen, m.helpTop = true, 0
+			return m, nil
 		}
 	}
 	if msg.String() == downKey && !m.searchFocused() {
@@ -635,26 +657,13 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 		processListWidth = 10
 	}
 
-	// A Command column joins the others when there's room for 15 columns
-	// of it. Without that room, the columns give way so the table fits.
-	m.showCmdCol = false
-	columns := m.getColumns()
-	if cmdWidth := processListWidth - tableWidth(columns) - cellPadding; cmdWidth >= 15 {
-		m.showCmdCol = true
-		columns = m.getColumns()
-		columns[6].Width = cmdWidth
-	} else {
-		fitColumns(columns, processListWidth, -1,
-			[]colMin{{2, 10}, {1, 8}, {5, 15}}, // Name, User, Started
-			[]int{5, 1, 3})                     // Started, User, Avg CPU
-	}
 	// Emptying the rows resets the cursor, so put it back on the selected
 	// process afterwards, as a refresh does.
 	selectedPID, hasSelected := m.selectedPID()
 	m.table.SetWidth(processListWidth)
 	m.table.SetHeight(processListHeight)
 	m.table.SetRows(nil)
-	m.table.SetColumns(columns)
+	m.fitProcesses()
 	m.filterProcesses()
 	if hasSelected {
 		m.selectPID(selectedPID)
@@ -679,13 +688,6 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 		portTableWidth = 0
 	}
 
-	// Address takes the room the other columns leave.
-	portColumns := m.getPortColumns()
-	portColumns[2].Width = 10
-	fitColumns(portColumns, portTableWidth, 2,
-		[]colMin{{3, 11}, {1, 8}, {2, 8}}, // State, Protocol, Address
-		[]int{3})                          // State
-	m.portTable.SetColumns(portColumns)
 	m.portTable.SetWidth(portTableWidth)
 	m.portTable.SetHeight(portListHeight)
 
@@ -694,46 +696,22 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 		portDetailWidth = 10
 	}
 
-	// Command takes the room the other columns leave.
-	pdCols := portDetailColumns()
-	pdCols[3].Width = 10
-	fitColumns(pdCols, portDetailWidth, 3,
-		[]colMin{{2, 8}, {1, 6}}, // Name, User
-		[]int{1})                 // User
-	m.portDetailTable.SetColumns(pdCols)
 	m.portDetailTable.SetWidth(portDetailWidth)
 	m.portDetailTable.SetHeight(portListHeight - 2)
+	m.fitPorts()
 
 	m.containerTable.SetWidth(availableWidth)
 	m.containerTable.SetHeight(processListHeight)
-	// Command takes the room the other columns leave. The columns must add
-	// up to the table width: bubbles draws the header underline across the
-	// columns, so a column past the edge wraps it.
-	containerCols := m.getContainerColumns()
-	containerCols[6].Width = 10
-	fitColumns(containerCols, availableWidth, 6,
-		[]colMin{{3, 16}, {1, 14}, {4, 12}, {5, 14}, {0, 12}, {2, 7}}, // Image, Name, Status, Ports, ID, Runtime
-		[]int{5, 6, 2}) // Ports, Command, Runtime
-	m.containerTable.SetColumns(containerCols)
+	m.updateContainerTable() // with its cells cut to the new widths
 
 	m.lockTable.SetWidth(availableWidth)
 	m.lockRows = processListHeight
 	m.fitLockTable()
-	// Path takes the room the other columns leave.
-	lockCols := m.getLockColumns()
-	lockCols[4].Width = 10
-	fitColumns(lockCols, availableWidth, 4, []colMin{{1, 10}}, nil) // Process
-	m.lockTable.SetColumns(lockCols)
+	m.updateLockTable()
 
 	m.downTable.SetWidth(availableWidth)
 	m.fitDownTable()
-	downCols := m.getDownColumns()
-	downCols[4].Width = 40
-	fitColumns(downCols, availableWidth, 4,
-		[]colMin{{3, 9}, {1, 14}, {4, 20}}, // Source, Name, the reason
-		[]int{3})                           // Source
-	m.downTable.SetColumns(downCols)
-	m.updateDownTable() // its reasons are cut to the width
+	m.updateDownTable()
 
 	vpHeight := msg.Height - 9
 	if vpHeight < 0 {
@@ -754,6 +732,7 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	m.updateDetailViewport()
 	m.updateEnvViewport()
 	m.rerenderTree()
+	m.scrollHelp(0) // back into what there is to scroll
 	return m, nil
 }
 
@@ -784,6 +763,9 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 	if !slices.ContainsFunc(msg, func(p model.Process) bool { return p.PID == m.namedPID }) {
 		m.namedPID = 0 // exited: another process may get its PID
 	}
+	if m.needProcesses() {
+		m.fitProcesses()
+	}
 	m.sortProcesses()
 	m.filterProcesses()
 	if initial {
@@ -796,7 +778,7 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 	}
 	// The ports can arrive first; their owners are named from this list.
 	if len(m.ports) > 0 {
-		m.updatePortDetails()
+		m.updatePortTable()
 	}
 
 	// `witr -i <name>` opens on a process of that name, as `witr <name>`
@@ -1463,6 +1445,7 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.activeTab == tabPorts {
 			m.showAllPorts = !m.showAllPorts
+			m.need[tabPorts] = widths{} // "ESTABLISHED" takes more than "LISTEN"
 			m.updatePortTable()
 			return m, nil
 		}

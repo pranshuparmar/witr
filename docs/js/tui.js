@@ -12,6 +12,7 @@
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
 import { chainText, downEndings, endedAt, managerOf, renderEnding } from './ending.js';
+import { helpHtml, helpSections } from './tui-help.js';
 import { answersOf, cutName, formatBytes, formatStartedAt, goFixed, listeningSocket, matchesExactToken, matching, sourceName } from './engine.js';
 
 const TABS = ['Processes', 'Ports', 'Containers', 'Locks', 'Down'];
@@ -36,7 +37,7 @@ const NICE_PLACEHOLDER = '−20…19';
 const SEARCH_LIMIT = 156;
 const NICE_LIMIT = 4;
 
-const STATUS_NAV = 'Mode: Navigation (Press / to search)';
+const STATUS_NAV = 'Mode: Navigation (Press / to search, ? for the keys)';
 const STATUS_SEARCH = 'Mode: Searching (↑↓ to navigate, Esc/Enter to stop)';
 // update.go selfRefusal.
 const SELF_REFUSAL = "witr can't act on itself or what it runs under";
@@ -135,6 +136,7 @@ export class TUI {
     this.fileArg = '';            // the file exactFile means, as given
     this.procIdx = 0;             // the process list's cursor row, kept when its process goes
     this.statusMsg = '';
+    this.helpOpen = false;
     this.detail = null;
     this.actionMenuOpen = false;
     this.pendingAction = null;    // 'kill' | 'term' | 'pause' | 'resume' | 'nice'
@@ -567,14 +569,25 @@ export class TUI {
     // terminal sends it.
     if (k === 'ctrl+v') return;
     e.preventDefault();
+    if (this.helpOpen && k !== 'ctrl+c') { this._helpKey(k); this.render(); return; }
     this.statusMsg = '';
     if (k === 'ctrl+c') { this.close(); return; }
     if (this._acting()) this._actionKey(k);
     else if (k === 'up' || k === 'down') this._pressArrows(k === 'up' ? -1 : 1);
     else if (/^[1-5]$/.test(k) && !this._searchFocused()) this._switchTab(+k - 1);
+    else if (k === '?' && (this.state === 'detail' || !this._searchFocused())) { this.helpOpen = true; this._scroll.help = 0; }
     else if (this.state === 'list') this._listKey(k);
     else this._detailKey(k);
     if (this.open) this.render();
+  }
+
+  // handleHelpKey: the help scrolls, closes, or gives way to a tab.
+  _helpKey(k) {
+    if (['?', 'esc', 'q', 'Q', 'enter', 'backspace'].includes(k)) this.helpOpen = false;
+    else if (/^[1-5]$/.test(k)) { this.helpOpen = false; this._switchTab(+k - 1); }
+    else if (k === 'home' || k === 'g') this._scroll.help = 0;
+    else if (k === 'end' || k === 'G') this._scroll.help = 1e6;
+    else this._scrollPane('help', k);
   }
 
   // handlePaste: a paste types into the renice prompt or the search box that
@@ -1101,8 +1114,9 @@ export class TUI {
     // The backdrop, the disclaimer and the ✕ are the playground's: they close.
     if (el0 === this.root || el0.classList.contains('tui-disclaimer') || el0.closest('[data-close]')) { this.close(); return; }
     if (!el0.closest('.tui-window')) return;
-    // An open action menu or prompt must be answered from the keyboard.
-    if (this._acting()) return;
+    // An open action menu or prompt must be answered from the keyboard, and
+    // the help covers what a click would be on.
+    if (this._acting() || this.helpOpen) return;
     this.statusMsg = '';
     const el = el0.closest('[data-act]');
     const act = el ? el.dataset.act : '';
@@ -1206,7 +1220,8 @@ export class TUI {
 
   render() {
     if (!this.open) return;
-    const html = this.state === 'detail' && this.detail ? this._detailView() : this._listView();
+    const detail = this.state === 'detail' && this.detail;
+    const html = this.helpOpen ? this._helpView() : detail ? this._detailView() : this._listView();
     this.root.innerHTML = html + disclaimer();
     this._afterPaint();
   }
@@ -1283,6 +1298,21 @@ export class TUI {
       }
       h.textContent = h.dataset.base + arrow;
     });
+  }
+
+  // viewHelp.
+  _helpView() {
+    const screen = this.state === 'detail' && this.detail ? this.detail.kind : this.tab;
+    return `
+      <div class="tui-window" role="dialog" aria-label="witr keys">
+        <div class="tui-top">
+          <span class="tui-brand">witr</span><span class="tui-pidbadge">Keys</span>
+          <button class="tui-x" data-close title="Quit (Ctrl+C)">✕</button>
+        </div>
+        <div class="tui-spacer"></div>
+        <div class="tui-main"><div class="tui-pane tui-pane-full"><div class="tui-body-scroll" data-scroll="help">${helpHtml(helpSections(screen), esc)}</div></div></div>
+        <div class="tui-foot">${this._listFooter('?/Esc/q: Close')}</div>
+      </div>`;
   }
 
   // viewList.
@@ -1508,13 +1538,13 @@ export class TUI {
       badge = `<span class="tui-pidbadge">${esc(d.ending.name)}</span>`;
       main = `<div class="tui-pane tui-pane-full"><div class="tui-hdr accent" data-arrows="detail" data-base="Why It Isn't Running">Why It Isn't Running</div>` +
         `<div class="tui-body-scroll" data-scroll="detail"><pre>${d.html}</pre></div></div>`;
-      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll');
+      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll | ?: Keys');
     } else if (d.kind === 'container') {
       const id = shortId(d.container.id);
       if (id) badge = `<span class="tui-pidbadge">ID ${esc(id)}</span>`;
       main = `<div class="tui-pane tui-pane-full"><div class="tui-hdr accent" data-arrows="detail" data-base="Container Detail">Container Detail</div>` +
         `<div class="tui-body-scroll" data-scroll="detail"><pre>${d.html}</pre></div></div>`;
-      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll');
+      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll | ?: Keys');
     } else {
       badge = `<span class="tui-pidbadge">PID ${d.pid}</span>`;
       const envFocus = this.detailFocus === 'env';
@@ -1529,7 +1559,7 @@ export class TUI {
         `<div class="tui-body-scroll" data-scroll="env"><pre>${env}</pre></div></div>`;
       if (this._acting() && this.actionTarget) [footClass, foot] = this._actionFooter();
       else if (this.statusMsg) { footClass = 'err'; foot = esc(this.statusMsg); }
-      else foot = this._listFooter('a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll');
+      else foot = this._listFooter('a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll | ?: Keys');
     }
     return `
       <div class="tui-window" role="dialog" aria-label="witr detail">

@@ -571,6 +571,7 @@ func (m *MainModel) resortProcesses() {
 			newCols[i].Width = cols[i].Width
 		}
 	}
+	centerTitles(newCols, colPID, colCPU, colMem)
 	m.table.SetColumns(newCols)
 	m.sortProcesses()
 	m.filterProcesses()
@@ -745,8 +746,9 @@ func (m *MainModel) filterProcesses() {
 		}
 		return 20
 	}
-	nameWidth := colWidth(2)
-	cmdlineWidth := colWidth(6)
+	nameWidth := colWidth(colName)
+	cmdlineWidth := colWidth(colCommand)
+	memColWidth := colWidth(colMem)
 
 	words := searchWords(filter)
 	matches := func(p model.Process) bool { return processMatches(p, words) }
@@ -764,12 +766,17 @@ func (m *MainModel) filterProcesses() {
 				startedStr = ""
 			}
 
+			mem := output.FormatBytes(p.MemoryRSS)
+			if memColWidth >= memShareWidth {
+				mem = fmt.Sprintf("%s (%.1f%%)", mem, p.MemoryPercent)
+			}
+
 			row := table.Row{
 				fmt.Sprintf("%8d", p.PID),
 				output.SanitizeTerminalLine(p.User),
 				truncateMiddle(output.SanitizeTerminalLine(p.Command), nameWidth),
 				fmt.Sprintf("%9s", fmt.Sprintf("%.1f%%", p.CPUPercent)),
-				fmt.Sprintf("%16s", fmt.Sprintf("%s (%.1f%%)", output.FormatBytes(p.MemoryRSS), p.MemoryPercent)),
+				fmt.Sprintf("%*s", memColWidth, mem),
 				startedStr,
 			}
 			if m.showCmdCol {
@@ -784,60 +791,6 @@ func (m *MainModel) filterProcesses() {
 		// the last tree would open a process that isn't listed.
 		m.clearTree()
 		m.treeLoaded = false
-	}
-}
-
-// cellPadding is the room a table cell takes beyond its column's width: the
-// header and cell styles pad it by one column on each side.
-const cellPadding = 2
-
-// colMin names a column and the narrowest fitColumns may make it.
-type colMin struct{ col, min int }
-
-// tableWidth is the width a table's shown columns take, padding included.
-// The table skips a column of width 0.
-func tableWidth(cols []table.Column) int {
-	w := 0
-	for _, c := range cols {
-		if c.Width > 0 {
-			w += c.Width + cellPadding
-		}
-	}
-	return w
-}
-
-// fitColumns fits cols into a table width wide, so the header never wraps
-// and rows aren't cut. When the columns are too wide, those in shrink narrow
-// to their minimums, one after another, and then those in hide are hidden,
-// one after another. Room left over goes back to the shrunk columns, in the
-// same order, up to their widths before, and then to the flex column (-1 for
-// none). A width too narrow for what can't shrink or hide cuts the rows.
-func fitColumns(cols []table.Column, width, flex int, shrink []colMin, hide []int) {
-	before := make([]int, len(cols))
-	for i, c := range cols {
-		before[i] = c.Width
-	}
-	over := tableWidth(cols) - width
-	for _, s := range shrink {
-		if cut := min(over, cols[s.col].Width-s.min); cut > 0 {
-			cols[s.col].Width -= cut
-			over -= cut
-		}
-	}
-	for _, i := range hide {
-		if over > 0 && cols[i].Width > 0 {
-			over -= cols[i].Width + cellPadding
-			cols[i].Width = 0
-		}
-	}
-	for _, s := range shrink {
-		if give := min(-over, before[s.col]-cols[s.col].Width); cols[s.col].Width > 0 && give > 0 {
-			cols[s.col].Width += give
-			over += give
-		}
-	}
-	if flex >= 0 && over < 0 && cols[flex].Width > 0 {
-		cols[flex].Width -= over
 	}
 }
 
@@ -881,13 +834,6 @@ func (m *MainModel) getColumns() []table.Column {
 	addArrow(4, "mem")
 	addArrow(5, "time")
 
-	// Center-align numeric column headers
-	for _, idx := range []int{0, 3, 4} {
-		if idx < len(cols) {
-			cols[idx].Title = centerHeader(cols[idx].Title, cols[idx].Width)
-		}
-	}
-
 	return cols
 }
 
@@ -914,9 +860,7 @@ func (m *MainModel) getPortColumns() []table.Column {
 	addArrow(2, "addr")
 	addArrow(3, "state")
 
-	// Center-align the Port column header
-	cols[0].Title = centerHeader(cols[0].Title, cols[0].Width)
-
+	centerTitles(cols, 0)
 	return cols
 }
 
@@ -934,13 +878,28 @@ func rowKey(row table.Row) string {
 // open twice), the same one of them. A row that is gone leaves the cursor
 // where it was.
 func setRowsKeepingSelection(t *table.Model, rows []table.Row, key func(table.Row) string) {
-	selected := t.SelectedRow()
+	setKeyedRows(t, rows, rowKeys(t.Rows(), key), rowKeys(rows, key))
+}
+
+func rowKeys(rows []table.Row, key func(table.Row) string) []string {
+	keys := make([]string, len(rows))
+	for i, r := range rows {
+		keys[i] = key(r)
+	}
+	return keys
+}
+
+// setKeyedRows is setRowsKeepingSelection given the keys of the rows that t
+// has and of the new ones.
+func setKeyedRows(t *table.Model, rows []table.Row, was, now []string) {
+	selected := t.Cursor()
+	hasSelected := len(t.SelectedRow()) > 0 && selected < len(was)
 	var want string
 	alike := 0 // rows like the selected one above it
-	if len(selected) > 0 {
-		want = key(selected)
-		for _, r := range t.Rows()[:t.Cursor()] {
-			if key(r) == want {
+	if hasSelected {
+		want = was[selected]
+		for _, k := range was[:selected] {
+			if k == want {
 				alike++
 			}
 		}
@@ -949,12 +908,12 @@ func setRowsKeepingSelection(t *table.Model, rows []table.Row, key func(table.Ro
 	if t.Cursor() < 0 {
 		t.SetCursor(0)
 	}
-	if len(selected) == 0 {
+	if !hasSelected {
 		return
 	}
 	at := -1
-	for i, r := range rows {
-		if key(r) == want {
+	for i, k := range now[:len(rows)] {
+		if k == want {
 			at = i
 			if alike--; alike < 0 {
 				break
@@ -995,19 +954,13 @@ func (m *MainModel) updatePortTable() {
 	words := searchWords(filter)
 	seen := make(map[string]bool)
 
-	existingCols := m.portTable.Columns()
-	newCols := m.getPortColumns()
-	for i := range existingCols {
-		if i < len(newCols) {
-			newCols[i].Width = existingCols[i].Width
-		}
-	}
-	m.portTable.SetColumns(newCols)
-
 	procMap := make(map[int]model.Process)
 	for _, p := range m.processes {
 		procMap[p.PID] = p
 	}
+
+	m.needPorts(procMap)
+	m.fitPorts()
 
 	for _, p := range m.ports {
 		match := false
@@ -1067,6 +1020,7 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 	var rows []table.Row
 	seen := make(map[int]bool)
 	showAll := m.showsAllSockets()
+	nameWidth := m.portDetailTable.Columns()[2].Width
 
 	for _, p := range m.ports {
 		if !showAll && !p.Listening() {
@@ -1087,7 +1041,7 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 					rows = append(rows, table.Row{
 						fmt.Sprintf("%8d", proc.PID),
 						output.SanitizeTerminalLine(proc.User),
-						output.SanitizeTerminalLine(proc.Command),
+						truncateMiddle(output.SanitizeTerminalLine(proc.Command), nameWidth),
 						cmd,
 					})
 				} else if p.PID == 0 {
@@ -1595,16 +1549,8 @@ func (m *MainModel) updateContainerTable() {
 	m.sortContainers()
 	words := searchWords(m.containerInput.Value())
 
-	// Preserve any width changes the WindowSizeMsg handler made (the trailing
-	// Command column flexes) before re-applying header arrows.
-	existing := m.containerTable.Columns()
-	newCols := m.getContainerColumns()
-	for i := range existing {
-		if i < len(newCols) {
-			newCols[i].Width = existing[i].Width
-		}
-	}
-	m.containerTable.SetColumns(newCols)
+	m.needContainers()
+	m.fitContainers()
 
 	cols := m.containerTable.Columns()
 	w := func(i int) int {
@@ -1620,15 +1566,13 @@ func (m *MainModel) updateContainerTable() {
 		if !hasWords(words, c.ID, c.Name, c.Runtime, c.Image, c.Status, c.Ports, c.Command) {
 			continue
 		}
-		rows = append(rows, table.Row{
-			output.SanitizeTerminalLine(output.ShortContainerID(c.ID)),
-			truncate(output.SanitizeTerminalLine(c.Name), w(1)),
-			output.SanitizeTerminalLine(c.Runtime),
-			truncateMiddle(output.SanitizeTerminalLine(c.Image), w(3)),
-			truncate(output.SanitizeTerminalLine(c.Status), w(4)),
-			truncate(output.SanitizeTerminalLine(c.Ports), w(5)),
-			truncateMiddle(output.SanitizeTerminalLine(c.Command), w(6)),
-		})
+		row := containerCells(c)
+		row[1] = truncateMiddle(row[1], w(1))
+		row[3] = truncateMiddle(row[3], w(3))
+		row[4] = truncate(row[4], w(4))
+		row[5] = truncate(row[5], w(5))
+		row[6] = truncateMiddle(row[6], w(6))
+		rows = append(rows, row)
 		filtered = append(filtered, c)
 	}
 	setRowsKeepingSelection(&m.containerTable, rows, func(r table.Row) string { return r[0] })
@@ -1692,14 +1636,8 @@ func (m *MainModel) updateLockTable() {
 	m.sortLocks()
 	words := searchWords(m.lockInput.Value())
 
-	existing := m.lockTable.Columns()
-	newCols := m.getLockColumns()
-	for i := range existing {
-		if i < len(newCols) {
-			newCols[i].Width = existing[i].Width
-		}
-	}
-	m.lockTable.SetColumns(newCols)
+	m.needLocks()
+	m.fitLocks()
 
 	cols := m.lockTable.Columns()
 	w := func(i int) int {
@@ -1730,17 +1668,27 @@ func (m *MainModel) updateLockTable() {
 			filtered = append(filtered, l)
 			continue
 		}
-		rows = append(rows, table.Row{
-			fmt.Sprintf("%8d", l.PID),
-			truncate(output.SanitizeTerminalLine(l.Process), w(1)),
-			truncate(output.SanitizeTerminalLine(l.Type), w(2)),
-			truncate(output.SanitizeTerminalLine(l.Mode), w(3)),
-			truncateMiddle(output.SanitizeTerminalLine(l.Path), w(4)),
-		})
+		row := lockCells(l)
+		row[0] = fmt.Sprintf("%8s", row[0])
+		row[1] = truncateMiddle(row[1], w(1))
+		row[2] = truncate(row[2], w(2))
+		row[3] = truncate(row[3], w(3))
+		row[4] = truncateMiddle(row[4], w(4))
+		rows = append(rows, row)
 		filtered = append(filtered, l)
 	}
-	setRowsKeepingSelection(&m.lockTable, rows, rowKey)
+	// By the whole locks: a cell that is cut can be cut elsewhere now, where
+	// a column got wider.
+	setKeyedRows(&m.lockTable, rows, lockKeys(m.filteredLocks), lockKeys(filtered))
 	m.filteredLocks = filtered
+}
+
+func lockKeys(locks []*model.LockedFile) []string {
+	keys := make([]string, len(locks))
+	for i, l := range locks {
+		keys[i] = strings.Join(lockCells(l), "\x00")
+	}
+	return keys
 }
 
 const openFilesDisplayCap = 100

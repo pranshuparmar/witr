@@ -12,7 +12,7 @@ func (incusRuntime) List() []*model.ContainerMatch { return lxdLikeList("incus",
 func (incusRuntime) listChecked() ([]*model.ContainerMatch, error) {
 	return lxdLikeListChecked("incus", "incus")
 }
-func (incusRuntime) listStopped() []*model.ContainerMatch {
+func (incusRuntime) listStopped() ([]*model.ContainerMatch, error) {
 	return lxdLikeListStopped("incus", "incus")
 }
 func (incusRuntime) HostPID(id string) int              { return lxdLikeHostPID("incus", id) }

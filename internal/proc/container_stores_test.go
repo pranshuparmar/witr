@@ -384,8 +384,8 @@ func TestInstanceRuntimesListStoppedApart(t *testing.T) {
 		if err != nil || names(up) != c.up {
 			t.Errorf("%T up: %s, %v; want %s", c.rt, names(up), err, c.up)
 		}
-		if got := names(c.rt.listStopped()); got != c.stopped {
-			t.Errorf("%T stopped: %s, want %s", c.rt, got, c.stopped)
+		if down, err := c.rt.listStopped(); err != nil || names(down) != c.stopped {
+			t.Errorf("%T stopped: %s, %v; want %s", c.rt, names(down), err, c.stopped)
 		}
 	}
 }
@@ -516,5 +516,40 @@ func TestListingsWithin(t *testing.T) {
 	defer cancel()
 	if by, _ := ctx.Deadline(); time.Until(by) < 50*time.Second {
 		t.Errorf("a later listing still has only %v", time.Until(by))
+	}
+}
+
+// A runtime that a listing just waited for in vain isn't asked again by what
+// follows, which still says that its containers are missing.
+func TestWithoutAsking(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeRuntime(t, "podman", "echo podman >> '"+calls+"'\nexit 1\n")
+	oldRuntimes := registeredRuntimes
+	t.Cleanup(func() { registeredRuntimes = oldRuntimes })
+	registeredRuntimes = nil
+	asked := func() int {
+		data, _ := os.ReadFile(calls)
+		return strings.Count(string(data), "podman")
+	}
+
+	slow := &RuntimeTimeoutError{Runtimes: []string{"lxd", "podman"}}
+	WithoutAsking(slow, func() {
+		if StoppedContainers("web", false); asked() != 0 {
+			t.Error("podman was asked for its stopped containers")
+		}
+		_, err := EndedContainers("web", false)
+		if err == nil || err.Error() != "podman and lxd didn't answer within 10s" || asked() != 0 {
+			t.Errorf("EndedContainers: %v, podman asked %d times", err, asked())
+		}
+		if _, err := toolListing("lxd", "podman", "list"); timeoutOf(err) == nil || asked() != 0 {
+			t.Errorf("lxd: %v, asked %d times", err, asked())
+		}
+	})
+	// One that refused, or failed, is asked, and so is any once f is done.
+	for i, err := range []error{&RuntimeDeniedError{Runtimes: []string{"podman"}}, nil} {
+		WithoutAsking(err, func() { StoppedContainers("web", false) })
+		if asked() != i+1 {
+			t.Errorf("after %v: podman asked %d times, want %d", err, asked(), i+1)
+		}
 	}
 }

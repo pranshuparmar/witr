@@ -330,9 +330,14 @@ JSON
 	if ms, err := r.listChecked(); err != nil || ids(ms) != "witre2e-up witre2e-stopping" {
 		t.Errorf("listChecked = %q, %v; want the running ones", ids(ms), err)
 	}
-	if got, want := ids(r.listStopped()), "witre2e-down witre2e-old"; got != want {
-		t.Errorf("listStopped = %q, want %q", got, want)
+	if ms, err := r.listStopped(); err != nil || ids(ms) != "witre2e-down witre2e-old" {
+		t.Errorf("listStopped = %q, %v; want the others", ids(ms), err)
 	}
+	WithoutAsking(&RuntimeTimeoutError{Runtimes: []string{"Apple's container"}, Within: 10 * time.Second}, func() {
+		if _, err := r.listStopped(); err == nil || err.Error() != "Apple's container didn't answer within 10s" {
+			t.Errorf("listStopped of one that doesn't answer: %v", err)
+		}
+	})
 
 	origAll, origRuntimes := listAllRuntimeContainers, registeredRuntimes
 	t.Cleanup(func() { listAllRuntimeContainers, registeredRuntimes = origAll, origRuntimes })
