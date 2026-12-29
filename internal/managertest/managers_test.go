@@ -208,7 +208,12 @@ func (h *harness) check(t *testing.T, pid int, w want) {
 // should find, or 0 when any will do.
 func (h *harness) checkTarget(t *testing.T, w want, pid int, target ...string) {
 	t.Helper()
-	for _, who := range h.askers() {
+	h.checkAs(t, h.askers(), w, pid, target...)
+}
+
+func (h *harness) checkAs(t *testing.T, askers []asker, w want, pid int, target ...string) {
+	t.Helper()
+	for _, who := range askers {
 		r, exit, out := h.ask(t, who, target...)
 		as := fmt.Sprintf("%switr %s", who.name, strings.Join(target, " "))
 		var wrong []string

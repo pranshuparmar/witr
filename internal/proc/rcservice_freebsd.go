@@ -3,6 +3,9 @@
 package proc
 
 import (
+	"errors"
+	"io/fs"
+	"iter"
 	"maps"
 	"os"
 	"path/filepath"
@@ -26,6 +29,8 @@ type rcService struct {
 	rcName  string // what the script calls itself (name=), which names its jail
 	program string // what its process runs: procname, else command ("" when the script doesn't say)
 	interp  string // command_interpreter, when the program is a script
+
+	daemon daemonArgs // of a script whose command is daemon(8)
 }
 
 // rcScripts is what the rc.d scripts say about their services: each
@@ -58,8 +63,10 @@ func readRcScripts() rcScripts {
 			svc, pidfile := rcService{name: e.Name()}, ""
 			data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 			if err == nil && len(data) <= 1<<20 {
-				pidfile, svc.program, svc.interp = scriptService(string(data))
+				vars := readScript(string(data))
+				pidfile, svc.program, svc.interp = vars.service()
 				svc.rcName = scriptName(string(data))
+				svc.daemon = vars.daemon(pidfile)
 			}
 			if _, seen := s.byName[svc.name]; !seen {
 				s.byName[svc.name] = svc
@@ -73,9 +80,11 @@ func readRcScripts() rcScripts {
 }
 
 var (
-	rcAssign  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=("([^"]*)"|'([^']*)'|(\S*))\s*(#.*)?$`)
+	rcAssign  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=("((?:[^"\\]|\\.)*)"|'([^']*)'|(\S*))\s*(#.*)?$`)
 	rcDefault = regexp.MustCompile(`^:\s+"?\$\{([A-Za-z_][A-Za-z0-9_]*):?=([^}]*)\}"?\s*$`)
-	rcFunc    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*\(\)`)
+	// rcStarts is an assignment to what rc.subr runs, wherever it is on a line.
+	rcStarts = regexp.MustCompile(`(^|[^A-Za-z0-9_])(command|command_args|start_cmd|rc_flags|[A-Za-z0-9_]+_flags)=`)
+	rcFunc   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\s*\(\)`)
 	// A function closed on the line that opens it: start() { run; }
 	rcFuncEnd = regexp.MustCompile(`[;&]\s*\}\s*(#.*)?$`)
 )
@@ -119,21 +128,92 @@ func scriptPidfile(script string) string {
 	return pidfile
 }
 
-// scriptService reads what an rc.d script declares at its top level, with
+func scriptService(script string) (pidfile, program, interp string) {
+	return readScript(script).service()
+}
+
+// scriptVars is what an rc.d script assigns at its top level, not expanded.
+type scriptVars struct {
+	vars map[string]string
+	raw  map[string]string // its pidfile
+	// branch holds what if/else branches outside functions assign, for the
+	// pidfile only: MariaDB's script sets its pidfile's folder in one.
+	branch map[string][]string
+	// varies: what rc.subr starts isn't all in the variables above.
+	varies bool
+}
+
+// service returns what an rc.d script declares at its top level, with
 // its own variables and defaults filled in: its pidfile (an absolute path),
 // the program its process runs (procname, else command) and the interpreter
 // that runs that program, if it's a script. Each is "" when the script
 // declares none or it depends on more than the script says (an interface
 // name, a value from rc.conf with no default).
-func scriptService(script string) (pidfile, program, interp string) {
-	vars := map[string]string{}
-	raw := map[string]string{}
-	// branch holds what if/else branches outside functions assign, for the
-	// pidfile only: MariaDB's script sets its pidfile's folder in one.
-	branch := map[string][]string{}
-	inFunc := false
-	for line := range strings.Lines(script) {
-		line = fillHostname(strings.TrimRight(line, "\r\n"))
+func (s scriptVars) service() (pidfile, program, interp string) {
+	vars := s.vars
+	expand := func(v string) string {
+		if v == "" {
+			return ""
+		}
+		out, ok := expandRc(v, vars, 0)
+		if !ok {
+			return ""
+		}
+		return out
+	}
+	pvars := maps.Clone(vars)
+	if p := branchValues(s.raw, pvars, s.branch); p != "" {
+		if p, ok := expandRc(p, pvars, 0); ok && filepath.IsAbs(p) {
+			pidfile = filepath.Clean(p)
+		}
+	}
+	program = expand(vars["procname"])
+	if program == "" {
+		program = expand(vars["command"])
+	}
+	return pidfile, program, expand(vars["command_interpreter"])
+}
+
+// daemon returns what an rc.d script whose command is daemon(8) has it do;
+// pidfile is the script's own (service).
+func (s scriptVars) daemon(pidfile string) daemonArgs {
+	if command, ok := expandRc(s.vars["command"], s.vars, 0); !ok || filepath.Base(command) != "daemon" {
+		return daemonArgs{}
+	}
+	vars := maps.Clone(s.vars)
+	vars["pidfile"] = pidfile
+	args := daemonCommand(vars["command_args"], vars)
+	// rc.subr puts <name>_flags before command_args.
+	if name, _ := expandRc(vars["name"], vars, 0); s.varies || vars[name+"_flags"] != "" {
+		args.complete = false
+	}
+	return args
+}
+
+// startsWhat is rcStarts on a line that isn't a comment. It looks for the
+// words first, since the pattern takes far longer and scripts have thousands
+// of lines.
+func startsWhat(line string) []string {
+	if !strings.Contains(line, "command") && !strings.Contains(line, "start_cmd=") && !strings.Contains(line, "_flags=") ||
+		strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") {
+		return nil
+	}
+	return rcStarts.FindStringSubmatch(line)
+}
+
+// readScript reads an rc.d script's assignments.
+func readScript(script string) scriptVars {
+	vars, raw, branch := map[string]string{}, map[string]string{}, map[string][]string{}
+	inFunc, varies := false, false
+	for line := range scriptLines(script) {
+		line = fillHostname(line)
+		if s := startsWhat(line); s != nil {
+			// A second assignment, one in a function or a branch, or a start
+			// of the script's own.
+			_, set := vars[s[2]]
+			plain := rcAssign.MatchString(line) || rcDefault.MatchString(line)
+			varies = varies || set || !plain || s[2] == "start_cmd" || s[2] == "rc_flags"
+		}
 		switch {
 		case rcFunc.MatchString(line):
 			inFunc = !rcFuncEnd.MatchString(line)
@@ -149,11 +229,11 @@ func scriptService(script string) (pidfile, program, interp string) {
 		m := rcAssign.FindStringSubmatch(line)
 		if m == nil {
 			if m := rcAssign.FindStringSubmatch(strings.TrimLeft(line, " \t")); m != nil && !inFunc {
-				branch[m[1]] = append(branch[m[1]], m[3]+m[4]+m[5])
+				branch[m[1]] = append(branch[m[1]], assigned(m))
 			}
 			continue
 		}
-		val := m[3] + m[4] + m[5]
+		val := assigned(m)
 		if m[1] == "pidfile" {
 			if _, set := raw[m[1]]; !set {
 				raw[m[1]] = val
@@ -164,27 +244,36 @@ func scriptService(script string) (pidfile, program, interp string) {
 			vars[m[1]] = val
 		}
 	}
-	expand := func(v string) string {
-		if v == "" {
-			return ""
+	return scriptVars{vars, raw, branch, varies}
+}
+
+// scriptLines is a script's lines without their ends, one that a backslash
+// continues joined with the next.
+func scriptLines(script string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		joined := ""
+		for line := range strings.Lines(script) {
+			line = joined + strings.TrimRight(line, "\r\n")
+			comment := strings.HasPrefix(strings.TrimLeft(line, " \t"), "#")
+			if head, ok := strings.CutSuffix(line, "\\"); ok && !comment && !strings.HasSuffix(head, "\\") {
+				joined = head
+				continue
+			}
+			joined = ""
+			if !yield(line) {
+				return
+			}
 		}
-		out, ok := expandRc(v, vars, 0)
-		if !ok {
-			return ""
-		}
-		return out
-	}
-	pvars := maps.Clone(vars)
-	if p := branchValues(raw, pvars, branch); p != "" {
-		if p, ok := expandRc(p, pvars, 0); ok && filepath.IsAbs(p) {
-			pidfile = filepath.Clean(p)
+		if joined != "" {
+			yield(joined)
 		}
 	}
-	program = expand(vars["procname"])
-	if program == "" {
-		program = expand(vars["command"])
-	}
-	return pidfile, program, expand(vars["command_interpreter"])
+}
+
+// assigned is the value in an rcAssign match, what's escaped between double
+// quotes as the shell reads it.
+func assigned(m []string) string {
+	return strings.NewReplacer(`\"`, `"`, `\$`, `$`, "\\`", "`", `\\`, `\`).Replace(m[3]) + m[4] + m[5]
 }
 
 // branchValues returns the script's pidfile setting, from its top level or
@@ -334,15 +423,18 @@ const rcServiceTTL = 2 * time.Second
 // its script declares (wherever it is: ntpd's is in /var/db/ntp), or else
 // /var/run/<script>.pid, when pid runs what the script starts. A pidfile no
 // script owns (a daemon's own, a user's) names no service, nor does one whose
-// PID now runs something else.
-func detectRcService(pid int) string {
+// PID now runs something else. Of a pidfile witr's user can't read, see
+// daemonServices.
+func detectRcService(pid int) string { return rcServicePIDs()[pid] }
+
+func rcServicePIDs() map[int]string {
 	rcServiceMu.Lock()
 	defer rcServiceMu.Unlock()
 	if rcServiceByID == nil || !batch.Fresh(rcServiceAt, rcServiceTTL) {
 		rcServiceByID = readRcServicePIDs(loadRcScripts())
 		rcServiceAt = time.Now()
 	}
-	return rcServiceByID[pid]
+	return rcServiceByID
 }
 
 func readRcServicePIDs(s rcScripts) map[int]string {
@@ -352,20 +444,27 @@ func readRcServicePIDs(s rcScripts) map[int]string {
 		pidfiles = append(pidfiles, p)
 	}
 	slices.Sort(pidfiles)
-	for _, p := range pidfiles {
-		svc := s.byPidfile[p]
+	var unread []hiddenPidfile
+	read := func(p string, svc rcService) {
 		if pid := readPidfile(p); pid > 0 && byPID[pid] == "" && runsService(pid, svc) {
 			byPID[pid] = svc.name
+		} else if f, ok := hidden(p, svc); ok {
+			unread = append(unread, f)
 		}
+	}
+	for _, p := range pidfiles {
+		read(p, s.byPidfile[p])
 	}
 	entries, _ := os.ReadDir("/var/run")
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".pid")
 		svc, known := s.byName[name]
-		if !ok || !known {
-			continue
+		if ok && known {
+			read("/var/run/"+e.Name(), svc)
 		}
-		if pid := readPidfile("/var/run/" + e.Name()); pid > 0 && byPID[pid] == "" && runsService(pid, svc) {
+	}
+	for pid, name := range daemonServices(unread) {
+		if byPID[pid] == "" {
 			byPID[pid] = name
 		}
 	}
@@ -393,6 +492,27 @@ func RcServicePID(name string) int {
 	for _, p := range pidfiles {
 		if pid := readPidfile(p); pid > 0 && runsService(pid, svc) {
 			return pid
+		}
+	}
+	for _, p := range pidfiles {
+		if _, ok := hidden(p, svc); ok {
+			return hiddenServicePID(name, 0)
+		}
+	}
+	return 0
+}
+
+// hiddenServicePID returns the process of the rc.d service name, whose
+// pidfile witr's user can't read (daemonServices): pid if that is one, 0 when
+// none is known.
+func hiddenServicePID(name string, pid int) int {
+	services := rcServicePIDs()
+	if services[pid] == name {
+		return pid
+	}
+	for _, other := range slices.Sorted(maps.Keys(services)) {
+		if services[other] == name {
+			return other
 		}
 	}
 	return 0
@@ -423,9 +543,10 @@ func RcServiceOf(exe string) string {
 // RcPidfileDisowns reports whether the rc.d service name's pidfiles say pid
 // isn't its process: none names pid, and one names another process that runs
 // what the script starts (runsService), so the service runs as that one. A
-// pidfile that is missing or that witr can't read says nothing: a service
-// can keep its pidfile elsewhere (rc.conf's <name>_pidfile, a profile, an
-// instance such as moused's per device).
+// pidfile that is missing says nothing: a service can keep its pidfile
+// elsewhere (rc.conf's <name>_pidfile, a profile, an instance such as
+// moused's per device). Nor does one witr can't read, unless its process is
+// known all the same (hiddenServicePID).
 func RcPidfileDisowns(name string, pid int) bool {
 	s := loadRcScripts()
 	var paths []string
@@ -444,6 +565,9 @@ func RcPidfileDisowns(name string, pid int) bool {
 	disowned := false
 	for _, p := range paths {
 		owner, err := pidfileOwner(p)
+		if errors.Is(err, fs.ErrPermission) {
+			owner, err = hiddenServicePID(name, pid), nil
+		}
 		switch {
 		case err != nil || owner <= 0:
 		case owner == pid:
