@@ -45,12 +45,22 @@ var systemdSlow atomic.Bool
 func journalSays(args ...string) (entries []entry, said string) {
 	ctx, cancel := context.WithTimeout(context.Background(), journalTimeout)
 	defer cancel()
-	args = append([]string{"-q", "--no-pager", "-o", "json", "--output-fields=" + strings.Join(journalFields, ",")}, args...)
-	cmd := sysbin.CommandContext(ctx, "journalctl", args...)
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
+	entries, said, ok := journalWithin(ctx, args...)
+	if !ok {
 		journalSlow.Store(true)
 	}
+	return entries, said
+}
+
+// journalctl is the command, a stand-in in tests.
+var journalctl = func(ctx context.Context, args ...string) *exec.Cmd {
+	return sysbin.CommandContext(ctx, "journalctl", args...)
+}
+
+// journalWithin runs a query while ctx lasts. Not ok when that wasn't enough.
+func journalWithin(ctx context.Context, args ...string) (entries []entry, said string, ok bool) {
+	args = append([]string{"-q", "--no-pager", "-o", "json", "--output-fields=" + strings.Join(journalFields, ",")}, args...)
+	out, err := journalctl(ctx, args...).Output()
 	if failed := (*exec.ExitError)(nil); errors.As(err, &failed) {
 		said = string(failed.Stderr)
 	}
@@ -58,7 +68,7 @@ func journalSays(args ...string) (entries []entry, said string) {
 	if n := len(entries); n > 1 && entries[0].at.After(entries[n-1].at) {
 		slices.Reverse(entries) // with both -n and --grep, it starts with the newest
 	}
-	return entries, said
+	return entries, said, err == nil || ctx.Err() == nil
 }
 
 // at is a time as journalctl's --since and --until take it.
@@ -93,8 +103,14 @@ func systemEndings(s search) results {
 	var wg sync.WaitGroup
 	do := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
 	var kernelFaults, dumps, apport []fault
+	var unread time.Time
 	do(func() {
-		messages := kernelMessages(m.systemd, since)
+		limit := kernelTimeout
+		if s.everything() {
+			limit = kernelTimeoutAll
+		}
+		var messages []entry
+		messages, unread = kernelMessages(m.systemd, since, limit)
 		m.oom, kernelFaults = parseOOMKills(messages), parseFaults(messages)
 	})
 	do(func() {
@@ -113,6 +129,9 @@ func systemEndings(s search) results {
 		r = m.units(s, traces, since, told)
 		if !journalReadable() {
 			r.notes = append(r.notes, "The system's journal wasn't read: only root and the adm and systemd-journal groups may (try sudo)")
+		}
+		if !unread.IsZero() {
+			r.notes = append(r.notes, unreadNote(unread))
 		}
 		if journalSlow.Swap(false) {
 			r.notes = append(r.notes, "The system's journal took too long to answer, so some of what it has may be missing")
@@ -158,7 +177,7 @@ func (m machine) units(s search, traces []entry, since time.Time, told map[int]b
 	}
 	var noStart []entry
 	if s.everything() {
-		noStart = journal("MESSAGE_ID="+msgNoStart, "--since", at(since))
+		noStart = journal("MESSAGE_ID="+msgNoStart, "--since", at(since), "-n", "5000")
 	}
 
 	var out results
@@ -507,29 +526,8 @@ func journalReadable() bool {
 // memoryKills are the kills for lack of memory since a time.
 func memoryKills(since time.Time) []oomKill {
 	_, err := os.Stat("/run/systemd/system")
-	return parseOOMKills(kernelMessages(err == nil, since))
-}
-
-// kernelMessages are the kernel's messages since a time that tell of a
-// process's end: from the journal, or without one from the kernel itself,
-// which keeps the latest.
-func kernelMessages(systemd bool, since time.Time) []entry {
-	if systemd {
-		args := []string{"_TRANSPORT=kernel", "--since", at(since), "-n", "5000"}
-		found, said := journalSays(append(args, "--grep=Killed process|oom-kill:|segfault at|traps:")...)
-		if len(found) > 0 {
-			return found
-		}
-		if said == "" && len(journal("-n", "1", "_TRANSPORT=kernel")) > 0 {
-			return nil // it has the kernel's messages, and none of these
-		}
-		if said != "" { // a journalctl built without --grep
-			if found = journal(args...); len(found) > 0 {
-				return found
-			}
-		}
-	}
-	return ringMessages(since)
+	messages, _ := kernelMessages(err == nil, since, kernelTimeout)
+	return parseOOMKills(messages)
 }
 
 // ringMessages reads the kernel's message buffer. Most systems let only root.
