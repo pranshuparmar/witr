@@ -30,6 +30,14 @@ func (jailRuntime) List() []*model.ContainerMatch {
 	return matches
 }
 
+// listStopped lists none, as a jail that isn't running doesn't exist. It lists
+// the others, so that a lookup that finds nothing can suggest them though
+// another runtime hangs.
+func (r jailRuntime) listStopped() ([]*model.ContainerMatch, error) {
+	r.List()
+	return nil, nil
+}
+
 // jailListJSON uses libxo's JSON encoder (available on modern FreeBSD) so
 // values containing whitespace are parsed unambiguously. A jail has no image
 // or command: its hostname (a service jail keeps the host's) and its root

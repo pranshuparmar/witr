@@ -184,6 +184,20 @@ func TestListedContainersOfEveryRuntime(t *testing.T) {
 	}
 }
 
+// Apple's listing is kept whole, and its caller takes out those that aren't
+// up, or those that are, which clears the end of the list.
+func TestKeptListingIsItsOwn(t *testing.T) {
+	batch.Expire()
+	t.Cleanup(batch.Expire)
+	list := []*model.ContainerMatch{{Runtime: "container", ID: "going", Name: "going", State: "running"}, {Runtime: "container", ID: "gone", Name: "gone", State: "stopped"}}
+	fullListings.keep("container", list)
+	_ = slices.DeleteFunc(list, func(c *model.ContainerMatch) bool { return c.State == "running" })
+	up, ended := ListedContainers()
+	if len(up) != 1 || up[0].Name != "going" || len(ended) != 1 || ended[0].Name != "gone" {
+		t.Errorf("up: %v; not up: %v", up, ended)
+	}
+}
+
 func TestCgroupContainer(t *testing.T) {
 	id, inner := strings.Repeat("0a1b2c3d", 8), strings.Repeat("9f", 32)
 	for group, want := range map[string]string{

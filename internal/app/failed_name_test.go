@@ -3,12 +3,14 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -125,6 +127,179 @@ func TestNamesWhatFailed(t *testing.T) {
 		how, _ := failedByName(&cobra.Command{}, model.Target{Type: model.TargetName, Value: name}, appFlags{exact: true}, func() target.Fit { return exactFit(name) })
 		if (len(how) > 0) != want {
 			t.Errorf("--exact %s: %v, want something %v", name, how, want)
+		}
+	}
+}
+
+// listed is what a lookup's JSON has of the processes found. The text of the
+// document can hold anything: the shells above the tests are in it with their
+// command lines.
+type listed struct {
+	Error                             string
+	Process                           struct{ PID int }
+	Matches, NearMatches, AlsoMatched []struct{ PID int }
+}
+
+func listedIn(doc string) (l listed, err error) {
+	err = json.Unmarshal([]byte(doc), &l)
+	return l, err
+}
+
+func (l listed) has(pid int) bool {
+	return l.Process.PID == pid || slices.ContainsFunc(slices.Concat(l.Matches, l.NearMatches, l.AlsoMatched), func(p struct{ PID int }) bool { return p.PID == pid })
+}
+
+// Processes that exit while a lookup waits for a container runtime are left out
+// of its answer, and don't answer it.
+func TestExitedWhileWaiting(t *testing.T) {
+	oldFind, oldFailed, oldEnding, oldResolve, oldExited, oldArgs, oldWaited := findName, findFailed, findEnding, resolveTarget, exited, os.Args, runtimesWaited
+	t.Cleanup(func() {
+		findName, findFailed, findEnding, resolveTarget, exited, os.Args, runtimesWaited = oldFind, oldFailed, oldEnding, oldResolve, oldExited, oldArgs, oldWaited
+	})
+	os.Args = []string{"witr"}
+	self, waited := os.Getpid(), false
+	const goneA, goneB = 900001, 900002
+	exited = func(pid int) bool { return waited && pid != self }
+	findFailed = func(string, bool) ([]model.Ending, string) {
+		waited = true
+		return nil, "podman didn't answer within 1s"
+	}
+	findEnding = func(model.Target, bool) ending.Report {
+		waited = true
+		return ending.Report{Late: "podman didn't answer within 1s"}
+	}
+	const missing, late, nothing = `no running process or service named "zzqx"`, "podman didn't answer within 1s, so ", "No matching process or service found."
+	for _, tc := range []struct {
+		name  string
+		found []target.Found
+		want  []string
+		not   []string
+		near  int // in JSON
+	}{
+		{"one of two mentions", []target.Found{{PID: goneA, Fit: target.InCommandLine}, {PID: self, Fit: target.InCommandLine}},
+			[]string{missing, late, "1 process mentions it"}, []string{"900001", nothing}, 1},
+		{"every mention", []target.Found{{PID: goneA, Fit: target.InCommandLine}, {PID: goneB, Fit: target.InCommandLine}},
+			[]string{missing, late, nothing}, []string{"mention", "90000"}, 0},
+		{"the only answer", []target.Found{{PID: goneA, Fit: target.Argument}},
+			[]string{missing, late, nothing}, []string{"does not exist", "90000"}, 0},
+		{"the answer, not a mention", []target.Found{{PID: goneA, Fit: target.Argument}, {PID: self, Fit: target.InCommandLine}},
+			[]string{missing, late, "1 process mentions it"}, []string{"does not exist", "900001"}, 1},
+		{"one of two answers", []target.Found{{PID: goneA, Fit: target.Argument}, {PID: self, Fit: target.Argument}},
+			[]string{"Process     : ", late}, []string{"Multiple", "900001", missing}, 0},
+	} {
+		for _, flags := range []appFlags{{noColor: true, given: map[string]bool{}}, {json: true}} {
+			findName = func(string) ([]target.Found, error) { return tc.found, nil }
+			waited, runtimesWaited = false, 0
+			code, out, errOut := runTarget(model.Target{Type: model.TargetName, Value: "zzqx"}, flags)
+			got := out + errOut
+			if notFound := tc.want[0] == missing; notFound != (code == ExitNotFound) {
+				t.Errorf("%s, %+v: exit code %d:\n%s", tc.name, flags, code, got)
+			}
+			if flags.json {
+				e, err := listedIn(got)
+				if err != nil || len(e.NearMatches) != tc.near || e.has(goneA) || e.has(goneB) || strings.Contains(e.Error, "does not exist") {
+					t.Errorf("%s, as JSON: %v\n%s", tc.name, err, got)
+				}
+				continue
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("%s: no %q in\n%s", tc.name, w, got)
+				}
+			}
+			for _, w := range tc.not {
+				if strings.Contains(got, w) {
+					t.Errorf("%s: %q in\n%s", tc.name, w, got)
+				}
+			}
+		}
+	}
+	// --exact too.
+	waited, runtimesWaited = false, 0
+	resolveTarget = func(model.Target, bool) ([]int, error) { return []int{goneA}, nil }
+	if code, out, errOut := runTarget(model.Target{Type: model.TargetName, Value: "zzqx"}, appFlags{exact: true}); code != ExitNotFound || !strings.Contains(errOut, missing) || strings.Contains(out+errOut, "does not exist") {
+		t.Errorf("--exact: exit code %d:\n%s%s", code, out, errOut)
+	}
+}
+
+// Nor are they listed as unknown when they exit later still, while the
+// processes found are read.
+func TestExitedWhileRead(t *testing.T) {
+	oldFind, oldGroup, oldFailed, oldEnding, oldExited, oldArgs := findName, groupNamed, findFailed, findEnding, exited, os.Args
+	t.Cleanup(func() {
+		findName, groupNamed, findFailed, findEnding, exited, os.Args = oldFind, oldGroup, oldFailed, oldEnding, oldExited, oldArgs
+	})
+	os.Args = []string{"witr"}
+	self, system := os.Getpid(), 1
+	if runtime.GOOS == "windows" {
+		system = 4
+	}
+	const goneA, goneB = 900001, 900002
+	checked := map[int]bool{}
+	exited = func(pid int) bool { // the first look still finds it
+		again := checked[pid]
+		checked[pid] = true
+		return again && pid != self && pid != system
+	}
+	findFailed = func(string, bool) ([]model.Ending, string) { return nil, "" }
+	findEnding = func(model.Target, bool) ending.Report { return ending.Report{} }
+	under := map[int]int{} // by the PID that started it
+	groupNamed = func(_ string, found []target.Found) (out []target.Match) {
+		for _, f := range found {
+			if slices.Contains(slices.Collect(maps.Values(under)), f.PID) {
+				continue
+			}
+			m := target.Match{Process: model.Process{PID: f.PID, Command: "p"}, Fit: f.Fit}
+			if pid := under[f.PID]; pid != 0 {
+				m.Under = []model.Process{{PID: pid, Command: "p"}}
+			}
+			out = append(out, m)
+		}
+		return out
+	}
+	const missing = `no running process or service named "zzqx"`
+	for _, tc := range []struct {
+		name  string
+		fit   target.Fit
+		pids  []int
+		under map[int]int
+		want  string
+		code  int // -1 for that of a process that was explained
+		list  int // the processes listed in JSON
+	}{
+		{"a mention", target.InCommandLine, []int{goneA, self}, nil, "1 process mentions it", ExitNotFound, 1},
+		{"every mention", target.InCommandLine, []int{goneA, goneB}, nil, "No matching process", ExitNotFound, 0},
+		{"the only answer", target.Argument, []int{goneA}, nil, missing, ExitNotFound, 0},
+		{"one of two answers", target.Argument, []int{goneA, self}, nil, "Process     : ", -1, 0},
+		{"one of three answers", target.Argument, []int{goneA, self, system}, nil, "Multiple matching processes", ExitInvalidInput, 2},
+		{"both answers", target.Argument, []int{goneA, goneB}, nil, missing, ExitNotFound, 0},
+		{"what started another", target.Argument, []int{goneA, self, system}, map[int]int{goneA: self}, "Multiple matching processes", ExitInvalidInput, 2},
+		{"what another started", target.Argument, []int{self, goneA, system}, map[int]int{self: goneA}, "Multiple matching processes", ExitInvalidInput, 2},
+	} {
+		for _, flags := range []appFlags{{noColor: true}, {json: true}} {
+			clear(checked)
+			under = tc.under
+			findName = func(string) (found []target.Found, _ error) {
+				for _, pid := range tc.pids {
+					found = append(found, target.Found{PID: pid, Fit: tc.fit})
+				}
+				return found, nil
+			}
+			code, out, errOut := runTarget(model.Target{Type: model.TargetName, Value: "zzqx"}, flags)
+			got := out + errOut
+			if answered := code != ExitNotFound && code != ExitInvalidInput; code != tc.code && !(tc.code == -1 && answered) {
+				t.Errorf("%s, %+v: exit code %d, want %d", tc.name, flags, code, tc.code)
+			}
+			if !flags.json {
+				if !strings.Contains(got, tc.want) || strings.Contains(got, "unknown (pid") || strings.Contains(got, "90000") || strings.Contains(got, "does not exist") {
+					t.Errorf("%s: want %q, and nothing that has exited, in\n%s", tc.name, tc.want, got)
+				}
+				continue
+			}
+			e, err := listedIn(got)
+			if err != nil || len(e.Matches)+len(e.NearMatches) != tc.list || e.has(goneA) || e.has(goneB) || strings.Contains(e.Error, "does not exist") {
+				t.Errorf("%s, as JSON: %v, want %d listed, and nothing that has exited:\n%s", tc.name, err, tc.list, got)
+			}
 		}
 	}
 }

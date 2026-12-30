@@ -69,13 +69,14 @@ type recentListing struct {
 	at      time.Time
 }
 
+// keep keeps a list of its own, as the caller may take containers out of matches.
 func (r *recentListings) keep(bin string, matches []*model.ContainerMatch) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.by == nil {
 		r.by = map[string]recentListing{}
 	}
-	r.by[bin] = recentListing{matches, time.Now()}
+	r.by[bin] = recentListing{slices.Clone(matches), time.Now()}
 }
 
 // all are the containers of a listing of the last seconds; false without one.

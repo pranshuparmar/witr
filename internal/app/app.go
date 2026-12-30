@@ -689,20 +689,23 @@ func processTarget(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 	// workers left on a port by a master that exited, by the first of them;
 	// only separate programs are the user's to pick from. A container found
 	// by its name is explained by its program, not by its conmon.
-	pid := pids[0]
 	var how model.Result
 	if t.Type == model.TargetName {
-		how.NotRunning, how.Notes = failedByName(cmd, t, flags, func() target.Fit { return exactFit(strings.TrimSpace(t.Value)) })
+		name := strings.TrimSpace(t.Value)
+		failed, late := failedByName(cmd, t, flags, func() target.Fit { return exactFit(name) })
+		if pids = slices.DeleteFunc(pids, hasExited); len(pids) == 0 {
+			return handleResolveError(cmd, outw, outp, t, target.NameNotFound(name), flags, multiMode, jsonResults)
+		}
+		how.NotRunning, how.Notes = failed, flags.lateNote(late)
 	}
 	if target.NeedsGroup(t, pids) {
 		groups := groupMatches(t, pids)
 		if len(groups) > 1 {
 			return reportChoices(cmd, outw, outp, t, groups, how, flags, multiMode, jsonResults)
 		}
-		pid = groups[0].Process.PID
-		how.AlsoMatched = underMatches(groups[0], flags.json)
+		return explainMatch(cmd, outw, outp, t, groups[0], how, flags, multiMode, jsonResults)
 	}
-	return explainProcess(cmd, outw, outp, t, pid, how, flags, multiMode, jsonResults)
+	return explainProcess(cmd, outw, outp, t, pids[0], how, flags, multiMode, jsonResults)
 }
 
 // processName explains the process a name fits closest. Programs it fits less
@@ -720,22 +723,65 @@ func processName(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mode
 		return reportMentions(cmd, outw, outp, t, target.Matching(found), flags, multiMode, jsonResults)
 	}
 	best, others := target.Closest(groupNamed(name, answers))
-	how := model.Result{NearMatches: nearMatches(others, flags.json)}
-	how.NotRunning, how.Notes = failedByName(cmd, t, flags, func() target.Fit { return best[0].Fit })
+	failed, late := failedByName(cmd, t, flags, func() target.Fit { return best[0].Fit })
+	if left := stillThere(found); len(left) < len(found) {
+		if answers = target.Answers(left); len(answers) == 0 {
+			return reportMentions(cmd, outw, outp, t, target.Matching(left), flags, multiMode, jsonResults)
+		}
+		best, others = target.Closest(groupNamed(name, answers))
+	}
+	how := model.Result{NearMatches: nearMatches(others, flags.json), NotRunning: failed, Notes: flags.lateNote(late)}
 	if len(best) > 1 {
 		return reportChoices(cmd, outw, outp, t, best, how, flags, multiMode, jsonResults)
 	}
-	pid := best[0].Process.PID
-	how.AlsoMatched, how.MatchedBy = underMatches(best[0], flags.json), best[0].Fit.String()
-	if best[0].Fit == target.Argument {
-		how.MatchedArgument = target.MatchedArgument(name, procpkg.GetCmdline(pid))
-		// Nothing is called that, so "port 22" or a bare number most likely
-		// meant something else than who has the word on their command line.
-		if !flags.env && !flags.short && !flags.tree && !flags.warn {
-			how.Suggestions = flags.once(notAName(cmd, t, multiMode))
+	return explainMatch(cmd, outw, outp, t, best[0], how, flags, multiMode, jsonResults)
+}
+
+// explainMatch explains the only program that answers t, with the matches that
+// belong to it.
+func explainMatch(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, m target.Match, how model.Result, flags appFlags, multiMode bool, jsonResults *[]string) int {
+	how.AlsoMatched = underMatches(m, flags.json)
+	if t.Type == model.TargetName && !flags.exact {
+		how.MatchedBy = m.Fit.String()
+		if m.Fit == target.Argument {
+			how.MatchedArgument = target.MatchedArgument(strings.TrimSpace(t.Value), procpkg.GetCmdline(m.Process.PID))
+			// Nothing is called that, so "port 22" or a bare number most likely
+			// meant something else than who has the word on their command line.
+			if !flags.env && !flags.short && !flags.tree && !flags.warn {
+				how.Suggestions = flags.once(notAName(cmd, t, multiMode))
+			}
 		}
 	}
-	return explainProcess(cmd, outw, outp, t, pid, how, flags, multiMode, jsonResults)
+	return explainProcess(cmd, outw, outp, t, m.Process.PID, how, flags, multiMode, jsonResults)
+}
+
+// exited is procpkg.Gone; a variable for tests.
+var exited = procpkg.Gone
+
+// hasExited reports whether a process that a lookup found has exited since:
+// it can wait seconds for a container runtime before it answers.
+func hasExited(pid int) bool { return pid > 0 && exited(pid) }
+
+// stillThere are those of found that haven't exited since.
+func stillThere(found []target.Found) []target.Found {
+	return slices.DeleteFunc(slices.Clone(found), func(f target.Found) bool { return hasExited(f.PID) })
+}
+
+// stillRunning are those of groups that haven't exited since. A program that
+// has gives way to the first of what it started that hasn't.
+func stillRunning(groups []target.Match) []target.Match {
+	var out []target.Match
+	for _, g := range groups {
+		g.Under = slices.DeleteFunc(slices.Clone(g.Under), func(p model.Process) bool { return hasExited(p.PID) })
+		if hasExited(g.Process.PID) {
+			if len(g.Under) == 0 {
+				continue
+			}
+			g.Process, g.Under = g.Under[0], g.Under[1:]
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 // findFailed is ending.Failed, and procCandidates target.Candidates; variables
@@ -758,26 +804,32 @@ func exactFit(name string) target.Fit {
 // failedByName explains what is called exactly t, a name, and failed, for the
 // views that show it, when what the lookup found isn't called that: a service,
 // or a container if the name is only an argument of what was found, since the
-// runtimes take longer to ask. fit is how the name fits what was found. notes
-// say whose containers weren't looked at.
-func failedByName(cmd *cobra.Command, t model.Target, flags appFlags, fit func() target.Fit) (failed []model.Ending, notes []string) {
+// runtimes take longer to ask. fit is how the name fits what was found. late
+// is which of them didn't answer in time, "" for none (lateNote).
+func failedByName(cmd *cobra.Command, t model.Target, flags appFlags, fit func() target.Fit) (failed []model.Ending, late string) {
 	if flags.env || flags.short || flags.tree || flags.warn {
-		return nil, nil
+		return nil, ""
 	}
 	f := fit()
 	// "port 22" is about a port, and so may a number be.
 	if f == target.IsName || typed(cmd) && hint.SaysType(commandLine(cmd), t, hintSystem) {
-		return nil, nil
+		return nil, ""
 	}
 	_, err := strconv.Atoi(strings.TrimSpace(t.Value))
-	failed, late := findFailed(t.Value, f == target.Argument && err != nil)
+	failed, late = findFailed(t.Value, f == target.Argument && err != nil)
 	if late != "" {
 		runtimesWaited = hintWait // the suggestions needn't wait for it again
-		if flags.first(late) {
-			notes = []string{late + ", so failed containers of that name weren't looked for (witr --container waits longer)"}
-		}
 	}
-	return failed, notes
+	return failed, late
+}
+
+// lateNote says whose containers failedByName didn't look at, once for several
+// targets; none for "".
+func (f appFlags) lateNote(late string) []string {
+	if late == "" || !f.first(late) {
+		return nil
+	}
+	return []string{late + ", so failed containers of that name weren't looked for (witr --container waits longer)"}
 }
 
 // explainProcess explains pid, which answers t; how says how t matched it, in
@@ -807,7 +859,7 @@ func explainProcess(cmd *cobra.Command, outw io.Writer, outp output.Printer, t m
 	})
 
 	if err != nil {
-		return reportError(cmd, outp, t, err, flags, multiMode, jsonResults)
+		return reportUnread(cmd, outw, outp, t, pid, err, flags, multiMode, jsonResults)
 	}
 
 	if systemdService != "" {
@@ -847,7 +899,7 @@ func setMatched(res *model.Result, how model.Result) {
 func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, how model.Result, flags appFlags, multiMode bool, jsonResults *[]string) int {
 	procInfo, err := procpkg.ReadProcess(pid)
 	if err != nil {
-		return reportError(cmd, outp, t, err, flags, multiMode, jsonResults)
+		return reportUnread(cmd, outw, outp, t, pid, err, flags, multiMode, jsonResults)
 	}
 	// An environment witr isn't allowed to read is not an empty one.
 	if procInfo.EnvUnreadable {
@@ -877,6 +929,15 @@ func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.
 	}
 	output.RenderEnvOnly(outw, resEnv, useColor(flags, outw))
 	return ExitOK
+}
+
+// reportUnread reports that pid, which t was found to be, can't be read. A name
+// whose process has exited since is one that nothing has.
+func reportUnread(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, err error, flags appFlags, multiMode bool, jsonResults *[]string) int {
+	if t.Type == model.TargetName && hasExited(pid) {
+		return handleResolveError(cmd, outw, outp, t, target.NameNotFound(strings.TrimSpace(t.Value)), flags, multiMode, jsonResults)
+	}
+	return reportError(cmd, outp, t, err, flags, multiMode, jsonResults)
 }
 
 // reportError reports a target that failed with err and returns its exit
@@ -976,6 +1037,7 @@ func explainEnding(cmd *cobra.Command, outw io.Writer, t model.Target, msg strin
 	if r.Late != "" {
 		runtimesWaited = hintWait // the suggestions needn't wait for it again
 	}
+	near = slices.DeleteFunc(slices.Clone(near), nearExited)
 	if len(r.Endings) == 0 && (len(r.Notes) == 0 || !flags.json) ||
 		// "port 22" is about a port, not about a service with that word in its name.
 		!r.Named && typed(cmd) && hint.SaysType(commandLine(cmd), t, hintSystem) {
@@ -1179,13 +1241,13 @@ func runInteractive(targets []model.Target, exact bool) error {
 }
 
 // processMatches lists every match, each candidate followed by the ones that
-// belong to it.
-func processMatches(groups []target.Match) []output.Candidate {
+// belong to it. described has them by PID.
+func processMatches(groups []target.Match, described map[int]model.ProcessMatch) []output.Candidate {
 	var matches []output.Candidate
 	for _, g := range groups {
-		matches = append(matches, output.Candidate{ProcessMatch: describeMatch(g.Process.PID)})
+		matches = append(matches, output.Candidate{ProcessMatch: described[g.Process.PID]})
 		for _, p := range g.Under {
-			m := describeMatch(p.PID)
+			m := described[p.PID]
 			m.SharesSocket = g.SharesSocket
 			matches = append(matches, output.Candidate{ProcessMatch: m, Under: g.Process.PID})
 		}
@@ -1231,6 +1293,8 @@ func nearMatches(groups []target.Match, cmdlines bool) []model.NearMatch {
 	return out
 }
 
+func nearExited(m model.NearMatch) bool { return hasExited(m.PID) }
+
 // chainsOf is what started each of pids, from the top down to itself, for a
 // list of them.
 func chainsOf(pids []int) [][]model.Process {
@@ -1252,19 +1316,51 @@ func chainsOf(pids []int) [][]model.Process {
 // to pick from, and names those a name fits less closely and what of that name
 // failed (how).
 func reportChoices(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, groups []target.Match, how model.Result, flags appFlags, multiMode bool, jsonResults *[]string) int {
+	// What exits while it's described would be listed as unknown.
+	chains, described := map[int][]model.Process{}, map[int]model.ProcessMatch{}
+	if flags.json {
+		for _, g := range groups {
+			for _, p := range append([]model.Process{g.Process}, g.Under...) {
+				described[p.PID] = describeMatch(p.PID)
+			}
+		}
+		groups = stillRunning(groups)
+	} else {
+		for {
+			var pids []int
+			for _, g := range groups {
+				if chains[g.Process.PID] == nil {
+					pids = append(pids, g.Process.PID)
+				}
+			}
+			if len(pids) == 0 {
+				break
+			}
+			for i, chain := range chainsOf(pids) {
+				chains[pids[i]] = chain
+			}
+			groups = stillRunning(groups)
+		}
+	}
+	switch len(groups) {
+	case 0:
+		err := target.NotFound("no matching process found")
+		if t.Type == model.TargetName {
+			err = target.NameNotFound(strings.TrimSpace(t.Value))
+		}
+		return handleResolveError(cmd, outw, outp, t, err, flags, multiMode, jsonResults)
+	case 1:
+		return explainMatch(cmd, outw, outp, t, groups[0], how, flags, multiMode, jsonResults)
+	}
 	hints := flags.once(unclear(cmd, t, multiMode))
 	if flags.json {
-		matches := processMatches(groups)
+		matches := processMatches(groups, described)
 		emitJSON(outw, jsonMatchEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches, how, hints...), multiMode, jsonResults)
 		return ExitInvalidInput
 	}
-	pids := make([]int, len(groups))
-	for i, g := range groups {
-		pids[i] = g.Process.PID
-	}
 	var list []output.Listed
-	for i, chain := range chainsOf(pids) {
-		list = append(list, output.Choice(chain, underMatches(groups[i], false)))
+	for _, g := range groups {
+		list = append(list, output.Choice(chains[g.Process.PID], underMatches(g, false)))
 	}
 	pick := "witr --pid <pid>"
 	if flags.env {
@@ -1297,21 +1393,30 @@ func reportMentions(cmd *cobra.Command, outw io.Writer, outp output.Printer, t m
 	}
 	hints := flags.once(suggestions(cmd, t, ExitNotFound, multiMode))
 	if flags.json {
+		near = slices.DeleteFunc(near, nearExited)
 		emitJSON(outw, jsonMatchEntry(t, msg, nil, model.Result{NearMatches: near}, hints...), multiMode, jsonResults)
 		return ExitNotFound
 	}
+	mentions = stillThere(mentions)
 	pids := make([]int, len(mentions))
 	for i, f := range mentions {
 		pids[i] = f.PID
 	}
-	inName := mentions[0].Fit.ByName()
+	inName := len(mentions) > 0 && mentions[0].Fit.ByName()
 	var list []output.Listed
-	for _, chain := range chainsOf(pids) {
+	for i, chain := range chainsOf(pids) {
+		if hasExited(pids[i]) {
+			continue // while it was read, so that nothing may be known of it
+		}
 		argument := ""
 		if !inName {
 			argument = target.MentionIn(name, chain[len(chain)-1].Cmdline)
 		}
 		list = append(list, output.Mention(chain, name, argument))
+	}
+	if len(list) == 0 {
+		reportFailure(cmd, outp, t, msg, withSuggestions(msg+late, ExitNotFound, hints), hints, flags, multiMode, jsonResults)
+		return ExitNotFound
 	}
 	// As reportFailure: several targets have their failures on stdout, in
 	// their own sections.

@@ -20,8 +20,9 @@ import (
 // the others named, equally close ones are listed, and ones that only mention
 // the name answer nothing.
 func TestNameAnswers(t *testing.T) {
-	origFind, origGroup := findName, groupNamed
-	defer func() { findName, groupNamed = origFind, origGroup }()
+	origFind, origGroup, origExited := findName, groupNamed, exited
+	defer func() { findName, groupNamed, exited = origFind, origGroup, origExited }()
+	exited = func(int) bool { return false } // the PIDs from 900001 are made up
 	self := os.Getpid()
 	tgt := model.Target{Type: model.TargetName, Value: " x "}
 	set := func(found ...target.Found) {

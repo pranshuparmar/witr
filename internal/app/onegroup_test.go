@@ -18,8 +18,9 @@ import (
 // started the rest, in every view, with the report's own exit code; separate
 // programs are still listed, each once.
 func TestOneProgramIsOneAnswer(t *testing.T) {
-	origFind, origGroup := findName, groupNamed
-	defer func() { findName, groupNamed = origFind, origGroup }()
+	origFind, origGroup, origExited := findName, groupNamed, exited
+	defer func() { findName, groupNamed, exited = origFind, origGroup, origExited }()
+	exited = func(int) bool { return false } // the PIDs from 900001 are made up
 	self := os.Getpid()
 	under := []model.Process{{PID: 900001, Command: "helper"}, {PID: 900002, Command: "helper"}}
 	findName = func(string) ([]target.Found, error) {
@@ -72,7 +73,7 @@ func TestWorkersAreOneAnswerLive(t *testing.T) {
 	if runtime.GOOS == "windows" || testing.Short() {
 		t.Skip("needs a Unix shell")
 	}
-	name := "witr-onegroup.sh"
+	name := "witr-onegroup-" + strconv.Itoa(os.Getpid()) + ".sh" // not that of another run of the tests
 	script := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(script, []byte("echo up; (sleep 30; :) & (sleep 30; :) & wait\n"), 0o755); err != nil {
 		t.Fatal(err)
