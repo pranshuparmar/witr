@@ -1,6 +1,8 @@
 package ending
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -156,11 +158,19 @@ func TestRcServiceAmong(t *testing.T) {
 		{Command: "vi", Cmdline: "vi -R /etc/x /usr/local/sbin/ghostd"},
 		{Command: "python3.11", Cmdline: "python3.11 /usr/local/bin/appd -f"},
 	}
+	script := filepath.Join(t.TempDir(), "ordersbin")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec orders\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
 		name      string
 		s         rcService
 		up, known bool
 	}{
+		{"what a daemon's title names", rcService{program: "/usr/local/bin/other", pidfile: "/x", unread: true}, true, true},
+		{"the start of what a daemon's title names", rcService{program: "/usr/local/bin/oth", pidfile: "/x"}, false, true},
+		{"a script that may have become another program", rcService{program: script, pidfile: "/x", unread: true}, false, false},
+		{"a script whose pidfile is gone", rcService{program: script, pidfile: "/x"}, false, true},
 		{"by its name", rcService{program: "/usr/local/sbin/webd"}, true, true},
 		{"a script", rcService{program: "/usr/local/bin/appd"}, true, true},
 		{"named in another's arguments", rcService{program: "/usr/local/sbin/ghostd"}, false, true},

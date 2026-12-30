@@ -68,6 +68,10 @@ type Result struct {
 	// NearMatches lists the programs the name fits less closely.
 	NearMatches []NearMatch `json:",omitempty"`
 
+	// NotRunning are the services and containers that are called exactly what
+	// was looked up and failed, when the process shown isn't called that.
+	NotRunning []Ending `json:",omitempty"`
+
 	// Suggestions are what else the name may have been meant as, when it is
 	// only an argument of the process: a port, a PID.
 	Suggestions []Suggestion `json:",omitempty"`

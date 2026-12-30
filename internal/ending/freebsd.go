@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -119,16 +120,8 @@ func systemEndings(s search) results {
 		if s.name != "" && match == matchNone {
 			continue
 		}
-		svc := rcService{name: script.Name, program: script.Program, script: script.Path, pidfile: script.Pidfile, variable: script.Var, booted: booted, args: script.Args}
-		svc.enabled = script.Var == "" || rcYes(conf[script.Var]) || rcYes(rcConfOf(script.Name)[script.Var])
-		svc.daemon = script.Daemon
-		if name := cmp.Or(conf[serviceVar(script)+"_user"], script.User); name != "" {
-			if u, err := user.Lookup(name); err == nil {
-				svc.uid = u.Uid
-			}
-		}
-		daemon := script.Var != "" && script.Pidfile != "" && script.Program != ""
-		if s.everything() && !(svc.enabled && daemon) {
+		svc := serviceOf(script, conf, booted)
+		if s.everything() && !(svc.enabled && staysUp(script)) {
 			continue // it isn't one that should run
 		}
 		up, known := serviceUp(&svc, list)
@@ -214,6 +207,50 @@ func systemEndings(s search) results {
 		}
 	}
 	return r
+}
+
+// idleServices are the services with a program that stays, by whether it runs.
+// One of which that can't be told isn't among them.
+func idleServices(string) []idleService {
+	booted, conf := procpkg.BootTime(), rcConf()
+	running := sync.OnceValue(func() []model.Process { list, _ := procpkg.ListProcesses(); return list })
+	var out []idleService
+	for _, script := range procpkg.RcScripts() {
+		if !staysUp(script) {
+			continue
+		}
+		svc := serviceOf(script, conf, booted)
+		s := idleService{name: script.Name, failed: svc.enabled, idle: func() bool {
+			up, known := serviceUp(&svc, running())
+			return known && !up
+		}}
+		if script.RcName != "" {
+			s.also = []string{script.RcName}
+			s.short = s.also // mysql, of the script mysql-server
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// staysUp reports whether the script starts a program that is there as long
+// as its service runs.
+func staysUp(script procpkg.RcScript) bool {
+	return script.Var != "" && script.Pidfile != "" && script.Program != ""
+}
+
+// serviceOf is the service of a script, with what rc.conf's settings, conf,
+// say of it.
+func serviceOf(script procpkg.RcScript, conf map[string]string, booted time.Time) rcService {
+	svc := rcService{name: script.Name, program: script.Program, script: script.Path, pidfile: script.Pidfile, variable: script.Var, booted: booted, args: script.Args}
+	svc.enabled = script.Var == "" || rcYes(conf[script.Var]) || rcYes(rcConfOf(script.Name)[script.Var])
+	svc.daemon = script.Daemon
+	if name := cmp.Or(conf[serviceVar(script)+"_user"], script.User); name != "" {
+		if u, err := user.Lookup(name); err == nil {
+			svc.uid = u.Uid
+		}
+	}
+	return svc
 }
 
 // serviceVar is how the rc.conf settings of a script's service begin.

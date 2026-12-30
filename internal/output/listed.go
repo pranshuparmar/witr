@@ -166,14 +166,19 @@ func printEntries(p Printer, list []Listed, numbered, colorEnabled bool) {
 	}
 }
 
-// PrintChoices lists the processes that match a target equally well. pick is
+// PrintChoices lists the processes that match a target equally well, and names
+// those it fits less closely and what of that name failed. pick is
 // the command that explains one of them, every the one that explains them
 // all, or "".
-func PrintChoices(p Printer, list []Listed, near []model.NearMatch, pick, every string, colorEnabled bool) {
+func PrintChoices(p Printer, list []Listed, near []model.NearMatch, failed []model.Ending, pick, every string, colorEnabled bool) {
 	p.Printf("Multiple matching processes found:\n\n")
 	printEntries(p, list, true, colorEnabled)
 	if line := NearMatches(near); line != "" {
 		p.Printf("\nNear matches: %s\n", line)
+	}
+	if len(failed) > 0 {
+		p.Println()
+		printNotRunning(p, failed, colorEnabled)
 	}
 	p.Printf("\nRe-run with:\n  %s\n", pick)
 	if every != "" {

@@ -73,6 +73,9 @@ type search struct {
 	pid   int
 	since time.Time
 	soon  bool // whether slow container runtimes are left out
+	// called leaves out a container that only its project, image, command or ID
+	// names, and what witr down doesn't list of Apple's own jobs.
+	called bool
 }
 
 func (s search) everything() bool { return s.name == "" && s.pid == 0 }

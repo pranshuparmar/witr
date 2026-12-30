@@ -23,7 +23,7 @@ func TestUnitPattern(t *testing.T) {
 		{"*", "ssh.service", true}, // only what matches the name itself is used
 		{"[a", "ssh.service", false},
 	} {
-		if got, err := path.Match(unitPattern(tt.name), tt.unit); err != nil || got != tt.want {
+		if got, err := path.Match("*"+unitPattern(tt.name)+"*", tt.unit); err != nil || got != tt.want {
 			t.Errorf("%s matches %s: %v, %v, want %v", unitPattern(tt.name), tt.unit, got, err, tt.want)
 		}
 	}

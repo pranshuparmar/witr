@@ -77,17 +77,25 @@ func (r *recentListings) keep(bin string, matches []*model.ContainerMatch) {
 	r.by[bin] = recentListing{matches, time.Now()}
 }
 
-// running are the containers that a listing of the last seconds has as
-// running; false without one.
-func (r *recentListings) running(bin string) ([]*model.ContainerMatch, bool) {
+// all are the containers of a listing of the last seconds; false without one.
+func (r *recentListings) all(bin string) ([]*model.ContainerMatch, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	l, ok := r.by[bin]
 	if !ok || !batch.Fresh(l.at, 5*time.Second) {
 		return nil, false
 	}
+	return l.matches, true
+}
+
+// running are those of all that are up.
+func (r *recentListings) running(bin string) ([]*model.ContainerMatch, bool) {
+	all, ok := r.all(bin)
+	if !ok {
+		return nil, false
+	}
 	var up []*model.ContainerMatch
-	for _, c := range l.matches {
+	for _, c := range all {
 		if runningState(c.State) {
 			up = append(up, c)
 		}
@@ -130,6 +138,33 @@ func EndedContainers(query string, exact bool) ([]EndedContainer, error) {
 	return out, l.err
 }
 
+// KnownContainers lists the containers that are up, as ListAllContainers does,
+// and those that aren't, as far as the runtimes answer. What a lookup has just
+// listed isn't asked for again.
+func KnownContainers() (up, ended []*model.ContainerMatch) {
+	ended = endedInTime.Get(time.Minute, listEnded).matches // first, as its listings have the others too
+	up, _ = ListAllContainers()
+	return up, slices.DeleteFunc(slices.Clone(ended), func(c *model.ContainerMatch) bool { return runningState(c.State) })
+}
+
+// ListedContainers is KnownContainers without asking a runtime: what the
+// listings of the last seconds have.
+func ListedContainers() (up, ended []*model.ContainerMatch) {
+	var all []*model.ContainerMatch
+	for _, bin := range []string{"podman", "docker", "nerdctl"} {
+		list, _ := fullListings.all(bin)
+		all = append(all, list...)
+	}
+	for _, c := range dedupeContainers(all) {
+		if runningState(c.State) {
+			up = append(up, c)
+		} else {
+			ended = append(ended, c)
+		}
+	}
+	return up, ended
+}
+
 func listEnded() endedListing {
 	bins := []string{"podman", "docker", "nerdctl"}
 	found, errs := make([][]*model.ContainerMatch, len(bins)), make([]error, len(bins))
@@ -138,6 +173,12 @@ func listEnded() endedListing {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if listingsBy.Load() != nil {
+				if all, ok := fullListings.all(bin); ok {
+					found[i] = all
+					return
+				}
+			}
 			if found[i], errs[i] = listWithStopped(bin); errs[i] == nil {
 				fullListings.keep(bin, found[i])
 			}

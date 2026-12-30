@@ -34,9 +34,9 @@ func Services(alike func(name string) bool) []Service {
 	return out
 }
 
-// misspeltService is Misspelt for the name of a service, which can be typed as
+// MisspeltService is Misspelt for the name of a service, which can be typed as
 // systemd's units are called.
-func misspeltService(typed, name string) (distance int, ok bool) {
+func MisspeltService(typed, name string) (distance int, ok bool) {
 	if d, ok := Misspelt(typed, name); ok {
 		return d, true
 	}

@@ -13,7 +13,7 @@
 
 import { ESC } from './ansi.js';
 import { goQuote, colorConflict, COMMAND_FLAGS } from './parser.js';
-import { downEndings, downJSON, endingsJSON, findEndings, renderDown, renderEnding, renderEndingShort } from './ending.js';
+import { downEndings, downJSON, endingObject, endingsJSON, failedEndings, findEndings, notRunningLines, renderDown, renderEnding, renderEndingShort } from './ending.js';
 import { closestValue, commandsOf, didYouMean, failed, misspelt, near, saysType, shellQuote, suggestionsJSON, unclear } from './hint.js';
 
 const MAX_DISPLAY_ITEMS = 10;
@@ -401,6 +401,7 @@ export class Engine {
   // hintSystem mirrors app.hintSystem: what hints check on the machine.
   hintSystem(cwd) {
     const abs = (path) => cleanPath(path.startsWith('/') ? path : `${cwd || `/home/${this.world.promptUser}`}/${path}`);
+    const ended = this.world.endings || [];
     return {
       processes: () => ({
         candidates: this.world.processes.map((p) => ({ pid: p.pid, names: [p.command || ''], cmdline: p.cmdline || '' })),
@@ -421,7 +422,11 @@ export class Engine {
         const c = this.resolveContainerByPort(port);
         return c ? `container ${c.name} (${c.runtime}) publishes port ${port}` : '';
       },
-      containers: () => (this.world.containers || []).map((c) => ({ name: c.name, runtime: c.runtime, state: c.state || '' })),
+      idle: (alike) => ended.filter((e) => e.type === 'systemd').map((e) => e.name.replace(/\.service$/, '')).filter(alike),
+      containers: () => [
+        ...(this.world.containers || []).map((c) => ({ name: c.name, runtime: c.runtime, state: c.state || '', down: false })),
+        ...ended.filter((e) => e.container).map((e) => ({ name: e.name, runtime: e.container.runtime, state: e.container.status.split(' ')[0], down: true })),
+      ],
       pathKind: (path) => {
         const full = abs(path);
         const fs = this.world.fs || {};
@@ -547,15 +552,36 @@ export class Engine {
     // first of them; only separate programs are listed to pick from.
     let pid = pids[0];
     let under = [];
+    const notRunning = t.type === 'name' ? this.failedByName(t, ctx, () => this.exactFit(value)) : [];
     if (this.needsGroup(t, pids)) {
       const groups = this.group(t, pids);
-      if (groups.length > 1) return this.reportChoices(t, ctx, groups, []);
+      if (groups.length > 1) return this.reportChoices(t, ctx, groups, { nearMatches: [], notRunning });
       pid = groups[0].pid;
       under = groups[0].under.map((u) => this.processMatch(u, groups[0].sharesSocket));
     }
 
     if (!this.procByPid.has(pid)) return this.report(t, ctx, `process ${pid} does not exist`, EXIT.NOT_FOUND);
-    return this.explainProcess(t, ctx, pid, { alsoMatched: under });
+    return this.explainProcess(t, ctx, pid, { alsoMatched: under, notRunning });
+  }
+
+  // failedByName mirrors app.failedByName: what is called exactly t, a name,
+  // and failed, when what the lookup found isn't called that.
+  failedByName(t, ctx, fit) {
+    const { env, short, tree, warnings } = ctx.flags;
+    if (env || short || tree || warnings) return [];
+    const f = fit();
+    if (f === FIT.IS_NAME || saysType(ctx.line, t, this.hintSystem(ctx.cwd))) return [];
+    const name = String(t.value).trim();
+    return failedEndings(this, name, f === FIT.ARGUMENT && !/^[+-]?[0-9]+$/.test(name));
+  }
+
+  // exactFit mirrors app.exactFit: --exact takes a whole name first, and else
+  // a whole argument.
+  exactFit(name) {
+    const { skip } = this.callerChain();
+    const called = (n) => (n || '').toLowerCase() === name.toLowerCase();
+    const named = this.world.processes.some((p) => !skip.has(p.pid) && (called(p.command) || (p.source && p.source.type === 'systemd' && called(p.source.name.replace(/\.service$/, '')))));
+    return named ? FIT.IS_NAME : FIT.ARGUMENT;
   }
 
   // processName mirrors app.processName: the process a name fits closest is
@@ -581,9 +607,10 @@ export class Engine {
       return this.report(t, ctx, msg, EXIT.NOT_FOUND, hints, `${msg}\n\n${meant}${mentionsText(list, inName, ctx.flags.env, allHint(t, false, ctx.flags.env), ctx.flags.color)}`);
     }
     const nearMatches = others.map((g) => this.nearMatch(g));
-    if (best.length > 1) return this.reportChoices(t, ctx, best, nearMatches);
+    const notRunning = this.failedByName(t, ctx, () => best[0].fit);
+    if (best.length > 1) return this.reportChoices(t, ctx, best, { nearMatches, notRunning });
     const { pid, under, fit } = best[0];
-    const how = { alsoMatched: under.map((u) => this.processMatch(u)), matchedBy: FIT_NAMES[fit], nearMatches };
+    const how = { alsoMatched: under.map((u) => this.processMatch(u)), matchedBy: FIT_NAMES[fit], nearMatches, notRunning };
     if (fit === FIT.ARGUMENT) {
       how.matchedArgument = matchedArgument(argumentsOf(this.procByPid.get(pid).cmdline || ''), name.toLowerCase());
       const { env, short, tree, warnings } = ctx.flags;
@@ -603,16 +630,16 @@ export class Engine {
 
   // reportChoices mirrors app.reportChoices: the programs that answer t
   // equally well, to pick from.
-  reportChoices(t, ctx, groups, near) {
+  reportChoices(t, ctx, groups, how) {
     const { flags } = ctx;
     const hints = this.unclear(t, ctx);
     if (flags.json) {
       const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u, g.sharesSocket), Under: g.pid }))]);
-      return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches, near, hints)), exit: EXIT.INVALID_INPUT };
+      return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches, how.nearMatches, hints, how.notRunning.map((e) => endingObject(this, e)))), exit: EXIT.INVALID_INPUT };
     }
     const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
     const meant = hints.length > 0 ? `\n${didYouMean(hints)}\n` : '';
-    return { text: this.printMultiMatch(groups, near, flags.color, hint, allHint(t, flags.exact, flags.env)) + meant, exit: EXIT.INVALID_INPUT };
+    return { text: this.printMultiMatch(groups, how, flags.color, hint, allHint(t, flags.exact, flags.env)) + meant, exit: EXIT.INVALID_INPUT };
   }
 
   // nearMatch mirrors app.nearMatches, for one found process or group.
@@ -844,10 +871,11 @@ export class Engine {
   }
 
   // printMultiMatch mirrors output.PrintChoices.
-  printMultiMatch(groups, near, color, hint, everyHint) {
+  printMultiMatch(groups, { nearMatches: near, notRunning }, color, hint, everyHint) {
     const list = groups.map(({ pid, under, sharesSocket }) => listedChoice(this.ancestryOf(this.procByPid.get(pid)), under, sharesSocket));
     let s = `Multiple matching processes found:\n\n${entriesText(list, true, color)}`;
     if (near.length > 0) s += `\nNear matches: ${nearMatchesText(near)}\n`;
+    if (notRunning.length > 0) s += `\n${notRunningLines(this, notRunning, color)}`;
     s += `\nRe-run with:\n  ${hint}\n`;
     if (everyHint) s += `\nOr explain every match:\n  ${everyHint}\n`;
     return s;
@@ -877,6 +905,7 @@ export class Engine {
     o += '\n';
     o += alsoMatchedLine(r, color);
     o += matchedLines(r, color);
+    o += notRunningLines(this, r.notRunning || [], color);
 
     if (proc.user && proc.user !== 'unknown') {
       const user = proc.user + integrityNote(proc.integrityLevel) + loginNote(proc);
@@ -2028,7 +2057,7 @@ function resultObject(r, engine) {
       ConnectedAt: rfc3339(engine.startedAtMs(engine.procByPid.get(l.pid))), Evidence: l.evidence,
     };
   }
-  Object.assign(o, matchedEntry(r), suggested(r));
+  Object.assign(o, matchedEntry(r), r.notRunning && r.notRunning.length > 0 ? { NotRunning: r.notRunning.map((e) => endingObject(engine, e)) } : {}, suggested(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;
   o.SocketInfo = si ? { Port: si.port, State: si.state, LocalAddr: si.localAddr || '', RemoteAddr: si.remoteAddr || '', Explanation: si.explanation || '', Workaround: si.workaround || '' } : null;
@@ -2152,9 +2181,10 @@ const suggested = (e) => (e.hints && e.hints.length > 0 ? { Suggestions: suggest
 
 // jsonErrorEntry mirrors app.jsonMatchEntry: a failed lookup, with the
 // candidates of an ambiguous one and the programs a name fits less closely.
-function jsonErrorEntry(t, msg, matches = null, near = [], hints = []) {
+function jsonErrorEntry(t, msg, matches = null, near = [], hints = [], notRunning = []) {
   const o = { Target: { Type: t.type, Value: String(t.value) }, Error: msg };
   if (matches && matches.length) o.Matches = matches;
+  if (notRunning.length) o.NotRunning = notRunning;
   if (near.length) o.NearMatches = near;
   if (hints.length) o.Suggestions = suggestionsJSON(hints);
   return goJSON(o);

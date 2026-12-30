@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	sd "github.com/coreos/go-systemd/v22/dbus"
 )
 
 // SystemManager is the system's service manager, where a user's is their uid.
@@ -34,18 +36,15 @@ func Units(manager int, name string) map[string]Unit {
 		return nil
 	}
 	defer release()
-	units := map[string]Unit{}
 	loaded, err := conn.ListUnitsContext(ctx)
 	if err != nil {
 		return nil
 	}
-	for _, u := range loaded {
-		units[u.Name] = Unit{Name: u.Name, Load: u.LoadState, Active: u.ActiveState, Sub: u.SubState}
-	}
+	units := byName(loaded)
 	if name == "" {
 		return units
 	}
-	files, err := conn.ListUnitFilesByPatternsContext(ctx, nil, []string{unitPattern(name)})
+	files, err := conn.ListUnitFilesByPatternsContext(ctx, nil, []string{"*" + unitPattern(name) + "*"})
 	if err != nil {
 		files, _ = conn.ListUnitFilesContext(ctx) // systemd before 230
 	}
@@ -58,12 +57,54 @@ func Units(manager int, name string) map[string]Unit {
 	return units
 }
 
-// unitPattern is the glob for the unit names that contain name, in any case.
+// LoadedUnits lists the units that manager has loaded and that may be called
+// name, in any case.
+func LoadedUnits(manager int, name string) map[string]Unit {
+	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	defer cancel()
+	conn, release := systemdConn(ctx, manager)
+	if conn == nil {
+		return nil
+	}
+	defer release()
+	loaded, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{unitPattern(name)})
+	if err != nil {
+		loaded, _ = conn.ListUnitsContext(ctx) // systemd before 230
+	}
+	return byName(loaded)
+}
+
+// UnitState is the state of the unit called name, which manager loads for it;
+// false when it doesn't answer, or name is another name of a unit.
+func UnitState(manager int, name string) (Unit, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	defer cancel()
+	conn, release := systemdConn(ctx, manager)
+	if conn == nil {
+		return Unit{}, false
+	}
+	defer release()
+	loaded, err := conn.ListUnitsByNamesContext(ctx, []string{name})
+	if err != nil {
+		return Unit{}, false // systemd before 230
+	}
+	u, ok := byName(loaded)[name]
+	return u, ok
+}
+
+func byName(loaded []sd.UnitStatus) map[string]Unit {
+	units := make(map[string]Unit, len(loaded))
+	for _, u := range loaded {
+		units[u.Name] = Unit{Name: u.Name, Load: u.LoadState, Active: u.ActiveState, Sub: u.SubState}
+	}
+	return units
+}
+
+// unitPattern is the glob for the unit names that are name, in any case.
 // What isn't a plain letter or digit stands for any character, so it can match
 // more than was asked for.
 func unitPattern(name string) string {
 	var b strings.Builder
-	b.WriteByte('*')
 	for _, r := range name {
 		switch {
 		case 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z':
@@ -74,7 +115,6 @@ func unitPattern(name string) string {
 			b.WriteByte('?') // never *, many of which would keep systemd busy
 		}
 	}
-	b.WriteByte('*')
 	return b.String()
 }
 

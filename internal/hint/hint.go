@@ -31,6 +31,9 @@ type System struct {
 	// Services are the running services whose name alike accepts, nil when
 	// there is no service manager to ask.
 	Services func(alike func(name string) bool) []target.Service
+	// Idle are the names, among those that alike accepts, of the services that
+	// aren't running.
+	Idle func(alike func(name string) bool) []string
 	// PortUse says that a port is in use, and by what if that is known
 	// ("postgres (pid 813) uses port 5432"); "" when it isn't.
 	PortUse func(port int) string
@@ -45,8 +48,11 @@ type System struct {
 }
 
 // Container is a container; State is its runtime's word for it, such as
-// running or exited.
-type Container struct{ Name, Runtime, State string }
+// running or exited, and Down whether that isn't up.
+type Container struct {
+	Name, Runtime, State string
+	Down                 bool
+}
 
 func (c Container) String() string {
 	if c.State == "" {
@@ -263,9 +269,36 @@ func (l Line) own(args []string) []string {
 }
 
 // exact reports whether names have to fit whole (--exact).
-func (l Line) exact() bool {
+func (l Line) exact() bool { return l.on("exact") }
+
+// explainsEnded reports whether what l runs says why something isn't running:
+// witr all is about what runs, and so are the views of a process.
+func (l Line) explainsEnded() bool {
+	return l.Command == "" && !slices.ContainsFunc([]string{"tree", "env", "warnings", "interactive"}, l.on)
+}
+
+// containers are the ones that l can explain.
+func (l Line) containers(sys System) []Container {
+	list := sys.Containers()
+	if l.explainsEnded() {
+		return list
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(c Container) bool { return c.Down })
+}
+
+// idle are the services that aren't running that alike accepts, if l can
+// explain them.
+func (l Line) idle(sys System, alike func(name string) bool) []string {
+	if sys.Idle == nil || !l.explainsEnded() {
+		return nil
+	}
+	return sys.Idle(alike)
+}
+
+// on reports whether l has the flag called name, which takes no value.
+func (l Line) on(name string) bool {
 	cmd, _ := l.command(l.Command)
-	exact := false
+	on := false
 	for i := 0; i < l.options(); i++ {
 		if !isOption(l.Args[i]) {
 			continue
@@ -273,16 +306,16 @@ func (l Line) exact() bool {
 		o, ok := cmd.option(l.Args[i])
 		switch {
 		case !ok:
-		case o.last().Name == "exact" && o.attached:
-			exact, _ = strconv.ParseBool(o.value)
-		case slices.ContainsFunc(o.flags, func(f Flag) bool { return f.Name == "exact" }):
-			exact = true
+		case o.last().Name == name && o.attached:
+			on, _ = strconv.ParseBool(o.value)
+		case slices.ContainsFunc(o.flags, func(f Flag) bool { return f.Name == name }):
+			on = true
 		}
 		if ok && o.takesNext() {
 			i++
 		}
 	}
-	return exact
+	return on
 }
 
 // way is how l's command looks names up.
@@ -571,13 +604,15 @@ func failedName(l Line, given, value string, sys System) []model.Suggestion {
 	if kind := sys.PathKind(value); kind == "file" || kind != "" && strings.ContainsAny(value, `/\`) {
 		return []model.Suggestion{{Args: l.say(model.TargetName, given, "--file", value), Reason: "that " + kind + " exists"}}
 	}
-	for _, c := range sys.Containers() {
+	containers := l.containers(sys)
+	for _, c := range containers {
 		if strings.EqualFold(c.Name, value) {
 			out = append(out, model.Suggestion{Args: l.say(model.TargetName, given, "--container", c.Name), Reason: c.String()})
+			containers = nil // so it's no misspelling of another's
 			break
 		}
 	}
-	return append(out, similarNames(l, model.TargetName, given, value, sys)...)
+	return append(out, similarNames(l, model.TargetName, given, value, sys, containers)...)
 }
 
 // firstName is the place of the first word that is neither an option nor the
@@ -759,8 +794,24 @@ func (l Line) valid(c Command, skip int) bool {
 	return true
 }
 
-func similarNames(l Line, typ model.TargetType, given, value string, sys System) []model.Suggestion {
+// notRunning is the reason for a service that isn't.
+const notRunning = "that service isn't running"
+
+// similarNames finds the names that value may be a misspelling of: those of
+// what runs, then of the services that don't, then of the containers. Only the
+// closest are kept.
+func similarNames(l Line, typ model.TargetType, given, value string, sys System, containers []Container) []model.Suggestion {
 	var out []model.Suggestion
+	var distances []int
+	seen := map[string]bool{}
+	add := func(name string, distance int, args []string, why string) {
+		if key := strings.ToLower(name); !seen[key] {
+			seen[key] = true
+			out = append(out, model.Suggestion{Args: l.say(typ, given, args...), Reason: why})
+			distances = append(distances, distance)
+		}
+	}
+	query := strings.ToLower(value)
 	candidates, skip := sys.Processes()
 	for _, like := range target.Similar(value, candidates, skip, sys.Services, l.way()) {
 		why := howMany(like)
@@ -770,9 +821,24 @@ func similarNames(l Line, typ model.TargetType, given, value string, sys System)
 				why = processName(candidates, like.PIDs[0]) + " runs as that service"
 			}
 		}
-		out = append(out, model.Suggestion{Args: l.say(typ, given, l.asName(like.Name)...), Reason: why})
+		add(like.Name, like.Distance, l.asName(like.Name), why)
 	}
-	return out
+	for _, name := range l.idle(sys, func(n string) bool { _, ok := target.MisspeltService(query, strings.ToLower(n)); return ok }) {
+		d, _ := target.MisspeltService(query, strings.ToLower(name))
+		add(name, d, l.asName(name), notRunning)
+	}
+	for _, c := range containers {
+		if d, ok := target.Misspelt(query, strings.ToLower(c.Name)); ok {
+			add(c.Name, d, []string{"--container", c.Name}, c.String())
+		}
+	}
+	var closest []model.Suggestion
+	for i, h := range out {
+		if distances[i] == slices.Min(distances) {
+			closest = append(closest, h)
+		}
+	}
+	return closest
 }
 
 // processName is "nginx (pid 813)", or "process 813" for one that isn't among
@@ -801,6 +867,9 @@ func called(l Line, typ model.TargetType, given, value string, sys System) []mod
 	candidates, skip := sys.Processes()
 	like, ok := target.Called(value, candidates, skip, sys.Services, l.way())
 	if !ok {
+		if len(l.idle(sys, func(n string) bool { return strings.EqualFold(n, value) })) > 0 {
+			return []model.Suggestion{{Args: l.say(typ, given, l.asName(value)...), Reason: notRunning}}
+		}
 		return nil
 	}
 	why := howMany(like)
@@ -843,10 +912,17 @@ func failedPID(l Line, given, value string, sys System) []model.Suggestion {
 
 func failedContainer(l Line, given, value string, sys System) []model.Suggestion {
 	var out []model.Suggestion
-	for _, c := range sys.Containers() {
-		if _, ok := target.Misspelt(strings.ToLower(value), strings.ToLower(c.Name)); ok {
-			out = append(out, model.Suggestion{Args: l.say(model.TargetContainer, given, "--container", c.Name), Reason: c.String()})
+	closest := 0
+	for _, c := range l.containers(sys) {
+		d, ok := target.Misspelt(strings.ToLower(value), strings.ToLower(c.Name))
+		if !ok || closest > 0 && d > closest {
+			continue
 		}
+		if d < closest {
+			out = nil
+		}
+		closest = d
+		out = append(out, model.Suggestion{Args: l.say(model.TargetContainer, given, "--container", c.Name), Reason: c.String()})
 	}
 	return append(out, called(l, model.TargetContainer, given, value, sys)...)
 }

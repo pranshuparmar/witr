@@ -456,12 +456,15 @@ func nameAdvice(name string, report json.RawMessage) string {
 	var r struct {
 		MatchedBy   string
 		Matches     []json.RawMessage
+		NotRunning  []json.RawMessage
 		NearMatches []json.RawMessage
 	}
 	if json.Unmarshal(report, &r) != nil {
 		return ""
 	}
 	switch {
+	case r.MatchedBy != "" && len(r.NotRunning) > 0: // missAdvice says more
+		return ""
 	case r.MatchedBy == target.Argument.String():
 		return fmt.Sprintf("No process is named %q: this one has it on its command line (MatchedArgument). Check that it's the one meant. If a service or container of that name is, it isn't running: down says why, if it failed.", name)
 	case r.MatchedBy != "" && r.MatchedBy != target.IsName.String():
@@ -476,7 +479,17 @@ func nameAdvice(name string, report json.RawMessage) string {
 // why what was asked for isn't running, and what else may have been meant.
 func missAdvice(report json.RawMessage) string {
 	var advice []string
-	if bytes.Contains(report, []byte(`"NotRunning":[{`)) {
+	var r struct {
+		Error      string
+		Matches    []json.RawMessage
+		NotRunning []json.RawMessage
+	}
+	_ = json.Unmarshal(report, &r)
+	switch {
+	case len(r.NotRunning) == 0:
+	case r.Error == "" || len(r.Matches) > 0:
+		advice = append(advice, "Nothing that runs is called exactly that, but what NotRunning has is, and it failed: it's likely the one meant. Tell the user why from its Chain, whose steps go from the cause to the end. What runs only fits the name (MatchedBy).")
+	default:
 		advice = append(advice, "It isn't running. NotRunning has what the system knows of it, the best match first: check that its Name is the one meant, and tell the user why from its Chain, whose steps go from the cause to the end.")
 	}
 	if bytes.Contains(report, []byte(`"Suggestions":[{`)) {
@@ -504,7 +517,7 @@ func onlyInCommandLines(names []string, listed []target.Candidate) string {
 	if len(only) == 0 {
 		return ""
 	}
-	return "No process is named " + strings.Join(only, " or ") + ": what was found only has it on its command line. exact: true finds only whole names and arguments."
+	return "No process is named " + strings.Join(only, " or ") + ": what was found only has it on its command line. exact: true finds only whole names and arguments. If a service of that name is meant, it isn't running: down says why, if it failed."
 }
 
 var (

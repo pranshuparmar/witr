@@ -1,0 +1,13 @@
+Multiple matching processes found:
+
+[1] systemd (pid 1) → nginx (pid 1201) → nginx (pid 1202, 1203)
+    nginx: worker process
+
+Not Running : expense-manager-worker-1 [killed] it went over its memory limit of 256 MB → the kernel killed celery, 2 hours ago
+              │ [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+
+Re-run with:
+  witr --pid <pid>
+
+Or explain every match:
+  witr all worker

@@ -11,11 +11,13 @@ import (
 	"os/exec"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/output"
@@ -30,12 +32,14 @@ func init() {
 	hintSystem = hint.System{
 		Processes:  func() ([]target.Candidate, map[int]bool) { return nil, nil },
 		Services:   func(func(string) bool) []target.Service { return nil },
+		Idle:       func(func(string) bool) []string { return nil },
 		PortUse:    func(int) string { return "" },
 		Containers: func() []hint.Container { return nil },
 		PathKind:   func(string) string { return "" },
 		PortOf:     func(string) int { return 0 },
 		IsHere:     func(string) bool { return false },
 	}
+	findFailed = func(string, bool) ([]model.Ending, string) { return nil, "" }
 }
 
 // Every command that explains processes is one hints know, with its flags.
@@ -379,6 +383,24 @@ func TestSlowRuntimeOnce(t *testing.T) {
 				t.Errorf("%s: the other note is gone: %q", tt.names, got)
 			}
 		}
+	}
+}
+
+// One that is too slow takes no suggestion away that another's containers give.
+func TestSlowRuntimeKeepsSuggestions(t *testing.T) {
+	oldListed, oldWaited := listedContainers, runtimesWaited
+	t.Cleanup(func() {
+		listedContainers, runtimesWaited = oldListed, oldWaited
+		batch.Expire()
+	})
+	batch.Expire()
+	runtimesWaited = hintWait
+	listedContainers = func() (up, ended []*model.ContainerMatch) {
+		return []*model.ContainerMatch{{Name: "checkout", Runtime: "docker", State: "running"}}, []*model.ContainerMatch{{Name: "orders-db", Runtime: "docker", State: "exited"}}
+	}
+	want := []hint.Container{{Name: "checkout", Runtime: "docker", State: "running"}, {Name: "orders-db", Runtime: "docker", State: "exited", Down: true}}
+	if got := containers(); !slices.Equal(got, want) {
+		t.Errorf("containers = %+v, want %+v", got, want)
 	}
 }
 

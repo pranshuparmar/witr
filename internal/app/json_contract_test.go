@@ -48,7 +48,7 @@ func TestJSONContract(t *testing.T) {
 	contractFill(reflect.ValueOf(&snap).Elem())
 	base := snap.Results[0]
 	base.AlsoMatched, base.MatchedBy, base.MatchedArgument, base.NearMatches = nil, "", "", nil // witr all explains each match itself
-	base.LastExit, base.Suggestions = nil, nil                                                  // nor does it look for the runs before, or say what else was meant
+	base.LastExit, base.NotRunning, base.Suggestions = nil, nil, nil                            // nor does it look for the runs before, or say what else was meant
 	// With --listening, a source and a process in the tree have their Ports.
 	listener := base.Process.Sockets[0]
 	listener.Protocol, listener.State, listener.RemoteAddress, listener.RemotePort = "TCP", "LISTEN", "", 0
@@ -83,20 +83,20 @@ func TestJSONContract(t *testing.T) {
 		}},
 		{"failed lookup", func() (string, error) { return jsonErrorEntry(target, "error"), nil }},
 		{"failed lookup of a name some processes mention", func() (string, error) {
-			return jsonMatchEntry(target, "error", nil, []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}), nil
+			return jsonMatchEntry(target, "error", nil, model.Result{NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}}), nil
 		}},
 		{"failed lookup, with why it isn't running", func() (string, error) {
 			return output.EndingsJSON(target, "error", []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, ending.Report{Endings: down.Down, Notes: down.Notes}, model.Suggestion{Args: []string{"x"}, Reason: "x"})
 		}},
 		{"witr down --json", func() (string, error) { return output.DownToJSON(down) }},
 		{"failed lookup with suggestions", func() (string, error) {
-			return jsonMatchEntry(target, "error", nil, nil, model.Suggestion{Args: []string{"x"}, Reason: "x"}), nil
+			return jsonMatchEntry(target, "error", nil, model.Result{}, model.Suggestion{Args: []string{"x"}, Reason: "x"}), nil
 		}},
 		{"ambiguous process", func() (string, error) {
-			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}, []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}), nil
+			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}, model.Result{NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, NotRunning: r.NotRunning, Notes: []string{"x"}}), nil
 		}},
 		{"ambiguous container", func() (string, error) {
-			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}, nil), nil
+			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}, model.Result{}), nil
 		}},
 		{"witr mcp (any tool)", func() (string, error) {
 			return output.MarshalJSON(toolAnswer{Outcome: "x", Advice: "x", Error: "x", Report: json.RawMessage(`{"*":"x"}`),

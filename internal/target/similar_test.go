@@ -93,7 +93,7 @@ func TestSimilarNamesAreFound(t *testing.T) {
 			t.Errorf("Similar(%q) = %v, want %v", typed, got, want)
 			continue
 		}
-		got[0].distance = 0
+		got[0].Distance = 0
 		if !reflect.DeepEqual(got[0], want) {
 			t.Errorf("Similar(%q) = %v, want %v", typed, got[0], want)
 		}
@@ -235,7 +235,7 @@ func TestSimilarServices(t *testing.T) {
 			continue
 		}
 		if len(got) == 1 {
-			got[0].distance = 0
+			got[0].Distance = 0
 		}
 		if !reflect.DeepEqual(got, []Like{*tc.want}) {
 			t.Errorf("Similar(%q) for %+v = %+v, want %+v", tc.typed, tc.way, got, *tc.want)

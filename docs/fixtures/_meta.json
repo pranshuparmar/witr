@@ -235,6 +235,49 @@
       "world": "webbox"
     },
     {
+      "exit": 4,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr worker",
+      "name": "ending_beside",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr worker --exact",
+      "name": "ending_beside_exact",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr worker --json",
+      "name": "ending_beside_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr worker --short",
+      "name": "ending_beside_short",
+      "world": "webbox"
+    },
+    {
       "exit": 2,
       "exts": [
         ".txt",

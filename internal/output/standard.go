@@ -186,6 +186,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	out.Println("")
 	printAlsoMatched(out, r, colorEnabled)
 	printMatched(out, r, colorEnabled)
+	printNotRunning(out, r.NotRunning, colorEnabled)
 	if proc.User != "" && proc.User != "unknown" {
 		user := proc.User + integrityNote(proc.IntegrityLevel) + loginNote(proc)
 		if colorEnabled {

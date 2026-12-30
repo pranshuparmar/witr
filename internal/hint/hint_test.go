@@ -46,7 +46,12 @@ func machine() System {
 			}
 			return ""
 		},
-		Containers: func() []Container { return []Container{{"checkout", "docker", "running"}, {"old", "podman", "Exited"}} },
+		Containers: func() []Container {
+			return []Container{{"checkout", "docker", "running", false}, {"old", "podman", "Exited", true}, {"orders-db", "docker", "exited", true}, {"orders-dc", "docker", "running", false}, {"Billing", "docker", "exited", true}}
+		},
+		Idle: func(alike func(string) bool) []string {
+			return slices.DeleteFunc([]string{"orders", "billing", "nginx", "nginy"}, func(s string) bool { return !alike(s) })
+		},
 		PathKind: func(path string) string {
 			return map[string]string{"/etc/hosts": "file", "app.log": "file", "/srv": "folder", "docs": "folder"}[path]
 		},
@@ -137,6 +142,24 @@ func TestFailed(t *testing.T) {
 		{"laet", "name", "laet", "late | process 7777 runs as that service"}, // started since the list was made
 		{"checkout", "name", "checkout", "--container checkout | container checkout (docker, running)"},
 		{"old", "name", "old", "--container old | container old (podman, exited)"},
+		// Services that aren't running, and stopped containers.
+		{"ordres", "name", "ordres", "orders | that service isn't running"},
+		{"ordres.service --json", "name", "ordres.service", "orders --json | that service isn't running"},
+		{"order-db", "name", "order-db", "--container orders-db | container orders-db (docker, exited)"},
+		{"orders-db", "name", "orders-db", "--container orders-db | container orders-db (docker, exited)"}, // not orders-dc
+		{"--container order-db", "container", "order-db", "--container orders-db | container orders-db (docker, exited)"},
+		{"checkuot -s", "name", "checkuot", "--container checkout -s | container checkout (docker, running)"},
+		{"--pid orders", "pid", "orders", "orders | that service isn't running"},
+		{"--port orders", "port", "orders", "orders | that service isn't running"},
+		{"biling", "name", "biling", "billing | that service isn't running"}, // the container has the same name
+		{"ngnix", "name", "ngnix", "nginx | 2 processes have that name"},     // that runs, so its idle namesake isn't said twice
+		{"ngniy", "name", "ngniy", "nginy | that service isn't running"},     // closer than nginx
+		// Not for what only explains what runs.
+		{"ordres --tree", "name", "ordres", ""},
+		{"all ordres", "name", "ordres", ""},
+		{"all old", "name", "old", ""},
+		{"--pid orders --warnings", "pid", "orders", ""},
+		{"all checkuot", "name", "checkuot", "all --container checkout | container checkout (docker, running)"},
 		// The names of commands.
 		{"al", "name", "al", "all | explain every running process"},
 		{"ALL --json", "name", "ALL", "all --json | explain every running process"},

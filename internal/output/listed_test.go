@@ -136,7 +136,7 @@ Or explain every match:
   witr all node
 `
 	var b strings.Builder
-	PrintChoices(NewPrinter(&b), list, near, "witr --pid <pid>", "witr all node", false)
+	PrintChoices(NewPrinter(&b), list, near, nil, "witr --pid <pid>", "witr all node", false)
 	if b.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", b.String(), want)
 	}
@@ -144,14 +144,14 @@ Or explain every match:
 	// Two command lines that only differ past what a list shows aren't alike.
 	long := "java " + strings.Repeat("x", maxCommandLine)
 	b.Reset()
-	PrintChoices(NewPrinter(&b), []Listed{Choice(chainOf("java|"+long+" a", 5), nil), Choice(chainOf("java|"+long+" b", 6), nil)}, nil, "witr --pid <pid>", "", false)
+	PrintChoices(NewPrinter(&b), []Listed{Choice(chainOf("java|"+long+" a", 5), nil), Choice(chainOf("java|"+long+" b", 6), nil)}, nil, nil, "witr --pid <pid>", "", false)
 	if !strings.Contains(b.String(), "\n[2] java (pid 6)\n") || strings.Contains(b.String(), "Or explain") {
 		t.Errorf("long command lines:\n%s", b.String())
 	}
 
 	// Every match stands out, also inside a chain.
 	b.Reset()
-	PrintChoices(NewPrinter(&b), []Listed{Choice(chainOf("systemd|init", 1), nil), Choice(chainOf("systemd|init", 1, "systemd|systemd --user", 9), nil)}, nil, "p", "", true)
+	PrintChoices(NewPrinter(&b), []Listed{Choice(chainOf("systemd|init", 1), nil), Choice(chainOf("systemd|init", 1, "systemd|systemd --user", 9), nil)}, nil, nil, "p", "", true)
 	bold := func(s string) string { return string(ColorBold) + s + string(ColorReset) }
 	if out := b.String(); strings.Count(out, bold("systemd")) != 2 || !strings.Contains(out, "    pid 1: init\n    pid 9: systemd --user\n") {
 		t.Errorf("linked:\n%q", out)

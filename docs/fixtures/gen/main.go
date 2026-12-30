@@ -854,7 +854,7 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 		if !f.json {
 			return "", 0, fmt.Errorf("%w: %s", errTextFailure, msg)
 		}
-		return jsonEntry(t, msg, nil, nil, hint.Failed(m.line, t, m.hintSystem())), code, nil
+		return jsonEntry(t, msg, nil, model.Result{}, hint.Failed(m.line, t, m.hintSystem())), code, nil
 	}
 	if t.Type == model.TargetContainer {
 		matches := m.resolveContainer(t.Value, f.exact)
@@ -865,7 +865,7 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 			if !f.json {
 				return fail("ambiguous", app.ExitInvalidInput)
 			}
-			return jsonEntry(t, fmt.Sprintf("multiple containers matched (%d results)", len(matches)), matches, nil, nil), app.ExitInvalidInput, nil
+			return jsonEntry(t, fmt.Sprintf("multiple containers matched (%d results)", len(matches)), matches, model.Result{}, nil), app.ExitInvalidInput, nil
 		}
 		return m.explainContainer(t, "container "+matches[0].Name, matches[0], f, color)
 	}
@@ -885,23 +885,26 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 		return m.notFound(t, err.Error(), f, color)
 	}
 	pid := pids[0]
-	var under []model.ProcessMatch
+	var how model.Result
+	if t.Type == model.TargetName {
+		how.NotRunning = m.failed(t, f, m.exactFit(strings.TrimSpace(t.Value)))
+	}
 	if len(pids) > 1 || t.Type == model.TargetName && m.byPID[pid].Command == "conmon" {
 		groups := m.group(t, pids)
 		if len(groups) > 1 {
-			return m.choices(t, groups, nil, f, color), app.ExitInvalidInput, nil
+			return m.choices(t, groups, how, f, color), app.ExitInvalidInput, nil
 		}
-		under = m.under(groups[0])
+		how.AlsoMatched = m.under(groups[0])
 		pid = groups[0].Process.PID
 	}
 	if _, ok := m.byPID[pid]; !ok {
 		return m.notFound(t, fmt.Sprintf("process %d does not exist", pid), f, color)
 	}
 	if f.env {
-		return m.renderEnv(t, pid, model.Result{AlsoMatched: under}, f, color)
+		return m.renderEnv(t, pid, how, f, color)
 	}
 	res := m.analyze(pid, f.verbose, f.tree, t, nil)
-	res.AlsoMatched = under
+	setMatched(&res, how)
 	m.addSocketInfo(&res, t)
 	return renderResult(&b, res, f, color)
 }
@@ -942,12 +945,12 @@ func (m *machine) routeName(t model.Target, f flags, color bool) (string, int, e
 		return msg + "\n\n" + b.String(), app.ExitNotFound, nil
 	}
 	best, others := target.Closest(target.GroupFound(answers, name, m.processList(), func(pid int) string { return m.byPID[pid].Cmdline }))
-	how := model.Result{MatchedBy: best[0].Fit.String()}
+	how := model.Result{MatchedBy: best[0].Fit.String(), NotRunning: m.failed(t, f, best[0].Fit)}
 	for _, g := range others {
 		how.NearMatches = append(how.NearMatches, near(g.Process.PID, g.Fit))
 	}
 	if len(best) > 1 {
-		return m.choices(t, best, how.NearMatches, f, color), app.ExitInvalidInput, nil
+		return m.choices(t, best, how, f, color), app.ExitInvalidInput, nil
 	}
 	pid := best[0].Process.PID
 	how.AlsoMatched = m.under(best[0])
@@ -969,7 +972,39 @@ func (m *machine) routeName(t model.Target, f flags, color bool) (string, int, e
 func setMatched(res *model.Result, how model.Result) {
 	res.AlsoMatched, res.NearMatches = how.AlsoMatched, how.NearMatches
 	res.MatchedBy, res.MatchedArgument = how.MatchedBy, how.MatchedArgument
-	res.Suggestions = how.Suggestions
+	res.NotRunning, res.Suggestions = how.NotRunning, how.Suggestions
+}
+
+// failed mirrors app.failedByName and ending.Failed: what is called exactly t,
+// a name, and failed, when the process found isn't called that. fit is how the
+// name fits that one.
+func (m *machine) failed(t model.Target, f flags, fit target.Fit) (out []model.Ending) {
+	if f.env || f.short || f.tree || f.warn || fit == target.IsName || hint.SaysType(m.line, t, m.hintSystem()) {
+		return nil
+	}
+	name := strings.TrimSpace(t.Value)
+	_, err := strconv.Atoi(name)
+	for _, e := range m.endings() {
+		names := []string{e.Name, strings.TrimSuffix(e.Name, ".service")}
+		if c := e.Container; c != nil {
+			names = append(names, c.ComposeService)
+		}
+		asked := e.Container != nil && fit == target.Argument && err != nil || e.Container == nil && e.Type != model.SourceUnknown
+		if asked && e.State.Bad() && slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) }) {
+			out = append(out, e.Ending)
+		}
+	}
+	return out
+}
+
+// exactFit is app.exactFit.
+func (m *machine) exactFit(name string) target.Fit {
+	sys := m.hintSystem()
+	candidates, skip := sys.Processes()
+	if _, ok := target.Called(name, candidates, skip, sys.Services, target.Way{Exact: true}); ok {
+		return target.IsName
+	}
+	return target.Argument
 }
 
 // under are the matches that belong to g's process.
@@ -987,6 +1022,9 @@ func (m *machine) under(g target.Match) []model.ProcessMatch {
 // targets the cases have).
 func every(t model.Target, f flags) string {
 	s := "witr all " + strings.TrimSpace(t.Value)
+	if f.exact {
+		s += " --exact"
+	}
 	if f.env {
 		s += " --env"
 	}
@@ -994,7 +1032,7 @@ func every(t model.Target, f flags) string {
 }
 
 // choices is the answer to an ambiguous target (app.reportChoices).
-func (m *machine) choices(t model.Target, groups []target.Match, near []model.NearMatch, f flags, color bool) string {
+func (m *machine) choices(t model.Target, groups []target.Match, how model.Result, f flags, color bool) string {
 	if !f.json {
 		var list []output.Listed
 		for _, g := range groups {
@@ -1005,7 +1043,7 @@ func (m *machine) choices(t model.Target, groups []target.Match, near []model.Ne
 			pick += " --env"
 		}
 		var b strings.Builder
-		output.PrintChoices(output.NewPrinter(&b), list, near, pick, every(t, f), color)
+		output.PrintChoices(output.NewPrinter(&b), list, how.NearMatches, how.NotRunning, pick, every(t, f), color)
 		return b.String()
 	}
 	type processMatch struct {
@@ -1019,7 +1057,7 @@ func (m *machine) choices(t model.Target, groups []target.Match, near []model.Ne
 			matches = append(matches, processMatch{ProcessMatch: u, Under: g.Process.PID})
 		}
 	}
-	return jsonEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches, near, hint.Unclear(m.line, t, m.hintSystem()))
+	return jsonEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches, how, hint.Unclear(m.line, t, m.hintSystem()))
 }
 
 // group sorts a target's matches into programs, as target.Group does on a
@@ -1058,7 +1096,7 @@ func (m *machine) explainContainer(t model.Target, label string, match *model.Co
 			if !f.json {
 				return "", 0, errTextFailure
 			}
-			return jsonEntry(t, fmt.Sprintf("container %s has no process visible from here", match.Name), nil, nil, nil), app.ExitNotFound, nil
+			return jsonEntry(t, fmt.Sprintf("container %s has no process visible from here", match.Name), nil, model.Result{}, nil), app.ExitNotFound, nil
 		}
 		return m.renderEnv(t, pid, model.Result{}, f, color)
 	}
@@ -1113,7 +1151,7 @@ func (m *machine) renderEnv(t model.Target, pid int, how model.Result, f flags, 
 		if !f.json {
 			return "", 0, errTextFailure
 		}
-		return jsonEntry(t, fmt.Sprintf("can't read the environment of process %d (insufficient permissions)", pid), nil, nil, nil), app.ExitPermission, nil
+		return jsonEntry(t, fmt.Sprintf("can't read the environment of process %d (insufficient permissions)", pid), nil, model.Result{}, nil), app.ExitPermission, nil
 	}
 	res := model.Result{Target: t, Process: p, Ancestry: []model.Process{p}}
 	setMatched(&res, how)
@@ -1174,15 +1212,16 @@ func renderResult(b *bytes.Buffer, res model.Result, f flags, color bool) (strin
 
 // jsonEntry mirrors app.jsonMatchEntry: a failed lookup, with the candidates
 // of an ambiguous one.
-func jsonEntry(t model.Target, msg string, matches any, near []model.NearMatch, hints []model.Suggestion) string {
+func jsonEntry(t model.Target, msg string, matches any, how model.Result, hints []model.Suggestion) string {
 	type errorEntry struct {
 		Target      model.Target
 		Error       string
 		Matches     any                `json:",omitempty"`
+		NotRunning  []model.Ending     `json:",omitempty"`
 		NearMatches []model.NearMatch  `json:",omitempty"`
 		Suggestions []model.Suggestion `json:",omitempty"`
 	}
-	js, err := output.MarshalJSON(errorEntry{Target: t, Error: msg, Matches: matches, NearMatches: near, Suggestions: hints})
+	js, err := output.MarshalJSON(errorEntry{Target: t, Error: msg, Matches: matches, NotRunning: how.NotRunning, NearMatches: how.NearMatches, Suggestions: hints})
 	if err != nil {
 		panic(err)
 	}
@@ -1232,6 +1271,10 @@ func cmdCases() []cmdCase {
 		// What isn't running: a service, a container, a program that crashed.
 		{"ending_service", "webbox", named("certbot"), nil},
 		{"ending_service_verbose", "webbox", named("certbot.service"), []string{"--verbose", "--exact"}},
+		{"ending_beside", "webbox", named("worker"), nil},
+		{"ending_beside_exact", "webbox", named("worker"), []string{"--exact"}},
+		{"ending_beside_json", "webbox", named("worker"), []string{j}},
+		{"ending_beside_short", "webbox", named("worker"), []string{"--short"}},
 		{"ending_service_short", "webbox", named("certbot"), []string{"--short"}},
 		{"ending_service_json", "webbox", named("certbot"), []string{j}},
 		{"ending_service_json_tree", "webbox", named("certbot"), []string{j, "--tree"}},
@@ -1824,7 +1867,7 @@ func (m *machine) notFound(t model.Target, msg string, f flags, color bool, near
 		if !f.json {
 			return "", 0, fmt.Errorf("%w: %s", errTextFailure, msg)
 		}
-		return jsonEntry(t, msg, nil, near, hint.Failed(m.line, t, m.hintSystem())), app.ExitNotFound, nil
+		return jsonEntry(t, msg, nil, model.Result{NearMatches: near}, hint.Failed(m.line, t, m.hintSystem())), app.ExitNotFound, nil
 	}
 	r := ending.Report{Endings: found, Named: named}
 	var hints []model.Suggestion

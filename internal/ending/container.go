@@ -21,10 +21,14 @@ var endedContainers = procpkg.EndedContainers
 // container gives them all the time they have, as witr down does.
 const runtimeWait = 2 * time.Second
 
-// containersSoon is endedContainers within runtimeWait. late says which runtime
-// took longer.
-func containersSoon(name string, exact bool) (list []procpkg.EndedContainer, late string, missing error) {
-	procpkg.ListingsWithin(runtimeWait, func() { list, missing = endedContainers(name, exact) })
+// besideWait is how long a lookup waits for them that has its answer already
+// (Failed).
+const besideWait = time.Second
+
+// containersSoon is endedContainers within wait. late says which runtime took
+// longer.
+func containersSoon(name string, exact bool, wait time.Duration) (list []procpkg.EndedContainer, late string, missing error) {
+	procpkg.ListingsWithin(wait, func() { list, missing = endedContainers(name, exact) })
 	if slow, ok := errors.AsType[*procpkg.RuntimeTimeoutError](missing); ok {
 		late = slow.Error()
 	}
@@ -39,9 +43,12 @@ func containerEndings(s search) results {
 	var r results
 	var list []procpkg.EndedContainer
 	var missing error
-	if s.soon {
-		list, r.late, missing = containersSoon(s.name, s.exact)
-	} else {
+	switch {
+	case s.called:
+		list, r.late, missing = containersSoon(s.name, s.exact, besideWait)
+	case s.soon:
+		list, r.late, missing = containersSoon(s.name, s.exact, runtimeWait)
+	default:
 		list, missing = endedContainers(s.name, s.exact)
 	}
 	r.addMissing(missing)
@@ -55,8 +62,14 @@ func containerEndings(s search) results {
 		if s.everything() && (!e.State.Bad() || at.Before(s.since)) {
 			continue
 		}
-		match := s.matches(c.Name, c.ComposeService, c.ComposeProject, c.Image, imageName(c.Image))
+		match := s.matches(c.Name, c.ComposeService)
+		if !s.called {
+			match = max(match, s.matches(c.ComposeProject, c.Image, imageName(c.Image)))
+		}
 		if s.name != "" && match == matchNone {
+			if s.called {
+				continue
+			}
 			match = matchPart // the runtime's own search found it, by its command or ID
 			if strings.HasPrefix(c.ID, strings.ToLower(s.name)) && len(s.name) >= 4 {
 				match = matchExact
@@ -112,7 +125,7 @@ func findMemoryKills(list []procpkg.EndedContainer) {
 // containerPorts finds the containers that would publish port, if they ran.
 func containerPorts(port int) results {
 	var r results
-	list, late, missing := containersSoon("", false)
+	list, late, missing := containersSoon("", false, runtimeWait)
 	r.late = late
 	r.addMissing(missing)
 	findMemoryKills(list)

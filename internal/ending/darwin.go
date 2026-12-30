@@ -21,6 +21,37 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// idleServices are the loaded launchd jobs that aren't running, apps' aside: a
+// lookup goes by the app's name.
+func idleServices(string) []idleService {
+	up := map[string]bool{}
+	var idle []launchd.LoadedJob
+	for _, d := range launchd.UserDomains() {
+		for _, j := range launchd.LoadedJobs(d) {
+			switch {
+			case j.PID > 0:
+				up[launchd.CleanLabel(j.Label)] = true
+			case !launchd.IsApp(j.Label):
+				idle = append(idle, j)
+			}
+		}
+	}
+	var out []idleService
+	for _, j := range idle {
+		if label := launchd.CleanLabel(j.Label); !up[label] { // one of its processes may run
+			s := idleService{name: label, also: []string{lastPart(label)}, failed: j.Status != 0}
+			if !strings.HasPrefix(label, "com.apple.") {
+				s.short = s.also // Homebrew's sh.brew.nginx is nginx to people
+			}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// lastPart is what a job's label ends with: db of com.example.db.
+func lastPart(label string) string { return label[strings.LastIndexByte(label, '.')+1:] }
+
 // systemEndings searches launchd's jobs, its log, and macOS's crash and
 // memory reports.
 func systemEndings(s search) results {
@@ -64,7 +95,7 @@ func systemEndings(s search) results {
 		if ok && e.PID > 0 {
 			told[e.PID] = true
 		}
-		if !ok || s.everything() && !worthListing(e, j) {
+		if !ok || (s.everything() || s.called) && !worthListing(e, j) {
 			if ok && s.everything() {
 				if d := j.doubt(e, s.since, func() *launchd.JobHistory { return launchd.AllHistories()[key] }); d != "" {
 					r.unlisted = append(r.unlisted, d)
@@ -84,7 +115,7 @@ func systemEndings(s search) results {
 
 	names := func(label, program string) []string {
 		clean := launchd.CleanLabel(label)
-		return []string{clean, clean[strings.LastIndexByte(clean, '.')+1:], program}
+		return []string{clean, lastPart(clean), program}
 	}
 	wanted := func(label, program string, pid int, ended time.Time) int {
 		if s.pid > 0 {

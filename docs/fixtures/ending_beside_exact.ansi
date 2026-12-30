@@ -1,0 +1,13 @@
+Multiple matching processes found:
+
+[1] systemd[0m (pid 1)[38;5;134m → [0mnginx[0m (pid 1201)[38;5;134m → [0m[1mnginx[0m (pid 1202, 1203)
+    nginx: worker process
+
+[38;5;67mNot Running[0m : [1mexpense-manager-worker-1 [killed][0m it went over its memory limit of 256 MB[0m [38;5;134m→[0m the kernel [1mkilled celery[0m, 2 hours ago
+              [38;5;134m│[0m [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+
+Re-run with:
+  witr --pid <pid>
+
+Or explain every match:
+  witr all worker --exact

@@ -123,6 +123,20 @@ func systemEndings(s search) results {
 	return r
 }
 
+// idleServices are the installed services that aren't running, by their own
+// names and the ones the Services console shows.
+func idleServices(string) []idleService {
+	var out []idleService
+	for _, s := range procpkg.IdleServices() {
+		failed := s.ExitCode != 0 && s.ExitCode != uint32(windows.ERROR_SERVICE_NEVER_STARTED)
+		out = append(out, idleService{name: s.Name, failed: failed})
+		if s.Display != "" && !strings.EqualFold(s.Display, s.Name) {
+			out = append(out, idleService{name: s.Display, failed: failed})
+		}
+	}
+	return out
+}
+
 // exists reports whether a service's program is there, as far as witr can see.
 func exists(program string) bool {
 	_, err := os.Stat(program)

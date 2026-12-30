@@ -118,13 +118,19 @@ type StoppedService struct {
 	Description string
 }
 
-// StoppedServices lists the installed services that aren't running.
-func StoppedServices() []StoppedService {
+// IdleServices lists the installed services that aren't running, without
+// their configuration.
+func IdleServices() []StoppedService {
 	t, err := scanServices()
 	if err != nil {
 		return nil
 	}
-	out := slices.Clone(t.stopped)
+	return slices.Clone(t.stopped)
+}
+
+// StoppedServices is IdleServices with their configuration.
+func StoppedServices() []StoppedService {
+	out := IdleServices()
 	for i := range out {
 		out[i].configure()
 	}

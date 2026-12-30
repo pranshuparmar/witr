@@ -63,6 +63,14 @@ export function findEndings(engine, t, exact) {
   return Object.assign(found.map((f) => f.e), { named: found.length > 0 && found[0].match === 3 });
 }
 
+// failedEndings mirrors ending.Failed: what is called exactly name and is down
+// without anyone having asked for it, with containers also those.
+export function failedEndings(engine, name, containers) {
+  const called = (e) => (e.container ? names(e).slice(0, 2) : names(e));
+  return findEndings(engine, { type: 'name', value: name }, true)
+    .filter((e) => (e.container ? containers : e.type !== 'unknown') && BAD.has(e.state) && called(e).some((n) => matchName(name, n, true) === 3));
+}
+
 // downEndings mirrors ending.Down: what ended since a time without anyone
 // asking for it, the last to end first.
 export function downEndings(engine, sinceMs) {
@@ -119,6 +127,21 @@ function steps(chain, c) {
 
 // chainText is output.EndChainText.
 export const chainText = (e) => steps(e.chain, PLAIN);
+
+// notRunningLines mirrors output.printNotRunning: what is called what was
+// looked up and failed, when the process shown isn't.
+export function notRunningLines(engine, list, color) {
+  const c = palette(color);
+  let o = '';
+  for (const e of list.slice(0, MAX_OTHERS)) {
+    o += `${c.blue}Not Running${c.reset} : ${c.bold}${e.name} [${e.state}]${c.reset} ${steps(e.chain, c)}`;
+    if (e.endedAgo != null) o += `, ${formatStartedAt(endedAt(engine, e), engine.now())[0]}`;
+    o += '\n';
+    for (const l of keyOutput(e.lastOutput || [], 1)) o += `              ${c.magenta}│${c.reset} ${l.replaceAll('\t', '  ')}\n`;
+  }
+  if (list.length > MAX_OTHERS) o += `              and ${list.length - MAX_OTHERS} more\n`;
+  return o;
+}
 
 // managerOf is what manages it: "systemd", "docker"; '' for a plain program.
 export const managerOf = (e) => (e.type === 'unknown' ? '' : e.manager || e.type);
@@ -224,7 +247,7 @@ export function renderDown(engine, list, sinceMs, color, verbose) {
 
 // ---- JSON (model.Ending, model.DownReport) ----------------------------------
 
-function endingObject(engine, e) {
+export function endingObject(engine, e) {
   const at = (t) => (t == null ? undefined : rfc3339(t));
   const o = {
     Type: e.type, Manager: e.manager, Name: e.name, Description: e.description, File: e.file, State: e.state, Under: e.under,

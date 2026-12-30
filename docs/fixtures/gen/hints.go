@@ -53,6 +53,15 @@ func (m *machine) hintSystem() hint.System {
 			}
 			return out
 		},
+		Idle: func(alike func(string) bool) []string {
+			var out []string
+			for _, e := range m.w.Endings {
+				if name := strings.TrimSuffix(e.Name, ".service"); e.Type == model.SourceSystemd && alike(name) {
+					out = append(out, name)
+				}
+			}
+			return out
+		},
 		PortUse: func(port int) string {
 			if pids, err := m.resolvePort(port); err == nil {
 				return m.byPID[pids[0]].Command + " (pid " + strconv.Itoa(pids[0]) + ") uses port " + strconv.Itoa(port)
@@ -66,6 +75,12 @@ func (m *machine) hintSystem() hint.System {
 			var out []hint.Container
 			for _, c := range m.w.Containers {
 				out = append(out, hint.Container{Name: c.Name, Runtime: c.Runtime, State: c.State})
+			}
+			for _, e := range m.w.Endings {
+				if c := e.Container; c != nil {
+					state, _, _ := strings.Cut(c.Status, " ")
+					out = append(out, hint.Container{Name: e.Name, Runtime: c.Runtime, State: state, Down: true})
+				}
 			}
 			return out
 		},
@@ -176,6 +191,16 @@ func hints(machines map[string]*machine) []byte {
 		{"webbox", "process certbot", []model.Target{named("process"), named("certbot")}},
 		{"webbox", "1", []model.Target{named("1")}},
 		{"webbox", "1 --short", []model.Target{named("1")}},
+		// What isn't running, misspelt.
+		{"webbox", "cerbtot", []model.Target{named("cerbtot")}},
+		{"webbox", "certbt.service --verbose", []model.Target{named("certbt.service")}},
+		{"webbox", "--pid certbot", []model.Target{pid("certbot")}},
+		{"webbox", "--pid certbot --tree", []model.Target{pid("certbot")}},
+		{"webbox", "all cerbtot", []model.Target{named("cerbtot")}},
+		{"webbox", "expense-manager-wroker-1", []model.Target{named("expense-manager-wroker-1")}},
+		{"webbox", "--container expense-manager-wroker-1", []model.Target{cont("expense-manager-wroker-1")}},
+		{"webbox", "all --container expense-manager-wroker-1", []model.Target{cont("expense-manager-wroker-1")}},
+		{"webbox", "expense-manager-cahce-1 -s", []model.Target{named("expense-manager-cahce-1")}},
 		// The commands that take no names.
 		{"webbox", "dwon", []model.Target{named("dwon")}},
 		{"webbox", "dwon --short", []model.Target{named("dwon")}},

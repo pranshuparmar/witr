@@ -2,6 +2,10 @@ package ending
 
 import (
 	"bytes"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -287,7 +291,8 @@ func (s rcService) ending() model.Ending {
 // program. For a program that runs others (daemon(8), node), one of the name
 // says nothing unless its command line has what the service runs. When none
 // does, the pidfile decides: one that's gone says that the service is too, one
-// that witr may not read leaves it open.
+// that witr may not read leaves it open. That goes for a script too, which can
+// have become another program (exec).
 func (s rcService) among(running []model.Process) (up, known bool) {
 	program := baseName(s.program)
 	if program == "" {
@@ -306,6 +311,10 @@ func (s rcService) among(running []model.Process) (up, known bool) {
 		}
 	}
 	for _, p := range running {
+		// daemon(8) names what it runs in its title: "daemon: /srv/app[812]".
+		if title, ok := strings.CutPrefix(p.Cmdline, "daemon: "); ok && strings.HasPrefix(title, s.program+"[") {
+			return true, true
+		}
 		words := strings.Fields(p.Cmdline)
 		named := p.Command == program || len(p.Command) >= 15 && strings.HasPrefix(program, p.Command) ||
 			slices.Contains(words[:min(len(words), 3)], s.program)
@@ -313,7 +322,22 @@ func (s rcService) among(running []model.Process) (up, known bool) {
 			return true, true
 		}
 	}
-	return false, !runsOthers || !s.unread && (s.pidfile != "" || len(told) > 0)
+	if !runsOthers {
+		return false, !s.unread || !mayBeScript(s.program)
+	}
+	return false, !s.unread && (s.pidfile != "" || len(told) > 0)
+}
+
+// mayBeScript reports whether the program is a script, or witr may not look.
+func mayBeScript(program string) bool {
+	f, err := os.Open(program)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	defer func() { _ = f.Close() }()
+	start := make([]byte, 2)
+	_, err = io.ReadFull(f, start)
+	return err != nil || string(start) == "#!"
 }
 
 func cmpOr(a, b string) string {

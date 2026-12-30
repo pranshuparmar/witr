@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -215,7 +216,7 @@ func (m machine) units(s search, traces []entry, since time.Time, told map[int]b
 					names[n] = match
 				}
 			case s.everything():
-				if u.Active == "failed" || strings.HasPrefix(u.Sub, "auto-restart") || u.Load == "bad-setting" || u.Load == "error" {
+				if _, failed := idleUnit(u); failed {
 					names[n] = matchExact
 				}
 			}
@@ -243,6 +244,85 @@ func (m machine) units(s search, traces []entry, since time.Time, told map[int]b
 		out.found = append(out.found, m.look(s, names, known, manager, told)...)
 	}
 	return out
+}
+
+// idleServices are the services that aren't running, of the system's manager
+// and the users': those they have loaded, and without a name also those that
+// there are only files of, as systemd unloads what is stopped.
+func idleServices(name string) []idleService {
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return nil
+	}
+	var out []idleService
+	for _, manager := range append([]int{source.SystemManager}, userManagers()...) {
+		var units map[string]source.Unit
+		if name != "" {
+			units = source.LoadedUnits(manager, strings.TrimSuffix(name, ".service")+".service")
+		} else {
+			units = source.Units(manager, "")
+		}
+		for _, n := range slices.Sorted(maps.Keys(units)) {
+			if bare, ok := strings.CutSuffix(n, ".service"); ok {
+				if idle, failed := idleUnit(units[n]); idle {
+					out = append(out, idleService{name: bare, also: []string{n}, failed: failed})
+				}
+			}
+		}
+		if name != "" || len(units) == 0 {
+			continue
+		}
+		for _, n := range unitFiles(manager) {
+			if _, loaded := units[n]; !loaded {
+				out = append(out, idleService{name: strings.TrimSuffix(n, ".service"), idle: func() bool {
+					u, _ := source.UnitState(manager, n)
+					idle, _ := idleUnit(u)
+					return idle
+				}})
+			}
+		}
+	}
+	return out
+}
+
+// unitFiles are the services that manager has a file of, by the folders'
+// lists alone: systemd would read every file to say so. Those that generators
+// make are Podman's Quadlets and old init scripts.
+func unitFiles(manager int) []string {
+	if manager == source.SystemManager {
+		return servicesIn("/etc/systemd/system", "/run/systemd/system", "/run/systemd/generator", "/run/systemd/generator.late",
+			"/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system")
+	}
+	own := "/run/user/" + strconv.Itoa(manager) + "/systemd/"
+	folders := []string{own + "user", own + "generator", own + "generator.late",
+		"/etc/systemd/user", "/run/systemd/user", "/usr/local/lib/systemd/user", "/usr/lib/systemd/user"}
+	if u, err := sysbin.LookupUserID(strconv.Itoa(manager)); err == nil && u.HomeDir != "" {
+		for _, f := range []string{".config/systemd/user", ".local/share/systemd/user"} {
+			if f = filepath.Join(u.HomeDir, f); procpkg.MayLook(f) {
+				folders = append(folders, f)
+			}
+		}
+	}
+	return servicesIn(folders...)
+}
+
+func servicesIn(folders ...string) []string {
+	found := map[string]bool{}
+	for _, folder := range folders {
+		files, _ := os.ReadDir(folder)
+		for _, f := range files {
+			if bare, ok := strings.CutSuffix(f.Name(), ".service"); ok && !strings.HasSuffix(bare, "@") && !f.IsDir() {
+				found[f.Name()] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(found))
+}
+
+// idleUnit reports whether u, a service, exists but doesn't run, and whether
+// it failed.
+func idleUnit(u source.Unit) (idle, failed bool) {
+	failed = u.Active == "failed" || strings.HasPrefix(u.Sub, "auto-restart") || u.Load == "bad-setting" || u.Load == "error"
+	return failed || u.Active == "inactive" && u.Load == "loaded", failed
 }
 
 // maxUnits bounds how many units are looked at closely.

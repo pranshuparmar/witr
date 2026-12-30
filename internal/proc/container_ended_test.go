@@ -116,3 +116,38 @@ func TestEndedContainersInTime(t *testing.T) {
 		t.Errorf("without a limit: %v, asked %d times", err, asked.Load())
 	}
 }
+
+// Suggestions know the stopped containers too, from the listing that the
+// lookup before them has just made.
+func TestKnownContainers(t *testing.T) {
+	old, oldRuntimes := listWithStopped, registeredRuntimes
+	t.Cleanup(func() { listWithStopped, registeredRuntimes = old, oldRuntimes; batch.Expire() })
+	registeredRuntimes = nil
+	batch.Expire()
+	var asked atomic.Int32
+	listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+		asked.Add(1)
+		if bin != "docker" {
+			return nil, nil
+		}
+		all := []*model.ContainerMatch{{Runtime: "docker", Name: "up", State: "running"}, {Runtime: "docker", Name: "orders-db", State: "exited"}, {Runtime: "docker", Name: "held", State: "paused"}}
+		fullListings.keep(bin, all)
+		return all, nil
+	}
+	if _, err := listWithStopped("docker"); err != nil {
+		t.Fatal(err)
+	}
+	ListingsWithin(2*time.Second, func() {
+		if _, down := KnownContainers(); len(down) != 1 || down[0].Name != "orders-db" {
+			t.Errorf("not up: %v, want orders-db alone", down)
+		}
+	})
+	if n := asked.Load(); n != 3 { // docker once above, podman and nerdctl once each
+		t.Errorf("the runtimes were asked %d times, want 3", n)
+	}
+	// Nor is any asked for what is listed already, however long the others take.
+	up, down := ListedContainers()
+	if len(up) != 2 || len(down) != 1 || down[0].Name != "orders-db" || asked.Load() != 3 {
+		t.Errorf("ListedContainers = %v, %v, runtimes asked %d times", up, down, asked.Load())
+	}
+}

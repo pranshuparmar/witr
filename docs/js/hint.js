@@ -86,7 +86,7 @@ const fitIn = (name, c, way) => {
   return c.names.some((n) => n.toLowerCase() === name.toLowerCase()) ? FIT.IS_NAME : 0;
 };
 
-// misspeltService mirrors target.misspeltService: a service's name can be typed
+// misspeltService mirrors target.MisspeltService: a service's name can be typed
 // as systemd's units are called.
 function misspeltService(typed, name) {
   return misspelt(typed, name) || (typed.endsWith('.service') ? misspelt(typed.slice(0, -'.service'.length), name) : 0);
@@ -276,17 +276,28 @@ function own(l, args) {
 }
 
 // isExact mirrors hint.Line.exact.
-function isExact(l) {
+const isExact = (l) => isOn(l, 'exact');
+
+// explainsEnded mirrors hint.Line.explainsEnded: whether what l runs says why
+// something isn't running.
+const explainsEnded = (l) => l.command === '' && !['tree', 'env', 'warnings', 'interactive'].some((name) => isOn(l, name));
+
+// containersOf mirrors hint.Line.containers, and idleOf hint.Line.idle.
+const containersOf = (l, sys) => sys.containers().filter((c) => !c.down || explainsEnded(l));
+const idleOf = (l, sys, alike) => (explainsEnded(l) ? sys.idle(alike) : []);
+
+// isOn mirrors hint.Line.on: whether l has a flag that takes no value.
+function isOn(l, name) {
   const cmd = commandOf(l, l.command);
-  let exact = false;
+  let on = false;
   for (let i = 0; i < optionsEnd(l); i++) {
     const o = isOption(l.args[i]) ? readOption(cmd, l.args[i]) : null;
     if (!o) continue;
-    if (o.last.name === 'exact' && o.attached) exact = parseBool(o.value) === true;
-    else if (o.flags.some((f) => f.name === 'exact')) exact = true;
+    if (o.last.name === name && o.attached) on = parseBool(o.value) === true;
+    else if (o.flags.some((f) => f.name === name)) on = true;
     if (o.takesNext) i++;
   }
-  return exact;
+  return on;
 }
 
 const wayOf = (l) => ({ exact: isExact(l), list: l.command === 'all' });
@@ -467,9 +478,13 @@ function failedName(l, given, value, sys) {
   if (port !== null) return portHint(l, 'name', given, port, sys);
   const kind = sys.pathKind(value);
   if (kind === 'file' || (kind !== '' && /[/\\]/.test(value))) return [hint(say(l, 'name', given, '--file', value), `that ${kind} exists`)];
-  const c = sys.containers().find((x) => x.name.toLowerCase() === value.toLowerCase());
-  if (c) out.push(hint(say(l, 'name', given, '--container', c.name), containerText(c)));
-  return [...out, ...similarNames(l, 'name', given, value, sys)];
+  let containers = containersOf(l, sys);
+  const c = containers.find((x) => x.name.toLowerCase() === value.toLowerCase());
+  if (c) {
+    out.push(hint(say(l, 'name', given, '--container', c.name), containerText(c)));
+    containers = []; // so it's no misspelling of another's
+  }
+  return [...out, ...similarNames(l, 'name', given, value, sys, containers)];
 }
 
 const containerText = (c) => `container ${c.name} (${c.runtime}${c.state ? `, ${c.state.toLowerCase()}` : ''})`;
@@ -555,13 +570,30 @@ function nearCommand(word, c) {
   return (c.noNames ? misspelt : near)(word, c.name) > 0 || (c.name === 'all' && ['al', 'ls', 'ps', 'list'].includes(word));
 }
 
-function similarNames(l, typ, given, value, sys) {
+const NOT_RUNNING = "that service isn't running";
+
+// similarNames mirrors hint.similarNames: the closest names among those of what
+// runs, the services that don't, and the containers.
+function similarNames(l, typ, given, value, sys, containers) {
+  const found = new Map();
+  const add = (name, distance, args, why) => {
+    const key = name.toLowerCase();
+    if (!found.has(key)) found.set(key, { distance, hint: hint(say(l, typ, given, ...args), why) });
+  };
+  const query = value.toLowerCase();
   const { candidates, skip } = sys.processes();
-  return similar(value, candidates, skip, sys.services, wayOf(l)).map((like) => {
+  for (const like of similar(value, candidates, skip, sys.services, wayOf(l))) {
     let why = howMany(like);
     if (like.pids.length === 1) why = `${processName(candidates, like.pids[0])} ${like.service ? 'runs as that service' : 'is running'}`;
-    return hint(say(l, typ, given, ...asName(l, like.name)), why);
-  });
+    add(like.name, like.distance, asName(l, like.name), why);
+  }
+  for (const name of idleOf(l, sys, (n) => misspeltService(query, n.toLowerCase()) > 0)) add(name, misspeltService(query, name.toLowerCase()), asName(l, name), NOT_RUNNING);
+  for (const c of containers) {
+    const d = misspelt(query, c.name.toLowerCase());
+    if (d > 0) add(c.name, d, ['--container', c.name], containerText(c));
+  }
+  const closest = Math.min(...[...found.values()].map((f) => f.distance));
+  return [...found.values()].filter((f) => f.distance === closest).map((f) => f.hint);
 }
 
 const processName = (candidates, pid) => `${candidates.find((c) => c.pid === pid).names[0]} (pid ${pid})`;
@@ -576,7 +608,10 @@ function howMany(like) {
 function called(l, typ, given, value, sys) {
   const { candidates, skip } = sys.processes();
   const like = calledBy(value, candidates, skip, sys.services, wayOf(l));
-  if (!like) return [];
+  if (!like) {
+    const idle = idleOf(l, sys, (n) => n.toLowerCase() === value.toLowerCase());
+    return idle.length > 0 ? [hint(say(l, typ, given, ...asName(l, value)), NOT_RUNNING)] : [];
+  }
   let why = howMany(like);
   if (like.pids.length === 1) why = like.service ? `${processName(candidates, like.pids[0])} runs as that service` : `process ${like.pids[0]} has that name`;
   return [hint(say(l, typ, given, ...asName(l, value)), why)];
@@ -598,8 +633,9 @@ function failedPID(l, given, value, sys) {
 }
 
 function failedContainer(l, given, value, sys) {
-  const out = sys.containers().filter((c) => misspelt(value.toLowerCase(), c.name.toLowerCase()) > 0)
-    .map((c) => hint(say(l, 'container', given, '--container', c.name), containerText(c)));
+  const near = containersOf(l, sys).map((c) => ({ c, distance: misspelt(value.toLowerCase(), c.name.toLowerCase()) })).filter((x) => x.distance > 0);
+  const closest = Math.min(...near.map((x) => x.distance));
+  const out = near.filter((x) => x.distance === closest).map(({ c }) => hint(say(l, 'container', given, '--container', c.name), containerText(c)));
   return [...out, ...called(l, 'container', given, value, sys)];
 }
 

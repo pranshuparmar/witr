@@ -19,8 +19,8 @@ type Like struct {
 	// Whole is whether it is their whole name, Word whether it is a word of
 	// it, and Service whether it is only their service's name.
 	Whole, Word, Service bool
-
-	distance int
+	// Distance is how many letters differ.
+	Distance int
 }
 
 // Way is how a command looks names up.
@@ -49,7 +49,7 @@ func Similar(name string, candidates []Candidate, skip map[int]bool, services fu
 		}
 		l := found[key]
 		if l == nil {
-			l = &Like{Name: n, Whole: whole, distance: d}
+			l = &Like{Name: n, Whole: whole, Distance: d}
 			found[key] = l
 		}
 		// Of several spellings, that of a whole name, or else always the
@@ -88,21 +88,21 @@ func Similar(name string, candidates []Candidate, skip map[int]bool, services fu
 	}
 	var running []Service
 	if services != nil {
-		running = services(func(n string) bool { _, ok := misspeltService(query, strings.ToLower(n)); return ok })
+		running = services(func(n string) bool { _, ok := MisspeltService(query, strings.ToLower(n)); return ok })
 	}
 	for _, s := range running {
-		add(s.Name, true, misspeltService)
+		add(s.Name, true, MisspeltService)
 	}
 	likes := make([]Like, 0, len(found))
 	for _, l := range found {
 		likes = append(likes, *l)
 	}
 	slices.SortFunc(likes, func(a, b Like) int {
-		return cmp.Or(cmp.Compare(a.distance, b.distance), compareTrueFirst(a.Whole, b.Whole),
+		return cmp.Or(cmp.Compare(a.Distance, b.Distance), compareTrueFirst(a.Whole, b.Whole),
 			cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
 	})
 	for i, l := range likes {
-		if l.distance > likes[0].distance {
+		if l.Distance > likes[0].Distance {
 			likes = likes[:i]
 			break
 		}

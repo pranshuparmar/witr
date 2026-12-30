@@ -776,11 +776,24 @@ func TestMCPNameAdvice(t *testing.T) {
 		`{"Process":{},"MatchedBy":"name","NearMatches":[{}]}`:     "",
 		`{"Process":{},"MatchedBy":"name-start"}`:                  `No process is called exactly "x"`,
 		`{"Process":{},"MatchedBy":"argument","NearMatches":[{}]}`: `it isn't running: down says why`,
+		`{"Process":{},"MatchedBy":"argument","NotRunning":[{}]}`:  "", // missAdvice's
 		`{"Error":"none","NearMatches":[{}]}`:                      `the ones in NearMatches only mention it`,
 		`{"Error":"none"}`:                                         "",
 		`{"Error":"several","Matches":[{},{}],"NearMatches":[{}]}`: "",
 	} {
 		if got := nameAdvice("x", json.RawMessage(report)); want == "" && got != "" || !strings.Contains(got, want) {
+			t.Errorf("%s: got %q, want %q", report, got, want)
+		}
+	}
+	for report, want := range map[string]string{
+		`{"Error":"none","NotRunning":[{}]}`:                      `It isn't running.`,
+		`{"Error":"none","NotRunning":[{}],"NearMatches":[{}]}`:   `It isn't running.`,
+		`{"Error":"several","Matches":[{}],"NotRunning":[{}]}`:    `Nothing that runs is called exactly that`,
+		`{"Process":{},"MatchedBy":"argument","NotRunning":[{}]}`: `Nothing that runs is called exactly that`,
+		`{"Process":{},"NotRunning":[{}]}`:                        `Nothing that runs is called exactly that`, // --exact
+		`{"Process":{},"MatchedBy":"argument"}`:                   "",
+	} {
+		if got := missAdvice(json.RawMessage(report)); want == "" && got != "" || !strings.HasPrefix(got, want) {
 			t.Errorf("%s: got %q, want %q", report, got, want)
 		}
 	}

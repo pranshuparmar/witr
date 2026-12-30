@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/output"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -26,6 +27,7 @@ var hintSystem = hint.System{
 	Processes:  target.Candidates,
 	Services:   target.Services,
 	PortUse:    portUse,
+	Idle:       ending.IdleNames,
 	Containers: containers,
 	PathKind: func(path string) string {
 		return inTime(func() string {
@@ -232,16 +234,21 @@ func portUse(port int) string {
 
 var containersListed batch.Cached[[]hint.Container]
 
-// containers are the containers of every runtime, listed once a run, or once a
-// question (newQuestion).
+// listedContainers is procpkg.ListedContainers; a variable for tests.
+var listedContainers = procpkg.ListedContainers
+
+// containers are the containers of every runtime, those that aren't up last,
+// listed once a run, or once a question (newQuestion).
 func containers() []hint.Container {
 	return containersListed.Get(time.Hour, func() []hint.Container {
-		var list []*model.ContainerMatch
-		askRuntimes(func() { list, _ = procpkg.ListAllContainers() })
+		var up, ended []*model.ContainerMatch
+		if !askRuntimes(func() { up, ended = procpkg.KnownContainers() }) {
+			up, ended = listedContainers() // of the runtimes that did answer the lookup
+		}
 		var out []hint.Container
-		for _, c := range list {
+		for i, c := range slices.Concat(up, ended) {
 			if c.Name != "" {
-				out = append(out, hint.Container{Name: c.Name, Runtime: c.Runtime, State: c.State})
+				out = append(out, hint.Container{Name: c.Name, Runtime: c.Runtime, State: c.State, Down: i >= len(up)})
 			}
 		}
 		return out
@@ -264,15 +271,16 @@ var runtimesWaited time.Duration
 
 // askRuntimes runs f, which lists containers. All of a run's hints together
 // wait hintWait for that: a runtime that doesn't answer has ten seconds to do
-// so in a lookup.
-func askRuntimes(f func()) {
+// so in a lookup. When that time is up, f doesn't run, and askRuntimes is false.
+func askRuntimes(f func()) bool {
 	left := hintWait - runtimesWaited
 	if left <= 0 {
-		return
+		return false
 	}
 	start := time.Now()
 	procpkg.ListingsWithin(left, f)
 	runtimesWaited += time.Since(start)
+	return true
 }
 
 // inTime is what f returns, or nothing when it takes longer than hintWait,

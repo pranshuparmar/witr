@@ -404,6 +404,63 @@
  },
  {
   "world": "webbox",
+  "line": "witr cerbtot",
+  "want": [
+   "Did you mean:\n  witr certbot    that service isn't running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr certbt.service --verbose",
+  "want": [
+   "Did you mean:\n  witr certbot --verbose    that service isn't running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --pid certbot",
+  "want": [
+   "Did you mean:\n  witr certbot    that service isn't running"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --pid certbot --tree",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr all cerbtot",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr expense-manager-wroker-1",
+  "want": [
+   "Did you mean:\n  witr --container expense-manager-worker-1    container expense-manager-worker-1 (docker, exited)"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr --container expense-manager-wroker-1",
+  "want": [
+   "Did you mean:\n  witr --container expense-manager-worker-1    container expense-manager-worker-1 (docker, exited)"
+  ]
+ },
+ {
+  "world": "webbox",
+  "line": "witr all --container expense-manager-wroker-1",
+  "want": []
+ },
+ {
+  "world": "webbox",
+  "line": "witr expense-manager-cahce-1 -s",
+  "want": [
+   "Did you mean:\n  witr --container expense-manager-cache-1 -s    container expense-manager-cache-1 (docker, running)"
+  ]
+ },
+ {
+  "world": "webbox",
   "line": "witr dwon",
   "want": [
    "Did you mean:\n  witr down    explain what isn't running: what failed, crashed or was killed"

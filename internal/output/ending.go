@@ -344,6 +344,25 @@ func renderLastExit(p Printer, e *model.Ending, color bool) {
 	}
 	c := endingPalette(color)
 	p.Printf("%sLast Exit%s   : ", c.magenta, c.reset)
+	printEnd(p, *e, c)
+}
+
+// printNotRunning names what is called what was looked up and failed, where
+// the process shown isn't called that.
+func printNotRunning(p Printer, failed []model.Ending, color bool) {
+	c := endingPalette(color)
+	for _, e := range failed[:min(len(failed), maxOthers)] {
+		p.Printf("%sNot Running%s : %s%s [%s]%s ", c.blue, c.reset, c.bold, e.Name, string(e.State), c.reset)
+		printEnd(p, e, c)
+	}
+	if n := len(failed) - maxOthers; n > 0 {
+		p.Printf("              and %d more\n", n)
+	}
+}
+
+// printEnd prints how something ended, on the rest of a report's line, and
+// below it the line of its output that says the most.
+func printEnd(p Printer, e model.Ending, c endingColors) {
 	printEndSteps(p, e.Chain, c)
 	if !e.EndedAt.IsZero() {
 		rel, _ := FormatStartedAt(e.EndedAt)
