@@ -72,7 +72,7 @@ After a lookup that finds nothing, or a value or an option it can't use, witr sa
 - When a running program, a service and a container are all spelled almost like that, the closest is suggested, and of one name used by several, the running program.
 - `--tree`, `--env`, `--warnings` and `witr all` are about what runs, so they get no suggestion of something that doesn't.
 - The other options of the command stay as they were. After a lookup of several targets, each one's suggestion is about that target alone.
-- Container runtimes have a second to answer for this. One that takes longer, or that took too long for the lookup itself, is left out, and the others' containers are still suggested.
+- Container runtimes have a second to answer for this. One that takes longer, or that took too long for the lookup itself, is left out, and the others' containers are still suggested, also when `--container` says that it can't tell.
 - On macOS, a launchd job is suggested by its label or, unless it's one of Apple's, by the last part of it: `witr ngnix` finds Homebrew's `sh.brew.nginx` as `witr nginx`. FreeBSD's services go by their script's name and the one the script gives itself: `mysql-server` and `mysql`.
 - In `witr all`, a `--source` or a `--user` that doesn't exist gets the closest one that does.
 

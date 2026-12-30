@@ -21,6 +21,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/output"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
@@ -401,6 +402,43 @@ func TestSlowRuntimeKeepsSuggestions(t *testing.T) {
 	want := []hint.Container{{Name: "checkout", Runtime: "docker", State: "running"}, {Name: "orders-db", Runtime: "docker", State: "exited", Down: true}}
 	if got := containers(); !slices.Equal(got, want) {
 		t.Errorf("containers = %+v, want %+v", got, want)
+	}
+}
+
+// While a runtime refuses witr, or doesn't answer, nobody can say that a
+// container isn't there: the exit code says so, and what another runtime has of
+// almost that name is still suggested.
+func TestUnsureContainerKeepsSuggestions(t *testing.T) {
+	oldListed, oldKnown, oldWaited, oldStopped, oldArgs, oldSystem := listedContainers, knownContainers, runtimesWaited, stoppedContainers, os.Args, hintSystem
+	t.Cleanup(func() {
+		listedContainers, knownContainers, runtimesWaited, stoppedContainers, os.Args, hintSystem = oldListed, oldKnown, oldWaited, oldStopped, oldArgs, oldSystem
+		batch.Expire()
+	})
+	hintSystem.Containers = containers // the package's tests have none
+	stoppedContainers = func(string, bool) []*model.ContainerMatch { return nil }
+	listedContainers = func() (up, ended []*model.ContainerMatch) {
+		return []*model.ContainerMatch{{Name: "checkout", Runtime: "podman", State: "running"}}, nil
+	}
+	knownContainers = listedContainers
+	os.Args = []string{"witr", "--container", "chekcout"}
+	tgt := model.Target{Type: model.TargetContainer, Value: "chekcout"}
+	for want, rerr := range map[int]error{
+		ExitPermission:    &procpkg.RuntimeDeniedError{Runtimes: []string{"docker"}},
+		ExitInternalError: &procpkg.RuntimeTimeoutError{Runtimes: []string{"docker"}},
+	} {
+		batch.Expire()
+		runtimesWaited = 0
+		var out, errOut bytes.Buffer
+		rootCmd.SetErr(&errOut)
+		code := handleResolveError(rootCmd, &out, output.NewPrinter(&out), tgt, noContainerError(tgt.Value, false, rerr), appFlags{}, false, nil)
+		rootCmd.SetErr(nil)
+		if got := errOut.String(); code != want || !strings.Contains(got, "can't tell whether a container matches") || !strings.Contains(got, "witr --container checkout") {
+			t.Errorf("exit %d, want %d:\n%s", code, want, got)
+		}
+	}
+	// Of anything else that witr may not see, a suggestion would be a guess.
+	if got := suggestions(rootCmd, model.Target{Type: model.TargetName, Value: "chekcout"}, ExitPermission, false); got != nil {
+		t.Errorf("a name out of sight: %v", got)
 	}
 }
 

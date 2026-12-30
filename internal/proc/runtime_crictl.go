@@ -60,6 +60,7 @@ func crictlList() ([]*model.ContainerMatch, error) {
 			StartedAt: started,
 		})
 	}
+	fullListings.keep("k8s", matches) // crictl's own are those that are up
 	return matches, nil
 }
 

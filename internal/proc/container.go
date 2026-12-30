@@ -146,14 +146,34 @@ func stoppedInstances(q string, exact bool) ([]*model.ContainerMatch, []error) {
 // frozen still has its processes.
 func instancesByState(all []*model.ContainerMatch) (up, stopped []*model.ContainerMatch) {
 	for _, c := range all {
-		switch strings.ToLower(c.State) {
-		case "stopped", "aborting", "error":
-			stopped = append(stopped, c)
-		default:
+		if instanceUp(c.State) {
 			up = append(up, c)
+		} else {
+			stopped = append(stopped, c)
 		}
 	}
 	return up, stopped
+}
+
+func instanceUp(state string) bool {
+	switch strings.ToLower(state) {
+	case "stopped", "aborting", "error":
+		return false
+	}
+	return true
+}
+
+// isUp reports whether a listed container is up, by its runtime's words.
+func isUp(c *model.ContainerMatch) bool {
+	switch c.Runtime {
+	case "lxc", "lxd", "incus":
+		return instanceUp(c.State)
+	case "jail":
+		return true // jls lists no others
+	case "container": // Apple's: one being stopped is still up
+		return runningState(c.State) || strings.EqualFold(c.State, "stopping")
+	}
+	return runningState(c.State)
 }
 
 // runningState reports whether a container in state is still up: running,
@@ -170,7 +190,7 @@ func runningState(state string) bool {
 // runtime, stopped ones included, or nothing when witr can't ask it
 // (runtimeAvailable). A variable for tests.
 var listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
-	ms, _ := listWithStopped(bin)
+	ms, _ := keptListing(bin)
 	return ms
 }
 

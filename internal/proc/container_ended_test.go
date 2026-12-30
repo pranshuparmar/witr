@@ -2,6 +2,7 @@ package proc
 
 import (
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,5 +150,27 @@ func TestKnownContainers(t *testing.T) {
 	up, down := ListedContainers()
 	if len(up) != 2 || len(down) != 1 || down[0].Name != "orders-db" || asked.Load() != 3 {
 		t.Errorf("ListedContainers = %v, %v, runtimes asked %d times", up, down, asked.Load())
+	}
+}
+
+// So are those of the other runtimes that have answered: what is up goes by
+// each one's own words.
+func TestListedContainersOfEveryRuntime(t *testing.T) {
+	batch.Expire()
+	t.Cleanup(batch.Expire)
+	fullListings.keep("incus", []*model.ContainerMatch{{Runtime: "incus", ID: "shop", Name: "shop", State: "Running"}, {Runtime: "incus", ID: "bill", Name: "bill", State: "Stopped"}, {Runtime: "incus", ID: "ice", Name: "ice", State: "Frozen"}})
+	fullListings.keep("container", []*model.ContainerMatch{{Runtime: "container", ID: "going", Name: "going", State: "stopping"}, {Runtime: "container", ID: "gone", Name: "gone", State: "stopped"}})
+	fullListings.keep("docker", []*model.ContainerMatch{{Runtime: "docker", ID: strings.Repeat("a", 64), Name: "web", State: "running"}, {Runtime: "docker", ID: strings.Repeat("b", 64), Name: "db", State: "exited"}})
+	names := func(list []*model.ContainerMatch) string {
+		var out []string
+		for _, c := range list {
+			out = append(out, c.Name)
+		}
+		slices.Sort(out)
+		return strings.Join(out, " ")
+	}
+	up, ended := ListedContainers()
+	if names(up) != "going ice shop web" || names(ended) != "bill db gone" {
+		t.Errorf("up: %s; not up: %s", names(up), names(ended))
 	}
 }

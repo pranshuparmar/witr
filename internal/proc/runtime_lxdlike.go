@@ -69,7 +69,9 @@ func lxdLikeListAll(bin, runtime string) ([]*model.ContainerMatch, error) {
 	if err != nil {
 		return nil, unanswered(err)
 	}
-	return parseLXDLikeList(out, runtime), nil
+	all := parseLXDLikeList(out, runtime)
+	fullListings.keep(runtime, all)
+	return all, nil
 }
 
 func lxdLikeHostPID(bin, id string) int {

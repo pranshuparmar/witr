@@ -56,7 +56,10 @@ var hintSystem = hint.System{
 // suggestions are the command lines that t, a target of cmd that failed with
 // code, may have been meant as.
 func suggestions(cmd *cobra.Command, t model.Target, code int, several bool) []model.Suggestion {
-	if code != ExitNotFound && code != ExitInvalidInput || !typed(cmd) {
+	// Of a container witr can't tell only whether a runtime that refused it, or
+	// didn't answer, has one of that name; the others' may be what was meant.
+	unsure := t.Type == model.TargetContainer && (code == ExitPermission || code == ExitInternalError)
+	if code != ExitNotFound && code != ExitInvalidInput && !unsure || !typed(cmd) {
 		return nil // it exists, or witr can't tell
 	}
 	l := commandLine(cmd)
@@ -234,15 +237,18 @@ func portUse(port int) string {
 
 var containersListed batch.Cached[[]hint.Container]
 
-// listedContainers is procpkg.ListedContainers; a variable for tests.
-var listedContainers = procpkg.ListedContainers
+// knownContainers and listedContainers are procpkg's; variables for tests.
+var (
+	knownContainers  = procpkg.KnownContainers
+	listedContainers = procpkg.ListedContainers
+)
 
 // containers are the containers of every runtime, those that aren't up last,
 // listed once a run, or once a question (newQuestion).
 func containers() []hint.Container {
 	return containersListed.Get(time.Hour, func() []hint.Container {
 		var up, ended []*model.ContainerMatch
-		if !askRuntimes(func() { up, ended = procpkg.KnownContainers() }) {
+		if !askRuntimes(func() { up, ended = knownContainers() }) {
 			up, ended = listedContainers() // of the runtimes that did answer the lookup
 		}
 		var out []hint.Container

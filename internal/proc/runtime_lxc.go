@@ -45,7 +45,9 @@ func lxcListAll() ([]*model.ContainerMatch, error) {
 	if err != nil {
 		return nil, unanswered(err)
 	}
-	return parseLXCList(out), nil
+	all := parseLXCList(out)
+	fullListings.keep("lxc", all)
+	return all, nil
 }
 
 func (lxcRuntime) HostPID(id string) int {

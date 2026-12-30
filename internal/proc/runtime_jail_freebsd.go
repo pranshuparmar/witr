@@ -22,10 +22,12 @@ func (jailRuntime) Name() string { return "jail" }
 func (jailRuntime) Available() bool { return sysbin.Fixed("jls") || binAvailable("jls") }
 
 func (jailRuntime) List() []*model.ContainerMatch {
-	if matches, ok := jailListJSON(); ok {
-		return matches
+	matches, ok := jailListJSON()
+	if !ok {
+		matches = jailListText()
 	}
-	return jailListText()
+	fullListings.keep("jail", matches)
+	return matches
 }
 
 // jailListJSON uses libxo's JSON encoder (available on modern FreeBSD) so

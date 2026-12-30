@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -88,6 +89,21 @@ func (r *recentListings) all(bin string) ([]*model.ContainerMatch, bool) {
 	return l.matches, true
 }
 
+// lately are the containers of every listing that the search still going on can
+// have made, by the runtimes' names in order: one that hangs has taken all of
+// runtimeQueryTimeout since.
+func (r *recentListings) lately() []*model.ContainerMatch {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []*model.ContainerMatch
+	for _, name := range slices.Sorted(maps.Keys(r.by)) {
+		if l := r.by[name]; batch.Fresh(l.at, 2*runtimeQueryTimeout) {
+			out = append(out, l.matches...)
+		}
+	}
+	return out
+}
+
 // running are those of all that are up.
 func (r *recentListings) running(bin string) ([]*model.ContainerMatch, bool) {
 	all, ok := r.all(bin)
@@ -101,6 +117,15 @@ func (r *recentListings) running(bin string) ([]*model.ContainerMatch, bool) {
 		}
 	}
 	return up, true
+}
+
+// keptListing is listWithStopped, whose answer the rest of the search can use.
+func keptListing(bin string) ([]*model.ContainerMatch, error) {
+	all, err := listWithStopped(bin)
+	if err == nil {
+		fullListings.keep(bin, all)
+	}
+	return all, err
 }
 
 // endedListing is every container that isn't up, as the runtimes list them,
@@ -150,13 +175,8 @@ func KnownContainers() (up, ended []*model.ContainerMatch) {
 // ListedContainers is KnownContainers without asking a runtime: what the
 // listings of the last seconds have.
 func ListedContainers() (up, ended []*model.ContainerMatch) {
-	var all []*model.ContainerMatch
-	for _, bin := range []string{"podman", "docker", "nerdctl"} {
-		list, _ := fullListings.all(bin)
-		all = append(all, list...)
-	}
-	for _, c := range dedupeContainers(all) {
-		if runningState(c.State) {
+	for _, c := range dedupeContainers(withoutEngineJails(fullListings.lately())) {
+		if isUp(c) {
 			up = append(up, c)
 		} else {
 			ended = append(ended, c)
@@ -179,9 +199,7 @@ func listEnded() endedListing {
 					return
 				}
 			}
-			if found[i], errs[i] = listWithStopped(bin); errs[i] == nil {
-				fullListings.keep(bin, found[i])
-			}
+			found[i], errs[i] = keptListing(bin)
 		}()
 	}
 	var others []*model.ContainerMatch

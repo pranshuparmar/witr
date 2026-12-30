@@ -191,6 +191,7 @@ func appleContainerList() ([]*model.ContainerMatch, error) {
 		}
 		matches = append(matches, m)
 	}
+	fullListings.keep("container", matches)
 	return matches, nil
 }
 
