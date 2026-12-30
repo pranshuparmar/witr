@@ -773,6 +773,27 @@
     {
       "exit": 0,
       "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 8123",
+      "name": "ssh_login",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr --pid 40141 --json",
+      "name": "ssh_login_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
         ".json"
       ],
       "kind": "cmd",

@@ -3,20 +3,34 @@ package source
 import (
 	"errors"
 	"io/fs"
+	"net/netip"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// sshConnection is the part of a chain that serves one SSH connection: first
-// and last are sshd's own processes for it. The first is the one that lets the
-// user in. It starts the second one for a login other than root's: the user's
-// own.
-type sshConnection struct{ first, last int }
+// sshConnection is the part of a chain that serves one SSH connection.
+type sshConnection struct {
+	// first and last are sshd's own processes for the connection. The first is
+	// the one that lets the user in, and that sshd's log names. It starts the
+	// second one for a login other than root's: the user's own.
+	first, last int
+	// ports are what the listener that started them listens on, where that is
+	// known.
+	ports []int
+}
+
+// systemUser is the user the system's sshd runs as: root, or SYSTEM on
+// Windows. A variable for tests, and to try witr with an sshd of one's own.
+var systemUser = procpkg.SystemUser
 
 // programMode is the mode of the file that p runs. A variable for tests.
 var programMode = func(p model.Process) (fs.FileMode, error) {
@@ -42,8 +56,11 @@ var programMode = func(p model.Process) (fs.FileMode, error) {
 // root runs it, and not because the program is setuid, as su or sudo under the
 // name of sshd would be.
 func isSystemSSHD(p model.Process) bool {
-	if p.User != "root" {
+	if p.User == "" || p.User != systemUser() {
 		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true // no program there runs as somebody else than who starts it
 	}
 	mode, err := programMode(p)
 	if err != nil {
@@ -69,9 +86,9 @@ func titledSSHUser(ancestry []model.Process) string {
 }
 
 // nearestSSHConnection finds the SSH connection the last process of ancestry
-// comes from. Any user can run a program called sshd, with any title, so only
-// one whose first process is the system's counts: those further up are looked
-// at instead.
+// comes from, or serves itself. Any user can run a program called sshd, with
+// any title, so only one whose first process is the system's counts: those
+// further up are looked at instead.
 func nearestSSHConnection(ancestry []model.Process) (sshConnection, bool) {
 	for i := len(ancestry) - 1; i >= 0; i-- {
 		if !isSSHDaemon(ancestry[i].Command) {
@@ -83,6 +100,11 @@ func nearestSSHConnection(ancestry []model.Process) (sshConnection, bool) {
 		}
 		i = c.first
 		if isSSHListener(ancestry[c.first], c.first < c.last) {
+			for _, s := range ancestry[c.first].Sockets {
+				if isTCP(s) && s.State == "LISTEN" {
+					c.ports = append(c.ports, s.Port)
+				}
+			}
 			c.first++
 		}
 		if c.first > c.last || !isSystemSSHD(ancestry[c.first]) {
@@ -158,3 +180,210 @@ func sshTitleUser(title string) string {
 // One that only forwards, as through a jump host, is just "alice", or
 // "alice@corp.com" where users are called so.
 var titleTerminal = regexp.MustCompile(`@(notty|internal-sftp|(pts/|tty)[\w/,]*)$`)
+
+// monitorTitle matches the title of root's process that let a user in, which
+// macOS calls "alice [postauth]" and other systems "alice [priv]".
+var monitorTitle = regexp.MustCompile(`\[(priv|postauth)\]$`)
+
+// loginLog reads what sshd's own log says about the login a connection's
+// process let in, of the lines that fit. A variable for tests.
+var loginLog = readLoginLog
+
+// systemConnections lists the established TCP connections. A variable for
+// tests.
+var systemConnections = procpkg.Connections
+
+// seesAll is whether witr sees which process holds a connection, whoever's it
+// is. A variable for tests.
+var seesAll = os.Geteuid() == 0
+
+// sshSession is what sshd's processes and its log say about a login, before
+// any environment is asked.
+type sshSession struct {
+	login model.SSHLogin
+	// in is whether they show that the user was let in: before that, sshd may
+	// already run a helper, such as AuthorizedKeysCommand.
+	in bool
+	// titled is whether sshd's processes say what they do, as everywhere but
+	// on Windows.
+	titled bool
+	// guess is set for a connection that may be a port forward's: the only one
+	// sshd holds, with nothing to say which port it listens on.
+	guess bool
+	// held are the connections that sshd's processes hold. readable is whether
+	// the system shows them.
+	held     []model.Socket
+	readable bool
+}
+
+// sessions and keyComments last for a run that explains many processes, which
+// share their logins.
+var (
+	sessions    batch.Memo[sessionKey, sshSession]
+	keyComments batch.Memo[[2]string, string]
+)
+
+type sessionKey struct {
+	pid, last int
+	started   time.Time
+	log       bool
+}
+
+// Login describes the SSH login the last process of ancestry comes from, or
+// serves itself: nil without one. The connection is the one sshd's own
+// process holds, as the kernel tells it; the environment, which anybody can
+// set, counts only where that can't be read, and Evidence says so. How the
+// user logged in comes from sshd's log, which withLog false leaves out.
+func Login(ancestry []model.Process, withLog bool) *model.SSHLogin {
+	c, ok := nearestSSHConnection(ancestry)
+	if !ok {
+		return nil
+	}
+	key := sessionKey{pid: ancestry[c.first].PID, last: ancestry[c.last].PID, started: ancestry[c.first].StartedAt, log: withLog}
+	s := sessions.Get(key, func() sshSession { return readSession(ancestry, c, withLog) })
+	return s.loginOf(ancestry[c.last+1:])
+}
+
+func readSession(ancestry []model.Process, c sshConnection, withLog bool) sshSession {
+	first := ancestry[c.first]
+	s := sshSession{login: model.SSHLogin{PID: first.PID, ConnectedAt: first.StartedAt}, readable: seesAll}
+	l := &s.login
+	for _, p := range ancestry[c.first : c.last+1] {
+		title := sshTitle(p)
+		s.titled = s.titled || title != ""
+		s.held = append(s.held, connections(p)...)
+		s.readable = s.readable || slices.ContainsFunc(p.Sockets, isTCP)
+		if user := sshTitleUser(title); user != "" && l.User == "" {
+			l.User, s.in = user, true
+		}
+	}
+	if conn, by := clientSocket(ancestry, c); conn != nil {
+		setEnds(l, *conn)
+		// It may be a forward's where witr doesn't see all that sshd holds.
+		// Forwards are the user's own sshd's, not of the one that let them in.
+		letIn := by.PID == first.PID && monitorTitle.MatchString(sshTitle(by))
+		l.Evidence, s.guess = model.LoginSocket, len(c.ports) == 0 && !seesAll && !letIn
+	}
+	if withLog && first.PID > 0 && !first.StartedAt.IsZero() {
+		if r := loginLog(first.PID, first.StartedAt, func(r *loginRecord) bool { return r.fits(l) }); r != nil {
+			r.addTo(l)
+			s.in, s.guess = true, false
+			if l.Fingerprint != "" {
+				l.KeyComment = keyComments.Get([2]string{l.User, l.Fingerprint}, func() string { return keyComment(l.User, l.Fingerprint) })
+			}
+		}
+	}
+	return s
+}
+
+// loginOf is the login as a process that comes from it sees it: below are the
+// processes from sshd down to it.
+func (s sshSession) loginOf(below []model.Process) *model.SSHLogin {
+	l := s.login
+	env := environmentConnection(below)
+	if s.guess && env != nil && !sameConnection(*env, model.Socket{Address: l.LocalAddress, Port: l.LocalPort, RemoteAddress: l.Address, RemotePort: l.Port}) {
+		l.Address, l.Port, l.LocalAddress, l.LocalPort, l.Evidence = "", 0, "", 0, ""
+	}
+	switch {
+	case l.Address == "" && env != nil:
+		setEnds(&l, *env)
+		l.Evidence, s.in = model.LoginEnvironment, true
+		conns := s.held
+		if !s.readable {
+			conns = systemConnections()
+		}
+		if slices.ContainsFunc(conns, func(k model.Socket) bool { return sameConnection(k, *env) }) {
+			l.Evidence = model.LoginConnection
+		}
+	case l.LocalAddress == "" && l.Address != "":
+		conns := systemConnections()
+		if i := slices.IndexFunc(conns, func(k model.Socket) bool { return k.RemotePort == l.Port && sameAddress(k.RemoteAddress, l.Address) }); i >= 0 {
+			setEnds(&l, conns[i])
+		}
+	}
+	if len(below) > 0 {
+		s.in = s.in || !s.titled
+		if l.User == "" {
+			l.User = below[0].User
+		}
+	}
+	if !s.in || l.Address == "" {
+		return nil
+	}
+	return &l
+}
+
+// setEnds takes the connection's two ends from this machine's socket.
+func setEnds(l *model.SSHLogin, s model.Socket) {
+	l.Address, l.Port = plainAddress(s.RemoteAddress), s.RemotePort
+	l.LocalAddress, l.LocalPort = plainAddress(s.Address), s.Port
+}
+
+// clientSocket is the connection to the client that the sshd processes of c
+// hold, and the process that holds it. An sshd process also holds the
+// connections its port forwards open and accept, so it is the one on a port
+// the listener listens on. Where that isn't known it is the only one, and nil
+// when there are several.
+func clientSocket(ancestry []model.Process, c sshConnection) (*model.Socket, model.Process) {
+	for _, p := range ancestry[c.first : c.last+1] {
+		held := slices.DeleteFunc(connections(p), func(s model.Socket) bool { return len(c.ports) > 0 && !slices.Contains(c.ports, s.Port) })
+		if len(held) == 1 {
+			return &held[0], p
+		}
+	}
+	return nil, model.Process{}
+}
+
+// connections are the established TCP connections p holds, each once.
+func connections(p model.Process) (held []model.Socket) {
+	for _, s := range p.Sockets {
+		if isTCP(s) && s.State == "ESTABLISHED" && s.RemotePort != 0 &&
+			!slices.ContainsFunc(held, func(h model.Socket) bool { return sameConnection(h, s) }) {
+			held = append(held, s)
+		}
+	}
+	return held
+}
+
+// environmentConnection is the connection sshd's variables name in the first
+// of procs that has them: what sshd started, then what that started.
+// SSH_CONNECTION reads "<client address> <port> <server address> <port>".
+func environmentConnection(procs []model.Process) *model.Socket {
+	for _, p := range procs {
+		f := strings.Fields(envValue(p.Env, "SSH_CONNECTION"))
+		if len(f) != 4 {
+			continue
+		}
+		clientPort, err1 := strconv.ParseUint(f[1], 10, 16)
+		serverPort, err2 := strconv.ParseUint(f[3], 10, 16)
+		_, err3 := netip.ParseAddr(f[0])
+		_, err4 := netip.ParseAddr(f[2])
+		if errors.Join(err1, err2, err3, err4) == nil {
+			return &model.Socket{Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: f[0], RemotePort: int(clientPort), Address: f[2], Port: int(serverPort)}
+		}
+	}
+	return nil
+}
+
+// sameConnection reports whether a and b are the same end of one connection.
+func sameConnection(a, b model.Socket) bool {
+	return a.Port == b.Port && a.RemotePort == b.RemotePort &&
+		sameAddress(a.Address, b.Address) && sameAddress(a.RemoteAddress, b.RemoteAddress)
+}
+
+// sameAddress reports whether a and b are the same IP address. An IPv4
+// address may be written as an IPv6 one (::ffff:10.0.0.1), and a link-local
+// one with or without its interface.
+func sameAddress(a, b string) bool {
+	x, err1 := netip.ParseAddr(a)
+	y, err2 := netip.ParseAddr(b)
+	return err1 == nil && err2 == nil && x.Unmap().WithZone("") == y.Unmap().WithZone("")
+}
+
+// plainAddress writes an IPv4 address the short way.
+func plainAddress(a string) string {
+	if ip, err := netip.ParseAddr(a); err == nil {
+		return ip.Unmap().String()
+	}
+	return a
+}

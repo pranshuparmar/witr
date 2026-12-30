@@ -11,6 +11,7 @@ Why It Exists :
 
 Source      : sshd (ssh)
 Description : SSH session from 203.0.113.24 (deploy@pts/0)
+Login       : deploy from 203.0.113.24 port 51514
 
 Working Dir : /home/deploy
 Sockets     : 127.0.0.1:4040 (TCP | LISTENING)

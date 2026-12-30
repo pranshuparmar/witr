@@ -300,6 +300,7 @@ func (m MainModel) fetchTree(p model.Process) tea.Cmd {
 			Verbose:              false,
 			Tree:                 true,
 			SkipContainerDetails: true,
+			SkipLogin:            true,
 		})
 		if err != nil {
 			return treeMsg(model.Result{

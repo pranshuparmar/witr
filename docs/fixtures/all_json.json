@@ -216,6 +216,16 @@
       "Notes": [
         "listening on all interfaces"
       ],
+      "Login": {
+        "PID": 40122,
+        "User": "deploy",
+        "Address": "203.0.113.24",
+        "Port": 51514,
+        "LocalAddress": "10.0.0.12",
+        "LocalPort": 22,
+        "ConnectedAt": "2026-12-23T07:52:49.13Z",
+        "Evidence": "connection"
+      },
       "SocketInfo": null,
       "ResourceContext": null,
       "FileContext": null
@@ -425,6 +435,16 @@
         "Details": null
       },
       "Warnings": null,
+      "Login": {
+        "PID": 40122,
+        "User": "deploy",
+        "Address": "203.0.113.24",
+        "Port": 51514,
+        "LocalAddress": "10.0.0.12",
+        "LocalPort": 22,
+        "ConnectedAt": "2026-12-23T07:52:49.13Z",
+        "Evidence": "connection"
+      },
       "SocketInfo": null,
       "ResourceContext": null,
       "FileContext": null

@@ -1,0 +1,18 @@
+Target      : python3
+
+Process     : python3 (pid 8123)
+User        : deploy
+Command     : python3 -m http.server 8000
+Started     : 40 min ago (Wed 2026-12-23 10:12:49 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → sshd (pid 711) → sshd (pid 40122) → sshd (pid 40140) → bash (pid 40141) → python3 (pid 8123)
+
+Source      : sshd (ssh)
+Description : SSH session from 203.0.113.24 (deploy@pts/0)
+Login       : deploy from 203.0.113.24 port 51514
+
+Working Dir : /home/deploy/share
+Sockets     : 0.0.0.0:8000 (TCP | LISTENING)
+
+Notes       : listening on all interfaces

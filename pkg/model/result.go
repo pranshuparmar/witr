@@ -47,6 +47,9 @@ type Result struct {
 	// don't decide the source.
 	Clues []Clue `json:",omitempty"`
 
+	// Login is the SSH login the process comes from, when there is one.
+	Login *SSHLogin `json:",omitempty"`
+
 	// AlsoMatched lists the other processes the target matched that belong to
 	// the same program: this process started them, directly or through one
 	// another, or for a port they share its socket (SharesSocket).

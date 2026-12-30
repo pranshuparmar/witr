@@ -170,6 +170,7 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 		Verbose:    flags.verbose && view == output.AllStandard,
 		Tree:       view == output.AllTree,
 		Env:        view == output.AllEnv,
+		Logins:     view == output.AllStandard,
 		Only:       found.only,
 		JobPorts:   found.jobPorts,
 		Containers: found.containers,

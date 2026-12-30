@@ -311,6 +311,8 @@ export class Engine {
       warnings: proc.warnings || [],
       notes: proc.notes || [],
       clues: proc.clues || [],
+      // The SSH login the process comes from: that of what sshd started.
+      login: (ancestry.findLast((p) => p.login) || {}).login || null,
       container,
       verbose,
       socketInfo: null,
@@ -963,6 +965,7 @@ export class Engine {
       o += color ? `${ESC.cyan}Recovery${ESC.reset}    : ${details.recovery}\n` : `Recovery    : ${details.recovery}\n`;
     }
     o += logsLine(sourceLogs(r), color);
+    o += loginLine(r.login, color);
     o += cluesLine(r, color);
 
     // Context group.
@@ -1521,6 +1524,14 @@ function renderWarnings(r, color) {
   return o + notesLine(r.notes, color);
 }
 
+// loginLine mirrors output.printLogin: the SSH login the process comes from.
+// The machines' user can't read sshd's log, which says how they got in.
+function loginLine(l, color) {
+  if (!l) return '';
+  const line = `${l.user} from ${l.address} port ${l.port}`;
+  return color ? `${ESC.cyan}Login${ESC.reset}       : ${line}\n` : `Login       : ${line}\n`;
+}
+
 // cluesLine mirrors output.printClues: what the environment says about where
 // the process was started, and whose environment it is.
 function cluesLine(r, color) {
@@ -2010,6 +2021,13 @@ function resultObject(r, engine) {
   o.Warnings = r.warnings.length ? r.warnings : null;
   if (r.notes.length) o.Notes = r.notes;
   if (r.clues.length) o.Clues = r.clues.map((c) => ({ Type: c.type, Name: c.name, Variable: c.variable, PID: c.pid }));
+  if (r.login) {
+    const l = r.login;
+    o.Login = {
+      PID: l.pid, User: l.user, Address: l.address, Port: l.port, LocalAddress: l.localAddress, LocalPort: l.localPort,
+      ConnectedAt: rfc3339(engine.startedAtMs(engine.procByPid.get(l.pid))), Evidence: l.evidence,
+    };
+  }
   Object.assign(o, matchedEntry(r), suggested(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;

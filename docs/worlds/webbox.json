@@ -39,6 +39,7 @@
     { "pid": 40141, "cpuPercent": 0.0, "memory": { "vms": 12582912, "rss": 5242880, "shared": 3145728 }, "ppid": 40140, "command": "bash", "cmdline": "-bash", "exe": "/usr/bin/bash", "user": "deploy", "loginUser": "deploy", "startedAgo": 10800,
       "workingDir": "/home/deploy",
       "env": ["USER=deploy", "HOME=/home/deploy", "SHELL=/bin/bash", "TERM=xterm-256color", "SSH_CONNECTION=203.0.113.24 51514 10.0.0.12 22", "SSH_TTY=/dev/pts/0"],
+      "login": { "pid": 40122, "user": "deploy", "address": "203.0.113.24", "port": 51514, "localAddress": "10.0.0.12", "localPort": 22, "evidence": "connection" },
       "source": { "type": "ssh", "name": "sshd", "description": "SSH session from 203.0.113.24 (deploy@pts/0)" } },
     { "pid": 8123, "cpuPercent": 0.1, "memory": { "vms": 33554432, "rss": 23068672, "shared": 8388608 }, "ppid": 40141, "command": "python3", "cmdline": "python3 -m http.server 8000", "exe": "/usr/bin/python3.12", "user": "deploy", "loginUser": "deploy",
       "startedAgo": 2400, "workingDir": "/home/deploy/share", "forked": "forked",

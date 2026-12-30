@@ -12,5 +12,6 @@ var Locations = map[string]string{
 	"netstat":   "/usr/sbin/netstat",
 	"sysctl":    "/usr/sbin/sysctl",
 	"pmset":     "/usr/bin/pmset",
+	"log":       "/usr/bin/log",
 	"plutil":    "/usr/bin/plutil",
 }

@@ -43,9 +43,9 @@ func detectSSH(ancestry []model.Process) *model.Source {
 	// Extract SSH connection details from environment variables.
 	// Check all processes in the chain (target first, then ancestors) because
 	// su/sudo create clean login shells that don't inherit SSH_* vars.
-	var remoteIP, tty string
+	var remoteIP, envIP, tty string
 
-	for i := len(ancestry) - 1; i >= 0 && remoteIP == ""; i-- {
+	for i := len(ancestry) - 1; i >= 0 && envIP == ""; i-- {
 		for _, entry := range ancestry[i].Env {
 			key, val, ok := strings.Cut(entry, "=")
 			if !ok {
@@ -54,12 +54,12 @@ func detectSSH(ancestry []model.Process) *model.Source {
 			switch key {
 			case "SSH_CLIENT":
 				if fields := strings.Fields(val); len(fields) >= 1 {
-					remoteIP = fields[0]
+					envIP = fields[0]
 				}
 			case "SSH_CONNECTION":
-				if remoteIP == "" {
+				if envIP == "" {
 					if fields := strings.Fields(val); len(fields) >= 1 {
-						remoteIP = fields[0]
+						envIP = fields[0]
 					}
 				}
 			case "SSH_TTY":
@@ -68,6 +68,17 @@ func detectSSH(ancestry []model.Process) *model.Source {
 				}
 			}
 		}
+	}
+
+	// Anybody can set these, so the connection that the system's sshd holds
+	// comes first, unless it may be a port forward's.
+	if c, ok := nearestSSHConnection(ancestry[:len(ancestry)-1]); ok {
+		if s := readSession(ancestry, c, false); !s.guess {
+			remoteIP = s.login.Address
+		}
+	}
+	if remoteIP == "" {
+		remoteIP = envIP
 	}
 
 	// The environment isn't always readable: macOS hides that of its own

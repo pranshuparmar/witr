@@ -17,6 +17,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/hint"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -29,6 +30,9 @@ type AllConfig struct {
 	// Env sends a process whose environment can't be read to the errors
 	// instead of the results, for --env.
 	Env bool
+	// Logins is whether the results name the SSH login each process comes
+	// from.
+	Logins bool
 	// Only, when set, limits the run to these PIDs: what the name, PID, port
 	// and file filters found.
 	Only map[int]bool
@@ -164,6 +168,9 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		todoPIDs[i] = p.PID
 	}
 	prefetch(todoPIDs, cfg.Verbose)
+	if cfg.Logins {
+		source.PrefetchLogins(withParents(list, parents, todoPIDs), startedAt)
+	}
 
 	unknownOwners := 0
 	var owners []string // the users the analysed processes run as
@@ -183,6 +190,8 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			Verbose: cfg.Verbose,
 			Tree:    cfg.Tree,
 			Target:  p.target,
+
+			SkipLogin: true,
 		})
 		if err != nil {
 			if !gone(p.PID) {
@@ -211,6 +220,9 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 				Error:   "can't read its environment (" + reason + ")",
 			})
 			continue
+		}
+		if cfg.Logins {
+			res.Login = source.Login(res.Ancestry, source.LoginLogFast)
 		}
 		if !cfg.Discard {
 			snap.Results = append(snap.Results, res)
@@ -425,4 +437,16 @@ func descends(parents map[int]int, pid int, of []int) bool {
 		}
 	}
 	return false
+}
+
+// withParents are the processes of list that pids are or come from.
+func withParents(list []model.Process, parents map[int]int, pids []int) []model.Process {
+	above := map[int]bool{}
+	for _, pid := range pids {
+		for !above[pid] && pid != 0 {
+			above[pid] = true
+			pid = parents[pid]
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(p model.Process) bool { return !above[p.PID] })
 }

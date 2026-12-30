@@ -1499,6 +1499,7 @@ A lookup that explains why something isn't running still exits `2`. `witr down` 
 | **Why It Exists** | The chain of processes that led to this one. `? (original parent exited)` marks where a link is gone, instead of crediting whatever adopted the process |
 | **Source** | What started or manages the process, with its unit file, schedule and restart setting where there are any |
 | **Logs** | Where to read its logs: the files its output goes to, or the command that shows them, such as `journalctl -u nginx.service` |
+| **Login** | For a process that comes from an SSH login: who logged in and from which address. With `sudo` also how: a password, or which key ([details](docs/reference.md#ssh-logins)) |
 | **Clues** | For a process whose starter has exited: what its environment still says about where it was started, such as an npm script, an AI coding agent, a CI job, `sudo` or a terminal |
 | **Context** | Working directory, Git repository and branch, and sockets: listeners first, then connections as `local → remote` |
 | **Notes** | Facts that are normal for many processes |
@@ -1609,6 +1610,7 @@ They don't change the exit code:
 | Snap/Flatpak | ✅ | ❌ | ❌ | ❌ | |
 | tmux/screen session name | ✅ | ✅ | ❌ | ✅ | |
 | Login user | ✅ | ❌ | ❌ | ✅ | Whose login a process run as another user comes from, as with `sudo` |
+| Which key an SSH login used | ✅ | ⚠️ | ❌ | ✅ | From sshd's log. Linux and FreeBSD: `sudo`. macOS: `--verbose` |
 | Environment variables | ✅ | ⚠️ | ⚠️ | ✅ | macOS keeps its own programs' private, Windows those of protected processes |
 | Elevated capabilities | ✅ | ❌ | ❌ | ❌ | |
 | Open files (`--verbose`) | ✅ | ⚠️ | ⚠️ | ⚠️ | macOS: the count and the first ten. Windows and FreeBSD: the count |

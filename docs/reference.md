@@ -161,6 +161,32 @@ witr marks the gap with `? (original parent exited)`, and looks for what the sys
 
 The **Clues** line is there when the chain has a gap, or the source is `unknown` or `init`, except in containers. It says whose environment it read: the process's own, or that of the one above it whose starter exited. Where the chain goes on from a session leader and has no other gap, what the leader's environment says too is left out. When witr can't read any (see [What witr can see](#what-witr-can-see)), there's no line.
 
+### SSH logins
+
+For a process that comes from an SSH login, the **Login** line says who logged in, the address and port they came from, and how sshd let them in where witr can read that:
+
+```
+Login       : deploy from 203.0.113.24 port 51514, with key ED25519 SHA256:JTCS… (ann@laptop)
+```
+
+It's there while the login is open. A process that stays behind after it, or one in tmux, no longer comes from sshd. Nor does what somebody had systemd or Docker start.
+
+- **The address** is the one the connection comes from. Behind a jump host or a NAT, that's theirs. sshd's own process for the login holds the connection, but without root Linux hides that. witr then takes the one that sshd's log names, or `SSH_CONNECTION` in the environment of your own processes. When only the environment names it and the system shows no such connection, the line adds `(only its environment says so)`, since any program can set its own variables. On macOS without `sudo`, such a made-up address is shown, with that mark, even though the user's own sshd process shows a connection: that one may be a port forward's. With forwards in use, a login there may have no Login line, since macOS hides zsh's environment.
+- **How they got in** is what sshd logged for that very connection: a password, a key with its type and fingerprint, or a certificate with its ID and authority.
+- **The name in parentheses** is the comment beside that key in the user's `~/.ssh/authorized_keys`. It's whatever was written there, so it's a hint and proves nothing. A key from anywhere else (an `AuthorizedKeysCommand`, another file) has none.
+- **Which sshd counts:** only one that root runs (SYSTEM on Windows). Anyone can start a program called `sshd`, so what it shows proves nothing, and a process below it has no Login line. On macOS and FreeBSD the same goes for an sshd whose program was replaced since, such as by an update.
+
+| System | Where sshd's log is read | Needs |
+|--------|--------------------------|-------|
+| Linux | The systemd journal, or else `/var/log/auth.log`, `secure` or `messages` | root, or a group that may read it, such as `adm` |
+| FreeBSD | `/var/log/auth.log` | root |
+| macOS | The unified log | root or an administrator, and `--verbose` for a single process, since it takes about half a second |
+| Windows | Not read | |
+
+A log file, unlike the journal, takes lines from any user. So witr leaves out how somebody got in when two lines disagree, or when the file starts after the login (it was rotated). Where sshd is set to log less, it can't tell a made-up line from sshd's own.
+
+JSON `Login` has it in fields. Its `Evidence` says what ties the login to the connection: `socket` (sshd's process holds it), `connection` (the environment names it, and the system has it), `log` (sshd's log names it) or `environment` (nothing but the environment).
+
 ### Restart settings
 
 witr shows the setting a service manager stores, never whether a killed process will come back: exit codes, start limits and failure counts decide that.
@@ -323,6 +349,7 @@ About single fields:
 
 - `ParentExited` says that the process that started this one has exited. With `SessionLeader`, the entry above it in `Ancestry` is the leader of its session, whose PID it holds, and did start it through others that have exited; without it, the entry above only adopted it.
 - `Clues` is a list of `{Type, Name, Variable, PID}`, left out when there are none: `Name` as on the Clues line, the environment variable that says so, and the process whose environment has it. `Type` is `script`, `agent`, `ci`, `manager`, `job`, `sudo`, `multiplexer`, `terminal`, `ssh` or `app`.
+- `Login` is `{PID, User, Address, Port, LocalAddress, LocalPort, ConnectedAt, Evidence}`, for a process that comes from an [SSH login](#ssh-logins). `PID` is sshd's process for the connection. `Method` (sshd's word: `publickey`, `password`, …), `KeyType`, `Fingerprint`, `KeyComment`, `CertificateID` and `Authority` are there where witr could read them.
 - `Memory` and `IO` come only with `--verbose`, and only on the process itself; `MemoryRSS` is always there. A number that's left out is one witr couldn't read or the system doesn't give, and 0 is a real 0.
 - `Forked` is `forked` when the process's parent isn't PID 1, `not-forked` when it is (or the process is itself the init system), and always `unknown` on Windows. It doesn't say whether the process put itself in the background: a service systemd started reads `not-forked`.
 
@@ -418,7 +445,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 
 ### Windows
 
-Details of other users' processes and of system services need a terminal run as Administrator. Protected processes stay closed even then.
+Details of other users' processes and of system services, sshd's included, need a terminal run as Administrator. Protected processes stay closed even then.
 
 ### Container runtimes
 

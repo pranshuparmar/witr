@@ -21,10 +21,8 @@ func readTokenInfo(pid int) (user, integrity string) {
 	// administrator, but always runs as LocalSystem at System integrity.
 	unreadable := func() (string, string) {
 		if pid == systemPID {
-			if sid, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid); err == nil {
-				if name := accountName(sid); name != "" {
-					return name, "System"
-				}
+			if name := SystemUser(); name != "" {
+				return name, "System"
 			}
 		}
 		return "unknown", ""

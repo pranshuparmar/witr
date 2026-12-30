@@ -97,6 +97,7 @@ type proc struct {
 	Source                         *source
 	Warnings, Notes                []string
 	Clues                          []model.Clue
+	Login                          *model.SSHLogin
 }
 
 // worldMemory and worldIO are a process's numbers; those a world leaves out,
@@ -704,13 +705,26 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 		Warnings:        target.Warnings,
 		Notes:           target.Notes,
 		Clues:           target.Clues,
+		Login:           m.login(pid),
 		Container:       match,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
 	}
 }
 
-// wrongWarnings lists the processes whose warnings, notes or clues in the
+// login is the SSH login pid comes from: that of what sshd started.
+func (m *machine) login(pid int) *model.SSHLogin {
+	for p, ok := m.byPID[pid]; ok; p, ok = m.byPID[p.PPID] {
+		if p.Login != nil {
+			l := *p.Login
+			l.ConnectedAt = m.readProcess(m.byPID[l.PID]).StartedAt
+			return &l
+		}
+	}
+	return nil
+}
+
+// wrongWarnings lists the processes whose warnings, notes, clues or login in the
 // world aren't the ones witr gives such a process, and those credited to a shell
 // that an SSH session runs, which witr credits to the session (source.detect).
 func (m *machine) wrongWarnings() []string {
@@ -736,6 +750,20 @@ func (m *machine) wrongWarnings() []string {
 		if want := witrsource.Clues(res.Ancestry, res.Source); !slices.Equal(p.Clues, want) {
 			js, _ := json.Marshal(want)
 			wrong = append(wrong, fmt.Sprintf("%s %d %s: clues %s", m.w.Hostname, p.PID, p.Command, js))
+		}
+		// witr looks at the file an sshd runs, which these don't have. The
+		// evidence is about the connections of the machine this runs on.
+		chain := slices.Clone(res.Ancestry)
+		for i := range chain {
+			chain[i].Exe, _ = os.Executable()
+		}
+		login := witrsource.Login(chain, false)
+		if login != nil && res.Login != nil {
+			login.Evidence = res.Login.Evidence
+		}
+		if (login == nil) != (res.Login == nil) || login != nil && *login != *res.Login {
+			js, _ := json.Marshal(login)
+			wrong = append(wrong, fmt.Sprintf("%s %d %s: login %s", m.w.Hostname, p.PID, p.Command, js))
 		}
 		inSSH := slices.ContainsFunc(res.Ancestry, func(a model.Process) bool { return a.Command == "sshd" }) && last.Command != "sshd"
 		if inSSH && res.Source.Type == model.SourceShell {
@@ -1272,6 +1300,8 @@ func cmdCases() []cmdCase {
 		{"code_env", "devbox", named("code"), []string{"--env"}},
 		// The closest match is explained, and the others named: ssh, not sshd.
 		{"ssh_near", "webbox", named("ssh"), nil},
+		{"ssh_login", "webbox", pid("8123"), nil},
+		{"ssh_login_json", "webbox", pid("40141"), []string{j}},
 		{"ssh_near_json", "webbox", named("ssh"), []string{j}},
 		{"ssh_near_short_json", "webbox", named("ssh"), []string{j, "--short"}},
 		// By part of a name, a script, an argument, a unit, and only mentioned.

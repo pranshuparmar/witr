@@ -394,6 +394,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 
 	printLogs(out, r.Source.Logs, colorEnabled)
+	printLogin(out, r.Login, colorEnabled)
 	printClues(out, r, colorEnabled)
 
 	// Context group

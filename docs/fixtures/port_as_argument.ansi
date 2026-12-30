@@ -11,6 +11,7 @@
 
 [38;5;31mSource[0m      : sshd (ssh)
 [38;5;31mDescription[0m : SSH session from 203.0.113.24 (deploy@pts/0)
+[38;5;31mLogin[0m       : deploy from 203.0.113.24 port 51514
 
 [38;5;31mWorking Dir[0m : /home/deploy
 [38;5;28mSockets[0m     : 127.0.0.1:4040 (TCP | LISTENING)

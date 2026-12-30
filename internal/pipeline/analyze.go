@@ -22,6 +22,11 @@ type AnalyzeConfig struct {
 	// SkipContainerDetails leaves out the container query for callers that
 	// don't show it, such as the TUI's frequently refreshed ancestry pane.
 	SkipContainerDetails bool
+	// SkipLogin leaves out the SSH login for such callers.
+	SkipLogin bool
+	// LoginLog reads how the user logged in from sshd's log even where that
+	// takes a noticeable time, as on macOS.
+	LoginLog bool
 }
 
 func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
@@ -147,6 +152,10 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	if heldForJob {
 		warnings, notes, clues = nil, socketNotes(notes), nil
 	}
+	var login *model.SSHLogin
+	if !cfg.SkipLogin {
+		login = source.Login(ancestry, source.LoginLogFast || cfg.LoginLog)
+	}
 
 	res := model.Result{
 		Target:          cfg.Target,
@@ -158,6 +167,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		Warnings:        warnings,
 		Notes:           notes,
 		Clues:           clues,
+		Login:           login,
 		Container:       container,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,

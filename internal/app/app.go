@@ -256,6 +256,10 @@ type appFlags struct {
 	given map[string]bool
 }
 
+// showsLogin reports whether the output names the SSH login a process comes
+// from.
+func (f appFlags) showsLogin() bool { return !f.short && !f.tree && !f.warn && !f.env }
+
 func runApp(cmd *cobra.Command, args []string) error {
 	if err := setUpColor(cmd); err != nil {
 		return err
@@ -754,6 +758,9 @@ func explainProcess(cmd *cobra.Command, outw io.Writer, outp output.Printer, t m
 		Verbose: flags.verbose,
 		Tree:    flags.tree,
 		Target:  t,
+
+		SkipLogin: !flags.showsLogin(),
+		LoginLog:  flags.verbose,
 	})
 
 	if err != nil {
@@ -1556,6 +1563,8 @@ func explainContainer(cmd *cobra.Command, outw io.Writer, outp output.Printer, t
 		Tree:      flags.tree,
 		Target:    t,
 		Container: match,
+		SkipLogin: !flags.showsLogin(),
+		LoginLog:  flags.verbose,
 	})
 	if err != nil {
 		return reportError(cmd, outp, t, err, flags, multiMode, jsonResults)
