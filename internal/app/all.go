@@ -128,6 +128,13 @@ func (s allSpec) hasTargets() bool {
 	return len(s.names)+len(s.pids)+len(s.ports)+len(s.files)+len(s.containers) > 0
 }
 
+// onlyListening reports whether everything that listens was asked for, with no
+// other filter.
+func (s allSpec) onlyListening() bool {
+	f := s.filter
+	return f.Listening && !s.hasTargets() && !f.Warnings && f.Since.IsZero() && len(f.Users)+len(f.Sources)+len(f.Parents) == 0
+}
+
 func runAll(cmd *cobra.Command, args []string) error {
 	return runAllSeen(cmd, args, func(model.Result) {})
 }
@@ -155,7 +162,7 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 	}
 
 	outw := cmd.OutOrStdout()
-	opts := output.AllOptions{View: view, Verbose: flags.verbose, Color: useColor(flags, outw)}
+	opts := output.AllOptions{View: view, Verbose: flags.verbose, Color: useColor(flags, outw), Access: hiddenAccess()}
 
 	// The targets are looked up in the run's batch, so the run reuses what
 	// finding them listed, such as each container runtime's containers.
@@ -222,11 +229,21 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 	snap.Filters = spec.record
 	snap.Errors = append(found.errs, snap.Errors...)
 	if spec.filter.Listening {
-		if n, users := hiddenListeners(); n > 0 {
-			snap.Notes = append(snap.Notes, hiddenListenersNote(n, users))
+		if ports := hiddenPorts(); len(ports) > 0 {
+			// Another filter may leave their processes out: only a process that
+			// is seen can be checked against it. Text says it all in one place.
+			if spec.onlyListening() {
+				snap.HiddenPorts = ports
+			}
+			if flags.json || !spec.onlyListening() {
+				snap.Notes = append(snap.Notes, hiddenPortsNote(ports))
+			}
 		}
 		if ownersHidden() && socketTableHidden() {
 			snap.Notes = append(snap.Notes, socketTableHiddenNote())
+		}
+		if setting := othersHidden(); runtime.GOOS == "freebsd" && setting != "" {
+			snap.Notes = append(snap.Notes, socketsHiddenNote(setting))
 		}
 	}
 
@@ -245,7 +262,8 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 		}
 		fmt.Fprintln(outw, jsonStr)
 	case view == output.AllShort:
-		output.RenderAllErrors(cmd.ErrOrStderr(), snap, useColor(flags, cmd.ErrOrStderr()))
+		opts.Color = useColor(flags, cmd.ErrOrStderr())
+		output.RenderAllErrors(cmd.ErrOrStderr(), snap, opts)
 	case streaming:
 		output.RenderAllFooter(outw, snap, shown, opts)
 	default:
@@ -358,32 +376,38 @@ func badFilter(t model.TargetType, value, msg string) error {
 	return e
 }
 
-// hiddenPorts are the listening sockets whose process witr can't see without
+// hiddenPorts are the listening ports whose process witr can't see without
 // root. A variable for tests.
-var hiddenPorts = func() []model.OpenPort {
+var hiddenPorts = func() []model.ListeningPort {
 	if !ownersHidden() {
 		return nil
 	}
-	ports, err := procpkg.ListOpenPorts()
+	sockets, err := procpkg.ListOpenPorts()
 	if err != nil {
 		return nil
 	}
 	// --listening explains listeners in networks of their own too.
-	ports = append(ports, procpkg.ListOwnNetworkPorts()...)
-	return slices.DeleteFunc(slices.Clone(ports), func(p model.OpenPort) bool {
-		return p.PID != 0 || p.Port <= 0 || p.State != "LISTEN" && (p.State != "OPEN" || p.RemotePort != 0)
-	})
+	return portsWithoutProcess(append(slices.Clone(sockets), procpkg.ListOwnNetworkPorts()...))
 }
 
-// hiddenListeners counts hiddenPorts, and names their owners.
-func hiddenListeners() (int, []string) {
-	ports, users := hiddenPorts(), map[string]bool{}
-	for _, p := range ports {
-		if p.User != "" {
-			users[p.User] = true
+// portsWithoutProcess are the ports of the listening sockets that have no
+// process. In a network of its own, such as a container's, a socket's owner is
+// left out: the name would be this machine's for a number that may be another
+// user there.
+func portsWithoutProcess(sockets []model.OpenPort) []model.ListeningPort {
+	var ports []model.ListeningPort
+	for _, s := range sockets {
+		if s.PID != 0 || !s.Listening() {
+			continue
 		}
+		p := model.ListeningPort{Port: s.Port, Protocol: s.Protocol, Addresses: []string{s.Address}, OwnNetwork: s.OwnNetwork}
+		if !s.OwnNetwork {
+			p.User = s.User
+		}
+		ports = snapshot.AddPort(ports, p)
 	}
-	return len(ports), slices.Sorted(maps.Keys(users))
+	snapshot.SortPorts(ports)
+	return ports
 }
 
 // socketTableHidden reports whether the kernel hides every socket but this
@@ -401,6 +425,20 @@ func socketTableHiddenNote() string {
 	return "macOS hides other users' sockets from this copy of witr (" + socketsHiddenCause(runsUnderRosetta()) + "), so only your own processes' listeners are included; run witr with sudo to include everyone's"
 }
 
+// othersHidden names the setting that hides other users' processes. A variable
+// for tests.
+var othersHidden = procpkg.OthersHiddenSetting
+
+// socketsHiddenNote says what --listening misses where FreeBSD's setting hides
+// sockets whole, so that no port of theirs can be listed or counted.
+func socketsHiddenNote(setting string) string {
+	whose := "other users' sockets"
+	if setting == "security.bsd.see_jail_proc" {
+		whose = "sockets in jails"
+	}
+	return setting + "=0 hides " + whose + ", so what listens on them is missing here; run witr with sudo to include it"
+}
+
 // socketsHiddenCause names why macOS hides the socket tables from witr. The
 // Intel build under Rosetta is restricted however it's signed; otherwise it's
 // the signature, of witr or of the program that started it.
@@ -411,21 +449,31 @@ func socketsHiddenCause(rosetta bool) string {
 	return "re-signed, or started by a program that is only ad-hoc signed"
 }
 
-func hiddenListenersNote(n int, users []string) string {
-	owners := ""
-	if len(users) > 0 {
-		owners = " (owned by " + strings.Join(users, ", ") + ")"
+// hiddenAccess is what may show the processes witr can't see.
+func hiddenAccess() string {
+	if rootLacksPtrace() {
+		return "CAP_SYS_PTRACE"
 	}
-	what := fmt.Sprintf("%d listening sockets belong to processes", n)
-	if n == 1 {
-		what = "1 listening socket belongs to a process"
+	return "sudo"
+}
+
+func hiddenPortsNote(ports []model.ListeningPort) string {
+	users, owners := map[string]bool{}, ""
+	for _, p := range ports {
+		if p.User != "" {
+			users[p.User] = true
+		}
+	}
+	if len(users) > 0 {
+		owners = " (owned by " + strings.Join(slices.Sorted(maps.Keys(users)), ", ") + ")"
+	}
+	what := fmt.Sprintf("%d listening ports belong to processes", len(ports))
+	if len(ports) == 1 {
+		what = "1 listening port belongs to a process"
 	}
 	// May, not will: a socket held from outside this system (another WSL
 	// distro, a VM, the kernel) has no owner here even for root.
-	if rootLacksPtrace() {
-		return what + " witr can't see" + owners + "; running witr with CAP_SYS_PTRACE may include them"
-	}
-	return what + " witr can't see" + owners + "; running witr with sudo may include them"
+	return what + " witr can't see" + owners + "; running witr with " + hiddenAccess() + " may include them"
 }
 
 // allView picks the view with the main command's precedence: --env first,

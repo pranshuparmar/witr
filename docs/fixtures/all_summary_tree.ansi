@@ -11,21 +11,17 @@
 [38;5;134m│           ├─ [0m[1mpython3[0m (pid 8123)
 [38;5;134m│           └─ [0m[1mngrok[0m (pid 14290)
 [38;5;134m├─ [0m[1mnginx[0m (pid 1201)  systemd: nginx.service
-[38;5;134m│  ├─ [0m[1mnginx[0m (pid 1202)
-[38;5;134m│  └─ [0m[1mnginx[0m (pid 1203)
+[38;5;134m│  └─ [0m[1mnginx[0m (pid 1202, 1203)
 [38;5;134m├─ [0m[1mcontainerd[0m (pid 1450)  systemd: containerd.service
 [38;5;134m├─ [0m[1mdockerd[0m (pid 1480)  systemd: docker.service
 [38;5;134m├─ [0m[1mpostgres[0m (pid 2010)  systemd: postgresql@16-main.service
-[38;5;134m│  ├─ [0m[1mpostgres[0m (pid 2011)
-[38;5;134m│  ├─ [0m[1mpostgres[0m (pid 2012)
-[38;5;134m│  └─ [0m[1mpostgres[0m (pid 2013)
+[38;5;134m│  └─ [0m[1mpostgres[0m (pid 2011, 2012, 2013)
 [38;5;134m├─ [0m[1mcontainerd-shim[0m (pid 3120)  systemd: containerd.service
 [38;5;134m│  └─ [0m[1mgunicorn[0m (pid 3141)  container: expense-manager-api-1 (docker)
 [38;5;134m├─ [0m[1mPM2 v5.3.1: God[0m (pid 5034)  systemd: pm2-deploy.service  [38;5;196m⚠[0m [1m1[0m
 [38;5;134m│  └─ [0m[1mnode[0m (pid 14233)  supervisor: pm2
-[38;5;134m├─ [0m[1m? (original parent exited)[0m
-[38;5;134m│  └─ [0m[1mrsync[0m (pid 27310)  systemd: session-3.scope
-[38;5;134m│     └─ [0m[1mssh[0m (pid 27311)
+[38;5;134m├─ [0m[1mrsync[0m (pid 27310)  (parent exited)  systemd: session-3.scope
+[38;5;134m│  └─ [0m[1mssh[0m (pid 27311)
 [38;5;134m└─ [0m[1munattended-upgr[0m (pid 33871)  systemd: apt-daily-upgrade.service
 
 [38;5;67mProcesses[0m   : 26

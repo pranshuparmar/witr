@@ -13,10 +13,23 @@ type Snapshot struct {
 	Total   int
 	Filters *SnapshotFilters
 	Results []Result
-	Errors  []SnapshotError
+	// HiddenPorts are the ports whose process witr can't see, when the
+	// snapshot is of everything that listens.
+	HiddenPorts []ListeningPort
+	Errors      []SnapshotError
 	// Notes say what the results may be missing, such as processes whose
 	// owner couldn't be read. Their wording isn't part of the JSON contract.
 	Notes []string
+}
+
+// ListeningPort is a port something listens on, whatever the number of sockets:
+// a program often has one for IPv4 and one for IPv6.
+type ListeningPort struct {
+	Port       int
+	Protocol   string // TCP or UDP
+	Addresses  []string
+	OwnNetwork bool   `json:",omitempty"` // as Socket's
+	User       string `json:",omitempty"` // the owner, when the process can't be seen
 }
 
 // SnapshotFilters records the filters a snapshot was taken with; only those

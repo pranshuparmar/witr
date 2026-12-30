@@ -1373,6 +1373,48 @@
         ".ansi"
       ],
       "kind": "all",
+      "line": "witr all --listening --summary",
+      "name": "all_listening_summary",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
+      "line": "witr all --listening --summary --tree",
+      "name": "devbox_listening_tree",
+      "world": "devbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all --listening --summary --json",
+      "name": "all_json_listening",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "all",
+      "line": "witr all --listening --summary --tree --json",
+      "name": "all_json_listening_tree",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
       "line": "witr all --since 1h --short",
       "name": "all_since_short",
       "world": "webbox"

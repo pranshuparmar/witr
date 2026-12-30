@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -519,11 +520,8 @@ func TestMCPListPorts(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 	old := hiddenPorts // the ones here have a port no system has
 	t.Cleanup(func() { hiddenPorts = old })
-	hiddenPorts = func() []model.OpenPort {
-		return []model.OpenPort{
-			{Port: 70001, Protocol: "TCP", Address: "127.0.0.1", State: "LISTEN", User: "postgres"},
-			{Port: 70001, Protocol: "TCP6", Address: "::1", State: "LISTEN", User: "postgres"},
-		}
+	hiddenPorts = func() []model.ListeningPort {
+		return []model.ListeningPort{{Port: 70001, Protocol: "TCP", Addresses: []string{"127.0.0.1", "::1"}, User: "postgres"}}
 	}
 	find := func(a toolAnswer, port int) *mcpPort {
 		for i := range a.Ports {
@@ -542,6 +540,12 @@ func TestMCPListPorts(t *testing.T) {
 	pg := find(a, 70001)
 	if pg == nil || !slices.Equal(pg.Addresses, []string{"127.0.0.1", "::1"}) || pg.User != "postgres" || pg.PIDs != nil {
 		t.Errorf("the hidden port should be one entry with its owner: %+v", pg)
+	}
+	// The report doesn't say it a second time.
+	for _, view := range []string{"summary", "tree", "short"} {
+		if a, _ := ask(t, "list", `{"listening":true,"view":"`+view+`"}`); bytes.Contains(a.Report, []byte(`Ports":[`)) || !json.Valid(a.Report) {
+			t.Errorf("%s: ports in the report too: %s", view, a.Report)
+		}
 	}
 	if !slices.IsSortedFunc(a.Ports, func(x, y mcpPort) int { return x.Port - y.Port }) {
 		t.Error("ports should be in order")

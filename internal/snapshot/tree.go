@@ -18,10 +18,24 @@ type Node struct {
 	SessionLeader int         `json:",omitempty"`
 	Source        *NodeSource `json:",omitempty"`
 	Warnings      []string    `json:",omitempty"`
+	// Ports are what it listens on, when that was asked for.
+	Ports []model.ListeningPort `json:",omitempty"`
 	// Context marks an ancestor shown only to connect the matching processes
 	// below it; it didn't match the filters itself.
 	Context  bool    `json:",omitempty"`
 	Children []*Node `json:",omitempty"`
+
+	traced bool // what started it is known, though its parent may have exited
+}
+
+// Traced reports whether it's known what started n: the exit of its parent then
+// changes nothing. An ancestor shown only for context is there for the
+// processes below it, so theirs count.
+func (n *Node) Traced() bool {
+	if !n.Context {
+		return n.traced
+	}
+	return !slices.ContainsFunc(n.Children, func(c *Node) bool { return !c.Traced() })
 }
 
 // NodeSource is what started a process in the tree, named as in the summary.
@@ -34,8 +48,9 @@ type NodeSource struct {
 // without filters, the whole machine; with them, the matching processes and
 // the ancestors that connect them. A process hangs under the parent its own
 // analysis found, so a parent PID that was reused never misplaces it.
-// Roots and children are ordered by PID.
-func Tree(results []model.Result) []*Node {
+// Roots and children are ordered by PID. With ports, each has the ports it
+// listens on.
+func Tree(results []model.Result, ports bool) []*Node {
 	nodes := map[int]*Node{}
 	parent := map[int]int{} // 0 for a root
 	fromOwn := map[int]bool{}
@@ -74,6 +89,10 @@ func Tree(results []model.Result) []*Node {
 		n.Command = r.Process.Command
 		n.Source = &NodeSource{Type: r.Source.Type, Name: GroupName(r)}
 		n.Warnings = r.Warnings
+		n.traced = r.Source.Type != model.SourceUnknown && r.Process.LeftWorkers == 0
+		if ports {
+			n.Ports = Ports(r.Process)
+		}
 	}
 
 	var roots []*Node

@@ -49,6 +49,10 @@ func TestJSONContract(t *testing.T) {
 	base := snap.Results[0]
 	base.AlsoMatched, base.MatchedBy, base.MatchedArgument, base.NearMatches = nil, "", "", nil // witr all explains each match itself
 	base.LastExit, base.Suggestions = nil, nil                                                  // nor does it look for the runs before, or say what else was meant
+	// With --listening, a source and a process in the tree have their Ports.
+	listener := base.Process.Sockets[0]
+	listener.Protocol, listener.State, listener.RemoteAddress, listener.RemotePort = "TCP", "LISTEN", "", 0
+	base.Process.Sockets = append(base.Process.Sockets, listener)
 	result := func(chain ...int) model.Result {
 		r := base
 		r.Ancestry = nil

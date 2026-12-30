@@ -15,16 +15,18 @@ type Group struct {
 	Name        string
 	Count       int
 	PIDs        []int
-	WarningPIDs []int    // the ones with warnings
-	Commands    []string // distinct command names, in PID order
+	WarningPIDs []int                 // the ones with warnings
+	Commands    []string              // distinct command names, in PID order
+	Ports       []model.ListeningPort `json:",omitempty"`
 }
 
 // Summarize groups results by source type and name. Types and the groups
 // within them come largest first; processes nothing explains come last, as
-// they are the ones to look at.
-func Summarize(results []model.Result) []Group {
+// they are the ones to look at. With ports, each has the ports it listens on.
+func Summarize(results []model.Result, ports bool) []Group {
 	index := map[[2]string]int{}
 	var groups []Group
+	members := map[int][]model.Process{} // by the index of their group
 	for _, r := range sortedByPID(results) {
 		key := [2]string{string(r.Source.Type), GroupName(r)}
 		i, ok := index[key]
@@ -41,6 +43,12 @@ func Summarize(results []model.Result) []Group {
 		}
 		if cmd := r.Process.Command; cmd != "" && !slices.Contains(g.Commands, cmd) {
 			g.Commands = append(g.Commands, cmd)
+		}
+		members[i] = append(members[i], r.Process)
+	}
+	if ports {
+		for i := range groups {
+			groups[i].Ports = Ports(members[i]...)
 		}
 	}
 

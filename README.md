@@ -1283,21 +1283,17 @@ systemd (pid 1)  init: systemd
 │           ├─ python3 (pid 8123)
 │           └─ ngrok (pid 14290)
 ├─ nginx (pid 1201)  systemd: nginx.service
-│  ├─ nginx (pid 1202)
-│  └─ nginx (pid 1203)
+│  └─ nginx (pid 1202, 1203)
 ├─ containerd (pid 1450)  systemd: containerd.service
 ├─ dockerd (pid 1480)  systemd: docker.service
 ├─ postgres (pid 2010)  systemd: postgresql@16-main.service
-│  ├─ postgres (pid 2011)
-│  ├─ postgres (pid 2012)
-│  └─ postgres (pid 2013)
+│  └─ postgres (pid 2011, 2012, 2013)
 ├─ containerd-shim (pid 3120)  systemd: containerd.service
 │  └─ gunicorn (pid 3141)  container: expense-manager-api-1 (docker)
 ├─ PM2 v5.3.1: God (pid 5034)  systemd: pm2-deploy.service  ⚠ 1
 │  └─ node (pid 14233)  supervisor: pm2
-├─ ? (original parent exited)
-│  └─ rsync (pid 27310)  systemd: session-3.scope
-│     └─ ssh (pid 27311)
+├─ rsync (pid 27310)  (parent exited)  systemd: session-3.scope
+│  └─ ssh (pid 27311)
 └─ unattended-upgr (pid 33871)  systemd: apt-daily-upgrade.service
 
 Processes   : 26
@@ -1315,6 +1311,8 @@ witr all --user postgres --since 1h # a user's processes started in the last hou
 witr all --parent 1234 --tree       # everything a process started, directly or through others
 witr all --json | gzip > snapshot.json.gz   # a snapshot to keep and review later
 ```
+
+With `--listening`, `--summary` and `--summary --tree` show each program's ports beside it, such as `nginx (pid 1201)  :80, :443`. Ports whose process your user may not see are listed apart, by owner; `sudo` may show the rest.
 
 witr keeps no history: storing and comparing snapshots is up to you. The filters are in [7.1](#71-witr-all).
 

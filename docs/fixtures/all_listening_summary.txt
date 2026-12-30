@@ -1,0 +1,13 @@
+Snapshot    : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+systemd · 4 processes
+  docker.service              1  dockerd  :2375
+  nginx.service               1  nginx  :80, :443
+  postgresql@16-main.service  1  postgres  localhost:5432
+  ssh.service                 1  sshd  :22
+ssh · 2 processes
+  sshd                        2  python3, ngrok  localhost:4040, :8000
+supervisor · 1 process
+  pm2                         1  node  localhost:5000
+
+Processes   : 7 of 26 match

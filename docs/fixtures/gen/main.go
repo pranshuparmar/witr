@@ -1528,7 +1528,7 @@ func main() {
 				if c.view == output.AllShort {
 					// What the terminal shows: --short's errors go to stderr,
 					// whose writer is never coloured.
-					output.RenderAllErrors(&buf, snap, false)
+					output.RenderAllErrors(&buf, snap, output.AllOptions{View: c.view})
 				}
 			}
 			write(c.name+ext, buf.Bytes())
@@ -1949,6 +1949,10 @@ func allCases() []allCase {
 		{name: "all_user_uid", world: "webbox", args: "--user 1000 --short", view: output.AllShort, filter: snapshot.Filter{Users: []string{"1000"}}},
 		{name: "all_env_parent", world: "webbox", args: "--env --parent 5034", view: output.AllEnv, filter: snapshot.Filter{Parents: []int{5034}}},
 		{name: "all_listening_tree", world: "webbox", args: "--listening --summary --tree", view: output.AllSummaryTree, filter: snapshot.Filter{Listening: true}},
+		{name: "all_listening_summary", world: "webbox", args: "--listening --summary", view: output.AllSummary, filter: snapshot.Filter{Listening: true}},
+		{name: "devbox_listening_tree", world: "devbox", args: "--listening --summary --tree", view: output.AllSummaryTree, filter: snapshot.Filter{Listening: true}},
+		{name: "all_json_listening", world: "webbox", args: "--listening --summary --json", view: output.AllSummary, json: true, filter: snapshot.Filter{Listening: true}},
+		{name: "all_json_listening_tree", world: "webbox", args: "--listening --summary --tree --json", view: output.AllSummaryTree, json: true, filter: snapshot.Filter{Listening: true}},
 		{name: "all_since_short", world: "webbox", args: "--since 1h --short", view: output.AllShort, since: time.Hour},
 		{name: "all_containers", world: "webbox", args: "--container expense-manager --summary", view: output.AllSummary, containers: []string{"expense-manager"}},
 		{name: "all_port_pid", world: "webbox", args: "--port 5432 --pid 8123 --source systemd,ssh", view: output.AllStandard, ports: []int{5432}, pids: []int{8123},

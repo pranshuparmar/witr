@@ -1,0 +1,156 @@
+{
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
+  "Hostname": "webbox",
+  "Version": "v0.6.0",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
+  "Total": 26,
+  "Filters": {
+    "Listening": true
+  },
+  "Sources": [
+    {
+      "Type": "systemd",
+      "Name": "docker.service",
+      "Count": 1,
+      "PIDs": [
+        1480
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "dockerd"
+      ],
+      "Ports": [
+        {
+          "Port": 2375,
+          "Protocol": "TCP",
+          "Addresses": [
+            "0.0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "nginx.service",
+      "Count": 1,
+      "PIDs": [
+        1201
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "nginx"
+      ],
+      "Ports": [
+        {
+          "Port": 80,
+          "Protocol": "TCP",
+          "Addresses": [
+            "0.0.0.0"
+          ]
+        },
+        {
+          "Port": 443,
+          "Protocol": "TCP",
+          "Addresses": [
+            "0.0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "postgresql@16-main.service",
+      "Count": 1,
+      "PIDs": [
+        2010
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "postgres"
+      ],
+      "Ports": [
+        {
+          "Port": 5432,
+          "Protocol": "TCP",
+          "Addresses": [
+            "127.0.0.1"
+          ]
+        }
+      ]
+    },
+    {
+      "Type": "systemd",
+      "Name": "ssh.service",
+      "Count": 1,
+      "PIDs": [
+        711
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "sshd"
+      ],
+      "Ports": [
+        {
+          "Port": 22,
+          "Protocol": "TCP",
+          "Addresses": [
+            "0.0.0.0",
+            "::"
+          ]
+        }
+      ]
+    },
+    {
+      "Type": "ssh",
+      "Name": "sshd",
+      "Count": 2,
+      "PIDs": [
+        8123,
+        14290
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "python3",
+        "ngrok"
+      ],
+      "Ports": [
+        {
+          "Port": 4040,
+          "Protocol": "TCP",
+          "Addresses": [
+            "127.0.0.1"
+          ]
+        },
+        {
+          "Port": 8000,
+          "Protocol": "TCP",
+          "Addresses": [
+            "0.0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "Type": "supervisor",
+      "Name": "pm2",
+      "Count": 1,
+      "PIDs": [
+        14233
+      ],
+      "WarningPIDs": [],
+      "Commands": [
+        "node"
+      ],
+      "Ports": [
+        {
+          "Port": 5000,
+          "Protocol": "TCP",
+          "Addresses": [
+            "127.0.0.1"
+          ]
+        }
+      ]
+    }
+  ],
+  "Errors": []
+}

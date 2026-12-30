@@ -111,6 +111,24 @@ The report and its warnings are about the process shown. `witr all <name>` expla
 - `--listening` counts TCP listeners and UDP sockets with no fixed peer. Windows doesn't say whether a UDP socket is connected, so there a UDP socket on port 49152 or above, the range Windows gives clients, doesn't count.
 - A `Note` says when a filter may miss processes for lack of access, or names a `--user` that doesn't exist or a `--parent` that isn't running.
 
+### `witr all --summary` and its tree
+
+- With `--listening`, `--summary` and `--summary --tree` show the ports beside each program: `:80` is open on every address, `localhost:5432` only on this machine, `10.0.0.5:53` or `[fe80::1]:53` on that address, `:53 on 3 addresses` on several, and `/udp` marks UDP. A port after `own network` is open only inside a network of its own, such as a container's. A line has at most 10, then says how many more there are. A process that listens on just what its parent does, as a server's workers do, doesn't repeat it.
+- Processes under one parent that the tree would say the same of share a line: `nginx (pid 1202, 1203)`. One with warnings, or that started something itself, keeps its own.
+- `(parent exited)` on a process's own line means that what started it is known all the same. `? (original parent exited)` gets a line of its own where it isn't, and for workers that a killed server left.
+- Without root, `--listening` can't see whose processes hold other users' ports. When it's the only filter, they come before the count, by the user who owns them:
+
+  ```
+  Not visible : 5 listening ports; running witr with sudo may show their processes
+    postgres     localhost:5432
+    root         :22, :80, :443
+    own network  :3306
+
+  Processes   : 2 of 81 match, as far as witr can see
+  ```
+
+  `--short` prints them on stderr, and with another filter a `Note` counts them, since nobody can say whether they match it. An owner without a name shows as `uid 1000`. Ports in a network of their own come without an owner, whose number may be another user's there.
+
 ---
 
 ## Reading the report
@@ -331,8 +349,8 @@ The README's [JSON Output](../README.md#83-json-output) says what is stable. The
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every program that matches equally well, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to. For a name also `NearMatches`: those that match less closely, or when nothing has the name, those that only mention it (`MatchedBy: "command-line"`, or `name-part`). When the system has on record how what you asked for ended, `NotRunning`: a list, the best match first, and `Notes` on what witr couldn't read. `Suggestions` lists what else may have been meant ([When nothing matches](#when-nothing-matches)), as `{Args, Reason}`: the arguments to run witr with, and what speaks for it |
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}` |
-| `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source |
-| `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Children}`, with `PPID` and `ParentExited` where the parent exited (and `SessionLeader`, as above), and `Context` on ancestors shown only to connect the processes that matched |
+| `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source, with `Ports` under `--listening`: a list of `{Port, Protocol, Addresses, OwnNetwork}` |
+| `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Ports, Children}`, with `Ports` as in `Sources`, `PPID` and `ParentExited` where the parent exited (and `SessionLeader`, as above), and `Context` on ancestors shown only to connect the processes that matched |
 | `witr down --json` | `{CapturedAt, Hostname, Version, BootedAt, Since, Down, Notes}`, with `Down` a list of the same entries as `NotRunning`, the last to end first |
 | `witr mcp`, either tool | `{Outcome, Advice, Error, Ports, Report}`, where `Report` is one of these shapes. See [MCP server](#mcp-server) |
 
@@ -342,6 +360,7 @@ In `witr all`'s document:
 
 - `Processes` has one entry per process, in PID order, in the shape of the mode used. The full report's `Target` is the PID, or on macOS the `--port` that launchd holds for a job; the other modes leave `Target` out.
 - `Total` counts every process before filtering.
+- `HiddenPorts`, with `--listening` as the only filter, lists the listening ports whose process witr can't see: `{Port, Protocol, Addresses, OwnNetwork, User}`. `User` is who owns the port, when known. It is left out when there are none, and `Notes` counts them too.
 - `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start. The last two have `Suggestions` when something else may have been meant.
 - The document's own `Notes` says what the results may miss for lack of access. Each process's `Notes` are about that process.
 
@@ -425,7 +444,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 
 ### FreeBSD
 
-- Every user's sockets are visible without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0, or `see_jail_proc` is 0 while a jail runs. Then witr says which sockets it can't see and exits `2`, and a name or PID it can't find may be hidden.
+- Every user's sockets are visible without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0, or `see_jail_proc` is 0 while a jail runs. Then witr says which sockets it can't see and exits `2`, `witr all --listening` says in a note that they are missing, and a name or PID it can't find may be hidden.
 - A jail with a network stack of its own (VNET) keeps its sockets out of the host's list. witr reads them as root; without root, a port it can't find says so.
 - Many services are started through `daemon`, whose PID files only root can read. Without root, witr goes by the file's owner and by what the rc.d script has `daemon` run, and names the same service. A PID file that `daemon` wrote and doesn't hold locked is left over from an earlier run and doesn't count. Where the script shows that the program writes the file itself, as MySQL's and MariaDB's do in a folder closed to other users, the service is the process that runs the script's program and was given that file, as the file's or the folder's owner or as root. When two programs fit, or the script doesn't say which program it runs, `Source` is `init`.
 - Podman has no rootless mode here, so witr runs it only as root.

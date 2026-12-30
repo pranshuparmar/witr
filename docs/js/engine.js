@@ -3100,15 +3100,37 @@ function shortIDs(s) { return s.replace(/[0-9a-f]{64}/g, (id) => id.slice(0, 12)
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+// listeningPorts mirrors snapshot.Ports: what the processes listen on, a port
+// open on several addresses once.
+function listeningPorts(processes) {
+  const ports = [];
+  for (const p of processes) {
+    for (const s of p.sockets || []) {
+      if (!listeningSocket(s)) continue;
+      const protocol = s.protocol.replace(/6$/, '');
+      const own = !!s.ownNetwork;
+      const known = ports.find((q) => q.port === s.port && q.protocol === protocol && q.ownNetwork === own);
+      if (!known) ports.push({ port: s.port, protocol, addresses: [s.address], ownNetwork: own });
+      else if (!known.addresses.includes(s.address)) known.addresses.push(s.address);
+    }
+  }
+  ports.sort((a, b) => a.ownNetwork - b.ownNetwork || a.port - b.port || cmpStr(a.protocol, b.protocol));
+  ports.forEach((p) => p.addresses.sort(cmpStr));
+  return ports;
+}
+
+// listsPorts mirrors output.listsPorts: whether the snapshot is of what listens.
+const listsPorts = (snap) => !!(snap.filters && snap.filters.Listening);
+
 // summarize mirrors snapshot.Summarize.
-function summarize(results) {
+function summarize(results, ports) {
   const index = new Map();
   const groups = [];
   for (const r of [...results].sort((a, b) => a.process.pid - b.process.pid)) {
     const key = `${r.source.type}\x00${groupName(r)}`;
     if (!index.has(key)) {
       index.set(key, groups.length);
-      groups.push({ type: r.source.type, name: groupName(r), count: 0, pids: [], warningPids: [], commands: [] });
+      groups.push({ type: r.source.type, name: groupName(r), count: 0, pids: [], warningPids: [], commands: [], members: [], ports: [] });
     }
     const g = groups[index.get(key)];
     g.count++;
@@ -3116,7 +3138,9 @@ function summarize(results) {
     if ((r.warnings || []).length > 0) g.warningPids.push(r.process.pid);
     const cmd = r.process.command;
     if (cmd && !g.commands.includes(cmd)) g.commands.push(cmd);
+    g.members.push(r.process);
   }
+  if (ports) for (const g of groups) g.ports = listeningPorts(g.members);
   const typeCount = {};
   for (const g of groups) typeCount[g.type] = (typeCount[g.type] || 0) + g.count;
   groups.sort((a, b) => {
@@ -3134,7 +3158,7 @@ function summarize(results) {
 
 // snapshotTree mirrors snapshot.Tree: each result's ancestry merged into one
 // tree, a process placed by its own analysis.
-function snapshotTree(results) {
+function snapshotTree(results, ports) {
   const nodes = new Map();
   const parent = new Map();
   const fromOwn = new Map();
@@ -3142,7 +3166,7 @@ function snapshotTree(results) {
     const p = chain[i];
     let n = nodes.get(p.pid);
     if (!n) {
-      n = { pid: p.pid, command: p.command || '', ppid: 0, parentExited: false, source: null, warnings: [], context: true, children: [] };
+      n = { pid: p.pid, command: p.command || '', ppid: 0, parentExited: false, source: null, warnings: [], ports: [], context: true, children: [] };
       nodes.set(p.pid, n);
     }
     if (fromOwn.get(p.pid) || (parent.has(p.pid) && !own)) return;
@@ -3159,6 +3183,7 @@ function snapshotTree(results) {
     n.command = r.process.command || '';
     n.source = { type: r.source.type, name: groupName(r) };
     n.warnings = r.warnings || [];
+    if (ports) n.ports = listeningPorts([r.process]);
   }
   const reaches = (pid, target) => {
     const seen = new Set();
@@ -3197,7 +3222,7 @@ function renderAll(snap, opts, engine) {
   }
   o += renderAllHeader(snap, color);
   if (view === VIEW.SUMMARY) o += renderSummary(snap, color);
-  else if (view === VIEW.SUMMARY_TREE) o += renderSnapshotTree(snapshotTree(snap.results), color);
+  else if (view === VIEW.SUMMARY_TREE) o += renderSnapshotTree(snapshotTree(snap.results, listsPorts(snap)), color);
   else snap.results.forEach((r, i) => { o += renderAllEntry(r, i, opts, engine); });
   return o + renderAllFooter(snap, snap.results.length, opts);
 }
@@ -3272,8 +3297,9 @@ const SUMMARY_SHOWN = 4;
 const SUMMARY_LABEL_WIDTH = 40;
 
 function renderSummary(snap, color) {
-  const groups = summarize(snap.results);
+  const groups = summarize(snap.results, listsPorts(snap));
   const commands = new Map(snap.results.map((r) => [r.process.pid, chainName(r.process)]));
+  const ports = new Map(listsPorts(snap) ? snap.results.map((r) => [r.process.pid, portList(listeningPorts([r.process]), PORTS_SHOWN)]) : []);
   let labelWidth = 1, countWidth = 1;
   for (const g of groups) {
     labelWidth = Math.max(labelWidth, [...summaryLabel(g.name)].length);
@@ -3292,7 +3318,8 @@ function renderSummary(snap, color) {
       o += `${cyan}${g.type}${reset} · ${plural(typeCount[g.type], 'process', 'processes')}\n`;
     }
     const label = truncateRunes(summaryLabel(g.name), labelWidth);
-    o += `  ${padRunes(label, labelWidth)}  ${String(g.count).padStart(countWidth)}  ${summaryCommands(g, commands)}`;
+    o += `  ${padRunes(label, labelWidth)}  ${String(g.count).padStart(countWidth)}  ${summaryCommands(g, commands, ports)}`;
+    if (g.ports.length > 0 && g.type !== 'unknown') o += `  ${portList(g.ports, PORTS_SHOWN)}`;
     if (g.warningPids.length > 0) o += `  ${red}⚠${reset} ${bold}${g.warningPids.length}${reset}`;
     o += '\n';
   });
@@ -3301,8 +3328,9 @@ function renderSummary(snap, color) {
 
 function summaryLabel(name) { return name === '' ? '-' : shortIDs(name); }
 
-function summaryCommands(g, commands) {
-  const items = g.type === 'unknown' ? g.pids.map((pid) => `${commands.get(pid)} (pid ${pid})`) : g.commands;
+function summaryCommands(g, commands, ports) {
+  const one = (pid) => `${commands.get(pid)} (pid ${pid}${ports.get(pid) ? ` on ${ports.get(pid)}` : ''})`;
+  const items = g.type === 'unknown' ? g.pids.map(one) : g.commands;
   if (items.length > SUMMARY_SHOWN) return items.slice(0, SUMMARY_SHOWN).join(', ') + `, +${items.length - SUMMARY_SHOWN} more`;
   return items.join(', ');
 }
@@ -3313,6 +3341,39 @@ function truncateRunes(s, n) {
 }
 
 function padRunes(s, n) { return s + ' '.repeat(Math.max(0, n - [...s].length)); }
+
+// portList mirrors output.portList: ":80, :443, localhost:9000, :53/udp",
+// those in networks of their own after these words.
+const PORTS_SHOWN = 10;
+function portList(ports, limit) {
+  let own = false;
+  const items = ports.map((p) => {
+    if (!p.ownNetwork || own) return portText(p);
+    own = true;
+    return `own network ${portText(p)}`;
+  });
+  if (limit > 0 && items.length > limit) items.splice(limit, items.length, `+${items.length - limit} more`);
+  return items.join(', ');
+}
+
+// portText mirrors output.portText. The addresses in the playground's worlds
+// are plain ones.
+function portText(p) {
+  const port = `:${p.port}${p.protocol.toLowerCase() === 'udp' ? '/udp' : ''}`;
+  if (p.addresses.some((a) => ['0.0.0.0', '::', '*', ''].includes(a))) return port;
+  const hosts = new Set(p.addresses.map((a) => {
+    if (a === '::1' || /^127\.\d+\.\d+\.\d+$/.test(a)) return 'localhost';
+    return a.includes(':') ? `[${a}]` : a;
+  }));
+  return hosts.size === 1 ? `${[...hosts][0]}${port}` : `${port} on ${p.addresses.length} addresses`;
+}
+
+// traced mirrors snapshot.Node.Traced: what started the process is known,
+// though its parent may have exited.
+function traced(n) {
+  if (!n.context) return n.source.type !== 'unknown';
+  return n.children.every(traced);
+}
 
 function renderSnapshotTree(roots, color) {
   const c = color
@@ -3332,51 +3393,78 @@ function renderSnapshotTree(roots, color) {
       const group = orphans.get(n.ppid);
       if (!group) continue;
       orphans.delete(n.ppid);
+      if (group.length === 1 && traced(n)) {
+        o += treeLine([n], '', null, false, c) + treeChildren(n, '', c);
+        continue;
+      }
       o += `${c.bold}? (parent pid ${n.ppid} exited)${c.reset}\n`;
-      group.forEach((m, i) => {
-        const last = i === group.length - 1;
-        o += treeLine(m, last ? '└─ ' : '├─ ', '', c);
-        o += treeChildren(m, last ? '   ' : '│  ', c);
-      });
-    } else if (n.parentExited) {
+      o += treeSiblings(group, '', null, true, c);
+    } else if (n.parentExited && !traced(n)) {
       o += `${c.bold}? (original parent exited)${c.reset}\n`;
-      o += treeLine(n, '└─ ', '', c);
-      o += treeChildren(n, '   ', c);
+      o += treeSiblings([n], '', null, true, c);
     } else {
-      o += treeLine(n, '', '', c);
-      o += treeChildren(n, '', c);
+      o += treeLine([n], '', null, false, c) + treeChildren(n, '', c);
     }
   }
   return o;
 }
 
-function treeNode(n, prefix, last, parentLabel, c) {
-  let connector = last ? '└─ ' : '├─ ';
-  let next = prefix + (last ? '   ' : '│  ');
+const treeChildren = (n, prefix, c) => treeSiblings(n.children, prefix, n, false, c);
+
+// treeSiblings mirrors output.renderSiblings: the processes parent started,
+// those alike on one line. marked: a marker above says their parent exited.
+function treeSiblings(siblings, prefix, parent, marked, c) {
+  const groups = alikeSiblings(siblings);
   let o = '';
-  if (n.parentExited) {
-    o += `${c.branch}${prefix}${connector}${c.reset}${c.bold}? (original parent exited)${c.reset}\n`;
-    prefix = next;
-    connector = '└─ ';
-    next += '   ';
-    parentLabel = '';
+  groups.forEach((group, i) => {
+    const n = group[0];
+    const last = i === groups.length - 1;
+    const connector = last ? '└─ ' : '├─ ';
+    const next = prefix + (last ? '   ' : '│  ');
+    if (n.parentExited && !marked && !traced(n)) {
+      o += `${c.branch}${prefix}${connector}${c.reset}${c.bold}? (original parent exited)${c.reset}\n`;
+      o += treeSiblings(group, next, null, true, c);
+      return;
+    }
+    o += treeLine(group, prefix + connector, parent, marked, c) + treeChildren(n, next, c);
+  });
+  return o;
+}
+
+// alikeSiblings mirrors output.alikeSiblings: processes the tree would say the
+// same of, such as a server's workers, go together.
+function alikeSiblings(siblings) {
+  const groups = [];
+  const index = new Map();
+  for (const n of siblings) {
+    if (n.context || n.parentExited || n.children.length + n.warnings.length > 0) {
+      groups.push([n]);
+      continue;
+    }
+    const key = JSON.stringify([n.command, nodeLabel(n), portList(n.ports, 0)]);
+    if (index.has(key)) {
+      groups[index.get(key)].push(n);
+      continue;
+    }
+    index.set(key, groups.length);
+    groups.push([n]);
   }
-  o += treeLine(n, prefix + connector, parentLabel, c);
-  return o + treeChildren(n, next, c);
+  return groups;
 }
 
-function treeChildren(n, prefix, c) {
+// treeLine mirrors output.renderTreeLine.
+function treeLine(alike, lead, parent, marked, c) {
+  const n = alike[0];
+  const [bold, reset] = n.context ? ['', ''] : [c.bold, c.reset];
+  let o = `${c.branch}${lead}${c.reset}${bold}${n.command || '(unknown)'}${reset} (pid ${alike.map((a) => a.pid).join(', ')})`;
+  if (n.parentExited && !marked) {
+    parent = null; // it isn't what started n
+    o += lead === '' && n.ppid > 1 ? `  (parent pid ${n.ppid} exited)` : '  (parent exited)';
+  }
   const label = nodeLabel(n);
-  return n.children.map((child, i) => treeNode(child, prefix, i === n.children.length - 1, label, c)).join('');
-}
-
-function treeLine(n, lead, parentLabel, c) {
-  const name = n.command || '(unknown)';
-  let o = `${c.branch}${lead}${c.reset}`;
-  if (n.context) return o + `${name} (pid ${n.pid})\n`;
-  o += `${c.bold}${name}${c.reset} (pid ${n.pid})`;
-  const label = nodeLabel(n);
-  if (label !== '' && label !== parentLabel) o += `  ${label}`;
+  const sameSource = !!parent && label === nodeLabel(parent);
+  if (n.ports.length > 0 && !(sameSource && portList(n.ports, 0) === portList(parent.ports, 0))) o += `  ${portList(n.ports, PORTS_SHOWN)}`;
+  if (label !== '' && !sameSource) o += `  ${label}`;
   if (n.warnings.length > 0) o += `  ${c.warn}⚠${c.reset} ${c.bold}${n.warnings.length}${c.reset}`;
   return o + '\n';
 }
@@ -3387,6 +3475,13 @@ function nodeLabel(n) {
   // no label) is named once: "launchd", not "launchd: launchd".
   if (n.source.name === '' || n.source.name === n.source.type) return n.source.type;
   return `${n.source.type}: ${shortIDs(n.source.name)}`;
+}
+
+// portsJSON is the Ports of a source or a process in the tree, left out when
+// there are none.
+function portsJSON(ports) {
+  if (ports.length === 0) return {};
+  return { Ports: ports.map((p) => ({ Port: p.port, Protocol: p.protocol, Addresses: p.addresses, ...(p.ownNetwork ? { OwnNetwork: true } : {}) })) };
 }
 
 // allToJSON mirrors output.AllToJSON: the snapshot's header, then
@@ -3401,8 +3496,8 @@ function allToJSON(snap, view, engine) {
   doc.Total = snap.total;
   if (snap.filters) doc.Filters = snap.filters;
   if (view === VIEW.SUMMARY) {
-    doc.Sources = summarize(snap.results).map((g) => ({
-      Type: g.type, Name: g.name, Count: g.count, PIDs: g.pids, WarningPIDs: g.warningPids, Commands: g.commands,
+    doc.Sources = summarize(snap.results, listsPorts(snap)).map((g) => ({
+      Type: g.type, Name: g.name, Count: g.count, PIDs: g.pids, WarningPIDs: g.warningPids, Commands: g.commands, ...portsJSON(g.ports),
     }));
   } else if (view === VIEW.SUMMARY_TREE) {
     const node = (n) => {
@@ -3410,11 +3505,12 @@ function allToJSON(snap, view, engine) {
       if (n.parentExited) { o.PPID = n.ppid; o.ParentExited = true; }
       if (n.source) o.Source = { Type: n.source.type, Name: n.source.name };
       if (n.warnings.length > 0) o.Warnings = n.warnings;
+      Object.assign(o, portsJSON(n.ports));
       if (n.context) o.Context = true;
       if (n.children.length > 0) o.Children = n.children.map(node);
       return o;
     };
-    doc.Tree = snapshotTree(snap.results).map(node);
+    doc.Tree = snapshotTree(snap.results, listsPorts(snap)).map(node);
   } else {
     const one = {
       [VIEW.SHORT]: (r) => r.ancestry.map(shortEntry),

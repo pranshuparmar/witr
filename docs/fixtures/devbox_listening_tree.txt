@@ -1,0 +1,10 @@
+Snapshot    : devbox · Wed 2026-12-23 10:52:49 +00:00
+
+systemd (pid 1)
+├─ sshd (pid 700)  :22  systemd: sshd.service
+└─ systemd (pid 2200)
+   └─ gnome-terminal- (pid 2280)
+      └─ bash (pid 2281)
+         └─ node (pid 2400)  :5173  shell: bash
+
+Processes   : 2 of 20 match

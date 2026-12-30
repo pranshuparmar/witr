@@ -1,16 +1,16 @@
 [38;5;67mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
 
 [38;5;134m[0msystemd (pid 1)
-[38;5;134m├─ [0m[1msshd[0m (pid 711)  systemd: ssh.service
+[38;5;134m├─ [0m[1msshd[0m (pid 711)  :22  systemd: ssh.service
 [38;5;134m│  └─ [0msshd (pid 40122)
 [38;5;134m│     └─ [0msshd (pid 40140)
 [38;5;134m│        └─ [0mbash (pid 40141)
-[38;5;134m│           ├─ [0m[1mpython3[0m (pid 8123)  ssh: sshd
-[38;5;134m│           └─ [0m[1mngrok[0m (pid 14290)  ssh: sshd
-[38;5;134m├─ [0m[1mnginx[0m (pid 1201)  systemd: nginx.service
-[38;5;134m├─ [0m[1mdockerd[0m (pid 1480)  systemd: docker.service
-[38;5;134m├─ [0m[1mpostgres[0m (pid 2010)  systemd: postgresql@16-main.service
+[38;5;134m│           ├─ [0m[1mpython3[0m (pid 8123)  :8000  ssh: sshd
+[38;5;134m│           └─ [0m[1mngrok[0m (pid 14290)  localhost:4040  ssh: sshd
+[38;5;134m├─ [0m[1mnginx[0m (pid 1201)  :80, :443  systemd: nginx.service
+[38;5;134m├─ [0m[1mdockerd[0m (pid 1480)  :2375  systemd: docker.service
+[38;5;134m├─ [0m[1mpostgres[0m (pid 2010)  localhost:5432  systemd: postgresql@16-main.service
 [38;5;134m└─ [0mPM2 v5.3.1: God (pid 5034)
-[38;5;134m   └─ [0m[1mnode[0m (pid 14233)  supervisor: pm2
+[38;5;134m   └─ [0m[1mnode[0m (pid 14233)  localhost:5000  supervisor: pm2
 
 [38;5;67mProcesses[0m   : 7 of 26 match

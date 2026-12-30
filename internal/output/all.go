@@ -3,7 +3,10 @@ package output
 import (
 	"fmt"
 	"io"
+	"maps"
+	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,6 +38,9 @@ type AllOptions struct {
 	View    AllView
 	Verbose bool
 	Color   bool
+	// Access is what may show the processes of a snapshot's HiddenPorts:
+	// "sudo", or a capability witr lacks.
+	Access string
 }
 
 // RenderAll renders a whole snapshot as text. A caller that streams the
@@ -52,7 +58,7 @@ func RenderAll(w io.Writer, snap model.Snapshot, opts AllOptions) {
 	case AllSummary:
 		renderSummary(w, snap, opts.Color)
 	case AllSummaryTree:
-		renderSnapshotTree(w, snapshot.Tree(snap.Results), opts.Color)
+		renderSnapshotTree(w, snapshot.Tree(snap.Results, listsPorts(snap)), opts.Color)
 	default:
 		for i, r := range snap.Results {
 			RenderAllEntry(w, r, i, opts)
@@ -110,8 +116,15 @@ func PrintDivider(w io.Writer, label string, color bool, needsNewline bool) {
 	}
 }
 
-// RenderAllFooter counts the processes shown and lists those that couldn't
-// be explained.
+// listsPorts reports whether snap is of what listens: the summaries then show
+// on which ports.
+func listsPorts(snap model.Snapshot) bool {
+	return snap.Filters != nil && snap.Filters.Listening
+}
+
+// RenderAllFooter counts the processes shown and lists what couldn't be
+// explained. The ports of processes witr can't see come first, or the count
+// would read as if nothing else listened.
 func RenderAllFooter(w io.Writer, snap model.Snapshot, shown int, opts AllOptions) {
 	p := NewPrinter(w)
 	blue, red, reset := ansiString(""), ansiString(""), ansiString("")
@@ -119,6 +132,10 @@ func RenderAllFooter(w io.Writer, snap model.Snapshot, shown int, opts AllOption
 		blue, red, reset = ColorBlue, ColorRed, ColorReset
 	}
 	if shown > 0 {
+		p.Println()
+	}
+	if len(snap.HiddenPorts) > 0 {
+		renderHiddenPorts(p, snap.HiddenPorts, opts)
 		p.Println()
 	}
 	p.Printf("%sProcesses%s   : %s\n", blue, reset, processCount(snap, shown))
@@ -131,17 +148,122 @@ func RenderAllFooter(w io.Writer, snap model.Snapshot, shown int, opts AllOption
 	renderSnapshotNotes(p, snap.Notes, opts.Color)
 }
 
-// RenderAllErrors lists the processes and filters a snapshot couldn't
+// RenderAllErrors lists the ports, processes and filters a snapshot couldn't
 // explain, and its notes; --short prints them apart from its one line per
 // process.
-func RenderAllErrors(w io.Writer, snap model.Snapshot, color bool) {
+func RenderAllErrors(w io.Writer, snap model.Snapshot, opts AllOptions) {
 	red, reset := ansiString(""), ansiString("")
-	if color {
+	if opts.Color {
 		red, reset = ColorRed, ColorReset
 	}
 	p := NewPrinter(w)
+	if len(snap.HiddenPorts) > 0 {
+		renderHiddenPorts(p, snap.HiddenPorts, opts)
+	}
 	renderSnapshotErrors(p, snap.Errors, red, reset)
-	renderSnapshotNotes(p, snap.Notes, color)
+	renderSnapshotNotes(p, snap.Notes, opts.Color)
+}
+
+// ownNetwork is what a port in a network of its own says instead of who owns
+// it: the system names owners by this machine's users, which a container's
+// aren't.
+const ownNetwork = "own network"
+
+// renderHiddenPorts lists the ports whose processes witr can't see, by the
+// user who owns them.
+func renderHiddenPorts(p Printer, ports []model.ListeningPort, opts AllOptions) {
+	yellow, reset := ansiString(""), ansiString("")
+	if opts.Color {
+		yellow, reset = ColorYellow, ColorReset
+	}
+	what, whose := plural(len(ports), "listening port", "listening ports"), "their processes"
+	if len(ports) == 1 {
+		whose = "its process"
+	}
+	// May, not will: a socket held from outside this system (another WSL
+	// distro, a VM, the kernel) has no process here even for root.
+	p.Printf("%sNot visible%s : %s; running witr with %s may show %s\n", yellow, reset, what, opts.Access, whose)
+	byOwner, width := map[string][]model.ListeningPort{}, 0
+	for _, port := range ports {
+		owner := SanitizeTerminalLine(port.User)
+		if _, err := strconv.Atoi(owner); err == nil {
+			owner = "uid " + owner
+		}
+		switch {
+		case port.OwnNetwork:
+			owner, port.OwnNetwork = ownNetwork, false // said once, for all of them
+		case owner == "":
+			owner = "unknown user"
+		}
+		byOwner[owner] = append(byOwner[owner], port)
+		width = max(width, len([]rune(owner)))
+	}
+	line := func(owner string) {
+		p.Printf("%s\n", fmt.Sprintf("  %-*s  %s", width, owner, portList(byOwner[owner], 0)))
+	}
+	for _, owner := range slices.Sorted(maps.Keys(byOwner)) {
+		if owner != ownNetwork {
+			line(owner)
+		}
+	}
+	if byOwner[ownNetwork] != nil {
+		line(ownNetwork)
+	}
+}
+
+// portsShown caps the ports shown for one process or source, as the report
+// caps its sockets.
+const portsShown = 10
+
+// portList is ports in one line, such as ":80, :443, localhost:9000, :53/udp".
+// Those in a network of their own, which this machine's addresses don't lead
+// to, come after these words. limit is the most to list, or 0.
+func portList(ports []model.ListeningPort, limit int) string {
+	items, own := []string{}, false
+	for _, p := range ports {
+		text := portText(p)
+		if p.OwnNetwork && !own {
+			own = true
+			text = ownNetwork + " " + text
+		}
+		items = append(items, text)
+	}
+	if limit > 0 && len(items) > limit {
+		items = append(items[:limit], fmt.Sprintf("+%d more", len(items)-limit))
+	}
+	return strings.Join(items, ", ")
+}
+
+// portText is a port with what it's open on: nothing in front of it means
+// every address.
+func portText(p model.ListeningPort) string {
+	port := ":" + strconv.Itoa(p.Port)
+	if strings.EqualFold(p.Protocol, "udp") {
+		port += "/udp"
+	}
+	var hosts []string
+	for _, address := range p.Addresses {
+		host := address
+		if a, err := netip.ParseAddr(address); err == nil {
+			switch a = a.Unmap(); {
+			case a.IsUnspecified():
+				return port
+			case a.IsLoopback():
+				host = "localhost"
+			case a.Is6():
+				host = "[" + address + "]"
+			}
+		} else if address == "" || address == "*" {
+			return port
+		}
+		if !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	if len(hosts) == 1 {
+		return hosts[0] + port
+	}
+	return fmt.Sprintf("%s on %d addresses", port, len(p.Addresses))
 }
 
 func renderSnapshotNotes(p Printer, notes []string, color bool) {
@@ -189,7 +311,11 @@ func processCount(snap model.Snapshot, shown int) string {
 	if snap.Filters == nil {
 		return strconv.Itoa(shown)
 	}
-	return fmt.Sprintf("%d of %d match", shown, snap.Total)
+	count := fmt.Sprintf("%d of %d match", shown, snap.Total)
+	if len(snap.HiddenPorts) > 0 {
+		count += ", as far as witr can see"
+	}
+	return count
 }
 
 func withWarnings(results []model.Result) int {
@@ -217,10 +343,13 @@ const summaryLabelWidth = 40
 
 func renderSummary(w io.Writer, snap model.Snapshot, color bool) {
 	p := NewPrinter(w)
-	groups := snapshot.Summarize(snap.Results)
-	commands := map[int]string{}
+	groups := snapshot.Summarize(snap.Results, listsPorts(snap))
+	commands, ports := map[int]string{}, map[int]string{}
 	for _, r := range snap.Results {
 		commands[r.Process.PID] = ChainName(r.Process)
+		if listsPorts(snap) {
+			ports[r.Process.PID] = portList(snapshot.Ports(r.Process), portsShown)
+		}
 	}
 
 	// Labels are measured as they print: escaped, so a tab or ESC in a
@@ -248,7 +377,10 @@ func renderSummary(w io.Writer, snap model.Snapshot, color bool) {
 			p.Printf("%s%s%s · %s\n", cyan, string(g.Type), reset, plural(typeCount[g.Type], "process", "processes"))
 		}
 		line := fmt.Sprintf("  %-*s  %*d  ", labelWidth, truncateRunes(label(g.Name), labelWidth), countWidth, g.Count)
-		p.Printf("%s%s", line, summaryCommands(g, commands))
+		p.Printf("%s%s", line, summaryCommands(g, commands, ports))
+		if len(g.Ports) > 0 && g.Type != model.SourceUnknown {
+			p.Printf("  %s", portList(g.Ports, portsShown))
+		}
 		if n := len(g.WarningPIDs); n > 0 {
 			p.Printf("  %s⚠%s %s%d%s", red, reset, bold, n, reset)
 		}
@@ -272,12 +404,17 @@ func shortIDs(s string) string {
 }
 
 // summaryCommands lists what a source runs. Processes nothing explains are
-// listed one by one, with their PIDs, since they are the ones to look into.
-func summaryCommands(g snapshot.Group, commands map[int]string) string {
+// listed one by one, with their PIDs and ports, since they are the ones to
+// look into.
+func summaryCommands(g snapshot.Group, commands, ports map[int]string) string {
 	var items []string
 	if g.Type == model.SourceUnknown {
 		for _, pid := range g.PIDs {
-			items = append(items, fmt.Sprintf("%s (pid %d)", commands[pid], pid))
+			if ports[pid] != "" {
+				items = append(items, fmt.Sprintf("%s (pid %d on %s)", commands[pid], pid, ports[pid]))
+			} else {
+				items = append(items, fmt.Sprintf("%s (pid %d)", commands[pid], pid))
+			}
 		}
 	} else {
 		items = g.Commands
@@ -319,21 +456,18 @@ func renderSnapshotTree(w io.Writer, roots []*snapshot.Node, color bool) {
 				continue
 			}
 			delete(orphans, n.PPID)
-			p.Printf("%s? (parent pid %d exited)%s\n", c.bold, n.PPID, c.reset)
-			for i, m := range group {
-				connector, next := "├─ ", "│  "
-				if i == len(group)-1 {
-					connector, next = "└─ ", "   "
-				}
-				renderTreeLine(p, m, connector, "", c)
-				renderTreeChildren(p, m, next, c)
+			if len(group) == 1 && n.Traced() {
+				renderTreeLine(p, []*snapshot.Node{n}, "", nil, false, c)
+				renderTreeChildren(p, n, "", c)
+				continue
 			}
-		case n.ParentExited:
+			p.Printf("%s? (parent pid %d exited)%s\n", c.bold, n.PPID, c.reset)
+			renderSiblings(p, group, "", nil, true, c)
+		case n.ParentExited && !n.Traced():
 			p.Printf("%s? (original parent exited)%s\n", c.bold, c.reset)
-			renderTreeLine(p, n, "└─ ", "", c)
-			renderTreeChildren(p, n, "   ", c)
+			renderSiblings(p, []*snapshot.Node{n}, "", nil, true, c)
 		default:
-			renderTreeLine(p, n, "", "", c)
+			renderTreeLine(p, []*snapshot.Node{n}, "", nil, false, c)
 			renderTreeChildren(p, n, "", c)
 		}
 	}
@@ -343,44 +477,88 @@ type treeColors struct {
 	branch, warn, bold, reset ansiString
 }
 
-// renderTreeNode prints n as a child at prefix, with the marker of an
-// exited parent above it where the process that started it is gone.
-func renderTreeNode(p Printer, n *snapshot.Node, prefix string, last bool, parentLabel string, c treeColors) {
-	connector, next := "├─ ", prefix+"│  "
-	if last {
-		connector, next = "└─ ", prefix+"   "
-	}
-	if n.ParentExited {
-		p.Printf("%s%s%s%s%s? (original parent exited)%s\n", c.branch, prefix, connector, c.reset, c.bold, c.reset)
-		prefix, connector, next = next, "└─ ", next+"   "
-		parentLabel = ""
-	}
-	renderTreeLine(p, n, prefix+connector, parentLabel, c)
-	renderTreeChildren(p, n, next, c)
-}
-
 func renderTreeChildren(p Printer, n *snapshot.Node, prefix string, c treeColors) {
-	label := nodeLabel(n)
-	for i, child := range n.Children {
-		renderTreeNode(p, child, prefix, i == len(n.Children)-1, label, c)
+	renderSiblings(p, n.Children, prefix, n, false, c)
+}
+
+// renderSiblings prints the processes parent started, those alike on one line.
+// Where what started one is gone, and nothing else tells what did, a marker
+// stands for it. marked is set for processes already below such a marker.
+func renderSiblings(p Printer, siblings []*snapshot.Node, prefix string, parent *snapshot.Node, marked bool, c treeColors) {
+	groups := alikeSiblings(siblings)
+	for i, group := range groups {
+		n := group[0]
+		connector, next := "├─ ", prefix+"│  "
+		if i == len(groups)-1 {
+			connector, next = "└─ ", prefix+"   "
+		}
+		if n.ParentExited && !marked && !n.Traced() {
+			p.Printf("%s%s%s%s%s? (original parent exited)%s\n", c.branch, prefix, connector, c.reset, c.bold, c.reset)
+			renderSiblings(p, group, next, nil, true, c)
+			continue
+		}
+		renderTreeLine(p, group, prefix+connector, parent, marked, c)
+		renderTreeChildren(p, n, next, c)
 	}
 }
 
-// renderTreeLine prints one process: its source where that differs from its
-// parent's, and how many warnings it has. Its name is bold, unlike those of
-// ancestors shown only for context.
-func renderTreeLine(p Printer, n *snapshot.Node, lead string, parentLabel string, c treeColors) {
+// alikeSiblings puts processes the tree would say the same of together, such
+// as a server's workers: the same program from the same source, with the same
+// ports, without warnings and without children of their own.
+func alikeSiblings(siblings []*snapshot.Node) [][]*snapshot.Node {
+	var groups [][]*snapshot.Node
+	index := map[string]int{}
+	for _, n := range siblings {
+		if n.Context || n.ParentExited || len(n.Children)+len(n.Warnings) > 0 {
+			groups = append(groups, []*snapshot.Node{n})
+			continue
+		}
+		key := fmt.Sprintf("%q %q %q", n.Command, nodeLabel(n), portList(n.Ports, 0))
+		if i, ok := index[key]; ok {
+			groups[i] = append(groups[i], n)
+			continue
+		}
+		index[key] = len(groups)
+		groups = append(groups, []*snapshot.Node{n})
+	}
+	return groups
+}
+
+// renderTreeLine prints one process, or several alike: what it listens on and
+// its source, unless they are its parent's too, and how many warnings it has.
+// Its name is bold, unlike those of ancestors shown only for context. An
+// exited parent is a remark here, unless a marker above says it already.
+func renderTreeLine(p Printer, alike []*snapshot.Node, lead string, parent *snapshot.Node, marked bool, c treeColors) {
+	n := alike[0]
 	name := n.Command
 	if name == "" {
 		name = "(unknown)"
 	}
-	p.Printf("%s%s%s", c.branch, lead, c.reset)
+	bold, reset := c.bold, c.reset
 	if n.Context {
-		p.Printf("%s (pid %d)\n", name, n.PID)
-		return
+		bold, reset = "", ""
 	}
-	p.Printf("%s%s%s (pid %d)", c.bold, name, c.reset, n.PID)
-	if label := nodeLabel(n); label != "" && label != parentLabel {
+	pids := make([]int, len(alike))
+	for i, a := range alike {
+		pids[i] = a.PID
+	}
+	p.Printf("%s%s%s%s%s%s (pid %s)", c.branch, lead, c.reset, bold, name, reset, joinPIDs(pids))
+	if n.ParentExited && !marked {
+		parent = nil                  // it isn't what started n
+		if lead == "" && n.PPID > 1 { // below another process, it's the adopter's
+			p.Printf("  (parent pid %d exited)", n.PPID)
+		} else {
+			p.Printf("  (parent exited)")
+		}
+	}
+	label := nodeLabel(n)
+	sameSource := parent != nil && label == nodeLabel(parent)
+	// A worker listens where its server does. A service that systemd handed
+	// its socket to has a source of its own, and shows its port again.
+	if len(n.Ports) > 0 && !(sameSource && portList(n.Ports, 0) == portList(parent.Ports, 0)) {
+		p.Printf("  %s", portList(n.Ports, portsShown))
+	}
+	if label != "" && !sameSource {
 		p.Printf("  %s", label)
 	}
 	if len(n.Warnings) > 0 {
@@ -416,7 +594,7 @@ type allHeader struct {
 
 // AllToJSON renders a snapshot as one JSON document: the snapshot's header,
 // then Processes (the main command's JSON for each process), Sources
-// (--summary) or Tree (--summary --tree), then Errors and Notes.
+// (--summary) or Tree (--summary --tree), then HiddenPorts, Errors and Notes.
 func AllToJSON(snap model.Snapshot, view AllView) (string, error) {
 	var b strings.Builder
 	j := NewAllJSONWriter(&b, snap, view)
@@ -492,13 +670,16 @@ func (j *AllJSONWriter) Close(snap model.Snapshot) error {
 	}
 	switch {
 	case j.view == AllSummary:
-		field("Sources", nonNil(snapshot.Summarize(snap.Results)))
+		field("Sources", nonNil(snapshot.Summarize(snap.Results, listsPorts(snap))))
 	case j.view == AllSummaryTree:
-		field("Tree", nonNil(snapshot.Tree(snap.Results)))
+		field("Tree", nonNil(snapshot.Tree(snap.Results, listsPorts(snap))))
 	case j.n == 0:
 		j.write("]")
 	default:
 		j.write("\n  ]")
+	}
+	if len(snap.HiddenPorts) > 0 {
+		field("HiddenPorts", snap.HiddenPorts)
 	}
 	field("Errors", nonNil(snap.Errors))
 	if len(snap.Notes) > 0 {

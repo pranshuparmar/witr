@@ -149,6 +149,11 @@ func TestOnlyLabelsAreColored(t *testing.T) {
 		"all":         func(b *strings.Builder) { RenderAll(b, allSnapshot(), AllOptions{Color: true}) },
 		"all summary": func(b *strings.Builder) { RenderAll(b, allSnapshot(), AllOptions{View: AllSummary, Color: true}) },
 		"all tree":    func(b *strings.Builder) { RenderAll(b, allSnapshot(), AllOptions{View: AllSummaryTree, Color: true}) },
+		"listening": func(b *strings.Builder) {
+			snap := listeningSnapshot()
+			snap.HiddenPorts = []model.ListeningPort{{Port: 22, Protocol: "TCP", Addresses: []string{"::"}, User: "root"}}
+			RenderAll(b, snap, AllOptions{View: AllSummaryTree, Color: true, Access: "sudo"})
+		},
 	} {
 		var b strings.Builder
 		render(&b)

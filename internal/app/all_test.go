@@ -1,6 +1,8 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"math"
 	"reflect"
@@ -218,22 +220,128 @@ func TestSourceTypesCoverDetection(t *testing.T) {
 	}
 }
 
-func TestHiddenListenersNote(t *testing.T) {
-	got := hiddenListenersNote(3, []string{"postgres", "root"})
-	want := "3 listening sockets belong to processes witr can't see (owned by postgres, root); running witr with sudo may include them"
-	if got != want {
+func TestHiddenPortsNote(t *testing.T) {
+	orig := rootLacksPtrace
+	defer func() { rootLacksPtrace = orig }()
+	rootLacksPtrace = func() bool { return false }
+	owned := func(users ...string) (ports []model.ListeningPort) {
+		for i, u := range users {
+			ports = append(ports, model.ListeningPort{Port: i + 1, User: u})
+		}
+		return ports
+	}
+	if got := hiddenPortsNote(owned("root", "postgres", "root")); got != "3 listening ports belong to processes witr can't see (owned by postgres, root); running witr with sudo may include them" {
 		t.Errorf("got %q", got)
 	}
-	if got := hiddenListenersNote(1, nil); got != "1 listening socket belongs to a process witr can't see; running witr with sudo may include them" {
-		t.Errorf("one socket, no owners known: %q", got)
+	if got := hiddenPortsNote(owned("")); got != "1 listening port belongs to a process witr can't see; running witr with sudo may include them" {
+		t.Errorf("one port, no owners known: %q", got)
 	}
 	// Root without CAP_SYS_PTRACE (a container's, by default): sudo can't
 	// help, the capability does.
-	orig := rootLacksPtrace
-	defer func() { rootLacksPtrace = orig }()
 	rootLacksPtrace = func() bool { return true }
-	if got := hiddenListenersNote(1, []string{"postgres"}); got != "1 listening socket belongs to a process witr can't see (owned by postgres); running witr with CAP_SYS_PTRACE may include them" {
+	if got := hiddenPortsNote(owned("postgres")); got != "1 listening port belongs to a process witr can't see (owned by postgres); running witr with CAP_SYS_PTRACE may include them" {
 		t.Errorf("root without CAP_SYS_PTRACE: %q", got)
+	}
+}
+
+func TestSocketsHiddenNote(t *testing.T) {
+	for setting, want := range map[string]string{
+		"security.bsd.see_other_uids": "security.bsd.see_other_uids=0 hides other users' sockets, so what listens on them is missing here; run witr with sudo to include it",
+		"security.bsd.see_jail_proc":  "security.bsd.see_jail_proc=0 hides sockets in jails, so what listens on them is missing here; run witr with sudo to include it",
+	} {
+		if got := socketsHiddenNote(setting); got != want {
+			t.Errorf("got %q", got)
+		}
+	}
+
+	old, oldTable := othersHidden, socketTableHidden
+	defer func() { othersHidden, socketTableHidden = old, oldTable }()
+	socketTableHidden = func() bool { return false } // macOS hides it from an ad-hoc signed go's tests
+	othersHidden = func() string { return "security.bsd.see_other_uids" }
+	cmd := &cobra.Command{Use: "all", RunE: runAll}
+	addAllFlags(cmd)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--listening", "--summary"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	// Elsewhere such a setting (Linux's hidepid) hides processes, not sockets.
+	if got := strings.Contains(out.String(), "hides other users' sockets"); got != (runtime.GOOS == "freebsd") {
+		t.Errorf("the note is FreeBSD's:\n%s", out.String())
+	}
+}
+
+// A port is one entry whatever its sockets, and in a network of its own the
+// owner, whose name would be this machine's, is left out.
+func TestPortsWithoutProcess(t *testing.T) {
+	got := portsWithoutProcess([]model.OpenPort{
+		{Port: 3306, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN", User: "dnsmasq", OwnNetwork: true},
+		{Port: 8080, Protocol: "TCP6", Address: "::", State: "LISTEN", User: "root"},
+		{Port: 8080, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN", User: "root"},
+		{Port: 22, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN", PID: 7},
+		{Port: 22, Protocol: "TCP", Address: "10.0.0.1", State: "ESTABLISHED", RemotePort: 5000, User: "root"},
+		{Port: 68, Protocol: "UDP", Address: "0.0.0.0", State: "OPEN", User: "root"},
+		{Port: 40000, Protocol: "UDP", Address: "0.0.0.0", State: "OPEN", RemotePort: 53, User: "root"},
+	})
+	want := []model.ListeningPort{
+		{Port: 68, Protocol: "UDP", Addresses: []string{"0.0.0.0"}, User: "root"},
+		{Port: 8080, Protocol: "TCP", Addresses: []string{"0.0.0.0", "::"}, User: "root"},
+		{Port: 3306, Protocol: "TCP", Addresses: []string{"0.0.0.0"}, OwnNetwork: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// Hidden ports are listed when everything that listens was asked for. With
+// another filter nobody can say whether theirs match, so a note has to do.
+func TestAllListeningHiddenPorts(t *testing.T) {
+	old, oldPtrace, oldTable := hiddenPorts, rootLacksPtrace, socketTableHidden
+	defer func() { hiddenPorts, rootLacksPtrace, socketTableHidden = old, oldPtrace, oldTable }()
+	socketTableHidden = func() bool { return false } // macOS hides it from an ad-hoc signed go's tests
+	rootLacksPtrace = func() bool { return false }
+	hiddenPorts = func() []model.ListeningPort {
+		return []model.ListeningPort{{Port: 70001, Protocol: "TCP", Addresses: []string{"127.0.0.1"}, User: "postgres"}}
+	}
+	run := func(args ...string) (string, string) {
+		cmd := &cobra.Command{Use: "all", RunE: runAll}
+		addAllFlags(cmd)
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+		return out.String(), errOut.String()
+	}
+	const block = "Not visible : 1 listening port; running witr with sudo may show its process\n  postgres  localhost:70001\n"
+	const note = "1 listening port belongs to a process witr can't see (owned by postgres); running witr with sudo may include them"
+	if out, _ := run("--listening", "--summary"); !strings.Contains(out, block+"\nProcesses   : ") || strings.Contains(out, note) || !strings.Contains(out, ", as far as witr can see\n") {
+		t.Errorf("text should list the port once:\n%s", out)
+	}
+	if out, errOut := run("--listening", "--short"); strings.Contains(out, "70001") || errOut != block {
+		t.Errorf("--short should give it on stderr: %q", errOut)
+	}
+	if out, _ := run("--listening", "--summary", "--user", "witr-nobody"); strings.Contains(out, "70001") || !strings.Contains(out, note) || strings.Contains(out, "as far as") {
+		t.Errorf("with another filter a note has to do:\n%s", out)
+	}
+	for _, view := range [][]string{{"--summary"}, {"--summary", "--tree"}, {"--short"}} {
+		out, _ := run(append(view, "--listening", "--json")...)
+		var doc struct {
+			HiddenPorts []model.ListeningPort
+			Notes       []string
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || !reflect.DeepEqual(doc.HiddenPorts, hiddenPorts()) || !slices.Contains(doc.Notes, note) {
+			t.Errorf("%v: HiddenPorts %+v, Notes %q (%v)", view, doc.HiddenPorts, doc.Notes, err)
+		}
+	}
+	if out, _ := run("--listening", "--summary", "--since", "1m", "--json"); strings.Contains(out, "HiddenPorts") || !strings.Contains(out, "witr can't see") {
+		t.Errorf("filtered JSON should have only the note:\n%s", out)
+	}
+	if out, _ := run("--summary"); strings.Contains(out, "Not visible") {
+		t.Error("without --listening nobody asked for ports")
 	}
 }
 

@@ -473,6 +473,7 @@ func onlyInCommandLines(names []string, listed []target.Candidate) string {
 
 var (
 	capabilitiesField = regexp.MustCompile(`,"Capabilities":\[[^\]]*\]`)
+	portsField        = regexp.MustCompile(`,"(?:Hidden)?Ports":\[(?:\{[^{}]*\},?)+\]`)
 	cmdlineField      = regexp.MustCompile(`"Cmdline":"(?:[^"\\]|\\.)*"`)
 )
 
@@ -710,7 +711,8 @@ func mcpList(args toolArgs) toolAnswer {
 			return answer
 		}
 	}
-	answer.Report = shorten(out.Bytes(), false)
+	// Ports has every port of the report, and what manages each.
+	answer.Report = portsField.ReplaceAll(shorten(out.Bytes(), false), nil)
 	if !args.on("exact") {
 		answer.advise(onlyInCommandLines(args["name"], found))
 	}
@@ -726,7 +728,7 @@ func mcpList(args toolArgs) toolAnswer {
 		})
 		if !filtered {
 			for _, p := range ports {
-				answer.Ports = addPort(answer.Ports, mcpPort{Port: p.Port, Protocol: p.Protocol, Addresses: []string{p.Address},
+				answer.Ports = addPort(answer.Ports, mcpPort{Port: p.Port, Protocol: p.Protocol, Addresses: p.Addresses,
 					OwnNetwork: p.OwnNetwork, User: p.User})
 			}
 		}

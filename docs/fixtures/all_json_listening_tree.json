@@ -1,0 +1,177 @@
+{
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
+  "Hostname": "webbox",
+  "Version": "v0.6.0",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
+  "Total": 26,
+  "Filters": {
+    "Listening": true
+  },
+  "Tree": [
+    {
+      "PID": 1,
+      "Command": "systemd",
+      "Context": true,
+      "Children": [
+        {
+          "PID": 711,
+          "Command": "sshd",
+          "Source": {
+            "Type": "systemd",
+            "Name": "ssh.service"
+          },
+          "Ports": [
+            {
+              "Port": 22,
+              "Protocol": "TCP",
+              "Addresses": [
+                "0.0.0.0",
+                "::"
+              ]
+            }
+          ],
+          "Children": [
+            {
+              "PID": 40122,
+              "Command": "sshd",
+              "Context": true,
+              "Children": [
+                {
+                  "PID": 40140,
+                  "Command": "sshd",
+                  "Context": true,
+                  "Children": [
+                    {
+                      "PID": 40141,
+                      "Command": "bash",
+                      "Context": true,
+                      "Children": [
+                        {
+                          "PID": 8123,
+                          "Command": "python3",
+                          "Source": {
+                            "Type": "ssh",
+                            "Name": "sshd"
+                          },
+                          "Ports": [
+                            {
+                              "Port": 8000,
+                              "Protocol": "TCP",
+                              "Addresses": [
+                                "0.0.0.0"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "PID": 14290,
+                          "Command": "ngrok",
+                          "Source": {
+                            "Type": "ssh",
+                            "Name": "sshd"
+                          },
+                          "Ports": [
+                            {
+                              "Port": 4040,
+                              "Protocol": "TCP",
+                              "Addresses": [
+                                "127.0.0.1"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "PID": 1201,
+          "Command": "nginx",
+          "Source": {
+            "Type": "systemd",
+            "Name": "nginx.service"
+          },
+          "Ports": [
+            {
+              "Port": 80,
+              "Protocol": "TCP",
+              "Addresses": [
+                "0.0.0.0"
+              ]
+            },
+            {
+              "Port": 443,
+              "Protocol": "TCP",
+              "Addresses": [
+                "0.0.0.0"
+              ]
+            }
+          ]
+        },
+        {
+          "PID": 1480,
+          "Command": "dockerd",
+          "Source": {
+            "Type": "systemd",
+            "Name": "docker.service"
+          },
+          "Ports": [
+            {
+              "Port": 2375,
+              "Protocol": "TCP",
+              "Addresses": [
+                "0.0.0.0"
+              ]
+            }
+          ]
+        },
+        {
+          "PID": 2010,
+          "Command": "postgres",
+          "Source": {
+            "Type": "systemd",
+            "Name": "postgresql@16-main.service"
+          },
+          "Ports": [
+            {
+              "Port": 5432,
+              "Protocol": "TCP",
+              "Addresses": [
+                "127.0.0.1"
+              ]
+            }
+          ]
+        },
+        {
+          "PID": 5034,
+          "Command": "PM2 v5.3.1: God",
+          "Context": true,
+          "Children": [
+            {
+              "PID": 14233,
+              "Command": "node",
+              "Source": {
+                "Type": "supervisor",
+                "Name": "pm2"
+              },
+              "Ports": [
+                {
+                  "Port": 5000,
+                  "Protocol": "TCP",
+                  "Addresses": [
+                    "127.0.0.1"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "Errors": []
+}
