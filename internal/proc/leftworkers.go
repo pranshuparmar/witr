@@ -3,10 +3,12 @@
 package proc
 
 import (
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -61,7 +63,7 @@ func markLeftWorkers(chain []model.Process) {
 		if len(workers) == 0 {
 			continue
 		}
-		holders, unknown := listenerHolders(*p, append(workers, parent.PID))
+		holders, unknown := holdersOnce(*p, append(workers, parent.PID))
 		if !p.ParentExited {
 			if slices.Contains(holders, parent.PID) || slices.Contains(unknown, parent.PID) ||
 				!onlyStarts[program] && !forkedApart(*p, parent, holders) {
@@ -75,6 +77,22 @@ func markLeftWorkers(chain []model.Process) {
 		}
 	}
 }
+
+// holdersOnce is listenerHolders, asked once in a run about the same
+// processes: each process below p has p in its own chain, and on macOS every
+// answer takes two runs of lsof.
+func holdersOnce(p model.Process, pids []int) (holders, unknown []int) {
+	key := fmt.Sprint(p.PID, slices.Sorted(slices.Values(pids)))
+	h := knownHolders.Get(key, func() holding {
+		holders, unknown := listenerHolders(p, pids)
+		return holding{holders, unknown}
+	})
+	return slices.Clone(h.holders), h.unknown // the caller takes some out
+}
+
+type holding struct{ holders, unknown []int }
+
+var knownHolders batch.Memo[string, holding]
 
 // forkedApart is forkedBelow; a variable for tests.
 var forkedApart = forkedBelow

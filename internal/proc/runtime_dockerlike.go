@@ -330,6 +330,12 @@ func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
 			cmd.WaitDelay = min(runtimeWaitDelay, 100*time.Millisecond)
 		}
 	}
+	if stop := cmd.Cancel; stop != nil {
+		cmd.Cancel = func() error {
+			awaitScope(cmd.Process.Pid)
+			return stop()
+		}
+	}
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrWaitDelay) { // only after exit status 0
 		err = nil

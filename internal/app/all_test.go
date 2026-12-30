@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -269,6 +271,29 @@ func TestSocketsHiddenNote(t *testing.T) {
 	// Elsewhere such a setting (Linux's hidepid) hides processes, not sockets.
 	if got := strings.Contains(out.String(), "hides other users' sockets"); got != (runtime.GOOS == "freebsd") {
 		t.Errorf("the note is FreeBSD's:\n%s", out.String())
+	}
+}
+
+// FreeBSD's jails with a network of their own keep their sockets out of the
+// list that a user gets.
+func TestVnetHiddenNote(t *testing.T) {
+	old, oldVnet, oldTable := othersHidden, vnetSocketsHidden, socketTableHidden
+	defer func() { othersHidden, vnetSocketsHidden, socketTableHidden = old, oldVnet, oldTable }()
+	socketTableHidden = func() bool { return false }
+	othersHidden = func() string { return "" }
+	for _, hidden := range []bool{true, false} {
+		vnetSocketsHidden = func() bool { return hidden }
+		for _, args := range [][]string{{"--listening", "--summary"}, {"--summary", "--pid", strconv.Itoa(os.Getpid())}} {
+			cmd := &cobra.Command{Use: "all", RunE: runAll}
+			addAllFlags(cmd)
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs(args)
+			_ = cmd.Execute()
+			if got := strings.Contains(out.String(), "Jails with their own network"); got != (hidden && args[0] == "--listening") {
+				t.Errorf("%v, sockets hidden %v: the note is there: %v", args, hidden, got)
+			}
+		}
 	}
 }
 

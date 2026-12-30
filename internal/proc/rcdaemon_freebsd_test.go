@@ -112,11 +112,12 @@ func TestScriptLines(t *testing.T) {
 // what the script has it start tell which process the file names, or nothing.
 func TestDaemonServices(t *testing.T) {
 	oldTable, oldNames, oldExe, oldJail := processTable, processNames, processExe, processJail
-	oldLocks, oldListed := readLockTable, locksListed
+	oldLocks, oldListed, oldParent := readLockTable, locksListed, processParent
 	t.Cleanup(func() {
 		processTable, processNames, processExe, processJail = oldTable, oldNames, oldExe, oldJail
-		readLockTable, locksListed = oldLocks, oldListed
+		readLockTable, locksListed, processParent = oldLocks, oldListed, oldParent
 	})
+	processParent = func(pid int) int { return pid / 100 * 100 }
 	processExe = func(int) string { return "" }
 	processJail = func(pid int) (int, bool) { return 0, true }
 	readLockTable = func() ([]byte, error) { return nil, unix.ENOENT } // before 13.2; TestInUse has the locks
@@ -129,7 +130,7 @@ func TestDaemonServices(t *testing.T) {
 		return hiddenPidfile{path: at(name), svc: svc}
 	}
 	proc := func(name, program, args string) hiddenPidfile { // daemon -p, with procname
-		svc := rcService{name: name, program: program}
+		svc := rcService{name: name, program: program, viaDaemon: true}
 		svc.daemon = daemonCommand("-p "+at(name)+" "+args, nil)
 		return hiddenPidfile{path: at(name), svc: svc}
 	}
@@ -157,6 +158,8 @@ func TestDaemonServices(t *testing.T) {
 	}{
 		{"-P names daemon", []hiddenPidfile{shop}, []running{{0, nc, []string{nc, "-lk", "0.0.0.0", "8088"}}}, map[int]string{100: "shop"}},
 		{"-p names its child", []hiddenPidfile{proc("app", app, app+" serve")}, []running{{0, "a title", []string{app, "serve", "--more"}}}, map[int]string{101: "app"}},
+		{"-p names a script that became another program", []hiddenPidfile{proc("app", app, app)}, []running{{0, app, []string{"/bin/sleep", "60"}}}, map[int]string{101: "app"}},
+		{"what became another program was another's", []hiddenPidfile{proc("app", app, app)}, []running{{0, "/usr/local/bin/other", []string{"/bin/sleep", "60"}}}, nil},
 		{"the file is another user's", []hiddenPidfile{shop}, []running{{1001, nc, []string{nc, "-lk", "0.0.0.0", "8088"}}}, nil},
 		{"a service with a user of its own", []hiddenPidfile{owned(proc("app", app, app), 469)}, []running{{469, "app", []string{app}}}, map[int]string{101: "app"}},
 		{"other arguments than the script's", []hiddenPidfile{shop}, []running{{0, nc, []string{nc, "-lk", "9999"}}}, nil},
@@ -191,7 +194,12 @@ func TestDaemonServices(t *testing.T) {
 			argvs[d], argvs[d+1] = []string{"daemon: " + title + "[" + strconv.Itoa(d+1) + "]"}, r.argv
 		}
 		processTable = func() ([]tableEntry, error) { return table, nil }
-		processNames = func(pid int) (string, []string) { return "", argvs[pid] }
+		processNames = func(pid int) (string, []string) {
+			if pid%100 == 0 {
+				return "daemon", argvs[pid]
+			}
+			return "", argvs[pid]
+		}
 		if got := daemonServices(c.files); !maps.Equal(got, c.want) {
 			t.Errorf("%s: daemonServices = %v, want %v", c.name, got, c.want)
 		}

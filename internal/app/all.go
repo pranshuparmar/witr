@@ -244,6 +244,8 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 		}
 		if setting := othersHidden(); runtime.GOOS == "freebsd" && setting != "" {
 			snap.Notes = append(snap.Notes, socketsHiddenNote(setting))
+		} else if vnetSocketsHidden() {
+			snap.Notes = append(snap.Notes, vnetHiddenNote)
 		}
 	}
 
@@ -429,6 +431,9 @@ func socketTableHiddenNote() string {
 // for tests.
 var othersHidden = procpkg.OthersHiddenSetting
 
+// vnetSocketsHidden is procpkg.VnetSocketsHidden; a variable for tests.
+var vnetSocketsHidden = procpkg.VnetSocketsHidden
+
 // socketsHiddenNote says what --listening misses where FreeBSD's setting hides
 // sockets whole, so that no port of theirs can be listed or counted.
 func socketsHiddenNote(setting string) string {
@@ -438,6 +443,10 @@ func socketsHiddenNote(setting string) string {
 	}
 	return setting + "=0 hides " + whose + ", so what listens on them is missing here; run witr with sudo to include it"
 }
+
+// vnetHiddenNote is for FreeBSD's jails with a network stack of their own
+// (VNET), whose sockets only root can list.
+const vnetHiddenNote = "Jails with their own network (VNET) are running, and what listens in them is missing here; run witr with sudo to include it"
 
 // socketsHiddenCause names why macOS hides the socket tables from witr. The
 // Intel build under Rosetta is restricted however it's signed; otherwise it's

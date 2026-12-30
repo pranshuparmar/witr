@@ -245,8 +245,7 @@ func (svc rcService) started(daemon, child int, pidfile string) bool {
 	for i := range args {
 		args[i].sure = args[i].sure || strings.HasSuffix(args[i].text, pidfile)
 	}
-	_, title := processNames(daemon)
-	told := len(title) > 0 && title[0] == "daemon: "+program+"["+strconv.Itoa(child)+"]"
+	told := daemonTold(daemon, program, child)
 	_, argv := processNames(child)
 	// A script follows its interpreter, and maybe that one's option.
 	given := slices.Contains(argv[:min(len(argv), 3)], program) || processExe(child) == program
@@ -259,6 +258,34 @@ func (svc rcService) started(daemon, child int, pidfile string) bool {
 		})
 	}
 	return !given || hasSureWords(argv, args)
+}
+
+// daemonTold reports whether daemon, a daemon(8), says in its title that it
+// started program as child.
+func daemonTold(daemon int, program string, child int) bool {
+	_, title := processNames(daemon)
+	return len(title) > 0 && title[0] == "daemon: "+program+"["+strconv.Itoa(child)+"]"
+}
+
+// processParent is ParentPID; a variable for tests.
+var processParent = ParentPID
+
+// daemonStarted reports whether pid is what a daemon(8) started as the program
+// that svc's script names. A script that ends in exec has become another
+// program by then, and one that runs under an interpreter which its rc.d script
+// doesn't mention has that one's name. An interpreter's own arguments would
+// have to tell which of its programs it runs (started).
+func (svc rcService) daemonStarted(pid int) bool {
+	program := svc.program
+	if len(svc.daemon.command) > 0 {
+		program = svc.daemon.command[0].text
+	}
+	if !svc.viaDaemon || program == "" || RunsAnything(program) {
+		return false
+	}
+	parent := processParent(pid)
+	comm, _ := processNames(parent)
+	return comm == "daemon" && daemonTold(parent, program, pid)
 }
 
 func hasSureWords(argv []string, words []rcWord) bool {

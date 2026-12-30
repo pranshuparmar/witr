@@ -663,11 +663,16 @@ var processNames = func(pid int) (comm string, argv []string) {
 // belong to anything by now, and a service's user can write any PID into its
 // own. For a script, the interpreter must be running it, or have been given a
 // title that names the service (retitled). An rc.d script that names no
-// program is taken to start one named after itself.
+// program is taken to start one named after itself. What daemon(8) started for
+// the script stays the service whatever it runs by now (daemonStarted).
 func runsService(pid int, svc rcService) bool {
 	if !inServiceJail(pid, svc) {
 		return false
 	}
+	return runsProgram(pid, svc) || svc.daemonStarted(pid)
+}
+
+func runsProgram(pid int, svc rcService) bool {
 	comm, argv := processNames(pid)
 	arg0 := ""
 	if len(argv) > 0 {

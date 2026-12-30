@@ -7,6 +7,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -15,20 +16,13 @@ import (
 // root to read, and forkedBelow answers for it without them. A variable for
 // tests.
 var listenerHolders = func(p model.Process, pids []int) (holders, unknown []int) {
-	list := []string{strconv.Itoa(p.PID)}
+	all := []int{p.PID}
 	for _, pid := range pids {
 		if pid != 1 {
-			list = append(list, strconv.Itoa(pid))
+			all = append(all, pid)
 		}
 	}
-	sockets := make(map[string][]int)
-	for _, which := range [][]string{{"-iTCP", "-sTCP:LISTEN"}, {"-iUDP"}} {
-		// lsof fails when one of the processes has no such socket, and still
-		// lists the others'.
-		out, _ := toolCommand("lsof", append([]string{"-a", "-p", strings.Join(list, ","), "-n", "-P", "-F", "pfdn"}, which...)...).Output()
-		addListeners(sockets, which[0], string(out))
-	}
-	for _, group := range sockets {
+	for _, group := range listenersOf(all) {
 		if !slices.Contains(group, p.PID) {
 			continue
 		}
@@ -40,6 +34,30 @@ var listenerHolders = func(p model.Process, pids []int) (holders, unknown []int)
 	}
 	return holders, nil
 }
+
+// listenersOf is the listening TCP and UDP sockets of pids, each with those
+// that hold it. A run asks once for the workers of one server, which each ask
+// about all of them.
+func listenersOf(pids []int) map[string][]int {
+	slices.Sort(pids)
+	list := make([]string, len(pids))
+	for i, pid := range pids {
+		list[i] = strconv.Itoa(pid)
+	}
+	of := strings.Join(list, ",")
+	return knownListeners.Get(of, func() map[string][]int {
+		sockets := make(map[string][]int)
+		for _, which := range [][]string{{"-iTCP", "-sTCP:LISTEN"}, {"-iUDP"}} {
+			// lsof fails when one of the processes has no such socket, and
+			// still lists the others'.
+			out, _ := toolCommand("lsof", append([]string{"-a", "-p", of, "-n", "-P", "-F", "pfdn"}, which...)...).Output()
+			addListeners(sockets, which[0], string(out))
+		}
+		return sockets
+	})
+}
+
+var knownListeners batch.Memo[string, map[string][]int]
 
 // addListeners adds the processes in `lsof -F pfdn` output to the sockets they
 // hold, keyed by the socket's kernel address (lsof's DEVICE). A socket with a

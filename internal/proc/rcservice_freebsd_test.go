@@ -121,14 +121,25 @@ func TestRunsService(t *testing.T) {
 		14: {"perl", []string{"other: idle"}},
 		15: {"sh", []string{"amavisd (master)"}},
 		16: {"perl", []string{"perl"}},
+		// daemon(8) names what it started, and as which PID.
+		20: {"daemon", []string{"daemon: /usr/local/sbin/shopsrv[21]"}},
+		21: {"sleep", []string{"/bin/sleep", "5000"}}, // the script ended in exec
+		22: {"sh", []string{"/bin/sh", "/usr/local/sbin/shopsrv"}},
+		23: {"daemon", []string{"daemon: /usr/local/bin/node[24]"}},
+		24: {"other", []string{"other"}},
+		25: {"fake", []string{"daemon: /usr/local/sbin/shopsrv[26]"}},
+		26: {"sleep", []string{"sleep", "5"}},
 	}
-	old, oldJail := processNames, processJail
-	t.Cleanup(func() { processNames, processJail = old, oldJail })
+	parents := map[int]int{21: 20, 22: 20, 24: 23, 26: 25}
+	old, oldJail, oldParent := processNames, processJail, processParent
+	t.Cleanup(func() { processNames, processJail, processParent = old, oldJail, oldParent })
+	processParent = func(pid int) int { return parents[pid] }
 	processNames = func(pid int) (string, []string) { return procs[pid].comm, procs[pid].argv }
 	processJail = func(int) (int, bool) { return 0, true }
 
 	nginx := rcService{name: "nginx", program: "/usr/local/sbin/nginx"}
 	svd := rcService{name: "sv", program: "/usr/local/bin/svd", interp: "/usr/local/bin/python3.11"}
+	shop := rcService{name: "shop", program: "/usr/local/sbin/shopsrv", viaDaemon: true}
 	amavisd := rcService{name: "amavisd", program: "/usr/local/sbin/amavisd", interp: "/usr/local/bin/perl"}
 	for _, c := range []struct {
 		pid  int
@@ -156,6 +167,12 @@ func TestRunsService(t *testing.T) {
 		{14, amavisd, false},
 		{15, amavisd, false},
 		{16, amavisd, false},
+		{21, shop, true},
+		{22, shop, false}, // another child of that daemon's
+		{26, shop, false}, // only daemon(8) counts
+		{21, rcService{name: "shop", program: "/usr/local/sbin/shopsrv"}, false}, // its script doesn't use daemon
+		{21, rcService{name: "bill", program: "/usr/local/sbin/billsrv", viaDaemon: true}, false},
+		{24, rcService{name: "app", program: "/usr/local/bin/node", viaDaemon: true}, false}, // node could run anything
 	} {
 		if got := runsService(c.pid, c.svc); got != c.want {
 			t.Errorf("runsService(%d %q, %+v) = %v, want %v", c.pid, procs[c.pid].argv, c.svc, got, c.want)
