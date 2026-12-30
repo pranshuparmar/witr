@@ -1,19 +1,19 @@
-[94mTarget[0m      : ngrok
+[38;5;67mTarget[0m      : ngrok
 
-[94mProcess[0m     : [92mngrok[0m ([90mpid 14290[0m)
-[94mMatched[0m     : by 5000 on its command line
-[94mUser[0m        : deploy
-[94mCommand[0m     : ngrok http 5000
-[95mStarted[0m     : 50 min ago (Wed 2026-12-23 10:02:49 +00:00)
+[38;5;67mProcess[0m     : [1mngrok[0m (pid 14290)
+[38;5;67mMatched[0m     : by 5000 on its command line
+[38;5;67mUser[0m        : deploy
+[38;5;67mCommand[0m     : ngrok http 5000
+[38;5;134mStarted[0m     : 50 min ago (Wed 2026-12-23 10:02:49 +00:00)
 
-[95mWhy It Exists[0m :
-  systemd[0m ([90mpid 1[0m) [95m→[0m sshd[0m ([90mpid 711[0m) [95m→[0m sshd[0m ([90mpid 40122[0m) [95m→[0m sshd[0m ([90mpid 40140[0m) [95m→[0m bash[0m ([90mpid 40141[0m) [95m→[0m [92mngrok[0m ([90mpid 14290[0m)
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m sshd[0m (pid 711) [38;5;134m→[0m sshd[0m (pid 40122) [38;5;134m→[0m sshd[0m (pid 40140) [38;5;134m→[0m bash[0m (pid 40141) [38;5;134m→[0m [1mngrok[0m (pid 14290)
 
-[96mSource[0m      : sshd (ssh)
-[96mDescription[0m : SSH session from 203.0.113.24 (deploy@pts/0)
+[38;5;31mSource[0m      : sshd (ssh)
+[38;5;31mDescription[0m : SSH session from 203.0.113.24 (deploy@pts/0)
 
-[96mWorking Dir[0m : /home/deploy
-[92mSockets[0m     : 127.0.0.1:4040 (TCP | LISTENING)
+[38;5;31mWorking Dir[0m : /home/deploy
+[38;5;28mSockets[0m     : 127.0.0.1:4040 (TCP | LISTENING)
 
 Did you mean:
   witr --port 5000    node (pid 14233) uses port 5000

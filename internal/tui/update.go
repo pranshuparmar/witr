@@ -1009,6 +1009,9 @@ func (m MainModel) handleProcessListError(err error) (tea.Model, tea.Cmd) {
 	return m.handleListError(err)
 }
 
+// done says in the status line what an action did.
+func (m *MainModel) done(msg string) { m.statusMsg, m.doneMsg = msg, msg }
+
 // handleError shows a failed read for the detail view, and goes back to the
 // list it was opened from.
 func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
@@ -1017,7 +1020,7 @@ func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
 	m.statusMsg = fmt.Sprintf("Error: %v", msg)
 	var exited exitedError
 	if errors.As(msg, &exited) {
-		m.statusMsg = exited.Error()
+		m.done(exited.Error())
 	}
 	return m, m.refreshProcesses()
 }
@@ -1669,7 +1672,7 @@ func (m MainModel) handleActionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				if err := setNice(t.PID, val); err != nil {
 					m.statusMsg = fmt.Sprintf("Renice failed: %v", err)
 				} else {
-					m.statusMsg = reniceDone(actionTargetLabel(t), val)
+					m.done(reniceDone(actionTargetLabel(t), val))
 					m.closeAction()
 					cmd := m.refreshDetailAfterAction(t.PID)
 					return m, cmd
@@ -1803,7 +1806,7 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 		m.statusMsg = fmt.Sprintf("Error: %v", err)
 		return m, nil
 	}
-	m.statusMsg = actionDone(action, actionTargetLabel(t))
+	m.done(actionDone(action, actionTargetLabel(t)))
 	if action == actionKill || action == actionTerm {
 		// The process is gone, so leave its detail view for the list.
 		m.closeDetail()
@@ -1970,16 +1973,20 @@ func (m MainModel) handlePaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleBackground switches the palette to the terminal's background, light
-// or dark, and redraws what was drawn with the other one.
+// handleBackground fits the palette to the terminal's background and redraws
+// what was drawn with the one before.
 func (m MainModel) handleBackground(msg tea.BackgroundColorMsg) (tea.Model, tea.Cmd) {
-	setTheme(msg.IsDark())
-	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput} {
+	if msg.Color == nil {
+		return m, nil
+	}
+	setTheme(msg.Color)
+	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput, &m.downInput} {
 		in.PromptStyle = promptStyle
 		in.PlaceholderStyle = placeholderStyle
 	}
 	m.reniceInput.PlaceholderStyle = placeholderStyle
 	m.rerenderTree()
+	m.updateDetailViewport()
 	m.updateEnvViewport()
 	return m, nil
 }

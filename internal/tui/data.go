@@ -1083,6 +1083,7 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 }
 
 func (m *MainModel) updateDetailViewport() {
+	useReportColors()
 	var b strings.Builder
 	switch {
 	case m.selectedDetail != nil:
@@ -1136,7 +1137,7 @@ func (m *MainModel) updateEnvViewport() {
 		case res.Process.EnvHidden != "":
 			msg = "Can't read the environment: " + res.Process.EnvHidden + "."
 		}
-		dimStyle := lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
+		dimStyle := lipgloss.NewStyle().Foreground(colorMuted)
 		fmt.Fprintf(&b, "%s\n", dimStyle.Render(msg))
 	}
 
@@ -1303,13 +1304,13 @@ func (m *MainModel) rerenderTree() {
 func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process) {
 	var b strings.Builder
 
-	magenta := lipgloss.NewStyle().Foreground(colorTreeConn)
-	green := lipgloss.NewStyle().Foreground(colorTreeTarget)
+	magenta := lipgloss.NewStyle().Foreground(colorTreeConn).Bold(basicColors && !noColor)
+	target := lipgloss.NewStyle().Foreground(colorTreeTarget).Bold(basicColors)
 	highlight := lipgloss.NewStyle().
 		Background(colorSelectBg).
 		Foreground(colorSelectFg).
 		Reverse(basicColors)
-	dim := lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
+	dim := lipgloss.NewStyle().Foreground(colorMuted)
 	sectionLabel := lipgloss.NewStyle().Foreground(colorSectionLabel).Bold(true)
 
 	// Each line of the tree takes one row of the pane, as m.treeRows maps
@@ -1375,7 +1376,7 @@ func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process
 		if idx == m.treeCursor {
 			text = highlight.Render(text)
 		} else if i == len(ancestry)-1 {
-			text = green.Render(text)
+			text = target.Render(text)
 		}
 		line(prefix + text)
 		rows = append(rows, idx)

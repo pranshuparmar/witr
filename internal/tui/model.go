@@ -29,6 +29,7 @@ var (
 	activeTabStyle     lipgloss.Style
 	inactiveTabStyle   lipgloss.Style
 	errorStyle         lipgloss.Style
+	doneStyle          lipgloss.Style
 	actionMenuStyle    lipgloss.Style
 	confirmStyle       lipgloss.Style
 	actionTargetStyle  lipgloss.Style
@@ -53,6 +54,7 @@ func buildStyles() {
 		Bold(true).
 		Foreground(colorBrandFg).
 		Background(colorBrandBg).
+		Reverse(basicColors && !noColor).
 		Padding(0, 1)
 
 	tableHeaderStyle = lipgloss.NewStyle().
@@ -66,28 +68,30 @@ func buildStyles() {
 		Foreground(colorAccent).
 		Bold(true)
 
-	placeholderStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
+	placeholderStyle = lipgloss.NewStyle().Foreground(colorMuted)
 
 	// noteStyle is a note above the footer, wrapped onto up to maxNoteLines
 	// lines (the Locks table gives up the rows it takes) and cut past them.
-	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors).PaddingLeft(1).MaxHeight(maxNoteLines)
+	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).PaddingLeft(1).MaxHeight(maxNoteLines)
 
 	// The layout reserves one line for the footer: text that doesn't fit is
 	// cut rather than wrapped onto a second line.
 	footerStyle = lipgloss.NewStyle().
 		Foreground(colorMuted).
-		Faint(basicColors).
 		Border(lipgloss.NormalBorder(), true, false, false, false).
 		BorderForeground(colorBorderDim).
 		Padding(0, 1).
 		Width(100).
 		MaxHeight(2)
 
+	// Many terminals draw bold text in the bright color, which turns black on
+	// the basic green into grey.
+	badgeBold := !basicColors || noColor
 	activeTabStyle = lipgloss.NewStyle().
 		Foreground(colorOnAccent).
 		Background(colorGreenBg).
 		Padding(0, 1).
-		Bold(true)
+		Bold(badgeBold)
 
 	inactiveTabStyle = lipgloss.NewStyle().
 		Foreground(colorOnAccent).
@@ -96,6 +100,10 @@ func buildStyles() {
 
 	errorStyle = lipgloss.NewStyle().
 		Foreground(colorError).
+		Bold(true)
+
+	doneStyle = lipgloss.NewStyle().
+		Foreground(colorTreeTarget).
 		Bold(true)
 
 	actionMenuStyle = lipgloss.NewStyle().
@@ -117,7 +125,7 @@ func buildStyles() {
 		Background(colorGreenBg).
 		Foreground(colorOnAccent).
 		Padding(0, 1).
-		Bold(true)
+		Bold(badgeBold)
 
 	spacerStyle = lipgloss.NewStyle().Height(1)
 	paddedStyle = lipgloss.NewStyle().PaddingLeft(1)
@@ -227,6 +235,7 @@ type MainModel struct {
 	downHeight         int       // the height its table was last given
 	selectedEnding     *model.Ending
 	statusMsg          string // transient status/error message shown in status line
+	doneMsg            string // the last status that says what was done, so no error
 	helpOpen           bool   // the help covers the screen
 	helpTop            int    // the help's first line in view
 	width              int
@@ -475,8 +484,7 @@ func (m *MainModel) syncTableStyles() {
 	}
 	m.stylesFor = want
 
-	active := tableHeaderStyle.BorderForeground(colorAccent)
-	dim := tableHeaderStyle.BorderForeground(colorBorderDim)
+	active, dim := focusRule(tableHeaderStyle, true), focusRule(tableHeaderStyle, false)
 	list, side := cachedTableStyles, cachedTableStyles
 	list.Header, side.Header = active, dim
 	if m.listFocus == focusSide {
@@ -492,6 +500,9 @@ func (m *MainModel) syncTableStyles() {
 
 func Start(version string, targets []model.Target, exact bool) error {
 	limitProcs()
+	if bg := consoleBackground(); bg != nil {
+		setTheme(bg)
+	}
 	p := tea.NewProgram(InitialModel(version).withTargets(targets, exact), tea.WithColorProfile(renderProfile(colorProfile)))
 	stop := quitOnHangup(p)
 	_, err := p.Run()

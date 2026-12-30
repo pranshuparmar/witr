@@ -1,9 +1,9 @@
-[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
+[38;5;67mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
 
-[96m----- [pid: 14233] -----[0m
-[94mProcess[0m     : [92mnode[0m ([90mpid 14233[0m)
-[94mCommand[0m     : node /srv/expense-manager/index.js
-[94mEnvironment[0m :
+[38;5;31m----- [pid: 14233] -----[0m
+[38;5;67mProcess[0m     : [1mnode[0m (pid 14233)
+[38;5;67mCommand[0m     : node /srv/expense-manager/index.js
+[38;5;67mEnvironment[0m :
   NODE_ENV=production
   PORT=5000
   PM2_HOME=/home/deploy/.pm2
@@ -13,4 +13,4 @@
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   PWD=/srv/expense-manager
 
-[94mProcesses[0m   : 1 of 26 match
+[38;5;67mProcesses[0m   : 1 of 26 match

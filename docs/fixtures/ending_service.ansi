@@ -1,21 +1,21 @@
-[94mTarget[0m      : certbot
+[38;5;67mTarget[0m      : certbot
 
-[94mNot Running[0m : [92mcertbot.service[0m [91m[failed][0m
-[94mDescription[0m : Certbot
-[94mCommand[0m     : /usr/bin/python3 /usr/bin/certbot -q renew --no-random-sleep-on-renew
-[95mStarted[0m     : 5 hours ago (Wed 2026-12-23 05:12:36 +00:00)
-[95mEnded[0m       : 5 hours ago (Wed 2026-12-23 05:12:39 +00:00), after 3.4 s
+[38;5;67mNot Running[0m : [1mcertbot.service [failed][0m
+[38;5;67mDescription[0m : Certbot
+[38;5;67mCommand[0m     : /usr/bin/python3 /usr/bin/certbot -q renew --no-random-sleep-on-renew
+[38;5;134mStarted[0m     : 5 hours ago (Wed 2026-12-23 05:12:36 +00:00)
+[38;5;134mEnded[0m       : 5 hours ago (Wed 2026-12-23 05:12:39 +00:00), after 3.4 s
 
-[95mWhy It Isn't Running[0m :
-  nginx ([90mpid 1201[0m) holds port 80[0m [95m→[0m certbot ([90mpid 21877[0m) [91mexited with code 1[0m
+[38;5;134mWhy It Isn't Running[0m :
+  nginx (pid 1201) holds port 80[0m [38;5;134m→[0m certbot (pid 21877) [1mexited with code 1[0m
 
-[96mSource[0m      : certbot.service (systemd)
-[96mUnit File[0m   : /lib/systemd/system/certbot.service
-[96mStarts[0m      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
-[96mLogs[0m        : journalctl -u certbot.service
+[38;5;31mSource[0m      : certbot.service (systemd)
+[38;5;31mUnit File[0m   : /lib/systemd/system/certbot.service
+[38;5;31mStarts[0m      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
+[38;5;31mLogs[0m        : journalctl -u certbot.service
 
-[96mLast Output[0m :
+[38;5;31mLast Output[0m :
   Failed to renew certificate webbox.example.com with error: Could not bind TCP port 80 because it is already in use by another process on this system (such as a web server). Please stop the program in question and then try again.
-  [90m…[0m
+  …
     /etc/letsencrypt/live/webbox.example.com/fullchain.pem (failure)
   1 renew failure(s), 0 parse failure(s)

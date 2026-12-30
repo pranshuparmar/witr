@@ -45,7 +45,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 	proc.Cmdline = CommandLine(proc.Cmdline)
 
 	if colorEnabled {
-		out.Printf("%sProcess%s     : %s%s%s (%spid %d%s)\n", ColorBlue, ColorReset, ColorGreen, proc.Command, ColorReset, ColorDim, proc.PID, ColorReset)
+		out.Printf("%sProcess%s     : %s%s%s (pid %d)\n", ColorBlue, ColorReset, ColorBold, proc.Command, ColorReset, proc.PID)
 		printAlsoMatched(out, r, colorEnabled)
 		if proc.Cmdline != "" {
 			out.Printf("%sCommand%s     : %s\n", ColorBlue, ColorReset, proc.Cmdline)
@@ -64,7 +64,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 
 	if len(r.Warnings) == 0 {
 		if colorEnabled {
-			out.Printf("%sWarnings%s    : %sNo warnings.%s\n", ColorRed, ColorReset, ColorGreen, ColorReset)
+			out.Printf("%sWarnings%s    : No warnings.\n", ColorRed, ColorReset)
 		} else {
 			out.Println("Warnings    : No warnings.")
 		}
@@ -93,7 +93,7 @@ func printNotes(p Printer, notes []string, colorEnabled bool) {
 	}
 	line := SanitizeTerminalLine(strings.Join(notes, ", "))
 	if colorEnabled {
-		p.Printf("%sNotes%s       : %s\n", ColorDimYellow, ColorReset, line)
+		p.Printf("%sNotes%s       : %s\n", ColorYellow, ColorReset, line)
 	} else {
 		p.Printf("Notes       : %s\n", line)
 	}
@@ -168,16 +168,15 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	proc.GitRepo = SanitizeTerminal(proc.GitRepo)
 	proc.GitBranch = SanitizeTerminal(proc.GitBranch)
 	if colorEnabled {
-		out.Printf("%sProcess%s     : %s%s%s (%spid %d%s)", ColorBlue, ColorReset, ColorGreen, proc.Command, ColorReset, ColorDim, proc.PID, ColorReset)
+		out.Printf("%sProcess%s     : %s%s%s (pid %d)", ColorBlue, ColorReset, ColorBold, proc.Command, ColorReset, proc.PID)
 	} else {
 		out.Printf("Process     : %s (pid %d)", proc.Command, proc.PID)
 	}
 	// Health status
 	if proc.Health != "" && proc.Health != "healthy" {
 		health := SanitizeTerminal(proc.Health)
-		healthColor := ColorRed
 		if colorEnabled {
-			out.Printf(" %s[%s]%s", healthColor, health, ColorReset)
+			out.Printf(" %s[%s]%s", ColorBold, health, ColorReset)
 		} else {
 			out.Printf(" [%s]", health)
 		}
@@ -294,14 +293,14 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		for i, p := range r.Ancestry {
 			name := SanitizeTerminal(ChainName(p))
 			if gap := ParentGap(r.Ancestry, i); gap != "" {
-				out.Printf("%s%s%s %s→%s ", ColorDimYellow, gap, ColorReset, ColorMagenta, ColorReset)
+				out.Printf("%s%s%s %s→%s ", ColorBold, gap, ColorReset, ColorMagenta, ColorReset)
 			}
 
-			nameColor := ansiString("")
+			bold := ansiString("")
 			if i == len(r.Ancestry)-1 {
-				nameColor = ColorGreen
+				bold = ColorBold
 			}
-			out.Printf("%s%s%s (%spid %d%s)", nameColor, name, ColorReset, ColorDim, p.PID, ColorReset)
+			out.Printf("%s%s%s (pid %d)", bold, name, ColorReset, p.PID)
 			if i < len(r.Ancestry)-1 {
 				out.Printf(" %s\u2192%s ", ColorMagenta, ColorReset)
 			}
@@ -378,7 +377,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			}
 			label := formatDetailLabel(key)
 			if colorEnabled {
-				out.Printf("%s%s%s : %s\n", ColorDim, label, ColorReset, SanitizeTerminal(val))
+				out.Printf("%s%s%s : %s\n", ColorCyan, label, ColorReset, SanitizeTerminal(val))
 			} else {
 				out.Printf("%s : %s\n", label, SanitizeTerminal(val))
 			}
@@ -469,7 +468,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		if r.ResourceContext != nil {
 			if colorEnabled {
 				if r.ResourceContext.CPUUsage > 70 {
-					out.Printf("%sCPU (avg)%s   : %s%.1f%%%s\n", ColorRed, ColorReset, ColorDimYellow, r.ResourceContext.CPUUsage, ColorReset)
+					out.Printf("%sCPU (avg)%s   : %s%.1f%%%s\n", ColorRed, ColorReset, ColorBold, r.ResourceContext.CPUUsage, ColorReset)
 				} else {
 					out.Printf("%sCPU (avg)%s   : %.1f%%\n", ColorGreen, ColorReset, r.ResourceContext.CPUUsage)
 				}
@@ -483,7 +482,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 					held = "sleep"
 				}
 				if colorEnabled {
-					out.Printf("%sEnergy%s      : %sPreventing %s%s\n", ColorRed, ColorReset, ColorDimYellow, held, ColorReset)
+					out.Printf("%sEnergy%s      : %sPreventing %s%s\n", ColorRed, ColorReset, ColorBold, held, ColorReset)
 				} else {
 					out.Printf("Energy      : Preventing %s\n", held)
 				}
@@ -492,7 +491,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			if r.ResourceContext.ThermalState != "" {
 				thermalState := SanitizeTerminal(r.ResourceContext.ThermalState)
 				if colorEnabled {
-					out.Printf("%sThermal%s     : %s%s%s\n", ColorRed, ColorReset, ColorDimYellow, thermalState, ColorReset)
+					out.Printf("%sThermal%s     : %s%s%s\n", ColorRed, ColorReset, ColorBold, thermalState, ColorReset)
 				} else {
 					out.Printf("Thermal     : %s\n", thermalState)
 				}
@@ -569,7 +568,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 				usagePercent := float64(r.FileContext.OpenFiles) / float64(r.FileContext.FileLimit) * 100
 				if colorEnabled {
 					if usagePercent > 80 {
-						out.Printf("\n%sOpen Files%s  : %s%d of %d (%.0f%%)%s\n", ColorRed, ColorReset, ColorDimYellow, r.FileContext.OpenFiles, r.FileContext.FileLimit, usagePercent, ColorReset)
+						out.Printf("\n%sOpen Files%s  : %s%d of %d (%.0f%%)%s\n", ColorRed, ColorReset, ColorBold, r.FileContext.OpenFiles, r.FileContext.FileLimit, usagePercent, ColorReset)
 					} else {
 						out.Printf("\n%sOpen Files%s  : %d of %d (%.0f%%)\n", ColorGreen, ColorReset, r.FileContext.OpenFiles, r.FileContext.FileLimit, usagePercent)
 					}
@@ -675,7 +674,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 					out.Printf("              %s\n", explanation)
 				}
 				if workaround != "" {
-					out.Printf("              %s%s%s\n", ColorDimYellow, workaround, ColorReset)
+					out.Printf("              %s%s%s\n", ColorBold, workaround, ColorReset)
 				}
 			} else {
 				out.Printf("Socket      : %s\n", state)

@@ -1,7 +1,7 @@
 no running process or service named "download"
 
 1 process mentions it on its command line:
-  systemd[0m ([90mpid 1[0m)[95m → [0m[92munattended-upgr[0m ([90mpid 33871[0m)
+  systemd[0m (pid 1)[38;5;134m → [0m[1munattended-upgr[0m (pid 33871)
     …n/python3 /usr/bin/unattended-upgrade --download-only
 
 If that's what you mean, run:

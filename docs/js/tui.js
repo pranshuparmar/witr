@@ -136,6 +136,7 @@ export class TUI {
     this.fileArg = '';            // the file exactFile means, as given
     this.procIdx = 0;             // the process list's cursor row, kept when its process goes
     this.statusMsg = '';
+    this.doneMsg = '';            // the last status that says what was done
     this.helpOpen = false;
     this.detail = null;
     this.actionMenuOpen = false;
@@ -899,6 +900,11 @@ export class TUI {
     this.actionMenuOpen = true;
   }
 
+  // done: what an action did, which isn't drawn as an error.
+  _done(msg) { this.statusMsg = msg; this.doneMsg = msg; }
+
+  _statusClass() { return this.statusMsg === this.doneMsg ? 'done' : 'err'; }
+
   // closeAction.
   _closeAction() {
     this.actionMenuOpen = false;
@@ -962,11 +968,11 @@ export class TUI {
       else if (action === 'resume') exits = stopped && !!p._termHeld;
     }
     if (ends && stopped && !exits) Object.defineProperty(p, '_termHeld', { value: true, configurable: true, enumerable: false });
-    this.statusMsg = `Signal sent to ${targetLabel(t)}`;
+    this._done(`Signal sent to ${targetLabel(t)}`);
     if (exits) {
       // refreshDetailAfterAction finds the process gone (exitedError).
       const d = this.detail;
-      if (action !== 'kill' && action !== 'term' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this.statusMsg = `${targetLabel(t)} has exited`;
+      if (action !== 'kill' && action !== 'term' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this._done(`${targetLabel(t)} has exited`);
       this._exit(t.pid);
     } else if (action === 'pause' || action === 'resume') {
       setStopped(p, action === 'pause');
@@ -997,7 +1003,7 @@ export class TUI {
         this.statusMsg = `Renice failed: renice PID ${t.pid} to ${val} failed: ${perr}`;
       } else {
         p.nice = val;
-        this.statusMsg = `${targetLabel(t)} reniced to ${val}`;
+        this._done(`${targetLabel(t)} reniced to ${val}`);
         this._closeAction();
         this._refreshDetail(t.pid);
         return;
@@ -1323,7 +1329,7 @@ export class TUI {
 
     let status = STATUS_NAV;
     let statusClass = '';
-    if (this.statusMsg) { status = this.statusMsg; statusClass = ' err'; }
+    if (this.statusMsg) { status = this.statusMsg; statusClass = ` ${this._statusClass()}`; }
     if (this.inputs[t].focus) { status = STATUS_SEARCH; statusClass = ''; }
 
     let main;
@@ -1558,7 +1564,7 @@ export class TUI {
         `<div class="tui-pane tui-pane-env divider${envFocus ? ' focus' : ''}" data-act="pane" data-pane="env"><div class="tui-hdr${envFocus ? ' accent' : ''}" data-arrows="env" data-base="Environment Variables">Environment Variables</div>` +
         `<div class="tui-body-scroll" data-scroll="env"><pre>${env}</pre></div></div>`;
       if (this._acting() && this.actionTarget) [footClass, foot] = this._actionFooter();
-      else if (this.statusMsg) { footClass = 'err'; foot = esc(this.statusMsg); }
+      else if (this.statusMsg) { footClass = this._statusClass(); foot = esc(this.statusMsg); }
       else foot = this._listFooter('a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll | ?: Keys');
     }
     return `

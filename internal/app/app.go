@@ -1289,9 +1289,7 @@ func printContainerMultiMatch(outp output.Printer, matches []*model.ContainerMat
 		ports := output.SanitizeTerminal(m.Ports)
 		runtime := output.SanitizeTerminal(m.Runtime)
 		if colorEnabled {
-			outp.Printf("[%d] %s%s%s (%s%s%s)\n",
-				i+1, output.ColorGreen, name, output.ColorReset,
-				output.ColorDim, runtime, output.ColorReset)
+			outp.Printf("[%d] %s%s%s (%s)\n", i+1, output.ColorBold, name, output.ColorReset, runtime)
 		} else {
 			outp.Printf("[%d] %s (%s)\n", i+1, name, runtime)
 		}

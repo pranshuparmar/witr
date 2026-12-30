@@ -27,7 +27,7 @@ func PrintTree(w io.Writer, chain []model.Process, children []model.Process, col
 		if gap := ParentGap(chain, i); gap != "" {
 			branch()
 			if colorEnabled {
-				p.Printf("%s%s%s\n", ColorDimYellow, gap, ColorReset)
+				p.Printf("%s%s%s\n", ColorBold, gap, ColorReset)
 			} else {
 				p.Printf("%s\n", gap)
 			}
@@ -35,11 +35,11 @@ func PrintTree(w io.Writer, chain []model.Process, children []model.Process, col
 		branch()
 
 		if colorEnabled {
-			cmdColor := ansiString("")
+			bold := ansiString("")
 			if i == len(chain)-1 {
-				cmdColor = ColorGreen
+				bold = ColorBold
 			}
-			p.Printf("%s%s%s (%spid %d%s)\n", cmdColor, ChainName(proc), ColorReset, ColorDim, proc.PID, ColorReset)
+			p.Printf("%s%s%s (pid %d)\n", bold, ChainName(proc), ColorReset, proc.PID)
 		} else {
 			p.Printf("%s (pid %d)\n", ChainName(proc), proc.PID)
 		}
@@ -71,7 +71,7 @@ func PrintTree(w io.Writer, chain []model.Process, children []model.Process, col
 		}
 
 		if colorEnabled {
-			p.Printf("%s%s%s%s%s (%spid %d%s)\n", baseIndent, ColorMagenta, connector, ColorReset, ChainName(child), ColorDim, child.PID, ColorReset)
+			p.Printf("%s%s%s%s%s (pid %d)\n", baseIndent, ColorMagenta, connector, ColorReset, ChainName(child), child.PID)
 		} else {
 			p.Printf("%s%s%s (pid %d)\n", baseIndent, connector, ChainName(child), child.PID)
 		}

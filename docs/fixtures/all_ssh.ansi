@@ -1,4 +1,4 @@
-systemd[0m ([90mpid 1[0m)[95m → [0m[93m? (original parent exited)[0m[95m → [0mrsync[0m ([90mpid 27310[0m)[95m → [0m[92mssh[0m ([90mpid 27311[0m)
-systemd[0m ([90mpid 1[0m)[95m → [0m[92msshd[0m ([90mpid 711[0m)
-systemd[0m ([90mpid 1[0m)[95m → [0msshd[0m ([90mpid 711[0m)[95m → [0m[92msshd[0m ([90mpid 40122[0m)
-systemd[0m ([90mpid 1[0m)[95m → [0msshd[0m ([90mpid 711[0m)[95m → [0msshd[0m ([90mpid 40122[0m)[95m → [0m[92msshd[0m ([90mpid 40140[0m)
+systemd[0m (pid 1)[38;5;134m → [0m[1m? (original parent exited)[0m[38;5;134m → [0mrsync[0m (pid 27310)[38;5;134m → [0m[1mssh[0m (pid 27311)
+systemd[0m (pid 1)[38;5;134m → [0m[1msshd[0m (pid 711)
+systemd[0m (pid 1)[38;5;134m → [0msshd[0m (pid 711)[38;5;134m → [0m[1msshd[0m (pid 40122)
+systemd[0m (pid 1)[38;5;134m → [0msshd[0m (pid 711)[38;5;134m → [0msshd[0m (pid 40122)[38;5;134m → [0m[1msshd[0m (pid 40140)

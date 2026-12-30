@@ -1,20 +1,20 @@
-[94mTarget[0m      : container expense-manager-cache-1
+[38;5;67mTarget[0m      : container expense-manager-cache-1
 
-[94mContainer[0m   : [92mexpense-manager-cache-1[0m ([90mid 3f9a1c2b7d4e[0m) [92m[healthy][0m
-[94mImage[0m       : redis:7-alpine
-[94mCompose File[0m: /srv/expense-manager/docker-compose.yml
-[94mCompose Dir[0m : /srv/expense-manager
-[94mCommand[0m     : docker-entrypoint.sh redis-server --appendonly yes
-[95mStarted[0m     : 5 days ago (Fri 2026-12-18 10:52:49 +00:00)
-[94mCreated[0m     : Fri 2026-12-18 10:42:49 +00:00
-[95mRestarts[0m    : 2 (policy: always)
-[94mNetwork[0m     : expense-manager_default
+[38;5;67mContainer[0m   : [1mexpense-manager-cache-1[0m (id 3f9a1c2b7d4e) [1m[healthy][0m
+[38;5;67mImage[0m       : redis:7-alpine
+[38;5;67mCompose File[0m: /srv/expense-manager/docker-compose.yml
+[38;5;67mCompose Dir[0m : /srv/expense-manager
+[38;5;67mCommand[0m     : docker-entrypoint.sh redis-server --appendonly yes
+[38;5;134mStarted[0m     : 5 days ago (Fri 2026-12-18 10:52:49 +00:00)
+[38;5;67mCreated[0m     : Fri 2026-12-18 10:42:49 +00:00
+[38;5;134mRestarts[0m    : 2 (policy: always)
+[38;5;67mNetwork[0m     : expense-manager_default
 
-[95mWhy It Exists[0m :
-  docker [95m→[0m expense-manager (docker-compose) [95m→[0m [92mexpense-manager-cache-1[0m
+[38;5;134mWhy It Exists[0m :
+  docker [38;5;134m→[0m expense-manager (docker-compose) [38;5;134m→[0m [1mexpense-manager-cache-1[0m
 
-[96mSource[0m      : docker-compose: expense-manager/cache
-[96mLogs[0m        : docker logs expense-manager-cache-1
-[92mSockets[0m     : 127.0.0.1:6379->6379/tcp
+[38;5;31mSource[0m      : docker-compose: expense-manager/cache
+[38;5;31mLogs[0m        : docker logs expense-manager-cache-1
+[38;5;28mSockets[0m     : 127.0.0.1:6379->6379/tcp
 
-[93mNote[0m        : The owning process is not visible in this environment.
+[38;5;136mNote[0m        : The owning process is not visible in this environment.

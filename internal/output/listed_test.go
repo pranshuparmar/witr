@@ -152,8 +152,8 @@ Or explain every match:
 	// Every match stands out, also inside a chain.
 	b.Reset()
 	PrintChoices(NewPrinter(&b), []Listed{Choice(chainOf("systemd|init", 1), nil), Choice(chainOf("systemd|init", 1, "systemd|systemd --user", 9), nil)}, nil, "p", "", true)
-	green := func(s string) string { return string(ColorGreen) + s + string(ColorReset) }
-	if out := b.String(); strings.Count(out, green("systemd")) != 2 || !strings.Contains(out, "    pid 1: init\n    pid 9: systemd --user\n") {
+	bold := func(s string) string { return string(ColorBold) + s + string(ColorReset) }
+	if out := b.String(); strings.Count(out, bold("systemd")) != 2 || !strings.Contains(out, "    pid 1: init\n    pid 9: systemd --user\n") {
 		t.Errorf("linked:\n%q", out)
 	}
 }

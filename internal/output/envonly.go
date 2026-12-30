@@ -10,17 +10,9 @@ import (
 func RenderEnvOnly(w io.Writer, r model.Result, colorEnabled bool) {
 	p := NewPrinter(w)
 
-	colorResetEnv := ansiString("")
-	colorBlueEnv := ansiString("")
-	colorRedEnv := ansiString("")
-	colorGreenEnv := ansiString("")
-	colorDimEnv := ansiString("")
+	blue, bold, reset := ansiString(""), ansiString(""), ansiString("")
 	if colorEnabled {
-		colorResetEnv = ColorReset
-		colorBlueEnv = ColorBlue
-		colorRedEnv = ColorRed
-		colorGreenEnv = ColorGreen
-		colorDimEnv = ColorDim
+		blue, bold, reset = ColorBlue, ColorBold, ColorReset
 	}
 
 	procName := r.Process.Command
@@ -28,20 +20,15 @@ func RenderEnvOnly(w io.Writer, r model.Result, colorEnabled bool) {
 		procName = r.Ancestry[len(r.Ancestry)-1].Command
 	}
 
-	if colorEnabled {
-		p.Printf("%sProcess%s     : %s%s%s (%spid %d%s)\n", colorBlueEnv, colorResetEnv, colorGreenEnv, procName, colorResetEnv, colorDimEnv, r.Process.PID, colorResetEnv)
-	} else {
-		p.Printf("Process     : %s (pid %d)\n", procName, r.Process.PID)
-	}
-
+	p.Printf("%sProcess%s     : %s%s%s (pid %d)\n", blue, reset, bold, procName, reset, r.Process.PID)
 	printAlsoMatched(p, r, colorEnabled)
-	p.Printf("%sCommand%s     : %s\n", colorBlueEnv, colorResetEnv, CommandLine(r.Process.Cmdline))
+	p.Printf("%sCommand%s     : %s\n", blue, reset, CommandLine(r.Process.Cmdline))
 	if len(r.Process.Env) > 0 {
-		p.Printf("%sEnvironment%s :\n", colorBlueEnv, colorResetEnv)
+		p.Printf("%sEnvironment%s :\n", blue, reset)
 		for _, env := range r.Process.Env {
 			p.Printf("  %s\n", env)
 		}
 	} else {
-		p.Printf("%sEnvironment%s : %sNo environment variables found.%s\n", colorBlueEnv, colorResetEnv, colorRedEnv, colorResetEnv)
+		p.Printf("%sEnvironment%s : No environment variables found.\n", blue, reset)
 	}
 }

@@ -546,8 +546,8 @@ func TestForceColor(t *testing.T) {
 		if out := run(args...); out == "" || strings.Contains(out, "\x1b[") {
 			t.Errorf("witr %v in a pipe: want plain output, got %q", args, out)
 		}
-		if out := run(append(args, "--force-color")...); !strings.Contains(out, "\x1b[9") {
-			t.Errorf("witr %v --force-color: want the bright colors, got %q", args, out)
+		if out := run(append(args, "--force-color")...); !strings.Contains(out, "\x1b[38;5;") {
+			t.Errorf("witr %v --force-color: want colors, got %q", args, out)
 		}
 		if out := run(append(args, "--force-color", "--json")...); !json.Valid([]byte(out)) {
 			t.Errorf("witr %v --force-color --json: want plain JSON, got %q", args, out)

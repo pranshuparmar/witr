@@ -108,11 +108,11 @@ function steps(chain, c) {
   let o = '';
   chain.forEach((s, i) => {
     if (i > 0) o += ` ${c.magenta}→${c.reset} `;
-    const last = i === chain.length - 1;
-    if (!s.program) { o += `${last ? c.red : c.dimYellow}${s.what}${c.reset}`; return; }
+    const bold = i === chain.length - 1 ? c.bold : ''; // how it ended
+    if (!s.program) { o += `${bold}${s.what}${c.reset}`; return; }
     o += s.program;
-    if (s.pid) o += ` (${c.dim}pid ${s.pid}${c.reset})`;
-    if (s.what) o += ` ${last ? c.red : ''}${s.what}${c.reset}`;
+    if (s.pid) o += ` (pid ${s.pid})`;
+    if (s.what) o += ` ${bold}${s.what}${c.reset}`;
   });
   return o;
 }
@@ -159,7 +159,7 @@ export function renderEnding(engine, target, list, color, verbose) {
   else if (e.restarts) restarts = String(e.restarts);
 
   let o = line(c.blue, 'Target', target) + '\n';
-  o += `${c.blue}Not Running${c.reset} : ${c.green}${e.name}${c.reset} ${c.red}[${e.state}]${c.reset}\n`;
+  o += `${c.blue}Not Running${c.reset} : ${c.bold}${e.name} [${e.state}]${c.reset}\n`;
   o += line(c.blue, 'Description', e.description === e.name ? '' : e.description);
   o += line(c.blue, 'User', e.user);
   o += line(c.blue, 'Command', commandLine(e.cmdline || (e.command !== e.name ? e.command : '')));
@@ -180,23 +180,23 @@ export function renderEnding(engine, target, list, color, verbose) {
     o += `\n${c.cyan}Last Output${c.reset} :\n`;
     lines.forEach((l, i) => {
       o += `  ${l.replaceAll('\t', '  ')}\n`;
-      if (i === 0 && skipped) o += `  ${c.dim}…${c.reset}\n`;
+      if (i === 0 && skipped) o += `  …\n`;
     });
   }
-  if (e.notes && e.notes.length) o += '\n' + line(c.dimYellow, 'Notes', e.notes.join(', '));
+  if (e.notes && e.notes.length) o += '\n' + line(c.yellow, 'Notes', e.notes.join(', '));
   if (others.length) {
     const shown = verbose ? others : others.slice(0, MAX_OTHERS);
     o += `\n${c.blue}Also Not Running${c.reset} :\n`;
     for (const x of shown) o += `  ${renderEndingShort(x, color)}`;
     const more = others.length - shown.length;
-    if (more > 0) o += `  ${c.dim}and ${more} more (--verbose lists them)${c.reset}\n`;
+    if (more > 0) o += `  and ${more} more (--verbose lists them)\n`;
   }
   return o;
 }
 
 export function renderEndingShort(e, color) {
   const c = palette(color);
-  return `${c.green}${e.name}${c.reset} ${c.red}[${e.state}]${c.reset} ${steps(e.chain, c)}\n`;
+  return `${c.bold}${e.name} [${e.state}]${c.reset} ${steps(e.chain, c)}\n`;
 }
 
 // renderDown is `witr down`'s list.
@@ -208,14 +208,14 @@ export function renderDown(engine, list, sinceMs, color, verbose) {
   const since = sinceMs === boot ? 'since the system started' : `since ${at(sinceMs).replace(/ \+00:00$/, '')}`;
   let o = `${c.blue}Down${c.reset}        : ${engine.world.hostname} · ${at(now)}\n`;
   for (const e of list) {
-    o += `\n${c.green}${e.name}${c.reset} ${c.red}[${e.state}]${c.reset}`;
-    if (managerOf(e)) o += ` ${c.dim}${managerOf(e)}${c.reset}`;
-    if (e.endedAgo != null) o += ` ${c.dim}· ${formatStartedAt(endedAt(engine, e), now)[0]}${c.reset}`;
+    o += `\n${c.bold}${e.name} [${e.state}]${c.reset}`;
+    if (managerOf(e)) o += ` ${managerOf(e)}`;
+    if (e.endedAgo != null) o += ` · ${formatStartedAt(endedAt(engine, e), now)[0]}`;
     o += `\n  ${steps(e.chain, c)}\n`;
-    if (e.type === 'unknown' && e.cmdline && e.cmdline !== e.name) o += `  ${c.dim}command${c.reset} ${commandLine(e.cmdline)}\n`;
-    if (e.under) o += `  ${c.dim}ran under${c.reset} ${e.under}\n`;
-    for (const l of keyOutput(e.lastOutput || [], verbose ? 2 : 1)) o += `  ${c.dim}│${c.reset} ${l.replaceAll('\t', '  ')}\n`;
-    for (const n of e.notes || []) o += `  ${c.dimYellow}note${c.reset} ${n}\n`;
+    if (e.type === 'unknown' && e.cmdline && e.cmdline !== e.name) o += `  ${c.blue}command${c.reset} ${commandLine(e.cmdline)}\n`;
+    if (e.under) o += `  ${c.blue}ran under${c.reset} ${e.under}\n`;
+    for (const l of keyOutput(e.lastOutput || [], verbose ? 2 : 1)) o += `  ${c.magenta}│${c.reset} ${l.replaceAll('\t', '  ')}\n`;
+    for (const n of e.notes || []) o += `  ${c.yellow}note${c.reset} ${n}\n`;
   }
   o += '\n';
   if (!list.length) return `${o}Nothing has failed, crashed or been killed ${since} and stayed down.\n`;

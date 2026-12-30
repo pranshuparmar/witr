@@ -1,19 +1,19 @@
-[94mTarget[0m      : nginx
+[38;5;67mTarget[0m      : nginx
 
-[94mProcess[0m     : [92mnginx[0m ([90mpid 1201[0m)
-[94mAlso matched[0m: 2 nginx processes under it (pid 1202, 1203)
-[94mUser[0m        : root
-[94mCommand[0m     : nginx: master process /usr/sbin/nginx -g daemon off;
-[95mStarted[0m     : 6 days ago (Thu 2026-12-17 10:52:49 +00:00)
+[38;5;67mProcess[0m     : [1mnginx[0m (pid 1201)
+[38;5;67mAlso matched[0m: 2 nginx processes under it (pid 1202, 1203)
+[38;5;67mUser[0m        : root
+[38;5;67mCommand[0m     : nginx: master process /usr/sbin/nginx -g daemon off;
+[38;5;134mStarted[0m     : 6 days ago (Thu 2026-12-17 10:52:49 +00:00)
 
-[95mWhy It Exists[0m :
-  systemd[0m ([90mpid 1[0m) [95m→[0m [92mnginx[0m ([90mpid 1201[0m)
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m [1mnginx[0m (pid 1201)
 
-[96mSource[0m      : nginx.service (systemd)
-[96mDescription[0m : A high performance web server and a reverse proxy server
-[96mUnit File[0m   : /lib/systemd/system/nginx.service
-[96mLogs[0m        : journalctl -u nginx.service
-[92mSockets[0m     : 0.0.0.0:80 (TCP | LISTENING)
+[38;5;31mSource[0m      : nginx.service (systemd)
+[38;5;31mDescription[0m : A high performance web server and a reverse proxy server
+[38;5;31mUnit File[0m   : /lib/systemd/system/nginx.service
+[38;5;31mLogs[0m        : journalctl -u nginx.service
+[38;5;28mSockets[0m     : 0.0.0.0:80 (TCP | LISTENING)
               0.0.0.0:443 (TCP | LISTENING)
 
-[93mNotes[0m       : running as root, listening on all interfaces
+[38;5;136mNotes[0m       : running as root, listening on all interfaces

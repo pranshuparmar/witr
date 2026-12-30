@@ -877,7 +877,7 @@ Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard.
 - **Details:** Enter opens the full report, with child processes, open files and environment variables.
 - **Actions:** kill, terminate, hang up, interrupt, pause, resume or renice a process, after a confirmation that names it. witr won't act on itself or on the shell and terminal it runs in. Windows has no hang up or interrupt.
 
-Every tab refreshes by itself every 3 seconds (Down every 15), less often when the machine is too busy to keep up. The colors follow a light or dark terminal.
+Every tab refreshes by itself every 3 seconds (Down every 15), less often when the machine is too busy to keep up. The colors follow the terminal's background.
 
 ### Keys
 
@@ -1413,7 +1413,7 @@ witr records nothing for this. It reads what the system already keeps: the servi
 - **A process named like one of witr's own commands** (`all`, `skill`, `mcp`, `completion`, `help`) needs `--` before its name: `witr -- all`. Other flags go before the `--`.
 - **Lists:** `--pid`, `--port` and `--container` also take comma-separated values (`--pid 1234,5678`). `--file` takes one path per flag, since a path may contain a comma.
 - **No target** opens the TUI. In a script, a pipe or CI, or with an output mode such as `--json`, it's an error instead (exit `4`).
-- **Color** is used only in a terminal. `--no-color` or a `NO_COLOR` environment variable turns it off. `--force-color` keeps it in a pipe, for a pager (`witr nginx --force-color | less -R`) or the preview of [fzf or skim](docs/reference.md#fzf-and-skim).
+- **Color** is used only in a terminal that has colors. `--no-color` or a `NO_COLOR` environment variable turns it off. `--force-color` keeps it in a pipe, for a pager (`witr nginx --force-color | less -R`) or the preview of [fzf or skim](docs/reference.md#fzf-and-skim).
 
 ### 7.1 `witr all`
 

@@ -1,6 +1,6 @@
 Multiple matching processes found:
 
-[1] systemd[0m ([90mpid 1[0m)[95m → [0mnginx[0m ([90mpid 1201[0m)[95m → [0m[92mnginx[0m ([90mpid 1202, 1203[0m)
+[1] systemd[0m (pid 1)[38;5;134m → [0mnginx[0m (pid 1201)[38;5;134m → [0m[1mnginx[0m (pid 1202, 1203)
     nginx: worker process
 
 Re-run with:

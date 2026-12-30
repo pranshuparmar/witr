@@ -867,10 +867,10 @@ export class Engine {
 
     // Process line + health tag (Forked is JSON only).
     o += color
-      ? `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})`
+      ? `${ESC.blue}Process${ESC.reset}     : ${ESC.bold}${proc.command}${ESC.reset} (pid ${proc.pid})`
       : `Process     : ${proc.command} (pid ${proc.pid})`;
     if (proc.health && proc.health !== 'healthy') {
-      o += color ? ` ${ESC.red}[${proc.health}]${ESC.reset}` : ` [${proc.health}]`;
+      o += color ? ` ${ESC.bold}[${proc.health}]${ESC.reset}` : ` [${proc.health}]`;
     }
     o += '\n';
     o += alsoMatchedLine(r, color);
@@ -922,9 +922,9 @@ export class Engine {
       const name = chainName(p);
       const gap = parentGap(r.ancestry, i);
       if (color) {
-        if (gap) o += `${ESC.dimYellow}${gap}${ESC.reset} ${ESC.magenta}→${ESC.reset} `;
-        const nameColor = i === r.ancestry.length - 1 ? ESC.green : '';
-        o += `${nameColor}${name}${ESC.reset} (${ESC.dim}pid ${p.pid}${ESC.reset})`;
+        if (gap) o += `${ESC.bold}${gap}${ESC.reset} ${ESC.magenta}→${ESC.reset} `;
+        const bold = i === r.ancestry.length - 1 ? ESC.bold : '';
+        o += `${bold}${name}${ESC.reset} (pid ${p.pid})`;
         if (i < r.ancestry.length - 1) o += ` ${ESC.magenta}→${ESC.reset} `;
       } else {
         if (gap) o += `${gap} → `;
@@ -956,7 +956,7 @@ export class Engine {
       const val = details[key];
       if (val === undefined || (key === 'plist' && val === r.source.unitFile)) continue;
       const lbl = ' '.repeat(14) + dl;
-      o += color ? `${ESC.dim}${lbl}${ESC.reset} : ${val}\n` : `${lbl} : ${val}\n`;
+      o += color ? `${ESC.cyan}${lbl}${ESC.reset} : ${val}\n` : `${lbl} : ${val}\n`;
     }
     // A Windows service's stored recovery actions, one for each failure.
     if (details.recovery) {
@@ -1011,7 +1011,7 @@ export class Engine {
     if (r.resourceContext) {
       const cpu = goFixed(r.resourceContext.cpuUsage, 1);
       if (!color) o += `CPU (avg)   : ${cpu}%\n`;
-      else if (r.resourceContext.cpuUsage > 70) o += `${ESC.red}CPU (avg)${ESC.reset}   : ${ESC.dimYellow}${cpu}%${ESC.reset}\n`;
+      else if (r.resourceContext.cpuUsage > 70) o += `${ESC.red}CPU (avg)${ESC.reset}   : ${ESC.bold}${cpu}%${ESC.reset}\n`;
       else o += `${ESC.green}CPU (avg)${ESC.reset}   : ${cpu}%\n`;
     }
 
@@ -1044,7 +1044,7 @@ export class Engine {
     } else if (proc.openFiles > 0 && proc.fileLimit > 0) {
       const pct = (proc.openFiles / proc.fileLimit) * 100;
       if (color && pct > 80) {
-        o += `\n${ESC.red}Open Files${ESC.reset}  : ${ESC.dimYellow}${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)${ESC.reset}\n`;
+        o += `\n${ESC.red}Open Files${ESC.reset}  : ${ESC.bold}${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)${ESC.reset}\n`;
       } else {
         o += color
           ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)\n`
@@ -1076,7 +1076,7 @@ export class Engine {
     if (info) {
       o += color ? `${ESC.green}Socket${ESC.reset}      : ${info.state}\n` : `Socket      : ${info.state}\n`;
       if (info.explanation) o += `              ${info.explanation}\n`;
-      if (info.workaround) o += color ? `              ${ESC.dimYellow}${info.workaround}${ESC.reset}\n` : `              ${info.workaround}\n`;
+      if (info.workaround) o += color ? `              ${ESC.bold}${info.workaround}${ESC.reset}\n` : `              ${info.workaround}\n`;
     }
 
     if (proc.threadCount > 1) {
@@ -1281,10 +1281,10 @@ function chainText(chain, color, matched, pids) {
   chain.forEach((proc, i) => {
     if (i > 0) o += color ? `${ESC.magenta} → ${ESC.reset}` : ` → `;
     const gap = parentGap(chain, i);
-    if (gap) o += color ? `${ESC.dimYellow}${gap}${ESC.reset}${ESC.magenta} → ${ESC.reset}` : `${gap} → `;
+    if (gap) o += color ? `${ESC.bold}${gap}${ESC.reset}${ESC.magenta} → ${ESC.reset}` : `${gap} → `;
     const last = i === chain.length - 1;
     const pid = last ? pids.join(', ') : proc.pid;
-    if (color) o += `${last || matched.has(proc.pid) ? ESC.green : ''}${chainName(proc)}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})`;
+    if (color) o += `${last || matched.has(proc.pid) ? ESC.bold : ''}${chainName(proc)}${ESC.reset} (pid ${pid})`;
     else o += `${chainName(proc)} (pid ${pid})`;
   });
   return o;
@@ -1305,12 +1305,12 @@ function renderTree(r, color) {
     const gap = parentGap(chain, i);
     if (gap) {
       branch();
-      o += color ? `${ESC.dimYellow}${gap}${ESC.reset}\n` : `${gap}\n`;
+      o += color ? `${ESC.bold}${gap}${ESC.reset}\n` : `${gap}\n`;
     }
     branch();
     if (color) {
-      const cmdColor = i === chain.length - 1 ? ESC.green : '';
-      o += `${cmdColor}${chainName(proc)}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})\n`;
+      const bold = i === chain.length - 1 ? ESC.bold : '';
+      o += `${bold}${chainName(proc)}${ESC.reset} (pid ${proc.pid})\n`;
     } else {
       o += `${chainName(proc)} (pid ${proc.pid})\n`;
     }
@@ -1331,7 +1331,7 @@ function renderTree(r, color) {
     const connector = isLast ? '└─ ' : '├─ ';
     const child = children[i];
     if (color) {
-      o += `${baseIndent}${ESC.magenta}${connector}${ESC.reset}${chainName(child)} (${ESC.dim}pid ${child.pid}${ESC.reset})\n`;
+      o += `${baseIndent}${ESC.magenta}${connector}${ESC.reset}${chainName(child)} (pid ${child.pid})\n`;
     } else {
       o += `${baseIndent}${connector}${chainName(child)} (pid ${child.pid})\n`;
     }
@@ -1343,10 +1343,10 @@ function printChildren(root, children, color) {
   let o = '';
   const rootName = root.command || root.cmdline || 'unknown';
   o += color
-    ? `${ESC.green}Children${ESC.reset} of ${rootName} (${ESC.dim}pid ${root.pid}${ESC.reset}):\n`
+    ? `${ESC.green}Children${ESC.reset} of ${rootName} (pid ${root.pid}):\n`
     : `Children of ${rootName} (pid ${root.pid}):\n`;
   if (children.length === 0) {
-    return o + (color ? `${ESC.green}No child processes found.${ESC.reset}\n` : `No child processes found.\n`);
+    return o + (color ? `No child processes found.\n` : `No child processes found.\n`);
   }
   const limit = 10;
   const count = children.length;
@@ -1361,7 +1361,7 @@ function printChildren(root, children, color) {
     const child = children[i];
     const childName = child.command || child.cmdline || 'unknown';
     o += color
-      ? `  ${ESC.magenta}${connector}${ESC.reset}${childName} (${ESC.dim}pid ${child.pid}${ESC.reset})\n`
+      ? `  ${ESC.magenta}${connector}${ESC.reset}${childName} (pid ${child.pid})\n`
       : `  ${connector}${childName} (pid ${child.pid})\n`;
   }
   return o;
@@ -1504,7 +1504,7 @@ function renderWarnings(r, color) {
   let o = '';
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   if (color) {
-    o += `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})\n`;
+    o += `${ESC.blue}Process${ESC.reset}     : ${ESC.bold}${proc.command}${ESC.reset} (pid ${proc.pid})\n`;
     o += alsoMatchedLine(r, color);
     o += `${ESC.blue}Command${ESC.reset}     : ${commandLine(proc.cmdline || proc.command)}\n`;
   } else {
@@ -1513,7 +1513,7 @@ function renderWarnings(r, color) {
     o += `Command     : ${commandLine(proc.cmdline || proc.command)}\n`;
   }
   if (r.warnings.length === 0) {
-    o += color ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings.${ESC.reset}\n` : `Warnings    : No warnings.\n`;
+    o += color ? `${ESC.red}Warnings${ESC.reset}    : No warnings.\n` : `Warnings    : No warnings.\n`;
     return o + notesLine(r.notes, color);
   }
   o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
@@ -1539,7 +1539,7 @@ function cluesLine(r, color) {
 function notesLine(notes, color) {
   if (!notes || notes.length === 0) return '';
   const line = notes.join(', ');
-  return color ? `${ESC.dimYellow}Notes${ESC.reset}       : ${line}\n` : `Notes       : ${line}\n`;
+  return color ? `${ESC.yellow}Notes${ESC.reset}       : ${line}\n` : `Notes       : ${line}\n`;
 }
 
 function renderEnvOnly(r, color) {
@@ -1547,7 +1547,7 @@ function renderEnvOnly(r, color) {
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   const name = proc.command;
   if (color) {
-    o += `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${name}${ESC.reset} (${ESC.dim}pid ${r.process.pid}${ESC.reset})\n`;
+    o += `${ESC.blue}Process${ESC.reset}     : ${ESC.bold}${name}${ESC.reset} (pid ${r.process.pid})\n`;
   } else {
     o += `Process     : ${name} (pid ${r.process.pid})\n`;
   }
@@ -1559,7 +1559,7 @@ function renderEnvOnly(r, color) {
     for (const e of env) o += `  ${e}\n`;
   } else {
     o += color
-      ? `${ESC.blue}Environment${ESC.reset} : ${ESC.red}No environment variables found.${ESC.reset}\n`
+      ? `${ESC.blue}Environment${ESC.reset} : No environment variables found.\n`
       : `Environment : No environment variables found.\n`;
   }
   return o;
@@ -1647,12 +1647,11 @@ function renderContainerFallback(label, m, color, verbose, engine) {
   o += color ? `${ESC.blue}Target${ESC.reset}      : ${label}\n\n` : `Target      : ${label}\n\n`;
   const id = shortContainerID(m.id);
   o += color
-    ? `${ESC.blue}Container${ESC.reset}   : ${ESC.green}${m.name}${ESC.reset} (${ESC.dim}id ${id}${ESC.reset})`
+    ? `${ESC.blue}Container${ESC.reset}   : ${ESC.bold}${m.name}${ESC.reset} (id ${id})`
     : `Container   : ${m.name} (id ${id})`;
   const tag = containerStateTag(m);
   if (tag) {
-    const c = tag === 'healthy' ? ESC.green : ESC.red;
-    o += color ? ` ${c}[${tag}]${ESC.reset}` : ` [${tag}]`;
+    o += color ? ` ${ESC.bold}[${tag}]${ESC.reset}` : ` [${tag}]`;
   }
   o += '\n';
   if (m.image) o += color ? `${ESC.blue}Image${ESC.reset}       : ${m.image}\n` : `Image       : ${m.image}\n`;
@@ -1691,7 +1690,7 @@ function renderContainerFallback(label, m, color, verbose, engine) {
   }
 
   o += color
-    ? `\n${ESC.dimYellow}Note${ESC.reset}        : The owning process is not visible in this environment.\n`
+    ? `\n${ESC.yellow}Note${ESC.reset}        : The owning process is not visible in this environment.\n`
     : `\nNote        : The owning process is not visible in this environment.\n`;
   return o;
 }
@@ -1829,7 +1828,7 @@ function chainInline(segs, color) {
   let o = '';
   segs.forEach((s, i) => {
     if (i > 0) o += color ? ` ${ESC.magenta}→${ESC.reset} ` : ` → `;
-    if (i === segs.length - 1 && color) o += `${ESC.green}${s}${ESC.reset}`;
+    if (i === segs.length - 1 && color) o += `${ESC.bold}${s}${ESC.reset}`;
     else o += s;
   });
   return o;
@@ -1844,9 +1843,9 @@ function renderContainerTree(m, color) {
   const segs = containerChain(m);
   segs.forEach((s, i) => {
     const indent = '  '.repeat(i);
-    if (i === 0 && color && segs.length === 1) o += `${ESC.green}${s}${ESC.reset}\n`;
+    if (i === 0 && color && segs.length === 1) o += `${ESC.bold}${s}${ESC.reset}\n`;
     else if (i === 0) o += `${s}\n`;
-    else if (i === segs.length - 1 && color) o += `${indent}${ESC.magenta}└─ ${ESC.green}${s}${ESC.reset}\n`;
+    else if (i === segs.length - 1 && color) o += `${indent}${ESC.magenta}└─ ${ESC.bold}${s}${ESC.reset}\n`;
     else if (color) o += `${indent}${ESC.magenta}└─ ${ESC.reset}${s}\n`;
     else o += `${indent}└─ ${s}\n`;
   });
@@ -1854,11 +1853,11 @@ function renderContainerTree(m, color) {
 }
 
 function renderContainerWarnings(m, color) {
-  let o = color ? `${ESC.blue}Container${ESC.reset}   : ${ESC.green}${m.name}${ESC.reset}\n` : `Container   : ${m.name}\n`;
+  let o = color ? `${ESC.blue}Container${ESC.reset}   : ${ESC.bold}${m.name}${ESC.reset}\n` : `Container   : ${m.name}\n`;
   const warnings = containerWarnings(m);
   if (!warnings.length) {
     return o + (color
-      ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings (workload process not visible).${ESC.reset}\n`
+      ? `${ESC.red}Warnings${ESC.reset}    : No warnings (workload process not visible).\n`
       : `Warnings    : No warnings (workload process not visible).\n`) + notesLine(containerNotes(m), color);
   }
   o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
@@ -2166,7 +2165,7 @@ function printDivider(t, color, needsNewline) {
 function printContainerMultiMatch(matches, color) {
   let o = 'Multiple matching containers found:\n\n';
   matches.forEach((m, i) => {
-    if (color) o += `[${i + 1}] ${ESC.green}${m.name}${ESC.reset} (${ESC.dim}${m.runtime}${ESC.reset})\n`;
+    if (color) o += `[${i + 1}] ${ESC.bold}${m.name}${ESC.reset} (${m.runtime})\n`;
     else o += `[${i + 1}] ${m.name} (${m.runtime})\n`;
     let detail = `image: ${m.image}`;
     if (m.status) detail += `, status: ${m.status}`;
@@ -3217,7 +3216,7 @@ function renderAllFooter(snap, shown, opts) {
 // renderAllErrors mirrors output.RenderAllErrors: what couldn't be read, then
 // the notes.
 function renderAllErrors(snap, color) {
-  const [red, yellow, reset] = color ? [ESC.red, ESC.dimYellow, ESC.reset] : ['', '', ''];
+  const [red, yellow, reset] = color ? [ESC.red, ESC.yellow, ESC.reset] : ['', '', ''];
   let o = '';
   if (snap.errors.length > 0) {
     o += `${red}Not read${reset}    : ${snap.errors.length}\n`;
@@ -3263,7 +3262,7 @@ function renderSummary(snap, color) {
     countWidth = Math.max(countWidth, String(g.count).length);
   }
   labelWidth = Math.min(labelWidth, SUMMARY_LABEL_WIDTH);
-  const [cyan, dim, red, reset] = color ? [ESC.cyan, ESC.dim, ESC.red, ESC.reset] : ['', '', '', ''];
+  const [cyan, red, bold, reset] = color ? [ESC.cyan, ESC.red, ESC.bold, ESC.reset] : ['', '', '', ''];
   const typeCount = {};
   for (const g of groups) typeCount[g.type] = (typeCount[g.type] || 0) + g.count;
 
@@ -3272,11 +3271,11 @@ function renderSummary(snap, color) {
   groups.forEach((g, i) => {
     if (i === 0 || g.type !== current) {
       current = g.type;
-      o += `${cyan}${g.type}${reset} ${dim}· ${plural(typeCount[g.type], 'process', 'processes')}${reset}\n`;
+      o += `${cyan}${g.type}${reset} · ${plural(typeCount[g.type], 'process', 'processes')}\n`;
     }
     const label = truncateRunes(summaryLabel(g.name), labelWidth);
     o += `  ${padRunes(label, labelWidth)}  ${String(g.count).padStart(countWidth)}  ${summaryCommands(g, commands)}`;
-    if (g.warningPids.length > 0) o += `  ${red}⚠ ${g.warningPids.length}${reset}`;
+    if (g.warningPids.length > 0) o += `  ${red}⚠${reset} ${bold}${g.warningPids.length}${reset}`;
     o += '\n';
   });
   return o;
@@ -3299,8 +3298,8 @@ function padRunes(s, n) { return s + ' '.repeat(Math.max(0, n - [...s].length));
 
 function renderSnapshotTree(roots, color) {
   const c = color
-    ? { branch: ESC.magenta, dim: ESC.dim, label: ESC.cyan, warn: ESC.red, gap: ESC.dimYellow, reset: ESC.reset }
-    : { branch: '', dim: '', label: '', warn: '', gap: '', reset: '' };
+    ? { branch: ESC.magenta, warn: ESC.red, bold: ESC.bold, reset: ESC.reset }
+    : { branch: '', warn: '', bold: '', reset: '' };
   // Processes whose shared parent has exited stand together under one marker.
   const orphans = new Map();
   for (const n of roots) {
@@ -3315,14 +3314,14 @@ function renderSnapshotTree(roots, color) {
       const group = orphans.get(n.ppid);
       if (!group) continue;
       orphans.delete(n.ppid);
-      o += `${c.gap}? (parent pid ${n.ppid} exited)${c.reset}\n`;
+      o += `${c.bold}? (parent pid ${n.ppid} exited)${c.reset}\n`;
       group.forEach((m, i) => {
         const last = i === group.length - 1;
         o += treeLine(m, last ? '└─ ' : '├─ ', '', c);
         o += treeChildren(m, last ? '   ' : '│  ', c);
       });
     } else if (n.parentExited) {
-      o += `${c.gap}? (original parent exited)${c.reset}\n`;
+      o += `${c.bold}? (original parent exited)${c.reset}\n`;
       o += treeLine(n, '└─ ', '', c);
       o += treeChildren(n, '   ', c);
     } else {
@@ -3338,7 +3337,7 @@ function treeNode(n, prefix, last, parentLabel, c) {
   let next = prefix + (last ? '   ' : '│  ');
   let o = '';
   if (n.parentExited) {
-    o += `${c.branch}${prefix}${connector}${c.reset}${c.gap}? (original parent exited)${c.reset}\n`;
+    o += `${c.branch}${prefix}${connector}${c.reset}${c.bold}? (original parent exited)${c.reset}\n`;
     prefix = next;
     connector = '└─ ';
     next += '   ';
@@ -3356,11 +3355,11 @@ function treeChildren(n, prefix, c) {
 function treeLine(n, lead, parentLabel, c) {
   const name = n.command || '(unknown)';
   let o = `${c.branch}${lead}${c.reset}`;
-  if (n.context) return o + `${c.dim}${name} (pid ${n.pid})${c.reset}\n`;
-  o += `${name} ${c.dim}(pid ${n.pid})${c.reset}`;
+  if (n.context) return o + `${name} (pid ${n.pid})\n`;
+  o += `${c.bold}${name}${c.reset} (pid ${n.pid})`;
   const label = nodeLabel(n);
-  if (label !== '' && label !== parentLabel) o += `  ${c.label}${label}${c.reset}`;
-  if (n.warnings.length > 0) o += `  ${c.warn}⚠ ${n.warnings.length}${c.reset}`;
+  if (label !== '' && label !== parentLabel) o += `  ${label}`;
+  if (n.warnings.length > 0) o += `  ${c.warn}⚠${c.reset} ${c.bold}${n.warnings.length}${c.reset}`;
   return o + '\n';
 }
 

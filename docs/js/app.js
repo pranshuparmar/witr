@@ -344,7 +344,7 @@ class App {
       if (this._autoTimers[issue.id] || this.incident.resolved.has(issue.id)) continue;
       if (!this.incident.found.has(issue.id)) continue;
       if (cfg.waiting) {
-        this.term.printHtml(`<div class="learned"><span class="learned-badge a-dimyellow">…</span> ${t(cfg.waiting)}</div>`);
+        this.term.printHtml(`<div class="learned"><span class="learned-badge a-yellow">…</span> ${t(cfg.waiting)}</div>`);
       }
       this._autoTimers[issue.id] = setTimeout(() => {
         const w = this.currentWorld();

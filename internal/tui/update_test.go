@@ -1783,7 +1783,7 @@ func TestPortSearchShowsTheFirstMatchsOwners(t *testing.T) {
 // The tables take new styles when the focus or the theme changes, so their
 // headers always show which pane has the keyboard.
 func TestTableStylesFollowFocusAndTheme(t *testing.T) {
-	t.Cleanup(func() { setTheme(true) })
+	t.Cleanup(func() { setTheme(assumedBackground) })
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 	want := func(f focusState) tableStyles { return tableStyles{focus: f, theme: themeVersion} }
 	if m.stylesFor != want(focusMain) {

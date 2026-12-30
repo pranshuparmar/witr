@@ -1,1 +1,1 @@
-systemd[0m ([90mpid 1[0m)[95m → [0m[93m? (original parent exited)[0m[95m → [0m[92mrsync[0m ([90mpid 27310[0m)
+systemd[0m (pid 1)[38;5;134m → [0m[1m? (original parent exited)[0m[38;5;134m → [0m[1mrsync[0m (pid 27310)

@@ -31,7 +31,7 @@ func printChain(p Printer, chain []model.Process, matched map[int]bool, pids []i
 		}
 		if gap := ParentGap(chain, i); gap != "" {
 			if colorEnabled {
-				p.Printf("%s%s%s%s → %s", ColorDimYellow, gap, ColorReset, ColorMagenta, ColorReset)
+				p.Printf("%s%s%s%s → %s", ColorBold, gap, ColorReset, ColorMagenta, ColorReset)
 			} else {
 				p.Printf("%s → ", gap)
 			}
@@ -42,11 +42,11 @@ func printChain(p Printer, chain []model.Process, matched map[int]bool, pids []i
 			pid = joinPIDs(pids)
 		}
 		if colorEnabled {
-			nameColor := ansiString("")
+			bold := ansiString("")
 			if last || matched[proc.PID] {
-				nameColor = ColorGreen
+				bold = ColorBold
 			}
-			p.Printf("%s%s%s (%spid %s%s)", nameColor, ChainName(proc), ColorReset, ColorDim, pid, ColorReset)
+			p.Printf("%s%s%s (pid %s)", bold, ChainName(proc), ColorReset, pid)
 		} else {
 			p.Printf("%s (pid %s)", ChainName(proc), pid)
 		}

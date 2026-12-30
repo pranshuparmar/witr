@@ -78,10 +78,18 @@ func (m MainModel) render() string {
 	return "Unknown state"
 }
 
+// renderStatus is the status message, red unless it says what was done.
+func (m MainModel) renderStatus() string {
+	if m.statusMsg == m.doneMsg {
+		return doneStyle.Render(m.statusMsg)
+	}
+	return errorStyle.Render(m.statusMsg)
+}
+
 func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	status := "Mode: Navigation (Press / to search, ? for the keys)"
 	if m.statusMsg != "" {
-		status = errorStyle.Render(m.statusMsg)
+		status = m.renderStatus()
 	}
 	inputView := m.input.View()
 
@@ -112,19 +120,13 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 	}
 
-	activeBorderColor := colorAccent
-	dimBorderColor := colorBorderDim
-
-	treeBorderColor := dimBorderColor
-	treeHeaderColor := colorHeaderDim
-
-	if m.listFocus == focusSide {
-		treeBorderColor = activeBorderColor
-		treeHeaderColor = activeBorderColor
+	sideFocused := m.listFocus == focusSide
+	sideHeaderColor := colorHeaderDim
+	if sideFocused {
+		sideHeaderColor = colorAccent
 	}
 
-	treeContainerStyle := paneDividerStyle.
-		BorderForeground(treeBorderColor).
+	treeContainerStyle := focusRule(paneDividerStyle, sideFocused).
 		Height(m.table.Height())
 
 	treeHeader := "Details"
@@ -141,7 +143,6 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 			Width(m.treeViewport.Width()).
 			Height(m.treeViewport.Height()).
 			Foreground(colorMuted).
-			Faint(basicColors).
 			Render("Loading...")
 	case !m.treeViewport.AtTop() && !m.treeViewport.AtBottom():
 		treeHeader += " ↕"
@@ -151,10 +152,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		treeHeader += " ↓"
 	}
 
-	treeHeaderStyle := tableHeaderStyle.
-		Width(m.treeViewport.Width()).
-		Foreground(treeHeaderColor).
-		BorderForeground(treeBorderColor)
+	sideHeaderStyle := focusRule(tableHeaderStyle, sideFocused).Foreground(sideHeaderColor)
 
 	availableWidth := m.width - 6
 	processListPaneWidth := int(float64(availableWidth) * listPaneRatio)
@@ -166,7 +164,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		pane(m.table.View(), processListPaneWidth),
 		treeContainerStyle.Render(
 			lipgloss.JoinVertical(lipgloss.Left,
-				paneHeader(treeHeaderStyle, treeHeader, m.treeViewport.Width()),
+				paneHeader(sideHeaderStyle, treeHeader, m.treeViewport.Width()),
 				paddedStyle.Render(treeBody),
 			),
 		),
@@ -185,16 +183,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	}
 
 	if m.activeTab == tabPorts {
-		sideBorderColor := dimBorderColor
-		sideHeaderColor := colorHeaderDim
-
-		if m.listFocus == focusSide {
-			sideBorderColor = activeBorderColor
-			sideHeaderColor = activeBorderColor
-		}
-
-		detailContainerStyle := detailDividerStyle.
-			BorderForeground(sideBorderColor).
+		detailContainerStyle := focusRule(detailDividerStyle, sideFocused).
 			Height(m.portTable.Height())
 
 		detailHeader := "Attached Processes"
@@ -202,16 +191,11 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		portPaneWidth := int(float64(availableWidth) * portPaneRatio)
 		headerWidth := availableWidth - portPaneWidth - 3
 
-		detailHeaderStyle := tableHeaderStyle.
-			Width(headerWidth).
-			Foreground(sideHeaderColor).
-			BorderForeground(sideBorderColor)
-
 		mainContent = lipgloss.JoinHorizontal(lipgloss.Top,
 			pane(m.portTable.View(), portPaneWidth),
 			detailContainerStyle.Render(
 				lipgloss.JoinVertical(lipgloss.Left,
-					paneHeader(detailHeaderStyle, detailHeader, headerWidth),
+					paneHeader(sideHeaderStyle, detailHeader, headerWidth),
 					m.portDetailTable.View(),
 				),
 			),
@@ -433,10 +417,7 @@ func (m MainModel) viewDetailLoading(outerStyle lipgloss.Style) string {
 // viewContainerDetail draws the detail of a container, or of what isn't
 // running, in one pane.
 func (m MainModel) viewContainerDetail(outerStyle lipgloss.Style) string {
-	activeBorderColor := colorAccent
-	detailHeader := tableHeaderStyle.
-		BorderForeground(activeBorderColor).
-		Foreground(activeBorderColor)
+	detailHeader := focusRule(tableHeaderStyle, true)
 	title := "Container Detail"
 	if m.selectedEnding != nil {
 		title = "Why It Isn't Running"
@@ -496,25 +477,17 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 	detailWidth := int(float64(availableWidth) * detailPaneRatio)
 	envWidth := availableWidth - detailWidth
 
-	envContainerStyle := envPanelStyle.
+	detailFocused := m.detailFocus == focusDetail
+	envContainerStyle := focusRule(envPanelStyle, !detailFocused).
 		Width(envWidth + envPanelStyle.GetHorizontalBorderSize()).
 		Height(m.viewport.Height() + 2)
 
-	detailHeader := tableHeaderStyle
-	envHeader := tableHeaderStyle
-
-	activeBorderColor := colorAccent
-	dimColor := colorHeaderDim
-	dimBorderColor := colorBorderDim
-
-	if m.detailFocus == focusDetail {
-		detailHeader = detailHeader.BorderForeground(activeBorderColor).Foreground(activeBorderColor)
-		envHeader = envHeader.BorderForeground(dimBorderColor).Foreground(dimColor)
-		envContainerStyle = envContainerStyle.BorderForeground(dimBorderColor)
+	detailHeader := focusRule(tableHeaderStyle, detailFocused)
+	envHeader := focusRule(tableHeaderStyle, !detailFocused)
+	if detailFocused {
+		envHeader = envHeader.Foreground(colorHeaderDim)
 	} else {
-		detailHeader = detailHeader.BorderForeground(dimBorderColor).Foreground(dimColor)
-		envHeader = envHeader.BorderForeground(activeBorderColor).Foreground(activeBorderColor)
-		envContainerStyle = envContainerStyle.BorderForeground(activeBorderColor)
+		detailHeader = detailHeader.Foreground(colorHeaderDim)
 	}
 
 	detailTitle := "Process Detail"
@@ -562,7 +535,7 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 	case m.actionActive():
 		helpText = m.actionFooter()
 	case m.statusMsg != "":
-		helpText = errorStyle.Render(m.statusMsg)
+		helpText = m.renderStatus()
 	default:
 		if actionsSupported {
 			helpText = "a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll | ?: Keys"

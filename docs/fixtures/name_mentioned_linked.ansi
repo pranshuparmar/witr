@@ -1,7 +1,7 @@
 no running process or service named "modules"
 
 2 processes mention it on their command lines:
-  systemd[0m ([90mpid 1[0m)[95m → [0msystemd[0m ([90mpid 2200[0m)[95m → [0mgnome-terminal-[0m ([90mpid 2280[0m)[95m → [0mbash[0m ([90mpid 2281[0m)[95m → [0m[92mnode[0m ([90mpid 2400[0m)[95m → [0m[92mesbuild[0m ([90mpid 2455[0m)
+  systemd[0m (pid 1)[38;5;134m → [0msystemd[0m (pid 2200)[38;5;134m → [0mgnome-terminal-[0m (pid 2280)[38;5;134m → [0mbash[0m (pid 2281)[38;5;134m → [0m[1mnode[0m (pid 2400)[38;5;134m → [0m[1mesbuild[0m (pid 2455)
     pid 2400: node /home/pranshu/projects/shop/node_modules/.bin/vite
     pid 2455: /home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.23.0 --ping
 

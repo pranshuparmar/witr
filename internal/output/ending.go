@@ -11,16 +11,17 @@ import (
 )
 
 // endingColors is the palette of the views of what isn't running, empty
-// without color.
+// without color. bold is for what a line is about: a name, a state, how it
+// ended.
 type endingColors struct {
-	blue, cyan, magenta, red, green, yellow, dim, reset ansiString
+	blue, cyan, magenta, yellow, bold, reset ansiString
 }
 
 func endingPalette(color bool) endingColors {
 	if !color {
 		return endingColors{}
 	}
-	return endingColors{ColorBlue, ColorCyan, ColorMagenta, ColorRed, ColorGreen, ColorDimYellow, ColorDim, ColorReset}
+	return endingColors{ColorBlue, ColorCyan, ColorMagenta, ColorYellow, ColorBold, ColorReset}
 }
 
 // lastOutputLines is how many lines of a program's last output the report
@@ -44,7 +45,7 @@ func RenderEnding(w io.Writer, target string, r ending.Report, color, verbose bo
 	line(c.blue, "Target", target)
 	p.Println()
 
-	p.Printf("%sNot Running%s : %s%s%s %s[%s]%s\n", c.blue, c.reset, c.green, e.Name, c.reset, c.red, string(e.State), c.reset)
+	p.Printf("%sNot Running%s : %s%s [%s]%s\n", c.blue, c.reset, c.bold, e.Name, string(e.State), c.reset)
 	line(c.blue, "Description", described(e))
 	line(c.blue, "User", e.User)
 	command := e.Cmdline
@@ -75,13 +76,13 @@ func RenderEnding(w io.Writer, target string, r ending.Report, color, verbose bo
 		}
 		p.Printf("\n%sLast Output%s :", c.cyan, c.reset)
 		if e.OutputMixed {
-			p.Printf(" %s(some may be from earlier runs: they share the file)%s", c.dim, c.reset)
+			p.Printf(" (some may be from earlier runs: they share the file)")
 		}
 		p.Println()
 		for i, l := range lines {
 			p.Printf("  %s\n", strings.ReplaceAll(l, "\t", "  "))
 			if i == 0 && skipped {
-				p.Printf("  %s…%s\n", c.dim, c.reset)
+				p.Println("  …")
 			}
 		}
 	}
@@ -98,12 +99,12 @@ func RenderEnding(w io.Writer, target string, r ending.Report, color, verbose bo
 			shown = others[:maxOthers]
 		}
 		for _, o := range shown {
-			p.Printf("  %s%s%s %s[%s]%s ", c.green, o.Name, c.reset, c.red, string(o.State), c.reset)
+			p.Printf("  %s%s [%s]%s ", c.bold, o.Name, string(o.State), c.reset)
 			printEndSteps(p, o.Chain, c)
 			p.Println()
 		}
 		if n := len(others) - len(shown); n > 0 {
-			p.Printf("  %sand %d more (--verbose lists them)%s\n", c.dim, n, c.reset)
+			p.Printf("  and %d more (--verbose lists them)\n", n)
 		}
 	}
 }
@@ -126,25 +127,20 @@ func printEndSteps(p Printer, steps []model.EndStep, c endingColors) {
 		if i > 0 {
 			p.Printf(" %s→%s ", c.magenta, c.reset)
 		}
-		last := i == len(steps)-1
+		bold := ansiString("") // how it ended
+		if i == len(steps)-1 {
+			bold = c.bold
+		}
 		if s.Program == "" {
-			col := c.yellow
-			if last {
-				col = c.red
-			}
-			p.Printf("%s%s%s", col, s.What, c.reset)
+			p.Printf("%s%s%s", bold, s.What, c.reset)
 			continue
 		}
 		p.Printf("%s", s.Program)
 		if s.PID > 0 {
-			p.Printf(" (%spid %d%s)", c.dim, s.PID, c.reset)
+			p.Printf(" (pid %d)", s.PID)
 		}
 		if s.What != "" {
-			col := ansiString("")
-			if last {
-				col = c.red
-			}
-			p.Printf(" %s%s%s", col, s.What, c.reset)
+			p.Printf(" %s%s%s", bold, s.What, c.reset)
 		}
 	}
 }
@@ -153,7 +149,7 @@ func printEndSteps(p Printer, steps []model.EndStep, c endingColors) {
 func RenderEndingShort(w io.Writer, e model.Ending, color bool) {
 	p := NewPrinter(w)
 	c := endingPalette(color)
-	p.Printf("%s%s%s %s[%s]%s ", c.green, e.Name, c.reset, c.red, string(e.State), c.reset)
+	p.Printf("%s%s [%s]%s ", c.bold, e.Name, string(e.State), c.reset)
 	printEndSteps(p, e.Chain, c)
 	p.Println()
 }
@@ -277,26 +273,26 @@ func RenderDown(w io.Writer, r model.DownReport, color, verbose bool) {
 	}
 	for _, e := range r.Down {
 		p.Println()
-		p.Printf("%s%s%s %s[%s]%s", c.green, e.Name, c.reset, c.red, string(e.State), c.reset)
+		p.Printf("%s%s [%s]%s", c.bold, e.Name, string(e.State), c.reset)
 		if e.Type != model.SourceUnknown {
 			kind := string(e.Type)
 			if e.Manager != "" {
 				kind = e.Manager
 			}
-			p.Printf(" %s%s%s", c.dim, kind, c.reset)
+			p.Printf(" %s", kind)
 		}
 		if !e.EndedAt.IsZero() {
 			rel, _ := FormatStartedAt(e.EndedAt)
-			p.Printf(" %s· %s%s", c.dim, rel, c.reset)
+			p.Printf(" · %s", rel)
 		}
 		p.Print(ansiString("\n  "))
 		printEndSteps(p, e.Chain, c)
 		p.Println()
 		if e.Type == model.SourceUnknown && e.Cmdline != "" && e.Cmdline != e.Name {
-			p.Printf("  %scommand%s %s\n", c.dim, c.reset, CommandLine(e.Cmdline))
+			p.Printf("  %scommand%s %s\n", c.blue, c.reset, CommandLine(e.Cmdline))
 		}
 		if e.Under != "" {
-			p.Printf("  %sran under%s %s\n", c.dim, c.reset, e.Under)
+			p.Printf("  %sran under%s %s\n", c.blue, c.reset, e.Under)
 		}
 		n := 1
 		if verbose {
@@ -304,7 +300,7 @@ func RenderDown(w io.Writer, r model.DownReport, color, verbose bool) {
 		}
 		if words := keyOutput(e.LastOutput, n); len(words) > 0 {
 			for _, l := range words {
-				p.Printf("  %s│%s %s\n", c.dim, c.reset, strings.ReplaceAll(l, "\t", "  "))
+				p.Printf("  %s│%s %s\n", c.magenta, c.reset, strings.ReplaceAll(l, "\t", "  "))
 			}
 		}
 		for _, n := range e.Notes {
@@ -355,6 +351,6 @@ func renderLastExit(p Printer, e *model.Ending, color bool) {
 	}
 	p.Println()
 	for _, l := range keyOutput(e.LastOutput, 1) {
-		p.Printf("              %s│%s %s\n", c.dim, c.reset, strings.ReplaceAll(l, "\t", "  "))
+		p.Printf("              %s│%s %s\n", c.magenta, c.reset, strings.ReplaceAll(l, "\t", "  "))
 	}
 }

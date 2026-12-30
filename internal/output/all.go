@@ -147,7 +147,7 @@ func RenderAllErrors(w io.Writer, snap model.Snapshot, color bool) {
 func renderSnapshotNotes(p Printer, notes []string, color bool) {
 	yellow, reset := ansiString(""), ansiString("")
 	if color {
-		yellow, reset = ColorDimYellow, ColorReset
+		yellow, reset = ColorYellow, ColorReset
 	}
 	for _, n := range notes {
 		p.Printf("%sNote%s        : %s\n", yellow, reset, n)
@@ -233,9 +233,9 @@ func renderSummary(w io.Writer, snap model.Snapshot, color bool) {
 	}
 	labelWidth = min(labelWidth, summaryLabelWidth)
 
-	cyan, dim, red, reset := ansiString(""), ansiString(""), ansiString(""), ansiString("")
+	cyan, red, bold, reset := ansiString(""), ansiString(""), ansiString(""), ansiString("")
 	if color {
-		cyan, dim, red, reset = ColorCyan, ColorDim, ColorRed, ColorReset
+		cyan, red, bold, reset = ColorCyan, ColorRed, ColorBold, ColorReset
 	}
 	typeCount := map[model.SourceType]int{}
 	for _, g := range groups {
@@ -245,12 +245,12 @@ func renderSummary(w io.Writer, snap model.Snapshot, color bool) {
 	for i, g := range groups {
 		if i == 0 || g.Type != current {
 			current = g.Type
-			p.Printf("%s%s%s %s· %s%s\n", cyan, string(g.Type), reset, dim, plural(typeCount[g.Type], "process", "processes"), reset)
+			p.Printf("%s%s%s · %s\n", cyan, string(g.Type), reset, plural(typeCount[g.Type], "process", "processes"))
 		}
 		line := fmt.Sprintf("  %-*s  %*d  ", labelWidth, truncateRunes(label(g.Name), labelWidth), countWidth, g.Count)
 		p.Printf("%s%s", line, summaryCommands(g, commands))
 		if n := len(g.WarningPIDs); n > 0 {
-			p.Printf("  %s⚠ %d%s", red, n, reset)
+			p.Printf("  %s⚠%s %s%d%s", red, reset, bold, n, reset)
 		}
 		p.Printf("\n")
 	}
@@ -300,7 +300,7 @@ func renderSnapshotTree(w io.Writer, roots []*snapshot.Node, color bool) {
 	p := NewPrinter(w)
 	c := treeColors{}
 	if color {
-		c = treeColors{ColorMagenta, ColorDim, ColorCyan, ColorRed, ColorDimYellow, ColorReset}
+		c = treeColors{ColorMagenta, ColorRed, ColorBold, ColorReset}
 	}
 	// Processes whose shared parent has exited stand together under one
 	// marker for it, where the first of them would be. PID 1 is no such
@@ -319,7 +319,7 @@ func renderSnapshotTree(w io.Writer, roots []*snapshot.Node, color bool) {
 				continue
 			}
 			delete(orphans, n.PPID)
-			p.Printf("%s? (parent pid %d exited)%s\n", c.gap, n.PPID, c.reset)
+			p.Printf("%s? (parent pid %d exited)%s\n", c.bold, n.PPID, c.reset)
 			for i, m := range group {
 				connector, next := "├─ ", "│  "
 				if i == len(group)-1 {
@@ -329,7 +329,7 @@ func renderSnapshotTree(w io.Writer, roots []*snapshot.Node, color bool) {
 				renderTreeChildren(p, m, next, c)
 			}
 		case n.ParentExited:
-			p.Printf("%s? (original parent exited)%s\n", c.gap, c.reset)
+			p.Printf("%s? (original parent exited)%s\n", c.bold, c.reset)
 			renderTreeLine(p, n, "└─ ", "", c)
 			renderTreeChildren(p, n, "   ", c)
 		default:
@@ -340,7 +340,7 @@ func renderSnapshotTree(w io.Writer, roots []*snapshot.Node, color bool) {
 }
 
 type treeColors struct {
-	branch, dim, label, warn, gap, reset ansiString
+	branch, warn, bold, reset ansiString
 }
 
 // renderTreeNode prints n as a child at prefix, with the marker of an
@@ -351,7 +351,7 @@ func renderTreeNode(p Printer, n *snapshot.Node, prefix string, last bool, paren
 		connector, next = "└─ ", prefix+"   "
 	}
 	if n.ParentExited {
-		p.Printf("%s%s%s%s%s? (original parent exited)%s\n", c.branch, prefix, connector, c.reset, c.gap, c.reset)
+		p.Printf("%s%s%s%s%s? (original parent exited)%s\n", c.branch, prefix, connector, c.reset, c.bold, c.reset)
 		prefix, connector, next = next, "└─ ", next+"   "
 		parentLabel = ""
 	}
@@ -367,8 +367,8 @@ func renderTreeChildren(p Printer, n *snapshot.Node, prefix string, c treeColors
 }
 
 // renderTreeLine prints one process: its source where that differs from its
-// parent's, and how many warnings it has. Ancestors shown only for context
-// are dimmed.
+// parent's, and how many warnings it has. Its name is bold, unlike those of
+// ancestors shown only for context.
 func renderTreeLine(p Printer, n *snapshot.Node, lead string, parentLabel string, c treeColors) {
 	name := n.Command
 	if name == "" {
@@ -376,15 +376,15 @@ func renderTreeLine(p Printer, n *snapshot.Node, lead string, parentLabel string
 	}
 	p.Printf("%s%s%s", c.branch, lead, c.reset)
 	if n.Context {
-		p.Printf("%s%s (pid %d)%s\n", c.dim, name, n.PID, c.reset)
+		p.Printf("%s (pid %d)\n", name, n.PID)
 		return
 	}
-	p.Printf("%s %s(pid %d)%s", name, c.dim, n.PID, c.reset)
+	p.Printf("%s%s%s (pid %d)", c.bold, name, c.reset, n.PID)
 	if label := nodeLabel(n); label != "" && label != parentLabel {
-		p.Printf("  %s%s%s", c.label, label, c.reset)
+		p.Printf("  %s", label)
 	}
 	if len(n.Warnings) > 0 {
-		p.Printf("  %s⚠ %d%s", c.warn, len(n.Warnings), c.reset)
+		p.Printf("  %s⚠%s %s%d%s", c.warn, c.reset, c.bold, len(n.Warnings), c.reset)
 	}
 	p.Printf("\n")
 }

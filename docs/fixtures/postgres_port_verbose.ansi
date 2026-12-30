@@ -1,29 +1,29 @@
-[94mTarget[0m      : postgres
+[38;5;67mTarget[0m      : postgres
 
-[94mProcess[0m     : [92mpostgres[0m ([90mpid 2010[0m)
-[94mUser[0m        : postgres
-[94mCommand[0m     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
-[95mStarted[0m     : 6 days ago (Thu 2026-12-17 10:52:49 +00:00)
+[38;5;67mProcess[0m     : [1mpostgres[0m (pid 2010)
+[38;5;67mUser[0m        : postgres
+[38;5;67mCommand[0m     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
+[38;5;134mStarted[0m     : 6 days ago (Thu 2026-12-17 10:52:49 +00:00)
 
-[95mWhy It Exists[0m :
-  systemd[0m ([90mpid 1[0m) [95m→[0m [92mpostgres[0m ([90mpid 2010[0m)
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m [1mpostgres[0m (pid 2010)
 
-[96mSource[0m      : postgresql@16-main.service (systemd)
-[96mDescription[0m : PostgreSQL Cluster 16-main
-[96mUnit File[0m   : /lib/systemd/system/postgresql@.service
-[96mLogs[0m        : journalctl -u postgresql@16-main.service
-[92mSockets[0m     : 127.0.0.1:5432 (TCP | LISTENING)
+[38;5;31mSource[0m      : postgresql@16-main.service (systemd)
+[38;5;31mDescription[0m : PostgreSQL Cluster 16-main
+[38;5;31mUnit File[0m   : /lib/systemd/system/postgresql@.service
+[38;5;31mLogs[0m        : journalctl -u postgresql@16-main.service
+[38;5;28mSockets[0m     : 127.0.0.1:5432 (TCP | LISTENING)
 
-[92mCPU (avg)[0m   : 0.5%
+[38;5;28mCPU (avg)[0m   : 0.5%
 
-[92mMemory[0m:
+[38;5;28mMemory[0m:
   Virtual  : 220.0 MB
   Resident : 26.0 MB
   Shared   : 16.0 MB
-[92mSocket[0m      : LISTEN
+[38;5;28mSocket[0m      : LISTEN
               Listening for connections
 
-[92mChildren[0m of postgres ([90mpid 2010[0m):
-  [95m├─ [0mpostgres ([90mpid 2011[0m)
-  [95m├─ [0mpostgres ([90mpid 2012[0m)
-  [95m└─ [0mpostgres ([90mpid 2013[0m)
+[38;5;28mChildren[0m of postgres (pid 2010):
+  [38;5;134m├─ [0mpostgres (pid 2011)
+  [38;5;134m├─ [0mpostgres (pid 2012)
+  [38;5;134m└─ [0mpostgres (pid 2013)

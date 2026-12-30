@@ -35,7 +35,7 @@ function helpText() {
   ${d('clear')}                  ${bidi(t('clear the screen'))}
   ${d('scenario')}               ${bidi(t('show / switch the machine you’re on'))}
 
-${bidi(t('Everything here runs against a {start}simulated{end} machine — nothing touches your computer.', { start: ESC.dimYellow, end: ESC.reset }))}
+${bidi(t('Everything here runs against a {start}simulated{end} machine — nothing touches your computer.', { start: ESC.yellow, end: ESC.reset }))}
 ${bidi(t('Type {cmd} to start, or open the tutorial with the Tutorial button at the top.', { cmd: c('witr node') }))}`;
 }
 
@@ -782,7 +782,7 @@ export class Shell {
       `${ESC.blue}Kernel${ESC.reset}: ${w.kernel}`,
       `${ESC.blue}Procs${ESC.reset}:  ${w.processes.length}`,
       `${ESC.blue}Shell${ESC.reset}:  witr-playground`,
-      `${ESC.dimYellow}note${ESC.reset}:   ${bidi(t('this machine is simulated'))}`,
+      `${ESC.yellow}note${ESC.reset}:   ${bidi(t('this machine is simulated'))}`,
     ];
     let o = '';
     const rows = Math.max(art.length, info.length);

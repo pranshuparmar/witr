@@ -1,1 +1,1 @@
-systemd[0m ([90mpid 1[0m)[95m → [0m[92msystemd-journald[0m ([90mpid 402[0m)
+systemd[0m (pid 1)[38;5;134m → [0m[1msystemd-journald[0m (pid 402)

@@ -117,6 +117,11 @@ The report and its warnings are about the process shown. `witr all <name>` expla
 
 The text report shows at most 10 entries of a long list (sockets, child processes, open files) and the first 1,000 characters of a command line. `--json` has everything witr read.
 
+### Colors
+
+- Only labels, arrows and tree lines are colored. Names, states and other values that stand out are bold, and the rest is the terminal's normal text, so it can be read on any background.
+- A terminal with fewer than 256 colors (`TERM=xterm`) gets bold labels, and only warnings and arrows are colored. One without colors (`TERM=dumb`, or no `TERM` at all outside Windows) gets plain text, unless `--force-color` is given.
+
 ### Process
 
 - **Restarts** come from systemd or the container runtime. The count has automatic restarts only; manual ones aren't counted. Beside it is the setting: the unit's `Restart=` or the container's restart policy, as in `0 (policy: on-failure)`.
@@ -375,6 +380,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 - The **Locks** tab says what the scan couldn't cover, such as other users' locks without sudo. `a` adds every open file, the programs that processes run included.
 - The **Down** tab is `witr down`. It reads the system's logs, so it looks again every 15 seconds only.
 - In a narrow window, names come first: other columns are left out (Command, then Started, User and Avg CPU) before a name gets less than 20 columns, and a longer name loses its middle, not its end. The report has everything.
+- **Colors** fit the terminal's background, which witr asks for when it starts. With fewer than 256 colors, or none, a double line marks the pane the keys go to.
 - **Actions** refuse witr itself and the shell, `sudo`, tmux or terminal it runs under. On Windows, Terminate is the same as Kill, Renice sets the priority class, and witr won't end or pause a process that Windows would crash without.
 
 ---
