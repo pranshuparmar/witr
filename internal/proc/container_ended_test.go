@@ -173,4 +173,36 @@ func TestListedContainersOfEveryRuntime(t *testing.T) {
 	if names(up) != "going ice shop web" || names(ended) != "bill db gone" {
 		t.Errorf("up: %s; not up: %s", names(up), names(ended))
 	}
+	for id, want := range map[string]string{strings.Repeat("b", 64): "db", "bill": "bill", strings.Repeat("c", 64): ""} {
+		got := ""
+		if c := ListedContainer(id); c != nil {
+			got = c.Name
+		}
+		if got != want {
+			t.Errorf("ListedContainer(%s) = %q, want %q", id, got, want)
+		}
+	}
+}
+
+func TestCgroupContainer(t *testing.T) {
+	id, inner := strings.Repeat("0a1b2c3d", 8), strings.Repeat("9f", 32)
+	for group, want := range map[string]string{
+		"/system.slice/docker-" + id + ".scope":                               id,
+		"docker-" + id + ".scope":                                             id,
+		"/docker/" + id:                                                       id,
+		"/docker/" + id + "/init":                                             id,
+		"/docker/" + id + "/system.slice/docker-" + inner + ".scope":          id,
+		"/user.slice/user-1000.slice/libpod-" + id + ".scope/container":       id,
+		"/machine.slice/libpod-conmon-" + id + ".scope":                       "",
+		"/system.slice/web.service/libpod-payload-" + id:                      id,
+		"/kubepods.slice/kubepods-pod1.slice/cri-containerd-" + id + ".scope": id,
+		"/lxc.payload.shop/system.slice/nginx.service":                        "shop",
+		"/system.slice/nginx.service":                                         "",
+		"/user.slice/user-1000.slice/session-3.scope":                         "",
+		"/system.slice/build-" + id + "00.scope":                              "",
+	} {
+		if got := CgroupContainer(group); got != want {
+			t.Errorf("CgroupContainer(%s) = %q, want %q", group, got, want)
+		}
+	}
 }

@@ -235,7 +235,7 @@ export function renderDown(engine, list, sinceMs, color, verbose) {
     if (e.endedAgo != null) o += ` · ${formatStartedAt(endedAt(engine, e), now)[0]}`;
     o += `\n  ${steps(e.chain, c)}\n`;
     if (e.type === 'unknown' && e.cmdline && e.cmdline !== e.name) o += `  ${c.blue}command${c.reset} ${commandLine(e.cmdline)}\n`;
-    if (e.under) o += `  ${c.blue}ran under${c.reset} ${e.under}\n`;
+    if (e.under && !(e.chain || []).some((s) => (s.what || '').includes(e.under))) o += `  ${c.blue}ran under${c.reset} ${e.under}\n`;
     for (const l of keyOutput(e.lastOutput || [], verbose ? 2 : 1)) o += `  ${c.magenta}│${c.reset} ${l.replaceAll('\t', '  ')}\n`;
     for (const n of e.notes || []) o += `  ${c.yellow}note${c.reset} ${n}\n`;
   }

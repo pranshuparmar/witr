@@ -243,9 +243,16 @@ func staysUp(script procpkg.RcScript) bool {
 // say of it.
 func serviceOf(script procpkg.RcScript, conf map[string]string, booted time.Time) rcService {
 	svc := rcService{name: script.Name, program: script.Program, script: script.Path, pidfile: script.Pidfile, variable: script.Var, booted: booted, args: script.Args}
-	svc.enabled = script.Var == "" || rcYes(conf[script.Var]) || rcYes(rcConfOf(script.Name)[script.Var])
+	own := rcConfOf(cmp.Or(script.RcName, script.Name))
+	set := func(name string) string { // its own settings are read last
+		if v, ok := own[name]; ok {
+			return v
+		}
+		return conf[name]
+	}
+	svc.enabled = script.Var == "" || rcYes(set(script.Var))
 	svc.daemon = script.Daemon
-	if name := cmp.Or(conf[serviceVar(script)+"_user"], script.User); name != "" {
+	if name := cmp.Or(set(serviceVar(script)+"_user"), script.User); name != "" {
 		if u, err := user.Lookup(name); err == nil {
 			svc.uid = u.Uid
 		}
@@ -298,17 +305,6 @@ func rcConf() map[string]string {
 	set := map[string]string{}
 	for _, p := range []string{"/etc/defaults/rc.conf", "/etc/defaults/vendor.conf", "/etc/rc.conf", "/etc/rc.conf.local"} {
 		if data, err := safefile.Read(p, 1<<20); err == nil {
-			rcSettings(set, data)
-		}
-	}
-	return set
-}
-
-// rcConfOf reads the settings that one service has in a file of its own.
-func rcConfOf(name string) map[string]string {
-	set := map[string]string{}
-	for _, dir := range []string{"/etc/rc.conf.d/", "/usr/local/etc/rc.conf.d/"} {
-		if data, err := safefile.Read(dir+name, 1<<20); err == nil {
 			rcSettings(set, data)
 		}
 	}

@@ -282,6 +282,8 @@ Everything that ended since the system started (or `--since`) without anyone on 
 
 A program that crashed counts as running again when another of its name has started since. For `node`, `python`, `java` and the like, and shells, the name says little: there the command line has to be the same. Only systemd-coredump and Apport (Linux) record it. Without it, the crash is listed with a note that another program of the name has started since.
 
+What the kernel killed or what crashed in a container is named with it: `container web (docker) went over its memory limit`, or the container's short ID when no runtime lists it any more. It's over when the container was started again or runs that program again; another container's program of the same name doesn't count, unless the container itself is gone. In a container that was stopped on request, nothing is listed as down.
+
 On macOS, Apple's own jobs count only when they crashed or ran out of memory: they exit with errors, and end one another, as a matter of course. A job that launchd starts a process of for each connection, such as Remote Login, isn't down because one connection ended with an error.
 
 macOS's launchd remembers how a loaded job's last run ended, but not who asked for it: only its log says that, where any user can add lines. So a job that was killed, crashed or failed isn't listed when the log has a request to stop it, but a note names it: "Not listed: com.example.db (ended by SIGKILL). …". Jobs you stopped yourself are in it too when they ended that way, until they run again. So is a killed job whose end the log no longer has, with "not in the log", whatever `--since` says. The exit code goes by the list alone. `witr <name>` shows what the log says of the job.
@@ -298,10 +300,10 @@ witr runs nothing in the background and records nothing: this is what each syste
 | | Crash and memory reports in `DiagnosticReports` | What a crash was about, or that memory ran out |
 | Linux | systemd | Exit codes, conditions that weren't met, failed dependencies, masked units, start limits |
 | | The journal | The runs before this one and their last output, who ran `systemctl` through `sudo` or polkit |
-| | The kernel's messages | Out-of-memory kills, with the limit that was reached |
+| | The kernel's messages | Out-of-memory kills, with the limit that was reached and the container it happened in |
 | | systemd-coredump, Apport | Crashes, with the report |
 | FreeBSD | `/var/log/messages` | Crashes and out-of-memory kills |
-| | rc.d, `rc.conf` and pidfiles | Services that aren't enabled, or that are gone though their pidfile is there |
+| | rc.d, `rc.conf`, `rc.conf.d` and pidfiles | Services that aren't enabled, or that are gone though their pidfile is there |
 | | `/var/log/auth.log` | Who stopped or started a service through `sudo` or `doas` |
 | Windows | The Service Control Manager and its events | Why a service didn't start or ended, who disabled it |
 | | Application events | Crashes and hangs, with the module |

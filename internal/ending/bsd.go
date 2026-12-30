@@ -6,12 +6,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/safefile"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -383,6 +385,31 @@ func rcSettings(set map[string]string, data []byte) {
 	for _, m := range rcSetting.FindAllSubmatch(data, -1) {
 		set[string(m[1])] = string(m[2])
 	}
+}
+
+// rcConfDirs are where a service can have settings of its own.
+var rcConfDirs = []string{"/etc/rc.conf.d", "/usr/local/etc/rc.conf.d"}
+
+// rcConfOf reads the settings that one service has to itself, by the name that
+// its script goes by (mysql, of mysql-server): in a file, or in all the files of
+// a folder, as rc.subr's load_rc_config does.
+func rcConfOf(name string) map[string]string {
+	set := map[string]string{}
+	for _, dir := range rcConfDirs {
+		files := []string{filepath.Join(dir, name)}
+		if entries, err := os.ReadDir(files[0]); err == nil {
+			files = files[:0]
+			for _, e := range entries {
+				files = append(files, filepath.Join(dir, name, e.Name()))
+			}
+		}
+		for _, p := range files {
+			if data, err := safefile.Read(p, 1<<20); err == nil {
+				rcSettings(set, data)
+			}
+		}
+	}
+	return set
 }
 
 // rcYes reports whether a setting turns something on, as rc.subr reads it.

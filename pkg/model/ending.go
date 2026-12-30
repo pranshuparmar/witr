@@ -19,7 +19,8 @@ type Ending struct {
 	State       EndState // how its last run ended, or why there was none
 
 	// Under is what the last run belonged to, for a process that wasn't a
-	// service of its own: what started it, its session or its job.
+	// service of its own: what started it, its session, its job or its
+	// container.
 	Under string `json:",omitempty"`
 
 	// Chain is why it isn't running, from what came first to the end itself.

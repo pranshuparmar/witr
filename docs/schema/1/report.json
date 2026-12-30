@@ -358,7 +358,7 @@
           ]
         },
         "Under": {
-          "description": "Under is what the last run belonged to, for a process that wasn't a service of its own: what started it, its session or its job.",
+          "description": "Under is what the last run belonged to, for a process that wasn't a service of its own: what started it, its session, its job or its container.",
           "type": "string"
         },
         "Chain": {

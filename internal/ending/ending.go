@@ -46,6 +46,9 @@ type found struct {
 	match int
 	// container is its ID, for a container.
 	container string
+	// inside is the container that a process was in: its ID, or for LXC, LXD
+	// and Incus its name.
+	inside string
 	// loaded is whether its manager has it and may start it: a job that
 	// launchd has loaded, rather than one that was unloaded.
 	loaded bool
@@ -124,7 +127,12 @@ func Find(t model.Target, exact bool) Report {
 		if err != nil || pid <= 0 {
 			return Report{}
 		}
-		return systemEndings(search{pid: pid}).report(1, procpkg.BootTime()).named()
+		r := systemEndings(search{pid: pid})
+		if slices.ContainsFunc(r.found, func(f found) bool { return f.inside != "" }) {
+			_, _, _ = containersSoon("", false, runtimeWait) // lists them, for the container's name
+			r = r.nameContainers()
+		}
+		return r.report(1, procpkg.BootTime()).named()
 	case model.TargetPort:
 		port, err := strconv.Atoi(t.Value)
 		if err != nil {
@@ -143,8 +151,36 @@ func allEndings(s search) results {
 	containers := make(chan results, 1)
 	go func() { containers <- containerEndings(s) }()
 	r := systemEndings(s)
-	return r.with(<-containers)
+	return r.with(<-containers).nameContainers()
 }
+
+// nameContainers calls the containers that processes were in by their names,
+// as far as the runtimes have just listed them: the system knows only IDs.
+func (r results) nameContainers() results {
+	for i := range r.found {
+		f := &r.found[i]
+		if f.inside == "" {
+			continue
+		}
+		c := listedContainer(f.inside)
+		if c == nil || c.Name == "" {
+			continue
+		}
+		id, name := containerText(f.inside), "container "+c.Name+" ("+c.Runtime+")"
+		f.Under = strings.Replace(f.Under, id, name, 1)
+		f.Chain = slices.Clone(f.Chain)
+		for j := range f.Chain {
+			f.Chain[j].What = strings.Replace(f.Chain[j].What, id, name, 1)
+		}
+	}
+	return r
+}
+
+// listedContainer is procpkg.ListedContainer; a variable for tests.
+var listedContainer = procpkg.ListedContainer
+
+// containerText is a container that only its ID is known of, or its name.
+func containerText(id string) string { return "container " + model.ShortContainerID(id) }
 
 // Down explains everything that ended since a time without anyone asking for
 // it, and isn't running now: services that failed, programs that crashed or
@@ -263,21 +299,26 @@ type results struct {
 	unlisted []string
 	late     string // Report.Late
 	missing  string // Report.Missing
+	// over are the containers that aren't up with nothing wrong about it, as
+	// when somebody stopped them: nor is there with what was killed in one.
+	over []string
 }
 
 // with adds what the container runtimes have: a process the kernel killed in
 // one of those containers is that container's to explain.
 func (r results) with(o results) results {
+	r.found = slices.DeleteFunc(r.found, func(f found) bool { return f.inside != "" && slices.Contains(o.over, f.inside) })
 	for _, c := range o.found {
 		if c.container != "" {
 			r.found = slices.DeleteFunc(r.found, func(f found) bool {
 				d := f.EndedAt.Sub(c.EndedAt)
-				return strings.Contains(f.Under, c.container) ||
+				return f.inside == c.container || strings.Contains(f.Under, c.container) ||
 					f.Type == model.SourceUnknown && f.State == model.EndCrashed && c.State == model.EndCrashed && f.Signal == c.Signal && -2*time.Second < d && d < 2*time.Second
 			})
 		}
 	}
-	return results{append(r.found, o.found...), append(r.notes, o.notes...), append(r.unlisted, o.unlisted...), cmp.Or(r.late, o.late), cmp.Or(r.missing, o.missing)}
+	return results{found: append(r.found, o.found...), notes: append(r.notes, o.notes...), unlisted: append(r.unlisted, o.unlisted...),
+		late: cmp.Or(r.late, o.late), missing: cmp.Or(r.missing, o.missing)}
 }
 
 // report ranks what was found, and completes the first full of them. booted is

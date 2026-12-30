@@ -3,6 +3,7 @@ package output
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -272,7 +273,7 @@ func RenderDown(w io.Writer, r model.DownReport, color, verbose bool) {
 		if e.Type == model.SourceUnknown && e.Cmdline != "" && e.Cmdline != e.Name {
 			p.Printf("  %scommand%s %s\n", c.blue, c.reset, CommandLine(e.Cmdline))
 		}
-		if e.Under != "" {
+		if e.Under != "" && !slices.ContainsFunc(e.Chain, func(s model.EndStep) bool { return strings.Contains(s.What, e.Under) }) {
 			p.Printf("  %sran under%s %s\n", c.blue, c.reset, e.Under)
 		}
 		n := 1

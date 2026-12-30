@@ -60,6 +60,7 @@ func containerEndings(s search) results {
 			at = c.CreatedAt // it never ran
 		}
 		if s.everything() && (!e.State.Bad() || at.Before(s.since)) {
+			r.over = append(r.over, c.ID)
 			continue
 		}
 		match := s.matches(c.Name, c.ComposeService)

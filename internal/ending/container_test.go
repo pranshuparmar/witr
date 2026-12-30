@@ -103,6 +103,15 @@ func TestContainerSearch(t *testing.T) {
 	if r := containerEndings(search{since: list[0].StartedAt}); len(r.found) != 1 || r.found[0].Name != "shop-cache-1" {
 		t.Errorf("what is down: %+v", r.found)
 	}
+	// What the kernel killed in "job", which ended without an error, or was
+	// stopped, isn't down either; what it killed in a container that is up is.
+	list[0].ID, list[1].ID = strings.Repeat("a", 64), strings.Repeat("b", 64)
+	killed := func(id string) found { return found{Ending: model.Ending{Name: "worker"}, inside: id} }
+	up := strings.Repeat("c", 64)
+	in := results{found: []found{killed(list[0].ID), killed(list[1].ID), killed(up), killed("")}}
+	if r := in.with(containerEndings(search{since: list[0].StartedAt})); len(r.found) != 3 || r.found[0].inside != up || r.found[1].inside != "" || r.found[2].Name != "shop-cache-1" {
+		t.Errorf("killed in containers: %+v", r.found)
+	}
 	if r := containerEndings(search{since: list[0].FinishedAt.Add(time.Hour)}); len(r.found) != 0 {
 		t.Errorf("what is down since later: %+v", r.found)
 	}

@@ -159,6 +159,7 @@ type fault struct {
 	cmdline         string
 	signal          string
 	unit, uid       string
+	group           string // the cgroup it was in, where that is on record
 	started, at     time.Time
 	detail, report  string
 	fromCoredumpctl bool // `coredumpctl` has it
@@ -215,7 +216,7 @@ func parseCoredumps(entries []entry) []fault {
 		}
 		f := fault{pid: atoi(e.get("COREDUMP_PID")), name: e.get("COREDUMP_COMM"), exe: e.get("COREDUMP_EXE"),
 			cmdline: e.get("COREDUMP_CMDLINE"), signal: e.get("COREDUMP_SIGNAL_NAME"), uid: e.get("COREDUMP_UID"),
-			unit: e.get("COREDUMP_UNIT"), at: e.at, fromCoredumpctl: true}
+			unit: e.get("COREDUMP_UNIT"), group: e.get("COREDUMP_CGROUP"), at: e.at, fromCoredumpctl: true}
 		if f.signal == "" {
 			f.signal = signalOf(atoi(e.get("COREDUMP_SIGNAL")))
 		}

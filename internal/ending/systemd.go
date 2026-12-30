@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -557,7 +558,11 @@ func (k oomKill) reason() string {
 	if k.limit == "" {
 		return "the system ran out of memory"
 	}
-	return strings.TrimPrefix(baseName(k.limit), "/") + " went over its memory limit"
+	whose := strings.TrimPrefix(baseName(k.limit), "/")
+	if id := procpkg.CgroupContainer(k.limit); id != "" {
+		whose = containerText(id)
+	}
+	return whose + " went over its memory limit"
 }
 
 // victim names what was killed, and the memory it had.

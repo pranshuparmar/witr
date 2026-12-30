@@ -446,25 +446,3 @@ func fullContainerID(cgroup, dashPrefix, slashPrefix string) string {
 	}
 	return id
 }
-
-func extractLXCBasedContainerName(cgroup string) string {
-	idx := strings.Index(cgroup, "lxc.payload.")
-	if idx == -1 {
-		return ""
-	}
-	rest := cgroup[idx+len("lxc.payload."):]
-
-	// Only strip "user-<uid>_" prefix, not arbitrary underscores
-	if strings.HasPrefix(rest, "user-") {
-		if u := strings.Index(rest, "_"); u != -1 {
-			rest = rest[u+1:]
-		}
-	}
-
-	// The name ends at the next path element, or with the cgroup file's
-	// line for a process in the container's own root.
-	if end := strings.IndexAny(rest, "/\n"); end != -1 {
-		rest = rest[:end]
-	}
-	return strings.TrimSpace(rest)
-}

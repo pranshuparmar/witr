@@ -185,6 +185,18 @@ func ListedContainers() (up, ended []*model.ContainerMatch) {
 	return up, ended
 }
 
+// ListedContainer is the container with id, or for LXC, LXD and Incus the
+// name, that the listings of the last seconds have; nil when none does.
+func ListedContainer(id string) *model.ContainerMatch {
+	up, ended := ListedContainers()
+	for _, c := range slices.Concat(up, ended) {
+		if strings.EqualFold(c.ID, id) {
+			return c
+		}
+	}
+	return nil
+}
+
 func listEnded() endedListing {
 	bins := []string{"podman", "docker", "nerdctl"}
 	found, errs := make([][]*model.ContainerMatch, len(bins)), make([]error, len(bins))

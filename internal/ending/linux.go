@@ -4,6 +4,7 @@ package ending
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -698,18 +699,39 @@ func readHead(path string, max int) (data []byte, owner int, err error) {
 // words are known. alone says that no unit explains what is searched for.
 func (m machine) processes(s search, traces []entry, told map[int]bool, alone bool) []found {
 	var now running
+	var list []model.Process
 	if !s.everything() || len(m.faults)+len(m.oom) > 0 {
-		list, _ := procpkg.ListProcesses() // the snapshot has no command lines
+		list, _ = listProcesses() // the snapshot has no command lines
 		now = runningNow(list)
 	}
+	containers := map[string][]model.Process{}
+	// again is running.again, but of what ran in a container only that one's
+	// processes can be it: another's of the same name is another program.
+	again := func(e model.Ending, name, inside string) (again, unsure bool) {
+		if inside == "" {
+			return now.again(name, e.Cmdline, e.EndedAt)
+		}
+		in, known := containers[inside]
+		if !known {
+			in = containerProcesses(inside, list)
+			containers[inside] = in
+		}
+		if len(in) == 0 { // it's gone, and another may have taken its place
+			return now.again(name, e.Cmdline, e.EndedAt)
+		}
+		if !slices.ContainsFunc(in, func(p model.Process) bool { return p.StartedAt.Before(e.EndedAt.Add(-clockSteps)) }) {
+			return true, false // the whole container has been started again
+		}
+		return runningNow(in).again(name, e.Cmdline, e.EndedAt)
+	}
 	var out []found
-	add := func(name string, pid int, e model.Ending, others ...string) {
+	add := func(name string, pid int, e model.Ending, inside string, others ...string) {
 		match := s.matches(append(others, name)...)
 		if pid > 0 && told[pid] || s.pid > 0 && pid != s.pid || s.name != "" && match == matchNone {
 			return
 		}
 		if s.pid == 0 {
-			again, unsure := now.again(name, e.Cmdline, e.EndedAt)
+			again, unsure := again(e, name, inside)
 			if again {
 				return
 			}
@@ -719,10 +741,14 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 		}
 		told[pid] = true
 		e.Type, e.Name, e.PID = model.SourceUnknown, name, pid
-		out = append(out, found{Ending: e, match: match})
+		out = append(out, found{Ending: e, match: match, inside: inside})
 	}
 	for _, f := range slices.Backward(m.faults) {
 		e := model.Ending{State: model.EndCrashed, Command: f.name, Cmdline: f.cmdline, Signal: f.signal, EndedAt: f.at, Under: f.unit, User: userName(f.uid), Report: f.report}
+		inside := cmp.Or(procpkg.CgroupContainer(f.group), procpkg.CgroupContainer(f.unit))
+		if inside != "" {
+			e.Under = containerText(inside)
+		}
 		if f.fromCoredumpctl {
 			e.Report = "coredumpctl info " + itoa(f.pid)
 		}
@@ -734,12 +760,16 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 			what += ": " + f.detail
 		}
 		e.Chain = []model.EndStep{step(f.name, f.pid, what)}
-		add(f.name, f.pid, e, baseName(f.exe))
+		add(f.name, f.pid, e, inside, baseName(f.exe))
 	}
 	for _, k := range slices.Backward(m.oom) {
+		under, inside := cgroupOwner(k.group), procpkg.CgroupContainer(k.group)
+		if inside != "" {
+			under = containerText(inside)
+		}
 		add(k.name, k.pid, model.Ending{State: model.EndKilled, Command: k.name, Signal: "SIGKILL", OutOfMemory: true, EndedAt: k.at,
-			Under: cgroupOwner(k.group), User: userName(k.uid),
-			Chain: []model.EndStep{happened(k.reason()), step("the kernel", 0, "killed "+k.victim())}})
+			Under: under, User: userName(k.uid),
+			Chain: []model.EndStep{happened(k.reason()), step("the kernel", 0, "killed "+k.victim())}}, inside)
 	}
 	if len(out) == 0 && len(traces) > 0 {
 		last := traces[len(traces)-1]
@@ -757,11 +787,25 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 			e.Logs += " _BOOT_ID=" + last.get("_BOOT_ID")
 		}
 		if _, err := os.Stat("/proc/" + itoa(pid)); (err != nil || last.get("_BOOT_ID") != m.boot) && (!strings.HasSuffix(e.Under, ".service") || s.pid > 0 && alone) {
-			add(e.Command, pid, e)
+			add(e.Command, pid, e, "")
 		}
 	}
 	return out
 }
+
+// listProcesses is procpkg.ListProcesses, and containerProcesses those of list
+// that run in the container inside; variables for tests.
+var (
+	listProcesses      = procpkg.ListProcesses
+	containerProcesses = func(inside string, list []model.Process) []model.Process {
+		pids := make([]int, len(list))
+		for i, p := range list {
+			pids[i] = p.PID
+		}
+		in := procpkg.ContainerProcesses(&model.ContainerMatch{ID: inside}, pids)
+		return slices.DeleteFunc(slices.Clone(list), func(p model.Process) bool { return !slices.Contains(in, p.PID) })
+	}
+)
 
 // cgroupOwner is the unit a cgroup belongs to: its last part that names one.
 func cgroupOwner(group string) string {

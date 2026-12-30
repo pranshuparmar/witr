@@ -1,6 +1,7 @@
 package ending
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,6 +224,37 @@ Dec 24 18:03:00 freebsd kernel[77]: pid 5 (logger), jid 0, uid 0: exited on sign
 	} {
 		if got := names(tt.buffer); got != tt.want {
 			t.Errorf("%s: %q, want %q", name, got, tt.want)
+		}
+	}
+}
+
+// A service's own settings are in a file, or in the files of a folder, called
+// what its script calls itself, and are read after rc.conf.
+func TestRcConfOf(t *testing.T) {
+	base, local := t.TempDir(), t.TempDir()
+	old := rcConfDirs
+	t.Cleanup(func() { rcConfDirs = old })
+	rcConfDirs = []string{base, local, filepath.Join(base, "none")}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(base, "mysql"), "mysql_enable=\"YES\"\nmysql_user=\"db\"\n")
+	write(filepath.Join(local, "mysql"), "mysql_user=\"other\"\n")
+	write(filepath.Join(base, "web", "10-on"), "web_enable=YES\n")
+	write(filepath.Join(base, "web", "20-off"), "web_enable=\"NO\"\n")
+	for name, want := range map[string]map[string]string{
+		"mysql":        {"mysql_enable": "YES", "mysql_user": "other"},
+		"web":          {"web_enable": "NO"},
+		"mysql-server": {},
+	} {
+		if got := rcConfOf(name); !maps.Equal(got, want) {
+			t.Errorf("rcConfOf(%s) = %v, want %v", name, got, want)
 		}
 	}
 }
