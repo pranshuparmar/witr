@@ -71,7 +71,7 @@ const mcpGuide = `witr explains why something is running on its machine: what st
 - list: everything running, or everything that matches filters. "Which ports are open?" (listening: true), "is node running?", "what did this user leave running?"
 - down: what failed, crashed or was killed and is still down. "What is broken on this machine?", "did anything crash last night?"
 
-Read Outcome first, then Report, witr's own JSON. Source says what manages a process, Ancestry what started it. Warnings are signs that something is wrong; Notes are normal facts (running as root, listening on all interfaces), not problems. Clues are hints from a process's own environment, not proof. LastExit says how the run before this one ended.
+Read Outcome first, then Report, witr's own JSON, whose $schema is the address of a description of every field. Source says what manages a process, Ancestry what started it. Warnings are signs that something is wrong; Notes are normal facts (running as root, listening on all interfaces), not problems. Clues are hints from a process's own environment, not proof. LastExit says how the run before this one ended.
 
 NotRunning and Down say why something isn't running: read Chain in order, from the cause to what keeps it down, and LastOutput, its last lines, which often have the real cause. Disabled means that it isn't set to start by itself.
 
@@ -109,7 +109,7 @@ func mcpTools() []mcp.Tool {
 				"When it isn't running, the answer is not_found, with how its last run ended and why in the Report's NotRunning, if the system has that on record. " +
 				"Give exactly one of port, pid, name, file or container. " +
 				"The answer has an Outcome (found, found_with_warnings, found_cause_unknown, not_found, no_access, ambiguous, invalid_input or failed), sometimes Advice on what to do next, and a Report: what witr --json prints, shortened.",
-			InputSchema: schema(explainArgs),
+			InputSchema: argsSchema(explainArgs),
 			Call:        func(raw json.RawMessage) mcp.Answer { return answerTool(raw, explainArgs, mcpExplain) },
 		},
 		{
@@ -119,7 +119,7 @@ func mcpTools() []mcp.Tool {
 				"By default it answers with a summary grouped by what started the processes, with their PIDs; use explain on one of those, or view full with filters, for details. " +
 				"With listening, the answer also has Ports: each open port with its addresses, program and what manages it (OwnNetwork: open only inside a network of its own, such as a container's; no PIDs: the process is hidden from this user, and User owns it). " +
 				"The answer has an Outcome (listed, not_found, no_access, too_large, invalid_input or failed), sometimes Advice, and a Report: what witr all --json prints, shortened. Its Total counts every process on the machine, not the matches.",
-			InputSchema: schema(listArgs),
+			InputSchema: argsSchema(listArgs),
 			Call:        func(raw json.RawMessage) mcp.Answer { return answerTool(raw, listArgs, mcpList) },
 		},
 		{
@@ -128,7 +128,7 @@ func mcpTools() []mcp.Tool {
 			Description: "Lists what failed, crashed or was killed on this machine since it started and is still down, the last first: services, containers and programs, each with why. " +
 				"What somebody stopped on purpose, and a program that just exited, aren't in it: ask explain about one of those by name. " +
 				"The answer has an Outcome (listed, also when nothing is down, invalid_input or failed), sometimes Advice, and a Report: what witr down --json prints, with only the most telling lines of each LastOutput; explain has more of them.",
-			InputSchema: schema(downArguments),
+			InputSchema: argsSchema(downArguments),
 			Call:        func(raw json.RawMessage) mcp.Answer { return answerTool(raw, downArguments, mcpDown) },
 		},
 	}
@@ -183,10 +183,10 @@ var downArguments = []toolArg{
 	{name: "since", kind: argText, desc: "only what ended within a time (90m, 1h, 2d) or since one (2026-11-29 10:00); without it, since the machine started"},
 }
 
-// schema is the JSON Schema of a tool's arguments. That explain takes exactly
+// argsSchema is the JSON Schema of a tool's arguments. That explain takes exactly
 // one target is left to its description and its own check: some apps refuse a
 // schema with alternatives at its top.
-func schema(args []toolArg) map[string]any {
+func argsSchema(args []toolArg) map[string]any {
 	props := map[string]any{}
 	for _, a := range args {
 		typ := map[argKind]string{argBool: "boolean", argNumber: "integer", argText: "string", argNumbers: "integer", argTexts: "string"}[a.kind]
@@ -523,21 +523,20 @@ func onlyInCommandLines(names []string, listed []target.Candidate) string {
 var (
 	capabilitiesField = regexp.MustCompile(`,"Capabilities":\[[^\]]*\]`)
 	portsField        = regexp.MustCompile(`,"(?:Hidden)?Ports":\[(?:\{[^{}]*\},?)*\]`)
-	schemaField       = regexp.MustCompile(`"\$schema":"[^"]*",?`)
 	cmdlineField      = regexp.MustCompile(`"Cmdline":"(?:[^"\\]|\\.)*"`)
 )
 
 // shorten takes from the JSON what a model pays for and rarely needs: the
-// indentation, the address of its schema, the ends of very long command lines,
-// as the text report does, and unless verbose, the capabilities, which every
-// process of root's repeats in full. A field's name can't be mistaken inside a
+// indentation, the ends of very long command lines, as the text report does,
+// and unless verbose, the capabilities, which every process of root's repeats
+// in full. What is left still follows the schema that the report names. A field's name can't be mistaken inside a
 // value, where its quotes are escaped.
 func shorten(report []byte, verbose bool) json.RawMessage {
 	var compact bytes.Buffer
 	if json.Compact(&compact, report) != nil {
 		return report
 	}
-	short := schemaField.ReplaceAll(compact.Bytes(), nil)
+	short := compact.Bytes()
 	if !verbose {
 		short = capabilitiesField.ReplaceAll(short, nil)
 	}
@@ -839,8 +838,15 @@ func fitDown(report json.RawMessage, limit int) (short json.RawMessage, advice s
 	for i := range r.Down {
 		r.Down[i].LastOutput, _ = ending.KeyLines(r.Down[i].LastOutput, downLines)
 	}
+	whole := func() json.RawMessage {
+		text, err := output.DownToJSON(r)
+		if err != nil {
+			return report
+		}
+		return shorten([]byte(text), true)
+	}
 	all := len(r.Down)
-	size := len(plainJSON(r))
+	size := len(whole())
 	for size > limit && len(r.Down) > 0 {
 		last := len(r.Down) - 1
 		size -= len(plainJSON(r.Down[last])) + 1
@@ -849,7 +855,7 @@ func fitDown(report json.RawMessage, limit int) (short json.RawMessage, advice s
 	if len(r.Down) < all {
 		advice = strings.TrimSpace(fmt.Sprintf("Down has only the %d of %d that ended last: for fewer, give since. ", len(r.Down), all) + advice)
 	}
-	return plainJSON(r), advice
+	return whole(), advice
 }
 
 // fitReport shortens a list answer that is too long: the ports, then the lists

@@ -1183,6 +1183,7 @@ witr --port 5000 --json
 
 ```
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/report.json",
   "Target": { "Type": "port", "Value": "5000" },
   "ResolvedTarget": "node",
   "Process": {
@@ -1215,7 +1216,7 @@ witr --port 5000 --json
     "Logs": "pm2 logs",
     "Details": { "pid": "5034", "service": "pm2-deploy.service" }
   },
-  "Warnings": null,
+  "Warnings": [],
   ...
 }
 ```
@@ -1551,7 +1552,8 @@ They don't change the exit code:
 
 - **Stable:** field names, what they mean, and their types. Releases may add fields, so ignore any you don't recognise.
 - **Not part of the contract:** field order, whitespace, and the wording of messages (`Error`, `Note`, `Notes`, `Description`, warnings). Match on fields and exit codes, not on sentences.
-- **Empty values** may be `null`, an empty list, or left out. A number that's left out is one witr couldn't read or the system doesn't give; 0 is a real 0.
+- **Empty values:** a list with nothing in it is `[]` or left out, never `null`. `null` stands only for a part that a report doesn't have, such as `SocketInfo` when no port was looked up. A number that's left out is one witr couldn't read or the system doesn't give; 0 is a real 0, with two [exceptions](docs/reference.md#json-shapes).
+- **Described by a schema:** `$schema`, the first field, is the address of a [JSON Schema](https://json-schema.org) with every field and what it means. Editors, validators and code generators can read it. Every shape has one ([list](docs/reference.md#schemas)), and `witr mcp`'s reports name theirs too.
 - **Breaking changes** only ship in a release whose notes call them out.
 
 | Command | Output |

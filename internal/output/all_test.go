@@ -573,51 +573,29 @@ func stripANSI(s string) string {
 }
 
 // The streamed document must be byte for byte what marshalling the whole
-// document at once gives.
+// document at once gives: the types the schemas are made from.
 func TestAllJSONWriterMatchesWholeDocument(t *testing.T) {
-	type header struct {
-		CapturedAt time.Time
-		Hostname   string
-		Version    string
-		BootedAt   time.Time `json:",omitzero"`
-		Total      int
-		Filters    *model.SnapshotFilters `json:",omitempty"`
-	}
 	whole := func(snap model.Snapshot, view AllView) string {
-		h := header{snap.CapturedAt, snap.Hostname, snap.Version, snap.BootedAt, snap.Total, snap.Filters}
-		errs := nonNil(snap.Errors)
-		var out string
-		var err error
+		h := allHeader{SchemaURL(view.document()), snap.CapturedAt, snap.Hostname, snap.Version, snap.BootedAt, snap.Total, snap.Filters}
+		f := allFooter{snap.HiddenPorts, nonNil(snap.Errors), snap.Notes}
+		var doc any
 		switch view {
+		case AllShort:
+			doc = allDocument[[]shortProcess]{h, each(snap, shortValue), f}
+		case AllTree:
+			doc = allDocument[treeResult]{h, each(snap, treeValue), f}
+		case AllWarnings:
+			doc = allDocument[warningResult]{h, each(snap, warningsValue), f}
+		case AllEnv:
+			doc = allDocument[envResult]{h, each(snap, envValue), f}
 		case AllSummary:
-			out, err = MarshalJSON(struct {
-				header
-				Sources     []snapshot.Group
-				HiddenPorts []model.ListeningPort `json:",omitempty"`
-				Errors      []model.SnapshotError
-				Notes       []string `json:",omitempty"`
-			}{h, nonNil(snapshot.Summarize(snap.Results, listsPorts(snap))), snap.HiddenPorts, errs, snap.Notes})
+			doc = summaryDocument{h, nonNil(snapshot.Summarize(snap.Results, listsPorts(snap))), f}
 		case AllSummaryTree:
-			out, err = MarshalJSON(struct {
-				header
-				Tree        []*snapshot.Node
-				HiddenPorts []model.ListeningPort `json:",omitempty"`
-				Errors      []model.SnapshotError
-				Notes       []string `json:",omitempty"`
-			}{h, nonNil(snapshot.Tree(snap.Results, listsPorts(snap))), snap.HiddenPorts, errs, snap.Notes})
+			doc = summaryTreeDocument{h, nonNil(snapshot.Tree(snap.Results, listsPorts(snap))), f}
 		default:
-			ps := []any{}
-			for _, r := range snap.Results {
-				ps = append(ps, processJSON(r, view))
-			}
-			out, err = MarshalJSON(struct {
-				header
-				Processes   []any
-				HiddenPorts []model.ListeningPort `json:",omitempty"`
-				Errors      []model.SnapshotError
-				Notes       []string `json:",omitempty"`
-			}{h, ps, snap.HiddenPorts, errs, snap.Notes})
+			doc = allDocument[model.Result]{h, each(snap, listed), f}
 		}
+		out, err := MarshalJSON(doc)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -640,6 +618,14 @@ func TestAllJSONWriterMatchesWholeDocument(t *testing.T) {
 			}
 		}
 	}
+}
+
+func each[T any](snap model.Snapshot, value func(model.Result) T) []T {
+	out := []T{}
+	for _, r := range snap.Results {
+		out = append(out, value(r))
+	}
+	return out
 }
 
 func firstDiff(a, b string) string {

@@ -26,27 +26,27 @@ type Snapshot struct {
 // a program often has one for IPv4 and one for IPv6.
 type ListeningPort struct {
 	Port       int
-	Protocol   string // TCP or UDP
-	Addresses  []string
-	OwnNetwork bool   `json:",omitempty"` // as Socket's
-	User       string `json:",omitempty"` // the owner, when the process can't be seen
+	Protocol   string   // TCP or UDP
+	Addresses  []string // the local addresses it is open on; 0.0.0.0 and :: are all addresses
+	OwnNetwork bool     `json:",omitempty"` // it's in a network apart from this machine's, such as a container's
+	User       string   `json:",omitempty"` // the user who has it open, when the process can't be seen
 }
 
 // SnapshotFilters records the filters a snapshot was taken with; only those
 // given are set.
 type SnapshotFilters struct {
 	Names      []string  `json:",omitempty"`
-	Exact      bool      `json:",omitempty"`
-	PIDs       []int     `json:",omitempty"`
-	Ports      []int     `json:",omitempty"`
-	Files      []string  `json:",omitempty"`
-	Containers []string  `json:",omitempty"`
-	Users      []string  `json:",omitempty"`
-	Sources    []string  `json:",omitempty"`
-	Since      time.Time `json:",omitzero"`
-	Listening  bool      `json:",omitempty"`
-	Parents    []int     `json:",omitempty"`
-	Warnings   bool      `json:",omitempty"`
+	Exact      bool      `json:",omitempty"` // --exact: names match only what is called exactly that
+	PIDs       []int     `json:",omitempty"` // --pid
+	Ports      []int     `json:",omitempty"` // --port
+	Files      []string  `json:",omitempty"` // --file
+	Containers []string  `json:",omitempty"` // --container
+	Users      []string  `json:",omitempty"` // --user
+	Sources    []string  `json:",omitempty"` // --source: types of source
+	Since      time.Time `json:",omitzero"`  // --since, as the moment it meant
+	Listening  bool      `json:",omitempty"` // --listening
+	Parents    []int     `json:",omitempty"` // --parent: the processes whose descendants were asked for
+	Warnings   bool      `json:",omitempty"` // --warnings: only processes that have some
 }
 
 // SnapshotError is a process a snapshot couldn't explain (PID and Command),
@@ -54,8 +54,8 @@ type SnapshotFilters struct {
 type SnapshotError struct {
 	PID     int     `json:",omitempty"`
 	Command string  `json:",omitempty"`
-	Target  *Target `json:",omitempty"`
-	Error   string
+	Target  *Target `json:",omitempty"` // the filter that found nothing, or couldn't be used
+	Error   string  // what went wrong, in words
 	// Suggestions are the command lines that Target may have been meant as.
 	Suggestions []Suggestion `json:",omitempty"`
 }

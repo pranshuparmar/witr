@@ -20,11 +20,11 @@ const (
 // started. A process inherits its environment from what started it, and keeps
 // it when that exits.
 type Clue struct {
-	Type ClueType
-	Name string // what the variable names: `npm script "dev" of my-app`
-	// Variable is the environment variable that says so, and PID the process
-	// whose environment has it: the result's own, or the one above it whose
-	// starter exited.
+	Type ClueType // what kind of thing it names
+	Name string   // what the variable names: `npm script "dev" of my-app`
+	// Variable is the environment variable that says so.
 	Variable string
-	PID      int
+	// PID is the process whose environment has it: the result's own, or one
+	// above it, up to the one whose starter exited.
+	PID int
 }

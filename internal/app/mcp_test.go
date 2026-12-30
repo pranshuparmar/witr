@@ -12,12 +12,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/mcp"
+	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/schema"
 	"github.com/pranshuparmar/witr/internal/skill"
 	"github.com/pranshuparmar/witr/internal/snapshot"
 	"github.com/pranshuparmar/witr/internal/target"
@@ -134,7 +137,25 @@ func ask(t *testing.T, tool, args string) (toolAnswer, mcp.Answer) {
 	if strings.Contains(raw.Text, "\n") {
 		t.Errorf("%s %s: the answer should have no indentation", tool, args)
 	}
+	if a.Report != nil {
+		followsSchema(t, a.Report)
+	}
 	return a, raw
+}
+
+var schemas = sync.OnceValues(func() (schema.Set, error) { return schema.Load("../..") })
+
+// followsSchema checks a report against the schema that it names: what the
+// server leaves out to keep it short must be what the schema lets it leave out.
+func followsSchema(t *testing.T, report json.RawMessage) {
+	t.Helper()
+	set, err := schemas()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := set.Check(report); len(p) > 0 {
+		t.Errorf("%s\n%.300s", strings.Join(p[:min(len(p), 10)], "\n"), report)
+	}
 }
 
 func TestMCPExplain(t *testing.T) {
@@ -420,7 +441,7 @@ func TestMCPExplainAmbiguous(t *testing.T) {
 		return []target.Match{{Process: model.Process{PID: self}, Fit: target.IsName}, {Process: model.Process{PID: os.Getppid()}, Fit: target.IsName}}
 	}
 	a, raw := ask(t, "explain", `{"name":"x"}`)
-	var r struct{ Matches []processMatch }
+	var r struct{ Matches []output.Candidate }
 	if err := json.Unmarshal(a.Report, &r); err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +591,8 @@ func TestMCPSummaryAlwaysFits(t *testing.T) {
 	add(model.SourceShell, "zsh", 1)
 	add(model.SourceUnknown, "", 1)
 	doc := func(groups []snapshot.Group, errs int) json.RawMessage {
-		return plainJSON(map[string]any{"Total": 9708, "Hostname": "mac", "Sources": groups, "Errors": slices.Repeat([]string{strings.Repeat("e", 60)}, errs)})
+		return plainJSON(map[string]any{"$schema": output.SchemaURL("all-summary"), "CapturedAt": time.Now(), "Hostname": "mac", "Version": "v0.0.0", "Total": 9708,
+			"Sources": groups, "Errors": slices.Repeat([]model.SnapshotError{{Error: strings.Repeat("e", 48)}}, errs)})
 	}
 
 	small := toolAnswer{Outcome: outcomeListed, Report: doc(groups[701:], 1)}
@@ -591,8 +613,9 @@ func TestMCPSummaryAlwaysFits(t *testing.T) {
 			WarningPIDs *[]int
 			Commands    *[]string
 		}
-		Errors []string
+		Errors []model.SnapshotError
 	}
+	followsSchema(t, got.Report)
 	if err := json.Unmarshal(got.Report, &r); err != nil || got.Outcome != outcomeListed || got.Error != "" {
 		t.Fatalf("%v: %.500s", err, plainJSON(got))
 	}
@@ -664,9 +687,9 @@ func TestMCPShortenedReport(t *testing.T) {
 	if !strings.Contains(string(shorten([]byte(doc), true)), `"Capabilities":["CAP_CHOWN","CAP_KILL"]`) {
 		t.Error("verbose keeps the capabilities")
 	}
-	// A document can name its form, and have lists with nothing in them.
+	// A document names its schema, and can have lists with nothing in them.
 	named := `{"$schema":"https://example.com/all.json","Processes":[{"Cmdline":"jq {\"$schema\":\"x\"}","Capabilities":[]}],"HiddenPorts":[],"Errors":[]}`
-	if got := portsField.ReplaceAll(shorten([]byte(named), false), nil); string(got) != `{"Processes":[{"Cmdline":"jq {\"$schema\":\"x\"}"}],"Errors":[]}` {
+	if got := portsField.ReplaceAll(shorten([]byte(named), false), nil); string(got) != `{"$schema":"https://example.com/all.json","Processes":[{"Cmdline":"jq {\"$schema\":\"x\"}"}],"Errors":[]}` {
 		t.Errorf("got %s", got)
 	}
 }

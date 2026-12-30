@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/pranshuparmar/witr/internal/snapshot"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -581,17 +580,6 @@ func nodeLabel(n *snapshot.Node) string {
 	return string(n.Source.Type) + ": " + shortIDs(n.Source.Name)
 }
 
-// allHeader is the part of every `witr all --json` document that describes
-// the snapshot itself.
-type allHeader struct {
-	CapturedAt time.Time
-	Hostname   string
-	Version    string
-	BootedAt   time.Time `json:",omitzero"`
-	Total      int
-	Filters    *model.SnapshotFilters `json:",omitempty"`
-}
-
 // AllToJSON renders a snapshot as one JSON document: the snapshot's header,
 // then Processes (the main command's JSON for each process), Sources
 // (--summary) or Tree (--summary --tree), then HiddenPorts, Errors and Notes.
@@ -625,6 +613,7 @@ type AllJSONWriter struct {
 func NewAllJSONWriter(w io.Writer, snap model.Snapshot, view AllView) *AllJSONWriter {
 	j := &AllJSONWriter{w: w, view: view}
 	header, err := MarshalJSON(allHeader{
+		Schema:     SchemaURL(view.document()),
 		CapturedAt: snap.CapturedAt,
 		Hostname:   snap.Hostname,
 		Version:    snap.Version,
@@ -712,7 +701,7 @@ func processJSON(r model.Result, view AllView) any {
 	case AllEnv:
 		return envValue(r)
 	}
-	return r
+	return listed(r)
 }
 
 func nonNil[T any](s []T) []T {

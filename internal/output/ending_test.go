@@ -106,8 +106,8 @@ func TestRenderDown(t *testing.T) {
 	}
 }
 
-func TestEndingsJSON(t *testing.T) {
-	text, err := EndingsJSON(model.Target{Type: model.TargetName, Value: "web"}, "no process", nil, ending.Report{Endings: []model.Ending{failedUnit()}})
+func TestFailureJSONNotRunning(t *testing.T) {
+	text, err := ToFailureJSON(Failure{Target: model.Target{Type: model.TargetName, Value: "web"}, Error: "no process", NotRunning: []model.Ending{failedUnit()}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestEndingsJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &got); err != nil || got.Error != "no process" || len(got.NotRunning) != 1 || got.NotRunning[0].Chain[1].PID != 812 || *got.NotRunning[0].ExitCode != 1 {
 		t.Errorf("%v\n%s", err, text)
 	}
-	if text, _ := EndingsJSON(model.Target{}, "no process", nil, ending.Report{}); strings.Contains(text, "NotRunning") {
+	if text, _ := ToFailureJSON(Failure{Error: "no process"}); strings.Contains(text, "NotRunning") {
 		t.Errorf("without anything on record:\n%s", text)
 	}
 }

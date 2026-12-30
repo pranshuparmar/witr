@@ -15,8 +15,9 @@ from the [tabserver](https://github.com/pranshuparmar/tabserver) project. The
 playground links to it from the scenario picker and the welcome text.
 
 > This directory also holds `cli/`, the generated witr man pages and markdown
-> reference (produced by `make docs`), and [`reference.md`](reference.md), the
-> README's fine print. Neither is part of the playground.
+> reference (produced by `make docs`), `schema/`, the JSON schemas of witr's
+> `--json` output (`make schema`), and [`reference.md`](reference.md), the
+> README's fine print. None of them is part of the playground.
 
 ---
 
@@ -125,6 +126,7 @@ docs/
   vendor/
     three.module.min.js three.js r160 (vendored, MIT)
   cli/                  generated witr man pages + markdown (from `make docs`)
+  schema/               generated JSON schemas of the `--json` output (from `make schema`); their addresses are in that output, so don't move them
   reference.md          the README's details: matching rules, JSON shapes, permissions
   llms.txt              copy of the root llms.txt, made on push to main by update-docs.yml (edit the root one)
   .nojekyll             serve files as-is (no Jekyll processing)

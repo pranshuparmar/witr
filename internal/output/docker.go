@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -403,46 +402,8 @@ func writeContainerChainInline(out Printer, segs []string, colorEnabled bool) {
 // set, names the processes that publish the target port; it's the Note, which
 // says why the view is limited, and notes are facts about the container.
 func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, warnings, notes []string, note string) (string, error) {
-	type containerResult struct {
-		Target            string
-		Runtime           string
-		ContainerID       string
-		ContainerName     string
-		Image             string
-		Command           string `json:",omitempty"`
-		State             string `json:",omitempty"`
-		Status            string `json:",omitempty"`
-		Health            string `json:",omitempty"`
-		RestartCount      int    `json:",omitempty"`
-		RestartPolicy     string `json:",omitempty"`
-		CreatedAt         string `json:",omitempty"`
-		StartedAt         string `json:",omitempty"`
-		Networks          string `json:",omitempty"`
-		Mounts            string `json:",omitempty"`
-		Ports             string `json:",omitempty"`
-		ComposeProject    string `json:",omitempty"`
-		ComposeService    string `json:",omitempty"`
-		ComposeConfigFile string `json:",omitempty"`
-		ComposeWorkingDir string `json:",omitempty"`
-		Source            string
-		Logs              string
-		Chain             []string
-		Warnings          []string
-		Notes             []string `json:",omitempty"`
-		Note              string
-	}
-
-	// RFC 3339, as every other time in witr's JSON.
-	created := ""
-	if !match.CreatedAt.IsZero() {
-		created = match.CreatedAt.Local().Format(time.RFC3339Nano)
-	}
-	started := ""
-	if !match.StartedAt.IsZero() {
-		started = match.StartedAt.Local().Format(time.RFC3339Nano)
-	}
-
-	res := containerResult{
+	res := containerDocument{
+		Schema:            SchemaURL("container"),
 		Target:            targetLabel,
 		Runtime:           match.Runtime,
 		ContainerID:       match.ID,
@@ -454,8 +415,8 @@ func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, wa
 		Health:            match.Health,
 		RestartCount:      match.RestartCount,
 		RestartPolicy:     match.RestartPolicy,
-		CreatedAt:         created,
-		StartedAt:         started,
+		CreatedAt:         match.CreatedAt.Local(),
+		StartedAt:         match.StartedAt.Local(),
 		Networks:          match.Networks,
 		Mounts:            match.Mounts,
 		Ports:             match.Ports,
@@ -466,7 +427,7 @@ func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, wa
 		Source:            containerSourceLabel(match),
 		Logs:              match.LogsCommand(),
 		Chain:             containerChain(match),
-		Warnings:          warnings,
+		Warnings:          nonNil(warnings),
 		Notes:             notes,
 		Note:              "The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).",
 	}

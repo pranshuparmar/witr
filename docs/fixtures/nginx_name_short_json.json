@@ -1,27 +1,30 @@
-[
-  {
-    "PID": 1,
-    "Command": "systemd"
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/short.json",
+  "Target": {
+    "Type": "name",
+    "Value": "nginx"
   },
-  {
-    "PID": 1201,
-    "Command": "nginx",
-    "Target": {
-      "Type": "name",
-      "Value": "nginx"
+  "Ancestry": [
+    {
+      "PID": 1,
+      "Command": "systemd"
     },
-    "AlsoMatched": [
-      {
-        "PID": 1202,
-        "Command": "nginx",
-        "Cmdline": "nginx: worker process"
-      },
-      {
-        "PID": 1203,
-        "Command": "nginx",
-        "Cmdline": "nginx: worker process"
-      }
-    ],
-    "MatchedBy": "name"
-  }
-]
+    {
+      "PID": 1201,
+      "Command": "nginx"
+    }
+  ],
+  "AlsoMatched": [
+    {
+      "PID": 1202,
+      "Command": "nginx",
+      "Cmdline": "nginx: worker process"
+    },
+    {
+      "PID": 1203,
+      "Command": "nginx",
+      "Cmdline": "nginx: worker process"
+    }
+  ],
+  "MatchedBy": "name"
+}

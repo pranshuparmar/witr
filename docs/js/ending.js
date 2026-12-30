@@ -6,8 +6,7 @@
 // witr's own, byte for byte; scripts/check-fixtures.mjs holds it to that.
 
 import { ESC } from './ansi.js';
-import { FIT, commandLine, formatStartedAt, goJSON, nameFit, rfc3339 } from './engine.js';
-import { suggestionsJSON } from './hint.js';
+import { FIT, commandLine, documentJSON, formatStartedAt, nameFit, rfc3339 } from './engine.js';
 
 const BAD = new Set(['failed', 'crashed', 'killed', 'restarting', 'ended']);
 const PLAIN = Object.fromEntries(Object.keys(ESC).map((k) => [k, '']));
@@ -263,23 +262,16 @@ export function endingObject(engine, e) {
     LastOutput: e.lastOutput, Restarts: e.restarts, RestartPolicy: e.restartPolicy, Starts: e.starts, Disabled: e.disabled,
     Logs: e.logs, Report: e.report, Notes: e.notes,
   };
-  // An exit code of 0 is a real one; the other empty values are left out.
+  // An exit code of 0 is a real one, and Chain is always there; the other
+  // empty values are left out.
   for (const k of Object.keys(o)) {
-    if (o[k] === undefined || k !== 'ExitCode' && (!o[k] || Array.isArray(o[k]) && !o[k].length)) delete o[k];
+    if (o[k] === undefined || k !== 'ExitCode' && k !== 'Chain' && (!o[k] || Array.isArray(o[k]) && !o[k].length)) delete o[k];
   }
   return o;
 }
 
-// endingsJSON is a failed lookup's entry with why it isn't running.
-export function endingsJSON(engine, t, msg, list, near = [], hints = []) {
-  const o = { Target: { Type: t.type, Value: String(t.value) }, Error: msg, NotRunning: list.map((e) => endingObject(engine, e)) };
-  if (near.length) o.NearMatches = near;
-  if (hints.length) o.Suggestions = suggestionsJSON(hints);
-  return goJSON(o);
-}
-
 export function downJSON(engine, list, sinceMs, version) {
-  return goJSON({
+  return documentJSON('down', {
     CapturedAt: rfc3339(engine.now()), Hostname: engine.world.hostname, Version: version || '',
     BootedAt: rfc3339(engine.bootedAt()), Since: rfc3339(sinceMs), Down: list.map((e) => endingObject(engine, e)),
   });

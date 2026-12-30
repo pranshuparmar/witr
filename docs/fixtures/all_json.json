@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/all.json",
   "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "webbox",
   "Version": "v0.6.0",
@@ -62,7 +63,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "not-forked",
           "ExeDeleted": false
@@ -124,7 +125,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -146,7 +147,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -168,7 +169,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -210,9 +211,9 @@
         "Description": "SSH session from 203.0.113.24 (deploy@pts/0)",
         "UnitFile": "",
         "Logs": "",
-        "Details": null
+        "Details": {}
       },
-      "Warnings": null,
+      "Warnings": [],
       "Notes": [
         "listening on all interfaces"
       ],
@@ -284,7 +285,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "not-forked",
           "ExeDeleted": false
@@ -346,7 +347,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -368,7 +369,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -390,7 +391,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -432,9 +433,9 @@
         "Description": "SSH session from 203.0.113.24 (deploy@pts/0)",
         "UnitFile": "",
         "Logs": "",
-        "Details": null
+        "Details": {}
       },
-      "Warnings": null,
+      "Warnings": [],
       "Login": {
         "PID": 40122,
         "User": "deploy",
@@ -471,7 +472,7 @@
         "GitBranch": "",
         "Container": "",
         "Service": "",
-        "Sockets": null,
+        "Sockets": [],
         "Health": "healthy",
         "Forked": "not-forked",
         "ExeDeleted": false
@@ -494,7 +495,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "not-forked",
           "ExeDeleted": false
@@ -515,7 +516,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "not-forked",
           "ExeDeleted": false
@@ -531,7 +532,7 @@
           "Restart": "no"
         }
       },
-      "Warnings": null,
+      "Warnings": [],
       "Notes": [
         "running as root"
       ],

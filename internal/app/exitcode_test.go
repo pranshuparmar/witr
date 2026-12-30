@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/schema"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -150,6 +152,76 @@ func TestAllJSON(t *testing.T) {
 		if stderr.Len() != 0 {
 			t.Errorf("%v: nothing should go to stderr with --json, got %q", tc.args, stderr.String())
 		}
+	}
+}
+
+// What witr prints with --json on this system follows the schemas on the
+// project's site, with every field in them. The test starts its own server and
+// child, so there is a port, a file and a chain to look up.
+func TestJSONFollowsSchema(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	set, err := schema.Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := buildWitr(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() }) // after the parallel runs below, which a defer isn't
+	file, err := os.Create(filepath.Join(t.TempDir(), "held"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	pid, port := strconv.Itoa(os.Getpid()), strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+
+	for _, args := range [][]string{
+		{"--pid", pid},
+		{"--pid", pid, "--verbose"},
+		{"--pid", pid, "--short"},
+		{"--pid", pid, "--tree"},
+		{"--pid", pid, "--warnings"},
+		{"--pid", pid, "--env"},
+		{"--port", port, "--verbose"},
+		{"--file", file.Name()},
+		{"--pid", "1", "--verbose"},
+		{"witr-no-such-process"},
+		{"--port", "70000"},
+		{"--container", "witr-no-such-container"},
+		{"--pid", pid, "--port", port, "witr-no-such-process"},
+		{"--pid", pid, "--port", port, "--short"},
+		{"all", "--verbose"},
+		{"all", "--short"},
+		{"all", "--tree"},
+		{"all", "--warnings"},
+		{"all", "--env"},
+		{"all", "--summary"},
+		{"all", "--summary", "--tree"},
+		{"all", "--pid", pid, "--port", port, "--listening", "--since", "1d"},
+		{"all", "witr-no-such-process", "--short"},
+		{"all", "--since", "yesterday"},
+		{"all", "--listening"},
+		{"all", "--listening", "--summary", "--tree"},
+		{"down"},
+		{"down", "--since", "30d"},
+	} {
+		name := strings.NewReplacer(pid, "self", port, "own", file.Name(), "own").Replace(strings.Join(args, " "))
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := exec.Command(bin, append(args, "--json")...).Output()
+			var exit *exec.ExitError
+			if err != nil && !errors.As(err, &exit) {
+				t.Fatal(err)
+			}
+			problems := set.Check(out)
+			for _, p := range problems[:min(len(problems), 10)] {
+				t.Error(p)
+			}
+		})
 	}
 }
 

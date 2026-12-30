@@ -1,14 +1,15 @@
 package model
 
+// Socket is a network socket that a process has open.
 type Socket struct {
-	Inode    string
-	Port     int
-	Address  string // 0.0.0.0, 127.0.0.1, ::
-	State    string
-	Protocol string
-	// The other end of a connected socket; empty for listeners.
+	Inode    string // the socket's inode on Linux; empty on other systems
+	Port     int    // the local port
+	Address  string // the local address, such as 127.0.0.1; 0.0.0.0 and :: are all addresses
+	State    string // LISTEN, ESTABLISHED, CLOSE_WAIT and so on; OPEN for UDP
+	Protocol string // TCP or UDP, on some systems TCP6 and UDP6 for IPv6
+	// The other end of a connected socket; left out for listeners.
 	RemoteAddress string `json:",omitempty"`
-	RemotePort    int    `json:",omitempty"`
+	RemotePort    int    `json:",omitempty"` // the port at the other end
 	// OwnNetwork is set for a socket in a network apart from the one witr
 	// runs in: a container's, a PrivateNetwork=yes service's, a VNET jail's.
 	// Its port and addresses are that network's, not this machine's.
@@ -30,8 +31,8 @@ func (s Socket) Listening() bool {
 type SocketInfo struct {
 	Port        int
 	State       string // LISTEN, TIME_WAIT, CLOSE_WAIT, ESTABLISHED, etc.
-	LocalAddr   string
-	RemoteAddr  string
-	Explanation string // Human-readable explanation of the state
-	Workaround  string // Suggested workaround if applicable
+	LocalAddr   string // the local address
+	RemoteAddr  string // the address at the other end of a connection, on macOS and FreeBSD with its port; for a listener empty, 0.0.0.0 or ::
+	Explanation string // what the state means, in words
+	Workaround  string // what to do about a port still taken by a finished connection; else empty
 }

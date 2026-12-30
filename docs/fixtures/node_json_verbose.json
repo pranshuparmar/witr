@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/report.json",
   "Target": {
     "Type": "name",
     "Value": "node"
@@ -96,7 +97,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -117,7 +118,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": true
@@ -208,7 +209,7 @@
       "service": "pm2-deploy.service"
     }
   },
-  "Warnings": null,
+  "Warnings": [],
   "MatchedBy": "name",
   "SocketInfo": null,
   "ResourceContext": {

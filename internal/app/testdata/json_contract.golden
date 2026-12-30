@@ -1,4 +1,5 @@
 # --json (full report)
+$schema string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
@@ -299,25 +300,27 @@ Target.Value string
 Warnings[] string
 
 # --short --json
-[].AlsoMatched[].Cmdline string
-[].AlsoMatched[].Command string
-[].AlsoMatched[].PID number
-[].AlsoMatched[].SharesSocket bool
-[].Command string
-[].MatchedArgument string
-[].MatchedBy string
-[].NearMatches[].Cmdline string
-[].NearMatches[].Command string
-[].NearMatches[].MatchedBy string
-[].NearMatches[].PID number
-[].PID number
-[].PPID number
-[].ParentExited bool
-[].SessionLeader number
-[].Target.Type string
-[].Target.Value string
+$schema string
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
+Ancestry[].Command string
+Ancestry[].PID number
+Ancestry[].PPID number
+Ancestry[].ParentExited bool
+Ancestry[].SessionLeader number
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
+Target.Type string
+Target.Value string
 
 # --tree --json
+$schema string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
@@ -342,6 +345,7 @@ Target.Type string
 Target.Value string
 
 # --warnings --json
+$schema string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
@@ -361,6 +365,7 @@ Target.Value string
 Warnings[] string
 
 # --env --json
+$schema string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
@@ -379,6 +384,7 @@ Target.Type string
 Target.Value string
 
 # container view
+$schema string
 Chain[] string
 Command string
 ComposeConfigFile string
@@ -407,11 +413,13 @@ Target string
 Warnings[] string
 
 # failed lookup
+$schema string
 Error string
 Target.Type string
 Target.Value string
 
 # failed lookup of a name some processes mention
+$schema string
 Error string
 NearMatches[].Cmdline string
 NearMatches[].Command string
@@ -421,6 +429,7 @@ Target.Type string
 Target.Value string
 
 # failed lookup, with why it isn't running
+$schema string
 Error string
 NearMatches[].Cmdline string
 NearMatches[].Command string
@@ -461,6 +470,7 @@ Target.Type string
 Target.Value string
 
 # witr down --json
+$schema string
 BootedAt string
 CapturedAt string
 Down[].Chain[].PID number
@@ -497,6 +507,7 @@ Since string
 Version string
 
 # failed lookup with suggestions
+$schema string
 Error string
 Suggestions[].Args[] string
 Suggestions[].Reason string
@@ -504,6 +515,7 @@ Target.Type string
 Target.Value string
 
 # ambiguous process
+$schema string
 Error string
 Matches[].Cmdline string
 Matches[].Command string
@@ -546,6 +558,7 @@ Target.Type string
 Target.Value string
 
 # ambiguous container
+$schema string
 Error string
 Matches[].Command string
 Matches[].ComposeConfigFile string
@@ -584,6 +597,7 @@ Ports[].User string
 Report.* string
 
 # witr all --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
@@ -846,6 +860,7 @@ Total number
 Version string
 
 # witr all --short --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
@@ -883,6 +898,7 @@ Total number
 Version string
 
 # witr all --tree --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
@@ -925,6 +941,7 @@ Total number
 Version string
 
 # witr all --warnings --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
@@ -962,6 +979,7 @@ Total number
 Version string
 
 # witr all --env --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
@@ -998,6 +1016,7 @@ Total number
 Version string
 
 # witr all --summary --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
@@ -1040,6 +1059,7 @@ Total number
 Version string
 
 # witr all --summary --tree --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string

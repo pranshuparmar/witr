@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/report.json",
   "Target": {
     "Type": "port",
     "Value": "5173"
@@ -72,7 +73,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -94,7 +95,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "user@1000.service",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -116,7 +117,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -138,7 +139,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -199,22 +200,20 @@
       "PID": 2455,
       "PPID": 2400,
       "Command": "esbuild",
-      "Cmdline": "/home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.23.0 --ping",
-      "Exe": "/home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild",
-      "StartedAt": "2026-12-23T09:22:49.13Z",
-      "User": "pranshu",
-      "LoginUser": "pranshu",
-      "CPUPercent": 1.4,
-      "MemoryRSS": 35651584,
-      "MemoryPercent": 0.20751953125,
+      "Cmdline": "",
+      "Exe": "",
+      "User": "",
+      "CPUPercent": 0,
+      "MemoryRSS": 0,
+      "MemoryPercent": 0,
       "WorkingDir": "",
       "GitRepo": "",
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
-      "Health": "healthy",
-      "Forked": "forked",
+      "Sockets": [],
+      "Health": "",
+      "Forked": "",
       "ExeDeleted": false
     }
   ],
@@ -224,9 +223,9 @@
     "Description": "Started from an interactive shell (pid 2281) via npm run dev",
     "UnitFile": "",
     "Logs": "",
-    "Details": null
+    "Details": {}
   },
-  "Warnings": null,
+  "Warnings": [],
   "Notes": [
     "listening on all interfaces"
   ],

@@ -243,25 +243,6 @@ func startsText(e model.Ending) string {
 	return s
 }
 
-// EndingsJSON is a failed lookup's JSON entry, with why what it names isn't
-// running. hints are the command lines t may have been meant as.
-func EndingsJSON(t model.Target, msg string, near []model.NearMatch, r ending.Report, hints ...model.Suggestion) (string, error) {
-	return MarshalJSON(struct {
-		Target      model.Target
-		Error       string
-		NotRunning  []model.Ending     `json:",omitempty"`
-		NearMatches []model.NearMatch  `json:",omitempty"`
-		Suggestions []model.Suggestion `json:",omitempty"`
-		Notes       []string           `json:",omitempty"`
-	}{t, msg, r.Endings, near, hints, r.Notes})
-}
-
-// DownToJSON is `witr down --json`.
-func DownToJSON(r model.DownReport) (string, error) {
-	r.Down = nonNil(r.Down)
-	return MarshalJSON(r)
-}
-
 // RenderDown lists what isn't running, the last to end first.
 func RenderDown(w io.Writer, r model.DownReport, color, verbose bool) {
 	p := NewPrinter(w)

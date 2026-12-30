@@ -1,29 +1,32 @@
-[
-  {
-    "PID": 1,
-    "Command": "systemd"
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/short.json",
+  "Target": {
+    "Type": "name",
+    "Value": "ssh"
   },
-  {
-    "PID": 27310,
-    "Command": "rsync",
-    "PPID": 1,
-    "ParentExited": true
-  },
-  {
-    "PID": 27311,
-    "Command": "ssh",
-    "Target": {
-      "Type": "name",
-      "Value": "ssh"
+  "Ancestry": [
+    {
+      "PID": 1,
+      "Command": "systemd"
     },
-    "MatchedBy": "name",
-    "NearMatches": [
-      {
-        "PID": 711,
-        "Command": "sshd",
-        "Cmdline": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
-        "MatchedBy": "name-word"
-      }
-    ]
-  }
-]
+    {
+      "PID": 27310,
+      "Command": "rsync",
+      "PPID": 1,
+      "ParentExited": true
+    },
+    {
+      "PID": 27311,
+      "Command": "ssh"
+    }
+  ],
+  "MatchedBy": "name",
+  "NearMatches": [
+    {
+      "PID": 711,
+      "Command": "sshd",
+      "Cmdline": "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups",
+      "MatchedBy": "name-word"
+    }
+  ]
+}

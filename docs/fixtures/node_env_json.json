@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/env.json",
   "Target": {
     "Type": "name",
     "Value": "node"

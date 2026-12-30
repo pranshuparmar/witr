@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/all-summary.json",
   "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "webbox",
   "Version": "v0.6.0",

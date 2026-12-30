@@ -602,18 +602,13 @@ func jsonErrorEntry(t model.Target, errMsg string) string {
 // jsonMatchEntry is a failed lookup. For an ambiguous target matches lists the
 // candidates, so a script can re-run against the one it wants; how has the
 // programs a name fits less closely than those, or not closely enough, what
-// of that name failed, and what wasn't looked at. hints are the command lines t may have been meant as.
+// of that name failed, and what wasn't looked at. hints are the command lines
+// t may have been meant as.
 func jsonMatchEntry(t model.Target, errMsg string, matches any, how model.Result, hints ...model.Suggestion) string {
-	type errorEntry struct {
-		Target      model.Target
-		Error       string
-		Matches     any                `json:",omitempty"`
-		NotRunning  []model.Ending     `json:",omitempty"`
-		NearMatches []model.NearMatch  `json:",omitempty"`
-		Notes       []string           `json:",omitempty"`
-		Suggestions []model.Suggestion `json:",omitempty"`
-	}
-	data, _ := output.MarshalJSON(errorEntry{Error: errMsg, Target: t, Matches: matches, NotRunning: how.NotRunning, NearMatches: how.NearMatches, Notes: how.Notes, Suggestions: hints})
+	data, _ := output.ToFailureJSON(output.Failure{
+		Target: t, Error: errMsg, Matches: matches,
+		NotRunning: how.NotRunning, NearMatches: how.NearMatches, Suggestions: hints, Notes: how.Notes,
+	})
 	return data
 }
 
@@ -1003,7 +998,7 @@ func explainEnding(cmd *cobra.Command, outw io.Writer, t model.Target, msg strin
 	}
 	switch {
 	case flags.json:
-		entry, err := output.EndingsJSON(t, msg, near, r, hints...)
+		entry, err := output.ToFailureJSON(output.Failure{Target: t, Error: msg, NotRunning: r.Endings, NearMatches: near, Suggestions: hints, Notes: r.Notes})
 		return emitJSONResult(outw, t, entry, err, multiMode, jsonResults) == ExitOK, ""
 	case flags.short:
 		output.RenderEndingShort(outw, r.Endings[0], useColor(flags, outw))
@@ -1183,23 +1178,16 @@ func runInteractive(targets []model.Target, exact bool) error {
 	return nil
 }
 
-// processMatch is one candidate of an ambiguous process target. Under is the
-// PID of the candidate it belongs to, 0 for one of its own.
-type processMatch struct {
-	model.ProcessMatch
-	Under int `json:",omitempty"`
-}
-
 // processMatches lists every match, each candidate followed by the ones that
 // belong to it.
-func processMatches(groups []target.Match) []processMatch {
-	var matches []processMatch
+func processMatches(groups []target.Match) []output.Candidate {
+	var matches []output.Candidate
 	for _, g := range groups {
-		matches = append(matches, processMatch{ProcessMatch: describeMatch(g.Process.PID)})
+		matches = append(matches, output.Candidate{ProcessMatch: describeMatch(g.Process.PID)})
 		for _, p := range g.Under {
 			m := describeMatch(p.PID)
 			m.SharesSocket = g.SharesSocket
-			matches = append(matches, processMatch{ProcessMatch: m, Under: g.Process.PID})
+			matches = append(matches, output.Candidate{ProcessMatch: m, Under: g.Process.PID})
 		}
 	}
 	return matches

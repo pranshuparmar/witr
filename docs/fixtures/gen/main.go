@@ -647,7 +647,8 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 	if verbose || tree {
 		for _, p := range m.w.Processes {
 			if p.PPID == pid && p.PID != pid {
-				kids = append(kids, m.readProcess(p))
+				// witr lists the children without reading each of them.
+				kids = append(kids, model.Process{PID: p.PID, PPID: p.PPID, Command: p.Command})
 			}
 		}
 		sort.Slice(kids, func(i, j int) bool { return kids[i].PID < kids[j].PID })
@@ -1046,15 +1047,11 @@ func (m *machine) choices(t model.Target, groups []target.Match, how model.Resul
 		output.PrintChoices(output.NewPrinter(&b), list, how.NearMatches, how.NotRunning, pick, every(t, f), color)
 		return b.String()
 	}
-	type processMatch struct {
-		model.ProcessMatch
-		Under int `json:",omitempty"`
-	}
-	var matches []processMatch
+	var matches []output.Candidate
 	for _, g := range groups {
-		matches = append(matches, processMatch{ProcessMatch: m.match(g.Process.PID)})
+		matches = append(matches, output.Candidate{ProcessMatch: m.match(g.Process.PID)})
 		for _, u := range m.under(g) {
-			matches = append(matches, processMatch{ProcessMatch: u, Under: g.Process.PID})
+			matches = append(matches, output.Candidate{ProcessMatch: u, Under: g.Process.PID})
 		}
 	}
 	return jsonEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches, how, hint.Unclear(m.line, t, m.hintSystem()))
@@ -1210,18 +1207,10 @@ func renderResult(b *bytes.Buffer, res model.Result, f flags, color bool) (strin
 	return b.String(), code, nil
 }
 
-// jsonEntry mirrors app.jsonMatchEntry: a failed lookup, with the candidates
+// jsonEntry is app.jsonMatchEntry: a failed lookup, with the candidates
 // of an ambiguous one.
 func jsonEntry(t model.Target, msg string, matches any, how model.Result, hints []model.Suggestion) string {
-	type errorEntry struct {
-		Target      model.Target
-		Error       string
-		Matches     any                `json:",omitempty"`
-		NotRunning  []model.Ending     `json:",omitempty"`
-		NearMatches []model.NearMatch  `json:",omitempty"`
-		Suggestions []model.Suggestion `json:",omitempty"`
-	}
-	js, err := output.MarshalJSON(errorEntry{Target: t, Error: msg, Matches: matches, NotRunning: how.NotRunning, NearMatches: how.NearMatches, Suggestions: hints})
+	js, err := output.ToFailureJSON(output.Failure{Target: t, Error: msg, Matches: matches, NotRunning: how.NotRunning, NearMatches: how.NearMatches, Suggestions: hints})
 	if err != nil {
 		panic(err)
 	}
@@ -1879,7 +1868,7 @@ func (m *machine) notFound(t model.Target, msg string, f flags, color bool, near
 		hints = hint.Failed(m.line, t, m.hintSystem())
 	}
 	if f.json {
-		js, err := output.EndingsJSON(t, msg, near, r, hints...)
+		js, err := output.ToFailureJSON(output.Failure{Target: t, Error: msg, NotRunning: r.Endings, NearMatches: near, Suggestions: hints, Notes: r.Notes})
 		return js + "\n", app.ExitNotFound, err
 	}
 	var b bytes.Buffer

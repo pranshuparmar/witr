@@ -7,16 +7,16 @@ import "time"
 // what would start it again.
 type Ending struct {
 	// Type is what manages it, in a Source's words (systemd, launchd,
-	// container, …); SourceUnknown is a process of which only the end is on
+	// container, …), or unknown for a process of which only the end is on
 	// record.
 	Type SourceType
 	// Manager names the manager where the type doesn't: a container's
 	// runtime, a supervisor.
 	Manager     string `json:",omitempty"`
 	Name        string
-	Description string `json:",omitempty"`
-	File        string `json:",omitempty"` // its unit file, plist or script
-	State       EndState
+	Description string   `json:",omitempty"` // what its manager says it is, or a container's image and Compose service
+	File        string   `json:",omitempty"` // its unit file, plist or script
+	State       EndState // how its last run ended, or why there was none
 
 	// Under is what the last run belonged to, for a process that wasn't a
 	// service of its own: what started it, its session or its job.
@@ -25,34 +25,34 @@ type Ending struct {
 	// Chain is why it isn't running, from what came first to the end itself.
 	Chain []EndStep
 
-	// The last run, as far as it's known.
-	PID         int       `json:",omitempty"`
-	Command     string    `json:",omitempty"`
-	Cmdline     string    `json:",omitempty"`
-	User        string    `json:",omitempty"`
-	StartedAt   time.Time `json:",omitzero"`
-	EndedAt     time.Time `json:",omitzero"`
-	ExitCode    *int      `json:",omitempty"`
-	Signal      string    `json:",omitempty"` // SIGKILL, …
-	OutOfMemory bool      `json:",omitempty"`
+	// What follows is about the last run, as far as it's known.
+
+	PID         int       `json:",omitempty"` // the PID its last run had
+	Command     string    `json:",omitempty"` // the name of the program that ran
+	Cmdline     string    `json:",omitempty"` // its command line
+	User        string    `json:",omitempty"` // the user it ran as
+	StartedAt   time.Time `json:",omitzero"`  // when the last run started
+	EndedAt     time.Time `json:",omitzero"`  // when it ended
+	ExitCode    *int      `json:",omitempty"` // the code it exited with, 0 included; left out when witr doesn't know it
+	Signal      string    `json:",omitempty"` // the signal that ended it, such as SIGKILL
+	OutOfMemory bool      `json:",omitempty"` // it was ended because memory ran out
 
 	// LastOutput holds the last lines it wrote, where the system keeps them.
 	LastOutput []string `json:",omitempty"`
 	// OutputMixed says that earlier runs wrote to the same file, so that
 	// some of those lines may be theirs.
 	OutputMixed bool `json:",omitempty"`
-	// Restarts counts the automatic restarts before the end, with the
-	// setting they came from.
+	// Restarts counts the automatic restarts before the end.
 	Restarts      int    `json:",omitempty"`
-	RestartPolicy string `json:",omitempty"`
+	RestartPolicy string `json:",omitempty"` // the setting that restarts it, in its manager's words, such as on-failure
 	// Starts says what starts it: "at boot", "when something connects to
-	// port 80", a schedule. Disabled says that this is turned off.
+	// port 80", a schedule.
 	Starts   []string `json:",omitempty"`
-	Disabled bool     `json:",omitempty"`
+	Disabled bool     `json:",omitempty"` // what starts it is turned off
 
 	Logs   string   `json:",omitempty"` // where to read its logs
-	Report string   `json:",omitempty"` // the crash report's file
-	Notes  []string `json:",omitempty"`
+	Report string   `json:",omitempty"` // the crash report: its file, or the command that shows it
+	Notes  []string `json:",omitempty"` // what is uncertain about this, or witr couldn't read. Their wording isn't part of the JSON contract
 }
 
 // EndState is the state of something that isn't running.
@@ -83,20 +83,20 @@ func (s EndState) Bad() bool {
 // EndStep is one link of an Ending's chain: a program (with its PID), what it
 // did, or just what happened.
 type EndStep struct {
-	Program string `json:",omitempty"`
+	Program string `json:",omitempty"` // the program that did it; left out when no program did, or none is known
 	PID     int    `json:",omitempty"`
-	What    string `json:",omitempty"`
+	What    string `json:",omitempty"` // what it did, or what happened. The wording isn't part of the JSON contract
 }
 
 // DownReport is everything that ended since a time without anyone asking for
 // it and isn't running now (`witr down`).
 type DownReport struct {
-	CapturedAt time.Time
+	CapturedAt time.Time // when witr looked
 	Hostname   string
-	Version    string
+	Version    string    // the version of witr
 	BootedAt   time.Time `json:",omitzero"`
-	Since      time.Time `json:",omitzero"`
-	Down       []Ending
+	Since      time.Time `json:",omitzero"` // the time that the report goes back to: --since, else BootedAt
+	Down       []Ending  // what is down, the last to end first
 	// Notes say what the report may be missing. Their wording isn't part of
 	// the JSON contract.
 	Notes []string `json:",omitempty"`

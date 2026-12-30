@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/all-env.json",
   "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "webbox",
   "Version": "v0.6.0",
@@ -9,13 +10,13 @@
       "PID": 5034,
       "Process": "PM2 v5.3.1: God",
       "Command": "PM2 v5.3.1: God Daemon (/home/deploy/.pm2)",
-      "Env": null
+      "Env": []
     },
     {
       "PID": 8123,
       "Process": "python3",
       "Command": "python3 -m http.server 8000",
-      "Env": null
+      "Env": []
     },
     {
       "PID": 14233,
@@ -36,7 +37,7 @@
       "PID": 14290,
       "Process": "ngrok",
       "Command": "ngrok http 5000",
-      "Env": null
+      "Env": []
     },
     {
       "PID": 27310,
@@ -53,13 +54,13 @@
       "PID": 27311,
       "Process": "ssh",
       "Command": "ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/",
-      "Env": null
+      "Env": []
     },
     {
       "PID": 40140,
       "Process": "sshd",
       "Command": "sshd: deploy@pts/0",
-      "Env": null
+      "Env": []
     },
     {
       "PID": 40141,

@@ -39,16 +39,8 @@ func TestOneProgramIsOneAnswer(t *testing.T) {
 	for name, flags := range map[string]appFlags{"--json": {}, "--short": {short: true}, "--tree": {tree: true}, "--warnings": {warn: true}, "--env": {env: true}} {
 		flags.json = true
 		code, out, _ := runTarget(tgt, flags)
-		type entry struct{ AlsoMatched []model.ProcessMatch }
-		var e entry
-		if flags.short {
-			var chain []entry
-			if err := json.Unmarshal([]byte(out), &chain); err != nil || len(chain) == 0 {
-				t.Errorf("--short --json: %v:\n%s", err, out)
-				continue
-			}
-			e = chain[len(chain)-1]
-		} else if err := json.Unmarshal([]byte(out), &e); err != nil {
+		var e struct{ AlsoMatched []model.ProcessMatch }
+		if err := json.Unmarshal([]byte(out), &e); err != nil {
 			t.Errorf("%s: %v:\n%s", name, err, out)
 			continue
 		}

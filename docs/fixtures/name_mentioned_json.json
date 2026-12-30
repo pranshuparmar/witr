@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/report.json",
   "Target": {
     "Type": "name",
     "Value": "typescript"
@@ -21,7 +22,7 @@
     "GitBranch": "",
     "Container": "",
     "Service": "",
-    "Sockets": null,
+    "Sockets": [],
     "Health": "healthy",
     "Forked": "forked",
     "ExeDeleted": false
@@ -44,7 +45,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -66,7 +67,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "user@1000.service",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -88,7 +89,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -110,7 +111,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -132,7 +133,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -144,9 +145,9 @@
     "Description": "TypeScript language server spawned by a VS Code extension host (pid 3520)",
     "UnitFile": "",
     "Logs": "",
-    "Details": null
+    "Details": {}
   },
-  "Warnings": null,
+  "Warnings": [],
   "MatchedBy": "argument",
   "MatchedArgument": "/home/pranshu/.vscode/extensions/typescript/tsserver.js",
   "SocketInfo": null,

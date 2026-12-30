@@ -3,8 +3,8 @@ package model
 // ProcessMatch is a process a target matched.
 type ProcessMatch struct {
 	PID     int
-	Command string
-	Cmdline string
+	Command string // its name; "unknown" when witr can't read it
+	Cmdline string // its command line; "(unknown)" when witr can't read it
 
 	// SharesSocket is set on a port's match that holds the same socket as the
 	// process it is listed with, instead of having been started by it: a
@@ -16,26 +16,31 @@ type ProcessMatch struct {
 // in a failed lookup, not closely enough to explain it.
 type NearMatch struct {
 	PID     int
-	Command string
-	Cmdline string
+	Command string // its name; "unknown" when witr can't read it
+	Cmdline string // its command line; "(unknown)" when witr can't read it
 
-	// MatchedBy says how the name fits it, as in Result, or "command-line"
-	// when it is only somewhere on its command line.
+	// MatchedBy says how the name fits it, in the full report's words, or
+	// "command-line" when it is only somewhere on its command line.
 	MatchedBy string
 }
 
+// Result is why one process is running.
 type Result struct {
-	Target         Target
-	ResolvedTarget string
-	Process        Process
-	RestartCount   int
+	Target         Target  // what was looked up
+	ResolvedTarget string  // the name of what it led to: the process's, or the service's or job's that holds a port for it
+	Process        Process // the process itself
+	RestartCount   int     // how often the service manager or container runtime restarted it, when it says; else 0
 	// LastExit is how the run before this one ended, when what manages the
 	// process started it again after that.
-	LastExit *Ending `json:",omitempty"`
-	Ancestry []Process
+	LastExit *Ending   `json:",omitempty"`
+	Ancestry []Process // the chain that led to the process, from the top; the process itself is last
+	// Children are, with --verbose, the processes whose parent it is now: the
+	// ones it started, and the ones that it adopted, as PID 1 does. Only PID,
+	// PPID and Command are filled in, on Windows also StartedAt: look one up
+	// for the rest.
 	Children []Process `json:",omitempty"`
-	Source   Source
-	Warnings []string
+	Source   Source    // what started it
+	Warnings []string  // what stands out about it; with any, witr <target> doesn't exit 0
 
 	// Notes are facts worth knowing that are normal for many processes
 	// (running as root, listening on all interfaces). Unlike Warnings, they
@@ -63,7 +68,7 @@ type Result struct {
 	// (it's another program inside a macOS app of that name), "container" (its
 	// container's name has it) or "argument" (MatchedArgument).
 	MatchedBy       string `json:",omitempty"`
-	MatchedArgument string `json:",omitempty"`
+	MatchedArgument string `json:",omitempty"` // the argument on its command line that the name fits
 
 	// NearMatches lists the programs the name fits less closely.
 	NearMatches []NearMatch `json:",omitempty"`
@@ -80,12 +85,14 @@ type Result struct {
 	// project and files), when the runtime can be queried.
 	Container *ContainerMatch `json:",omitempty"`
 
-	// SocketInfo holds socket state details (for port queries)
+	// SocketInfo is the state of the port, when a port was looked up.
 	SocketInfo *SocketInfo
 
-	// ResourceContext holds resource usage context (macOS)
+	// ResourceContext is, with --verbose, how busy the process keeps the
+	// machine, and whether it keeps it awake.
 	ResourceContext *ResourceContext
 
-	// FileContext holds file descriptor and lock info
+	// FileContext is, with --verbose, how many files it has open and which
+	// ones it holds locks on, when there is something to say.
 	FileContext *FileContext
 }

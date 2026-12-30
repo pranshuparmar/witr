@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pranshuparmar.github.io/witr/schema/1/down.json",
+  "title": "witr down",
+  "description": "What failed, crashed or was killed since a time, without anyone asking for it, and hasn't come back. Printed by: witr down --json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema.",
+      "type": "string",
+      "const": "https://pranshuparmar.github.io/witr/schema/1/down.json"
+    },
+    "CapturedAt": {
+      "description": "When witr looked",
+      "type": "string",
+      "format": "date-time"
+    },
+    "Hostname": {
+      "type": "string"
+    },
+    "Version": {
+      "description": "The version of witr",
+      "type": "string"
+    },
+    "BootedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Since": {
+      "description": "The time that the report goes back to: --since, else BootedAt",
+      "type": "string",
+      "format": "date-time"
+    },
+    "Down": {
+      "description": "What is down, the last to end first",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Ending"
+      }
+    },
+    "Notes": {
+      "description": "Notes say what the report may be missing. Their wording isn't part of the JSON contract.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "CapturedAt",
+    "Hostname",
+    "Version",
+    "Down"
+  ],
+  "$defs": {
+    "EndStep": {
+      "description": "EndStep is one link of an Ending's chain: a program (with its PID), what it did, or just what happened.",
+      "type": "object",
+      "properties": {
+        "Program": {
+          "description": "The program that did it; left out when no program did, or none is known",
+          "type": "string"
+        },
+        "PID": {
+          "type": "integer"
+        },
+        "What": {
+          "description": "What it did, or what happened. The wording isn't part of the JSON contract",
+          "type": "string"
+        }
+      }
+    },
+    "Ending": {
+      "description": "Ending is what the system still knows of a service, job, container or process that isn't running: how its last run ended, what led to that, and what would start it again.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "Type is what manages it, in a Source's words (systemd, launchd, container, …), or unknown for a process of which only the end is on record.",
+          "type": "string",
+          "examples": [
+            "container",
+            "systemd",
+            "launchd",
+            "bsdrc",
+            "supervisor",
+            "cron",
+            "ssh",
+            "shell",
+            "windows_service",
+            "init",
+            "unknown"
+          ]
+        },
+        "Manager": {
+          "description": "Manager names the manager where the type doesn't: a container's runtime, a supervisor.",
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "Description": {
+          "description": "What its manager says it is, or a container's image and Compose service",
+          "type": "string"
+        },
+        "File": {
+          "description": "Its unit file, plist or script",
+          "type": "string"
+        },
+        "State": {
+          "description": "How its last run ended, or why there was none",
+          "type": "string",
+          "examples": [
+            "failed",
+            "crashed",
+            "killed",
+            "stopped",
+            "exited",
+            "not started",
+            "disabled",
+            "restarting",
+            "ended"
+          ]
+        },
+        "Under": {
+          "description": "Under is what the last run belonged to, for a process that wasn't a service of its own: what started it, its session or its job.",
+          "type": "string"
+        },
+        "Chain": {
+          "description": "Chain is why it isn't running, from what came first to the end itself.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EndStep"
+          }
+        },
+        "PID": {
+          "description": "The PID its last run had",
+          "type": "integer"
+        },
+        "Command": {
+          "description": "The name of the program that ran",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line",
+          "type": "string"
+        },
+        "User": {
+          "description": "The user it ran as",
+          "type": "string"
+        },
+        "StartedAt": {
+          "description": "When the last run started",
+          "type": "string",
+          "format": "date-time"
+        },
+        "EndedAt": {
+          "description": "When it ended",
+          "type": "string",
+          "format": "date-time"
+        },
+        "ExitCode": {
+          "description": "The code it exited with, 0 included; left out when witr doesn't know it",
+          "type": "integer"
+        },
+        "Signal": {
+          "description": "The signal that ended it, such as SIGKILL",
+          "type": "string"
+        },
+        "OutOfMemory": {
+          "description": "It was ended because memory ran out",
+          "type": "boolean"
+        },
+        "LastOutput": {
+          "description": "LastOutput holds the last lines it wrote, where the system keeps them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "OutputMixed": {
+          "description": "OutputMixed says that earlier runs wrote to the same file, so that some of those lines may be theirs.",
+          "type": "boolean"
+        },
+        "Restarts": {
+          "description": "Restarts counts the automatic restarts before the end.",
+          "type": "integer"
+        },
+        "RestartPolicy": {
+          "description": "The setting that restarts it, in its manager's words, such as on-failure",
+          "type": "string"
+        },
+        "Starts": {
+          "description": "Starts says what starts it: \"at boot\", \"when something connects to port 80\", a schedule.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Disabled": {
+          "description": "What starts it is turned off",
+          "type": "boolean"
+        },
+        "Logs": {
+          "description": "Where to read its logs",
+          "type": "string"
+        },
+        "Report": {
+          "description": "The crash report: its file, or the command that shows it",
+          "type": "string"
+        },
+        "Notes": {
+          "description": "What is uncertain about this, or witr couldn't read. Their wording isn't part of the JSON contract",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "Type",
+        "Name",
+        "State",
+        "Chain"
+      ]
+    }
+  }
+}

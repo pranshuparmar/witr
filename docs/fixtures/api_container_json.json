@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/report.json",
   "Target": {
     "Type": "container",
     "Value": "expense-manager-api-1"
@@ -21,7 +22,7 @@
     "Container": "docker: expense-manager-api-1 (id 7c41e0b9a2d3)",
     "Service": "",
     "ContainerID": "7c41e0b9a2d3f4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9",
-    "Sockets": null,
+    "Sockets": [],
     "Health": "healthy",
     "Forked": "forked",
     "ExeDeleted": false
@@ -44,7 +45,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -65,7 +66,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -87,7 +88,7 @@
       "Container": "docker: expense-manager-api-1 (id 7c41e0b9a2d3)",
       "Service": "",
       "ContainerID": "7c41e0b9a2d3f4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -99,9 +100,9 @@
     "Description": "",
     "UnitFile": "",
     "Logs": "docker logs expense-manager-api-1",
-    "Details": null
+    "Details": {}
   },
-  "Warnings": null,
+  "Warnings": [],
   "Notes": [
     "running as root",
     "no container healthcheck"

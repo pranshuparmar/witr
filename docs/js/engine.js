@@ -13,7 +13,7 @@
 
 import { ESC } from './ansi.js';
 import { goQuote, colorConflict, COMMAND_FLAGS } from './parser.js';
-import { downEndings, downJSON, endingObject, endingsJSON, failedEndings, findEndings, notRunningLines, renderDown, renderEnding, renderEndingShort } from './ending.js';
+import { downEndings, downJSON, endingObject, failedEndings, findEndings, notRunningLines, renderDown, renderEnding, renderEndingShort } from './ending.js';
 import { closestValue, commandsOf, didYouMean, failed, misspelt, near, saysType, shellQuote, suggestionsJSON, unclear } from './hint.js';
 
 const MAX_DISPLAY_ITEMS = 10;
@@ -325,7 +325,7 @@ export class Engine {
       const cpu = proc.cpuPercent || 0;
       r.resourceContext = { energyImpact: energyImpact(cpu), cpuUsage: cpu };
       if ((proc.lockedFiles || []).length > 0 || proc.lockNote) {
-        r.fileContext = { lockedFiles: proc.lockedFiles || null, lockNote: proc.lockNote || '' };
+        r.fileContext = { lockedFiles: proc.lockedFiles || [], lockNote: proc.lockNote || '' };
       }
     }
     return r;
@@ -490,7 +490,7 @@ export class Engine {
     if (flags.short && !flags.json) return renderEndingShort(list[0], flags.color);
     let hints = [];
     if (!flags.short) hints = list.named ? this.unclear(t, ctx) : this.suggestions(t, ctx, EXIT.NOT_FOUND);
-    if (flags.json) return this.emit(ctx, endingsJSON(this, t, brief, list, near, hints));
+    if (flags.json) return this.emit(ctx, jsonErrorEntry(t, brief, null, near, hints, list.map((e) => endingObject(this, e))));
     const meant = hints.length > 0 ? `\n${didYouMean(hints)}\n` : '';
     return renderEnding(this, String(t.value), list, flags.color, flags.verbose) + meant;
   }
@@ -1942,11 +1942,16 @@ export function goJSON(v) {
   return out;
 }
 
-// sortedMap is a Go map as encoding/json writes it: keys in order, or null.
+// documentJSON mirrors output's document types: goJSON of an object that
+// starts with $schema, the address of the schema of its form.
+export function documentJSON(form, o) {
+  return goJSON({ $schema: `https://pranshuparmar.github.io/witr/schema/1/${form}.json`, ...o });
+}
+
+// sortedMap is a Go map as encoding/json writes it: keys in order.
 function sortedMap(m) {
-  if (!m) return null;
   const o = {};
-  for (const k of Object.keys(m).sort(cmpStr)) o[k] = String(m[k]);
+  for (const k of Object.keys(m || {}).sort(cmpStr)) o[k] = String(m[k]);
   return o;
 }
 
@@ -1980,7 +1985,7 @@ function processJSON(p, engine, extended = null) {
   o.Container = p.container || '';
   o.Service = p.service || '';
   if (p.containerId) o.ContainerID = p.containerId;
-  o.Sockets = (p.sockets || []).length ? p.sockets.map(socketJSON) : null;
+  o.Sockets = (p.sockets || []).map(socketJSON);
   o.Health = p.health || 'healthy';
   o.Forked = p.forked || (p.ppid !== 1 && p.command !== 'systemd' ? 'forked' : 'not-forked');
   if (p.parentExited) o.ParentExited = true;
@@ -2042,12 +2047,17 @@ function resultObject(r, engine) {
     RestartCount: r.restartCount || 0,
     Ancestry: ancestry,
   };
-  if (r.children.length) o.Children = r.children.map((c) => processJSON(c, engine));
+  // witr lists the children without reading each of them.
+  if (r.children.length) {
+    o.Children = r.children.map((c) => ({
+      ...processJSON({ pid: c.pid, ppid: c.ppid, command: c.command }, engine), Health: '', Forked: '',
+    }));
+  }
   o.Source = {
     Type: r.source.type, Name: r.source.name || '', Description: r.source.description || '',
     UnitFile: r.source.unitFile || '', Logs: sourceLogs(r), Details: sortedMap(r.source.details),
   };
-  o.Warnings = r.warnings.length ? r.warnings : null;
+  o.Warnings = r.warnings;
   if (r.notes.length) o.Notes = r.notes;
   if (r.clues.length) o.Clues = r.clues.map((c) => ({ Type: c.type, Name: c.name, Variable: c.variable, PID: c.pid }));
   if (r.login) {
@@ -2074,7 +2084,7 @@ function resultObject(r, engine) {
 }
 
 function resultToJSON(r, engine) {
-  return goJSON(resultObject(r, engine));
+  return documentJSON('report', resultObject(r, engine));
 }
 
 // shortEntry mirrors the short/tree JSON process, which keeps the PPID where
@@ -2106,9 +2116,7 @@ function matchedEntry(r) {
 }
 
 function toShortJSON(r, t) {
-  const list = r.ancestry.map(shortEntry);
-  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t), matchedEntry(r));
-  return goJSON(list);
+  return documentJSON('short', { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry), ...matchedEntry(r) });
 }
 
 function treeObject(r, t) {
@@ -2118,7 +2126,7 @@ function treeObject(r, t) {
 }
 
 function toTreeJSON(r, t) {
-  return goJSON(treeObject(r, t));
+  return documentJSON('tree', treeObject(r, t));
 }
 
 function warningsObject(r, t) {
@@ -2131,22 +2139,21 @@ function warningsObject(r, t) {
 }
 
 function toWarningsJSON(r, t) {
-  return goJSON(warningsObject(r, t));
+  return documentJSON('warnings', warningsObject(r, t));
 }
 
-// envObject mirrors output.envValue: Env is null when the process has none.
+// envObject mirrors output.envValue.
 function envObject(r, t) {
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
-  const env = r.process.env || [];
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
-    Command: r.process.cmdline || '', Env: env.length ? env : null,
+    Command: r.process.cmdline || '', Env: r.process.env || [],
     ...matchedEntry(r),
   };
 }
 
 function toEnvJSON(r, t) {
-  return goJSON(envObject(r, t));
+  return documentJSON('env', envObject(r, t));
 }
 
 function containerToJSON(label, m, engine) {
@@ -2160,7 +2167,7 @@ function containerToJSON(label, m, engine) {
     ComposeProject: m.composeProject, ComposeService: m.composeService,
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
     Source: containerSourceLabel(m), Logs: containerLogs(m), Chain: containerChain(m),
-    Warnings: containerWarnings(m).length ? containerWarnings(m) : null,
+    Warnings: containerWarnings(m),
     Notes: containerNotes(m).length ? containerNotes(m) : null,
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
@@ -2168,7 +2175,7 @@ function containerToJSON(label, m, engine) {
   for (const k of ['Command', 'State', 'Status', 'Health', 'RestartCount', 'RestartPolicy', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir', 'Notes']) {
     if (!obj[k]) delete obj[k];
   }
-  return goJSON(obj);
+  return documentJSON('container', obj);
 }
 
 // rfc3339 formats a time as Go's time.RFC3339Nano does in UTC, the
@@ -2179,15 +2186,16 @@ export function rfc3339(ms) {
 
 const suggested = (e) => (e.hints && e.hints.length > 0 ? { Suggestions: suggestionsJSON(e.hints) } : {});
 
-// jsonErrorEntry mirrors app.jsonMatchEntry: a failed lookup, with the
-// candidates of an ambiguous one and the programs a name fits less closely.
+// jsonErrorEntry mirrors output.ToFailureJSON: a failed lookup, with the
+// candidates of an ambiguous one, why what was asked for isn't running, and
+// the programs a name fits less closely.
 function jsonErrorEntry(t, msg, matches = null, near = [], hints = [], notRunning = []) {
   const o = { Target: { Type: t.type, Value: String(t.value) }, Error: msg };
   if (matches && matches.length) o.Matches = matches;
   if (notRunning.length) o.NotRunning = notRunning;
   if (near.length) o.NearMatches = near;
   if (hints.length) o.Suggestions = suggestionsJSON(hints);
-  return goJSON(o);
+  return documentJSON('failure', o);
 }
 
 // ---- dividers / multi-match containers (app.go) ----------------------
@@ -3554,7 +3562,11 @@ function allToJSON(snap, view, engine) {
     ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error, ...suggested(e) }
     : { PID: e.pid, Command: e.command, Error: e.error, ...suggested(e) }));
   if ((snap.notes || []).length > 0) doc.Notes = snap.notes;
-  return goJSON(doc);
+  const form = {
+    [VIEW.SHORT]: 'all-short', [VIEW.TREE]: 'all-tree', [VIEW.WARNINGS]: 'all-warnings', [VIEW.ENV]: 'all-env',
+    [VIEW.SUMMARY]: 'all-summary', [VIEW.SUMMARY_TREE]: 'all-summary-tree',
+  }[view] || 'all';
+  return documentJSON(form, doc);
 }
 
 // allHint mirrors app.allHint: the witr all command that explains every

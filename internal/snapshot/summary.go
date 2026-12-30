@@ -8,16 +8,23 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// Group is the processes one source keeps running: a systemd unit, a
+// Group is the processes that one source started: a systemd unit, a
 // container, a shell, and so on.
 type Group struct {
-	Type        model.SourceType
-	Name        string
-	Count       int
-	PIDs        []int
-	WarningPIDs []int                 // the ones with warnings
-	Commands    []string              // distinct command names, in PID order
-	Ports       []model.ListeningPort `json:",omitempty"`
+	Type model.SourceType // what kind of source it is
+	Name string           // the unit, job, service, container or program
+	// Count is how many processes it started. A long summary from witr mcp
+	// leaves it out for a single one.
+	Count int   `schema:"optional"`
+	PIDs  []int // their PIDs
+	// WarningPIDs are the PIDs of those with warnings. A long summary from
+	// witr mcp leaves it out when there are none.
+	WarningPIDs []int `schema:"optional"`
+	// Commands are their distinct names, in PID order. A long summary from
+	// witr mcp leaves them out for a single process.
+	Commands []string `schema:"optional"`
+	// Ports are, with --listening, the ports they listen on.
+	Ports []model.ListeningPort `json:",omitempty"`
 }
 
 // Summarize groups results by source type and name. Types and the groups

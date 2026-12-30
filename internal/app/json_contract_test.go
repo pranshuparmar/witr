@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -86,14 +85,14 @@ func TestJSONContract(t *testing.T) {
 			return jsonMatchEntry(target, "error", nil, model.Result{NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}}), nil
 		}},
 		{"failed lookup, with why it isn't running", func() (string, error) {
-			return output.EndingsJSON(target, "error", []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, ending.Report{Endings: down.Down, Notes: down.Notes}, model.Suggestion{Args: []string{"x"}, Reason: "x"})
+			return output.ToFailureJSON(output.Failure{Target: target, Error: "error", NotRunning: down.Down, NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, Suggestions: []model.Suggestion{{Args: []string{"x"}, Reason: "x"}}, Notes: down.Notes})
 		}},
 		{"witr down --json", func() (string, error) { return output.DownToJSON(down) }},
 		{"failed lookup with suggestions", func() (string, error) {
 			return jsonMatchEntry(target, "error", nil, model.Result{}, model.Suggestion{Args: []string{"x"}, Reason: "x"}), nil
 		}},
 		{"ambiguous process", func() (string, error) {
-			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}, model.Result{NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, NotRunning: r.NotRunning, Notes: []string{"x"}}), nil
+			return jsonMatchEntry(target, "error", []output.Candidate{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}, model.Result{NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, NotRunning: r.NotRunning, Notes: []string{"x"}}), nil
 		}},
 		{"ambiguous container", func() (string, error) {
 			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}, model.Result{}), nil

@@ -350,18 +350,18 @@ macOS's launchd log is the exception: launchd writes a job's label into it as th
 
 ## JSON shapes
 
-The README's [JSON Output](../README.md#83-json-output) says what is stable. These are the shapes:
+The README's [JSON Output](../README.md#83-json-output) says what is stable. These are the shapes, and [Schemas](#schemas) describe each one field by field:
 
 | Command | Output |
 |---------|--------|
 | `witr <target> --json` | The full report: `Target`, `Process`, `Ancestry`, `Source`, `Warnings`, `Notes` (left out when there are none) and the rest. Environment variables are left out: use `--env --json` |
-| `--short --json` | A list of `{PID, Command}` from the top of the chain to the process, with `PPID` and `ParentExited` where the process that started it has exited, and `SessionLeader` where the entry above is its session's leader. The process's own entry also names the `Target` it answers |
-| `--tree --json` | `{Target, Ancestry, Children}`, each a list of the same entries |
+| `--short --json` | `{Target, Ancestry}`, with `Ancestry` a list of `{PID, Command}` from the top of the chain to the process, with `PPID` and `ParentExited` where the process that started it has exited, and `SessionLeader` where the entry above is its session's leader. Before 0.6.0 it was that list alone |
+| `--tree --json` | `{Target, Ancestry, Children}`, both lists of the same entries |
 | `--warnings --json` | `{Target, PID, Process, Command, Warnings, Notes}` |
 | `--env --json` | `{Target, PID, Process, Command, Env}` |
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Notes, Note}`. Here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}`, and `Note` says why only the container is shown |
-| Several processes of one program | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}` (with `--short`, on the process's own entry). For a port they carry `SharesSocket: true`: workers holding the same socket, left by a server that exited |
-| A process found by name | Any of the above, plus `MatchedBy` (see [Names](#names)), `MatchedArgument` when it was an argument, and `NearMatches`: the programs that match less closely, as `{PID, Command, Cmdline, MatchedBy}` (with `--short`, on the process's own entry). The full report of an argument's match can have `Suggestions` too, as a failed lookup has. With `--exact` there are none of these. The full report has `NotRunning` when a service or container of [exactly that name](#when-it-isnt-running) failed and the process isn't called that |
+| Several processes of one program | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}`. For a port they carry `SharesSocket: true`: workers holding the same socket, left by a server that exited |
+| A process found by name | Any of the above, plus `MatchedBy` (see [Names](#names)), `MatchedArgument` when it was an argument, and `NearMatches`: the programs that match less closely, as `{PID, Command, Cmdline, MatchedBy}`. The full report of an argument's match can have `Suggestions` too, as a failed lookup has. With `--exact` there are none of these. The full report has `NotRunning` when a service or container of [exactly that name](#when-it-isnt-running) failed and the process isn't called that |
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every program that matches equally well, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to. For a name also `NearMatches`: those that match less closely, or when nothing has the name, those that only mention it (`MatchedBy: "command-line"`, or `name-part`). When the system has on record how what you asked for ended, or beside `Matches`, how a service or container of exactly that name failed, `NotRunning`: a list, the best match first, and `Notes` on what witr couldn't read. `Suggestions` lists what else may have been meant ([When nothing matches](#when-nothing-matches)), as `{Args, Reason}`: the arguments to run witr with, and what speaks for it |
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}` |
@@ -374,7 +374,7 @@ An entry of `NotRunning` or `Down`, and the report's `LastExit`, is `{Type, Mana
 
 In `witr all`'s document:
 
-- `Processes` has one entry per process, in PID order, in the shape of the mode used. The full report's `Target` is the PID, or on macOS the `--port` that launchd holds for a job; the other modes leave `Target` out.
+- `Processes` has one entry per process, in the shape of the mode used: in PID order, or with names the closest matches first. The full report's `Target` is the PID, or on macOS the `--port` that launchd holds for a job; the other modes leave `Target` out.
 - `Total` counts every process before filtering.
 - `HiddenPorts`, with `--listening` as the only filter, lists the listening ports whose process witr can't see: `{Port, Protocol, Addresses, OwnNetwork, User}`. `User` is who owns the port, when known. It is left out when there are none, and `Notes` counts them too.
 - `Errors` lists processes that couldn't be read (`{PID, Command, Error}`), targets that found nothing (`{Target, Error}`), or why the run couldn't start. The last two have `Suggestions` when something else may have been meant.
@@ -385,8 +385,22 @@ About single fields:
 - `ParentExited` says that the process that started this one has exited. With `SessionLeader`, the entry above it in `Ancestry` is the leader of its session, whose PID it holds, and did start it through others that have exited; without it, the entry above only adopted it.
 - `Clues` is a list of `{Type, Name, Variable, PID}`, left out when there are none: `Name` as on the Clues line, the environment variable that says so, and the process whose environment has it. `Type` is `script`, `agent`, `ci`, `manager`, `job`, `sudo`, `multiplexer`, `terminal`, `ssh` or `app`.
 - `Login` is `{PID, User, Address, Port, LocalAddress, LocalPort, ConnectedAt, Evidence}`, for a process that comes from an [SSH login](#ssh-logins). `PID` is sshd's process for the connection. `Method` (sshd's word: `publickey`, `password`, …), `KeyType`, `Fingerprint`, `KeyComment`, `CertificateID` and `Authority` are there where witr could read them.
-- `Memory` and `IO` come only with `--verbose`, and only on the process itself; `MemoryRSS` is always there. A number that's left out is one witr couldn't read or the system doesn't give, and 0 is a real 0.
+- `Memory` and `IO` come only with `--verbose`, and only on the process itself; `MemoryRSS` is always there. A number that's left out is one witr couldn't read or the system doesn't give, and 0 is a real 0. Two exceptions: on Windows CPU and memory are also 0 for a process witr can't open, and the processes in `Children` have only `PID`, `PPID` and `Command` (on Windows also `StartedAt`).
 - `Forked` is `forked` when the process's parent isn't PID 1, `not-forked` when it is (or the process is itself the init system), and always `unknown` on Windows. It doesn't say whether the process put itself in the background: a service systemd started reads `not-forked`.
+
+### Schemas
+
+All of witr's JSON starts with `$schema`, the address of the schema of its shape, such as `https://pranshuparmar.github.io/witr/schema/1/report.json`. With several targets, each entry of the list has its own, and in the answers of `witr mcp`, the `Report`. witr never opens the address itself.
+
+- **`witr`:** [report](schema/1/report.json), [short](schema/1/short.json), [tree](schema/1/tree.json), [warnings](schema/1/warnings.json), [env](schema/1/env.json), [container](schema/1/container.json) (one whose processes aren't visible), [failure](schema/1/failure.json) (a failed lookup)
+- **`witr all`:** [all](schema/1/all.json), [all-short](schema/1/all-short.json), [all-tree](schema/1/all-tree.json), [all-warnings](schema/1/all-warnings.json), [all-env](schema/1/all-env.json), [all-summary](schema/1/all-summary.json), [all-summary-tree](schema/1/all-summary-tree.json)
+- **`witr down`:** [down](schema/1/down.json)
+
+A schema has the fields that witr prints on any system, what each one means, and which ones are always there. The files are JSON Schema 2020-12, and each stands on its own, for an editor, a validator, or a generator of types for your language.
+
+- The number in the address changes only with a change that breaks what reads the output. Until then, releases add fields to the same files. A field that a later release added is never listed as required, so the output of every release that names a schema follows it.
+- The files describe the newest version, which may have fields that no release has yet. For the fields of one release, take them from its tag, such as `https://raw.githubusercontent.com/pranshuparmar/witr/<tag>/docs/schema/1/report.json`.
+- The words that a `Type` or `State` field can have are given as `examples`, and those of other fields, such as `Health`, in the description. A release may add one.
 
 ---
 
@@ -423,7 +437,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 | `failed` | witr failed, or a container runtime didn't answer in time (exit 5) |
 
 - `invalid_input`, `too_large` and `failed` are marked as errors, so that the app's model tries again. The others are answers.
-- `Report` is what the command line prints, shortened: command lines end after 1,000 characters, as in the text report, and `Capabilities` needs `verbose`. In a report that would still pass 48 KB, such as a busy server's with a socket for every connection, lists end after 50 entries (or 20, or 8), listening sockets first, and `Advice` says so.
+- `Report` is what the command line prints, `$schema` included, which is the address of a [description of every field](#schemas). It is shortened: command lines end after 1,000 characters, as in the text report, and `Capabilities` needs `verbose`. In a report that would still pass 48 KB, such as a busy server's with a socket for every connection, lists end after 50 entries (or 20, or 8), listening sockets first, and `Advice` says so.
 - A `summary` over 48 KB, as on a Mac, which runs hundreds of system jobs, is shortened, and `Advice` says so: a source without `Count` is one process and comes without `Commands`, one without `WarningPIDs` has no warnings, and lists end after 50 entries. All sources of an ordinary Mac fit then, and `Advice` says that none is left out. When they don't, whole sources go, those that say least first: one process, no warnings, no open port, Apple's own. `Advice` counts them by type.
 - `Ports` comes with `list`'s `listening`: one `{Port, Protocol, Addresses, OwnNetwork, Command, Source, PIDs, User}` per program and port, in port order. `OwnNetwork` marks a port open only inside a network of its own, such as a container's. A process this user can't see has no `PIDs`, `Command` or `Source`, and `User` says who owns the socket. Those are left out when another filter is given, since nobody can say whether they match it. With hundreds of ports, `Ports` ends early, and `Advice` says how many there are.
 - A name is matched [as on the command line](#names). When nothing is called exactly that, `Advice` says so and what the answer is worth: the closest name, a program with it on its command line, or for `list`, programs that only mention it, as `nodev` does `node`. When a service or container of that name failed, `NotRunning` has it beside the program found, and `Advice` says that it's likely the one meant.

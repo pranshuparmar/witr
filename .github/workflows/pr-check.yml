@@ -107,6 +107,34 @@ jobs:
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
+  schema:
+    name: "Code Quality: JSON Schemas"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          check-latest: true
+
+      # The output of a release names these files, so they have to stay true
+      # for it. The tests compare them only with the files that are there.
+      - name: Verify the schemas still fit the last release
+        run: |
+          tag="$(git describe --tags --abbrev=0 --match 'v*')"
+          if ! git cat-file -e "$tag:docs/schema/1" 2>/dev/null; then
+            echo "$tag has no schemas"
+            exit 0
+          fi
+          mkdir "$RUNNER_TEMP/release"
+          git archive "$tag" docs/schema/1 | tar -x -C "$RUNNER_TEMP/release"
+          go run ./internal/tools/schemagen -since "$RUNNER_TEMP/release"
+
   vendor:
     name: "Code Quality: Vendor"
     runs-on: ubuntu-latest

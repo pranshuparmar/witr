@@ -10,20 +10,20 @@ import (
 // Node is one process in the tree a snapshot forms (--summary --tree).
 type Node struct {
 	PID     int
-	Command string
-	// PPID, ParentExited and SessionLeader are set where the process that
+	Command string // its name
+	// PPID, ParentExited and SessionLeader are there where the process that
 	// started this one has exited, as in --short and --tree JSON.
 	PPID          int         `json:",omitempty"`
-	ParentExited  bool        `json:",omitempty"`
-	SessionLeader int         `json:",omitempty"`
-	Source        *NodeSource `json:",omitempty"`
-	Warnings      []string    `json:",omitempty"`
-	// Ports are what it listens on, when that was asked for.
+	ParentExited  bool        `json:",omitempty"` // the process that started this one has exited
+	SessionLeader int         `json:",omitempty"` // the PID of its session's leader, when that is the process above it
+	Source        *NodeSource `json:",omitempty"` // what started it; left out for a Context process
+	Warnings      []string    `json:",omitempty"` // what stands out about it
+	// Ports are, with --listening, the ports it listens on.
 	Ports []model.ListeningPort `json:",omitempty"`
 	// Context marks an ancestor shown only to connect the matching processes
 	// below it; it didn't match the filters itself.
 	Context  bool    `json:",omitempty"`
-	Children []*Node `json:",omitempty"`
+	Children []*Node `json:",omitempty"` // the processes below it, in PID order
 
 	traced bool // what started it is known, though its parent may have exited
 }
@@ -40,8 +40,8 @@ func (n *Node) Traced() bool {
 
 // NodeSource is what started a process in the tree, named as in the summary.
 type NodeSource struct {
-	Type model.SourceType
-	Name string
+	Type model.SourceType // what kind of source it is
+	Name string           // the unit, job, service, container or program
 }
 
 // Tree merges each result's ancestry into one tree, each process once:

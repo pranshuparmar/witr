@@ -1,0 +1,1320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pranshuparmar.github.io/witr/schema/1/all.json",
+  "title": "witr all",
+  "description": "Every process that matches the filters, each with its full report. Printed by: witr all --json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema.",
+      "type": "string",
+      "const": "https://pranshuparmar.github.io/witr/schema/1/all.json"
+    },
+    "CapturedAt": {
+      "description": "When the run started",
+      "type": "string",
+      "format": "date-time"
+    },
+    "Hostname": {
+      "type": "string"
+    },
+    "Version": {
+      "description": "The version of witr",
+      "type": "string"
+    },
+    "BootedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Total": {
+      "description": "Total counts the processes running at CapturedAt that witr explains, before any filter.",
+      "type": "integer"
+    },
+    "Filters": {
+      "description": "The filters given; left out when there were none",
+      "$ref": "#/$defs/SnapshotFilters"
+    },
+    "Processes": {
+      "description": "Processes has one entry per process that matches, in PID order, or with names the closest matches first. On macOS, launchd has one for each port that was looked up and that it holds for a job.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Result"
+      }
+    },
+    "HiddenPorts": {
+      "description": "HiddenPorts are, with --listening as the only filter, the ports that something listens on and whose process witr can't see.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ListeningPort"
+      }
+    },
+    "Errors": {
+      "description": "The processes that couldn't be read, the targets that found nothing, or why the run couldn't start",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SnapshotError"
+      }
+    },
+    "Notes": {
+      "description": "What the results may miss, such as processes whose owner couldn't be read",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "CapturedAt",
+    "Hostname",
+    "Version",
+    "Total",
+    "Processes",
+    "Errors"
+  ],
+  "$defs": {
+    "Clue": {
+      "description": "Clue is one thing that a process's environment says about where it was started. A process inherits its environment from what started it, and keeps it when that exits.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What kind of thing it names",
+          "type": "string",
+          "examples": [
+            "script",
+            "agent",
+            "ci",
+            "manager",
+            "job",
+            "sudo",
+            "multiplexer",
+            "terminal",
+            "ssh",
+            "app"
+          ]
+        },
+        "Name": {
+          "description": "What the variable names: `npm script \"dev\" of my-app`",
+          "type": "string"
+        },
+        "Variable": {
+          "description": "Variable is the environment variable that says so.",
+          "type": "string"
+        },
+        "PID": {
+          "description": "PID is the process whose environment has it: the result's own, or one above it, up to the one whose starter exited.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "Type",
+        "Name",
+        "Variable",
+        "PID"
+      ]
+    },
+    "ContainerMatch": {
+      "description": "ContainerMatch is a container, in its runtime's words. What the runtime doesn't say is empty.",
+      "type": "object",
+      "properties": {
+        "Runtime": {
+          "description": "The runtime: docker, podman, containerd (nerdctl), k8s, incus, lxd, lxc, jail or container (Apple's)",
+          "type": "string"
+        },
+        "ID": {
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "Image": {
+          "type": "string"
+        },
+        "Command": {
+          "description": "What the container runs",
+          "type": "string"
+        },
+        "State": {
+          "description": "The runtime's word for its state, such as running or exited",
+          "type": "string"
+        },
+        "Status": {
+          "description": "The runtime's longer text, such as \"Up 3 hours (healthy)\"",
+          "type": "string"
+        },
+        "Health": {
+          "description": "Its healthcheck's verdict, when it has one",
+          "type": "string"
+        },
+        "RestartCount": {
+          "description": "Restarts by the runtime (Kubernetes: the container's attempt number)",
+          "type": "integer"
+        },
+        "RestartPolicy": {
+          "description": "Its restart policy, such as always, unless-stopped or on-failure:5",
+          "type": "string"
+        },
+        "CreatedAt": {
+          "description": "When it was created, when the runtime says",
+          "type": "string",
+          "format": "date-time"
+        },
+        "StartedAt": {
+          "description": "When it last started, when the runtime says",
+          "type": "string",
+          "format": "date-time"
+        },
+        "Networks": {
+          "type": "string"
+        },
+        "Mounts": {
+          "type": "string"
+        },
+        "Ports": {
+          "description": "The published ports, such as \"0.0.0.0:8080->80/tcp\"",
+          "type": "string"
+        },
+        "ComposeProject": {
+          "type": "string"
+        },
+        "ComposeService": {
+          "type": "string"
+        },
+        "ComposeConfigFile": {
+          "type": "string"
+        },
+        "ComposeWorkingDir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Runtime",
+        "ID",
+        "Name",
+        "Image",
+        "Command",
+        "State",
+        "Status",
+        "Health",
+        "Networks",
+        "Mounts",
+        "Ports"
+      ]
+    },
+    "EndStep": {
+      "description": "EndStep is one link of an Ending's chain: a program (with its PID), what it did, or just what happened.",
+      "type": "object",
+      "properties": {
+        "Program": {
+          "description": "The program that did it; left out when no program did, or none is known",
+          "type": "string"
+        },
+        "PID": {
+          "type": "integer"
+        },
+        "What": {
+          "description": "What it did, or what happened. The wording isn't part of the JSON contract",
+          "type": "string"
+        }
+      }
+    },
+    "Ending": {
+      "description": "Ending is what the system still knows of a service, job, container or process that isn't running: how its last run ended, what led to that, and what would start it again.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "Type is what manages it, in a Source's words (systemd, launchd, container, …), or unknown for a process of which only the end is on record.",
+          "type": "string",
+          "examples": [
+            "container",
+            "systemd",
+            "launchd",
+            "bsdrc",
+            "supervisor",
+            "cron",
+            "ssh",
+            "shell",
+            "windows_service",
+            "init",
+            "unknown"
+          ]
+        },
+        "Manager": {
+          "description": "Manager names the manager where the type doesn't: a container's runtime, a supervisor.",
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "Description": {
+          "description": "What its manager says it is, or a container's image and Compose service",
+          "type": "string"
+        },
+        "File": {
+          "description": "Its unit file, plist or script",
+          "type": "string"
+        },
+        "State": {
+          "description": "How its last run ended, or why there was none",
+          "type": "string",
+          "examples": [
+            "failed",
+            "crashed",
+            "killed",
+            "stopped",
+            "exited",
+            "not started",
+            "disabled",
+            "restarting",
+            "ended"
+          ]
+        },
+        "Under": {
+          "description": "Under is what the last run belonged to, for a process that wasn't a service of its own: what started it, its session or its job.",
+          "type": "string"
+        },
+        "Chain": {
+          "description": "Chain is why it isn't running, from what came first to the end itself.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EndStep"
+          }
+        },
+        "PID": {
+          "description": "The PID its last run had",
+          "type": "integer"
+        },
+        "Command": {
+          "description": "The name of the program that ran",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line",
+          "type": "string"
+        },
+        "User": {
+          "description": "The user it ran as",
+          "type": "string"
+        },
+        "StartedAt": {
+          "description": "When the last run started",
+          "type": "string",
+          "format": "date-time"
+        },
+        "EndedAt": {
+          "description": "When it ended",
+          "type": "string",
+          "format": "date-time"
+        },
+        "ExitCode": {
+          "description": "The code it exited with, 0 included; left out when witr doesn't know it",
+          "type": "integer"
+        },
+        "Signal": {
+          "description": "The signal that ended it, such as SIGKILL",
+          "type": "string"
+        },
+        "OutOfMemory": {
+          "description": "It was ended because memory ran out",
+          "type": "boolean"
+        },
+        "LastOutput": {
+          "description": "LastOutput holds the last lines it wrote, where the system keeps them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "OutputMixed": {
+          "description": "OutputMixed says that earlier runs wrote to the same file, so that some of those lines may be theirs.",
+          "type": "boolean"
+        },
+        "Restarts": {
+          "description": "Restarts counts the automatic restarts before the end.",
+          "type": "integer"
+        },
+        "RestartPolicy": {
+          "description": "The setting that restarts it, in its manager's words, such as on-failure",
+          "type": "string"
+        },
+        "Starts": {
+          "description": "Starts says what starts it: \"at boot\", \"when something connects to port 80\", a schedule.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Disabled": {
+          "description": "What starts it is turned off",
+          "type": "boolean"
+        },
+        "Logs": {
+          "description": "Where to read its logs",
+          "type": "string"
+        },
+        "Report": {
+          "description": "The crash report: its file, or the command that shows it",
+          "type": "string"
+        },
+        "Notes": {
+          "description": "What is uncertain about this, or witr couldn't read. Their wording isn't part of the JSON contract",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "Type",
+        "Name",
+        "State",
+        "Chain"
+      ]
+    },
+    "FileContext": {
+      "description": "FileContext holds file-related context for a process",
+      "type": "object",
+      "properties": {
+        "OpenFiles": {
+          "description": "Number of open file descriptors",
+          "type": "integer"
+        },
+        "FileLimit": {
+          "description": "File descriptor limit for the process: 0 when there is none, and on macOS, which doesn't let witr read it",
+          "type": "integer"
+        },
+        "LockedFiles": {
+          "description": "Files with locks held by this process",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "LockNote": {
+          "description": "LockNote says what LockedFiles may leave out, such as flock locks on files the process has open whose holder witr couldn't tell (FreeBSD without root, or in a jail).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "OpenFiles",
+        "FileLimit",
+        "LockedFiles"
+      ]
+    },
+    "IOStats": {
+      "description": "IOStats contains I/O statistics",
+      "type": "object",
+      "properties": {
+        "ReadBytes": {
+          "description": "Bytes read from storage; on Windows, everything it read, pipes and network included",
+          "type": "integer",
+          "minimum": 0
+        },
+        "WriteBytes": {
+          "description": "Bytes written to storage; on Windows, everything it wrote",
+          "type": "integer",
+          "minimum": 0
+        },
+        "ReadOps": {
+          "description": "Number of read operations; left out on macOS, which doesn't count them",
+          "type": "integer",
+          "minimum": 0
+        },
+        "WriteOps": {
+          "description": "Number of write operations; left out on macOS too",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ReadBytes",
+        "WriteBytes"
+      ]
+    },
+    "ListeningPort": {
+      "description": "ListeningPort is a port something listens on, whatever the number of sockets: a program often has one for IPv4 and one for IPv6.",
+      "type": "object",
+      "properties": {
+        "Port": {
+          "type": "integer"
+        },
+        "Protocol": {
+          "description": "TCP or UDP",
+          "type": "string"
+        },
+        "Addresses": {
+          "description": "The local addresses it is open on; 0.0.0.0 and :: are all addresses",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "OwnNetwork": {
+          "description": "It's in a network apart from this machine's, such as a container's",
+          "type": "boolean"
+        },
+        "User": {
+          "description": "The user who has it open, when the process can't be seen",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Port",
+        "Protocol",
+        "Addresses"
+      ]
+    },
+    "MemoryInfo": {
+      "description": "MemoryInfo contains detailed memory information",
+      "type": "object",
+      "properties": {
+        "VMS": {
+          "description": "Virtual memory size in bytes",
+          "type": "integer",
+          "minimum": 0
+        },
+        "RSS": {
+          "description": "Resident set size in bytes",
+          "type": "integer",
+          "minimum": 0
+        },
+        "VMSMB": {
+          "description": "Virtual memory in MB",
+          "type": "number"
+        },
+        "RSSMB": {
+          "description": "Resident memory in MB",
+          "type": "number"
+        },
+        "Shared": {
+          "description": "Shared memory size in bytes (Linux)",
+          "type": "integer",
+          "minimum": 0
+        },
+        "Text": {
+          "description": "Code size in bytes (Linux)",
+          "type": "integer",
+          "minimum": 0
+        },
+        "Data": {
+          "description": "Data + stack size in bytes (Linux)",
+          "type": "integer",
+          "minimum": 0
+        },
+        "Lib": {
+          "description": "Library size in bytes; Linux no longer gives it",
+          "type": "integer",
+          "minimum": 0
+        },
+        "Dirty": {
+          "description": "Dirty pages size in bytes; Linux no longer gives it",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "VMS",
+        "RSS",
+        "VMSMB",
+        "RSSMB"
+      ]
+    },
+    "NearMatch": {
+      "description": "NearMatch is a process a name fits less closely than the one explained, or in a failed lookup, not closely enough to explain it.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name; \"unknown\" when witr can't read it",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line; \"(unknown)\" when witr can't read it",
+          "type": "string"
+        },
+        "MatchedBy": {
+          "description": "MatchedBy says how the name fits it, in the full report's words, or \"command-line\" when it is only somewhere on its command line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "PID",
+        "Command",
+        "Cmdline",
+        "MatchedBy"
+      ]
+    },
+    "Process": {
+      "description": "Process is one process. What the system doesn't have, or doesn't let witr read, is empty or left out. On Windows CPU and memory are then 0.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "PPID": {
+          "description": "Its parent's PID. ParentExited says when that isn't what started it; on Windows it is then still the PID of the one that exited, which another process may have by now",
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line, the arguments joined by spaces; on Windows as the process got it",
+          "type": "string"
+        },
+        "Exe": {
+          "description": "The path of its executable; on Windows only the file name when witr may not see the path",
+          "type": "string"
+        },
+        "StartedAt": {
+          "description": "When it started; left out when witr can't read it",
+          "type": "string",
+          "format": "date-time"
+        },
+        "User": {
+          "description": "The user it runs as; \"unknown\" when witr can't tell",
+          "type": "string"
+        },
+        "LoginUser": {
+          "description": "LoginUser is the user whose login the process comes from, when the system says (Linux and FreeBSD): sudo and su change User, not this. Empty for what no login started, such as a service.",
+          "type": "string"
+        },
+        "CPUPercent": {
+          "description": "CPUPercent is its CPU use, where 100 is one core in full use: the average over its life on Linux and Windows, the recent one that ps gives on macOS and FreeBSD.",
+          "type": "number"
+        },
+        "MemoryRSS": {
+          "description": "Resident memory, in bytes",
+          "type": "integer",
+          "minimum": 0
+        },
+        "MemoryPercent": {
+          "description": "MemoryRSS as a percentage of the machine's memory",
+          "type": "number"
+        },
+        "WorkingDir": {
+          "description": "WorkingDir is its working folder: \"unknown\" when witr can't read it, and with \" (deleted)\" at its end when it is no longer there.",
+          "type": "string"
+        },
+        "GitRepo": {
+          "description": "The name of the Git repository that WorkingDir is in",
+          "type": "string"
+        },
+        "GitBranch": {
+          "description": "The branch checked out there",
+          "type": "string"
+        },
+        "GitCommit": {
+          "description": "GitCommit is the commit checked out when no branch is (a detached HEAD).",
+          "type": "string"
+        },
+        "Container": {
+          "description": "Container is the container or sandbox it runs in, after its runtime: \"docker: web\", \"snap: firefox\".",
+          "type": "string"
+        },
+        "Service": {
+          "description": "The service it belongs to: a systemd unit, a launchd job, a Windows service or an rc.d script",
+          "type": "string"
+        },
+        "ContainerID": {
+          "description": "ContainerID is the ID that the runtime gave that container; a jail's is its number.",
+          "type": "string"
+        },
+        "ContainerRuntime": {
+          "description": "The tool that ContainerID is for: docker, podman, nerdctl, crictl, lxc or jail",
+          "type": "string"
+        },
+        "ContainerHealthcheck": {
+          "description": "ContainerHealthcheck says whether that container has a healthcheck: \"present\" or \"absent\". Only on the process that was looked up, when the runtime says.",
+          "type": "string"
+        },
+        "Sockets": {
+          "description": "Sockets are the network sockets the process has open, connections included.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Socket"
+          }
+        },
+        "Health": {
+          "description": "Health is \"healthy\", \"zombie\", \"stopped\" (suspended), \"high-cpu\" (over 2 hours of CPU time used) or \"high-mem\" (over 1 GB of memory in use).",
+          "type": "string"
+        },
+        "Forked": {
+          "description": "Forked is \"forked\" when the parent isn't PID 1, \"not-forked\" when it is or the process is the init system itself (systemd, launchd, init), and \"unknown\" on Windows. It doesn't say whether the process forked itself into the background: a service systemd started reads \"not-forked\".",
+          "type": "string"
+        },
+        "ParentExited": {
+          "description": "ParentExited is set when the process that started this one has exited. Either it was adopted by the process above it in the chain, or, at the top of a chain, its parent PID now names nothing or a newer process.",
+          "type": "boolean"
+        },
+        "SessionLeader": {
+          "description": "SessionLeader is set with ParentExited when the process above this one in the chain didn't adopt it but leads its session, and holds that one's PID. A process gets into a session only by being forked in it, so the leader did start this one, through others that have exited.",
+          "type": "integer"
+        },
+        "ExeDeleted": {
+          "description": "True if the executable was deleted after the process started",
+          "type": "boolean"
+        },
+        "Capabilities": {
+          "description": "Linux capabilities (e.g., CAP_NET_BIND_SERVICE, CAP_SYS_ADMIN)",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "SecurityModule": {
+          "description": "SecurityModule is what confines the process on Linux: AppArmor or SELinux.",
+          "type": "string"
+        },
+        "SecurityLabel": {
+          "description": "SecurityLabel is how it is confined. On Linux, a profile such as \"/usr/sbin/cupsd (enforce)\", or a context such as \"system_u:system_r:httpd_t:s0\". On macOS, \"App Sandbox\" and \"hardened runtime\" from its code signing; on FreeBSD, \"Capsicum capability mode\" and \"MAC <label>\" when a MAC policy labels processes, joined with \"; \".",
+          "type": "string"
+        },
+        "IntegrityLevel": {
+          "description": "Windows integrity level: Untrusted, Low, Medium, High (elevated), System or Protected.",
+          "type": "string"
+        },
+        "Memory": {
+          "description": "Memory is, with --verbose, its memory in detail. As with everything that --verbose adds, only the process that was looked up has it, and what witr couldn't read is left out rather than 0.",
+          "$ref": "#/$defs/MemoryInfo"
+        },
+        "IO": {
+          "description": "With --verbose, what it read and wrote",
+          "$ref": "#/$defs/IOStats"
+        },
+        "FileDescs": {
+          "description": "With --verbose, its open file descriptors, such as \"3 -> /var/log/app.log\"",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "FDCount": {
+          "description": "With --verbose, how many file descriptors it has open; on Windows, handles of every kind",
+          "type": "integer"
+        },
+        "FDLimit": {
+          "description": "With --verbose, how many it may have open; left out when there is no limit or witr can't read it",
+          "type": "integer",
+          "minimum": 0
+        },
+        "Children": {
+          "description": "With --verbose, the PIDs of the processes whose parent it is now, adopted ones included",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "ThreadCount": {
+          "description": "With --verbose, how many threads it has",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "PID",
+        "PPID",
+        "Command",
+        "Cmdline",
+        "Exe",
+        "User",
+        "CPUPercent",
+        "MemoryRSS",
+        "MemoryPercent",
+        "WorkingDir",
+        "GitRepo",
+        "GitBranch",
+        "Container",
+        "Service",
+        "Sockets",
+        "Health",
+        "Forked",
+        "ExeDeleted"
+      ]
+    },
+    "ProcessMatch": {
+      "description": "ProcessMatch is a process a target matched.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name; \"unknown\" when witr can't read it",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line; \"(unknown)\" when witr can't read it",
+          "type": "string"
+        },
+        "SharesSocket": {
+          "description": "SharesSocket is set on a port's match that holds the same socket as the process it is listed with, instead of having been started by it: a server's workers whose master exited.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "PID",
+        "Command",
+        "Cmdline"
+      ]
+    },
+    "ResourceContext": {
+      "description": "ResourceContext holds resource usage context for a process",
+      "type": "object",
+      "properties": {
+        "EnergyImpact": {
+          "description": "Energy impact level, from CPUUsage: \"Very Low\", \"Low\", \"Medium\", \"High\" or \"Very High\". Linux only; empty elsewhere and when it uses no CPU",
+          "type": "string"
+        },
+        "PreventsSleep": {
+          "description": "Whether the process holds off some kind of sleep (Linux and macOS; always false elsewhere)",
+          "type": "boolean"
+        },
+        "ThermalState": {
+          "description": "Thermal state: macOS's thermal pressure; on Linux the first thermal zone's reading, \"thermal_zone0 (acpitz): 48 °C\"",
+          "type": "string"
+        },
+        "AppNapped": {
+          "description": "Whether the process is suspended (Linux)",
+          "type": "boolean"
+        },
+        "CPUUsage": {
+          "description": "CPU usage percentage, where 100 is one core in full use",
+          "type": "number"
+        },
+        "MemoryUsage": {
+          "description": "Private memory in bytes: Windows' private usage; left out where the system doesn't give it (Linux, macOS, FreeBSD)",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "EnergyImpact",
+        "PreventsSleep",
+        "ThermalState",
+        "AppNapped",
+        "CPUUsage"
+      ]
+    },
+    "Result": {
+      "description": "Result is why one process is running.",
+      "type": "object",
+      "properties": {
+        "Target": {
+          "description": "What was looked up",
+          "$ref": "#/$defs/Target"
+        },
+        "ResolvedTarget": {
+          "description": "The name of what it led to: the process's, or the service's or job's that holds a port for it",
+          "type": "string"
+        },
+        "Process": {
+          "description": "The process itself",
+          "$ref": "#/$defs/Process"
+        },
+        "RestartCount": {
+          "description": "How often the service manager or container runtime restarted it, when it says; else 0",
+          "type": "integer"
+        },
+        "LastExit": {
+          "description": "LastExit is how the run before this one ended, when what manages the process started it again after that.",
+          "$ref": "#/$defs/Ending"
+        },
+        "Ancestry": {
+          "description": "The chain that led to the process, from the top; the process itself is last",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Process"
+          }
+        },
+        "Children": {
+          "description": "Children are, with --verbose, the processes whose parent it is now: the ones it started, and the ones that it adopted, as PID 1 does. Only PID, PPID and Command are filled in, on Windows also StartedAt: look one up for the rest.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Process"
+          }
+        },
+        "Source": {
+          "description": "What started it",
+          "$ref": "#/$defs/Source"
+        },
+        "Warnings": {
+          "description": "What stands out about it; with any, witr <target> doesn't exit 0",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Notes": {
+          "description": "Notes are facts worth knowing that are normal for many processes (running as root, listening on all interfaces). Unlike Warnings, they don't affect the exit code.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Clues": {
+          "description": "Clues are what the environment says about where the process was started, when what started it, or one of its ancestors, is gone. They don't decide the source.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Clue"
+          }
+        },
+        "Login": {
+          "description": "Login is the SSH login the process comes from, when there is one.",
+          "$ref": "#/$defs/SSHLogin"
+        },
+        "AlsoMatched": {
+          "description": "AlsoMatched lists the other processes the target matched that belong to the same program: this process started them, directly or through one another, or for a port they share its socket (SharesSocket).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProcessMatch"
+          }
+        },
+        "MatchedBy": {
+          "description": "MatchedBy says how a name that was looked up fits the process, the closest first: \"name\" (the process, its program or service, the script it runs, or the macOS app whose main program it is, is called that), \"name-word\" (a whole word of its name: code in Code Helper), \"name-start\" (postgr in postgres), \"name-part\" (gres in postgres), \"app\" (it's another program inside a macOS app of that name), \"container\" (its container's name has it) or \"argument\" (MatchedArgument).",
+          "type": "string"
+        },
+        "MatchedArgument": {
+          "description": "The argument on its command line that the name fits",
+          "type": "string"
+        },
+        "NearMatches": {
+          "description": "NearMatches lists the programs the name fits less closely.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NearMatch"
+          }
+        },
+        "NotRunning": {
+          "description": "NotRunning are the services and containers that are called exactly what was looked up and failed, when the process shown isn't called that.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Ending"
+          }
+        },
+        "Suggestions": {
+          "description": "Suggestions are what else the name may have been meant as, when it is only an argument of the process: a port, a PID.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Suggestion"
+          }
+        },
+        "Container": {
+          "description": "Container describes the container the process runs in (image, Compose project and files), when the runtime can be queried.",
+          "$ref": "#/$defs/ContainerMatch"
+        },
+        "SocketInfo": {
+          "description": "SocketInfo is the state of the port, when a port was looked up.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SocketInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ResourceContext": {
+          "description": "ResourceContext is, with --verbose, how busy the process keeps the machine, and whether it keeps it awake.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "FileContext": {
+          "description": "FileContext is, with --verbose, how many files it has open and which ones it holds locks on, when there is something to say.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "Target",
+        "ResolvedTarget",
+        "Process",
+        "RestartCount",
+        "Ancestry",
+        "Source",
+        "Warnings",
+        "SocketInfo",
+        "ResourceContext",
+        "FileContext"
+      ]
+    },
+    "SSHLogin": {
+      "description": "SSHLogin is the SSH login a process comes from, as this machine knows it.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "description": "The PID of sshd's process for the connection",
+          "type": "integer"
+        },
+        "User": {
+          "description": "The user who logged in",
+          "type": "string"
+        },
+        "Address": {
+          "description": "The client's address, as this machine sees it",
+          "type": "string"
+        },
+        "Port": {
+          "description": "The client's port",
+          "type": "integer"
+        },
+        "LocalAddress": {
+          "description": "This machine's end of the connection",
+          "type": "string"
+        },
+        "LocalPort": {
+          "description": "The port that the client connected to",
+          "type": "integer"
+        },
+        "ConnectedAt": {
+          "description": "ConnectedAt is when sshd's process for the connection started.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "Evidence": {
+          "description": "Evidence is what ties the login to the connection: \"socket\" (sshd's process holds it), \"connection\" (the environment names it, and the system has it), \"log\" (sshd's log names it) or \"environment\" (nothing else says so).",
+          "type": "string",
+          "examples": [
+            "socket",
+            "connection",
+            "log",
+            "environment"
+          ]
+        },
+        "Method": {
+          "description": "Method is how the user logged in, in sshd's words (publickey, password, ...). This and what follows come from sshd's own log, where witr can read it.",
+          "type": "string"
+        },
+        "KeyType": {
+          "description": "The kind of key, such as ED25519",
+          "type": "string"
+        },
+        "Fingerprint": {
+          "description": "The key's fingerprint, such as SHA256:...",
+          "type": "string"
+        },
+        "KeyComment": {
+          "description": "KeyComment is the comment of the key's line in the user's authorized_keys: whatever the user wrote there.",
+          "type": "string"
+        },
+        "CertificateID": {
+          "description": "For a certificate, the name that its authority gave it",
+          "type": "string"
+        },
+        "Authority": {
+          "description": "For a certificate, the authority's key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "PID",
+        "User",
+        "Address",
+        "Evidence"
+      ]
+    },
+    "SnapshotError": {
+      "description": "SnapshotError is a process a snapshot couldn't explain (PID and Command), or a filter that found nothing (Target).",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "type": "string"
+        },
+        "Target": {
+          "description": "The filter that found nothing, or couldn't be used",
+          "$ref": "#/$defs/Target"
+        },
+        "Error": {
+          "description": "What went wrong, in words",
+          "type": "string"
+        },
+        "Suggestions": {
+          "description": "Suggestions are the command lines that Target may have been meant as.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Suggestion"
+          }
+        }
+      },
+      "required": [
+        "Error"
+      ]
+    },
+    "SnapshotFilters": {
+      "description": "SnapshotFilters records the filters a snapshot was taken with; only those given are set.",
+      "type": "object",
+      "properties": {
+        "Names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Exact": {
+          "description": "--exact: names match only what is called exactly that",
+          "type": "boolean"
+        },
+        "PIDs": {
+          "description": "--pid",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Ports": {
+          "description": "--port",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Files": {
+          "description": "--file",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Containers": {
+          "description": "--container",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Users": {
+          "description": "--user",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Sources": {
+          "description": "--source: types of source",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Since": {
+          "description": "--since, as the moment it meant",
+          "type": "string",
+          "format": "date-time"
+        },
+        "Listening": {
+          "description": "--listening",
+          "type": "boolean"
+        },
+        "Parents": {
+          "description": "--parent: the processes whose descendants were asked for",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Warnings": {
+          "description": "--warnings: only processes that have some",
+          "type": "boolean"
+        }
+      }
+    },
+    "Socket": {
+      "description": "Socket is a network socket that a process has open.",
+      "type": "object",
+      "properties": {
+        "Inode": {
+          "description": "The socket's inode on Linux; empty on other systems",
+          "type": "string"
+        },
+        "Port": {
+          "description": "The local port",
+          "type": "integer"
+        },
+        "Address": {
+          "description": "The local address, such as 127.0.0.1; 0.0.0.0 and :: are all addresses",
+          "type": "string"
+        },
+        "State": {
+          "description": "LISTEN, ESTABLISHED, CLOSE_WAIT and so on; OPEN for UDP",
+          "type": "string"
+        },
+        "Protocol": {
+          "description": "TCP or UDP, on some systems TCP6 and UDP6 for IPv6",
+          "type": "string"
+        },
+        "RemoteAddress": {
+          "description": "The other end of a connected socket; left out for listeners.",
+          "type": "string"
+        },
+        "RemotePort": {
+          "description": "The port at the other end",
+          "type": "integer"
+        },
+        "OwnNetwork": {
+          "description": "OwnNetwork is set for a socket in a network apart from the one witr runs in: a container's, a PrivateNetwork=yes service's, a VNET jail's. Its port and addresses are that network's, not this machine's.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "Inode",
+        "Port",
+        "Address",
+        "State",
+        "Protocol"
+      ]
+    },
+    "SocketInfo": {
+      "description": "SocketInfo holds information about a socket's state",
+      "type": "object",
+      "properties": {
+        "Port": {
+          "type": "integer"
+        },
+        "State": {
+          "description": "LISTEN, TIME_WAIT, CLOSE_WAIT, ESTABLISHED, etc.",
+          "type": "string"
+        },
+        "LocalAddr": {
+          "description": "The local address",
+          "type": "string"
+        },
+        "RemoteAddr": {
+          "description": "The address at the other end of a connection, on macOS and FreeBSD with its port; for a listener empty, 0.0.0.0 or ::",
+          "type": "string"
+        },
+        "Explanation": {
+          "description": "What the state means, in words",
+          "type": "string"
+        },
+        "Workaround": {
+          "description": "What to do about a port still taken by a finished connection; else empty",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Port",
+        "State",
+        "LocalAddr",
+        "RemoteAddr",
+        "Explanation",
+        "Workaround"
+      ]
+    },
+    "Source": {
+      "description": "Source is what started a process, as witr traced it.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What kind of thing it is; unknown when witr couldn't trace it",
+          "type": "string",
+          "examples": [
+            "container",
+            "systemd",
+            "launchd",
+            "bsdrc",
+            "supervisor",
+            "cron",
+            "ssh",
+            "shell",
+            "windows_service",
+            "init",
+            "unknown"
+          ]
+        },
+        "Name": {
+          "description": "The unit, job, service, container runtime or program",
+          "type": "string"
+        },
+        "Description": {
+          "description": "What the unit, job or service says about itself, or how witr explains the source",
+          "type": "string"
+        },
+        "UnitFile": {
+          "description": "The file that defines it: a systemd unit, a launchd plist, an rc.d script or a registry key",
+          "type": "string"
+        },
+        "Logs": {
+          "description": "Where to read its logs, such as a journalctl command",
+          "type": "string"
+        },
+        "Details": {
+          "description": "Details are further facts by name, which depend on Type: a systemd unit's Restart setting, a launchd job's keepalive, a timer's schedule, a Windows service's recovery actions.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "Type",
+        "Name",
+        "Description",
+        "UnitFile",
+        "Logs",
+        "Details"
+      ]
+    },
+    "Suggestion": {
+      "description": "Suggestion is a command line that may be what the user meant, given with a lookup that failed, or that found something else than was most likely meant.",
+      "type": "object",
+      "properties": {
+        "Args": {
+          "description": "Args are the arguments to run witr with.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Reason": {
+          "description": "Reason is what witr checked that speaks for it (\"postgres (pid 813) uses port 5432\"). Its wording isn't part of the JSON contract.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Args"
+      ]
+    },
+    "Target": {
+      "description": "Target is what witr was asked about.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What it was looked up as",
+          "type": "string",
+          "examples": [
+            "name",
+            "pid",
+            "port",
+            "file",
+            "container"
+          ]
+        },
+        "Value": {
+          "description": "The name, PID, port, path or container that was looked up; in witr all, mostly the process's own PID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type",
+        "Value"
+      ]
+    }
+  }
+}

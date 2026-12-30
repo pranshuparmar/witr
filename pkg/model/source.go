@@ -16,13 +16,17 @@ const (
 	SourceUnknown        SourceType = "unknown"
 )
 
+// Source is what started a process, as witr traced it.
 type Source struct {
-	Type        SourceType
-	Name        string
-	Description string
-	UnitFile    string
-	Logs        string // where to read its logs, e.g. a journalctl command
-	Details     map[string]string
+	Type        SourceType // what kind of thing it is; unknown when witr couldn't trace it
+	Name        string     // the unit, job, service, container runtime or program
+	Description string     // what the unit, job or service says about itself, or how witr explains the source
+	UnitFile    string     // the file that defines it: a systemd unit, a launchd plist, an rc.d script or a registry key
+	Logs        string     // where to read its logs, such as a journalctl command
+	// Details are further facts by name, which depend on Type: a systemd
+	// unit's Restart setting, a launchd job's keepalive, a timer's schedule, a
+	// Windows service's recovery actions.
+	Details map[string]string
 
 	// Label says what Name is when the type doesn't: a shell source started
 	// from an interpreter or editor reads "python3 (script)", "code
