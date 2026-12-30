@@ -369,16 +369,34 @@ func TestInheritedSandboxVariables(t *testing.T) {
 	}
 }
 
-// Unix shells count with or without ".exe" (Git Bash's bash.exe), Windows'
-// own only with it, so a program named cmd or explorer elsewhere isn't one.
+// Shells that run on Unix count with or without ".exe" (Git Bash's bash.exe),
+// Windows' own only with it, so a program named cmd or explorer elsewhere
+// isn't one.
 func TestIsShellExe(t *testing.T) {
 	for name, want := range map[string]bool{
 		"bash": true, "bash.exe": true, "zsh.exe": true, "sh.exe": true,
+		"mksh": true, "nu": true, "nu.exe": true, "elvish": true, "xonsh": true, "pwsh": true, "pwsh.exe": true,
 		"cmd.exe": true, "powershell.exe": true, "explorer.exe": true,
 		"cmd": false, "explorer": false, "python.exe": false, "bashful.exe": false,
 	} {
 		if got := isShell(name); got != want {
 			t.Errorf("isShell(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// What a user starts from any of the shells is that shell's, not the
+// terminal's or the desktop's above it.
+func TestDetectShellNearest(t *testing.T) {
+	for _, shell := range []string{"bash", "mksh", "nu", "nu.exe", "elvish", "xonsh", "pwsh"} {
+		chain := []model.Process{
+			{PID: 100, Command: "explorer.exe"},
+			{PID: 200, PPID: 100, Command: "alacritty.exe"},
+			{PID: 300, PPID: 200, Command: shell},
+			{PID: 400, PPID: 300, Command: "caddy"},
+		}
+		if src := detectShell(chain); src == nil || src.Name != shell || src.Label != "" {
+			t.Errorf("started from %s: got %+v, want the shell %s", shell, src, shell)
 		}
 	}
 }
