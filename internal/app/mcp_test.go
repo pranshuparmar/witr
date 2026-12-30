@@ -13,7 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/pranshuparmar/witr/internal/ending"
+	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/mcp"
 	"github.com/pranshuparmar/witr/internal/skill"
 	"github.com/pranshuparmar/witr/internal/snapshot"
@@ -25,7 +28,9 @@ import (
 // is: apps and saved prompts name them. Adding is fine; a change or a removal
 // breaks them.
 func TestMCPToolsContract(t *testing.T) {
-	const want = `explain
+	const want = `down
+  since string
+explain
   container string
   exact boolean
   file string
@@ -49,7 +54,9 @@ list
   warnings boolean
 `
 	var b strings.Builder
-	for _, tool := range mcpTools() {
+	tools := mcpTools()
+	slices.SortFunc(tools, func(a, b mcp.Tool) int { return strings.Compare(a.Name, b.Name) })
+	for _, tool := range tools {
 		fmt.Fprintln(&b, tool.Name)
 		data, err := json.Marshal(tool.InputSchema)
 		if err != nil {
@@ -103,6 +110,10 @@ list
 	}
 	if b.String() != want {
 		t.Errorf("the tools changed:\n%s\nwant:\n%s", b.String(), want)
+	}
+	// Apps may cut long instructions, and what comes last matters too.
+	if n := len(mcpGuide); n > 2000 {
+		t.Errorf("the instructions have %d characters, too many", n)
 	}
 	// What nothing here may offer: environments hold secrets.
 	if strings.Contains(b.String(), "env") {
@@ -196,7 +207,7 @@ func TestMCPShowsNoEnvironment(t *testing.T) {
 	if strings.Contains(raw.Text, secret) {
 		t.Error("explain shows the process's environment")
 	}
-	for _, tool := range []string{"explain", "list"} {
+	for _, tool := range []string{"explain", "list", "down"} {
 		if a, raw := ask(t, tool, `{"env":true}`); a.Outcome != outcomeInvalid || !raw.Failed {
 			t.Errorf("%s took env: %s", tool, raw.Text)
 		}
@@ -240,6 +251,9 @@ func TestMCPExplainOutcomes(t *testing.T) {
 		{`{"name":{"a":1}}`, outcomeInvalid, `name: must be a string`, true},
 		{`{"pid":1,"exact":"maybe"}`, outcomeInvalid, `exact: must be true or false`, true},
 		{`{}`, outcomeInvalid, `exactly one`, true},
+		// A list of one is its value, and an empty one is no value.
+		{`{"port":[81],"name":[],"exact":[]}`, outcomeNoAccess, `--port 81`, false},
+		{`{"port":[],"name":[]}`, outcomeInvalid, `exactly one`, true},
 		{`{"exact":true}`, outcomeInvalid, `exactly one`, true},
 		{`{"port":80,"pid":1}`, outcomeInvalid, `exactly one`, true},
 		{`{"prot":80}`, outcomeInvalid, `unknown argument \"prot\": use port, pid`, true},
@@ -255,6 +269,143 @@ func TestMCPExplainOutcomes(t *testing.T) {
 		if len(raw.Text) > 1000 {
 			t.Errorf("%.200s: the answer repeats too much: %d bytes", tc.args, len(raw.Text))
 		}
+	}
+}
+
+// What isn't running is explained too, and what may have been meant instead is
+// passed on, as for a command line that asks the same.
+func TestMCPExplainsWhatIsNotRunning(t *testing.T) {
+	oldResolve, oldFind, oldByPort, oldEnding, oldSystem, oldArgs := resolveTarget, findName, containerByPort, findEnding, hintSystem, os.Args
+	t.Cleanup(func() {
+		resolveTarget, findName, containerByPort, findEnding, hintSystem, os.Args = oldResolve, oldFind, oldByPort, oldEnding, oldSystem, oldArgs
+	})
+	os.Args = []string{"witr", "mcp"} // no part of any question
+	containerByPort = func(int, string) (*model.ContainerMatch, error) { return nil, nil }
+	resolveTarget = func(t model.Target, _ bool) ([]int, error) {
+		return nil, target.NotFound("no process on port %s", t.Value)
+	}
+	findName = func(name string) ([]target.Found, error) { return nil, target.NameNotFound(name) }
+	hintSystem.PortUse = func(port int) string { return map[int]string{80: "nginx (pid 9) uses port 80"}[port] }
+	hintSystem.PortOf = func(name string) int { return map[string]int{"http": 80}[name] }
+	hintSystem.Processes = func() ([]target.Candidate, map[int]bool) {
+		return []target.Candidate{{PID: 9, Names: []string{"nginx"}}, {PID: 10, Names: []string{"mcpd"}}}, nil
+	}
+	findEnding = func(t model.Target, _ bool) ending.Report {
+		switch t.Value {
+		case "web", "8080":
+			return ending.Report{Endings: []model.Ending{deadWeb()}, Named: true}
+		case "ngin":
+			return ending.Report{Endings: []model.Ending{deadWeb()}}
+		}
+		return ending.Report{Notes: []string{"the journal wasn't read"}}
+	}
+	const (
+		why   = `"NotRunning":[{"Type":"systemd","Name":"web.service"`
+		meant = `"Suggestions":[{"Args":["`
+		nginx = `"Suggestions":[{"Args":["--","nginx"],"Reason":"nginx (pid 9) is running"}]`
+	)
+	for _, tc := range []struct {
+		tool, args, outcome string
+		has                 []string
+		not                 string
+	}{
+		{"explain", `{"name":"web"}`, outcomeNotFound, []string{why, `NotRunning has`}, meant},
+		{"explain", `{"port":8080}`, outcomeNotFound, []string{why, `NotRunning has`}, meant},
+		{"explain", `{"name":"ngnix"}`, outcomeNotFound, []string{nginx, `Suggestions has`, `[\"--\",\"web\"] the name web`, `"Notes":["the journal wasn't read"]`}, why},
+		{"explain", `{"name":"ngnix","exact":true}`, outcomeNotFound, []string{`{"Args":["--exact","--","nginx"]`}, why},
+		{"explain", `{"name":"ngin"}`, outcomeNotFound, []string{why, nginx, `NotRunning has`, `Suggestions has`}, "\x00"},
+		{"explain", `{"name":"80"}`, outcomeNotFound, []string{`{"Args":["--port","80"],"Reason":"nginx (pid 9) uses port 80"}`}, why},
+		{"explain", `{"port":"http"}`, outcomeInvalid, []string{`{"Args":["--port","80"],"Reason":"http is port 80"}`, `Suggestions has`}, why},
+		{"explain", `{"name":"mcp"}`, outcomeNotFound, []string{`"Error"`, `down what failed`}, "NotRunning"},
+		{"explain", `{"port":81}`, outcomeNotFound, []string{`"Error"`}, "Advice"},
+		{"list", `{"name":["ngnix"]}`, outcomeNotFound, []string{`{"Args":["all","--summary","--","nginx"]`, `Suggestions has`}, "call explain"},
+		{"list", `{"name":["ngnix"],"view":"full","listening":true}`, outcomeNotFound, []string{`{"Args":["all","--listening","--","nginx"]`}, "call explain"},
+		{"list", `{"port":["http"]}`, outcomeInvalid, []string{`"--port","80"],"Reason":"http is port 80"}`, `Suggestions has`}, "call explain"},
+		{"list", `{"name":["qwzx-nothing-has-this"]}`, outcomeNotFound, []string{`call explain`}, meant},
+	} {
+		a, raw := ask(t, tc.tool, tc.args)
+		if a.Outcome != tc.outcome || strings.Contains(raw.Text, tc.not) {
+			t.Errorf("%s %s: want %s without %q, got %s", tc.tool, tc.args, tc.outcome, tc.not, raw.Text)
+		}
+		for _, has := range tc.has {
+			if !strings.Contains(raw.Text, has) {
+				t.Errorf("%s %s: should have %s, got %s", tc.tool, tc.args, has, raw.Text)
+			}
+		}
+	}
+}
+
+func TestMCPDown(t *testing.T) {
+	old := findDown
+	t.Cleanup(func() { findDown = old })
+	var since time.Time
+	found := ending.Report{}
+	findDown = func(s time.Time) ending.Report { since = s; return found }
+
+	a, raw := ask(t, "down", `{}`)
+	if a.Outcome != outcomeListed || raw.Failed || a.Advice != "" || !strings.Contains(raw.Text, `"Down":[]`) {
+		t.Errorf("nothing down: %s", raw.Text)
+	}
+
+	web := deadWeb()
+	web.LastOutput = nil
+	for i := range 20 {
+		web.LastOutput = append(web.LastOutput, fmt.Sprintf("line %d", i))
+	}
+	web.LastOutput[3] = "panic: no config"
+	found = ending.Report{Endings: []model.Ending{web}, Notes: []string{"sudo shows more"}}
+	a, raw = ask(t, "down", `{"since":"2h"}`)
+	var r model.DownReport
+	if err := json.Unmarshal(a.Report, &r); err != nil || a.Outcome != outcomeListed || raw.Failed || len(r.Down) != 1 || len(r.Notes) != 1 || !strings.Contains(a.Advice, "Notes") {
+		t.Fatalf("%v: %s", err, raw.Text)
+	}
+	if want := []string{"panic: no config", "line 16", "line 17", "line 18", "line 19"}; !slices.Equal(r.Down[0].LastOutput, want) {
+		t.Errorf("last output %q, want %q", r.Down[0].LastOutput, want)
+	}
+	if ago := time.Since(since); ago < 2*time.Hour || ago > 2*time.Hour+time.Minute {
+		t.Errorf("since 2h looked %v back", ago)
+	}
+
+	// Too many for one answer: those that ended last are kept.
+	web.Cmdline = strings.Repeat("x", 900)
+	found.Endings = slices.Repeat([]model.Ending{web}, 100)
+	found.Endings[0].Name = "last.service"
+	a, _ = ask(t, "down", `{}`)
+	r = model.DownReport{}
+	if err := json.Unmarshal(a.Report, &r); err != nil || a.Outcome != outcomeListed || len(a.Report) > maxReport || len(a.Report) < maxReport*9/10 {
+		t.Fatalf("%v: %s with %d bytes", err, a.Outcome, len(a.Report))
+	}
+	if want := fmt.Sprintf("only the %d of 100 that ended last", len(r.Down)); r.Down[0].Name != "last.service" || !strings.Contains(a.Advice, want) || !strings.Contains(a.Advice, "Notes") {
+		t.Errorf("%d entries, the first %s, advice %q", len(r.Down), r.Down[0].Name, a.Advice)
+	}
+
+	for args, says := range map[string]string{
+		`{"since":"soon"}`:      `invalid --since`,
+		`{"since":["1h","2h"]}`: `since takes one value`,
+		`{"name":"web"}`:        `unknown argument \"name\": use since`,
+	} {
+		if a, raw := ask(t, "down", args); a.Outcome != outcomeInvalid || !raw.Failed || !strings.Contains(raw.Text, says) {
+			t.Errorf("%s should say %q: %s", args, says, raw.Text)
+		}
+	}
+}
+
+// Every question starts over: what an earlier one read or waited for says
+// nothing about the next.
+func TestMCPQuestionsStartOver(t *testing.T) {
+	t.Cleanup(func() { newQuestion() })
+	kept := func(name string) string {
+		return containersListed.Get(time.Hour, func() []hint.Container { return []hint.Container{{Name: name}} })[0].Name
+	}
+	newQuestion()
+	if first, again := kept("a"), kept("b"); first != "a" || again != "a" {
+		t.Errorf("one question should list the containers once, got %s and %s", first, again)
+	}
+	runtimesWaited = hintWait
+	ask(t, "explain", `{}`) // a wrong question is none
+	ask(t, "list", `{"pid":[`+strconv.Itoa(os.Getpid())+`]}`)
+	if got := kept("c"); got != "c" || runtimesWaited != 0 {
+		t.Errorf("the next question should list them again: got %s, after waiting %v", got, runtimesWaited)
 	}
 }
 
@@ -373,6 +524,11 @@ func TestMCPTooLargeAList(t *testing.T) {
 	// Lists of long command lines are cut further.
 	mentions := json.RawMessage(`{"Error":"none","NearMatches":[` + strings.TrimSuffix(strings.Repeat(kb+",", 100), ",") + `]}`)
 	short, advice := fitLists(mentions, "", maxReport)
+	// The last lines of an output say why it ended.
+	output := json.RawMessage(`{"NotRunning":[{"LastOutput":["a","b","c"],"Notes":["a","b","c"]}]}`)
+	if got := cutLists(output, "", 2); string(got) != `{"NotRunning":[{"LastOutput":["b","c"],"Notes":["a","b"]}]}` {
+		t.Errorf("got %s", got)
+	}
 	if n := strings.Count(string(short), `"Command":`); len(short) > maxReport || n != 20 || !strings.Contains(advice, "first 20 entries") {
 		t.Errorf("%d bytes, %d entries, advice %q", len(short), n, advice)
 	}
@@ -508,6 +664,11 @@ func TestMCPShortenedReport(t *testing.T) {
 	if !strings.Contains(string(shorten([]byte(doc), true)), `"Capabilities":["CAP_CHOWN","CAP_KILL"]`) {
 		t.Error("verbose keeps the capabilities")
 	}
+	// A document can name its form, and have lists with nothing in them.
+	named := `{"$schema":"https://example.com/all.json","Processes":[{"Cmdline":"jq {\"$schema\":\"x\"}","Capabilities":[]}],"HiddenPorts":[],"Errors":[]}`
+	if got := portsField.ReplaceAll(shorten([]byte(named), false), nil); string(got) != `{"Processes":[{"Cmdline":"jq {\"$schema\":\"x\"}"}],"Errors":[]}` {
+		t.Errorf("got %s", got)
+	}
 }
 
 // With listening, list sums up the ports, those of hidden processes too.
@@ -614,7 +775,7 @@ func TestMCPNameAdvice(t *testing.T) {
 		`{"Process":{},"MatchedBy":"name"}`:                        "",
 		`{"Process":{},"MatchedBy":"name","NearMatches":[{}]}`:     "",
 		`{"Process":{},"MatchedBy":"name-start"}`:                  `No process is called exactly "x"`,
-		`{"Process":{},"MatchedBy":"argument","NearMatches":[{}]}`: `No process is named "x": this one has it on its command line`,
+		`{"Process":{},"MatchedBy":"argument","NearMatches":[{}]}`: `it isn't running: down says why`,
 		`{"Error":"none","NearMatches":[{}]}`:                      `the ones in NearMatches only mention it`,
 		`{"Error":"none"}`:                                         "",
 		`{"Error":"several","Matches":[{},{}],"NearMatches":[{}]}`: "",
@@ -722,6 +883,7 @@ func TestMCPAndSkillCommands(t *testing.T) {
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"explain","arguments":{"pid":` + pid + `}}}
 {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list","arguments":{"view":"full","pid":[` + pid + `]}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"down","arguments":{"since":"1s"}}}
 `)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -730,8 +892,8 @@ func TestMCPAndSkillCommands(t *testing.T) {
 		t.Fatalf("witr mcp: %v, stderr %q", err, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("want 4 answers, got %d:\n%.1000s", len(lines), out)
+	if len(lines) != 5 {
+		t.Fatalf("want 5 answers, got %d:\n%.1000s", len(lines), out)
 	}
 	for i, l := range lines {
 		var r struct {
@@ -742,7 +904,10 @@ func TestMCPAndSkillCommands(t *testing.T) {
 			t.Errorf("answer %d: %v: %.300s", i+1, err, l)
 		}
 	}
-	for _, l := range lines[2:] {
+	if !strings.Contains(lines[4], `\"Outcome\":\"listed\"`) || !strings.Contains(lines[4], `\"Down\":[`) {
+		t.Errorf("what is down should be listed: %.300s", lines[4])
+	}
+	for _, l := range lines[2:4] {
 		if !strings.Contains(l, `\"PID\":`+pid) || !strings.Contains(l, `\"Ancestry\"`) {
 			t.Errorf("the process should be explained: %.300s", l)
 		}
@@ -763,7 +928,7 @@ func TestMCPAndSkillCommands(t *testing.T) {
 		}
 	}
 	// After --, they are names to look up, whatever this machine runs.
-	for _, name := range []string{"all", "skill", "mcp", "completion", "help"} {
+	for _, name := range []string{"all", "down", "skill", "mcp", "completion", "help"} {
 		out, _ := exec.Command(bin, "--json", "--", name).Output()
 		var got struct{ Target model.Target }
 		if err := json.Unmarshal(out, &got); err != nil || got.Target != (model.Target{Type: model.TargetName, Value: name}) {

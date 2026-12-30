@@ -37,7 +37,7 @@ witr explains the closest match. From the closest to the least close, upper and 
 - `witr all <name>` explains every process whose name has it, the closest first, or when there are none, every one whose command line does.
 - `--exact` matches a whole name, or a whole argument or path segment (`app.py` in `/srv/app.py`). When no program is called that, it takes a macOS app's name for its main program: `visual studio code` for `Code`.
 - On Linux and FreeBSD, `--exact` also takes the start of a longer name as the kernel keeps it and `ps`, `top` and `pgrep` show it: 15 characters on Linux (`systemd-resolve` for `systemd-resolved`), 19 on FreeBSD.
-- The first word is one of witr's commands when it is `all`, `skill`, `mcp`, `completion` or `help`. After `--` it's a name: `witr -- all`, or `witr --exact --json -- skill`. `witr all skill` needs none, since `witr all` has no commands of its own.
+- The first word is one of witr's commands when it is `all`, `down`, `skill`, `mcp`, `completion` or `help`. After `--` it's a name: `witr -- all`, or `witr --exact --json -- skill`. `witr all skill` needs none, since `witr all` has no commands of its own.
 
 ### When nothing matches
 
@@ -352,7 +352,7 @@ The README's [JSON Output](../README.md#83-json-output) says what is stable. The
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source, with `Ports` under `--listening`: a list of `{Port, Protocol, Addresses, OwnNetwork}` |
 | `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Ports, Children}`, with `Ports` as in `Sources`, `PPID` and `ParentExited` where the parent exited (and `SessionLeader`, as above), and `Context` on ancestors shown only to connect the processes that matched |
 | `witr down --json` | `{CapturedAt, Hostname, Version, BootedAt, Since, Down, Notes}`, with `Down` a list of the same entries as `NotRunning`, the last to end first |
-| `witr mcp`, either tool | `{Outcome, Advice, Error, Ports, Report}`, where `Report` is one of these shapes. See [MCP server](#mcp-server) |
+| `witr mcp`, any tool | `{Outcome, Advice, Error, Ports, Report}`, where `Report` is one of these shapes. See [MCP server](#mcp-server) |
 
 An entry of `NotRunning` or `Down`, and the report's `LastExit`, is `{Type, Manager, Name, Description, File, State, Under, Chain, PID, Command, Cmdline, User, StartedAt, EndedAt, ExitCode, Signal, OutOfMemory, LastOutput, OutputMixed, Restarts, RestartPolicy, Starts, Disabled, Logs, Report, Notes}`, without what isn't known. `Type` is a `Source`'s, and `unknown` for a program that was no service. `Chain` is a list of `{Program, PID, What}`, from what came first; the wording of `What` isn't part of the contract, `State`, `ExitCode`, `Signal` and `OutOfMemory` are.
 
@@ -376,9 +376,9 @@ About single fields:
 
 ## MCP server
 
-`witr mcp` answers an AI app over the [Model Context Protocol](https://modelcontextprotocol.io), on its input and output. The README shows [how to add it](../README.md#mcp-server). It speaks every version of the protocol from 2024-11-05 to 2026-07-28, and offers two tools. Their names, arguments and outcomes are a contract, as the JSON is.
+`witr mcp` answers an AI app over the [Model Context Protocol](https://modelcontextprotocol.io), on its input and output. The README shows [how to add it](../README.md#mcp-server). It speaks every version of the protocol from 2024-11-05 to 2026-07-28, and offers three tools. Their names, arguments and outcomes are a contract, as the JSON is.
 
-**`explain`** takes exactly one of `port`, `pid`, `name`, `file` or `container`, and answers as `witr <target> --json` does. `exact` and `verbose` are those flags.
+**`explain`** takes exactly one of `port`, `pid`, `name`, `file` or `container`, and answers as `witr <target> --json` does. `exact` and `verbose` are those flags. For something that isn't running, that includes `NotRunning` with [why](#when-it-isnt-running).
 
 **`list`** answers as `witr all --json` does. Its filters are `witr all`'s: `name`, `user`, `source`, `since`, `listening`, `warnings`, `parent`, `port`, `pid`, `file`, `container` and `exact`. Those that can be repeated take a list. `view` picks what comes back:
 
@@ -389,6 +389,8 @@ About single fields:
 | `short` | `--short` | Each one's chain of parents |
 | `full` | no mode | Each one's full report, or with `warnings`, only its warnings and notes |
 
+**`down`** answers as `witr down --json` does. `since` is that flag.
+
 Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that have nothing to say. `Outcome` stands for the command line's exit code, `Advice` says what to do next or how to read the answer, and `Error` replaces a `Report` that couldn't be made:
 
 | `Outcome` | Meaning |
@@ -396,8 +398,8 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 | `found` | Found, no warnings (exit 0) |
 | `found_with_warnings` | Found, with warnings (exit 1) |
 | `found_cause_unknown` | Found, but what started it can't be traced (exit 6) |
-| `listed` | `list` ran, whether or not anything matched its filters |
-| `not_found` | Nothing matches; `Error` in the report says when something may be hidden (exit 2) |
+| `listed` | `list` ran, whether or not anything matched its filters, or `down` did, whether or not anything is down |
+| `not_found` | Nothing running matches; `NotRunning` in the report says why it isn't running, when the system has that on record, and `Error` or `Notes` when something may be hidden (exit 2) |
 | `no_access` | It exists, or may, but this user can't see it (exit 3). `Advice` has the command to run with more rights, since the server can't ask for a password |
 | `ambiguous` | Several separate programs match: `Matches` in the report lists them (exit 4) |
 | `invalid_input` | A wrong or missing argument (exit 4) |
@@ -409,7 +411,10 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 - A `summary` over 48 KB, as on a Mac, which runs hundreds of system jobs, is shortened, and `Advice` says so: a source without `Count` is one process and comes without `Commands`, one without `WarningPIDs` has no warnings, and lists end after 50 entries. All sources of an ordinary Mac fit then, and `Advice` says that none is left out. When they don't, whole sources go, those that say least first: one process, no warnings, no open port, Apple's own. `Advice` counts them by type.
 - `Ports` comes with `list`'s `listening`: one `{Port, Protocol, Addresses, OwnNetwork, Command, Source, PIDs, User}` per program and port, in port order. `OwnNetwork` marks a port open only inside a network of its own, such as a container's. A process this user can't see has no `PIDs`, `Command` or `Source`, and `User` says who owns the socket. Those are left out when another filter is given, since nobody can say whether they match it. With hundreds of ports, `Ports` ends early, and `Advice` says how many there are.
 - A name is matched [as on the command line](#names). When nothing is called exactly that, `Advice` says so and what the answer is worth: the closest name, a program with it on its command line, or for `list`, programs that only mention it, as `nodev` does `node`.
+- What a lookup that finds nothing [may have meant](#when-nothing-matches) comes with the answer, as in the JSON: `Suggestions` in the report, or for `list` in each entry of its `Errors`. `Args` are arguments of the witr command: `["--port","3000"]` stands for `port: 3000`, and `["--","web"]` for `name: "web"`.
+- In `down`'s report, `LastOutput` has the 5 lines that say the most, where the command line has up to 20: `explain` has those. When the list would pass 48 KB, only what ended last is in it, and `Advice` says how many there are.
 - There is no way to ask for environment variables, or to stop, pause or change a process.
+- What can only mean one thing is taken: `"3000"` for `3000`, one value where a list goes, and a list of one where a value goes. An empty list counts as not given.
 - Each answer reads the system again, one at a time. The server keeps nothing, and stops when the app closes its input.
 - A server's name is up to you. Give each machine its own (`web1`, `db1`), so that the app can tell them apart. The server also tells the app its hostname and system, and every `list` carries `Hostname`.
 - On macOS 27, an app with only an ad-hoc signature, such as Homebrew's `node`, is shown no other user's sockets, and neither is a witr it starts ([macOS](#macos)). A free port then answers `no_access`, since witr can't tell it from a hidden one. The same question in a terminal works.

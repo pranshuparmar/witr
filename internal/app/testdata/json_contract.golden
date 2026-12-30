@@ -512,7 +512,7 @@ Matches[].Status string
 Target.Type string
 Target.Value string
 
-# witr mcp (either tool)
+# witr mcp (any tool)
 Advice string
 Error string
 Outcome string

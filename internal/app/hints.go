@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -8,9 +9,9 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/output"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -81,9 +82,30 @@ func reread(cmd *cobra.Command, t model.Target, several bool, read func(hint.Lin
 	return typable(read(l, t, hintSystem))
 }
 
-// typed reports whether somebody typed the command line that cmd runs. What
-// witr mcp is asked runs in a command of its own, without a name.
-func typed(cmd *cobra.Command) bool { return cmd.Name() != "" }
+// typed reports whether cmd runs a command line that somebody typed, or could
+// have (standsFor).
+func typed(cmd *cobra.Command) bool {
+	_, ok := lineOf(cmd)
+	return ok || cmd.Name() != ""
+}
+
+// lineKey is what a command's context has its line under (standsFor).
+type lineKey struct{}
+
+// standsFor sets the command line that asks the same as cmd, which nobody
+// typed: witr mcp's questions run in a command of their own. command is ""
+// for witr itself.
+func standsFor(cmd *cobra.Command, command string, args []string) {
+	line := hint.Line{Args: args, Command: command, Commands: HintCommands(rootCmd)}
+	cmd.SetContext(context.WithValue(context.Background(), lineKey{}, line))
+}
+
+func lineOf(cmd *cobra.Command) (l hint.Line, ok bool) {
+	if ctx := cmd.Context(); ctx != nil {
+		l, ok = ctx.Value(lineKey{}).(hint.Line)
+	}
+	return l, ok
+}
 
 // typable are the hints that can be typed as they are shown. A name with a
 // character that no quotes hold in Windows' shells can't, nor one with a tab or
@@ -115,6 +137,9 @@ func (f appFlags) first(text string) bool {
 
 // commandLine is the command line that ran cmd.
 func commandLine(cmd *cobra.Command) hint.Line {
+	if l, ok := lineOf(cmd); ok {
+		return l
+	}
 	l := hint.Line{Args: os.Args[1:], Commands: HintCommands(cmd.Root())}
 	if cmd != cmd.Root() {
 		l.Command = cmd.Name()
@@ -205,18 +230,31 @@ func portUse(port int) string {
 	return ""
 }
 
-// containers are the containers of every runtime, listed once a run.
-var containers = sync.OnceValue(func() []hint.Container {
-	var list []*model.ContainerMatch
-	askRuntimes(func() { list, _ = procpkg.ListAllContainers() })
-	var out []hint.Container
-	for _, c := range list {
-		if c.Name != "" {
-			out = append(out, hint.Container{Name: c.Name, Runtime: c.Runtime, State: c.State})
+var containersListed batch.Cached[[]hint.Container]
+
+// containers are the containers of every runtime, listed once a run, or once a
+// question (newQuestion).
+func containers() []hint.Container {
+	return containersListed.Get(time.Hour, func() []hint.Container {
+		var list []*model.ContainerMatch
+		askRuntimes(func() { list, _ = procpkg.ListAllContainers() })
+		var out []hint.Container
+		for _, c := range list {
+			if c.Name != "" {
+				out = append(out, hint.Container{Name: c.Name, Runtime: c.Runtime, State: c.State})
+			}
 		}
-	}
-	return out
-})
+		return out
+	})
+}
+
+// newQuestion starts over for a witr that answers one question after another
+// (witr mcp): nothing that an earlier answer read is used again, and its hints
+// may wait as long as those of a run.
+func newQuestion() {
+	batch.Expire()
+	runtimesWaited = 0
+}
 
 // hintWait is how long a hint is worth waiting for.
 const hintWait = time.Second

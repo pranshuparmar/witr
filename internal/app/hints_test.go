@@ -88,7 +88,7 @@ func TestHintsAfterEnding(t *testing.T) {
 		{"ngnix", appFlags{short: true}, false, rootCmd, ""},
 		{"80", appFlags{json: true}, true, rootCmd, `"Suggestions"`},
 		{"ngnix", appFlags{json: true}, true, rootCmd, ""},
-		// witr mcp asks for a program, which typed no command line.
+		// A command that nobody typed, and that stands for no line, has none.
 		{"80", appFlags{json: true}, true, &cobra.Command{}, ""},
 		{"ngnix", appFlags{}, false, &cobra.Command{}, ""},
 	} {

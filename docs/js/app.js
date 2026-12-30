@@ -16,7 +16,7 @@ const WORLD_IDS = ['webbox', 'devbox'];
 const COMPLETIONS = ['witr', 'ls', 'cat', 'ps', 'top', 'kill', 'pwd', 'cd', 'whoami', 'hostname', 'uname', 'neofetch', 'clear', 'help', 'scenario'];
 const WITR_FLAGS = ['--pid', '--port', '--file', '--container', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--force-color', '--interactive', '--help', '--version'];
 const WITR_ALL_FLAGS = ['--pid', '--port', '--file', '--container', '--user', '--source', '--since', '--listening', '--parent', '--summary', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--force-color', '--help'];
-const WITR_COMMANDS = ['all', 'skill', 'mcp', 'help', 'completion'];
+const WITR_COMMANDS = ['all', 'down', 'skill', 'mcp', 'help', 'completion'];
 const WITR_SOURCE_TYPES = ['container', 'ssh', 'shell', 'systemd', 'launchd', 'bsdrc', 'supervisor', 'cron', 'windows_service', 'init', 'unknown'];
 const INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash';
 // Shown (middle trimmed so it fits without a scrollbar); the full command is copied.

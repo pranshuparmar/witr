@@ -1,6 +1,6 @@
-witr mcp is an MCP server: an AI app starts it and asks it why something is running, and it answers with witr's JSON. You add it to the app's settings once, rather than run it yourself.
+witr mcp is an MCP server: an AI app starts it and asks it why something is running, or isn't, and it answers with witr's JSON. You add it to the app's settings once, rather than run it yourself.
 
-It offers two tools. explain is witr for one port, PID, name, file or container, and list is witr all with its filters. Both only read: nothing can be stopped or changed through it, and it never shows environment variables. The app sees processes' command lines, which can hold secrets, as witr --json shows them.
+It offers three tools. explain is witr for one port, PID, name, file or container, list is witr all with its filters, and down is witr down. All of them only read: nothing can be stopped or changed through it, and it never shows environment variables. The app sees processes' command lines, which can hold secrets, as witr --json shows them.
 
 It talks over its input and output, opens no port, and has the rights of the user who runs the app. To ask another machine that has witr, let the app start it there through ssh.
 

@@ -798,7 +798,7 @@ For fuller guidance, install the official skill: it tells an agent which command
 
 ### MCP server
 
-`witr mcp` lets AI apps that speak the [Model Context Protocol](https://modelcontextprotocol.io) ask witr on their own: "what is on port 3000?", "is node running on any of my servers?", "what is listening on web1, and why?". You add it to the app once, and the app starts it when needed.
+`witr mcp` lets AI apps that speak the [Model Context Protocol](https://modelcontextprotocol.io) ask witr on their own: "what is on port 3000?", "is node running on any of my servers?", "why did nginx stop on web1?". You add it to the app once, and the app starts it when needed.
 
 In Claude Code:
 
@@ -819,7 +819,7 @@ Most other apps take the same thing in their settings:
 
 The second entry is how you ask **other machines**: one entry per server that has witr, over the `ssh` login you already use. It must log in without asking anything (a key, not a password).
 
-The app gets two tools: `explain`, for one port, PID, name, file or container, and `list`, for everything running or everything that matches a filter. Both answer with the same JSON as the command line, shortened.
+The app gets three tools: `explain`, for one port, PID, name, file or container, which also says why one [isn't running](#610-what-isnt-running-witr-down); `list`, for everything running or everything that matches a filter; and `down`, for what failed, crashed or was killed and is still down. They answer with the same JSON as the command line, shortened.
 
 - **It only reads.** Nothing can be stopped or changed through it, and it never shows environment variables. It opens no port: only the app that started it can talk to it.
 - **The app sees what `witr --json` prints,** command lines included, and these sometimes hold passwords or tokens.
@@ -1408,7 +1408,7 @@ witr records nothing for this. It reads what the system already keeps: the servi
 ```
 
 - **Names:** the closest match wins, from a process, service or script of that name to a part of one. An argument or file on the command line (`witr checkout.jar`) counts only when no process has the name. `witr all <name>` explains every match, the closest first.
-- **A process named like one of witr's own commands** (`all`, `skill`, `mcp`, `completion`, `help`) needs `--` before its name: `witr -- all`. Other flags go before the `--`.
+- **A process named like one of witr's own commands** (`all`, `down`, `skill`, `mcp`, `completion`, `help`) needs `--` before its name: `witr -- all`. Other flags go before the `--`.
 - **Lists:** `--pid`, `--port` and `--container` also take comma-separated values (`--pid 1234,5678`). `--file` takes one path per flag, since a path may contain a comma.
 - **No target** opens the TUI. In a script, a pipe or CI, or with an output mode such as `--json`, it's an error instead (exit `4`).
 - **Color** is used only in a terminal that has colors. `--no-color` or a `NO_COLOR` environment variable turns it off. `--force-color` keeps it in a pipe, for a pager (`witr nginx --force-color | less -R`) or the preview of [fzf or skim](docs/reference.md#fzf-and-skim).
