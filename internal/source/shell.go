@@ -15,15 +15,15 @@ import (
 // isShell reports whether name (a lowercased command basename) is an interactive
 // shell or desktop launcher — a signal that a process was started by a user or
 // script rather than a service manager. Shared by detectShell and detectInit so
-// both agree on the definition. Unix shells count with ".exe" too (Git Bash's
-// bash.exe, MSYS2, Cygwin); Windows' own only with it.
+// both agree on the definition. Shells that run on Unix count with ".exe" too
+// (Git Bash's bash.exe, MSYS2, Cygwin, nu.exe); Windows' own only with it.
 func isShell(name string) bool {
 	switch name {
-	case "cmd.exe", "powershell.exe", "pwsh.exe", "explorer.exe":
+	case "cmd.exe", "powershell.exe", "explorer.exe":
 		return true
 	}
 	switch strings.TrimSuffix(name, ".exe") {
-	case "bash", "zsh", "sh", "fish", "csh", "tcsh", "ksh", "dash", "ash":
+	case "bash", "zsh", "sh", "fish", "csh", "tcsh", "ksh", "mksh", "dash", "ash", "nu", "elvish", "xonsh", "pwsh":
 		return true
 	}
 	return false
