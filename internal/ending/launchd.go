@@ -3,12 +3,71 @@ package ending
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
+
+// brewServices lists the launchd plists of the formulae installed in
+// Homebrew's folders, which `brew services` loads from there, one for each
+// formula: one that has both labels goes by the newer.
+func brewServices(folders ...string) []string {
+	var out []string
+	have := map[string]bool{}
+	for _, folder := range folders {
+		for _, prefix := range launchd.BrewPrefixes {
+			found, _ := filepath.Glob(filepath.Join(folder, "opt", "*", prefix+"*.plist"))
+			for _, p := range found {
+				// An alias (redis@7 -> redis) links to the same formula.
+				if formula := lastPart(strings.TrimSuffix(filepath.Base(p), ".plist")); !have[formula] {
+					have[formula] = true
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// lastPart is what a job's label ends with: db of com.example.db. A Homebrew
+// formula's name is whole, as it can have dots: mysql@8.4.
+func lastPart(label string) string {
+	if formula := launchd.BrewFormula(label); formula != "" {
+		return formula
+	}
+	return label[strings.LastIndexByte(label, '.')+1:]
+}
+
+// jobNames are what a search takes for the names of the job labelled label,
+// which runs program. The other label that a Homebrew service can have counts
+// only as a whole: what is labelled sh.brew.redis isn't called homebrew.
+func (s search) jobNames(label, program string) []string {
+	clean := launchd.CleanLabel(label)
+	names := []string{clean, lastPart(clean), program}
+	for _, other := range launchd.Labels(clean)[1:] {
+		if strings.EqualFold(other, strings.TrimSpace(s.name)) {
+			names = append(names, other)
+		}
+	}
+	return names
+}
+
+// ownLabelFirst takes the jobs that name, a Homebrew service's label, found by
+// their other label out of what was found, when a job that is loaded has name
+// itself: that one is meant.
+func ownLabelFirst(all []found, name string) []found {
+	name = strings.TrimSpace(name)
+	if !slices.ContainsFunc(all, func(f found) bool { return f.loaded && strings.EqualFold(f.Name, name) }) {
+		return all
+	}
+	return slices.DeleteFunc(all, func(f found) bool {
+		return slices.ContainsFunc(launchd.Labels(f.Name)[1:], func(l string) bool { return strings.EqualFold(l, name) })
+	})
+}
 
 // job is what launchd knows of a job that isn't running.
 type job struct {

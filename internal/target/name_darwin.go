@@ -16,8 +16,9 @@ import (
 
 // isValidServiceLabel validates that a launchd service label contains only
 // safe characters to prevent command injection. Valid labels contain only
-// alphanumeric characters, dots, hyphens, and underscores.
-var validServiceLabelRegex = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+// alphanumeric characters, dots, hyphens, underscores, and what Homebrew's
+// formulae have in their names: sh.brew.mysql@8.4.
+var validServiceLabelRegex = regexp.MustCompile(`^[a-zA-Z0-9._@+-]+$`)
 
 func isValidServiceLabel(label string) bool {
 	if len(label) == 0 || len(label) > 256 {
@@ -94,9 +95,10 @@ func resolveExact(name string) ([]int, error) {
 	if len(byName) == 0 {
 		byName = byApp
 	}
-	services := oneService(resolveLaunchdServicePID)(name)
+	label := jobLabel(name)
+	services := oneService(resolveLaunchdServicePID)(label)
 	if len(services) == 0 && len(byName) == 0 && len(byCmdline) == 0 {
-		services = userJobPIDs(name)
+		services = userJobPIDs(label)
 	}
 	return mergeExact(name, services, byName, byCmdline)
 }
@@ -185,10 +187,30 @@ func parsePSColumn(out string) map[int]string {
 // jobPIDs are the processes of the launchd job labelled name: its own, or the
 // several that launchd started of it, one for each connection for example.
 func jobPIDs(name string) []int {
+	name = jobLabel(name)
 	if pid, err := resolveLaunchdServicePID(name); err == nil {
 		return []int{pid}
 	}
 	return userJobPIDs(name)
+}
+
+// jobLabel is the label to look for a job called name by: name, or when no job
+// has it, the other one that a Homebrew service can have, if a job has that. A
+// job labelled name is the one that's meant, also when it isn't running and
+// the other is.
+func jobLabel(name string) string {
+	labels := launchd.Labels(name)
+	if len(labels) == 1 || !isValidServiceLabel(name) {
+		return name
+	}
+	for _, label := range labels {
+		for _, domain := range launchd.UserDomains() {
+			if st, _ := launchd.StateOf(domain, label); st.Loaded {
+				return label
+			}
+		}
+	}
+	return name
 }
 
 // userJobPIDs is jobPIDs without the system's jobs of a single process.

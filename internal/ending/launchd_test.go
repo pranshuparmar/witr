@@ -2,6 +2,8 @@ package ending
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -354,5 +356,103 @@ func TestParseMemoryKills(t *testing.T) {
 	ks := parseMemoryKills([]byte(head + `{"date":"2026-12-24 23:20:13.84 +0530","processes":[{"pid":5,"name":"big","reason":"per-process-limit"},{"pid":6,"name":"mid","reason":"vm-pageshortage"},{"pid":7,"name":"idle","reason":"idle-exit"},{"pid":8,"name":"fine"}]}`))
 	if len(ks) != 2 || ks[0].why != "it went over its memory limit" || ks[1].pid != 6 || ks[1].why != "the system was short of memory" || ks[0].at.IsZero() {
 		t.Errorf("%+v", ks)
+	}
+}
+
+func TestLastPart(t *testing.T) {
+	for label, want := range map[string]string{
+		"com.example.db":                "db",
+		"db":                            "db",
+		"sh.brew.nginx":                 "nginx",
+		"sh.brew.mysql@8.4":             "mysql@8.4",
+		"homebrew.mxcl.python@3.12":     "python@3.12",
+		"com.example.sh.brew.mysql@8.4": "4", // not Homebrew's
+	} {
+		if got := lastPart(label); got != want {
+			t.Errorf("lastPart(%q) = %q, want %q", label, got, want)
+		}
+	}
+	if s := (search{name: "mysql@8.4", exact: true}); s.matches(lastPart("sh.brew.mysql@8.4")) != matchExact {
+		t.Error("--exact mysql@8.4 doesn't find sh.brew.mysql@8.4")
+	}
+}
+
+// When both labels of a formula are loaded, the one asked for is meant.
+func TestOwnLabelFirst(t *testing.T) {
+	is := func(name string, loaded bool) found { return found{Ending: model.Ending{Name: name}, loaded: loaded} }
+	const newer, older = "sh.brew.redis@8.2", "homebrew.mxcl.redis@8.2"
+	for _, tc := range []struct {
+		name string
+		all  []found
+		want []string
+	}{
+		{newer, []found{is(older, true), is(newer, true)}, []string{newer}},
+		{older, []found{is(older, true), is(newer, true)}, []string{older}},
+		{newer, []found{is(older, true)}, []string{older}},
+		{newer, []found{is(older, true), is(newer, false)}, []string{older, newer}}, // it was unloaded for the other
+		{"redis@8.2", []found{is(older, true), is(newer, true)}, []string{older, newer}},
+	} {
+		var got []string
+		for _, f := range ownLabelFirst(tc.all, tc.name) {
+			got = append(got, f.Name)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// What Homebrew 7 installs and what older versions did are found alike, and a
+// formula that has both plists is one service.
+func TestBrewServices(t *testing.T) {
+	arm, intel := t.TempDir(), t.TempDir()
+	for _, f := range []string{
+		filepath.Join(arm, "opt", "nginx", "sh.brew.nginx.plist"),
+		filepath.Join(arm, "opt", "redis", "homebrew.mxcl.redis.plist"),
+		filepath.Join(arm, "opt", "redis@7", "homebrew.mxcl.redis.plist"), // an alias
+		filepath.Join(arm, "opt", "mysql@8.4", "homebrew.mxcl.mysql@8.4.plist"),
+		filepath.Join(arm, "opt", "mysql@8.4", "sh.brew.mysql@8.4.plist"),
+		filepath.Join(arm, "opt", "mysql@8.4", "homebrew.mysql@8.4.service"), // systemd's
+		filepath.Join(intel, "opt", "nginx", "homebrew.mxcl.nginx.plist"),
+		filepath.Join(intel, "opt", "php@8.3", "homebrew.mxcl.php@8.3.plist"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		filepath.Join(arm, "opt", "mysql@8.4", "sh.brew.mysql@8.4.plist"),
+		filepath.Join(arm, "opt", "nginx", "sh.brew.nginx.plist"),
+		filepath.Join(arm, "opt", "redis", "homebrew.mxcl.redis.plist"),
+		filepath.Join(intel, "opt", "php@8.3", "homebrew.mxcl.php@8.3.plist"),
+	}
+	if got := brewServices(arm, intel, filepath.Join(arm, "none")); !slices.Equal(got, want) {
+		t.Errorf("brewServices = %q, want %q", got, want)
+	}
+}
+
+// A Homebrew service is found by either of its labels, whichever it has.
+func TestJobNames(t *testing.T) {
+	for _, tc := range []struct {
+		name, label string
+		exact       bool
+		want        int
+	}{
+		{"homebrew.mxcl.redis@8.2", "sh.brew.redis@8.2", false, matchExact},
+		{"homebrew.mxcl.redis@8.2", "sh.brew.redis@8.2", true, matchExact},
+		{"sh.brew.redis@8.2", "homebrew.mxcl.redis@8.2", true, matchExact},
+		{"redis@8.2", "sh.brew.redis@8.2", true, matchExact},
+		{"homebrew.mxcl.redis", "sh.brew.redis@8.2", false, matchNone},
+		{"homebrew", "sh.brew.redis@8.2", false, matchNone},
+		{"mxcl", "sh.brew.redis@8.2", false, matchNone},
+		{"homebrew.mxcl.db", "com.example.db", false, matchNone},
+	} {
+		s := search{name: tc.name, exact: tc.exact}
+		if got := s.matches(s.jobNames(tc.label, "")...); got != tc.want {
+			t.Errorf("%q, exact %v, for %s: %v, want %v", tc.name, tc.exact, tc.label, got, tc.want)
+		}
 	}
 }

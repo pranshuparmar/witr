@@ -248,9 +248,11 @@ func TestRcConfOf(t *testing.T) {
 	write(filepath.Join(local, "mysql"), "mysql_user=\"other\"\n")
 	write(filepath.Join(base, "web", "10-on"), "web_enable=YES\n")
 	write(filepath.Join(base, "web", "20-off"), "web_enable=\"NO\"\n")
+	write(filepath.Join(base, "own", ".10-on.swp"), "own_enable=YES\n")
 	for name, want := range map[string]map[string]string{
 		"mysql":        {"mysql_enable": "YES", "mysql_user": "other"},
 		"web":          {"web_enable": "NO"},
+		"own":          {}, // an editor's hidden file
 		"mysql-server": {},
 	} {
 		if got := rcConfOf(name); !maps.Equal(got, want) {

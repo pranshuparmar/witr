@@ -298,6 +298,7 @@ witr runs nothing in the background and records nothing: this is what each syste
 |--------|------|----------|
 | macOS | launchd's log and state | How each job and app ended, who sent the signal, and who unloaded or disabled it, with the programs that led to that |
 | | Crash and memory reports in `DiagnosticReports` | What a crash was about, or that memory ran out |
+| | Homebrew's folders | Services that are installed but not started, by their formula's name: `witr mysql@8.4`. The label works too, the one since Homebrew 7 (`sh.brew.mysql@8.4`) and the older one (`homebrew.mxcl.mysql@8.4`), whichever the service has. When jobs with both are loaded, the one you name is meant |
 | Linux | systemd | Exit codes, conditions that weren't met, failed dependencies, masked units, start limits |
 | | The journal | The runs before this one and their last output, who ran `systemctl` through `sudo` or polkit |
 | | The kernel's messages | Out-of-memory kills, with the limit that was reached and the container it happened in |

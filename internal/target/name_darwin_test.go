@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/pranshuparmar/witr/internal/launchd"
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // The process list, and the TUI's -x, name a process after the file it runs;
@@ -154,5 +157,48 @@ func TestResolveNameOfJobWithInstances(t *testing.T) {
 	}
 	if asked = 0; len(jobPIDs("no-such-witr-job")) != 0 || asked != 0 {
 		t.Errorf("a name that is no label was looked up %d times", asked)
+	}
+}
+
+func TestValidServiceLabel(t *testing.T) {
+	for label, want := range map[string]bool{
+		"com.apple.mds": true, "sh.brew.mysql@8.4": true, "homebrew.mxcl.libsigc++@2": true,
+		"": false, "a b": false, "a/b": false, "a;b": false, "$(a)": false,
+	} {
+		if got := isValidServiceLabel(label); got != want {
+			t.Errorf("isValidServiceLabel(%q) = %v, want %v", label, got, want)
+		}
+	}
+}
+
+// A running Homebrew service is found by either of its labels, but when jobs
+// have both, by its own only: also when that one isn't running, or is the
+// user's and the other the system's.
+func TestBrewLabelsOfRunningJob(t *testing.T) {
+	domains := launchd.UserDomains()
+	if len(domains) < 2 {
+		t.Skip("no user's launchd domain")
+	}
+	launchctl := filepath.Join(t.TempDir(), "launchctl")
+	script := "#!/bin/sh\ncase \"$2\" in\n" +
+		"*/sh.brew.witr-test@1) printf 'x = {\\n\\tpid = 4242\\n}\\n' ;;\n" +
+		domains[0] + "/sh.brew.witr-both|" + domains[0] + "/sh.brew.witr-two) printf 'x = {\\n\\tpid = 4243\\n}\\n' ;;\n" +
+		domains[0] + "/homebrew.mxcl.witr-both) printf 'x = {\\n\\tstate = not running\\n}\\n' ;;\n" +
+		"system/homebrew.mxcl.witr-two) printf 'x = {\\n\\tpid = 4244\\n}\\n' ;;\n" +
+		"*) exit 113 ;;\nesac\n"
+	if err := os.WriteFile(launchctl, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old, oldInstances := sysbin.Locations["launchctl"], instancePIDs
+	t.Cleanup(func() { sysbin.Locations["launchctl"], instancePIDs = old, oldInstances })
+	sysbin.Locations["launchctl"], instancePIDs = launchctl, func(string) []int { return nil }
+	for name, want := range map[string][]int{
+		"sh.brew.witr-test@1": {4242}, "homebrew.mxcl.witr-test@1": {4242}, "homebrew.mxcl.witr-test": nil,
+		"sh.brew.witr-both": {4243}, "homebrew.mxcl.witr-both": nil,
+		"sh.brew.witr-two": {4243}, "homebrew.mxcl.witr-two": {4244},
+	} {
+		if pids := jobPIDs(name); !slices.Equal(pids, want) {
+			t.Errorf("%s: %v, want %v", name, pids, want)
+		}
 	}
 }

@@ -39,18 +39,16 @@ func idleServices(string) []idleService {
 	var out []idleService
 	for _, j := range idle {
 		if label := launchd.CleanLabel(j.Label); !up[label] { // one of its processes may run
-			s := idleService{name: label, also: []string{lastPart(label)}, failed: j.Status != 0}
+			last := lastPart(label)
+			s := idleService{name: label, also: append(launchd.Labels(label)[1:], last), failed: j.Status != 0}
 			if !strings.HasPrefix(label, "com.apple.") {
-				s.short = s.also // Homebrew's sh.brew.nginx is nginx to people
+				s.short = []string{last} // Homebrew's sh.brew.nginx is nginx to people
 			}
 			out = append(out, s)
 		}
 	}
 	return out
 }
-
-// lastPart is what a job's label ends with: db of com.example.db.
-func lastPart(label string) string { return label[strings.LastIndexByte(label, '.')+1:] }
 
 // systemEndings searches launchd's jobs, its log, and macOS's crash and
 // memory reports.
@@ -113,10 +111,6 @@ func systemEndings(s search) results {
 		r.found = append(r.found, found{Ending: e, match: match, loaded: j.state.Loaded && !j.disabled, other: other, more: func(e *model.Ending) { jobDetails(e, info, plist, brew) }})
 	}
 
-	names := func(label, program string) []string {
-		clean := launchd.CleanLabel(label)
-		return []string{clean, lastPart(clean), program}
-	}
 	wanted := func(label, program string, pid int, ended time.Time) int {
 		if s.pid > 0 {
 			if pid == s.pid && !ended.IsZero() && !ended.Before(booted) {
@@ -124,7 +118,7 @@ func systemEndings(s search) results {
 			}
 			return matchNone
 		}
-		return s.matches(names(label, program)...)
+		return s.matches(s.jobNames(label, program)...)
 	}
 
 	loaded := map[string]launchd.LoadedJob{}
@@ -183,14 +177,20 @@ func systemEndings(s search) results {
 				add(p.Domains[0], p.Label, p.Path, jobs[p.Domains[0]+"/"+p.Label], false, false, match)
 			}
 		}
-		for _, p := range brewServices() {
+		domains := launchd.UserDomains()
+		known := func(label string) bool { // loaded, or a finding already
+			return slices.ContainsFunc(domains, func(d string) bool {
+				_, isLoaded := loaded[d+"/"+label]
+				return isLoaded || seen[d+"/"+label]
+			})
+		}
+		for _, p := range brewServices("/opt/homebrew", "/usr/local") {
 			label := strings.TrimSuffix(filepath.Base(p), ".plist")
-			domain := launchd.UserDomains()[0]
-			_, inSystem := loaded["system/"+label]
-			if match := wanted(label, "", 0, time.Time{}); match > matchNone && !inSystem && !seen[domain+"/"+label] {
-				add(domain, label, p, nil, false, true, match)
+			if match := wanted(label, "", 0, time.Time{}); match > matchNone && !slices.ContainsFunc(launchd.Labels(label), known) {
+				add(domains[0], label, p, nil, false, true, match)
 			}
 		}
+		r.found = ownLabelFirst(r.found, s.name)
 	}
 
 	var now running
@@ -329,7 +329,7 @@ func jobProgram(info *launchd.LaunchdInfo) string {
 func jobStarts(info *launchd.LaunchdInfo, loaded, brew bool, label string) []string {
 	var out []string
 	if brew {
-		return []string{"by hand: brew services start " + strings.TrimPrefix(label, "homebrew.mxcl.")}
+		return []string{"by hand: brew services start " + lastPart(label)}
 	}
 	if info.RunAtLoad {
 		if strings.HasSuffix(filepath.Dir(info.PlistPath), "LaunchDaemons") || info.Domain == "system" {
@@ -403,22 +403,6 @@ func logWindow(e *model.Ending) string {
 	}
 	return "/usr/bin/log show --start '" + from.Local().Format(layout) + "' --end '" +
 		e.EndedAt.Local().Add(2*time.Second).Format(layout) + "' --predicate 'processIdentifier == " + itoa(e.PID) + "'"
-}
-
-// brewServices lists the launchd plists of installed Homebrew formulae, which
-// `brew services` loads from there.
-func brewServices() []string {
-	var out []string
-	for _, prefix := range []string{"/opt/homebrew", "/usr/local"} {
-		found, _ := filepath.Glob(prefix + "/opt/*/homebrew.mxcl.*.plist")
-		for _, p := range found {
-			base := filepath.Base(p) // an alias (redis@7 -> redis) links to the same formula
-			if !slices.ContainsFunc(out, func(q string) bool { return filepath.Base(q) == base }) {
-				out = append(out, p)
-			}
-		}
-	}
-	return out
 }
 
 // maxReports is how many reports are read at most, the newest first.

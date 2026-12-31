@@ -400,7 +400,9 @@ func rcConfOf(name string) map[string]string {
 		if entries, err := os.ReadDir(files[0]); err == nil {
 			files = files[:0]
 			for _, e := range entries {
-				files = append(files, filepath.Join(dir, name, e.Name()))
+				if !strings.HasPrefix(e.Name(), ".") { // rc.subr takes the folder's *
+					files = append(files, filepath.Join(dir, name, e.Name()))
+				}
 			}
 		}
 		for _, p := range files {
