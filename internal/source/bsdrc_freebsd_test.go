@@ -115,7 +115,7 @@ func TestBsdRcByProgram(t *testing.T) {
 	disowned := false
 	rcPidfileDisowns = func(name string, _ int) bool { return disowned }
 	rcServiceOf = func(exe string) string {
-		return map[string]string{"/usr/local/libexec/postfix/master": "postfix", "/usr/sbin/daemon": "app", "/usr/local/bin/java": "app"}[exe]
+		return map[string]string{"/usr/local/libexec/postfix/master": "postfix", "/usr/sbin/daemon": "app", "/usr/local/bin/java": "app", "/usr/local/bin/nu": "app"}[exe]
 	}
 	master := model.Process{PID: 900, PPID: 1, Command: "master", Exe: "/usr/local/libexec/postfix/master"}
 	for _, chain := range [][]model.Process{
@@ -134,6 +134,7 @@ func TestBsdRcByProgram(t *testing.T) {
 	for _, p := range []model.Process{
 		{PID: 900, PPID: 1, Command: "daemon", Exe: "/usr/sbin/daemon"},
 		{PID: 900, PPID: 1, Command: "java", Exe: "/usr/local/bin/java"},
+		{PID: 900, PPID: 1, Command: "nu", Exe: "/usr/local/bin/nu"}, // a shell its package doesn't add to /etc/shells
 	} {
 		if src := detectBsdRc([]model.Process{{PID: 1, Command: "init"}, p}); src != nil {
 			t.Errorf("%s: %+v, want none", p.Command, src)

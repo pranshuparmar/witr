@@ -51,6 +51,28 @@ func TestSplitCallerChain(t *testing.T) {
 	}
 }
 
+// The Xonsh that witr runs from is left out where its process is named after
+// Python too; another Python script isn't.
+func TestSplitCallerChainXonsh(t *testing.T) {
+	for cmdline, want := range map[string]bool{
+		"/usr/local/bin/python3.12 /usr/local/bin/xonsh": true,
+		"python3 -m xonsh":                    true,
+		"xonsh --no-rc":                       true, // Homebrew's, which renames itself
+		"python3: xonsh --no-rc (python3.12)": true, // the same on FreeBSD
+		"python3 /srv/app.py xonsh":           false,
+		"/usr/local/bin/python3.12 /srv/app":  false,
+	} {
+		skip, nameOnly := splitCallerChain([]model.Process{
+			{PID: 1, Command: "launchd"},
+			{PID: 20, Command: "python3.12", Cmdline: cmdline},
+			{PID: 30, Command: "witr"},
+		}, 30)
+		if skip[20] != want || nameOnly[20] == want {
+			t.Errorf("witr run by %q: left out %v, want %v", cmdline, skip[20], want)
+		}
+	}
+}
+
 func TestProgramName(t *testing.T) {
 	for in, want := range map[string]string{
 		"bash": "bash", "-zsh": "zsh", "/bin/sh": "sh", `C:\Windows\System32\cmd.exe`: "cmd",

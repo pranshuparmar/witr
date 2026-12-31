@@ -401,6 +401,37 @@ func TestDetectShellNearest(t *testing.T) {
 	}
 }
 
+// Xonsh runs as Python where a script's process isn't named after the script,
+// and is the shell there too. Another Python script stays a script, though it
+// has a file of that name as an argument.
+func TestDetectXonshRunByPython(t *testing.T) {
+	for _, tc := range []struct{ command, cmdline, name, label string }{
+		{"python3.12", "/usr/local/bin/python3.12 /usr/local/bin/xonsh", "xonsh", ""},
+		{"python3.12", "/usr/local/bin/python3.12 -u /usr/local/bin/xonsh --no-rc", "xonsh", ""},
+		{"Python", "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python /Users/me/venv/bin/xonsh --no-rc", "xonsh", ""},
+		{"python.exe", "python.exe xonsh.exe", "xonsh", ""},
+		{"python3", "python3 -m xonsh", "xonsh", ""},
+		{"Python", "xonsh --no-rc", "xonsh", ""},                           // Homebrew's, which renames itself
+		{"xonsh --no-rc -", "xonsh --no-rc -c caddy", "xonsh", ""},         // the same on Linux
+		{"python3.12", "python3: xonsh --no-rc (python3.12)", "xonsh", ""}, // and on FreeBSD
+		{"vim", "vim xonsh", "vim", "editor"},
+		{"python3", "python3 /srv/app.py /usr/bin/xonsh", "python3", "script"},
+		{"python3", "python3", "python3", "script"},
+	} {
+		chain := []model.Process{
+			{PID: 200, Command: "alacritty"},
+			{PID: 300, PPID: 200, Command: tc.command, Cmdline: tc.cmdline},
+			{PID: 400, PPID: 300, Command: "caddy"},
+		}
+		if src := detectShell(chain); src == nil || src.Name != tc.name || src.Label != tc.label {
+			t.Errorf("started from %s: got %+v, want %s %q", tc.cmdline, src, tc.name, tc.label)
+		}
+		if got := shellName(chain[1]); (got != "") != (tc.label == "") {
+			t.Errorf("shellName(%s) = %q", tc.cmdline, got)
+		}
+	}
+}
+
 // A server run from a #! script whose process is named after its interpreter
 // (FreeBSD, macOS) is the app server, not a tool the user ran.
 func TestDetectInterpreterRunningSupervisor(t *testing.T) {

@@ -1,7 +1,6 @@
 package source
 
 import (
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -48,8 +47,7 @@ func detectInit(ancestry []model.Process) *model.Source {
 
 	hasShell := false
 	for i := 1; i < len(ancestry)-1; i++ {
-		name := strings.ToLower(filepath.Base(ancestry[i].Command))
-		if isShell(name) {
+		if shellName(ancestry[i]) != "" {
 			hasShell = true
 			break
 		}

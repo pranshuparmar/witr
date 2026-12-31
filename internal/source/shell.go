@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 
 // isShell reports whether name (a lowercased command basename) is an interactive
 // shell or desktop launcher — a signal that a process was started by a user or
-// script rather than a service manager. Shared by detectShell and detectInit so
-// both agree on the definition. Shells that run on Unix count with ".exe" too
-// (Git Bash's bash.exe, MSYS2, Cygwin, nu.exe); Windows' own only with it.
+// script rather than a service manager. Shells that run on Unix count with
+// ".exe" too (Git Bash's bash.exe, MSYS2, Cygwin, nu.exe); Windows' own only
+// with it.
 func isShell(name string) bool {
 	switch name {
 	case "cmd.exe", "powershell.exe", "explorer.exe":
@@ -27,6 +28,24 @@ func isShell(name string) bool {
 		return true
 	}
 	return false
+}
+
+// shellName is the name of the shell that p is, or "" when it isn't one,
+// whatever its case (Windows has "Explorer.EXE" and "PowerShell.exe"). Every
+// check for a shell in a chain goes through it. Xonsh is a Python script,
+// which only Linux names a process after: elsewhere it runs as Python, and its
+// command line tells it from other scripts. With the setproctitle module, as
+// Homebrew's has, that is "xonsh" and its options, and Linux names the process
+// after all of it ("xonsh --no-rc").
+func shellName(p model.Process) string {
+	base := filepath.Base(p.Command)
+	if isShell(strings.ToLower(base)) {
+		return base
+	}
+	if slices.Contains(managerNames(p), "xonsh") {
+		return "xonsh"
+	}
+	return ""
 }
 
 // runtimes run a program they're given, for a user or for a service alike.
@@ -95,19 +114,13 @@ func detectShell(ancestry []model.Process) *model.Source {
 	// Scan from the end (target) backwards to find the closest shell OR user tool
 	// This ensures we get the direct parent rather than an ancestor
 	for i := len(ancestry) - 2; i >= 0; i-- {
-		cmd := ancestry[i].Command
-		base := filepath.Base(cmd)
-
-		// Windows reports executables with inconsistent casing (e.g.
-		// "Explorer.EXE", "PowerShell.exe"), so match shell names
-		// case-insensitively.
-		if isShell(strings.ToLower(base)) {
+		if name := shellName(ancestry[i]); name != "" {
 			if serviceWrapper(ancestry, i) {
 				return nil
 			}
 			src := &model.Source{
 				Type: model.SourceShell,
-				Name: base,
+				Name: name,
 			}
 			enrichMultiplexer(src, ancestry)
 			return src
@@ -115,6 +128,7 @@ func detectShell(ancestry []model.Process) *model.Source {
 
 		// A command run directly in a tmux or screen window, with no shell in
 		// between, was started by the multiplexer.
+		base := filepath.Base(ancestry[i].Command)
 		if name := multiplexer(base); name != "" {
 			src := &model.Source{
 				Type: model.SourceShell,
@@ -181,7 +195,7 @@ func serviceWrapper(ancestry []model.Process, i int) bool {
 		// A shell in a session of its own was opened in a terminal, such as
 		// code-server's, whatever runs that terminal, unless it has none.
 		p, starter := ancestry[top], ancestry[top-1]
-		if isShell(strings.ToLower(filepath.Base(p.Command))) && !p.NoTerminal &&
+		if shellName(p) != "" && !p.NoTerminal &&
 			p.Session != 0 && starter.Session != 0 && p.Session != starter.Session {
 			return false
 		}
@@ -229,7 +243,7 @@ func wrapperLink(p model.Process) bool {
 		return false
 	}
 	base := filepath.Base(p.Command)
-	if isShell(strings.ToLower(base)) || isRuntime(toolName(base)) {
+	if shellName(p) != "" || isRuntime(toolName(base)) {
 		return true
 	}
 	fields := procpkg.SplitCommandLine(p.Cmdline)

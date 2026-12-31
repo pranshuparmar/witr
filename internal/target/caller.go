@@ -57,7 +57,7 @@ func splitCallerChain(chain []model.Process, self int) (skip, nameOnly map[int]b
 			launching = !p.ParentExited // what's above it isn't directly above
 			continue
 		}
-		if launching && p.PID != 1 && launchers[programName(p.Command)] {
+		if launching && p.PID != 1 && launches(p) {
 			skip[p.PID] = true
 			launching = !p.ParentExited
 			continue
@@ -66,6 +66,18 @@ func splitCallerChain(chain []model.Process, self int) (skip, nameOnly map[int]b
 		nameOnly[p.PID] = true
 	}
 	return skip, nameOnly
+}
+
+// launches reports whether p is one of the launchers. Xonsh is a Python
+// script, which only Linux names a process after, so its command line tells:
+// "python3 /usr/local/bin/xonsh", or "xonsh" alone where it has the
+// setproctitle module, as Homebrew's does.
+func launches(p model.Process) bool {
+	if launchers[programName(p.Command)] {
+		return true
+	}
+	words := splitCmdlineTokens(p.Cmdline)
+	return scriptOf(words) == "xonsh" || firstProgram(words) == "xonsh"
 }
 
 // programName is a command's program, as launchers names it: the base name,

@@ -117,7 +117,7 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 // a shell, a language's runtime.
 func startsAnything(command string) bool {
 	name := toolName(command)
-	return name == "daemon" || name == "env" || name == "su" || isRuntime(name) || getShells()[name]
+	return name == "daemon" || name == "env" || name == "su" || isRuntime(name) || isShell(name) || getShells()[name]
 }
 
 func readRcDescription(path string) string {
