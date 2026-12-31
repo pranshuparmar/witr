@@ -45,7 +45,8 @@ func detectSSH(ancestry []model.Process) *model.Source {
 	// su/sudo create clean login shells that don't inherit SSH_* vars.
 	var remoteIP, envIP, tty string
 
-	for i := len(ancestry) - 1; i >= 0 && envIP == ""; i-- {
+	for i := len(ancestry) - 1; i >= 0 && (envIP == "" || tty == ""); i-- {
+		needIP := envIP == ""
 		for _, entry := range ancestry[i].Env {
 			key, val, ok := strings.Cut(entry, "=")
 			if !ok {
@@ -53,8 +54,10 @@ func detectSSH(ancestry []model.Process) *model.Source {
 			}
 			switch key {
 			case "SSH_CLIENT":
-				if fields := strings.Fields(val); len(fields) >= 1 {
-					envIP = fields[0]
+				if needIP {
+					if fields := strings.Fields(val); len(fields) >= 1 {
+						envIP = fields[0]
+					}
 				}
 			case "SSH_CONNECTION":
 				if envIP == "" {
