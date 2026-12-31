@@ -247,6 +247,7 @@ func TestRunningAgain(t *testing.T) {
 		{Command: "Claude.exe", StartedAt: after},
 		{Command: "python3", StartedAt: after, Cmdline: "python3 /srv/my app.py --port 80"},
 		{Command: "java", StartedAt: after},
+		{Command: "nu", StartedAt: after, Cmdline: "nu"},
 	})
 	for _, tt := range []struct {
 		name, cmdline string
@@ -268,6 +269,7 @@ func TestRunningAgain(t *testing.T) {
 		{"python3", `python3 /srv/my\ app.py --port 80`, true, false},
 		{"python3", "python3 /srv/other.py", false, false},
 		{"java", "java -jar app.jar", false, true},
+		{"nu", "nu /srv/backup.nu", false, false}, // somebody's own shell is another run
 	} {
 		if again, unsure := now.again(tt.name, tt.cmdline, ended); again != tt.again || unsure != tt.unsure {
 			t.Errorf("again(%q, %q) = %v, %v; want %v, %v", tt.name, tt.cmdline, again, unsure, tt.again, tt.unsure)

@@ -63,7 +63,8 @@ func TestCommandProgram(t *testing.T) {
 func TestRunsAnything(t *testing.T) {
 	for program, want := range map[string]bool{
 		"/usr/local/bin/python3.11": true, "node": true, "NODE.EXE": true, `C:\Program Files\nodejs\node.exe`: true, "Python": true, "java": true, "sh": true, "beam.smp": true,
-		"nginx": false, "nodemon": false, "/usr/sbin/shutdown": false, "python-app": false, "": false,
+		"mksh": true, "/usr/bin/nu": true, "nu.exe": true, "elvish": true, "xonsh": true, "pwsh": true,
+		"nginx": false, "nunc": false, "nodemon": false, "/usr/sbin/shutdown": false, "python-app": false, "": false,
 	} {
 		if got := RunsAnything(program); got != want {
 			t.Errorf("RunsAnything(%q) = %v, want %v", program, got, want)

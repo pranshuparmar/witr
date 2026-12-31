@@ -73,7 +73,7 @@ func TakesValue(interpreter, option string) bool {
 func RunsAnything(program string) bool {
 	name := strings.ToLower(program[strings.LastIndexAny(program, `/\`)+1:])
 	switch strings.TrimRight(strings.TrimSuffix(name, ".exe"), "0123456789.-") {
-	case "sh", "bash", "csh", "tcsh", "ksh", "zsh", "fish", "dash", "ash", "cmd", "powershell", "pwsh",
+	case "sh", "bash", "csh", "tcsh", "ksh", "mksh", "zsh", "fish", "dash", "ash", "nu", "elvish", "xonsh", "cmd", "powershell", "pwsh",
 		"python", "pythonw", "py", "node", "nodejs", "perl", "ruby", "php", "php-cgi", "java", "javaw", "lua", "luajit", "tclsh",
 		"bun", "deno", "mono", "dotnet", "erl", "beam.smp", "rscript", "guile":
 		return true
