@@ -84,7 +84,9 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 	// by hand under the service's name). What it started (nginx's workers,
 	// inetd's programs) is the service's too, as with a pidfile. Anything else
 	// adopted by init (a nohup'd job, a daemon whose starter exited) is left
-	// to detectInit: without a script there's no service to name.
+	// to detectInit: without a script there's no service to name. In a jail,
+	// which hides init, the chain starts at init's child.
+	ancestry = withInit(ancestry)
 	if len(ancestry) >= 2 {
 		shells := getShells()
 		for _, p := range ancestry[:len(ancestry)-1] {

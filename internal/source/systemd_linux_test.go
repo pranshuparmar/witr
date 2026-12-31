@@ -375,3 +375,29 @@ func TestOwnSocket(t *testing.T) {
 		t.Error("ownSocket accepts a missing path")
 	}
 }
+
+// hidepid hides PID 1 from an ordinary user, whose own services are systemd's
+// all the same: their cgroup names the unit.
+func TestSystemdHiddenInit(t *testing.T) {
+	if !IsSystemdRunning() {
+		t.Skip("needs systemd")
+	}
+	defer func(f func(int) (string, error)) { readCgroup = f }(readCgroup)
+	readCgroup = func(int) (string, error) { return "0::/system.slice/witr-test-none.service\n", nil }
+	service := model.Process{PID: 4000, PPID: 1, Command: "app"}
+	for _, chain := range [][]model.Process{{service}, {service, {PID: 4001, PPID: 4000, Command: "worker"}}} {
+		if src := detectSystemd(chain); src == nil || src.Name != "witr-test-none.service" {
+			t.Errorf("%s: %+v, want its unit", chain[len(chain)-1].Command, src)
+		}
+	}
+	// The user's own manager is hidden too; what runs in a service is its.
+	// Another parent that's hidden says nothing about who started a process.
+	worker := model.Process{PID: 4001, PPID: 4000, Command: "worker"}
+	if src := detectSystemd([]model.Process{worker}); src != nil {
+		t.Errorf("below a hidden process: %+v, want none", src)
+	}
+	worker.Service = "witr-test-none.service"
+	if src := detectSystemd([]model.Process{worker}); src == nil || src.Name != "witr-test-none.service" {
+		t.Errorf("in a service, below a hidden process: %+v, want its unit", src)
+	}
+}

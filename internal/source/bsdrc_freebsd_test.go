@@ -87,6 +87,10 @@ func TestBsdRcByNameCoversChildren(t *testing.T) {
 	if src := detect(chain); src.Type != model.SourceBsdRc || src.Name != "nginx" || src.UnitFile == "" {
 		t.Errorf("worker: %+v, want nginx (bsdrc) as its master", src)
 	}
+	// In a jail, which hides init, the chain starts at the master.
+	if src := detect(chain[1:]); src.Type != model.SourceBsdRc || src.Name != "nginx" {
+		t.Errorf("worker in a jail: %+v, want nginx (bsdrc)", src)
+	}
 	disowned = true
 	if src := detect(chain); src.Type != model.SourceInit {
 		t.Errorf("worker of a disowned master: %+v, want init", src)
@@ -120,6 +124,7 @@ func TestBsdRcByProgram(t *testing.T) {
 	master := model.Process{PID: 900, PPID: 1, Command: "master", Exe: "/usr/local/libexec/postfix/master"}
 	for _, chain := range [][]model.Process{
 		{{PID: 1, Command: "init"}, master},
+		{master}, // in a jail, which hides init
 		{{PID: 1, Command: "init"}, master, {PID: 901, PPID: 900, Command: "qmgr"}},
 	} {
 		if src := detect(chain); src.Type != model.SourceBsdRc || src.Name != "postfix" || src.UnitFile == "" {
@@ -129,6 +134,9 @@ func TestBsdRcByProgram(t *testing.T) {
 	disowned = true
 	if src := detect([]model.Process{{PID: 1, Command: "init"}, master}); src.Type != model.SourceInit {
 		t.Errorf("disowned by the pidfile: %+v, want init", src)
+	}
+	if src := detect([]model.Process{master}); src.Type != model.SourceUnknown {
+		t.Errorf("disowned by the pidfile, in a jail: %+v, want unknown", src)
 	}
 	disowned = false
 	for _, p := range []model.Process{

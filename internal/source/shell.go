@@ -182,8 +182,13 @@ func toolName(base string) string {
 // hosts). A chain whose starter exited stops there too: what's above only
 // adopted it, so it is the service's only when adoptedService says so. A
 // shell or runtime that another program of the service started is the
-// service's when serviceCommand says so.
+// service's when serviceCommand says so. A chain can also start below a
+// process witr can't read: PID 1, which counts as there (withInit), or a
+// user's systemd, whose services adoptedService knows.
 func serviceWrapper(ancestry []model.Process, i int) bool {
+	chain := withInit(ancestry)
+	i += len(chain) - len(ancestry)
+	ancestry = chain
 	top := i
 	for {
 		if ancestry[top].Orphaned() {
@@ -201,7 +206,10 @@ func serviceWrapper(ancestry []model.Process, i int) bool {
 		}
 		top--
 	}
-	return top > 0 && (ownService(ancestry, top) || serviceCommand(ancestry, top, i))
+	if top == 0 {
+		return hiddenParent(ancestry[0]) && adoptedService(ancestry[0])
+	}
+	return ownService(ancestry, top) || serviceCommand(ancestry, top, i)
 }
 
 // serviceCommand reports whether the shells and runtimes from ancestry[top]

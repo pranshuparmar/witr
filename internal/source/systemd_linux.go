@@ -42,14 +42,11 @@ func detectSystemd(ancestry []model.Process) *model.Source {
 		return nil
 	}
 
-	hasPID1 := false
-	for _, p := range ancestry {
-		if p.PID == 1 {
-			hasPID1 = true
-			break
-		}
-	}
-	if !hasPID1 {
+	// Only what PID 1 started is systemd's. Where hidepid hides PID 1, or the
+	// user's own manager (which has a capability the user lacks), a process
+	// below it that runs in a service is systemd's all the same.
+	chain := withInit(ancestry)
+	if len(chain) == 0 || chain[0].PID != 1 && (!hiddenParent(chain[0]) || chain[len(chain)-1].Service == "") {
 		return nil
 	}
 

@@ -483,6 +483,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 - The system's journal is only for root and the `adm` and `systemd-journal` groups. Without it, witr has your own user services, and what systemd itself still knows of the others: how their last run ended, but not their output or earlier runs. A note says so.
 - With root, a port that no process holds is reported as not found (exit `2`). On WSL that's usually a process in another distro, since all distros share one network.
 - When `/proc` is mounted with `hidepid`, a name or PID witr can't find may be hidden, and it says so.
+- `hidepid` also hides systemd from an ordinary user. Your own services are still named, but their chain starts at the service.
 
 **Inside a container**, root usually runs without `CAP_SYS_PTRACE`, so Linux hides other users' processes from it as from anyone else. witr then names that capability instead of sudo (exit `3`). Start the container with `--cap-add SYS_PTRACE` to let witr see every process.
 
@@ -491,6 +492,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 - Every user's sockets are visible without root, unless `security.bsd.see_other_uids` or `see_other_gids` is 0, or `see_jail_proc` is 0 while a jail runs. Then witr says which sockets it can't see and exits `2`, `witr all --listening` says in a note that they are missing, and a name or PID it can't find may be hidden.
 - A jail with a network stack of its own (VNET) keeps its sockets out of the host's list. witr reads them as root; without root, a port it can't find says so, and so does a note of `witr all --listening`.
 - Many services are started through `daemon`, whose PID files only root can read. Without root, witr goes by the file's owner and by what the rc.d script has `daemon` run, and names the same service. What `daemon`'s title says it started for the script is the service even when it has become another program (a script that ends in `exec`), unless that program is an interpreter. A PID file that `daemon` wrote and doesn't hold locked is left over from an earlier run and doesn't count. Where the script shows that the program writes the file itself, as MySQL's and MariaDB's do in a folder closed to other users, the service is the process that runs the script's program and was given that file, as the file's or the folder's owner or as root. When two programs fit, or the script doesn't say which program it runs, `Source` is `init`.
+- A jail hides PID 1. A service in it is still named after its rc.d script, but its chain starts at the service. What no script explains is `unknown` there, where the host says `init`.
 - Podman has no rootless mode here, so witr runs it only as root.
 - The Locks tab needs FreeBSD 13.2 or later. A jail isn't shown locks on file systems it can't see, and a note says so.
 

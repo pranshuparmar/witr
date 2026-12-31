@@ -121,6 +121,24 @@ func TestDetectShellServiceWrapper(t *testing.T) {
 			model.Process{PID: 12, PPID: 11, Command: "make", Service: "app-code@1.service"},
 			model.Process{PID: 13, PPID: 12, Command: "cc", Service: "app-code@1.service"}), "make"},
 	}
+	// Where hidepid hides systemd, each chain starts at systemd's child.
+	for _, tt := range tests {
+		tt.name, tt.chain = tt.name+", PID 1 hidden", tt.chain[1:]
+		tests = append(tests, tt)
+	}
+	// It hides a user's own systemd too, and cron.
+	tests = append(tests, []struct {
+		name      string
+		chain     []model.Process
+		wantShell string
+	}{
+		{"user service, its manager hidden", []model.Process{
+			{PID: 10, PPID: 900, Command: "sh", Cmdline: "sh /srv/app.sh", Service: app},
+			{PID: 11, PPID: 10, Command: "sleep", Service: app}}, ""},
+		{"cron job, cron hidden", []model.Process{
+			{PID: 30, PPID: 900, Command: "sh", Cmdline: "sh -c backup", Service: "cron.service"},
+			{PID: 31, PPID: 30, Command: "backup", Service: "cron.service"}}, "sh"},
+	}...)
 	for _, tt := range tests {
 		src := detectShell(tt.chain)
 		switch {

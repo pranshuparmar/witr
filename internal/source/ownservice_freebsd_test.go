@@ -56,6 +56,11 @@ func TestDetectShellRcWrapper(t *testing.T) {
 			{PID: 10, PPID: 1, Command: "sh", ParentExited: true},
 			{PID: 11, PPID: 10, Command: "sleep"}}, "sh"},
 	}
+	// A jail hides init, so there each chain starts at init's child.
+	for _, tt := range tests {
+		tt.name, tt.chain = tt.name+", in a jail", tt.chain[1:]
+		tests = append(tests, tt)
+	}
 	for _, tt := range tests {
 		src := detectShell(tt.chain)
 		switch {
