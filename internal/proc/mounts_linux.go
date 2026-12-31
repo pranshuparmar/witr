@@ -15,6 +15,20 @@ import (
 // them. When it doesn't, whoever asked is stuck, and can't even be killed:
 // giving up on the answer isn't enough for witr to end.
 func othersMounts(mountinfo string, uid int) []string {
+	return fuseMounts(mountinfo, func(_, options string) bool {
+		return !hasOption(options, "user_id=0") && !hasOption(options, "user_id="+strconv.Itoa(uid))
+	})
+}
+
+// silentMounts are those that may not answer, whoever mounted them: all but
+// root's disks of this computer (fuseblk, such as NTFS).
+func silentMounts(mountinfo string) []string {
+	return fuseMounts(mountinfo, func(kind, options string) bool { return kind != "fuseblk" || !hasOption(options, "user_id=0") })
+}
+
+// fuseMounts are where the FUSE file systems that want picks, by their kind and
+// options, are mounted.
+func fuseMounts(mountinfo string, want func(kind, options string) bool) []string {
 	var points []string
 	for line := range strings.Lines(mountinfo) {
 		mount, system, _ := strings.Cut(line, " - ")
@@ -23,7 +37,7 @@ func othersMounts(mountinfo string, uid int) []string {
 			continue
 		}
 		kind, _, _ := strings.Cut(options[0], ".") // fuse.sshfs, but not the kernel's own fusectl
-		if kind != "fuse" && kind != "fuseblk" || hasOption(options[2], "user_id=0") || hasOption(options[2], "user_id="+strconv.Itoa(uid)) {
+		if kind != "fuse" && kind != "fuseblk" || !want(kind, options[2]) {
 			continue
 		}
 		points = append(points, mountPath.Replace(fields[4]))
@@ -44,18 +58,19 @@ func MountPath(field string) string { return mountPath.Replace(field) }
 var ownView struct {
 	sync.Mutex
 	read   time.Time
-	points []string
+	points []string // of other users
+	silent []string // and all others that may not answer
 }
 
-// ownMounts is othersMounts for witr, read anew every second.
-func ownMounts() []string {
+// ownMounts is othersMounts for witr, read anew every second, and silentMounts.
+func ownMounts() (others, silent []string) {
 	ownView.Lock()
 	defer ownView.Unlock()
 	if ownView.read.IsZero() || time.Since(ownView.read) > time.Second {
 		data, _ := os.ReadFile("/proc/self/mountinfo")
-		ownView.read, ownView.points = time.Now(), othersMounts(string(data), os.Geteuid())
+		ownView.read, ownView.points, ownView.silent = time.Now(), othersMounts(string(data), os.Geteuid()), silentMounts(string(data))
 	}
-	return ownView.points
+	return ownView.points, ownView.silent
 }
 
 // maxLinks is how many symlinks one path may lead over.
@@ -84,7 +99,30 @@ func AbsPath(path string) (string, error) {
 // are followed, those on it aren't. Whoever owns a folder can have a link in it
 // lead to theirs, so each step is checked before it's taken.
 func OnOthersMount(path string) (there string, theirs bool) {
-	points := ownMounts()
+	others, _ := ownMounts()
+	return onMount(path, others)
+}
+
+// OnSilentMount reports whether path leads to a FUSE file system that may not
+// answer, whoever mounted it: for a look that nobody asked for, since a disk that
+// doesn't (a network one that is gone) would keep witr from ending.
+func OnSilentMount(path string) bool {
+	_, silent := ownMounts()
+	if len(silent) == 0 {
+		return false
+	}
+	if !filepath.IsAbs(path) {
+		dir, err := syscall.Getwd() // not os.Getwd, which looks there
+		if err != nil {
+			return true
+		}
+		path = dir + "/" + path // not joined, which would take "link/.." away
+	}
+	_, on := onMount(path, silent)
+	return on
+}
+
+func onMount(path string, points []string) (there string, on bool) {
 	if len(points) == 0 {
 		return "", false
 	}

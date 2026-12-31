@@ -23,6 +23,10 @@ type Like struct {
 	Distance int
 }
 
+// maxAlike is how many names that differ by as much are looked into. More than
+// a few are never shown.
+const maxAlike = 20
+
 // Way is how a command looks names up.
 type Way struct {
 	Exact bool // --exact
@@ -102,7 +106,7 @@ func Similar(name string, candidates []Candidate, skip map[int]bool, services fu
 			cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
 	})
 	for i, l := range likes {
-		if l.Distance > likes[0].Distance {
+		if l.Distance > likes[0].Distance || i == maxAlike {
 			likes = likes[:i]
 			break
 		}

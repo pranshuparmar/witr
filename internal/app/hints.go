@@ -31,6 +31,9 @@ var hintSystem = hint.System{
 	Containers: containers,
 	PathKind: func(path string) string {
 		return inTime(func() string {
+			if procpkg.OnSilentMount(path) {
+				return ""
+			}
 			info, err := os.Stat(path)
 			switch {
 			case err != nil:
@@ -167,7 +170,8 @@ func HintCommands(root *cobra.Command) []hint.Command {
 		if c == root {
 			known.Name = ""
 		}
-		c.InitDefaultHelpFlag() // cobra adds it when the command runs
+		c.InitDefaultHelpFlag() // cobra adds these when the command runs
+		c.InitDefaultVersionFlag()
 		c.Flags().VisitAll(func(f *pflag.Flag) {
 			known.Flags = append(known.Flags, hint.Flag{Name: f.Name, Shorthand: f.Shorthand, Bool: f.Value.Type() == "bool", List: f.Value.Type() == "stringSlice"})
 		})

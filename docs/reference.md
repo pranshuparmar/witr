@@ -51,7 +51,7 @@ After a lookup that finds nothing, or a value or an option it can't use, witr sa
 | `ordres` | `witr orders` | a service that isn't running, failed or stopped, is called almost that: `witr orders` says why it isn't |
 | `5432`, `:5432`, `localhost:5432`, `http://localhost:5432/login` | `witr --port 5432` | something uses the port, and the address is this machine's |
 | `813` | `witr --pid 813` | a process has that PID |
-| `/etc/hosts`, `app.log` | `witr --file /etc/hosts` | the file exists |
+| `/etc/hosts`, `app.log` | `witr --file /etc/hosts` | the file exists. On Linux witr doesn't look on a FUSE disk (`sshfs`, `rclone mount`), which may never answer |
 | `checkout`, `chekcout`, `--container chekcout` | `witr --container checkout` | a container, running or stopped, is called that, or almost |
 | `port 22`, `pid 813` | `witr --port 22`, `witr --pid 813` | always |
 | `--port http`, `--port :8080` | `witr --port 80`, `witr --port 8080` | the system knows a service of that name; the address is this machine's |
@@ -104,7 +104,7 @@ The report and its warnings are about the process shown. `witr all <name>` expla
 
 ### Containers
 
-- `--container` matches a name, image, command, Compose project or service, or an ID (or a prefix of at least 4 characters).
+- `--container` matches a name, image, command, Compose project or service, or an ID (or a prefix of at least 4 characters). When it's a container's whole name, only that container is meant, also when it isn't running: `web` isn't `web-db`.
 - When only stopped containers match, witr explains why they aren't running (exit `2`). See [When it isn't running](#when-it-isnt-running).
 - Each runtime gets 10 seconds to answer. A lookup of a name or a port that finds nothing running waits only 2 for the containers that aren't, 2 in all when several find nothing, and names a runtime that took longer, once for the whole command. When one doesn't answer, a stopped container of another runtime is still found, and the answer says whose containers weren't read. When nothing else matches, witr says it can't tell (exit `5`) rather than that no container exists.
 

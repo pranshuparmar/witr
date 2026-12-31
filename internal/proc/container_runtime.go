@@ -3,6 +3,7 @@ package proc
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -139,8 +140,10 @@ func toolListing(name, bin string, args ...string) ([]byte, error) {
 // ResolveContainer queries every available container runtime and returns the
 // merged set of matches against the query. Match predicate is substring
 // (case-insensitive) across name, image, and command, unless exact is true in
-// which case any of those fields must equal the query. The error names the
-// runtimes whose containers are missing from the matches: a
+// which case any of those fields must equal the query. A container that the
+// query is the whole name of is the one that's meant, also when it isn't
+// running: then nothing matches, and StoppedContainers has it. The error names
+// the runtimes whose containers are missing from the matches: a
 // RuntimeTimeoutError for those that didn't answer in time, else a
 // RuntimeDeniedError for those that refused.
 func ResolveContainer(query string, exact bool) ([]*model.ContainerMatch, error) {
@@ -155,7 +158,30 @@ func ResolveContainer(query string, exact bool) ([]*model.ContainerMatch, error)
 			out = append(out, c)
 		}
 	}
+	if named := called(out, q); len(named) > 0 {
+		return dedupeContainers(named), err
+	}
+	// Asking again takes as long as the first time, so only for what can be the
+	// name of another.
+	byID := func(c *model.ContainerMatch) bool { return matchContainerID(strings.ToLower(c.ID), q, exact) }
+	if len(out) > 0 && containerName.MatchString(q) && !slices.ContainsFunc(out, byID) {
+		stopped := false
+		WithoutAsking(err, func() { stopped = len(called(StoppedContainers(query, true), q)) > 0 })
+		if stopped {
+			return nil, err
+		}
+	}
 	return dedupeContainers(out), err
+}
+
+// containerName is what a container can be called, in lower case.
+var containerName = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*$`)
+
+// called are those of list whose whole name, or ID, query is, in lower case.
+func called(list []*model.ContainerMatch, query string) []*model.ContainerMatch {
+	return slices.DeleteFunc(slices.Clone(list), func(c *model.ContainerMatch) bool {
+		return query == "" || strings.ToLower(c.Name) != query && strings.ToLower(c.ID) != query
+	})
 }
 
 // eachRuntime runs list for every runtime at once, since each can take all its

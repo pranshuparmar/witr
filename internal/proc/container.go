@@ -97,8 +97,9 @@ var listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
 
 // StoppedContainers returns the containers matching query, as ResolveContainer
 // matches them, that exist but aren't running: from Podman, Docker and
-// nerdctl, and from the other runtimes that can list them (stoppedLister).
-// That's what a lookup that found nothing running can point to.
+// nerdctl, and from the other runtimes that can list them (stoppedLister). When
+// query is the whole name of some, only those are meant. That's what a lookup
+// that found nothing running can point to.
 func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 	q := strings.ToLower(query)
 	bins := []string{"podman", "docker", "nerdctl"}
@@ -121,7 +122,11 @@ func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 		out = append(out, list...)
 	}
 	others, _ := stoppedInstances(q, exact)
-	return dedupeContainers(append(out, others...))
+	out = append(out, others...)
+	if named := called(out, q); len(named) > 0 {
+		out = named
+	}
+	return dedupeContainers(out)
 }
 
 // stoppedInstances lists what q matches (everything for "") among the

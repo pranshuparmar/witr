@@ -23,6 +23,9 @@ func TestOthersMounts(t *testing.T) {
 	if got := othersMounts(mountinfo, 1002); !slices.Equal(got, []string{"/home/ann/my disk"}) {
 		t.Errorf("as bob: got %q", got)
 	}
+	if got := silentMounts(mountinfo); !slices.Equal(got, []string{"/home/ann/my disk", "/home/bob/.git", "/mnt/s3"}) {
+		t.Errorf("that may not answer: %q", got)
+	}
 	if got := othersMounts(mountinfo, 0); !slices.Equal(got, []string{"/home/ann/my disk", "/home/bob/.git"}) {
 		t.Errorf("as root: got %q", got)
 	}
@@ -39,7 +42,41 @@ func othersDisk(t *testing.T, dir string) {
 		return oldPoints, oldRead
 	}
 	points, read := set([]string{dir}, time.Now().Add(time.Hour))
-	t.Cleanup(func() { set(points, read) })
+	silent := ownView.silent
+	t.Cleanup(func() { set(points, read); ownView.silent = silent })
+}
+
+// Where a user's disk doesn't answer, looking for what a name may be a path of
+// would keep witr from ending: on witr's own user's too, and from a folder on it.
+func TestOnSilentMount(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	othersDisk(t, "/nowhere")
+	ownView.Lock()
+	ownView.silent = []string{dir}
+	ownView.Unlock()
+	way := filepath.Join(t.TempDir(), "way")
+	if err := os.Symlink(dir, way); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{dir: true, filepath.Join(way, "a"): true, filepath.Join(dir, "a", "b"): true, dir + "x": false, "/": false, "app.py": false} {
+		if got := OnSilentMount(path); got != want {
+			t.Errorf("OnSilentMount(%q) = %v", path, got)
+		}
+	}
+	t.Chdir(dir)
+	if !OnSilentMount("app.py") || !OnSilentMount("../app.py") {
+		t.Error("a path from the folder witr runs in")
+	}
+	t.Chdir(filepath.Dir(way))
+	if !OnSilentMount("way/../b") || OnSilentMount("b") {
+		t.Error("a path that leads over a link")
+	}
+	if !MayLook(dir) {
+		t.Error("witr may not look at its own user's disk")
+	}
 }
 
 // A file a process has open on another user's FUSE disk is named by the

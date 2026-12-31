@@ -340,11 +340,11 @@ func TestStoppedContainers(t *testing.T) {
 	listAllRuntimeContainers = func(bin string) []*model.ContainerMatch { return lists[bin] }
 
 	var got []string
-	for _, c := range StoppedContainers("migrate", false) {
+	for _, c := range StoppedContainers("migr", false) {
 		got = append(got, c.Runtime+":"+c.Name)
 	}
 	if want := []string{"podman:migrate", "docker:migrate-old"}; !slices.Equal(got, want) {
-		t.Errorf("StoppedContainers(migrate) = %v, want %v", got, want)
+		t.Errorf("StoppedContainers(migr) = %v, want %v", got, want)
 	}
 	if got := StoppedContainers("migrate", true); len(got) != 1 || got[0].Name != "migrate" {
 		t.Errorf("exact: %v", got)

@@ -3,10 +3,13 @@ package proc
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -93,6 +96,7 @@ func TestEndedContainersNamesEveryRuntime(t *testing.T) {
 		{nil, nil, ""},
 	} {
 		docker = tt.docker
+		batch.Expire() // no listing of the row before
 		registeredRuntimes = []ContainerRuntime{stoppedRuntime{name: "other", available: true, err: tt.other}}
 		list, err := EndedContainers("web", false)
 		got := ""
@@ -150,3 +154,73 @@ func TestRuntimesAreAskedAtOnce(t *testing.T) {
 		t.Fatal("the runtimes are asked one after the other")
 	}
 }
+
+// A container whose whole name a lookup gives is the one that's meant, also
+// when it has exited and others that contain the name run.
+func TestContainerCalled(t *testing.T) {
+	origAll, origRuntimes := listAllRuntimeContainers, registeredRuntimes
+	t.Cleanup(func() { listAllRuntimeContainers, registeredRuntimes = origAll, origRuntimes })
+	var asked atomic.Int32 // the runtimes are asked at once
+	listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
+		if asked.Add(1); bin != "docker" {
+			return nil
+		}
+		return []*model.ContainerMatch{
+			{Runtime: "docker", ID: "aa11aa11aa11", Name: "Billing", State: "exited"},
+			{Runtime: "docker", ID: "bb11bb11bb11", Name: "billing-old", State: "exited"},
+			{Runtime: "docker", ID: "cc11cc11cc11", Name: "orders", Image: "shop", State: "exited"},
+		}
+	}
+	registeredRuntimes = []ContainerRuntime{runningRuntime{
+		{Runtime: "docker", ID: "dd11dd11dd11", Name: "billing-db", State: "running"},
+		{Runtime: "docker", ID: "ee11ee11ee11", Name: "web", Image: "shop", State: "running"},
+		{Runtime: "docker", ID: "ff11ff11ff11", Name: "web-db", Command: "orders", Image: "redis:latest", State: "running"},
+	}}
+	names := func(list []*model.ContainerMatch) string {
+		var out []string
+		for _, c := range list {
+			out = append(out, c.Name)
+		}
+		return strings.Join(out, " ")
+	}
+	for _, tt := range []struct {
+		query            string
+		exact            bool
+		running, stopped string
+	}{
+		{"billing", false, "", "Billing"},
+		{"BILLING", false, "", "Billing"},
+		{"billing", true, "", "Billing"},
+		{"bill", false, "billing-db", "Billing billing-old"},
+		{"web", false, "web", ""},
+		{"we", false, "web web-db", ""},
+		{"web", true, "web", ""},
+		{"shop", true, "web", "orders"},
+		{"orders", true, "", "orders"}, // not the one that runs "orders"
+		{"dd11", false, "billing-db", ""},
+	} {
+		got, err := ResolveContainer(tt.query, tt.exact)
+		if names(got) != tt.running || err != nil {
+			t.Errorf("%s, exact %v: running %q, %v, want %q", tt.query, tt.exact, names(got), err, tt.running)
+		}
+		if got := names(StoppedContainers(tt.query, tt.exact)); got != tt.stopped {
+			t.Errorf("%s, exact %v: stopped %q, want %q", tt.query, tt.exact, got, tt.stopped)
+		}
+	}
+	// Asking for the stopped ones takes as long as for those that run.
+	for _, query := range []string{"web", "nothing", "dd11", "redis:latest", "web db"} {
+		asked.Store(0)
+		_, _ = ResolveContainer(query, false)
+		if asked.Load() != 0 {
+			t.Errorf("%s: asked for the stopped ones without need", query)
+		}
+	}
+}
+
+// runningRuntime lists its containers as the running ones.
+type runningRuntime []*model.ContainerMatch
+
+func (runningRuntime) Name() string                    { return "docker" }
+func (runningRuntime) Available() bool                 { return true }
+func (r runningRuntime) List() []*model.ContainerMatch { return r }
+func (runningRuntime) HostPID(string) int              { return 0 }
