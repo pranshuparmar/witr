@@ -108,7 +108,7 @@ func TestEmptyDocuments(t *testing.T) {
 		})
 		check("failure", document(t, s, err))
 	}
-	for _, r := range []model.DownReport{{}, {Since: time.Now(), Down: []model.Ending{{}}, Notes: []string{""}}} {
+	for _, r := range []model.DownReport{{}, {Error: "error", Suggestions: []model.Suggestion{{Args: []string{}}}}, {Since: time.Now(), Down: []model.Ending{{}}, Notes: []string{""}}} {
 		s, err := output.DownToJSON(r)
 		check("down", document(t, s, err))
 	}

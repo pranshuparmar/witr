@@ -98,6 +98,10 @@ type DownReport struct {
 	BootedAt   time.Time `json:",omitzero"`
 	Since      time.Time `json:",omitzero"` // the time that the report goes back to: --since, else BootedAt
 	Down       []Ending  // what is down, the last to end first
+	// Error is why witr couldn't look, such as a --since it can't read: Down
+	// is then empty without meaning that nothing is down.
+	Error       string       `json:",omitempty"`
+	Suggestions []Suggestion `json:",omitempty"` // with Error, the command lines that may have been meant
 	// Notes say what the report may be missing. Their wording isn't part of
 	// the JSON contract.
 	Notes []string `json:",omitempty"`

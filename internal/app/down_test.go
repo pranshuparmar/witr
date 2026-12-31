@@ -69,9 +69,21 @@ func TestDown(t *testing.T) {
 		t.Errorf("nothing down: %v\n%s", err, out)
 	}
 
-	for _, args := range [][]string{{"nginx"}, {"--since", "yesterdayish"}} {
-		if _, _, _, err = down(t, found, args...); !errors.As(err, &code) || code.code != ExitInvalidInput {
-			t.Errorf("%q: %v, want exit code %d", args, err, ExitInvalidInput)
+	// A command line witr can't use: with --json stdout is still the report,
+	// with the reason in Error and nothing on stderr.
+	for _, args := range [][]string{{"nginx"}, {"--since", "yesterdayish"}, {"--since", ""}, {"--force-color", "--no-color"}} {
+		out, errOut, _, err := down(t, found, args...)
+		if !errors.As(err, &code) || code.code != ExitInvalidInput || out != "" || errOut != "Error: "+err.Error()+"\n" {
+			t.Errorf("%q: %v, want exit code %d; stdout %q, stderr %q", args, err, ExitInvalidInput, out, errOut)
+		}
+		says := err.Error()
+		out, errOut, _, err = down(t, found, append(args, "--json")...)
+		var r model.DownReport
+		if jerr := json.Unmarshal([]byte(out), &r); jerr != nil || r.Error != says || r.CapturedAt.IsZero() || !strings.Contains(out, `"Down": []`) {
+			t.Errorf("%q --json: %v, want the report with %q:\n%s", args, jerr, says, out)
+		}
+		if !errors.As(err, &code) || code.code != ExitInvalidInput || errOut != "" {
+			t.Errorf("%q --json: %v, want exit code %d; stderr %q", args, err, ExitInvalidInput, errOut)
 		}
 	}
 }

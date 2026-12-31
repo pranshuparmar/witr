@@ -160,7 +160,10 @@ func HintCommands(root *cobra.Command) []hint.Command {
 		if c.Name() == "help" || c.Name() == "completion" || c.Hidden {
 			continue
 		}
-		known := hint.Command{Name: c.Name(), Short: c.Short, NoNames: c.Args != nil && c.Args(c, []string{"x"}) != nil}
+		// Asked with a stand-in for c: witr down's own check answers a name
+		// given to it, with --json by printing the report.
+		noNames := c.Args != nil && c.Args(&cobra.Command{Use: c.Use}, []string{"x"}) != nil
+		known := hint.Command{Name: c.Name(), Short: c.Short, NoNames: noNames}
 		if c == root {
 			known.Name = ""
 		}

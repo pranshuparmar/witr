@@ -1608,6 +1608,29 @@ func main() {
 		cases = append(cases, map[string]any{"name": c.name, "kind": "usage", "world": "webbox", "line": "witr all " + c.args, "exit": app.ExitInvalidInput, "exts": []string{".txt"}})
 	}
 
+	// So does a witr down --json command line that witr can't use, with the
+	// error in Error (printFailedDown). Only one that can't be parsed has the
+	// message on stderr too (downFlagError).
+	for _, c := range []struct{ name, args, msg, flag string }{
+		{"down_bad_since_json", "--since soon --json", `invalid --since "soon": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`, ""},
+		{"down_name_json", "--json nginx web", "witr down takes no names; run witr nginx web for why it isn't running", ""},
+		{"down_color_flags_json", "--json --force-color --no-color", "--force-color can't be used with --no-color", ""},
+		{"down_mistyped_flag_json", "--json --shrt", "unknown flag: --shrt", "shrt"},
+	} {
+		failed := model.DownReport{CapturedAt: now, Hostname: machines["webbox"].w.Hostname, Version: playgroundVersion(root), Error: c.msg}
+		stderr := ""
+		if c.flag != "" {
+			failed.Suggestions = hint.BadFlag(lineOf("down "+c.args), c.flag)
+			stderr = "Error: " + c.msg + "\n\n" + output.DidYouMean(failed.Suggestions, "") + "\n"
+		}
+		js, err := output.DownToJSON(failed)
+		if err != nil {
+			panic(err)
+		}
+		write(c.name+".txt", []byte(js+"\n"+stderr))
+		cases = append(cases, map[string]any{"name": c.name, "kind": "usage", "world": "webbox", "line": "witr down " + c.args, "exit": app.ExitInvalidInput, "exts": []string{".txt"}})
+	}
+
 	// The playground's copies of witr's help must match cobra's own.
 	witr := app.Root()
 	witr.InitDefaultHelpCmd()

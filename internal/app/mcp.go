@@ -808,13 +808,12 @@ func mcpDown(args toolArgs) toolAnswer {
 	if err == nil {
 		err = runDown(cmd, nil) // also when something is down, after printing it
 	}
+	var ece *exitCodeError
+	if errors.As(err, &ece) && ece.code == ExitInvalidInput {
+		return toolAnswer{Outcome: outcomeInvalid, Error: err.Error()}
+	}
 	if out.Len() == 0 {
-		answer := toolAnswer{Outcome: outcomeFailed, Error: err.Error()}
-		var ece *exitCodeError
-		if errors.As(err, &ece) && ece.code == ExitInvalidInput {
-			answer.Outcome = outcomeInvalid
-		}
-		return answer
+		return toolAnswer{Outcome: outcomeFailed, Error: err.Error()}
 	}
 	answer := toolAnswer{Outcome: outcomeListed}
 	answer.Report, answer.Advice = fitDown(shorten(out.Bytes(), false), maxReport)

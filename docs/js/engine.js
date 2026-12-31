@@ -498,7 +498,7 @@ export class Engine {
   // runDown is `witr down` (internal/app/down.go).
   runDown(parsed, version) {
     const { targets, flags, filters } = parsed;
-    const bad = (msg) => ({ text: `Error: ${msg}\n`, exit: EXIT.INVALID_INPUT });
+    const bad = (msg) => ({ text: flags.json ? this.failedDownJSON(version, msg) : `Error: ${msg}\n`, exit: EXIT.INVALID_INPUT });
     if (targets.length) return bad(`witr down takes no names; run witr ${targets.map((x) => x.value).join(' ')} for why it isn't running`);
     if (colorConflict(flags)) return bad(colorConflict(flags));
     let since = this.bootedAt();
@@ -510,6 +510,12 @@ export class Engine {
     if (flags.json) return { text: downJSON(this, list, since, version) + '\n', exit };
     if (flags.short) return { text: list.map((e) => renderEndingShort(e, flags.color)).join(''), exit };
     return { text: renderDown(this, list, since, flags.color, flags.verbose), exit };
+  }
+
+  // failedDownJSON mirrors printFailedDown: a command line witr down can't
+  // use, with the reason in Error.
+  failedDownJSON(version, msg, hints = []) {
+    return downJSON(this, [], null, version, { Error: msg, ...suggested({ hints }) }) + '\n';
   }
 
   // processTarget mirrors app.processTarget.

@@ -38,6 +38,17 @@
         "$ref": "#/$defs/Ending"
       }
     },
+    "Error": {
+      "description": "Error is why witr couldn't look, such as a --since it can't read: Down is then empty without meaning that nothing is down.",
+      "type": "string"
+    },
+    "Suggestions": {
+      "description": "With Error, the command lines that may have been meant",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Suggestion"
+      }
+    },
     "Notes": {
       "description": "Notes say what the report may be missing. Their wording isn't part of the JSON contract.",
       "type": "array",
@@ -222,6 +233,26 @@
         "Name",
         "State",
         "Chain"
+      ]
+    },
+    "Suggestion": {
+      "description": "Suggestion is a command line that may be what the user meant, given with a lookup that failed, or that found something else than was most likely meant.",
+      "type": "object",
+      "properties": {
+        "Args": {
+          "description": "Args are the arguments to run witr with.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Reason": {
+          "description": "Reason is what witr checked that speaks for it (\"postgres (pid 813) uses port 5432\"). Its wording isn't part of the JSON contract.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Args"
       ]
     }
   }

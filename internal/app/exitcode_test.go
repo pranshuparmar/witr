@@ -513,6 +513,36 @@ func TestAllJSONFlagErrors(t *testing.T) {
 			t.Errorf("%v: stderr = %q, want %q", tc.args, stderr.String(), tc.error)
 		}
 	}
+	// witr down's report has it in Error, with what may have been meant.
+	for _, tc := range []struct {
+		args  []string
+		error string
+		meant [][]string
+	}{
+		{[]string{"--json", "--since"}, "flag needs an argument: --since", nil},
+		{[]string{"--shrt", "--json"}, "unknown flag: --shrt", [][]string{{"down", "--short", "--json"}}},
+		{[]string{"--json", "--shrt"}, "unknown flag: --shrt", [][]string{{"down", "--json", "--short"}}}, // --json is parsed by then
+	} {
+		cmd := exec.Command(bin, append([]string{"down"}, tc.args...)...)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInvalidInput || !strings.Contains(stderr.String(), tc.error) {
+			t.Errorf("down %v: %v, stderr %q; want exit %d and %q", tc.args, err, stderr.String(), ExitInvalidInput, tc.error)
+		}
+		var r model.DownReport
+		if err := json.Unmarshal(out, &r); err != nil || r.Error != tc.error || !strings.Contains(string(out), `"Down": []`) {
+			t.Errorf("down %v: stdout = %q (%v), want the report with %q", tc.args, out, err, tc.error)
+		}
+		var meant [][]string
+		for _, s := range r.Suggestions {
+			meant = append(meant, s.Args)
+		}
+		if !reflect.DeepEqual(meant, tc.meant) {
+			t.Errorf("down %v: suggestions %q, want %q", tc.args, meant, tc.meant)
+		}
+	}
 	// Without --json (off, or the value of another flag) nothing changes:
 	// stdout stays empty.
 	for _, args := range [][]string{{"--bogus"}, {"--json=false", "--bogus"}, {"--user", "--json", "--bogus"}} {

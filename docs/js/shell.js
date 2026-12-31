@@ -590,10 +590,15 @@ export class Shell {
     const errors = parsed.errors;
     if (parsed.command === 'help') return this.witrHelp(parsed.args, flags, errors);
     // pflag stops at the first bad flag, and cobra reports it before --help.
-    // witr all --json still prints its snapshot document (allFlagError).
+    // witr all --json still prints its snapshot document (allFlagError), and
+    // witr down --json its report (downFlagError).
     if (errors.length > 0) {
       const hints = badFlag(this.engine.commandLine(parsed), errors[0]);
-      const doc = parsed.command === 'all' && flags.json ? this.engine.allFailedJSON(flags, this.version, errors[0], hints) : '';
+      const document = {
+        all: () => this.engine.allFailedJSON(flags, this.version, errors[0], hints),
+        down: () => this.engine.failedDownJSON(this.version, errors[0], hints),
+      }[parsed.command];
+      const doc = flags.json && document ? document() : '';
       return { output: `${doc}Error: ${withMeant(errors[0], hints)}\n`, exit: EXIT.INVALID_INPUT };
     }
     if (parsed.command === 'completion') return this.completion(parsed.args, flags, parsed.shell);

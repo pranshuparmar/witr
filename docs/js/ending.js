@@ -270,9 +270,12 @@ export function endingObject(engine, e) {
   return o;
 }
 
-export function downJSON(engine, list, sinceMs, version) {
+// downJSON is output.DownToJSON; failed, when witr couldn't look, is why, and
+// there is no Since then.
+export function downJSON(engine, list, sinceMs, version, failed) {
   return documentJSON('down', {
     CapturedAt: rfc3339(engine.now()), Hostname: engine.world.hostname, Version: version || '',
-    BootedAt: rfc3339(engine.bootedAt()), Since: rfc3339(sinceMs), Down: list.map((e) => endingObject(engine, e)),
+    ...(failed ? {} : { BootedAt: rfc3339(engine.bootedAt()), Since: rfc3339(sinceMs) }),
+    Down: list.map((e) => endingObject(engine, e)), ...failed,
   });
 }

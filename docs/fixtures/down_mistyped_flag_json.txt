@@ -1,0 +1,21 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/down.json",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
+  "Hostname": "webbox",
+  "Version": "v0.6.0",
+  "Down": [],
+  "Error": "unknown flag: --shrt",
+  "Suggestions": [
+    {
+      "Args": [
+        "down",
+        "--json",
+        "--short"
+      ]
+    }
+  ]
+}
+Error: unknown flag: --shrt
+
+Did you mean:
+  witr down --json --short

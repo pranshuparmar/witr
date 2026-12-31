@@ -182,6 +182,7 @@ func init() {
 	addAllFlags(allCmd)
 	allCmd.SetFlagErrorFunc(allFlagError)
 	addDownFlags(downCmd)
+	downCmd.SetFlagErrorFunc(downFlagError)
 	rootCmd.AddCommand(allCmd, downCmd, skillCmd, mcpCmd)
 	rootCmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error { return hintFlag(cmd, err) })
 	rootCmd.InitDefaultCompletionCmd()

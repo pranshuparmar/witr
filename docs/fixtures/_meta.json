@@ -1763,6 +1763,46 @@
         ".txt"
       ],
       "kind": "usage",
+      "line": "witr down --since soon --json",
+      "name": "down_bad_since_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr down --json nginx web",
+      "name": "down_name_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr down --json --force-color --no-color",
+      "name": "down_color_flags_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr down --json --shrt",
+      "name": "down_mistyped_flag_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
       "line": "witr --json",
       "name": "usage_mode_without_target",
       "world": "webbox"

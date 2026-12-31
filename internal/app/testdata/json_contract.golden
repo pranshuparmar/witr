@@ -501,9 +501,12 @@ Down[].State string
 Down[].Type string
 Down[].Under string
 Down[].User string
+Error string
 Hostname string
 Notes[] string
 Since string
+Suggestions[].Args[] string
+Suggestions[].Reason string
 Version string
 
 # failed lookup with suggestions

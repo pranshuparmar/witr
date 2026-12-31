@@ -15,6 +15,7 @@ import (
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var downCmd = &cobra.Command{
@@ -54,11 +55,46 @@ func addDownFlags(cmd *cobra.Command) {
 
 // downArgs takes no names: the main command explains one thing that isn't
 // running.
-func downArgs(_ *cobra.Command, args []string) error {
+func downArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
-	return withExitCode(ExitInvalidInput, fmt.Errorf("witr down takes no names; run witr %s for why it isn't running", strings.Join(args, " ")))
+	return downFailed(cmd, fmt.Errorf("witr down takes no names; run witr %s for why it isn't running", strings.Join(args, " ")))
+}
+
+// downFailed ends a run whose command line witr can't use. With --json,
+// stdout still gets the report, with the reason in Error, as witr all does.
+func downFailed(cmd *cobra.Command, err error) error {
+	if boolFlag(cmd, "json") {
+		printFailedDown(cmd, err)
+		cmd.SilenceErrors = true
+	}
+	return withExitCode(ExitInvalidInput, err)
+}
+
+func printFailedDown(cmd *cobra.Command, err error) {
+	failed := model.DownReport{CapturedAt: time.Now(), Version: version, Error: err.Error()}
+	var hinted *hintedError
+	if errors.As(err, &hinted) {
+		failed.Error, failed.Suggestions = hinted.err.Error(), hinted.hints
+	}
+	failed.Hostname, _ = os.Hostname()
+	if text, jerr := output.DownToJSON(failed); jerr == nil {
+		fmt.Fprintln(cmd.OutOrStdout(), text)
+	}
+}
+
+// downFlagError answers a command line witr down can't parse, as allFlagError
+// does for witr all: the message stays on stderr.
+func downFlagError(cmd *cobra.Command, err error) error {
+	if errors.Is(err, pflag.ErrHelp) {
+		return err
+	}
+	err = hintFlag(cmd, err)
+	if typedBools(cmd, os.Args[1:])["json"] {
+		printFailedDown(cmd, err)
+	}
+	return withExitCode(ExitInvalidInput, err)
 }
 
 // findDown is ending.Down; a variable for tests.
@@ -73,7 +109,7 @@ func runDown(cmd *cobra.Command, _ []string) error {
 		verbose:    boolFlag(cmd, "verbose"),
 	}
 	if err := setUpColor(cmd); err != nil {
-		return err
+		return downFailed(cmd, err)
 	}
 	report := model.DownReport{CapturedAt: time.Now(), Version: version, BootedAt: procpkg.BootTime()}
 	report.Hostname, _ = os.Hostname()
@@ -81,7 +117,7 @@ func runDown(cmd *cobra.Command, _ []string) error {
 	if s, _ := cmd.Flags().GetString("since"); cmd.Flags().Changed("since") {
 		since, err := parseSince(strings.TrimSpace(s), report.CapturedAt)
 		if err != nil {
-			return withExitCode(ExitInvalidInput, err)
+			return downFailed(cmd, err)
 		}
 		report.Since = since
 	}
