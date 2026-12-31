@@ -216,13 +216,20 @@ func toldPath(argv []string, path string) bool {
 }
 
 // pidUnder returns the process svc's pidfile names when daemon, a daemon(8),
-// and child, the process it started, are svc's: daemon itself for a script
-// that names no other program (daemon -P), else child (daemon -p). 0 when
+// and child, the process it started, are svc's: child, or for a script that
+// names no other program, the one its option says (daemon -P or -p). 0 when
 // they aren't.
 func (svc rcService) pidUnder(daemon, child int, pidfile string) int {
 	if filepath.Base(svc.program) == "daemon" {
-		if svc.daemon.supervisor == pidfile && runsService(daemon, svc) && svc.started(daemon, child, pidfile) {
-			return daemon
+		pid := 0
+		switch pidfile {
+		case svc.daemon.supervisor:
+			pid = daemon
+		case svc.daemon.child:
+			pid = child
+		}
+		if pid != 0 && runsService(pid, svc) && svc.started(daemon, child, pidfile) {
+			return pid
 		}
 		return 0
 	}
@@ -273,19 +280,24 @@ var processParent = ParentPID
 // daemonStarted reports whether pid is what a daemon(8) started as the program
 // that svc's script names. A script that ends in exec has become another
 // program by then, and one that runs under an interpreter which its rc.d script
-// doesn't mention has that one's name. An interpreter's own arguments would
-// have to tell which of its programs it runs (started).
+// doesn't mention has that one's name. An interpreter's own arguments have to
+// tell which of its programs it runs (started).
 func (svc rcService) daemonStarted(pid int) bool {
 	program := svc.program
 	if len(svc.daemon.command) > 0 {
 		program = svc.daemon.command[0].text
 	}
-	if !svc.viaDaemon || program == "" || RunsAnything(program) {
+	if !svc.viaDaemon || program == "" {
 		return false
 	}
 	parent := processParent(pid)
-	comm, _ := processNames(parent)
-	return comm == "daemon" && daemonTold(parent, program, pid)
+	if comm, _ := processNames(parent); comm != "daemon" {
+		return false
+	}
+	if RunsAnything(program) {
+		return svc.started(parent, pid, svc.pidfile)
+	}
+	return daemonTold(parent, program, pid)
 }
 
 func hasSureWords(argv []string, words []rcWord) bool {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -134,6 +135,11 @@ func TestDaemonServices(t *testing.T) {
 		svc.daemon = daemonCommand("-p "+at(name)+" "+args, nil)
 		return hiddenPidfile{path: at(name), svc: svc}
 	}
+	viaChild := func(name, args string) hiddenPidfile { // daemon -p, without procname
+		svc := rcService{name: name, program: daemon, pidfile: at(name), viaDaemon: true}
+		svc.daemon = daemonCommand("-f -p "+at(name)+" "+args, nil)
+		return hiddenPidfile{path: at(name), svc: svc}
+	}
 	owned := func(f hiddenPidfile, uid uint32) hiddenPidfile { f.owner = uid; return f }
 
 	type running struct {
@@ -158,6 +164,9 @@ func TestDaemonServices(t *testing.T) {
 	}{
 		{"-P names daemon", []hiddenPidfile{shop}, []running{{0, nc, []string{nc, "-lk", "0.0.0.0", "8088"}}}, map[int]string{100: "shop"}},
 		{"-p names its child", []hiddenPidfile{proc("app", app, app+" serve")}, []running{{0, "a title", []string{app, "serve", "--more"}}}, map[int]string{101: "app"}},
+		{"-p, the program only in the arguments", []hiddenPidfile{viaChild("app", "/usr/local/libexec/app.sh")}, []running{{0, "/usr/local/libexec/app.sh", []string{"/bin/sh", "/usr/local/libexec/app.sh"}}}, map[int]string{101: "app"}},
+		{"-p, an interpreter and its script only in the arguments", []hiddenPidfile{viaChild("app", "/bin/sh /usr/local/libexec/app.sh")}, []running{{0, "/bin/sh", []string{"/bin/sh", "/usr/local/libexec/app.sh"}}}, map[int]string{101: "app"}},
+		{"-p, that interpreter with another script", []hiddenPidfile{viaChild("app", "/bin/sh /usr/local/libexec/app.sh")}, []running{{0, "/bin/sh", []string{"/bin/sh", "/root/other.sh"}}}, nil},
 		{"-p names a script that became another program", []hiddenPidfile{proc("app", app, app)}, []running{{0, app, []string{"/bin/sleep", "60"}}}, map[int]string{101: "app"}},
 		{"what became another program was another's", []hiddenPidfile{proc("app", app, app)}, []running{{0, "/usr/local/bin/other", []string{"/bin/sleep", "60"}}}, nil},
 		{"the file is another user's", []hiddenPidfile{shop}, []running{{1001, nc, []string{nc, "-lk", "0.0.0.0", "8088"}}}, nil},
@@ -219,6 +228,51 @@ func TestDaemonServices(t *testing.T) {
 		if got := daemonServices([]hiddenPidfile{shop}); len(got) != 0 {
 			t.Errorf("daemonServices with %v = %v, want none", table, got)
 		}
+	}
+}
+
+// The pidfile can name the program a service's script started: the script is
+// the service's then too, when init or daemon(8) runs it.
+func TestServiceScripts(t *testing.T) {
+	oldNames, oldParent := processNames, processParent
+	t.Cleanup(func() { processNames, processParent = oldNames, oldParent })
+	type process struct {
+		ppid int
+		comm string
+	}
+	for _, c := range []struct {
+		name  string
+		runs  map[int]process
+		named map[int]string
+		want  map[int]string
+	}{
+		{"init holds it", map[int]process{10: {1, "sh"}, 11: {10, "mysqld"}}, map[int]string{11: "mysql-server"}, map[int]string{10: "mysql-server"}},
+		{"daemon(8) restarts it", map[int]process{9: {1, "daemon"}, 10: {9, "python3.11"}, 11: {10, "app"}}, map[int]string{11: "app"}, map[int]string{10: "app"}},
+		{"it started two processes of one service", map[int]process{10: {1, "sh"}, 11: {10, "a"}, 12: {10, "b"}}, map[int]string{11: "app", 12: "app"}, map[int]string{10: "app"}},
+		{"it started two services", map[int]process{10: {1, "sh"}, 11: {10, "a"}, 12: {10, "b"}}, map[int]string{11: "a", 12: "b"}, map[int]string{10: ""}},
+		{"a shell in a terminal", map[int]process{8: {1, "login"}, 9: {8, "sh"}, 10: {9, "sh"}, 11: {10, "app"}}, map[int]string{11: "app"}, nil},
+		{"daemon(8) run from a terminal", map[int]process{8: {5, "sh"}, 9: {8, "daemon"}, 10: {9, "sh"}, 11: {10, "app"}}, map[int]string{11: "app"}, nil},
+		{"not a script", map[int]process{10: {1, "launcher"}, 11: {10, "app"}}, map[int]string{11: "app"}, nil},
+		{"init's own child", map[int]process{1: {0, "init"}, 11: {1, "app"}}, map[int]string{11: "app"}, nil},
+	} {
+		processParent = func(pid int) int { return c.runs[pid].ppid }
+		processNames = func(pid int) (string, []string) { return c.runs[pid].comm, nil }
+		if got := serviceScripts(c.named); !maps.Equal(got, c.want) {
+			t.Errorf("%s: serviceScripts = %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	// The script has the service's name, but the pidfile's process is the one
+	// a lookup of the service finds.
+	defer func() { rcServiceByID, rcScriptByID = nil, nil }()
+	rcServiceMu.Lock()
+	rcServiceByID, rcScriptByID, rcServiceAt = map[int]string{11: "app"}, map[int]string{10: "app"}, time.Now()
+	rcServiceMu.Unlock()
+	if a, b := detectRcService(10), detectRcService(11); a != "app" || b != "app" {
+		t.Errorf("detectRcService = %q for the script, %q for its program; want app", a, b)
+	}
+	if got := hiddenServicePID("app", 0); got != 11 {
+		t.Errorf("the service's process = %d, want 11", got)
 	}
 }
 

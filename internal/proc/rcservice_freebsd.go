@@ -520,6 +520,7 @@ func identLen(s string) int {
 var (
 	rcServiceMu   sync.Mutex
 	rcServiceByID map[int]string
+	rcScriptByID  map[int]string // serviceScripts of those
 	rcServiceAt   time.Time
 )
 
@@ -530,17 +531,54 @@ const rcServiceTTL = 2 * time.Second
 // /var/run/<script>.pid, when pid runs what the script starts. A pidfile no
 // script owns (a daemon's own, a user's) names no service, nor does one whose
 // PID now runs something else. Of a pidfile witr's user can't read, see
-// daemonServices.
-func detectRcService(pid int) string { return rcServicePIDs()[pid] }
+// daemonServices. The script that started the pidfile's process is the
+// service's too (serviceScripts).
+func detectRcService(pid int) string {
+	named, scripts := rcServices()
+	return cmp.Or(named[pid], scripts[pid])
+}
 
+// rcServicePIDs returns the processes that the services' pidfiles name.
 func rcServicePIDs() map[int]string {
+	named, _ := rcServices()
+	return named
+}
+
+func rcServices() (named, scripts map[int]string) {
 	rcServiceMu.Lock()
 	defer rcServiceMu.Unlock()
 	if rcServiceByID == nil || !batch.Fresh(rcServiceAt, rcServiceTTL) {
 		rcServiceByID = readRcServicePIDs(loadRcScripts())
+		rcScriptByID = serviceScripts(rcServiceByID)
 		rcServiceAt = time.Now()
 	}
-	return rcServiceByID
+	return rcServiceByID, rcScriptByID
+}
+
+// serviceScripts returns the scripts that started the processes in named, with
+// their services: what an rc.d script runs, by itself or through daemon(8),
+// when the pidfile names the program that script started (mysqld_safe). What
+// else the script started is the service's then as well. A script that neither
+// init nor a daemon of init's holds is somebody's own, and one that started
+// two services is neither's ("").
+func serviceScripts(named map[int]string) map[int]string {
+	scripts := map[int]string{}
+	for pid, name := range named {
+		script := processParent(pid)
+		if comm, _ := processNames(script); script <= 1 || !RunsAnything(comm) {
+			continue
+		}
+		if up := processParent(script); up != 1 {
+			if comm, _ := processNames(up); comm != "daemon" || processParent(up) != 1 {
+				continue
+			}
+		}
+		if other, seen := scripts[script]; seen && other != name {
+			name = ""
+		}
+		scripts[script] = name
+	}
+	return scripts
 }
 
 func readRcServicePIDs(s rcScripts) map[int]string {
