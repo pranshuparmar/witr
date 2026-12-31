@@ -16,8 +16,10 @@ import (
 // isn't running.
 type unit struct {
 	name    string
-	manager int  // -1 for the system's, else a user's uid
-	silent  bool // whether systemd didn't answer about it
+	alias   string   // the one of its other names that it was asked for by
+	also    []string // all of those: mysql.service of mariadb.service
+	manager int      // -1 for the system's, else a user's uid
+	silent  bool     // whether systemd didn't answer about it
 
 	// From systemd, for as long as it keeps the unit: it forgets one that
 	// stopped, isn't enabled and nothing refers to.
@@ -25,11 +27,12 @@ type unit struct {
 	result                       string // why it failed: exit-code, signal, oom-kill, …
 	loadError                    string
 	description, file            string
-	conditions                   []string // the conditions that weren't met
+	conditions                   []string // the conditions that weren't met, each as "… isn't met"
 	mainPID                      int      // of its main process, when it runs again
 	pid                          int      // of its last main process
 	code, status                 int      // how that ended, as wait reports it
 	started, exited              time.Time
+	wentUp, wentDown             time.Time // when the unit itself last left the inactive or failed state, and was last back
 	restarts                     int
 	policy                       string        // Restart=
 	restartDelay                 time.Duration // RestartSec=
@@ -57,7 +60,9 @@ const (
 
 // unitRun is the last run of a unit, as the journal tells it.
 type unitRun struct {
+	began          time.Time // the first that's on record of it
 	started, ended time.Time
+	starting       bool // whether started is when systemd began to start it
 	stopAsked      time.Time
 	code, status   int
 	result         string
@@ -65,137 +70,195 @@ type unitRun struct {
 	oomd           bool   // systemd-oomd did it, not the kernel
 	timedOut       string // the operation that took too long: start, stop
 	restarts       int
+	again          bool // systemd starts it again by itself
 	boot           string
 	invocation     string
 	output         []entry
+	// before is the command around its program that failed, such as
+	// ExecStartPre, and how; "" when the program itself had failed by then.
+	before                   string
+	beforeCode, beforeStatus int
 }
 
 // unitLife is what the journal has of a unit: its last run, and what came of
 // starting it since.
 type unitLife struct {
-	run     *unitRun
-	skipped string // the condition that wasn't met, when it was skipped last
-	noStart string // why its last start failed: dependency, …
-	at      time.Time
-	boot    string // of the last entry about it
+	run       *unitRun
+	skipped   string // the condition that wasn't met, when it was skipped last: "… isn't met"
+	noStart   string // why its last start failed: dependency, …
+	noStartAt time.Time
+	at        time.Time
+	boot      string // of the last entry about it
 }
 
 var (
 	restartCounter = regexp.MustCompile(`restart counter is at (\d+)`)
 	skippedFor     = regexp.MustCompile(`condition check(?:s)? \((.*)\)`)
-	timedOut       = regexp.MustCompile(`: (?:State '(\w+)[\w-]*' timed out|(\w+) operation timed out)`)
+	timedOut       = regexp.MustCompile(`: (?:State '(\w+)[\w-]*' timed out|(\w+)[\w-]* operation timed out)`)
 )
+
+// skipReason is why systemd skipped a start, by its message about it; "" when
+// it isn't one. Several conditions of which one is enough have a message of
+// their own.
+func skipReason(message string) string {
+	switch m := skippedFor.FindStringSubmatch(message); {
+	case m != nil:
+		return m[1] + " isn't met"
+	case strings.Contains(message, "no trigger condition checks were met"):
+		return "none of the conditions that would start it is met"
+	case strings.HasPrefix(message, "Condition check resulted in "): // systemd before 250
+		return someCondition
+	}
+	return ""
+}
+
+const someCondition = "a condition of its unit file isn't met"
 
 // life reads the unit's entries.
 func (u unit) life() unitLife {
 	var l unitLife
-	run := func(e entry) *unitRun {
-		if l.run == nil {
-			l.run = &unitRun{boot: e.get("_BOOT_ID")}
+	past := map[string]bool{} // the invocations of earlier runs
+	begin := func(e entry, id string) *unitRun {
+		next := &unitRun{began: e.at, boot: l.boot, invocation: id}
+		if r := l.run; r != nil {
+			past[r.invocation] = r.invocation != ""
+			if r.again && r.boot == l.boot {
+				next.restarts = r.restarts
+			}
 		}
-		return l.run
+		l.run, l.skipped, l.noStart = next, "", ""
+		return next
+	}
+	// about is the run that an entry is about. Each start has an invocation ID of
+	// its own, so one that failed before systemd could say that it started the
+	// unit is a run, too, not the end of the run before it.
+	about := func(e entry, id string) *unitRun {
+		switch r := l.run; {
+		case r != nil && (id == "" || id == r.invocation):
+			return r
+		case r != nil && r.invocation == "" && r.ended.IsZero():
+			r.invocation = id
+			return r
+		}
+		return begin(e, id)
 	}
 	for _, e := range u.entries {
 		if boot := e.get("_BOOT_ID"); boot != l.boot {
 			l.boot, l.skipped, l.noStart = boot, "", "" // it was tried before the system started again
 		}
 		if !u.fromManager(e) {
-			r, id := l.run, e.get("_SYSTEMD_INVOCATION_ID")
-			if r == nil || !r.ended.IsZero() && id != "" && id != r.invocation {
-				// Its first words can come before systemd says it started.
-				if r != nil {
-					l.run = &unitRun{boot: l.boot, restarts: r.restarts, started: e.at}
-				}
-				r = run(e)
+			if u.manager < 0 && e.get("_SYSTEMD_USER_UNIT") != "" {
+				continue // of a unit in user@1000.service, whose runs aren't its own
 			}
-			if id != "" && id != r.invocation {
-				r.invocation, r.output = id, nil
+			id := e.get("_SYSTEMD_INVOCATION_ID")
+			if past[id] {
+				continue // of what an earlier run left
+			}
+			// Its first words can come before systemd says it started.
+			r := l.run
+			if r == nil || id != "" && id != r.invocation {
+				if r = about(e, id); r.started.IsZero() {
+					r.started = e.at
+				}
 			}
 			r.output = append(r.output, e)
 			continue
 		}
+		id := e.invocation()
+		if past[id] {
+			continue
+		}
 		l.at = e.at
 		switch e.id {
-		case msgStarted:
+		case msgStarting, msgStarted:
 			// A start that was skipped is logged as one, too.
-			if m := skippedFor.FindStringSubmatch(e.message); m != nil {
-				l.skipped = m[1]
-				break
-			} else if strings.HasPrefix(e.message, "Condition check resulted in ") { // systemd before 250
-				l.skipped = "a condition of its unit file"
-				break
-			}
-			l.skipped, l.noStart = "", ""
-			if r := l.run; r != nil && r.ended.IsZero() && r.stopAsked.IsZero() && r.invocation != "" && r.invocation == e.invocation() {
-				r.started = e.at
-				break
-			}
-			next := &unitRun{started: e.at, boot: l.boot, invocation: e.invocation()}
-			if l.run != nil {
-				next.restarts = l.run.restarts
-				if l.run.boot == l.boot && !l.run.stopAsked.IsZero() {
-					next.restarts = 0
+			if why := skipReason(e.message); why != "" {
+				if l.skipped == "" || why != someCondition {
+					l.skipped = why
 				}
+				break
 			}
-			l.run = next
+			// One that runs only for a while is logged as started when it has
+			// finished, which can be after its end.
+			if r := l.run; id == "" && r != nil && (!r.ended.IsZero() || !r.stopAsked.IsZero()) && !strings.HasPrefix(e.message, "Finished ") {
+				begin(e, id)
+			}
+			r := about(e, id)
+			if l.skipped, l.noStart = "", ""; r.ended.IsZero() && !r.starting {
+				r.started, r.starting = e.at, e.id == msgStarting
+			}
 		case msgStopping:
-			if r := run(e); r.ended.IsZero() {
+			if r := about(e, id); r.ended.IsZero() {
 				r.stopAsked = e.at
 			}
 		case msgStopped:
-			if r := run(e); r.ended.IsZero() {
+			if r := about(e, id); r.ended.IsZero() {
 				r.ended = e.at
 			}
 		case msgExit:
-			if c := e.get("COMMAND"); c != "" && c != "ExecStart" {
-				break
-			}
-			r := run(e)
-			r.ended, r.status = e.at, atoi(e.get("EXIT_STATUS"))
+			r := about(e, id)
+			code, status := 0, atoi(e.get("EXIT_STATUS"))
 			switch e.get("EXIT_CODE") {
 			case "exited":
-				r.code = waitExited
+				code = waitExited
 			case "killed":
-				r.code = waitKilled
+				code = waitKilled
 			case "dumped":
-				r.code = waitDumped
+				code = waitDumped
+			}
+			switch c := e.get("COMMAND"); c {
+			case "", "ExecStart":
+				r.ended, r.code, r.status = e.at, code, status
+			case "ExecCondition", "ExecStartPre", "ExecStartPost":
+				// One that worked is only logged by a systemd that logs all. And
+				// what waits for a program that has failed fails after it.
+				worked := func(code, status int) bool { return code == waitExited && status == 0 }
+				if !worked(code, status) && (r.code == 0 || worked(r.code, r.status)) {
+					r.before, r.beforeCode, r.beforeStatus = c, code, status
+				}
 			}
 		case msgSuccess:
-			r := run(e)
+			r := about(e, id)
 			r.result = "success"
 			if r.ended.IsZero() {
 				r.ended = e.at
 			}
 		case msgFailure:
-			r := run(e)
+			r := about(e, id)
 			if r.result = e.get("UNIT_RESULT"); r.ended.IsZero() {
 				r.ended = e.at
 			}
 		case msgOOM:
-			run(e).oom = true
+			about(e, id).oom = true
 		case msgOOMD:
-			run(e).oomd = true
+			about(e, id).oomd = true
 		case msgRestart:
+			r := about(e, id)
+			r.again = true
 			if n := atoi(e.get("N_RESTARTS")); n > 0 {
-				run(e).restarts = n
+				r.restarts = n
 			}
 		case msgSkipped:
-			if m := skippedFor.FindStringSubmatch(e.message); m != nil {
-				l.skipped = m[1]
+			if e.get("UNIT_RESULT") == "exec-condition" {
+				about(e, id)
+				l.skipped = "its ExecCondition= command said not to start it"
+			} else if why := skipReason(e.message); why != "" {
+				l.skipped = why
 			}
 		case msgNoStart:
-			l.noStart = e.get("JOB_RESULT")
+			l.noStart, l.noStartAt = e.get("JOB_RESULT"), e.at
 		default:
 			switch m := restartCounter.FindStringSubmatch(e.message); {
 			case strings.Contains(e.message, "systemd-oomd killed"):
-				run(e).oomd = true
+				about(e, id).oomd = true
 			case m != nil:
-				run(e).restarts = atoi(m[1])
+				r := about(e, id)
+				r.again, r.restarts = true, atoi(m[1])
 			case strings.Contains(e.message, "Start request repeated too quickly"):
-				run(e).gaveUp = true
+				about(e, id).gaveUp = true
 			default:
 				if m := timedOut.FindStringSubmatch(e.message); m != nil {
-					run(e).timedOut = strings.ToLower(m[1] + m[2])
+					about(e, id).timedOut = strings.ToLower(m[1] + m[2])
 				}
 			}
 		}
@@ -231,6 +294,39 @@ func (u unit) running() bool {
 	return false
 }
 
+// stale reports whether the main process that systemd remembers is of a run
+// before the last start, which then failed before its program ran. Without the
+// journal, nothing else says so. A unit that systemd starts again by itself
+// leaves the failed state for the wait before that, right after its process
+// ended: for one that waits, was stopped then or was started again too often,
+// that process is the last there was, if it ended in the way that systemd gives
+// as the unit's result.
+func (u unit) stale() bool {
+	if u.active != "failed" || u.result == "start-limit-hit" || !u.exited.Before(u.wentUp) {
+		return false
+	}
+	return u.restarts == 0 || u.wentUp.Sub(u.exited) > longStop || !u.endedAs(u.result)
+}
+
+// longStop is about the most that passes between the end of a unit's main
+// process and the wait before its next start: what systemd gives the others, and
+// ExecStopPost=, to end.
+const longStop = 2 * time.Minute
+
+// endedAs reports whether the main process that systemd remembers can be what
+// gave the unit that result.
+func (u unit) endedAs(result string) bool {
+	switch result {
+	case "exit-code":
+		return u.code == waitExited // with 0 too: then its ExecStopPost= failed
+	case "signal":
+		return u.code == waitKilled
+	case "core-dump":
+		return u.code == waitDumped
+	}
+	return true
+}
+
 // ending explains why the unit isn't running; false when it is, or when that
 // can't be told.
 func (u unit) ending() (model.Ending, bool) {
@@ -248,7 +344,8 @@ func (u unit) ending() (model.Ending, bool) {
 		l.skipped, l.noStart = "", ""
 	}
 	thisBoot := l.run != nil && (l.run.boot == u.boot || u.boot == "" || l.run.boot == "")
-	ran := l.run != nil && (!l.run.started.IsZero() || !l.run.ended.IsZero()) || u.pid > 0 && !u.exited.IsZero()
+	never := e // without a run before
+	ran := l.run != nil && (!l.run.started.IsZero() || !l.run.ended.IsZero()) || u.pid > 0 && !u.exited.IsZero() && !u.stale()
 	if ran {
 		u.lastRun(&e, l, thisBoot)
 	}
@@ -258,6 +355,9 @@ func (u unit) ending() (model.Ending, bool) {
 		e.State, e.Disabled = model.EndDisabled, true
 		e.Chain = append(e.Chain, happened("it's masked, so systemd may not start it"))
 	case u.loadError != "":
+		if !thisBoot { // that run has nothing to do with why it isn't running now
+			e = never
+		}
 		e.State = model.EndFailed
 		e.Chain = append(e.Chain, step("systemd", u.managerPID(), "can't load its unit file: "+u.loadError))
 	case l.skipped != "" || len(u.conditions) > 0 && !ran:
@@ -265,13 +365,18 @@ func (u unit) ending() (model.Ending, bool) {
 		if what == "" {
 			what = strings.Join(u.conditions, ", ")
 		}
-		e.Chain = []model.EndStep{happened(what + " isn't met"), step("systemd", u.managerPID(), "skipped it")}
+		if e.EndedAt.IsZero() { // what began is the start that was skipped
+			e = never
+		}
+		e.Chain = []model.EndStep{happened(what), step("systemd", u.managerPID(), "skipped it")}
 		e.State = model.EndNotStarted
 	case l.noStart == "assert":
-		e.State = model.EndFailed
+		e = never
+		e.State, e.EndedAt = model.EndFailed, l.noStartAt
 		e.Chain = []model.EndStep{happened("a check of its unit file (Assert…=) failed"), step("systemd", u.managerPID(), "didn't start it")}
 	case l.noStart == "dependency":
-		e.Chain, e.State = nil, model.EndFailed
+		e = never
+		e.State, e.EndedAt = model.EndFailed, l.noStartAt
 		for _, n := range u.failedNeeds {
 			e.Chain = append(e.Chain, happened(n+", which it needs, failed"))
 		}
@@ -295,8 +400,11 @@ func (u unit) ending() (model.Ending, bool) {
 			}
 		}
 		e.Chain = append(e.Chain, happened("nothing has started it since the system started again"))
-	case !ran && u.silent:
-		return e, false // systemd would know, and the journal has nothing
+	case !ran && (u.silent || u.load == "not-found" && u.active != "failed"):
+		return e, false // systemd would know, or there is no such unit, and the journal has nothing
+	case !ran && u.active == "failed":
+		e.State, e.EndedAt = model.EndFailed, u.wentDown
+		e.Chain = append(e.Chain, step("systemd", u.managerPID(), "couldn't start it"+inBrackets(u.result)))
 	case !ran:
 		e.Chain = append(e.Chain, happened("nothing on record has started it"))
 	}
@@ -331,17 +439,19 @@ func (u unit) lastRun(e *model.Ending, l unitLife, thisBoot bool) {
 	e.StartedAt, e.EndedAt, e.Restarts = r.started, r.ended, r.restarts
 	code, status, result := r.code, r.status, r.result
 	// What systemd remembers counts over the journal, which may have been
-	// cut short; both are about the same run unless the journal's is older.
-	if u.pid > 0 && !u.exited.IsZero() && thisBoot || l.run == nil {
+	// cut short; both are about the same run unless the journal's is older, or
+	// newer: a start that failed before its program ran.
+	newer := !r.began.IsZero() && u.exited.Before(r.began.Add(-clockSteps))
+	if u.pid > 0 && !u.exited.IsZero() && thisBoot && !newer && !u.stale() || l.run == nil {
 		e.PID, e.StartedAt, e.EndedAt = u.pid, u.started, u.exited
 		code, status = u.code, u.status
-		if u.result != "" {
-			result = u.result
+		if u.result != "" && (u.result != "success" || result == "") {
+			result = u.result // `systemctl reset-failed` makes it a success
 		}
 		e.Restarts = max(e.Restarts, u.restarts)
 	}
 	e.Command, e.Cmdline = baseName(u.program), u.cmdline
-	if e.PID == 0 && len(r.output) > 0 && samePID(r.output) {
+	if e.PID == 0 && r.before == "" && len(r.output) > 0 && samePID(r.output) {
 		e.PID = r.output[0].pid()
 	}
 	for _, o := range r.output {
@@ -355,6 +465,7 @@ func (u unit) lastRun(e *model.Ending, l unitLife, thisBoot bool) {
 		name = strings.TrimSuffix(u.name, ".service")
 	}
 
+	tooOften := r.gaveUp || result == "start-limit-hit"
 	killed := u.oomOf(e.PID, e.StartedAt, e.EndedAt, result == "oom-kill")
 	switch {
 	case r.oomd:
@@ -362,7 +473,7 @@ func (u unit) lastRun(e *model.Ending, l unitLife, thisBoot bool) {
 		e.Chain = append(e.Chain, happened("the system was short of memory"), step("systemd-oomd", 0, "killed "+withPID(name, e.PID)))
 	case !r.stopAsked.IsZero():
 		e.State = model.EndStopped
-		if q := lastRequest(u.requests, subject{service: u.name}, r.stopAsked); q != nil {
+		if q := lastRequest(u.requests, subject{service: u.name, also: u.also}, r.stopAsked); q != nil {
 			e.Chain = append(e.Chain, happened(fmt.Sprintf("%s ran %q", q.user, q.command)))
 		}
 		e.Chain = append(e.Chain, step("systemd", u.managerPID(), "stopped it"))
@@ -370,6 +481,10 @@ func (u unit) lastRun(e *model.Ending, l unitLife, thisBoot bool) {
 			e.Chain = append(e.Chain, happened("it didn't stop in time, and was killed"))
 		}
 		setExit(e, code, status)
+		if tooOften { // it was stopped to be started again
+			e.State = model.EndFailed
+			e.Chain = append(e.Chain, step("systemd", u.managerPID(), "didn't start it again, as it was started too often in a short time"))
+		}
 		return
 	case killed != nil || result == "oom-kill":
 		e.State, e.OutOfMemory = model.EndKilled, true
@@ -384,6 +499,29 @@ func (u unit) lastRun(e *model.Ending, l unitLife, thisBoot bool) {
 			e.Chain = append(e.Chain, step(name, e.PID, exitText(status)))
 		} else {
 			e.Chain = append(e.Chain, step(name, e.PID, "was ended by "+e.Signal))
+		}
+	case r.before != "" && result == "timeout":
+		e.State = model.EndFailed
+		what := "ended it"
+		if r.before == "ExecStartPost" && e.PID > 0 {
+			what = "ended " + withPID(name, e.PID)
+		}
+		e.Chain = append(e.Chain, happened("its "+r.before+"= command took too long"), step("systemd", u.managerPID(), what))
+	case r.before != "":
+		e.State = model.EndFailed
+		how := exitText(r.beforeStatus)
+		if r.beforeCode != waitExited {
+			how = "was ended by " + linuxSignal(r.beforeStatus)
+		}
+		e.Chain = append(e.Chain, happened("its "+r.before+"= command "+how))
+		switch {
+		case r.before == "ExecCondition" && (result == "exec-condition" || result == "success"):
+			e.State = model.EndNotStarted
+			e.Chain = append(e.Chain, step("systemd", u.managerPID(), "skipped it"))
+		case r.before == "ExecStartPost" && e.PID > 0:
+			e.Chain = append(e.Chain, step("systemd", u.managerPID(), "ended "+withPID(name, e.PID)))
+		default:
+			e.Chain = append(e.Chain, step("systemd", u.managerPID(), "didn't start it"))
 		}
 	case result == "watchdog":
 		e.State = model.EndKilled
@@ -403,7 +541,7 @@ func (u unit) lastRun(e *model.Ending, l unitLife, thisBoot bool) {
 	if r.oom && !e.OutOfMemory {
 		e.Notes = append(e.Notes, "During that run the kernel killed another process of it for lack of memory")
 	}
-	if r.gaveUp || result == "start-limit-hit" {
+	if tooOften {
 		what := "gave up on starting it again"
 		if e.Restarts > 0 {
 			what = "gave up after " + count(e.Restarts, "restart")
@@ -438,7 +576,7 @@ func (u unit) exitSteps(e *model.Ending, name string, code, status int, result s
 		if e.State = model.EndStopped; e.Signal == "SIGKILL" || result != "success" {
 			e.State = model.EndKilled
 		}
-		if q := lastRequest(u.requests, subject{service: u.name, program: name, pid: e.PID}, e.EndedAt); q != nil {
+		if q := lastRequest(u.requests, subject{service: u.name, also: u.also, program: name, pid: e.PID}, e.EndedAt); q != nil {
 			e.Chain = append(e.Chain, happened(fmt.Sprintf("%s ran %q", q.user, q.command)))
 		} else {
 			e.Notes = append(e.Notes, unknownSender)
@@ -460,14 +598,26 @@ func (u unit) exitSteps(e *model.Ending, name string, code, status int, result s
 			e.Chain = append(e.Chain, step(name, e.PID, "exited with code 0"), step("systemd", u.managerPID(), "counts that as a failure ("+result+")"))
 			break
 		}
+		if result == "success" {
+			e.State = model.EndExited
+			e.Chain = append(e.Chain, step(name, e.PID, exitText(status)), step("systemd", u.managerPID(), "counts that as a success"))
+			break
+		}
 		e.Chain = append(e.Chain, step(name, e.PID, exitText(status)))
 	case result == "" || result == "success":
 		e.State = model.EndStopped
 		e.Chain = append(e.Chain, step("systemd", u.managerPID(), "counts it as finished"))
 	default:
 		e.State = model.EndFailed
-		e.Chain = append(e.Chain, step("systemd", u.managerPID(), "couldn't start it ("+result+")"))
+		e.Chain = append(e.Chain, step("systemd", u.managerPID(), "couldn't start it"+inBrackets(result)))
 	}
+}
+
+func inBrackets(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " (" + s + ")"
 }
 
 // unknownSender is the note for a signal whose sender no record names.

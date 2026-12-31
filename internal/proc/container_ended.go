@@ -2,10 +2,13 @@ package proc
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,16 +25,21 @@ type EndedContainer struct {
 	*model.ContainerMatch
 	// Inspected says that the runtime told the fields below: only the
 	// docker-compatible ones do.
-	Inspected  bool
+	Inspected bool
+	// Exited says that at least the listing gave ExitCode, and EndedAbout when
+	// it ended by its rough word.
+	Exited     bool
+	EndedAbout time.Time
 	ExitCode   int
 	OOMKilled  bool
 	Stopped    bool      // somebody asked the runtime to stop it, which only Podman notes
-	Error      string    // why it couldn't be started
+	Error      string    // why the last start of it failed; what else there is, is of a run before that
 	FinishedAt time.Time // zero for one that never ran
 	Memory     int64     // its memory limit in bytes, 0 for none
 	HostPorts  []int     // the host's ports it publishes when it runs
 
-	bin string
+	bin   string
+	limit time.Duration // how long its logs may take, zero for runtimeQueryTimeout
 }
 
 // endedInspect is the part of an inspect document that EndedContainer needs
@@ -157,11 +165,11 @@ func EndedContainers(query string, exact bool) ([]EndedContainer, error) {
 	for _, c := range l.matches {
 		if q == "" || matchContainer(c, q, exact) {
 			own := *c // inspectEnded changes it
-			out = append(out, EndedContainer{ContainerMatch: &own, bin: binOf(c.Runtime)})
+			out = append(out, EndedContainer{ContainerMatch: &own, bin: binOf(c.Runtime), limit: detailLimit()})
 		}
 	}
-	inspectEnded(out)
-	return out, l.err
+	out, err := inspectEnded(out)
+	return out, unanswered(l.err, err)
 }
 
 // KnownContainers lists the containers that are up, as ListAllContainers does,
@@ -206,11 +214,11 @@ func listEnded() endedListing {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if listingsBy.Load() != nil {
-				if all, ok := fullListings.all(bin); ok {
-					found[i] = all
-					return
-				}
+			// A lookup of a container has just listed them all, and a busy runtime
+			// may not answer a second time.
+			if all, ok := fullListings.all(bin); ok {
+				found[i] = all
+				return
 			}
 			found[i], errs[i] = keptListing(bin)
 		}()
@@ -234,9 +242,43 @@ func listEnded() endedListing {
 	return endedListing{dedupeContainers(append(matches, others...)), unanswered(errs...)}
 }
 
+// askedInVain is when a command about containers that aren't up last took more
+// time than it had, by runtime. That one isn't asked again right after, for the
+// next name or container.
+var askedInVain struct {
+	sync.Mutex
+	at map[string]time.Time
+}
+
+// inVain reports whether bin has just taken too long, and with now that it has.
+func inVain(bin string, now bool) bool {
+	askedInVain.Lock()
+	defer askedInVain.Unlock()
+	if now {
+		if askedInVain.at == nil {
+			askedInVain.at = map[string]time.Time{}
+		}
+		askedInVain.at[bin] = time.Now()
+	}
+	at, ok := askedInVain.at[bin]
+	return ok && batch.Fresh(at, 2*runtimeQueryTimeout)
+}
+
+// detailLimit is how long a runtime may take to tell more of what it listed:
+// in a lookup that doesn't wait for slow ones (ListingsWithin) about as long as
+// for the listing, which has used up its own time.
+func detailLimit() time.Duration {
+	if l := listingsBy.Load(); l != nil {
+		return min(runtimeQueryTimeout, max(l.within, 2*time.Second))
+	}
+	return runtimeQueryTimeout
+}
+
 // inspectEnded fills in what the runtimes' inspect tells, with one call for
-// the containers of each store.
-func inspectEnded(list []EndedContainer) {
+// the containers of each store. The error is a RuntimeTimeoutError when some
+// runtime took too long: then its listing's few words are all there is. One that
+// was removed since it was listed is left out.
+func inspectEnded(list []EndedContainer) ([]EndedContainer, error) {
 	type store struct {
 		bin string
 		uid int
@@ -257,8 +299,15 @@ func inspectEnded(list []EndedContainer) {
 		ids[s] = append(ids[s], e.ID)
 	}
 	docs := map[string]endedInspect{}
+	removed := map[string]bool{}
+	limit := detailLimit()
+	var errs []error
 	for _, s := range stores {
-		ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+		if inVain(s.bin, false) {
+			errs = append(errs, &RuntimeTimeoutError{Runtimes: []string{dockerLikeRuntimeLabels[s.bin]}, Within: limit})
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		args := append([]string{"inspect", "--type", "container", "--format", "{{json .}}"}, ids[s]...)
 		cmd := runtimeCommand(ctx, s.bin, args...)
 		if s.uid >= 0 {
@@ -266,12 +315,23 @@ func inspectEnded(list []EndedContainer) {
 		}
 		if cmd != nil {
 			// One that is removed meanwhile fails its part only.
-			data, _ := runtimeOutput(cmd)
+			data, err := runtimeOutput(cmd)
+			if failed, ok := errors.AsType[*exec.ExitError](err); ok {
+				for line := range strings.Lines(strings.ToLower(string(failed.Stderr))) {
+					for _, id := range ids[s] {
+						removed[id] = removed[id] || strings.Contains(line, "no such") && strings.Contains(line, strings.ToLower(id))
+					}
+				}
+			}
 			for line := range bytes.Lines(data) {
 				var d endedInspect
 				if json.Unmarshal(line, &d) == nil && json.Unmarshal(line, &d.containerInspect) == nil && d.ID != "" {
 					docs[d.ID] = d
 				}
+			}
+			if ctx.Err() != nil {
+				inVain(s.bin, true)
+				errs = append(errs, &RuntimeTimeoutError{Runtimes: []string{dockerLikeRuntimeLabels[s.bin]}, Within: limit})
 			}
 		}
 		cancel()
@@ -286,7 +346,54 @@ func inspectEnded(list []EndedContainer) {
 				list[i].apply(d)
 			}
 		}
+		if !list[i].Inspected {
+			list[i].applyStatus(time.Now())
+		}
 	}
+	list = slices.DeleteFunc(list, func(e EndedContainer) bool { return !e.Inspected && removed[e.ID] })
+	return list, unanswered(errs...)
+}
+
+// exitedStatus is the listing's word on a container that ran: "Exited (1) 5
+// minutes ago".
+var exitedStatus = regexp.MustCompile(`^Exited \((\d+)\)(?: (.+) ago)?`)
+
+// applyStatus takes from the listing what it has of how the container ended.
+func (e *EndedContainer) applyStatus(now time.Time) {
+	m := exitedStatus.FindStringSubmatch(e.Status)
+	if m == nil {
+		return
+	}
+	code, err := strconv.Atoi(m[1])
+	if err != nil {
+		return
+	}
+	e.Exited, e.ExitCode = true, code
+	if ago, ok := spokenTime(m[2]); ok {
+		e.EndedAbout = now.Add(-ago)
+	}
+}
+
+// spokenTime is a time in the runtimes' words: "5 minutes", "About an hour",
+// "Less than a second". It is the least that they can mean: hours are rounded to
+// the nearest, the others down.
+func spokenTime(s string) (time.Duration, bool) {
+	units := map[string]time.Duration{"second": time.Second, "minute": time.Minute, "hour": time.Hour, "day": 24 * time.Hour,
+		"week": 7 * 24 * time.Hour, "month": 30 * 24 * time.Hour, "year": 365 * 24 * time.Hour}
+	f := strings.Fields(s)
+	if len(f) < 2 {
+		return 0, false
+	}
+	unit, ok := units[strings.TrimSuffix(f[len(f)-1], "s")]
+	n := 1
+	if v, err := strconv.Atoi(f[len(f)-2]); err == nil {
+		n = v
+	}
+	d := time.Duration(n) * unit
+	if unit == time.Hour && n > 1 {
+		d -= unit / 2
+	}
+	return d, ok
 }
 
 func (e *EndedContainer) apply(d endedInspect) {
@@ -309,10 +416,14 @@ func (e *EndedContainer) apply(d endedInspect) {
 	slices.Sort(e.HostPorts)
 }
 
-// LastOutput is the last n lines the container wrote, stdout and stderr as
-// they came.
+// LastOutput is the last n lines the container wrote in its last run, stdout
+// and stderr as they came.
 func (e EndedContainer) LastOutput(n int) []string {
-	return e.logs("--tail", strconv.Itoa(n))
+	if e.StartedAt.IsZero() || !e.FinishedAt.After(e.StartedAt) {
+		return e.logs("--tail", strconv.Itoa(n))
+	}
+	lines := e.OutputBetween(e.StartedAt.Add(-time.Second), e.FinishedAt.Add(5*time.Second))
+	return lines[max(len(lines)-n, 0):]
 }
 
 // OutputBetween is what the container wrote between two times, as far as its
@@ -336,10 +447,10 @@ func linesBetween(lines []string, from, to time.Time) []string {
 
 // logs runs the runtime's logs command and splits what it prints into lines.
 func (e EndedContainer) logs(args ...string) []string {
-	if e.bin == "" || e.LogsCommand() == "" {
+	if e.bin == "" || e.LogsCommand() == "" || inVain(e.bin, false) {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(e.limit, runtimeQueryTimeout))
 	defer cancel()
 	cmd := e.command(ctx, append(append([]string{"logs"}, args...), e.ID)...)
 	if cmd == nil {
@@ -349,6 +460,9 @@ func (e EndedContainer) logs(args ...string) []string {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = time.Second
 	if cmd.Run() != nil {
+		if ctx.Err() != nil {
+			inVain(e.bin, true)
+		}
 		return nil
 	}
 	return strings.Split(out.String(), "\n")

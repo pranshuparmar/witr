@@ -572,3 +572,79 @@ func TestWithoutAsking(t *testing.T) {
 		}
 	}
 }
+
+// Of a runtime that lists its containers but takes too long to tell more, the
+// listing says how they ended, and it's named; it isn't asked again right after.
+func TestEndedContainersNotInspected(t *testing.T) {
+	old, oldRuntimes, oldTimeout, oldDelay := listWithStopped, registeredRuntimes, runtimeQueryTimeout, runtimeWaitDelay
+	forget := func() { askedInVain.Lock(); askedInVain.at = nil; askedInVain.Unlock(); batch.Expire() }
+	t.Cleanup(func() {
+		listWithStopped, registeredRuntimes, runtimeQueryTimeout, runtimeWaitDelay = old, oldRuntimes, oldTimeout, oldDelay
+		forget()
+	})
+	forget()
+	dir := fakeRuntime(t, "docker", `echo "$1" >> "$0.asked"; exec sleep 60`)
+	registeredRuntimes, runtimeQueryTimeout, runtimeWaitDelay = nil, 2*time.Second, 100*time.Millisecond
+	id := strings.Repeat("ab", 32)
+	listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+		if bin != "docker" {
+			return nil, nil
+		}
+		return []*model.ContainerMatch{{ID: id, Runtime: "docker", Name: "web", State: "exited", Status: "Exited (3) 5 minutes ago"}}, nil
+	}
+	for range 2 {
+		list, err := EndedContainers("web", false)
+		if len(list) != 1 || list[0].Inspected || !list[0].Exited || list[0].ExitCode != 3 || time.Since(list[0].EndedAbout).Round(time.Minute) != 5*time.Minute {
+			t.Fatalf("%+v", list)
+		}
+		if _, slow := errors.AsType[*RuntimeTimeoutError](err); !slow || !strings.HasPrefix(err.Error(), "docker didn't answer within ") {
+			t.Errorf("error: %v", err)
+		}
+	}
+	if asked, _ := os.ReadFile(filepath.Join(dir, "docker.asked")); string(asked) != "inspect\n" {
+		t.Errorf("asked for %q, want one inspect", asked)
+	}
+}
+
+// A container that was removed since it was listed isn't one that ended.
+func TestEndedContainersRemoved(t *testing.T) {
+	patient(t)
+	old, oldRuntimes := listWithStopped, registeredRuntimes
+	t.Cleanup(func() { listWithStopped, registeredRuntimes = old, oldRuntimes; batch.Expire() })
+	batch.Expire()
+	gone, there := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	fakeRuntime(t, "docker", `echo '{"Id":"`+there+`","State":{"ExitCode":3}}'; echo "Error response from daemon: No such container: `+gone+`" >&2; exit 1`)
+	registeredRuntimes = nil
+	listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+		if bin != "docker" {
+			return nil, nil
+		}
+		return []*model.ContainerMatch{{ID: gone, Runtime: "docker", Name: "old", State: "exited", Status: "Exited (1) 5 minutes ago"},
+			{ID: there, Runtime: "docker", Name: "web", State: "exited", Status: "Exited (3) 5 minutes ago"}}, nil
+	}
+	if list, err := EndedContainers("", false); err != nil || len(list) != 1 || list[0].Name != "web" || !list[0].Inspected {
+		t.Errorf("%+v, %v", list, err)
+	}
+}
+
+// A container's last output is that of its last run: its runtime keeps what the
+// runs before wrote in the same log.
+func TestLastOutputOfTheLastRun(t *testing.T) {
+	patient(t)
+	batch.Expire()
+	dir := fakeRuntime(t, "docker", `echo "$*" >> "$0.asked"
+case "$*" in
+*--timestamps*) printf '%s\n' "2026-12-24T09:00:00Z before" "2026-12-24T10:00:01.5Z one" "2026-12-24T10:00:02Z two" "2026-12-24T10:00:03Z three" "2026-12-24T11:00:00Z after" ;;
+*) echo all ;;
+esac`)
+	c := EndedContainer{bin: "docker", ContainerMatch: &model.ContainerMatch{LogDriver: "json-file", ID: strings.Repeat("ab", 32), Name: "web", Runtime: "docker",
+		StartedAt: time.Date(2026, 12, 24, 10, 0, 1, 0, time.UTC)}, FinishedAt: time.Date(2026, 12, 24, 10, 0, 3, 0, time.UTC)}
+	if got := strings.Join(c.LastOutput(2), "|"); got != "two|three" {
+		asked, _ := os.ReadFile(filepath.Join(dir, "docker.asked"))
+		t.Errorf("last output %q; asked for %s", got, asked)
+	}
+	c.StartedAt = time.Time{} // its runtime doesn't say when it ran
+	if got := c.LastOutput(2); len(got) == 0 || got[0] != "all" {
+		t.Errorf("without times: %q", got)
+	}
+}

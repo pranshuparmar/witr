@@ -12,8 +12,9 @@ type JobRun struct {
 	PID     int
 	Program string
 	Start   time.Time // zero when the log begins after it
+	Seen    time.Time // of such a run, when the log first has it before its end
 	Because string    // launchd's reason for starting it
-	Exit    *LogEntry // nil while it runs, or when the system went down first
+	Exit    *LogEntry // nil while it runs, or when the system went down first; a LogReason when launchd has only that
 	Reason  *LogEntry // the system's own reason for ending it
 	Stop    *LogEntry // the request to stop it that came before the end
 	// Instance says that launchd started it beside the job, under a label of
@@ -49,8 +50,7 @@ type JobHistory struct {
 	// nil once it has started, or was enabled, again.
 	Unload  *LogEntry
 	Disable *LogEntry
-	Removed time.Time // when it stopped being loaded
-	Failed  int       // how many runs in a row ended badly, the last included
+	Failed  int // how many runs in a row ended badly, the last included
 	// Throttled is how long launchd holds the next start back.
 	Throttled time.Duration
 }
@@ -77,38 +77,61 @@ func Histories(entries []LogEntry) map[string]*JobHistory {
 	return jobs
 }
 
+// OtherDomain is a user's other domain: user/501 for gui/501, and the other way
+// round. "" for a domain that isn't a user's.
+func OtherDomain(domain string) string {
+	switch kind, id, _ := strings.Cut(domain, "/"); kind {
+	case "gui":
+		return "user/" + id
+	case "user":
+		return "gui/" + id
+	}
+	return ""
+}
+
+// LastDisable is the last request to disable the job label in domain, nil for
+// none on record. launchd has one list of what is disabled for both domains of
+// a user, and logs the one that was named.
+func LastDisable(jobs map[string]*JobHistory, domain, label string) *LogEntry {
+	var last *LogEntry
+	for _, d := range []string{domain, OtherDomain(domain)} {
+		if h := jobs[d+"/"+CleanLabel(label)]; h != nil && h.Disable != nil && (last == nil || h.Disable.At.After(last.At)) {
+			last = h.Disable
+		}
+	}
+	return last
+}
+
 func (h *JobHistory) add(e *LogEntry) {
 	switch e.Kind {
 	case LogSpawned:
 		h.Runs = append(h.Runs, JobRun{PID: e.PID, Program: e.Program, Start: e.At, Because: e.Because, Instance: isInstance(e.Label)})
 		h.trim(isInstance(e.Label), false)
-		h.Unload, h.Removed, h.Throttled = nil, time.Time{}, 0
+		h.Unload, h.Throttled = nil, 0
 	case LogExited:
+		for i := range h.Runs { // the reason of the same end came first
+			if r := &h.Runs[i]; r.PID == e.PID && r.Exit != nil && r.Exit.Kind == LogReason && e.At.Sub(r.Exit.At) < stopWait {
+				r.Exit = e
+				return
+			}
+		}
 		r := h.run(e.PID)
 		if r == nil {
 			h.Runs = append(h.Runs, JobRun{PID: e.PID, Instance: isInstance(e.Label)})
 			r = &h.Runs[len(h.Runs)-1]
 		}
-		r.Exit = e
-		if r.Stop != nil && !r.Stop.ends(e) {
-			r.Stop = nil
-		}
-		if r.Stop == nil && (e.Signal != "" || e.Code != 0) {
-			h.Failed++
-		} else {
-			h.Failed = 0
-		}
-		h.trim(r.Instance, true)
+		h.end(r, e)
 	case LogReason:
-		if r := h.run(e.PID); r != nil {
+		if r := h.ending(e); r != nil {
 			r.Reason = e
+			h.end(r, e.exit())
 		}
 	case LogStopped:
-		if r := h.run(e.PID); r != nil {
+		if r := h.ending(e); r != nil {
 			r.Stop = e
 		}
 		if e.Unloads {
-			h.Unload = e
+			h.Unload, h.Throttled = e, 0
 		}
 	case LogDisabled:
 		h.Disable = e
@@ -117,8 +140,39 @@ func (h *JobHistory) add(e *LogEntry) {
 	case LogThrottled:
 		h.Throttled = e.Wait
 	case LogRemoved:
-		h.Removed = e.At
+		h.Throttled = 0
 	}
+}
+
+// end puts e, how r ended, into it.
+func (h *JobHistory) end(r *JobRun, e *LogEntry) {
+	r.Exit = e
+	if r.Stop != nil && !r.Stop.ends(e) {
+		r.Stop = nil
+	}
+	if r.Stop == nil && (e.Signal != "" || e.Code != 0) {
+		h.Failed++
+	} else {
+		h.Failed = 0
+	}
+	h.trim(r.Instance, true)
+}
+
+// ending is the run that e, an entry about how a process of the job is to end,
+// is about: one that the log began after, too. nil for an entry that has no
+// PID, or that of a run whose end the log already has.
+func (h *JobHistory) ending(e *LogEntry) *JobRun {
+	if r := h.run(e.PID); r != nil || e.PID <= 0 {
+		return r
+	}
+	for _, r := range h.Runs {
+		if r.PID == e.PID && e.At.Sub(r.EndedAt()) < stopWait {
+			return nil
+		}
+	}
+	h.Runs = append(h.Runs, JobRun{PID: e.PID, Seen: e.At, Instance: isInstance(e.Label)})
+	h.trim(isInstance(e.Label), false)
+	return h.run(e.PID)
 }
 
 // stopWait is how long a job may take to end after it was asked to: launchd
@@ -194,7 +248,7 @@ func (h *JobHistory) Last(booted time.Time) *JobRun {
 	var last *JobRun
 	for i := range h.Runs {
 		r := &h.Runs[i]
-		if r.Exit == nil && !r.Start.Before(booted) {
+		if r.Exit == nil && !r.at().Before(booted) {
 			continue
 		}
 		if last == nil || !r.at().Before(last.at()) {
@@ -205,8 +259,11 @@ func (h *JobHistory) Last(booted time.Time) *JobRun {
 }
 
 func (r *JobRun) at() time.Time {
-	if r.Exit != nil {
+	switch {
+	case r.Exit != nil:
 		return r.Exit.At
+	case r.Start.IsZero():
+		return r.Seen
 	}
 	return r.Start
 }
@@ -217,7 +274,7 @@ func (h *JobHistory) Running(booted time.Time) int {
 	seen := map[bool]int{}
 	for i := len(h.Runs) - 1; i >= 0; i-- {
 		r := h.Runs[i]
-		if seen[r.Instance]++; seen[r.Instance] <= maxRuns && r.Exit == nil && !r.Start.Before(booted) {
+		if seen[r.Instance]++; seen[r.Instance] <= maxRuns && r.Exit == nil && !r.at().Before(booted) {
 			return r.PID
 		}
 	}
@@ -278,6 +335,7 @@ type JobState struct {
 	Runs      int
 	Code      int    // the last exit code, when Exited and Signal is ""
 	Signal    string // the last run's signal, "SIGKILL"
+	Reason    string // the kind of the system's reason for ending it, "OS_REASON_DYLD", which launchd has in place of a signal
 	Exited    bool   // launchd knows how the last run ended
 	Throttled bool   // its next start is held back
 }
@@ -286,6 +344,9 @@ type JobState struct {
 // entry of its log, says. It remembers a signal or an exit code, never both.
 func (st JobState) EndedAs(x *LogEntry) bool {
 	if !st.Exited || x == nil {
+		return false
+	}
+	if st.Reason != "" && x.Kind == LogReason && x.Because != st.Reason {
 		return false
 	}
 	return x.Signal == st.Signal && (x.Signal != "" || x.Code == st.Code)
@@ -318,6 +379,9 @@ func parseJobState(out string) JobState {
 			if code, err := strconv.Atoi(n); err == nil {
 				st.Code, st.Exited = code, true
 			}
+		case "last exit reason": // "OS_REASON_DYLD"
+			st.Reason, _, _ = strings.Cut(v, " ")
+			st.Signal, st.Exited = reasonSignal(st.Reason), true
 		case "last terminating signal": // "Killed: 9"
 			_, n, ok := cutLast(v, ": ")
 			if sig, err := strconv.Atoi(n); ok && err == nil {

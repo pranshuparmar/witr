@@ -346,6 +346,34 @@ func TestStateUnavailable(t *testing.T) {
 	}
 }
 
+// The next question of witr mcp doesn't go by what an earlier one read, in a run
+// or not: the job may have been unloaded since, and launchctl may answer again.
+func TestStateOfAnEarlierQuestion(t *testing.T) {
+	reads := fakeState(t, sampleState(), nil)
+	if Adopted(900); CoalitionJob(900) == nil || *reads != 1 {
+		t.Fatalf("no job for one in Safari's coalition, after %d reads", *reads)
+	}
+	old := dumpState
+	dumpState = func() (string, error) { *reads++; return "", errors.New("exit status 1") }
+	batch.Expire()
+	end := batch.Begin()
+	for range 2 {
+		if info := CoalitionJob(900); info != nil || Adopted(900) {
+			t.Errorf("goes by the earlier question's state: %+v", info)
+		}
+	}
+	end()
+	if *reads != 2 {
+		t.Errorf("read launchd's state %d times by the second question, want 2", *reads)
+	}
+	dumpState = old
+	batch.Expire()
+	defer batch.Begin()()
+	if CoalitionJob(900) == nil || *reads != 3 {
+		t.Errorf("still goes by launchctl's failure of an earlier question, after %d reads", *reads)
+	}
+}
+
 // A run that read the state asks launchctl nothing else, and a process that
 // started since is looked up the ordinary way.
 func TestStateInRun(t *testing.T) {

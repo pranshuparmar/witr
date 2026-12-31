@@ -26,8 +26,13 @@ func TestMatchName(t *testing.T) {
 		{"python", "python3.12", false, matchExact},
 		{"python", "python3.12", true, matchNone},
 		{"dash", "com.example.dash", false, matchWord},
+		{"1000", "user@1000", false, matchNone}, // a PID, more likely
+		{"1000", "1000", false, matchExact},
 		{"nginx", "apache", false, matchNone},
 		{"", "apache", false, matchNone},
+		{"/", "docker.io/library/alpine", false, matchNone},
+		{"./", "docker.io/library/alpine", false, matchNone},
+		{"/", "/", false, matchExact},
 	}
 	for _, tt := range tests {
 		if got := matchName(tt.query, tt.name, tt.exact); got != tt.want {
@@ -129,6 +134,13 @@ func TestResultsWithContainers(t *testing.T) {
 	if len(got.found) != 2 || got.found[0].Name != "other" || got.found[1].Name != "web" {
 		t.Errorf("%+v", got.found)
 	}
+	// LXC's containers have only names, which other things can hold.
+	web := found{container: "web", Ending: model.Ending{Name: "web", State: model.EndFailed}}
+	nginx := found{Ending: model.Ending{Name: "nginx", State: model.EndKilled, Under: "my-web.service"}}
+	inside := found{inside: "web", Ending: model.Ending{Name: "sh", State: model.EndKilled}}
+	if got := (results{found: []found{nginx, inside}}).with(results{found: []found{web}}); len(got.found) != 2 || got.found[0].Name != "nginx" {
+		t.Errorf("of LXC's web: %+v", got.found)
+	}
 }
 
 func TestObstacle(t *testing.T) {
@@ -175,7 +187,15 @@ func TestObstacle(t *testing.T) {
 			t.Errorf("an obstacle of %s: %s", name, chainText(e.Chain))
 		}
 	}
-	e := model.Ending{State: model.EndFailed, OutputMixed: true, LastOutput: []string{"no such file", taken}}
+	e := model.Ending{State: model.EndFailed, OutputGap: true, LastOutput: []string{taken, "served a page", "fatal: lost the database"}}
+	if addObstacle(&e); len(e.Chain) != 0 {
+		t.Errorf("an obstacle that it got over: %s", chainText(e.Chain))
+	}
+	e = model.Ending{State: model.EndFailed, OutputGap: true, LastOutput: []string{taken, "\tat a.b(C.java:1)", "\tat a.c(C.java:2)"}}
+	if addObstacle(&e); len(e.Chain) != 1 {
+		t.Error("what is above a long trace doesn't count")
+	}
+	e = model.Ending{State: model.EndFailed, OutputMixed: true, LastOutput: []string{"no such file", taken}}
 	if addObstacle(&e); len(e.Chain) != 1 {
 		t.Error("the last line of a file that earlier runs share isn't believed")
 	}
@@ -258,5 +278,22 @@ func TestRunningAgain(t *testing.T) {
 	}
 	if programOf(model.Ending{Name: "webd", Cmdline: "webd -a"}) != programOf(model.Ending{Name: "webd", Cmdline: "webd -b"}) {
 		t.Error("two crashes of one program count as two programs")
+	}
+}
+
+// The kernel's messages have only the start of a long name.
+func TestRunningAgainUnderACutName(t *testing.T) {
+	old := nameCut
+	t.Cleanup(func() { nameCut = old })
+	nameCut = 15
+	ended := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	now := runningNow([]model.Process{{Command: "prometheus-node-exporter", StartedAt: ended.Add(time.Minute)}, {Command: "app", StartedAt: ended.Add(time.Minute)}})
+	for name, want := range map[string]bool{"prometheus-node": true, "prometheus-nod": false, "prometheus-xode": false, "app": true} {
+		if again, _ := now.again(name, "", ended); again != want {
+			t.Errorf("again(%q) = %v", name, again)
+		}
+	}
+	if !cutName("Prometheus-node", "prometheus-node-exporter") || cutName("prometheus-node", "prometheus-node") || cutName("prometheus", "prometheus-node") {
+		t.Error("cutName")
 	}
 }

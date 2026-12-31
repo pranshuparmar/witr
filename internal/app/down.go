@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -59,7 +60,22 @@ func downArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
-	return downFailed(cmd, fmt.Errorf("witr down takes no names; run witr %s for why it isn't running", strings.Join(args, " ")))
+	return downFailed(cmd, fmt.Errorf("witr down takes no names; run witr %s for why it isn't running", namesAsTyped(cmd.Root(), args)))
+}
+
+// namesAsTyped is how names are typed after witr, so that none is taken for a
+// command of its own or for an option.
+func namesAsTyped(root *cobra.Command, names []string) string {
+	words := make([]string, len(names))
+	dashes := slices.ContainsFunc(root.Commands(), func(c *cobra.Command) bool { return c.Name() == names[0] || c.HasAlias(names[0]) })
+	for i, n := range names {
+		words[i] = output.ShellQuote(n)
+		dashes = dashes || strings.HasPrefix(n, "-")
+	}
+	if dashes {
+		words = append([]string{"--"}, words...)
+	}
+	return strings.Join(words, " ")
 }
 
 // downFailed ends a run whose command line witr can't use. With --json,
@@ -111,7 +127,7 @@ func runDown(cmd *cobra.Command, _ []string) error {
 	if err := setUpColor(cmd); err != nil {
 		return downFailed(cmd, err)
 	}
-	report := model.DownReport{CapturedAt: time.Now(), Version: version, BootedAt: procpkg.BootTime()}
+	report := model.DownReport{CapturedAt: time.Now(), Version: version, BootedAt: ending.BootTime()}
 	report.Hostname, _ = os.Hostname()
 	report.Since = report.BootedAt
 	if s, _ := cmd.Flags().GetString("since"); cmd.Flags().Changed("since") {
@@ -126,6 +142,13 @@ func runDown(cmd *cobra.Command, _ []string) error {
 	defer end()
 	found := findDown(report.Since)
 	report.Down, report.Notes = found.Endings, found.Notes
+	if report.BootedAt.Year() < 2001 { // a board without a clock starts in 1970
+		booted := procpkg.BootTime()
+		if report.Since.Equal(report.BootedAt) {
+			report.Since = booted
+		}
+		report.BootedAt = booted
+	}
 
 	outw := cmd.OutOrStdout()
 	switch {

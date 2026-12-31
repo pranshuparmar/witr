@@ -33,14 +33,7 @@ func brewServices(folders ...string) []string {
 	return out
 }
 
-// lastPart is what a job's label ends with: db of com.example.db. A Homebrew
-// formula's name is whole, as it can have dots: mysql@8.4.
-func lastPart(label string) string {
-	if formula := launchd.BrewFormula(label); formula != "" {
-		return formula
-	}
-	return label[strings.LastIndexByte(label, '.')+1:]
-}
+func lastPart(label string) string { return launchd.LastPart(label) }
 
 // jobNames are what a search takes for the names of the job labelled label,
 // which runs program. The other label that a Homebrew service can have counts
@@ -75,7 +68,8 @@ type job struct {
 	state         launchd.JobState
 	history       *launchd.JobHistory // nil when the log has nothing of it
 	disabled      bool
-	crash         *crash // of its last run
+	disable       *launchd.LogEntry // the request to disable it, nil when the log has none
+	crash         *crash            // of its last run
 	killed        *memoryKill
 	booted        time.Time
 }
@@ -139,12 +133,16 @@ func (j job) ending() (model.Ending, bool) {
 	}
 
 	switch {
-	case h.Throttled > 0 && j.state.Loaded && e.State.Bad():
+	case h.Throttled > 0 && j.state.Throttled && e.State.Bad():
 		e.State, e.Restarts = model.EndRestarting, max(j.state.Runs-1, h.Failed-1, 0)
 		e.Chain = append(e.Chain, step("launchd", 1, "waits before it starts it again: up to "+spell(h.Throttled)))
 	case j.state.Loaded && !j.disabled:
-		if run == nil && !j.state.Exited {
+		switch {
+		case j.state.Exited:
+		case run == nil:
 			e.Chain = append(e.Chain, happened("nothing has started it yet"))
+		case run.Stop != nil && run.Stop.Unloads:
+			e.Chain = append(e.Chain, happened("it has been loaded again since, but nothing has started it"))
 		}
 		return noted(e, logged), true
 	}
@@ -157,9 +155,9 @@ func (j job) ending() (model.Ending, bool) {
 		logged = true
 	}
 	if j.disabled {
-		if h.Disable != nil {
-			e.Chain = append(e.Chain, callerSteps(h.Disable.By, "disabled it")...)
-			logged = logged || len(h.Disable.By) > 0
+		if j.disable != nil {
+			e.Chain = append(e.Chain, callerSteps(j.disable.By, "disabled it")...)
+			logged = logged || len(j.disable.By) > 0
 		} else {
 			e.Chain = append(e.Chain, happened("it's disabled in launchd"))
 		}
@@ -224,7 +222,7 @@ func (j job) macOSOwn() bool {
 // begin at since.
 func (j job) doubt(e model.Ending, since time.Time, whole func() *launchd.JobHistory) string {
 	st := j.state
-	badly, how := st.Signal == "SIGKILL" || ownFault(st.Signal), "ended by "+st.Signal
+	badly, how := (st.Signal == "SIGKILL" || ownFault(st.Signal)) && st.Reason != doneWith, "ended by "+st.Signal
 	if st.Signal == "" {
 		badly, how = st.Code != 0, exitText(st.Code)
 	}
@@ -315,7 +313,11 @@ func sender(x *launchd.LogEntry) launchd.LogCaller {
 func (j job) bySignal(e *model.Ending, run *launchd.JobRun, name string) {
 	x := run.Exit
 	by := sender(x)
-	switch reason := reasonText(run.Reason); {
+	reason := reasonText(run.Reason)
+	switch {
+	case j.crash == nil && reason != "" && ownFault(x.Signal): // over what its libraries found
+		e.State = model.EndCrashed
+		e.Chain = append(e.Chain, happened(reason), step(name, run.PID, "crashed with "+x.Signal))
 	case j.crash != nil, ownFault(x.Signal) && (by.PID == run.PID || by.PID == 0 || by.Name == "exc handler"):
 		e.State = model.EndCrashed
 		if j.crash != nil {
@@ -328,7 +330,7 @@ func (j job) bySignal(e *model.Ending, run *launchd.JobRun, name string) {
 		e.State = model.EndStopped
 		e.Chain = append(e.Chain, happened("the process it ran for exited"), step(name, run.PID, "ended with it"))
 	case reason != "":
-		if e.State = model.EndKilled; reason == wasIdle {
+		if e.State = model.EndKilled; reason == wasIdle || reasonKind(run.Reason) == doneWith {
 			e.State = model.EndStopped
 		}
 		e.Chain = append(e.Chain, happened(reason), step("macOS", 0, "ended "+withPID(name, run.PID)))
@@ -357,12 +359,18 @@ func (j job) lastExit(e *model.Ending) {
 	if name == "" {
 		name = e.Name
 	}
+	why := reasonText(&launchd.LogEntry{Because: j.state.Reason})
+	if why != "" {
+		e.Chain = append(e.Chain, happened(why))
+	}
 	switch {
 	case ownFault(j.state.Signal):
 		e.State, e.Signal = model.EndCrashed, j.state.Signal
 		e.Chain = append(e.Chain, step(name, 0, "crashed with "+e.Signal))
 	case j.state.Signal != "":
-		e.State, e.Signal = model.EndStopped, j.state.Signal
+		if e.State, e.Signal = model.EndStopped, j.state.Signal; why != "" && j.state.Reason != doneWith {
+			e.State = model.EndKilled
+		}
 		e.Chain = append(e.Chain, step(name, 0, "ended by "+e.Signal))
 	case j.state.Code == 0:
 		e.State, e.ExitCode = model.EndExited, ptr(0)
@@ -373,6 +381,15 @@ func (j job) lastExit(e *model.Ending) {
 	}
 }
 
+// doneWith is the kind of RunningBoard's reasons: macOS ends the processes that
+// it started for a task, or for an app, that way as a matter of course.
+const doneWith = "OS_REASON_RUNNINGBOARD"
+
+func reasonKind(r *launchd.LogEntry) string {
+	kind, _, _ := strings.Cut(r.Because, " ")
+	return kind
+}
+
 // reasonText puts the reason the system gives for ending a process into
 // words, "" for one that says no more than the signal does. launchd logs it
 // as "OS_REASON_JETSAM | <…>".
@@ -380,8 +397,14 @@ func reasonText(r *launchd.LogEntry) string {
 	if r == nil {
 		return ""
 	}
-	kind, _, _ := strings.Cut(r.Because, " ")
-	switch kind {
+	switch reasonKind(r) {
+	case doneWith:
+		_, why, _ := strings.Cut(r.Because, "explanation:")
+		why, _, _ = strings.Cut(why, " reportType:")
+		if why = strings.Trim(why, " >."); why == "" {
+			why = "macOS's RunningBoard, which manages apps, was done with it"
+		}
+		return why
 	case "OS_REASON_JETSAM":
 		return memoryReason(r.Code)
 	case "OS_REASON_CODESIGNING":

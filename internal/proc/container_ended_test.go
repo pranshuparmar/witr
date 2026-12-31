@@ -160,9 +160,10 @@ func TestEndedContainersInTime(t *testing.T) {
 	if n := asked.Load(); n != 3 {
 		t.Errorf("the runtimes were asked %d times, want once each", n)
 	}
-	// A lookup with all the time there is asks them.
-	if _, err := EndedContainers("web", false); err == nil || asked.Load() != 6 {
-		t.Errorf("without a limit: %v, asked %d times", err, asked.Load())
+	// A lookup with all the time there is asks the one that didn't answer again;
+	// the others' listings are of this moment.
+	if list, err := EndedContainers("web", false); err == nil || len(list) != 1 || asked.Load() != 4 {
+		t.Errorf("without a limit: %v, %v, asked %d times", list, err, asked.Load())
 	}
 }
 
@@ -266,5 +267,32 @@ func TestCgroupContainer(t *testing.T) {
 		if got := CgroupContainer(group); got != want {
 			t.Errorf("CgroupContainer(%s) = %q, want %q", group, got, want)
 		}
+	}
+}
+
+func TestSpokenTime(t *testing.T) {
+	for s, want := range map[string]time.Duration{"5 minutes": 5 * time.Minute, "About an hour": time.Hour, "About a minute": time.Minute,
+		"Less than a second": time.Second, "3 weeks": 21 * 24 * time.Hour, "2 hours": 90 * time.Minute, "": -1, "soon": -1, "2 moons": -1} {
+		if got, ok := spokenTime(s); ok != (want >= 0) || ok && got != want {
+			t.Errorf("spokenTime(%q) = %v, %v", s, got, ok)
+		}
+	}
+}
+
+// During a run that shares its lookups, as witr down is one, no runtime counts
+// as one that took too long before it was asked.
+func TestInVainDuringARun(t *testing.T) {
+	askedInVain.Lock()
+	old := askedInVain.at
+	askedInVain.at = nil
+	askedInVain.Unlock()
+	t.Cleanup(func() { askedInVain.Lock(); askedInVain.at = old; askedInVain.Unlock() })
+	defer batch.Begin()()
+	if inVain("docker", false) {
+		t.Error("docker took too long before it was asked")
+	}
+	inVain("docker", true)
+	if !inVain("docker", false) || inVain("podman", false) {
+		t.Error("only docker took too long")
 	}
 }

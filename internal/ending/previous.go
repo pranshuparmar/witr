@@ -27,7 +27,7 @@ func Previous(res model.Result) *model.Ending {
 	if e == nil || len(e.Chain) == 0 || e.EndedAt.After(p.StartedAt.Add(time.Second)) {
 		return nil
 	}
-	e.LastOutput = lastOutput(e.LastOutput)
+	e.LastOutput, e.OutputGap = lastOutput(e.LastOutput)
 	return e
 }
 

@@ -50,8 +50,11 @@ func addObstacle(e *model.Ending) {
 		return
 	}
 	said := e.LastOutput
-	if e.OutputMixed && len(said) > 0 {
+	switch {
+	case e.OutputMixed && len(said) > 0:
 		said = said[len(said)-1:] // only the last line is this run's for sure
+	case e.OutputGap && !isTrace(said[1:]):
+		said = said[1:] // it went on for long after the earlier line
 	}
 	for _, s := range e.Chain { // a container runtime's own words
 		said = append(said[:len(said):len(said)], s.What)

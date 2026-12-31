@@ -3,6 +3,7 @@
 package launchd
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -253,19 +254,22 @@ func preloadedState() *state {
 	return current
 }
 
+// anyAge is the maxAge of a caller to whom a state's age doesn't matter.
+const anyAge = time.Duration(math.MaxInt64)
+
 // stateFor is a state that knows pid: the last one read, unless pid started
 // after it. A process's job doesn't change while it runs, so the state's age
 // doesn't matter otherwise, except to callers that give a maxAge. A batch run
 // sees one state throughout. nil when launchctl gives none, which it isn't
-// asked for again in a run, or for a while.
+// asked for again in a run, or for a while. What an earlier question of witr
+// mcp read, or failed to, doesn't count (batch.Expire).
 func stateFor(pid int, maxAge time.Duration) *state {
 	stateMu.Lock()
 	defer stateMu.Unlock()
-	fresh := maxAge == 0 || batch.Active() || current != nil && time.Since(current.at) < maxAge
-	if current != nil && fresh && startedBefore(pid, current.at) {
+	if current != nil && batch.Fresh(current.at, maxAge) && startedBefore(pid, current.at) {
 		return current
 	}
-	if !failed.IsZero() && (batch.Active() || time.Since(failed) < retryState) {
+	if !failed.IsZero() && batch.Fresh(failed, retryState) {
 		return nil
 	}
 	s := readState()
@@ -325,7 +329,7 @@ var startedBefore = func(pid int, t time.Time) bool {
 // process that started it exited: launchd has a job for every process it
 // starts. false when launchd's state can't be read.
 func Adopted(pid int) bool {
-	_, isJob, known := stateFor(pid, 0).jobFrom(pid)
+	_, isJob, known := stateFor(pid, anyAge).jobFrom(pid)
 	return known && !isJob
 }
 

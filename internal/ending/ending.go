@@ -9,11 +9,14 @@ package ending
 import (
 	"cmp"
 	"path"
+	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/target"
@@ -29,6 +32,9 @@ type Report struct {
 	Named bool
 	// Notes say what couldn't be read, and might hold more.
 	Notes []string
+	// Unsure are those of the notes that a lookup which finds nothing has to
+	// give: witr can't tell whether what was asked for runs.
+	Unsure []string
 	// Unlisted are the jobs that Down's last note names (NotListed).
 	Unlisted []string
 	// Late says which container runtime took longer than a lookup that isn't
@@ -92,6 +98,12 @@ func (s search) matches(names ...string) int {
 	return best
 }
 
+// wordless reports whether a name searched for is only signs, such as "/",
+// which is in every path and image.
+func wordless(name string) bool {
+	return !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+}
+
 // matchName is how well name matches, as witr ranks the names of what runs
 // (target.NameFit). What only has the query inside a word isn't meant: "node"
 // isn't com.apple.ionodecache.
@@ -102,7 +114,7 @@ func matchName(query, name string, exact bool) int {
 		return matchNone
 	case strings.EqualFold(q, name):
 		return matchExact
-	case exact:
+	case exact, wordless(q), strings.Trim(q, "0123456789") == "": // 1000 isn't user@1000.service
 		return matchNone
 	}
 	switch target.NameFit(name, q) {
@@ -121,7 +133,7 @@ func matchName(query, name string, exact bool) int {
 func Find(t model.Target, exact bool) Report {
 	switch t.Type {
 	case model.TargetName:
-		return allEndings(search{name: strings.TrimSpace(t.Value), exact: exact, soon: true}).report(maxFull, procpkg.BootTime())
+		return allEndings(search{name: strings.TrimSpace(t.Value), exact: exact, soon: true}).report(maxFull, BootTime())
 	case model.TargetPID:
 		pid, err := strconv.Atoi(t.Value)
 		if err != nil || pid <= 0 {
@@ -132,15 +144,15 @@ func Find(t model.Target, exact bool) Report {
 			_, _, _ = containersSoon("", false, runtimeWait) // lists them, for the container's name
 			r = r.nameContainers()
 		}
-		return r.report(1, procpkg.BootTime()).named()
+		return r.report(1, BootTime()).named()
 	case model.TargetPort:
 		port, err := strconv.Atoi(t.Value)
 		if err != nil {
 			return Report{}
 		}
-		return portEndings(port).report(maxFull, procpkg.BootTime()).named()
+		return portEndings(port).report(maxFull, BootTime()).named()
 	case model.TargetContainer:
-		return containerEndings(search{name: strings.TrimSpace(t.Value), exact: exact}).report(maxFull, procpkg.BootTime())
+		return containerEndings(search{name: strings.TrimSpace(t.Value), exact: exact}).report(maxFull, BootTime())
 	}
 	return Report{}
 }
@@ -186,7 +198,7 @@ func containerText(id string) string { return "container " + model.ShortContaine
 // it, and isn't running now: services that failed, programs that crashed or
 // were killed, containers that exited with an error.
 func Down(since time.Time) Report {
-	booted := procpkg.BootTime()
+	booted := BootTime()
 	if since.IsZero() {
 		since = booted
 	}
@@ -293,8 +305,9 @@ func NotListed(jobs []string, few int) string {
 
 // results is what one part of the system has on a search.
 type results struct {
-	found []found
-	notes []string
+	found  []found
+	notes  []string
+	unsure []string // Report.Unsure
 	// unlisted are the jobs that may be down too (job.doubt).
 	unlisted []string
 	late     string // Report.Late
@@ -304,6 +317,16 @@ type results struct {
 	over []string
 }
 
+// cantTell adds a note that says it isn't known whether something runs.
+func (r *results) cantTell(note string) {
+	r.notes = append(r.notes, note)
+	r.unsure = append(r.unsure, note)
+}
+
+// engineID is a container's ID where it isn't a name, as LXC's is: a name can
+// be part of a service's.
+var engineID = regexp.MustCompile(`^[0-9a-f]{12,64}$`)
+
 // with adds what the container runtimes have: a process the kernel killed in
 // one of those containers is that container's to explain.
 func (r results) with(o results) results {
@@ -312,12 +335,12 @@ func (r results) with(o results) results {
 		if c.container != "" {
 			r.found = slices.DeleteFunc(r.found, func(f found) bool {
 				d := f.EndedAt.Sub(c.EndedAt)
-				return f.inside == c.container || strings.Contains(f.Under, c.container) ||
+				return f.inside == c.container || engineID.MatchString(c.container) && strings.Contains(f.Under, c.container) ||
 					f.Type == model.SourceUnknown && f.State == model.EndCrashed && c.State == model.EndCrashed && f.Signal == c.Signal && -2*time.Second < d && d < 2*time.Second
 			})
 		}
 	}
-	return results{found: append(r.found, o.found...), notes: append(r.notes, o.notes...), unlisted: append(r.unlisted, o.unlisted...),
+	return results{found: append(r.found, o.found...), notes: append(r.notes, o.notes...), unsure: append(r.unsure, o.unsure...), unlisted: append(r.unlisted, o.unlisted...),
 		late: cmp.Or(r.late, o.late), missing: cmp.Or(r.missing, o.missing)}
 }
 
@@ -332,7 +355,7 @@ func (r results) report(full int, booted time.Time) Report {
 			cmp.Compare(a.Name, b.Name),
 		)
 	})
-	out := Report{Notes: r.notes, Late: r.late, Missing: r.missing, Named: len(r.found) > 0 && r.found[0].match == matchExact}
+	out := Report{Notes: r.notes, Unsure: r.unsure, Late: r.late, Missing: r.missing, Named: len(r.found) > 0 && r.found[0].match == matchExact}
 	for i, f := range r.found {
 		if i < full {
 			out.Endings = append(out.Endings, f.full())
@@ -373,7 +396,7 @@ func (f found) full() model.Ending {
 	if f.more != nil {
 		f.more(&e)
 	}
-	e.LastOutput = lastOutput(e.LastOutput)
+	e.LastOutput, e.OutputGap = lastOutput(e.LastOutput)
 	addObstacle(&e)
 	return e
 }
@@ -471,13 +494,42 @@ func runningNow(list []model.Process) running {
 	return r
 }
 
+// nameCut is how many characters of a program's name the kernel keeps for its
+// messages, where it cuts them; 0 elsewhere.
+var nameCut = map[string]int{"linux": 15, "freebsd": 19}[runtime.GOOS]
+
+// cutName reports whether name, one of the kernel's, can be only the beginning
+// of whole.
+func cutName(name, whole string) bool {
+	return nameCut > 0 && len(name) == nameCut && len(whole) > nameCut && strings.EqualFold(whole[:nameCut], name)
+}
+
+// called are the processes of the program called name.
+func (r running) called(name string) []model.Process {
+	list := r[plainName(name)]
+	if len(name) != nameCut {
+		return list
+	}
+	for whole, more := range r {
+		if cutName(name, whole) {
+			list = append(slices.Clone(list), more...)
+		}
+	}
+	return list
+}
+
+// only are those of the program called name that keep wants.
+func (r running) only(name string, keep func(model.Process) bool) running {
+	return running{plainName(name): slices.DeleteFunc(slices.Clone(r.called(name)), func(p model.Process) bool { return !keep(p) })}
+}
+
 // again reports whether the program called name, which ended at a time, runs
 // again: one of its name has started since. One that ran before that is
 // another. So is, for a program that runs whatever it's told to (node, java, a
 // shell), one with another command line; unsure says that this can't be
 // compared, as only some systems record what the one that ended was told.
 func (r running) again(name, cmdline string, ended time.Time) (again, unsure bool) {
-	for _, p := range r[plainName(name)] {
+	for _, p := range r.called(name) {
 		switch {
 		case !p.StartedAt.IsZero() && p.StartedAt.Before(ended.Add(-clockSteps)):
 		case !procpkg.RunsAnything(name):

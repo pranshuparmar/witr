@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -64,7 +63,7 @@ func Failed(name string, containers bool) (failed []model.Ending, late string) {
 	r.found = slices.DeleteFunc(r.found, func(f found) bool {
 		return f.match != matchExact || f.Type == model.SourceUnknown || !f.State.Bad()
 	})
-	report := r.report(maxFull, procpkg.BootTime())
+	report := r.report(maxFull, BootTime())
 	// The details may show that somebody asked for it after all.
 	return slices.DeleteFunc(report.Endings, func(e model.Ending) bool { return !e.State.Bad() }), r.late
 }

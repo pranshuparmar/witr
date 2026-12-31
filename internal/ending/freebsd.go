@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -86,7 +85,10 @@ func systemEndings(s search) results {
 		since = s.since
 	}
 	var r results
-	messages, _ := readLog("/var/log/messages", since)
+	messages, readable := readLog("/var/log/messages", since)
+	if !readable {
+		r.notes = append(r.notes, "/var/log/messages wasn't read: it says what crashed, and what was killed for lack of memory (try sudo)")
+	}
 	daemon, _ := readLog("/var/log/daemon.log", since)
 	auth, readable := readLog("/var/log/auth.log", since)
 	if !readable {
@@ -94,21 +96,16 @@ func systemEndings(s search) results {
 	}
 	buffer, _ := unix.Sysctl("kern.msgbuf")
 	ends := confirmed(parseKernelEnds(messages), buffer, booted)
-	wrote := func(e *model.Ending) {
-		for _, l := range slices.Concat(messages, daemon) {
-			if !e.StartedAt.IsZero() && l.at.Before(e.StartedAt.Add(-time.Second)) || !e.EndedAt.IsZero() && l.at.After(e.EndedAt.Add(2*time.Second)) {
-				continue // another run's, or another process's with the same PID
-			}
-			if l.pid == e.PID && l.pid > 0 || e.PID == 0 && l.program == e.Command && l.program != "" {
-				e.LastOutput = append(e.LastOutput, l.message)
-			}
-		}
-		e.LastOutput = slices.Compact(e.LastOutput)
-	}
+	logged := mergeLogs(messages, daemon)
+	wrote := func(e *model.Ending) { lastLogged(e, logged) }
 
 	told := map[int]bool{}
-	explained := map[string]bool{} // the programs of the services found
-	var unread []string            // the services whose pidfiles witr may not read
+	var used []kernelEnd // those that something found goes by
+	type program struct{ name, uid string }
+	explained := map[program]bool{} // what crashed as one of the services found
+	var unread []string             // the services whose pidfiles witr may not read
+	var hidden, shared []string     // and those whose processes it may not see
+	var asked []string              // those that somebody stopped after a crash
 	conf := rcConf()
 	list, _ := procpkg.ListProcesses()
 	for _, script := range procpkg.RcScripts() {
@@ -125,8 +122,21 @@ func systemEndings(s search) results {
 			continue // it isn't one that should run
 		}
 		up, known := serviceUp(&svc, list)
-		if !up && !known && svc.unread {
-			unread = append(unread, script.Name)
+		// A jail's processes aren't the host's service, but for one that has a
+		// jail to itself.
+		svc.ends = slices.DeleteFunc(slices.Clone(ends), func(k kernelEnd) bool { return k.jail > 0 && k.pid != svc.stale })
+		if svc.hidden && svc.ended() != nil {
+			known = true // the kernel saw it end
+		}
+		if !up && !known && (svc.unread || svc.hidden) {
+			switch {
+			case !svc.hidden:
+				unread = append(unread, script.Name)
+			case othersHidden() != "":
+				hidden = append(hidden, script.Name)
+			default:
+				shared = append(shared, script.Name)
+			}
 			continue
 		}
 		if up || !known && s.everything() {
@@ -138,14 +148,13 @@ func systemEndings(s search) results {
 			}
 			match = matchExact
 		}
-		svc.ends = slices.DeleteFunc(slices.Clone(ends), func(k kernelEnd) bool { return k.jail > 0 })
 		x := subject{service: script.Name, program: baseName(script.Program), pid: svc.stale, starts: true}
 		svc.requests = parseRequests(auth, x)
 		if script.RcName != "" && script.RcName != script.Name {
 			x.service = script.RcName
 			svc.requests = append(svc.requests, parseRequests(auth, x)...)
 		}
-		e := svc.ending()
+		e, of := svc.ending()
 		if e.PID > 0 {
 			told[e.PID] = true
 		} else if !known && e.State == model.EndEnded {
@@ -156,46 +165,79 @@ func systemEndings(s search) results {
 		if s.name != "" && match < matchExact && e.State == model.EndNotStarted && script.Program == "" {
 			continue // "net" isn't asking about netif
 		}
-		if !procpkg.RunsAnything(script.Program) {
-			explained[strings.ToLower(baseName(script.Program))] = true
+		if of != nil {
+			told[of.pid] = true
+			used = append(used, *of)
+			if of.jail == 0 && !procpkg.RunsAnything(of.name) {
+				explained[program{of.name, of.uid}] = true
+			}
+			if s.everything() && e.State == model.EndStopped {
+				asked = append(asked, script.Name+" ("+of.brief()+")")
+			}
 		}
 		r.found = append(r.found, found{Ending: e, match: match, more: wrote})
 	}
 
 	if len(unread) > 0 {
-		r.notes = append(r.notes, "Whether "+strings.Join(unread, ", ")+" runs isn't known: only its pidfile says, which wasn't read (try sudo)")
+		try := " (try sudo)"
+		if os.Geteuid() == 0 {
+			try = "" // a link, or not a file
+		}
+		r.cantTell("Whether " + strings.Join(unread, ", ") + " runs isn't known: only its pidfile says, which wasn't read" + try)
+	}
+	if len(hidden) > 0 {
+		// The lookup's own message says the same (target.NameNotFound).
+		r.notes = append(r.notes, "Whether these run isn't known, as "+othersHidden()+"=0 hides other users' processes: "+strings.Join(hidden, ", ")+" (try sudo)")
+	}
+	if len(shared) > 0 {
+		r.cantTell("Whether these run isn't known, as their pidfiles may be the host's or another jail's: " + strings.Join(shared, ", "))
+	}
+	if len(asked) > 0 {
+		r.notes = append(r.notes, "Not listed: "+strings.Join(asked, ", ")+". Only auth.log tells that somebody stopped it after that, and any user can add lines there")
 	}
 
 	now := runningNow(list)
 	for _, k := range slices.Backward(ends) {
 		match := s.matches(k.name)
-		again, unsure := now.again(k.name, "", k.at)
-		if told[k.pid] || s.pid > 0 && k.pid != s.pid || s.name != "" && match == matchNone || s.pid == 0 && (again || explained[strings.ToLower(k.name)]) {
+		user := k.uid
+		if u, err := sysbin.LookupUserID(k.uid); err == nil {
+			user = u.Username
+		}
+		// Another user's program, or one in another jail, is another.
+		same := now.only(k.name, func(p model.Process) bool {
+			return (p.User == user || p.User == k.uid) && procpkg.InJail(p.PID, k.jail)
+		})
+		again, unsure := same.again(k.name, "", k.at)
+		if told[k.pid] || s.pid > 0 && k.pid != s.pid || s.name != "" && match == matchNone || s.pid == 0 && (again || k.jail == 0 && explained[program{k.name, k.uid}]) {
 			continue
 		}
 		told[k.pid] = true
+		used = append(used, k)
 		e := model.Ending{Type: model.SourceUnknown, Name: k.name}
 		if unsure && s.pid == 0 {
 			e.Notes = append(e.Notes, mayRunAgain(k.name))
 		}
-		if u, err := sysbin.LookupUserID(k.uid); err == nil {
-			e.User = u.Username
+		if user != k.uid {
+			e.User = user
 		}
 		k.put(&e)
 		r.found = append(r.found, found{Ending: e, match: match, more: wrote})
 	}
 
+	if note := unconfirmed(used, buffer, booted); note != "" {
+		r.notes = append(r.notes, note)
+	}
+
 	// Of the rest, syslog may have the last words.
 	if len(r.found) == 0 && !s.everything() {
 		var last *logLine
-		all := slices.Concat(messages, daemon, auth)
-		slices.SortStableFunc(all, func(a, b logLine) int { return a.at.Compare(b.at) })
+		all := mergeLogs(logged, auth)
 		for i, l := range all {
 			if l.pid > 0 && l.program != "kernel" && (l.pid == s.pid || s.name != "" && strings.EqualFold(l.program, s.name)) {
 				last = &all[i]
 			}
 		}
-		if last != nil && syscall.Kill(last.pid, 0) == syscall.ESRCH {
+		if last != nil && procpkg.Gone(last.pid) && othersHidden() == "" {
 			e := model.Ending{Type: model.SourceUnknown, Name: last.program, Command: last.program, PID: last.pid, State: model.EndEnded,
 				Chain: []model.EndStep{step(last.program, last.pid, "last logged something "+agoText(last.at)), happened("nothing on record says how it ended")}}
 			for _, l := range all {
@@ -254,9 +296,11 @@ func serviceOf(script procpkg.RcScript, conf map[string]string, booted time.Time
 	svc.daemon = script.Daemon
 	if name := cmp.Or(set(serviceVar(script)+"_user"), script.User); name != "" {
 		if u, err := user.Lookup(name); err == nil {
-			svc.uid = u.Uid
+			svc.user, svc.uid = u.Username, u.Uid
 		}
 	}
+	svc.ownJail = rcYes(set(serviceVar(script) + "_svcj"))
+	svc.jailed = func(pid int) bool { return !procpkg.InServiceJail(pid, script.Name) }
 	return svc
 }
 
@@ -273,31 +317,78 @@ func serviceUp(svc *rcService, running []model.Process) (up, known bool) {
 		return true, true
 	}
 	if svc.pidfile != "" {
-		if data, err := safefile.Read(svc.pidfile, 64); err == nil {
-			if f := strings.Fields(string(data)); len(f) > 0 {
-				if pid, err := strconv.Atoi(f[0]); err == nil && pid > 0 {
-					fi, err := os.Stat(svc.pidfile)
-					if err != nil {
-						return false, false
-					}
-					i := slices.IndexFunc(running, func(p model.Process) bool { return p.PID == pid })
-					// A process started after the pidfile was written isn't
-					// the service, only has its PID.
-					reused := i >= 0 && running[i].StartedAt.After(fi.ModTime().Add(2*time.Second))
-					if !reused && syscall.Kill(pid, 0) != syscall.ESRCH {
-						return true, true
-					}
-					// One written before the system started says nothing.
-					if fi.ModTime().After(svc.booted) {
-						svc.stale, svc.staleSince = pid, fi.ModTime()
-					}
-				}
+		pid, err := procpkg.PidfileOwner(svc.pidfile)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			svc.removed = true
+		case err != nil:
+			svc.unread = true
+		case pid > 0:
+			fi, err := os.Stat(svc.pidfile)
+			if err != nil {
+				return false, false
 			}
-		} else {
-			svc.unread = !errors.Is(err, fs.ErrNotExist)
+			i := slices.IndexFunc(running, func(p model.Process) bool { return p.PID == pid })
+			// A process started after the pidfile was written isn't the
+			// service, only has its PID.
+			reused := i >= 0 && running[i].StartedAt.After(fi.ModTime().Add(2*time.Second))
+			if !reused && !procpkg.Gone(pid) {
+				return true, true
+			}
+			svc.hidden = !reused && sharedFile(svc.pidfile)
+			// One written before the system started says nothing.
+			if fi.ModTime().After(svc.booted) {
+				svc.stale, svc.staleSince = pid, fi.ModTime()
+			}
 		}
 	}
-	return svc.among(running)
+	if up, known = svc.among(running); !up {
+		svc.hidden = svc.hidden || hides(svc)
+		known = known && !svc.hidden
+	}
+	return up, known
+}
+
+// hides reports whether the system keeps the service's process from witr's
+// user: kill(2) says then that there's none (procpkg.Gone).
+func hides(svc *rcService) bool {
+	switch othersHidden() {
+	case "":
+		return false
+	case "security.bsd.see_jail_proc":
+		return svc.ownJail
+	}
+	return svc.uid != strconv.Itoa(os.Getuid())
+}
+
+// Variables for tests.
+var (
+	othersHidden = procpkg.OthersHiddenSetting
+	jailed       = func() bool {
+		v, err := unix.SysctlUint32("security.jail.jailed")
+		return err == nil && v != 0
+	}
+	fsType = func(path string) string {
+		var mount unix.Statfs_t
+		if unix.Statfs(path, &mount) != nil {
+			return ""
+		}
+		return unix.ByteSliceToString(mount.Fstypename[:])
+	}
+)
+
+// sharedFile reports whether path may be the host's or another jail's, whose
+// processes a jail doesn't see: it's on a file system that shows another's
+// files, or on a network's.
+func sharedFile(path string) bool {
+	if !jailed() {
+		return false
+	}
+	switch fsType(path) {
+	case "ufs", "zfs", "tmpfs":
+		return false
+	}
+	return true
 }
 
 // rcConf reads rc.conf's settings, the system's defaults first.

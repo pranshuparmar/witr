@@ -38,6 +38,16 @@ const jobLog = `2026-12-24 10:00:00.000000 (gui/501/com.example.web [100]) <Noti
 2026-12-24 10:00:21.900000 (gui/501/com.example.term [114]) <Notice>: exited due to SIGTERM | sent by launchd[1], ran for 100ms
 2026-12-24 10:00:21.910000 (gui/501/com.example.done [115]) <Notice>: Successfully spawned done[115] because speculative
 2026-12-24 10:00:21.920000 (gui/501/com.example.done [115]) <Notice>: exited due to exit(0), ran for 10ms
+2026-12-24 10:00:21.930000 (gui/501/com.example.lib [116]) <Notice>: Successfully spawned lib[116] because speculative
+2026-12-24 10:00:21.940000 (gui/501/com.example.lib [116]) <Notice>: exited with exit reason (namespace: 6 code: 0x1) - OS_REASON_DYLD | Library not loaded: @rpath/libx.dylib
+  Reason: no LC_RPATH's found, ran for 319ms
+2026-12-24 10:00:21.950000 (gui/501/com.example.sign [117]) <Notice>: Successfully spawned sign[117] because speculative
+2026-12-24 10:00:21.960000 (gui/501/com.example.sign [117]) <Notice>: exited with exit reason (namespace: 3 code: 0x2) - OS_REASON_CODESIGNING, ran for 308ms
+2026-12-24 10:00:21.970000 (gui/501/com.example.task [118]) <Notice>: Successfully spawned task[118] because xpc
+2026-12-24 10:00:21.980000 (gui/501/com.example.task [118]) <Notice>: exited with exit reason (namespace: 15 code: 0x0) - OS_REASON_RUNNINGBOARD | <RBSTerminateContext| explanation:Task hourly has completed with status: taskCompleted. reportType:None maxTerminationResistance:None>, ran for 1064ms
+2026-12-24 10:00:21.990000 (gui/501/com.example.un [125]) <Notice>: Successfully spawned un[125] because speculative
+2026-12-24 10:00:21.991000 (gui/501/com.example.un [125]) <Notice>: booting out service: caller = launchctl[126]<-zsh[90], value = 0x0
+2026-12-24 10:00:21.992000 (gui/501/com.example.un [125]) <Notice>: exited due to SIGTERM | sent by launchd[1], ran for 2ms
 2026-12-24 10:00:22.000000 (gui/501/com.example.up [108]) <Notice>: Successfully spawned up[108] because speculative
 2026-12-24 10:00:23.000000 (gui/501/com.example.login.E85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F [120]) <Notice>: Successfully spawned logind[120] because ipc (socket)
 2026-12-24 10:00:24.000000 (gui/501/com.example.login.E85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F [120]) <Notice>: exited due to exit(255), ran for 1000ms
@@ -57,10 +67,17 @@ func TestJobEndings(t *testing.T) {
 		state model.EndState
 		want  string
 	}{
-		{"kept alive", "web", func(j *job) { j.state = loaded }, model.EndRestarting, "web (pid 100) exited with code 1 → launchd (pid 1) waits before it starts it again: up to 9 s"},
+		{"kept alive", "web", func(j *job) { j.state = launchd.JobState{Loaded: true, Throttled: true} }, model.EndRestarting, "web (pid 100) exited with code 1 → launchd (pid 1) waits before it starts it again: up to 9 s"},
+		// Loaded again since, for one: the wait was the job's before that.
+		{"no longer held back", "web", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true, Code: 1} }, model.EndFailed, "web (pid 100) exited with code 1"},
 		{"signalled through launchctl", "off", func(j *job) { j.state = loaded }, model.EndStopped,
 			"Terminal (pid 80) → zsh (pid 90) → launchctl (pid 103) sent it SIGTERM → off (pid 102) ended"},
 		{"killed", "killed", func(j *job) { j.state = loaded }, model.EndKilled, "zsh (pid 90) sent SIGKILL → db (pid 104) ended"},
+		{"unloaded while it ran", "un", nil, model.EndStopped, "zsh (pid 90) → launchctl (pid 126) unloaded it"},
+		{"the same, and loaded again since", "un", func(j *job) { j.state = loaded }, model.EndStopped,
+			"zsh (pid 90) → launchctl (pid 126) unloaded it → it has been loaded again since, but nothing has started it"},
+		{"the same, and run since, as launchd has it", "un", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true, Signal: "SIGTERM"} }, model.EndStopped,
+			"zsh (pid 90) → launchctl (pid 126) unloaded it"},
 		{"unloaded later", "gone", nil, model.EndStopped, "gone (pid 105) finished, with exit code 0 → zsh (pid 90) → launchctl (pid 106) unloaded it"},
 		{"crashed", "crash", func(j *job) { j.state = loaded }, model.EndCrashed, "bad (pid 107) crashed with SIGSEGV"},
 		{"crashed, with a report", "crash", func(j *job) {
@@ -82,10 +99,11 @@ func TestJobEndings(t *testing.T) {
 		{"the same, unloaded", "login", nil, model.EndFailed, "logind (pid 120) exited with code 255"},
 		{"the same, with a run of its own", "login", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true, Code: 1, Program: "/usr/bin/own"} }, model.EndFailed,
 			"own exited with code 1"},
-		{"launchd says the same as its log, which names nobody", "web", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true, Code: 1} }, model.EndRestarting,
+		{"launchd says the same as its log, which names nobody", "web", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true, Code: 1, Throttled: true} }, model.EndRestarting,
 			"web (pid 100) exited with code 1 → launchd (pid 1) waits before it starts it again: up to 9 s"},
 		{"disabled, by somebody", "off", func(j *job) {
-			j.disabled, j.state, j.history = true, loaded, &launchd.JobHistory{Disable: &launchd.LogEntry{By: []launchd.LogCaller{{Name: "launchctl", PID: 5}}}}
+			j.disabled, j.state, j.history = true, loaded, nil
+			j.disable = &launchd.LogEntry{By: []launchd.LogCaller{{Name: "launchctl", PID: 5}}}
 		}, model.EndDisabled, "launchctl (pid 5) disabled it"},
 		{"launchd says the same as its log", "killed", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true, Signal: "SIGKILL"} }, model.EndKilled,
 			"zsh (pid 90) sent SIGKILL → db (pid 104) ended"},
@@ -107,10 +125,32 @@ func TestJobEndings(t *testing.T) {
 		{"finished, and launchd says it never exited", "done", func(j *job) { j.state = loaded }, model.EndExited, "done (pid 115) finished, with exit code 0"},
 		{"finished", "done", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true} }, model.EndExited, "done (pid 115) finished, with exit code 0"},
 		{"finished, and gone, as an app that was quit", "done", nil, model.EndExited, "done (pid 115) finished, with exit code 0"},
-		{"failed, of a program with another name in the log", "web", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true, Code: 1, Program: "/bin/sh"} },
-			model.EndRestarting, "sh (pid 100) exited with code 1 → launchd (pid 1) waits before it starts it again: up to 9 s"},
+		{"failed, of a program with another name in the log", "web", func(j *job) {
+			j.state = launchd.JobState{Loaded: true, Exited: true, Code: 1, Program: "/bin/sh", Throttled: true}
+		}, model.EndRestarting, "sh (pid 100) exited with code 1 → launchd (pid 1) waits before it starts it again: up to 9 s"},
 		{"a line that isn't launchd's", "killed", func(j *job) { j.state = launchd.JobState{Loaded: true, Exited: true, Program: "/usr/bin/db"} }, model.EndExited,
 			"db finished, with exit code 0"},
+		// Of these ends launchd logs only the reason.
+		{"a library is missing", "lib", func(j *job) {
+			j.state = launchd.JobState{Loaded: true, Exited: true, Signal: "SIGABRT", Reason: "OS_REASON_DYLD"}
+		}, model.EndCrashed, "a library it needs couldn't be loaded → lib (pid 116) crashed with SIGABRT"},
+		{"a library is missing, with a report", "lib", func(j *job) {
+			j.state = launchd.JobState{Loaded: true, Exited: true, Signal: "SIGABRT", Reason: "OS_REASON_DYLD"}
+			j.crash = &crash{pid: 116, name: "lib", signal: "SIGABRT", detail: "dyld: Library missing"}
+		}, model.EndCrashed, "lib (pid 116) crashed with SIGABRT: dyld: Library missing"},
+		{"a library is missing, and the log is gone", "none", func(j *job) {
+			j.state = launchd.JobState{Loaded: true, Exited: true, Signal: "SIGABRT", Reason: "OS_REASON_DYLD", Program: "/usr/bin/lib"}
+		}, model.EndCrashed, "a library it needs couldn't be loaded → lib crashed with SIGABRT"},
+		{"a bad signature", "sign", func(j *job) {
+			j.state = launchd.JobState{Loaded: true, Exited: true, Signal: "SIGKILL", Reason: "OS_REASON_CODESIGNING"}
+		}, model.EndKilled, "its code signature isn't valid → macOS ended sign (pid 117)"},
+		{"a bad signature, and the log is gone", "none", func(j *job) {
+			j.state = launchd.JobState{Loaded: true, Exited: true, Signal: "SIGKILL", Reason: "OS_REASON_CODESIGNING", Program: "/usr/bin/sign"}
+		}, model.EndKilled, "its code signature isn't valid → sign ended by SIGKILL"},
+		{"macOS was done with it", "task", nil, model.EndStopped, "Task hourly has completed with status: taskCompleted → macOS ended task (pid 118)"},
+		{"macOS was done with it, and the log is gone", "none", func(j *job) {
+			j.state = launchd.JobState{Loaded: true, Exited: true, Signal: "SIGKILL", Reason: doneWith, Program: "/usr/bin/task"}
+		}, model.EndStopped, "macOS's RunningBoard, which manages apps, was done with it → task ended by SIGKILL"},
 		{"since a restart", "up", func(j *job) { j.booted = booted.Add(24 * time.Hour) }, model.EndStopped, "the system went down → nothing has started it since"},
 	}
 	for _, tt := range tests {
@@ -130,7 +170,8 @@ func TestJobEndings(t *testing.T) {
 		confirmed := []string{"crashed, with a report", "out of memory", "disabled", "never started", "not loaded", "the log is gone", "since a restart",
 			"the same, with a run of its own", "launchd says the same as its log, which names nobody", "a line that isn't launchd's",
 			"killed, while its log has another end", "killed, and the log is gone", "finished", "finished, and gone, as an app that was quit",
-			"failed, of a program with another name in the log"}
+			"failed, of a program with another name in the log", "no longer held back",
+			"a library is missing, with a report", "a library is missing, and the log is gone", "a bad signature, and the log is gone", "macOS was done with it, and the log is gone"}
 		if n := len(e.Notes); slices.Contains(confirmed, tt.name) != (n == 0) || n > 0 && e.Notes[n-1] != onlyLogged {
 			t.Errorf("%s: notes %q", tt.name, e.Notes)
 		}
@@ -247,6 +288,7 @@ func TestDoubt(t *testing.T) {
 		{name: "crashed, and a request in the log", log: asked(11, "SIGSEGV"), state: launchd.JobState{Loaded: true, Exited: true, Signal: "SIGSEGV"}, want: "com.example.db (ended by SIGSEGV)"},
 		{name: "killed, and nothing in the log", state: kill, want: "com.example.db (ended by SIGKILL, not in the log)"},
 
+		{name: "ended by RunningBoard", state: launchd.JobState{Loaded: true, Exited: true, Signal: "SIGKILL", Reason: doneWith}},
 		{name: "listed as killed", log: killed, state: kill},
 		{name: "listed as killed, with another end in the log", log: asked(9, "exit(0)"), state: kill},
 		{name: "ended by SIGTERM", log: asked(15, "SIGTERM"), state: launchd.JobState{Loaded: true, Exited: true, Signal: "SIGTERM"}},
@@ -325,6 +367,24 @@ func TestParseCrash(t *testing.T) {
 	c, ok = parseCrash([]byte(ipsHead + `{"pid":8,"procName":"app","exception":{"type":"EXC_CRASH","signal":"SIGABRT"},
 "termination":{"namespace":"DYLD","indicator":"Library missing","byProc":"app","byPid":8,"reasons":["Library not loaded: @rpath\/libx.dylib"]}}`))
 	if !ok || c.detail != "dyld: Library missing" || c.words[0] != "Library not loaded: @rpath/libx.dylib" {
+		t.Errorf("%v %+v", ok, c)
+	}
+
+	// What the signal has in brackets isn't part of its name, and a program
+	// that was gone when macOS wrote the report has a placeholder for its own.
+	const badSignature = `{"pid":8,"procName":"app","parentProc":"Exited process","parentPid":70,"exception":{"type":"EXC_CRASH","signal":"SIGKILL (Code Signature Invalid)"},"termination":{%s}}`
+	for termination, want := range map[string]string{
+		`"namespace":"CODESIGNING","indicator":"Invalid Page"`: "codesigning: Invalid Page",
+		"": "code signature invalid",
+	} {
+		c, ok = parseCrash([]byte(ipsHead + fmt.Sprintf(badSignature, termination)))
+		if !ok || c.signal != "SIGKILL" || c.detail != want || c.parent != "a process that has exited" {
+			t.Errorf("%v %+v", ok, c)
+		}
+	}
+	c, ok = parseCrash([]byte(ipsHead + `{"pid":8,"procName":"app","exception":{"type":"EXC_CRASH","signal":"SIGSEGV"},
+"termination":{"namespace":"SIGNAL","indicator":"Segmentation fault: 11","byProc":"Exited process","byPid":71}}`))
+	if !ok || c.by != "a process that has exited" || c.byPID != 71 || c.detail != "" {
 		t.Errorf("%v %+v", ok, c)
 	}
 

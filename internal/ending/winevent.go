@@ -3,16 +3,18 @@ package ending
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -22,7 +24,9 @@ type event struct {
 	id       int
 	at       time.Time
 	user     string // the SID of who caused it, "" when it doesn't say
+	pid      int    // the process that logged it, 0 when it doesn't say
 	data     []string
+	binary   string // more data, in hexadecimal
 }
 
 func (e event) param(i int) string {
@@ -33,13 +37,13 @@ func (e event) param(i int) string {
 }
 
 // parseEvents reads events, which follow each other without a root element,
-// newest first.
-func parseEvents(raw []byte) []event {
-	d := xml.NewDecoder(bytes.NewReader(fromUTF16(raw)))
-	d.Strict = false
-	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
-	var out []event
-	for {
+// newest first. all is false when one of them couldn't be read.
+func parseEvents(raw []byte) (out []event, all bool) {
+	all = true
+	for _, one := range strings.SplitAfter(string(fromUTF16(raw)), "</Event>") {
+		if one = strings.TrimSpace(one); one == "" {
+			continue
+		}
 		var x struct {
 			XMLName xml.Name
 			System  struct {
@@ -53,29 +57,75 @@ func parseEvents(raw []byte) []event {
 				Security struct {
 					UserID string `xml:"UserID,attr"`
 				}
+				Execution struct {
+					ProcessID int `xml:"ProcessID,attr"`
+				}
 			}
 			EventData struct {
-				Data []string
+				Data   []string
+				Binary string
 			}
 		}
-		if err := d.Decode(&x); err != nil {
-			if errors.Is(err, io.EOF) {
-				return out
-			}
-			if _, ok := errors.AsType[*xml.SyntaxError](err); ok {
-				return out
-			}
+		d := xml.NewDecoder(strings.NewReader(legalXML(one)))
+		d.Strict = false
+		d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
+		if err := d.Decode(&x); err != nil || x.XMLName.Local != "Event" || x.System.EventID == 0 {
+			all = false
 			continue
 		}
-		if x.XMLName.Local != "Event" {
-			continue
-		}
-		e := event{provider: x.System.Provider.Name, id: x.System.EventID, user: x.System.Security.UserID, data: x.EventData.Data}
+		e := event{provider: x.System.Provider.Name, id: x.System.EventID, user: x.System.Security.UserID, pid: x.System.Execution.ProcessID,
+			data: x.EventData.Data, binary: x.EventData.Binary}
 		if at, err := time.Parse(time.RFC3339Nano, x.System.TimeCreated.SystemTime); err == nil {
 			e.at = at.Local()
 		}
 		out = append(out, e)
 	}
+	return out, all
+}
+
+var charReference = regexp.MustCompile(`&#(x[0-9a-fA-F]+|[0-9]+);`)
+
+// legalXML is s with a mark in place of each character that XML can't have.
+// Programs log what they like, and one would make its whole event unreadable.
+func legalXML(s string) string {
+	legal := func(r rune) bool {
+		return r == '\t' || r == '\n' || r == '\r' || r >= 0x20 && r <= 0xd7ff || r >= 0xe000 && r <= 0xfffd || r >= 0x10000 && r <= 0x10ffff
+	}
+	s = strings.Map(func(r rune) rune {
+		if legal(r) {
+			return r
+		}
+		return '\ufffd'
+	}, s)
+	return charReference.ReplaceAllStringFunc(s, func(ref string) string {
+		digits, base := ref[2:len(ref)-1], 10
+		if digits[0] == 'x' {
+			digits, base = digits[1:], 16
+		}
+		if n, err := strconv.ParseInt(digits, base, 32); err != nil || !legal(rune(n)) {
+			return "\ufffd"
+		}
+		return ref
+	})
+}
+
+// running is the service that a 7036 event says is running now, by its own
+// name, or "". The state in words is in the system's language, so it goes by
+// the event's other data: "WebSvc/4".
+func (e event) running() string {
+	raw, err := hex.DecodeString(e.binary)
+	if e.id != 7036 || err != nil {
+		return ""
+	}
+	u := make([]uint16, len(raw)/2)
+	for i := range u {
+		u[i] = binary.LittleEndian.Uint16(raw[2*i:])
+	}
+	name, ok := strings.CutSuffix(strings.TrimRight(string(utf16.Decode(u)), "\x00"), "/4")
+	if !ok {
+		return ""
+	}
+	return name
 }
 
 // fromUTF16 decodes wevtutil's output, which is UTF-16 with /uni:true.
@@ -98,11 +148,15 @@ type winService struct {
 	start                      int // 2 automatic, 3 on demand, 4 disabled
 	delayed, triggered         bool
 	imagePath, account         string
-	programThere               bool    // its program's file exists now
-	events                     []event // the Service Control Manager's, newest first
-	crashes                    []winCrash
-	errorText                  func(code uint32) string // Windows' words for an error
-	userName                   func(sid string) string
+	programThere               bool // its program's file exists now
+	boot                       time.Time
+	// ranSince reports whether the log says that the service has run since a
+	// time; known is false when the log doesn't tell such things.
+	ranSince  func(at time.Time) (ran, known bool)
+	events    []event // the Service Control Manager's, newest first
+	crashes   []winCrash
+	errorText func(code uint32) string // Windows' words for an error
+	userName  func(sid string) string
 }
 
 // Windows errors that a stopped service's exit code may be.
@@ -113,9 +167,20 @@ const (
 	errDisabled        = 1058
 )
 
-var errorNumber = regexp.MustCompile(`^%%(\d+)$`)
+var errorNumber = regexp.MustCompile(`^%%(-?\d+)$`)
 
-// names reports whether an event's first parameter, or another given, is
+// errorOf is the error that an event's parameter stands for: "%%1053". One
+// above 2^31 can be written as a negative number.
+func errorOf(p string) (code uint32, ok bool) {
+	m := errorNumber.FindStringSubmatch(p)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	return uint32(n), err == nil
+}
+
+// named reports whether an event's first parameter, or another given, is
 // this service: the events name services as the Services console does.
 func (s winService) named(p string) bool {
 	return p != "" && (strings.EqualFold(p, s.display) || strings.EqualFold(p, s.name))
@@ -123,11 +188,18 @@ func (s winService) named(p string) bool {
 
 // text is an event's error parameter in words: "%%1053" stands for an error.
 func (s winService) text(p string) string {
-	if m := errorNumber.FindStringSubmatch(p); m != nil {
-		n, _ := strconv.ParseUint(m[1], 10, 32)
-		return s.say(uint32(n))
+	if code, ok := errorOf(p); ok {
+		return s.say(code)
 	}
 	return p
+}
+
+// ownError is an error that only the service knows the meaning of.
+func ownError(p string) string {
+	if code, ok := errorOf(p); ok {
+		return strconv.FormatUint(uint64(code), 10)
+	}
+	return strings.TrimPrefix(p, "%%")
 }
 
 func (s winService) say(code uint32) string {
@@ -165,8 +237,20 @@ func (s winService) ending() model.Ending {
 		if ev.id == 7009 {
 			p = ev.param(1)
 		}
-		if !s.named(p) || ended || !s.fits(ev) {
+		if !s.named(p) || ended || ev.at.Before(s.boot) || !s.fits(ev) { // its exit code is from after the start of the system
 			continue
+		}
+		if s.exitCode == 0 { // it was stopped, or failed to start, which leaves the exit code of a run that ended well
+			ran, known := false, false
+			if s.ranSince != nil {
+				ran, known = s.ranSince(ev.at)
+			}
+			if ran {
+				continue
+			}
+			if !known && ev.id != 7042 {
+				e.Notes = append(e.Notes, "Windows keeps no record here of whether it has run since")
+			}
 		}
 		ended = true
 		e.EndedAt = ev.at
@@ -191,7 +275,7 @@ func (s winService) ending() model.Ending {
 			e.Chain = append(e.Chain, step(cmpOr(e.Command, s.name), 0, "stopped with an error: "+s.text(ev.param(1))))
 		case 7024:
 			e.State = model.EndFailed
-			e.Chain = append(e.Chain, step(cmpOr(e.Command, s.name), 0, "stopped with an error of its own: "+strings.TrimPrefix(ev.param(1), "%%")))
+			e.Chain = append(e.Chain, step(cmpOr(e.Command, s.name), 0, "stopped with an error of its own: "+ownError(ev.param(1))))
 		case 7038, 7041:
 			e.State = model.EndFailed
 			e.Chain = append(e.Chain, scm("couldn't log on as "+ev.param(1)))
@@ -228,7 +312,9 @@ func (s winService) ending() model.Ending {
 		what := happened("it's disabled")
 		for _, ev := range s.events {
 			if ev.id == 7040 && s.named(ev.param(0)) {
-				if who := s.user(ev.user); who != "" && strings.EqualFold(ev.param(2), "disabled") {
+				// The words for how it starts are in Windows' language, so only
+				// the English ones for another change are known.
+				if who := s.user(ev.user); who != "" && !slices.Contains([]string{"auto start", "demand start", "boot start", "system start"}, strings.ToLower(ev.param(2))) {
 					what = happened(who + " disabled it")
 				}
 				break
@@ -246,8 +332,8 @@ func (s winService) fits(ev event) bool {
 	case 7031, 7034:
 		return s.exitCode == errProcessAborted
 	case 7023:
-		m := errorNumber.FindStringSubmatch(ev.param(1))
-		return m != nil && m[1] == strconv.FormatUint(uint64(s.exitCode), 10)
+		code, ok := errorOf(ev.param(1))
+		return ok && code == s.exitCode
 	case 7024:
 		return s.exitCode == errServiceSpecific
 	case 7000: // which mostly leaves the exit code at 0
@@ -256,8 +342,8 @@ func (s winService) fits(ev event) bool {
 		return s.exitCode != errNeverStarted && !since
 	case 7001, 7009, 7038, 7041:
 		return s.exitCode != errNeverStarted
-	case 7042: // it was sent a control, of which only this one ends it
-		return s.exitCode == 0 && strings.EqualFold(ev.param(1), "stop")
+	case 7042: // it was sent a control, in Windows' language: these two don't end it
+		return s.exitCode == 0 && !strings.EqualFold(ev.param(1), "pause") && !strings.EqualFold(ev.param(1), "continue")
 	}
 	return false
 }
@@ -297,11 +383,31 @@ func imageProgram(cmd string) string {
 		p, _, _ := strings.Cut(rest, `"`)
 		return p
 	}
-	if i := strings.Index(strings.ToLower(cmd), ".exe"); i >= 0 {
-		return cmd[:i+4]
+	if at := exeEnding.FindStringIndex(cmd); at != nil {
+		return cmd[:at[1]]
 	}
 	return first(cmd)
 }
+
+var exeEnding = regexp.MustCompile(`(?i)\.exe`)
+
+// covers reports whether what witr says of this service, e, tells of the crash
+// c too: one of its program, in the run it tells of or one before that.
+func (s winService) covers(e model.Ending, c winCrash) bool {
+	program := imageProgram(s.imagePath)
+	switch {
+	case !strings.EqualFold(baseName(program), c.name) || procpkg.RunsAnything(c.name):
+		return false
+	case onDrive.MatchString(program) && onDrive.MatchString(c.path) && !strings.EqualFold(program, c.path):
+		return false // another program of that name
+	case s.exitCode == errNeverStarted && !c.at.Before(s.boot):
+		return false // somebody else ran it
+	}
+	return e.EndedAt.IsZero() || !c.at.After(e.EndedAt.Add(time.Minute))
+}
+
+// onDrive is a whole path, without the short names of folders (PROGRA~1).
+var onDrive = regexp.MustCompile(`(?i)^[a-z]:\\[^~]+$`)
 
 // winCrash is a program that Windows logged the crash, or the hang, of.
 type winCrash struct {
@@ -337,19 +443,37 @@ func parseCrashes(events []event) []winCrash {
 		}
 		lines := strings.Split(strings.ReplaceAll(ev.param(0), "\r\n", "\n"), "\n")
 		_, app, _ := strings.Cut(lines[0], "Application: ")
-		for i := range out {
-			if d := out[i].at.Sub(ev.at); strings.EqualFold(out[i].name, strings.TrimSpace(app)) && -time.Minute < d && d < time.Minute {
-				for _, l := range lines {
-					if t, ok := strings.CutPrefix(l, "Exception Info: "); ok {
-						out[i].exception = append(out[i].exception, t)
-					} else if len(out[i].exception) > 0 {
-						out[i].exception = append(out[i].exception, l)
-					}
-				}
+		c := crashOf(out, strings.TrimSpace(app), ev)
+		if c == nil {
+			continue
+		}
+		for _, l := range lines {
+			if t, ok := strings.CutPrefix(l, "Exception Info: "); ok {
+				c.exception = append(c.exception, t)
+			} else if len(c.exception) > 0 {
+				c.exception = append(c.exception, l)
 			}
 		}
 	}
 	return out
+}
+
+// crashOf is the crash of app that ev tells the exception of: that of the
+// process that logged it, or where it doesn't say, the first one after it that
+// has none yet: Windows logs the crash when the exception has been.
+func crashOf(crashes []winCrash, app string, ev event) *winCrash {
+	var closest *winCrash
+	for i := range crashes {
+		c := &crashes[i]
+		if !strings.EqualFold(c.name, app) || c.exception != nil || ev.pid > 0 && c.pid != ev.pid || ev.pid == 0 && c.at.Before(ev.at) {
+			continue
+		}
+		away := c.at.Sub(ev.at).Abs()
+		if away < time.Minute && (closest == nil || away < closest.at.Sub(ev.at).Abs()) {
+			closest = c
+		}
+	}
+	return closest
 }
 
 func hexNumber(s string) uint64 {

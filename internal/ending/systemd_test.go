@@ -37,6 +37,7 @@ func journalFile(t *testing.T, name string) []entry {
 // secondBoot and firstBoot are the boots the journal files are of.
 const (
 	firstBoot  = "a42061777c344400a09fbdaeab5e0b8c"
+	thirdBoot  = "f6ffd55b6dba405a93494a27566ffe89"
 	secondBoot = "3a9cdca393b648bbafbd5cbff9b2a3f2"
 )
 
@@ -140,7 +141,7 @@ func TestUnitWithoutJournal(t *testing.T) {
 			"nginx (pid 812) exited with code 1 → systemd (pid 1) gave up after 5 restarts", model.EndFailed},
 		{"never ran", func(u *unit) { u.pid, u.started, u.exited, u.active = 0, time.Time{}, time.Time{}, "inactive" }, "nothing on record has started it", model.EndNotStarted},
 		{"unmet", func(u *unit) {
-			u.pid, u.started, u.exited, u.conditions = 0, time.Time{}, time.Time{}, []string{"ConditionPathExists=/etc/x"}
+			u.pid, u.started, u.exited, u.conditions = 0, time.Time{}, time.Time{}, []string{"ConditionPathExists=/etc/x isn't met"}
 		},
 			"ConditionPathExists=/etc/x isn't met → systemd (pid 1) skipped it", model.EndNotStarted},
 		{"masked", func(u *unit) { u.pid, u.exited, u.load = 0, time.Time{}, "masked" }, "it's masked, so systemd may not start it", model.EndDisabled},
@@ -246,6 +247,16 @@ func TestUnitWithoutAnswer(t *testing.T) {
 	if e, ok := u.ending(); !ok || e.State != model.EndNotStarted {
 		t.Errorf("answered: [%s] %v", e.State, ok)
 	}
+	// One that only another unit names, unless it failed before its file went.
+	u.load, u.active = "not-found", "inactive"
+	if e, ok := u.ending(); ok {
+		t.Errorf("no such unit: [%s] %s", e.State, chainText(e.Chain))
+	}
+	u.active = "failed"
+	if e, ok := u.ending(); !ok || e.State != model.EndFailed {
+		t.Errorf("its file was removed: [%s] %v", e.State, ok)
+	}
+	u.load, u.active = "", ""
 	u.silent = true
 	if e, ok := u.ending(); ok {
 		t.Errorf("not answered: [%s] %s", e.State, chainText(e.Chain))
@@ -253,5 +264,203 @@ func TestUnitWithoutAnswer(t *testing.T) {
 	u.pid, u.exited, u.result, u.code, u.status = 812, time.Now(), "exit-code", waitExited, 1
 	if e, ok := u.ending(); !ok || e.State != model.EndFailed {
 		t.Errorf("not answered, but on record: [%s] %v", e.State, ok)
+	}
+}
+
+// Units that ran well and were stopped, and whose next start failed, or was
+// skipped, before systemd could say that it started them: the run before has
+// nothing to do with it.
+func TestUnitStartsThatFailed(t *testing.T) {
+	at := func(s string) time.Time {
+		when, err := time.Parse("15:04:05", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return when.AddDate(2026, 11, 30)
+	}
+	for _, tt := range []struct {
+		file         string
+		set          func(*unit)
+		state        model.EndState
+		want         string
+		began, ended time.Time // to the second
+		output       string
+	}{
+		{"pre", nil, model.EndFailed, "its ExecStartPre= command exited with code 4 → systemd (pid 1) didn't start it", at("06:20:46"), at("06:20:46"), "no config at /etc/fx.conf"},
+		{"notify", nil, model.EndFailed, "it took too long to start → systemd (pid 1) ended sleep", at("06:20:50"), at("06:20:52"), ""},
+		{"notify", func(u *unit) { // as systemd remembers it
+			u.active, u.result, u.pid, u.code, u.status, u.started, u.exited = "failed", "timeout", 1620, waitKilled, 15, at("06:20:50").Add(300*time.Millisecond), at("06:20:52")
+		}, model.EndFailed, "it took too long to start → systemd (pid 1) ended sleep (pid 1620)", at("06:20:50"), at("06:20:52"), ""},
+		{"post", func(u *unit) {
+			u.active, u.result, u.pid, u.code, u.status, u.started, u.exited = "failed", "exit-code", 1778, waitKilled, 15, at("06:20:53").Add(920*time.Millisecond), at("06:20:53").Add(921*time.Millisecond)
+		}, model.EndFailed, "its ExecStartPost= command exited with code 7 → systemd (pid 1) ended sleep (pid 1778)", at("06:20:53"), at("06:20:53"), ""},
+		{"econd", nil, model.EndNotStarted, "its ExecCondition= command said not to start it → systemd (pid 1) skipped it", time.Time{}, time.Time{}, ""},
+		{"needs", func(u *unit) { u.failedNeeds = []string{"demo-exit.service"} }, model.EndFailed,
+			"demo-exit.service, which it needs, failed → systemd (pid 1) didn't start it", time.Time{}, at("06:21:02"), ""},
+		// One that runs once is logged as started when it has finished.
+		{"once", nil, model.EndStopped, "systemd (pid 1) counts it as finished", at("06:20:56"), at("06:20:56"), "cleaned"},
+	} {
+		u := unit{name: "demo-" + tt.file + ".service", manager: -1, boot: thirdBoot, program: "/bin/sleep", active: "inactive", entries: journalFile(t, tt.file)}
+		if tt.set != nil {
+			tt.set(&u)
+		}
+		e, ok := u.ending()
+		if got := chainText(e.Chain); !ok || got != tt.want || e.State != tt.state {
+			t.Errorf("%s:\n got [%s] %s\nwant [%s] %s", tt.file, e.State, got, tt.state, tt.want)
+		}
+		second := func(t time.Time) time.Time { return t.UTC().Truncate(time.Second) }
+		if !second(e.StartedAt).Equal(tt.began) || !second(e.EndedAt).Equal(tt.ended) {
+			t.Errorf("%s: from %v to %v, want %v to %v", tt.file, second(e.StartedAt), second(e.EndedAt), tt.began, tt.ended)
+		}
+		if got := strings.Join(e.LastOutput, "|"); got != tt.output {
+			t.Errorf("%s: output %q, want %q", tt.file, got, tt.output)
+		}
+	}
+}
+
+// What systemd says without the journal, or beside an older run's entries.
+func TestUnitThatNeverRan(t *testing.T) {
+	old := journalFile(t, "pre")[:4] // a run that somebody stopped
+	for _, tt := range []struct {
+		name  string
+		u     unit
+		state model.EndState
+		want  string
+	}{
+		{"failed, and why isn't on record", unit{active: "failed", result: "resources"}, model.EndFailed, "systemd (pid 1) couldn't start it (resources)"},
+		{"failed", unit{active: "failed"}, model.EndFailed, "systemd (pid 1) couldn't start it"},
+		{"a bad file since the restart", unit{load: "bad-setting", loadError: "Invalid argument", entries: old, boot: secondBoot}, model.EndFailed,
+			"systemd (pid 1) can't load its unit file: Invalid argument"},
+		{"a code that counts as a success", unit{active: "inactive", result: "success", pid: 812, code: waitExited, status: 3, exited: time.Now()}, model.EndExited,
+			"sleep (pid 812) exited with code 3 → systemd (pid 1) counts that as a success"},
+	} {
+		u := tt.u
+		u.name, u.manager, u.program = "demo-pre.service", -1, "/bin/sleep"
+		e, ok := u.ending()
+		if got := chainText(e.Chain); !ok || got != tt.want || e.State != tt.state {
+			t.Errorf("%s:\n got [%s] %s\nwant [%s] %s", tt.name, e.State, got, tt.state, tt.want)
+		}
+		if tt.u.pid == 0 && !e.StartedAt.IsZero() {
+			t.Errorf("%s: it says that it ran, from %v", tt.name, e.StartedAt)
+		}
+	}
+}
+
+func TestSkipReason(t *testing.T) {
+	for message, want := range map[string]string{
+		"demo.service - demo was skipped because of an unmet condition check (ConditionPathExists=/nope).": "ConditionPathExists=/nope isn't met",
+		"demo.service - demo was skipped because no trigger condition checks were met.":                    "none of the conditions that would start it is met",
+		"Condition check resulted in demo being skipped.":                                                  "a condition of its unit file isn't met",
+		"Started demo.service - demo.":                                                                     "",
+	} {
+		if got := skipReason(message); got != want {
+			t.Errorf("skipReason(%q) = %q, want %q", message, got, want)
+		}
+	}
+}
+
+// Who may not read the journal has only what systemd remembers: after a start
+// that failed before the program ran, its last main process is of the run
+// before.
+func TestFailedStartWithoutTheJournal(t *testing.T) {
+	at := time.Date(2026, 12, 31, 6, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name string
+		set  func(*unit)
+		want string
+		pid  int
+		end  time.Time
+	}{
+		{"its last start", func(*unit) {}, "systemd (pid 1) couldn't start it (exit-code)", 0, at.Add(2 * time.Hour)},
+		{"that run itself", func(u *unit) { u.wentUp, u.wentDown = at, at.Add(time.Hour) }, "sleep (pid 812) exited with code 3", 812, at.Add(time.Hour)},
+		{"started again by systemd, too often", func(u *unit) { u.restarts, u.wentUp = 2, at.Add(time.Hour+time.Millisecond) }, "sleep (pid 812) exited with code 3", 812, at.Add(time.Hour)},
+		{"started again by systemd, as its ExecStopPost= failed", func(u *unit) { u.restarts, u.wentUp, u.status = 2, at.Add(time.Hour+time.Millisecond), 0 },
+			"sleep (pid 812) exited with code 0 → systemd (pid 1) counts that as a failure (exit-code)", 812, at.Add(time.Hour)},
+		{"a stop, and then starts that failed", func(u *unit) {
+			u.restarts, u.wentUp, u.code, u.status = 4, at.Add(time.Hour+time.Second), waitKilled, 15
+		},
+			"systemd (pid 1) couldn't start it (exit-code)", 0, at.Add(2 * time.Hour)},
+		{"a failure, and much later starts that failed", func(u *unit) { u.restarts = 4 }, "systemd (pid 1) couldn't start it (exit-code)", 0, at.Add(2 * time.Hour)},
+		{"started too often", func(u *unit) { u.result = "start-limit-hit" }, "sleep (pid 812) exited with code 3 → systemd (pid 1) gave up on starting it again", 812, at.Add(time.Hour)},
+		{"waits for its next start", func(u *unit) { u.active, u.sub = "activating", "auto-restart" }, "sleep (pid 812) exited with code 3 → systemd (pid 1) starts it again", 812, at.Add(time.Hour)},
+	} {
+		u := unit{name: "demo.service", manager: -1, program: "/bin/sleep", active: "failed", result: "exit-code", pid: 812, code: waitExited, status: 3,
+			started: at, exited: at.Add(time.Hour), wentUp: at.Add(2 * time.Hour), wentDown: at.Add(2 * time.Hour)}
+		tt.set(&u)
+		e, ok := u.ending()
+		if got := chainText(e.Chain); !ok || got != tt.want || e.PID != tt.pid || !e.EndedAt.Equal(tt.end) {
+			t.Errorf("%s: %s (pid %d, ended %v), want %s", tt.name, got, e.PID, e.EndedAt, tt.want)
+		}
+	}
+}
+
+// managers are entries that PID 1 logged about demo.service's run, a second
+// apart: each an ID and its fields, as "ID field=value …".
+func managers(at time.Time, said ...string) []entry {
+	var out []entry
+	for i, l := range said {
+		f := strings.Fields(l)
+		e := entry{at: at.Add(time.Duration(i) * time.Second), id: f[0], fields: map[string]string{"_PID": "1", "UNIT": "demo.service", "INVOCATION_ID": "r1", "_BOOT_ID": "b1"}}
+		for _, kv := range f[1:] {
+			k, v, _ := strings.Cut(kv, "=")
+			e.fields[k] = v
+		}
+		e.message = strings.ReplaceAll(e.fields["MESSAGE"], "_", " ")
+		out = append(out, e)
+	}
+	return out
+}
+
+// Of several things that went wrong in a run, the one that came first is why it
+// ended.
+func TestUnitCauses(t *testing.T) {
+	at := time.Date(2026, 12, 31, 6, 0, 0, 0, time.UTC)
+	const (
+		exited3 = msgExit + " COMMAND=ExecStart EXIT_CODE=exited EXIT_STATUS=3"
+		post7   = msgExit + " COMMAND=ExecStartPost EXIT_CODE=exited EXIT_STATUS=7"
+		failed  = msgFailure + " UNIT_RESULT=exit-code"
+		late    = msgFailure + " UNIT_RESULT=timeout"
+	)
+	for _, tt := range []struct {
+		name  string
+		said  []string
+		set   func(*unit)
+		state model.EndState
+		want  string
+	}{
+		{"the program, before what waits for it", []string{msgStarting, exited3, post7, failed}, nil, model.EndFailed, "sleep exited with code 3"},
+		{"a program that did its work, before the next command", []string{msgStarting, msgExit + " COMMAND=ExecStart EXIT_CODE=exited EXIT_STATUS=0", post7, failed}, nil,
+			model.EndFailed, "its ExecStartPost= command exited with code 7 → systemd (pid 1) didn't start it"},
+		{"a command that worked, of a systemd that logs all", []string{msgStarting, msgExit + " COMMAND=ExecStartPre EXIT_CODE=exited EXIT_STATUS=0", exited3, failed}, nil,
+			model.EndFailed, "sleep exited with code 3"},
+		{"a command that took too long", []string{msgStarting, "- MESSAGE=demo.service:_start-pre_operation_timed_out._Terminating.",
+			msgExit + " COMMAND=ExecStartPre EXIT_CODE=killed EXIT_STATUS=15", late}, nil, model.EndFailed, "its ExecStartPre= command took too long → systemd (pid 1) ended it"},
+		{"started again too often", []string{msgStarting, msgStarted, msgStopping, msgSuccess, msgStopped, "- MESSAGE=demo.service:_Start_request_repeated_too_quickly.",
+			msgFailure + " UNIT_RESULT=start-limit-hit"}, nil, model.EndFailed,
+			"systemd (pid 1) stopped it → systemd (pid 1) didn't start it again, as it was started too often in a short time"},
+		{"a failure that systemd was told to forget", []string{msgStarting, msgStarted, exited3, failed}, func(u *unit) {
+			u.active, u.result, u.pid, u.code, u.status, u.started, u.exited = "inactive", "success", 812, waitExited, 3, at, at.Add(2*time.Second)
+		}, model.EndFailed, "sleep (pid 812) exited with code 3"},
+	} {
+		u := unit{name: "demo.service", manager: -1, boot: "b1", program: "/bin/sleep", active: "failed", entries: managers(at, tt.said...)}
+		if tt.set != nil {
+			tt.set(&u)
+		}
+		e, ok := u.ending()
+		if got := chainText(e.Chain); !ok || got != tt.want || e.State != tt.state {
+			t.Errorf("%s:\n got [%s] %s\nwant [%s] %s", tt.name, e.State, got, tt.state, tt.want)
+		}
+	}
+}
+
+// What the units of a user's manager write is in the journal as its service's,
+// too, with runs of their own.
+func TestUserManagerStopped(t *testing.T) {
+	es := managers(time.Date(2026, 12, 31, 6, 0, 0, 0, time.UTC), msgStarting, msgStarted, msgStopping, msgStopped)
+	unitOf := entry{at: es[1].at, message: "hello", fields: map[string]string{"_PID": "900", "_BOOT_ID": "b1", "_SYSTEMD_UNIT": "demo.service",
+		"_SYSTEMD_USER_UNIT": "app.service", "_SYSTEMD_INVOCATION_ID": "r9"}}
+	u := unit{name: "demo.service", manager: -1, boot: "b1", active: "inactive", entries: append(es[:2:2], unitOf, es[2], es[3])}
+	if e, _ := u.ending(); e.State != model.EndStopped || len(e.LastOutput) != 0 {
+		t.Errorf("[%s] %s, output %q", e.State, chainText(e.Chain), e.LastOutput)
 	}
 }

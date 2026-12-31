@@ -28,6 +28,11 @@ func winEvent(provider string, id int, at, sid string, data ...string) string {
 
 const scmProvider = "Service Control Manager"
 
+func eventsOf(log string) []event {
+	list, _ := parseEvents([]byte(log))
+	return list
+}
+
 func TestWindowsServiceEndings(t *testing.T) {
 	const at = "2026-12-24T10:00:05.1234567Z"
 	base := winService{name: "WebSvc", display: "Web Service", start: 2, imagePath: `"C:\Program Files\Web\web.exe" -k run`,
@@ -61,12 +66,18 @@ func TestWindowsServiceEndings(t *testing.T) {
 		{"unexpected", code(errProcessAborted), winEvent(scmProvider, 7034, at, "", "Web Service", "3"), model.EndFailed, "web.exe ended without being asked to"},
 		{"crash", func(s *winService) {
 			s.exitCode = errProcessAborted
-			s.crashes = parseCrashes(parseEvents([]byte(winEvent("Application Error", 1000, "2026-12-24T10:00:04Z", "",
-				"web.exe", "1.0.0.0", "657b1a2c", "db.dll", "2.0.0.0", "657b1a2d", "c0000005", "0000000000001a2b", "0x1f4c", "0x01dc74a1b2c3d4e5", `C:\Program Files\Web\web.exe`, `C:\db.dll`, "id"))))
+			s.crashes = parseCrashes(eventsOf(winEvent("Application Error", 1000, "2026-12-24T10:00:04Z", "",
+				"web.exe", "1.0.0.0", "657b1a2c", "db.dll", "2.0.0.0", "657b1a2d", "c0000005", "0000000000001a2b", "0x1f4c", "0x01dc74a1b2c3d4e5", `C:\Program Files\Web\web.exe`, `C:\db.dll`, "id")))
 		}, winEvent(scmProvider, 7031, at, "", "Web Service", "1", "60000", "1", "Restart the service"), model.EndCrashed,
 			"web.exe (pid 8012) crashed with an access violation (0xc0000005), in db.dll"},
 		{"asked", nil, winEvent(scmProvider, 7042, at, "S-1-5-21-1", "Web Service", "stop", "0x40030011", "Operating System: Network Connectivity (Planned)", "None"), model.EndStopped,
 			`PC\alice asked for it → the Service Control Manager stopped it`},
+		{"asked, on a Windows in German", nil, winEvent(scmProvider, 7042, at, "S-1-5-21-1", "Web Service", "Beenden", "0x40030011", "Operating System: Network Connectivity (Planned)", "None"), model.EndStopped,
+			`PC\alice asked for it → the Service Control Manager stopped it`},
+		{"an error above 2^31", code(0x8063000f), winEvent(scmProvider, 7023, at, "", "Web Service", "%%-2140995569"), model.EndFailed,
+			"web.exe stopped with an error: error 2153971727"},
+		{"an error of its own above 2^31", func(s *winService) { s.exitCode = errServiceSpecific }, winEvent(scmProvider, 7024, at, "", "Web Service", "%%-2140995569"), model.EndFailed,
+			"web.exe stopped with an error of its own: 2153971727"},
 		{"the newest counts", code(5), winEvent(scmProvider, 7023, at, "", "Web Service", "%%5") + winEvent(scmProvider, 7034, "2026-12-24T09:00:00Z", "", "Web Service", "1"), model.EndFailed,
 			"web.exe stopped with an error: error 5"},
 		{"another's event", nil, winEvent(scmProvider, 7034, at, "", "Other Service", "1"), model.EndStopped, "it stopped without an error"},
@@ -78,6 +89,8 @@ func TestWindowsServiceEndings(t *testing.T) {
 		{"specific", func(s *winService) { s.exitCode, s.serviceCode = errServiceSpecific, 7 }, "", model.EndFailed, "web.exe stopped with an error of its own: 7"},
 		{"disabled", func(s *winService) { s.start, s.exitCode = 4, errNeverStarted }, winEvent(scmProvider, 7040, at, "S-1-5-21-1", "Web Service", "auto start", "disabled", "WebSvc"), model.EndDisabled,
 			`PC\alice disabled it`},
+		{"disabled, on a Windows in German", func(s *winService) { s.start, s.exitCode = 4, errNeverStarted }, winEvent(scmProvider, 7040, at, "S-1-5-21-1", "Web Service", "Automatisch starten", "Deaktiviert", "WebSvc"), model.EndDisabled,
+			`PC\alice disabled it`},
 		{"set otherwise last", func(s *winService) { s.start, s.exitCode = 4, errNeverStarted }, winEvent(scmProvider, 7040, at, "S-1-5-21-1", "Web Service", "auto start", "demand start", "WebSvc"), model.EndDisabled,
 			"it's disabled"},
 	}
@@ -86,7 +99,7 @@ func TestWindowsServiceEndings(t *testing.T) {
 		if tt.set != nil {
 			tt.set(&s)
 		}
-		s.events = parseEvents([]byte(tt.events))
+		s.events = eventsOf(tt.events)
 		e := s.ending()
 		if got := chainText(e.Chain); got != tt.want || e.State != tt.state {
 			t.Errorf("%s:\n got [%s] %s\nwant [%s] %s", tt.name, e.State, got, tt.state, tt.want)
@@ -100,24 +113,120 @@ func TestParseEventsUTF16(t *testing.T) {
 	for _, c := range u {
 		raw = binary.LittleEndian.AppendUint16(raw, c)
 	}
-	es := parseEvents(raw)
-	if len(es) != 1 || es[0].id != 7034 || es[0].provider != scmProvider || es[0].param(0) != "Überwachung" || es[0].at.Second() != 5 || es[0].param(9) != "" {
+	es, all := parseEvents(raw)
+	if !all || len(es) != 1 || es[0].id != 7034 || es[0].provider != scmProvider || es[0].param(0) != "Überwachung" || es[0].at.Second() != 5 || es[0].param(9) != "" {
 		t.Errorf("%+v", es)
 	}
 	if es[0].at.Location() != time.Local {
 		t.Errorf("its time is in %v, not in the local time zone as every other time", es[0].at.Location())
 	}
-	if es := parseEvents([]byte("<Event><System><EventID>70")); len(es) != 0 {
+	if es, all := parseEvents([]byte("<Event><System><EventID>70")); all || len(es) != 0 {
 		t.Errorf("cut off: %+v", es)
+	}
+}
+
+// Programs log what they like: a character that XML can't have costs its event
+// that character alone, and one that can't be read at all costs only itself.
+func TestParseEventsWithForbiddenCharacters(t *testing.T) {
+	const at = "2026-12-24T10:00:05Z"
+	es, all := parseEvents([]byte(winEvent(scmProvider, 7034, at, "", "One\x01", "1") + "\n" + winEvent(scmProvider, 7034, at, "", "Two&#x2;&#1;&#x41;", "1") +
+		winEvent(scmProvider, 7034, at, "", "Three", "1")))
+	var names []string
+	for _, e := range es {
+		names = append(names, e.param(0))
+	}
+	if got := strings.Join(names, "|"); !all || got != "One\ufffd|Two\ufffd\ufffdA|Three" {
+		t.Errorf("read %q (all: %v)", got, all)
+	}
+	es, all = parseEvents([]byte("<Event><System></Data></Event>" + winEvent(scmProvider, 7034, at, "", "Next", "1")))
+	if all || len(es) != 1 || es[0].param(0) != "Next" {
+		t.Errorf("after a broken one: %+v (all: %v)", es, all)
+	}
+}
+
+// A service that failed to start and one that ran and was stopped since can
+// have the same exit code.
+func TestServiceThatRanSince(t *testing.T) {
+	const at = "2026-12-24T10:00:05Z"
+	failedAt, _ := time.Parse(time.RFC3339, at)
+	for _, tc := range []struct {
+		name       string
+		boot       time.Time
+		ran, known bool
+		state      model.EndState
+		note       bool
+	}{
+		{name: "nothing says that it ran", known: true, state: model.EndFailed},
+		{name: "it ran", ran: true, known: true, state: model.EndStopped},
+		{name: "the log doesn't tell", state: model.EndFailed, note: true},
+		{name: "it failed before the system started", known: true, boot: failedAt.Add(time.Hour), state: model.EndStopped},
+	} {
+		s := winService{name: "WebSvc", display: "Web Service", start: 2, boot: tc.boot, events: eventsOf(winEvent(scmProvider, 7000, at, "", "Web Service", "%%1053")),
+			ranSince: func(since time.Time) (bool, bool) { return tc.ran && since.Equal(failedAt), tc.known }}
+		if e := s.ending(); e.State != tc.state || (len(e.Notes) > 0) != tc.note {
+			t.Errorf("%s: %s, notes %q", tc.name, e.State, e.Notes)
+		}
+		// So can one that somebody stopped, and that ended by itself since.
+		s.events = eventsOf(winEvent(scmProvider, 7042, at, "S-1-5-21-1", "Web Service", "stop"))
+		if e := s.ending(); e.EndedAt.IsZero() != (tc.ran || !tc.boot.IsZero()) || len(e.Notes) > 0 {
+			t.Errorf("%s, a stop: ended %v, notes %q", tc.name, e.EndedAt, e.Notes)
+		}
+	}
+}
+
+func TestEventRunning(t *testing.T) {
+	hexOf := func(s string) string {
+		var b []byte
+		for _, c := range utf16.Encode([]rune(s)) {
+			b = binary.LittleEndian.AppendUint16(b, c)
+		}
+		return fmt.Sprintf("%X", b)
+	}
+	for _, tc := range []struct {
+		id           int
+		binary, want string
+	}{{7036, hexOf("WebSvc/4\x00"), "WebSvc"}, {7036, hexOf("WebSvc/1\x00"), ""}, {7036, "", ""}, {7036, "4", ""}, {7000, hexOf("WebSvc/4\x00"), ""}} {
+		ev := eventsOf(strings.Replace(winEvent(scmProvider, tc.id, "2026-12-24T10:00:05Z", "", "Web Service", "wird ausgeführt"), "570065", tc.binary, 1))
+		if len(ev) != 1 || ev[0].running() != tc.want {
+			t.Errorf("%d %s: %+v, want %q", tc.id, tc.binary, ev, tc.want)
+		}
+	}
+}
+
+// Each crash of a program gets its own exception, and only that.
+func TestExceptionsOfTwoCrashes(t *testing.T) {
+	const crash = `C:\app.exe`
+	event := func(id, second, pid int, text string) string {
+		at := fmt.Sprintf("2026-12-24T10:00:%02d.5Z", second)
+		if id == 1026 {
+			x := winEvent(".NET Runtime", id, at, "", "Application: app.exe\nDescription: x\nException Info: "+text)
+			return strings.Replace(x, "<Computer>", fmt.Sprintf("<Execution ProcessID='%d' ThreadID='0'/><Computer>", pid), 1)
+		}
+		return winEvent("Application Error", id, at, "", "app.exe", "1", "0", "KERNELBASE.dll", "1", "0", "e0434352", "0", fmt.Sprintf("%x", pid), "1dc74a1b2c3d4e5", crash, "x", "y")
+	}
+	for _, tc := range []struct{ name, log, want string }{
+		{"by time", event(1000, 40, 2, "") + event(1026, 38, 0, "second") + event(1000, 11, 1, "") + event(1026, 9, 0, "first"), "second|first"},
+		{"not one before it", event(1000, 12, 2, "") + event(1026, 11, 0, "second") + event(1000, 10, 1, ""), "second|"},
+		{"only one before it", event(1026, 11, 0, "second") + event(1000, 10, 1, ""), ""},
+		{"by the process", event(1000, 12, 2, "") + event(1000, 11, 1, "") + event(1026, 10, 2, "second") + event(1026, 9, 1, "first"), "second|first"},
+		{"only one was .NET's", event(1000, 40, 2, "") + event(1026, 38, 2, "second") + event(1000, 11, 1, ""), "second|"},
+	} {
+		var got []string
+		for _, c := range parseCrashes(eventsOf(tc.log)) {
+			got = append(got, strings.Join(c.exception, "+"))
+		}
+		if strings.Join(got, "|") != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
 func TestWindowsCrashes(t *testing.T) {
 	const at = "2026-12-24T10:00:04Z"
-	cs := parseCrashes(parseEvents([]byte(
+	cs := parseCrashes(eventsOf(
 		winEvent("Application Error", 1000, at, "", "app.exe", "1", "0", "KERNELBASE.dll", "1", "0", "e0434352", "0", "1a0", "1dc74a1b2c3d4e5", `C:\app.exe`, "x", "y") +
 			winEvent("Application Hang", 1002, at, "", "slow.exe", "1", "2b8", "1dc74a1b2c3d4e5", "4294967295", `C:\slow.exe`) +
-			winEvent(".NET Runtime", 1026, at, "", "Application: app.exe\nCoreCLR Version: 8\nDescription: The process was terminated due to an unhandled exception.\nException Info: System.IO.IOException: no\n   at App.Main()"))))
+			winEvent(".NET Runtime", 1026, at, "", "Application: app.exe\nCoreCLR Version: 8\nDescription: The process was terminated due to an unhandled exception.\nException Info: System.IO.IOException: no\n   at App.Main()")))
 	if len(cs) != 2 {
 		t.Fatalf("%+v", cs)
 	}
@@ -136,11 +245,11 @@ func TestWindowsCrashes(t *testing.T) {
 // The .NET exception that ended a service is told as that of a program is.
 func TestServiceException(t *testing.T) {
 	const at = "2026-12-24T10:00:04Z"
-	crashes := parseCrashes(parseEvents([]byte(
+	crashes := parseCrashes(eventsOf(
 		winEvent("Application Error", 1000, at, "", "web.exe", "1", "0", "KERNELBASE.dll", "1", "0", "e0434352", "0", "1a0", "1dc74a1b2c3d4e5", `C:\web.exe`, "x", "y") +
-			winEvent(".NET Runtime", 1026, at, "", "Application: web.exe\nException Info: System.IO.IOException: no\n   at Web.Main()"))))
+			winEvent(".NET Runtime", 1026, at, "", "Application: web.exe\nException Info: System.IO.IOException: no\n   at Web.Main()")))
 	s := winService{name: "WebSvc", display: "Web Service", start: 2, imagePath: `C:\web.exe`, exitCode: errProcessAborted, crashes: crashes,
-		events: parseEvents([]byte(winEvent(scmProvider, 7034, "2026-12-24T10:00:05Z", "", "Web Service", "1")))}
+		events: eventsOf(winEvent(scmProvider, 7034, "2026-12-24T10:00:05Z", "", "Web Service", "1"))}
 	if e := s.ending(); e.State != model.EndCrashed || strings.Join(e.LastOutput, "|") != "System.IO.IOException: no|   at Web.Main()" || e.StartedAt.IsZero() {
 		t.Errorf("%+v", e)
 	}
@@ -148,6 +257,7 @@ func TestServiceException(t *testing.T) {
 
 func TestImageProgram(t *testing.T) {
 	for in, want := range map[string]string{
+		`C:\Ⱥ\x.EXE -k`:                                `C:\Ⱥ\x.EXE`, // whose lower case is longer
 		`"C:\Program Files\a b\x.exe" -k`:              `C:\Program Files\a b\x.exe`,
 		`C:\Program Files\a b\x.exe -k`:                `C:\Program Files\a b\x.exe`,
 		`%SystemRoot%\system32\svchost.exe -k netsvcs`: `%SystemRoot%\system32\svchost.exe`,
@@ -156,6 +266,34 @@ func TestImageProgram(t *testing.T) {
 	} {
 		if got := imageProgram(in); got != want {
 			t.Errorf("imageProgram(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A service hides only the crashes of its own program that its end is about, or
+// that were before that.
+func TestServiceCoversCrash(t *testing.T) {
+	boot := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	crash := winCrash{name: "web.exe", path: `C:\Web\web.exe`, at: boot.Add(time.Hour)}
+	for _, tc := range []struct {
+		name    string
+		service winService
+		ended   time.Time
+		crash   winCrash
+		want    bool
+	}{
+		{"its program", winService{imagePath: `"c:\web\Web.exe" run`}, time.Time{}, crash, true},
+		{"before it ended", winService{imagePath: `C:\Web\web.exe`}, boot.Add(2 * time.Hour), crash, true},
+		{"after it ended", winService{imagePath: `C:\Web\web.exe`}, boot.Add(30 * time.Minute), crash, false},
+		{"never started, so somebody ran it", winService{imagePath: `C:\Web\web.exe`, exitCode: errNeverStarted}, time.Time{}, crash, false},
+		{"another program of that name", winService{imagePath: `D:\old\web.exe`}, time.Time{}, crash, false},
+		{"a short name of a folder", winService{imagePath: `C:\PROGRA~1\web.exe`}, time.Time{}, crash, true},
+		{"another program", winService{imagePath: `C:\Web\worker.exe`}, time.Time{}, crash, false},
+		{"what runs anything", winService{imagePath: `C:\node\node.exe app.js`}, time.Time{}, winCrash{name: "node.exe", path: `C:\node\node.exe`, at: crash.at}, false},
+	} {
+		tc.service.boot = boot
+		if got := tc.service.covers(model.Ending{EndedAt: tc.ended}, tc.crash); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

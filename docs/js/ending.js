@@ -26,7 +26,7 @@ function matchName(query, name, exact, container) {
   const q = query.trim();
   if (q === '' || !name) return 0;
   if (q.toLowerCase() === name.toLowerCase()) return 3;
-  if (exact) return 0;
+  if (exact || !container && /^[0-9]+$/.test(q)) return 0; // 1000 isn't user@1000.service
   return { [FIT.IS_NAME]: 3, [FIT.NAME_WORD]: 2, [FIT.NAME_START]: 1 }[nameFit(name, q.toLowerCase())] || (container && name.toLowerCase().includes(q.toLowerCase()) ? 1 : 0);
 }
 
@@ -83,6 +83,8 @@ export function downEndings(engine, sinceMs) {
 const COMPLAINT = /\b(?:emerg|alert|crit(?:ical)?|err(?:or)?|errno|fatal|panic|exception|fail(?:ed|ure)?|cannot|can't|could ?n[o']t|unable|denied|refused|invalid|unknown|missing|no such|not found|in use|out of memory|abort(?:ed|ing)?|unexpected|undefined|segmentation)\b|[A-Za-z]Error\b|Exception\b|EADDRINUSE|EACCES|ENOENT/i;
 const IN_USE = /address (?:is )?already in use|EADDRINUSE|port is already allocated|port \d+ (?:because it )?(?:was|is) (?:already )?in use|only one usage of each socket address|another postmaster already running on port|another mysqld server running on port/i;
 const GIST = /^(?:panic: |fatal error: |Exception in thread |Uncaught |[A-Za-z.]*Error: |thread '.*' panicked at )/;
+// A line of a trace, in which a word such as "error" is part of a name.
+const TRACED = /^(?:\s|goroutine \d+ |created by |Emitted '|[\w./*()[\]·-]+\(.*\)$)/;
 
 function lastIndex(lines, ...res) {
   for (let i = lines.length - 1; i >= 0; i--) if (res.some((re) => re.test(lines[i]))) return i;
@@ -95,9 +97,12 @@ function keyLines(lines, n) {
   const tail = lines.slice(from);
   const gist = lastIndex(lines, GIST, IN_USE);
   if (gist >= 0) return gist >= from ? [tail, false] : [[lines[gist], ...tail.slice(1)], true];
-  const said = lastIndex(lines, COMPLAINT);
-  if (said < 0 || said >= from) return [tail, false];
-  return [[lines[said], ...tail.slice(1)], true];
+  const plain = lines.map((l) => (TRACED.test(l) ? '' : l));
+  for (const ls of [plain, lines]) {
+    const said = lastIndex(ls, COMPLAINT);
+    if (said >= 0) return said >= from ? [tail, false] : [[lines[said], ...tail.slice(1)], true];
+  }
+  return [tail, false];
 }
 
 // keyOutput is the line that says the most, or for n > 1 all of them.

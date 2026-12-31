@@ -72,7 +72,7 @@ func TestKernelMessagesOfALongJournal(t *testing.T) {
 	script := `echo "$*" >> "$0.asked"
 case "$*" in
 */system.journal*) echo '` + crash + `' ;;
-*0009.journal*) echo '` + task + `'; echo '` + kill + `' ;;
+*0009.journal*) echo '` + kill + `'; echo '` + task + `' ;; # the latest first
 *.journal~*) exec sleep 60 ;;
 esac
 `

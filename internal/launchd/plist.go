@@ -94,7 +94,7 @@ func GetServiceLabel(pid int) (string, string, error) {
 	}
 	label, domain, err := serviceLabel(pid)
 	if err != nil && launchdsChild(pid) {
-		if job, isJob, known := stateFor(pid, 0).jobFrom(pid); known && isJob {
+		if job, isJob, known := stateFor(pid, anyAge).jobFrom(pid); known && isJob {
 			return job.label, job.domain, nil
 		}
 	}

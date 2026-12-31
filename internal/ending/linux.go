@@ -37,7 +37,8 @@ func journal(args ...string) []entry {
 	return out
 }
 
-// journalSlow is set when the journal took longer to answer than witr waits.
+// journalSlow is set when the journal took longer to answer than witr waits, or
+// had more than it reads.
 var journalSlow atomic.Bool
 
 // systemdSlow is set when systemd didn't answer about a unit.
@@ -59,18 +60,22 @@ var journalctl = func(ctx context.Context, args ...string) *exec.Cmd {
 	return sysbin.CommandContext(ctx, "journalctl", args...)
 }
 
-// journalWithin runs a query while ctx lasts. Not ok when that wasn't enough.
+// journalWithin runs a query while ctx lasts. Not ok when that wasn't enough,
+// or the answer was too long.
 func journalWithin(ctx context.Context, args ...string) (entries []entry, said string, ok bool) {
-	args = append([]string{"-q", "--no-pager", "-o", "json", "--output-fields=" + strings.Join(journalFields, ",")}, args...)
-	out, err := journalctl(ctx, args...).Output()
+	// The latest first: with both --since and -n, systemd before 250 gives the
+	// oldest otherwise. And a field over 4 KB is left out without --all.
+	args = append([]string{"-q", "--no-pager", "--reverse", "--all", "-o", "json", "--output-fields=" + strings.Join(journalFields, ",")}, args...)
+	cmd := journalctl(ctx, args...)
+	var failure bytes.Buffer
+	var answer entryReader
+	cmd.Stdout, cmd.Stderr = &answer, &failure
+	err := cmd.Run()
 	if failed := (*exec.ExitError)(nil); errors.As(err, &failed) {
-		said = string(failed.Stderr)
+		said = failure.String()
 	}
-	entries = parseJournal(out)
-	if n := len(entries); n > 1 && entries[0].at.After(entries[n-1].at) {
-		slices.Reverse(entries) // with both -n and --grep, it starts with the newest
-	}
-	return entries, said, err == nil || ctx.Err() == nil
+	slices.Reverse(answer.entries)
+	return answer.entries, said, !answer.full && (err == nil || ctx.Err() == nil)
 }
 
 // at is a time as journalctl's --since and --until take it.
@@ -89,13 +94,17 @@ type machine struct {
 // systemEndings searches systemd's units, the journal, the kernel's messages
 // and the crash handlers' reports.
 func systemEndings(s search) results {
-	m := machine{booted: procpkg.BootTime()}
+	m := machine{booted: BootTime()}
 	if data, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
 		m.boot = strings.ReplaceAll(strings.TrimSpace(string(data)), "-", "")
 	}
 	_, err := os.Stat("/run/systemd/system")
 	m.systemd = err == nil
-	m.managers = append([]int{source.SystemManager}, userManagers()...)
+	users, more := userManagers()
+	m.managers = append([]int{source.SystemManager}, users...)
+	// An earlier question may have left these set (Previous).
+	journalSlow.Store(false)
+	systemdSlow.Store(false)
 	since := m.booted
 	if !s.since.IsZero() {
 		since = s.since
@@ -104,6 +113,12 @@ func systemEndings(s search) results {
 	var r results
 	var wg sync.WaitGroup
 	do := func(f func()) { wg.Add(1); go func() { defer wg.Done(); f() }() }
+	// Without a time that was asked for, only what this start of the system has
+	// counts, by its ID: a board without a clock of its own starts in 1970.
+	recent := []string{"--since", at(since)}
+	if m.boot != "" && since.Sub(m.booted).Abs() <= clockSteps {
+		recent = append(recent, "_BOOT_ID="+m.boot)
+	}
 	var kernelFaults, dumps, apport []fault
 	var unread time.Time
 	do(func() {
@@ -112,12 +127,16 @@ func systemEndings(s search) results {
 			limit = kernelTimeoutAll
 		}
 		var messages []entry
-		messages, unread = kernelMessages(m.systemd, since, limit)
+		messages, unread = kernelMessages(m.systemd, since, limit, recent...)
 		m.oom, kernelFaults = parseOOMKills(messages), parseFaults(messages)
 	})
+	var cut []string // what there was too much of
 	do(func() {
 		if m.systemd {
-			dumps = parseCoredumps(journal("MESSAGE_ID="+msgCoredump, "--since", at(since), "-n", "200"))
+			entries := journal(slices.Concat(recent, []string{"MESSAGE_ID=" + msgCoredump, coredumpSlice, "-n", itoa(maxDumps)})...)
+			if dumps = parseCoredumps(entries); len(entries) >= maxDumps {
+				cut = append(cut, "Only the last "+itoa(maxDumps)+" crashes that systemd-coredump recorded were read")
+			}
 		}
 	})
 	do(func() { apport = apportFaults(since) })
@@ -128,7 +147,11 @@ func systemEndings(s search) results {
 
 	told := map[int]bool{} // PIDs whose end a unit's finding explains
 	if m.systemd {
-		r = m.units(s, traces, since, told)
+		r = m.units(s, traces, recent, told)
+		r.notes = append(r.notes, cut...)
+		if more {
+			r.notes = append(r.notes, "Only "+itoa(maxManagers)+" users' own services were read: more users have some")
+		}
 		if !journalReadable() {
 			r.notes = append(r.notes, "The system's journal wasn't read: only root and the adm and systemd-journal groups may (try sudo)")
 		}
@@ -136,7 +159,7 @@ func systemEndings(s search) results {
 			r.notes = append(r.notes, unreadNote(unread))
 		}
 		if journalSlow.Swap(false) {
-			r.notes = append(r.notes, "The system's journal took too long to answer, so some of what it has may be missing")
+			r.notes = append(r.notes, "The system's journal took too long to answer, or had too much, so some of what it has may be missing")
 		}
 	}
 	if systemdSlow.Swap(false) {
@@ -156,7 +179,7 @@ func (m machine) traces(s search) []entry {
 	case !m.systemd || s.everything():
 		return nil
 	case s.pid > 0:
-		return journal("-b", "-n", "50", "_PID="+itoa(s.pid))
+		return journal("-b", "-n", itoa(outputRead), "_PID="+itoa(s.pid))
 	}
 	comm := s.name
 	if len(comm) > 15 {
@@ -166,7 +189,7 @@ func (m machine) traces(s search) []entry {
 }
 
 // units looks for the units a search is about that aren't running.
-func (m machine) units(s search, traces []entry, since time.Time, told map[int]bool) results {
+func (m machine) units(s search, traces []entry, recent []string, told map[int]bool) results {
 	// The unit each trace came from: "redis-server" is in redis.service.
 	traced := map[int]string{}
 	for _, e := range traces {
@@ -177,11 +200,6 @@ func (m machine) units(s search, traces []entry, since time.Time, told map[int]b
 			traced[source.SystemManager] = e.get("_SYSTEMD_UNIT")
 		}
 	}
-	var noStart []entry
-	if s.everything() {
-		noStart = journal("MESSAGE_ID="+msgNoStart, "--since", at(since), "-n", "5000")
-	}
-
 	var out results
 	for _, manager := range m.managers {
 		known := source.Units(manager, s.name)
@@ -203,8 +221,12 @@ func (m machine) units(s search, traces []entry, since time.Time, told map[int]b
 		if n := pids[s.pid]; n != "" {
 			names[n] = matchExact
 		}
+		hinted := map[string][]entry{}
 		if n := traced[manager]; n != "" {
 			names[n] = matchExact
+			if s.pid == 0 {
+				hinted[n] = traces
+			}
 		}
 		for n, u := range known {
 			bare, ok := strings.CutSuffix(n, ".service")
@@ -213,8 +235,9 @@ func (m machine) units(s search, traces []entry, since time.Time, told map[int]b
 			}
 			switch {
 			case s.name != "":
-				if match := s.matches(n, bare); match > names[n] {
-					names[n] = match
+				if match := s.matches(n, bare); match > matchNone {
+					names[n] = max(names[n], match)
+					delete(hinted, n)
 				}
 			case s.everything():
 				if _, failed := idleUnit(u); failed {
@@ -223,11 +246,12 @@ func (m machine) units(s search, traces []entry, since time.Time, told map[int]b
 			}
 		}
 		if s.everything() {
-			for _, e := range noStart {
-				n := e.get("UNIT")
-				if manager >= 0 {
-					n = e.get("USER_UNIT")
-				}
+			key, by := "UNIT", "_PID=1" // a field that nobody else can set
+			if manager >= 0 {
+				key, by = "USER_UNIT", "_UID="+itoa(manager)
+			}
+			for _, e := range journal(slices.Concat(recent, []string{"MESSAGE_ID=" + msgNoStart, by, "-n", itoa(maxNoStart)})...) {
+				n := e.get(key)
 				if strings.HasSuffix(n, ".service") && (unit{name: n, manager: manager}).fromManager(e) {
 					names[n] = matchExact
 				}
@@ -242,7 +266,7 @@ func (m machine) units(s search, traces []entry, since time.Time, told map[int]b
 		if s.everything() && len(names) > maxUnits {
 			out.notes = append(out.notes, "Only "+itoa(maxUnits)+" of "+itoa(len(names))+" failed services were read")
 		}
-		out.found = append(out.found, m.look(s, names, known, manager, told)...)
+		out.found = append(out.found, m.look(s, names, known, manager, hinted, told)...)
 	}
 	return out
 }
@@ -255,7 +279,8 @@ func idleServices(name string) []idleService {
 		return nil
 	}
 	var out []idleService
-	for _, manager := range append([]int{source.SystemManager}, userManagers()...) {
+	users, _ := userManagers()
+	for _, manager := range append([]int{source.SystemManager}, users...) {
 		var units map[string]source.Unit
 		if name != "" {
 			units = source.LoadedUnits(manager, strings.TrimSuffix(name, ".service")+".service")
@@ -329,8 +354,9 @@ func idleUnit(u source.Unit) (idle, failed bool) {
 // maxUnits bounds how many units are looked at closely.
 const maxUnits = 100
 
-// look reads the units names that aren't running, several at a time.
-func (m machine) look(s search, names map[string]int, known map[string]source.Unit, manager int, told map[int]bool) []found {
+// look reads the units names that aren't running, several at a time. traced are
+// those that only something the program searched for wrote names, with that.
+func (m machine) look(s search, names map[string]int, known map[string]source.Unit, manager int, traced map[string][]entry, told map[int]bool) []found {
 	order := make([]string, 0, len(names))
 	for n := range names {
 		order = append(order, n)
@@ -352,27 +378,41 @@ func (m machine) look(s search, names map[string]int, known map[string]source.Un
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			if e, ok := m.unitEnding(s, n, known[n], manager); ok {
+			if e, ok := m.unitEnding(s, n, known[n], manager, traced[n]); ok {
 				endings[i] = &found{Ending: e, match: names[n]}
 			}
 		}()
 	}
 	wg.Wait()
 	var out []found
+	at := map[string]int{} // a unit asked for by two of its names is one
 	for _, f := range endings {
-		if f != nil {
-			if f.PID > 0 {
-				told[f.PID] = true
-			}
-			out = append(out, *f)
+		if f == nil {
+			continue
 		}
+		if i, twice := at[f.Name]; twice {
+			out[i].match = max(out[i].match, f.match)
+			continue
+		}
+		at[f.Name] = len(out)
+		if f.PID > 0 {
+			told[f.PID] = true
+		}
+		// Without a crash handler, the kernel names the thread that crashed.
+		for _, c := range m.faults {
+			// Systemd's word is the system's own, also where it doesn't have the PID.
+			if f.State == model.EndCrashed && c.thread(fault{pid: cmp.Or(f.PID, -1), name: f.Command, signal: f.Signal, at: f.EndedAt}) {
+				told[c.pid] = true
+			}
+		}
+		out = append(out, *f)
 	}
 	return out
 }
 
 // unitEnding reads one unit, and explains why it isn't running, or for a
 // search by PID how the run with that PID ended.
-func (m machine) unitEnding(s search, name string, known source.Unit, manager int) (model.Ending, bool) {
+func (m machine) unitEnding(s search, name string, known source.Unit, manager int, traces []entry) (model.Ending, bool) {
 	u := unit{name: name, manager: manager, load: known.Load, active: known.Active, sub: known.Sub, fileState: known.FileState,
 		boot: m.boot, oom: m.oom, faults: m.faults}
 	namespace := u.properties()
@@ -387,17 +427,69 @@ func (m machine) unitEnding(s search, name string, known source.Unit, manager in
 				return e, false // it was a process of a run that goes on
 			}
 			e.Notes = append(e.Notes, "Pid "+itoa(s.pid)+" was a process of that run, and nothing on record says whether it was the main one")
-			e.Logs = source.UnitLogs(name, manager, namespace)
+			e.Logs = source.UnitLogs(u.name, manager, namespace)
 			if u.running() && u.mainPID > 0 {
 				e.Notes = append(e.Notes, name+" runs again now, as pid "+itoa(u.mainPID))
 			}
 			return e, true
 		}
 	}
+	if len(traces) > 0 && !u.runs(s.name, traces) {
+		return model.Ending{}, false
+	}
 	e, ok := u.ending()
 	e = u.owned(e)
-	e.Logs = source.UnitLogs(name, manager, namespace)
+	if u.alias != "" {
+		e.Notes = append(e.Notes, u.alias+" is another name of it")
+	}
+	e.Logs = source.UnitLogs(u.name, manager, namespace)
 	return e, ok
+}
+
+// lasting is how long a process of a unit must have been there, by what it
+// wrote, to be more than a helper.
+const lasting = 10 * time.Second
+
+// runs reports whether program, which wrote traces, is what the unit runs: its
+// main process, the program its file names, or one that was there for a while,
+// as what a wrapper starts is. A helper that a script ran for a moment (cut,
+// tee) doesn't make the unit the one that was asked for.
+func (u unit) runs(program string, traces []entry) bool {
+	if strings.EqualFold(baseName(u.program), program) {
+		return true
+	}
+	first := map[int]time.Time{}
+	last := map[int]entry{}
+	for _, e := range traces {
+		pid := e.pid()
+		if pid > 0 && pid == u.pid {
+			return true
+		}
+		if from, ok := first[pid]; !ok {
+			first[pid] = e.at
+		} else if e.at.Sub(from) >= lasting {
+			return true
+		}
+		last[pid] = e
+	}
+	// One that writes a lot has written all of traces within seconds: whether it
+	// was there before those, the journal knows.
+	for i, pid := range slices.Backward(slices.SortedFunc(maps.Keys(last), func(a, b int) int { return last[a].at.Compare(last[b].at) })) {
+		if len(last)-i > 3 {
+			break
+		}
+		e := last[pid]
+		before := []string{"-n", "1", "--until", at(e.at.Add(-lasting))}
+		for _, field := range []string{"_PID", "_COMM", "_BOOT_ID", "_SYSTEMD_INVOCATION_ID"} {
+			if v := e.get(field); v != "" {
+				before = append(before, field+"="+v)
+			}
+		}
+		if len(journal(before...)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // properties reads what systemd has on the unit, and returns the namespace of
@@ -415,6 +507,13 @@ func (u *unit) properties() (namespace string) {
 	if v := source.PropString(p, "UnitFileState"); v != "" {
 		u.fileState = v
 	}
+	u.wentUp, u.wentDown = source.PropTime(p, "InactiveExitTimestamp"), source.PropTime(p, "InactiveEnterTimestamp")
+	// Asked for by another name of it: the journal goes by its own.
+	if id := source.PropString(p, "Id"); id != "" && id != u.name {
+		u.name, u.alias = id, u.name
+	}
+	names, _ := p["Names"].([]string)
+	u.also = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return n == u.name })
 	u.description, u.file = source.PropString(p, "Description"), source.PropString(p, "FragmentPath")
 	if l, ok := p["LoadError"].([]any); ok && len(l) == 2 && u.load != "loaded" && u.load != "masked" {
 		u.loadError, _ = l[1].(string)
@@ -423,20 +522,7 @@ func (u *unit) properties() (namespace string) {
 		u.loadError = "" // it's gone, which the journal may explain
 	}
 	conditions, _ := p["Conditions"].([][]any)
-	for _, c := range conditions {
-		if len(c) < 5 {
-			continue
-		}
-		kind, _ := c[0].(string)
-		negate, _ := c[2].(bool)
-		param, _ := c[3].(string)
-		if state, _ := c[4].(int32); state < 0 {
-			if negate {
-				param = "!" + param
-			}
-			u.conditions = append(u.conditions, kind+"="+param)
-		}
-	}
+	u.conditions = unmet(conditions)
 	for _, key := range []string{"Requires", "Requisite", "BindsTo"} {
 		needs, _ := p[key].([]string)
 		for _, n := range needs {
@@ -462,17 +548,66 @@ func (u *unit) properties() (namespace string) {
 		u.restartDelay = time.Duration(d) * time.Microsecond
 	}
 	u.memoryMax = source.PropUint(svc, "MemoryMax")
-	if execs, ok := svc["ExecStart"].([][]any); ok && len(execs) > 0 && len(execs[0]) > 1 {
-		u.program, _ = execs[0][0].(string)
-		if argv, ok := execs[0][1].([]string); ok {
-			u.cmdline = strings.Join(argv, " ")
-		}
-		if filepath.IsAbs(u.program) {
-			_, err := os.Stat(u.program)
-			u.missing = os.IsNotExist(err)
-		}
+	execs, _ := svc["ExecStart"].([][]any)
+	u.program, u.cmdline = mainCommand(execs, u.pid)
+	if filepath.IsAbs(u.program) && procpkg.MayLook(u.program) {
+		_, err := os.Stat(u.program)
+		u.missing = os.IsNotExist(err)
 	}
 	return source.PropString(svc, "LogNamespace")
+}
+
+// mainCommand is what a unit's main process, pid, was told to run, from
+// systemd's list of its ExecStart= commands: a unit that runs once can have
+// several, one after the other. The first when none of them was that process.
+func mainCommand(execs [][]any, pid int) (program, cmdline string) {
+	for i, c := range execs {
+		if len(c) < 8 {
+			continue
+		}
+		if ran, _ := c[7].(uint32); i > 0 && (pid <= 0 || int(ran) != pid) {
+			continue
+		}
+		program, _ = c[0].(string)
+		argv, _ := c[1].([]string)
+		cmdline = strings.Join(argv, " ")
+	}
+	return program, cmdline
+}
+
+// unmet says which of a unit's conditions weren't met at its last start, from
+// systemd's list: each one's kind, whether it starts with a "|" (of those, one
+// is enough) or a "!", its value, and how it came out, 0 for not looked at.
+func unmet(conditions [][]any) (out []string) {
+	var either []string
+	met := false
+	for _, c := range conditions {
+		if len(c) < 5 {
+			continue
+		}
+		kind, _ := c[0].(string)
+		trigger, _ := c[1].(bool)
+		negate, _ := c[2].(bool)
+		param, _ := c[3].(string)
+		state, _ := c[4].(int32)
+		if negate {
+			param = "!" + param
+		}
+		switch {
+		case trigger && state >= 0:
+			met = true
+		case trigger:
+			either = append(either, kind+"="+param)
+		case state < 0:
+			out = append(out, kind+"="+param+" isn't met")
+		}
+	}
+	if len(either) == 1 && !met {
+		out = append(out, either[0]+" isn't met")
+	} else if len(either) > 1 && !met {
+		out = append(out, "none of "+strings.Join(either, ", ")+" is met")
+	}
+	return out
 }
 
 // startedBy works out what starts the unit.
@@ -533,7 +668,7 @@ func (u *unit) read(pid int) {
 	var said, wrote []entry
 	wg.Add(2)
 	go func() { defer wg.Done(); said = journal(append([]string{"-n", "60"}, manager...)...) }()
-	go func() { defer wg.Done(); wrote = journal(append([]string{"-n", itoa(outputLines * 2)}, own...)...) }()
+	go func() { defer wg.Done(); wrote = journal(append([]string{"-n", itoa(outputRead)}, own...)...) }()
 	wg.Wait()
 	u.entries = append(said, wrote...)
 	slices.SortStableFunc(u.entries, func(a, b entry) int { return a.at.Compare(b.at) })
@@ -568,25 +703,48 @@ func forgotten(name string, manager int) []string {
 }
 
 // userManagers are the users whose service managers count: witr's own user's,
-// or as root the user's who ran sudo, else everyone's.
-func userManagers() []int {
+// or as root the user's who ran sudo, else everyone's, up to maxManagers; more
+// says that there are others.
+func userManagers() (uids []int, more bool) {
 	if uid := os.Geteuid(); uid != 0 {
-		return []int{uid}
+		return []int{uid}, false
 	}
 	if uid, ok := sysbin.SudoUID(); ok {
-		return []int{uid}
+		return []int{uid}, false
 	}
-	var out []int
-	dirs, _ := os.ReadDir("/run/user")
-	for _, d := range dirs {
-		if uid, err := strconv.Atoi(d.Name()); err == nil && uid > 0 && len(out) < 8 {
-			if _, err := os.Stat("/run/user/" + d.Name() + "/systemd/private"); err == nil {
-				out = append(out, uid)
-			}
-		}
-	}
-	return out
+	return managersIn("/run/user")
 }
+
+const maxManagers = 8
+
+func managersIn(dir string) (uids []int, more bool) {
+	dirs, _ := os.ReadDir(dir)
+	for _, d := range dirs {
+		uid, err := strconv.Atoi(d.Name())
+		if err != nil || uid <= 0 {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, d.Name(), "systemd/private")); err != nil {
+			continue
+		}
+		if len(uids) == maxManagers {
+			return uids, true
+		}
+		uids = append(uids, uid)
+	}
+	return uids, false
+}
+
+// coredumpSlice is where systemd runs systemd-coredump, for the journal: anyone
+// may log an entry that looks like one of its records, but not from there.
+const coredumpSlice = `_SYSTEMD_SLICE=system-systemd\x2dcoredump.slice`
+
+// How many records of crashes, and of starts that something else kept from
+// happening, are read, the latest first.
+const (
+	maxDumps   = 2000
+	maxNoStart = 5000
+)
 
 // journalReadable reports whether witr may read the system's journal, where
 // there is one.
@@ -607,7 +765,7 @@ func journalReadable() bool {
 // memoryKills are the kills for lack of memory since a time.
 func memoryKills(since time.Time) []oomKill {
 	_, err := os.Stat("/run/systemd/system")
-	messages, _ := kernelMessages(err == nil, since, kernelTimeout)
+	messages, _ := kernelMessages(err == nil, since, kernelTimeout, "--since", at(since))
 	return parseOOMKills(messages)
 }
 
@@ -652,6 +810,9 @@ func apportFaults(since time.Time) []fault {
 	logged = slices.DeleteFunc(logged, func(f fault) bool { return f.at.Before(since) || f.exe == "" })
 	reports, _ := filepath.Glob("/var/crash/*.crash")
 	for _, p := range reports {
+		if !procpkg.MayLook(p) { // anyone may mount something over a report of theirs
+			continue
+		}
 		data, owner, err := readHead(p, 64<<10)
 		if err != nil {
 			continue
@@ -700,6 +861,17 @@ func readHead(path string, max int) (data []byte, owner int, err error) {
 func (m machine) processes(s search, traces []entry, told map[int]bool, alone bool) []found {
 	var now running
 	var list []model.Process
+	// Processes' start times are by today's clock, which can have been set
+	// forward since something ended.
+	kernelBoot := procpkg.BootTime()
+	byToday := func(at time.Time, when moment) time.Time {
+		if when.mono > 0 && when.boot == m.boot && kernelBoot.Sub(m.booted) > clockSteps {
+			// The clock that only runs forward leaves out the time that the
+			// computer slept, so this can be too early, too.
+			return later(at, kernelBoot.Add(when.mono))
+		}
+		return at
+	}
 	if !s.everything() || len(m.faults)+len(m.oom) > 0 {
 		list, _ = listProcesses() // the snapshot has no command lines
 		now = runningNow(list)
@@ -707,9 +879,17 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 	containers := map[string][]model.Process{}
 	// again is running.again, but of what ran in a container only that one's
 	// processes can be it: another's of the same name is another program.
-	again := func(e model.Ending, name, inside string) (again, unsure bool) {
+	again := func(e model.Ending, name, uid, inside string, ended time.Time) (again, unsure bool) {
 		if inside == "" {
-			return now.again(name, e.Cmdline, e.EndedAt)
+			// Another user's is another program: anyone can give theirs the name.
+			// But a service's main process is that service's, which may have
+			// ended as root, before it changed to its own user. The others in
+			// it can be anyone's: cron.service has every user's jobs.
+			service := strings.HasSuffix(e.Under, ".service") && !strings.HasPrefix(e.Under, "user@")
+			mine := now.only(name, func(p model.Process) bool {
+				return uid == "" || p.User == e.User || p.User == uid || service && isMain(p.PID, e.Under)
+			})
+			return mine.again(name, e.Cmdline, ended)
 		}
 		in, known := containers[inside]
 		if !known {
@@ -717,21 +897,24 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 			containers[inside] = in
 		}
 		if len(in) == 0 { // it's gone, and another may have taken its place
-			return now.again(name, e.Cmdline, e.EndedAt)
+			return now.again(name, e.Cmdline, ended)
 		}
-		if !slices.ContainsFunc(in, func(p model.Process) bool { return p.StartedAt.Before(e.EndedAt.Add(-clockSteps)) }) {
+		if !slices.ContainsFunc(in, func(p model.Process) bool { return p.StartedAt.Before(ended.Add(-clockSteps)) }) {
 			return true, false // the whole container has been started again
 		}
-		return runningNow(in).again(name, e.Cmdline, e.EndedAt)
+		return runningNow(in).again(name, e.Cmdline, ended)
 	}
 	var out []found
-	add := func(name string, pid int, e model.Ending, inside string, others ...string) {
+	add := func(name string, pid int, uid string, e model.Ending, inside string, when moment, others ...string) {
+		if cutName(name, s.name) {
+			others = append(others, s.name)
+		}
 		match := s.matches(append(others, name)...)
 		if pid > 0 && told[pid] || s.pid > 0 && pid != s.pid || s.name != "" && match == matchNone {
 			return
 		}
 		if s.pid == 0 {
-			again, unsure := again(e, name, inside)
+			again, unsure := again(e, name, uid, inside, byToday(e.EndedAt, when))
 			if again {
 				return
 			}
@@ -760,16 +943,16 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 			what += ": " + f.detail
 		}
 		e.Chain = []model.EndStep{step(f.name, f.pid, what)}
-		add(f.name, f.pid, e, inside, baseName(f.exe))
+		add(f.name, f.pid, f.uid, e, inside, f.when, baseName(f.exe))
 	}
 	for _, k := range slices.Backward(m.oom) {
 		under, inside := cgroupOwner(k.group), procpkg.CgroupContainer(k.group)
 		if inside != "" {
 			under = containerText(inside)
 		}
-		add(k.name, k.pid, model.Ending{State: model.EndKilled, Command: k.name, Signal: "SIGKILL", OutOfMemory: true, EndedAt: k.at,
+		add(k.name, k.pid, k.uid, model.Ending{State: model.EndKilled, Command: k.name, Signal: "SIGKILL", OutOfMemory: true, EndedAt: k.at,
 			Under: under, User: userName(k.uid),
-			Chain: []model.EndStep{happened(k.reason()), step("the kernel", 0, "killed "+k.victim())}}, inside)
+			Chain: []model.EndStep{happened(k.reason()), step("the kernel", 0, "killed "+k.victim())}}, inside, k.when)
 	}
 	if len(out) == 0 && len(traces) > 0 {
 		last := traces[len(traces)-1]
@@ -786,8 +969,8 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 			e.Chain[1] = happened("the system has been restarted since")
 			e.Logs += " _BOOT_ID=" + last.get("_BOOT_ID")
 		}
-		if _, err := os.Stat("/proc/" + itoa(pid)); (err != nil || last.get("_BOOT_ID") != m.boot) && (!strings.HasSuffix(e.Under, ".service") || s.pid > 0 && alone) {
-			add(e.Command, pid, e, "")
+		if _, err := os.Stat("/proc/" + itoa(pid)); (err != nil || last.get("_BOOT_ID") != m.boot) && (!strings.HasSuffix(e.Under, ".service") || alone) {
+			add(e.Command, pid, last.get("_UID"), e, "", last.moment())
 		}
 	}
 	return out
@@ -806,6 +989,13 @@ var (
 		return slices.DeleteFunc(slices.Clone(list), func(p model.Process) bool { return !slices.Contains(in, p.PID) })
 	}
 )
+
+// isMain reports whether a process is the main one of a system service; a
+// variable for tests.
+var isMain = func(pid int, service string) bool {
+	data, _ := os.ReadFile("/proc/" + itoa(pid) + "/cgroup")
+	return cgroupOwner(strings.TrimSpace(string(data))) == service && source.MainPIDs([]string{service}, source.SystemManager)[pid] == service
+}
 
 // cgroupOwner is the unit a cgroup belongs to: its last part that names one.
 func cgroupOwner(group string) string {
@@ -856,7 +1046,7 @@ func previousRun(res model.Result) *model.Ending {
 		return nil
 	}
 	// Its last words may be further back than the current run's many.
-	key, own := "_SYSTEMD_UNIT=", []string{"-n", itoa(outputLines)}
+	key, own := "_SYSTEMD_UNIT=", []string{"-n", itoa(outputRead)}
 	if manager >= 0 {
 		key, own = "_SYSTEMD_USER_UNIT=", append(own, "_UID="+itoa(manager))
 	}
@@ -866,7 +1056,7 @@ func previousRun(res model.Result) *model.Ending {
 	slices.SortStableFunc(u.entries, func(a, b entry) int { return a.at.Compare(b.at) })
 	since := res.Process.StartedAt.Add(-24 * time.Hour)
 	u.oom = memoryKills(since)
-	u.faults = mergeFaults(apportFaults(since), parseCoredumps(journal("MESSAGE_ID="+msgCoredump, "--since", at(since), "-n", "50")))
+	u.faults = mergeFaults(apportFaults(since), parseCoredumps(journal("MESSAGE_ID="+msgCoredump, coredumpSlice, "--since", at(since), "-n", "200")))
 	e := u.runEnding()
 	return &e
 }

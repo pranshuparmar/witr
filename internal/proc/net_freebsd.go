@@ -58,13 +58,6 @@ func extractPID(inode string) int {
 	return 0
 }
 
-// parseSockstatOutput adds the sockets in sockstat's text to sockets.
-func parseSockstatOutput(output string, sockets map[string]model.Socket) {
-	for _, r := range parseSockstatText(output) {
-		addSockstatRow(r, sockets)
-	}
-}
-
 // addSockstatRow adds one sockstat row to sockets. A TCP socket's state is
 // sockstat's (-s) where it shows one; older sockstat shows none, and then
 // a socket with no remote end is listening and any other is taken as

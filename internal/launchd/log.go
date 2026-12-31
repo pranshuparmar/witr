@@ -23,7 +23,7 @@ type LogKind int
 const (
 	LogSpawned   LogKind = iota + 1 // the job started
 	LogExited                       // its process ended
-	LogReason                       // the system's own reason for ending it, logged just before
+	LogReason                       // the system's own reason for ending it, often all that's logged of the end
 	LogStopped                      // somebody asked launchd to signal, stop or unload it
 	LogDisabled                     // somebody disabled it
 	LogEnabled                      // somebody enabled it
@@ -43,7 +43,7 @@ type LogEntry struct {
 	Because string        // LogSpawned: launchd's reason; LogReason: the system's
 	Code    int           // LogExited: the exit code, when Signal is ""; LogReason: the reason's
 	Signal  string        // LogExited: SIGKILL, …; LogStopped: the signal asked for
-	RanFor  time.Duration // LogExited
+	RanFor  time.Duration // LogExited, LogReason
 	By      []LogCaller   // who did it, the program itself first, then its parents
 	Unloads bool          // LogStopped: it was unloaded, not only stopped
 	Wait    time.Duration // LogThrottled
@@ -158,6 +158,11 @@ func (e *LogEntry) read(text string) bool {
 		if !ok {
 			return false
 		}
+		if w, ran, ok := cutLast(why, ", ran for "); ok { // not when the reason has several lines
+			if ms, err := strconv.Atoi(strings.TrimSuffix(ran, "ms")); err == nil {
+				why, e.RanFor = w, time.Duration(ms)*time.Millisecond
+			}
+		}
 		if _, code, ok := strings.Cut(what, " code: 0x"); ok { // "(namespace: 1 code: 0x7"
 			n, _ := strconv.ParseUint(code, 16, 31)
 			e.Code = int(n)
@@ -237,6 +242,25 @@ func (e *LogEntry) readDomain(text string) bool {
 	}
 	e.Label, e.PID, e.By = label, 0, callers(strings.TrimSuffix(by, ")"))
 	return true
+}
+
+// exit is the end that e, a LogReason, tells of: launchd has no other entry of
+// it. Its Because is only the kind of the reason, OS_REASON_DYLD.
+func (e *LogEntry) exit() *LogEntry {
+	x := *e
+	x.Because, _, _ = strings.Cut(e.Because, " ")
+	x.Code, x.Signal = 0, reasonSignal(x.Because)
+	return &x
+}
+
+// reasonSignal is the signal with which the system ends a process for a kind
+// of reason: what the process's own libraries give up over is an abort.
+func reasonSignal(kind string) string {
+	switch kind {
+	case "OS_REASON_DYLD", "OS_REASON_LIBXPC", "OS_REASON_OBJC", "OS_REASON_FOUNDATION":
+		return "SIGABRT"
+	}
+	return "SIGKILL"
 }
 
 // callers reads "launchctl[60956]<-zsh[60954]", a process and its parents.

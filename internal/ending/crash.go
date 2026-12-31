@@ -84,12 +84,14 @@ func parseCrash(data []byte) (crash, bool) {
 			return crash{}, false
 		}
 	}
-	c := crash{pid: r.PID, name: r.ProcName, path: r.ProcPath, parent: r.ParentProc, parentPID: r.ParentPid,
-		job: r.CoalitionName, signal: r.Exception.Signal}
+	c := crash{pid: r.PID, name: r.ProcName, path: r.ProcPath, parent: programName(r.ParentProc), parentPID: r.ParentPid,
+		job: r.CoalitionName}
+	var note string
+	c.signal, note, _ = strings.Cut(r.Exception.Signal, " (") // "SIGKILL (Code Signature Invalid)"
 	c.started, _ = time.Parse(ipsTime, r.ProcLaunch)
 	c.at, _ = time.Parse(ipsTime, r.CaptureTime)
 	if r.Termination.ByProc != "exc handler" {
-		c.by, c.byPID = r.Termination.ByProc, r.Termination.ByPid
+		c.by, c.byPID = programName(r.Termination.ByProc), r.Termination.ByPid
 	}
 	switch {
 	case strings.HasPrefix(r.Exception.Subtype, "KERN_"):
@@ -99,6 +101,8 @@ func parseCrash(data []byte) (crash, bool) {
 		if r.Termination.Indicator != "" {
 			c.detail += ": " + r.Termination.Indicator
 		}
+	default:
+		c.detail = strings.ToLower(strings.TrimSuffix(note, ")"))
 	}
 	c.words = append(c.words, r.Termination.Reasons...)
 	libs := make([]string, 0, len(r.ASI))
@@ -116,6 +120,15 @@ func parseCrash(data []byte) (crash, bool) {
 		}
 	}
 	return c, true
+}
+
+// programName is a program's name in a crash report, which has a placeholder
+// for one that was gone by the time the report was written.
+func programName(name string) string {
+	if name == "Exited process" {
+		return "a process that has exited"
+	}
+	return name
 }
 
 // memoryFault puts "KERN_INVALID_ADDRESS at 0x0000000000000008" into words.

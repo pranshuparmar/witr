@@ -38,14 +38,15 @@ var (
 // kernelMessages are the kernel's messages since a time that tell of a
 // process's end: from the journal, or without one from the kernel itself,
 // which keeps the latest. unread is set when the journal took longer than
-// limit: messages from before that time may be missing.
-func kernelMessages(systemd bool, since time.Time, limit time.Duration) (found []entry, unread time.Time) {
+// limit: messages from before that time may be missing. recent are the
+// journalctl arguments for since.
+func kernelMessages(systemd bool, since time.Time, limit time.Duration, recent ...string) (found []entry, unread time.Time) {
 	if systemd {
 		files := systemJournal(since)
 		if len(files) == 0 { // journalctl may know where they are
 			files = []logFile{{written: time.Now()}}
 		}
-		found, unread = searchKernel(files, since, limit)
+		found, unread = searchKernel(files, limit, recent)
 		if len(found) > 0 || !unread.IsZero() || len(journal("-n", "1", "_TRANSPORT=kernel")) > 0 {
 			return found, unread
 		}
@@ -95,7 +96,7 @@ func systemJournal(since time.Time) []logFile {
 // one by one, which took it 7 to 14 seconds for 50,000 messages in 100 files,
 // where the files by themselves took 0.3. What it had found is lost when it is
 // stopped, so each file's answer also stands by itself.
-func searchKernel(files []logFile, since time.Time, limit time.Duration) (found []entry, unread time.Time) {
+func searchKernel(files []logFile, limit time.Duration, recent []string) (found []entry, unread time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	answers := make([][]entry, len(files))
@@ -112,7 +113,7 @@ func searchKernel(files []logFile, since time.Time, limit time.Duration) (found 
 		go func() {
 			defer func() { <-slots; wg.Done() }()
 			var ok bool
-			answers[i], ok = kills(ctx, f, since)
+			answers[i], ok = kills(ctx, f, recent)
 			missed[i] = !ok
 			enough.Add(int64(len(answers[i])))
 		}()
@@ -128,10 +129,10 @@ func searchKernel(files []logFile, since time.Time, limit time.Duration) (found 
 	return found[max(len(found)-maxKills, 0):], unread
 }
 
-// kills asks for the messages with killWords in f since a time. Not ok when
-// journalctl ran out of time.
-func kills(ctx context.Context, f logFile, since time.Time) (found []entry, ok bool) {
-	args := []string{"_TRANSPORT=kernel", "--since", at(since), "-n", itoa(maxKills)}
+// kills asks for the messages with killWords in f, those that recent asks for.
+// Not ok when journalctl ran out of time.
+func kills(ctx context.Context, f logFile, recent []string) (found []entry, ok bool) {
+	args := slices.Concat(recent, []string{"_TRANSPORT=kernel", "-n", itoa(maxKills)})
 	if f.path != "" {
 		args = append(args, "--file="+f.path)
 	}

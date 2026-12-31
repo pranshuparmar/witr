@@ -653,14 +653,6 @@ func addPathsFlag(f *pflag.FlagSet, name, short, usage string) {
 	f.Lookup(name).DefValue = ""
 }
 
-// pathsFlag returns the paths given to the flag name.
-func pathsFlag(cmd *cobra.Command, name string) []string {
-	if p, ok := cmd.Flags().Lookup(name).Value.(*pathsValue); ok {
-		return slices.Clone(*p)
-	}
-	return nil
-}
-
 // emptyAware wraps a repeatable flag's value to remember being given an empty
 // value, which the slice flag itself drops: an empty --user adds no item.
 type emptyAware struct {

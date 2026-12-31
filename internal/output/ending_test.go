@@ -126,11 +126,12 @@ func TestFailureJSONNotRunning(t *testing.T) {
 func TestLastExitLine(t *testing.T) {
 	r := fixedFixture()
 	e := failedUnit()
+	e.Notes = []string{"Nothing on record says who sent the signal"}
 	r.RestartCount, r.LastExit = 5, &e
 	var b bytes.Buffer
 	RenderStandard(&b, r, false, false)
 	if want := "gave up after 5 restarts, "; !strings.Contains(b.String(), "Last Exit   : nginx (pid 41) holds port 80 → ") || !strings.Contains(b.String(), want) ||
-		!strings.Contains(b.String(), "              │ Error: listen tcp :80") {
+		!strings.Contains(b.String(), "              │ Error: listen tcp :80") || !strings.Contains(b.String(), "\n              note Nothing on record says who sent the signal\n") {
 		t.Errorf("%s", b.String())
 	}
 }

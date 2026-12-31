@@ -203,6 +203,9 @@ var listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
 // a runtime that refused or didn't answer. A variable for tests.
 var listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
 	if !runtimeAvailable(bin) {
+		if needsRoot(bin) {
+			return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
+		}
 		return nil, nil
 	}
 	return dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")

@@ -5,6 +5,7 @@ package source
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -148,6 +149,28 @@ func unitKind(name string) string {
 		return "Socket"
 	}
 	return ""
+}
+
+// StartedAt is when the system started, by the clock it had then, as systemd
+// noted it; zero when it doesn't answer.
+func StartedAt() time.Time {
+	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	defer cancel()
+	conn, release := systemdConn(ctx, SystemManager)
+	if conn == nil {
+		return time.Time{}
+	}
+	defer release()
+	for _, key := range []string{"KernelTimestamp", "UserspaceTimestamp"} { // a container has only the second
+		v, err := conn.GetManagerProperty(key)
+		if err != nil {
+			continue
+		}
+		if usec, err := strconv.ParseInt(strings.TrimPrefix(v, "@t "), 10, 64); err == nil && usec > 0 {
+			return time.UnixMicro(usec)
+		}
+	}
+	return time.Time{}
 }
 
 // MainPIDs maps the PIDs of the services' last main processes, running or

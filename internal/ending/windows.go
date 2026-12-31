@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,7 +32,26 @@ func events(log, query string, count int) (list []event, ok bool) {
 			return nil, false
 		}
 	}
-	return parseEvents(out), err == nil
+	list, all := parseEvents(out)
+	return list, all && err == nil
+}
+
+// startedServices reads when services started, for winService.ranSince. Many
+// versions of Windows don't log it.
+func startedServices(boot time.Time) func(name string, at time.Time) (ran, known bool) {
+	read := sync.OnceValues(func() ([]event, bool) {
+		return events("System", "*[System[Provider[@Name='Service Control Manager'] and EventID=7036 and "+after(boot)+"]]", 5000)
+	})
+	return func(name string, at time.Time) (ran, known bool) {
+		list, all := read()
+		for _, ev := range list {
+			if ev.at.After(at) && strings.EqualFold(ev.running(), name) {
+				return true, true
+			}
+		}
+		// The log can be too short to go back to then.
+		return false, all && len(list) > 0 && (len(list) < 5000 || list[len(list)-1].at.Before(at))
+	}
 }
 
 func after(t time.Time) string {
@@ -72,13 +92,22 @@ func systemEndings(s search) results {
 			r.notes = append(r.notes, "Windows' "+l.name+" event log wasn't read, or not all of it")
 		}
 	}
-	told := map[int]bool{}
-	explained := map[string]bool{}
+	// A crash is told once, as its service's if it was one. Windows gives a PID
+	// to another process soon after.
+	type process struct {
+		pid     int
+		started int64
+	}
+	told := map[process]bool{}
+	var covered []func(winCrash) bool
+	boot := procpkg.BootTime()
+	started := startedServices(boot)
 	if s.pid == 0 {
 		for _, svc := range procpkg.StoppedServices() {
 			w := winService{name: svc.Name, display: svc.Display, description: svc.Description, exitCode: svc.ExitCode, serviceCode: svc.ServiceCode,
 				start: svc.Start, delayed: svc.Delayed, triggered: svc.Triggered, imagePath: svc.ImagePath, account: svc.Account,
-				programThere: exists(imageProgram(svc.ImagePath)), events: scm, crashes: crashes, errorText: errorText, userName: sidName}
+				programThere: exists(imageProgram(svc.ImagePath)), events: scm, crashes: crashes, errorText: errorText, userName: sidName,
+				boot: boot, ranSince: func(at time.Time) (bool, bool) { return started(svc.Name, at) }}
 			program := baseName(imageProgram(svc.ImagePath))
 			names := []string{svc.Name, svc.Display}
 			if !strings.EqualFold(program, "svchost.exe") {
@@ -93,10 +122,10 @@ func systemEndings(s search) results {
 				continue
 			}
 			if e.PID > 0 {
-				told[e.PID] = true
+				told[process{e.PID, e.StartedAt.UnixNano()}] = true
 			}
 			e.Logs = "Event Viewer → Windows Logs → System (Service Control Manager)"
-			explained[strings.ToLower(program)] = true
+			covered = append(covered, func(c winCrash) bool { return w.covers(e, c) })
 			r.found = append(r.found, found{Ending: e, match: match})
 		}
 	}
@@ -105,14 +134,16 @@ func systemEndings(s search) results {
 	for _, c := range crashes { // newest first
 		bare := strings.TrimSuffix(strings.ToLower(c.name), ".exe")
 		match := s.matches(c.name, bare)
-		if told[c.pid] || s.pid > 0 && c.pid != s.pid || s.name != "" && match == matchNone || s.pid == 0 && explained[strings.ToLower(c.name)] {
+		one := process{c.pid, c.started.UnixNano()}
+		if told[one] || s.pid > 0 && c.pid != s.pid || s.name != "" && match == matchNone ||
+			slices.ContainsFunc(covered, func(covers func(winCrash) bool) bool { return covers(c) }) {
 			continue
 		}
 		again, unsure := now.again(c.name, "", c.at)
 		if again && s.pid == 0 {
 			continue
 		}
-		told[c.pid] = true
+		told[one] = true
 		e := c.ending()
 		if unsure && s.pid == 0 {
 			e.Notes = append(e.Notes, mayRunAgain(c.name))
@@ -173,7 +204,9 @@ func previousRun(res model.Result) *model.Ending {
 	}
 	started := res.Process.StartedAt
 	scm, _ := events("System", "*[System[Provider[@Name='Service Control Manager'] and EventID=7031 and "+after(procpkg.BootTime())+"]]", 200)
-	w := winService{name: res.Source.Name, display: procpkg.ServiceDisplayName(res.Source.Name), imagePath: res.Process.Exe, start: 2, exitCode: errProcessAborted}
+	svc := procpkg.ConfiguredService(res.Source.Name)
+	w := winService{name: svc.Name, display: procpkg.ServiceDisplayName(svc.Name), imagePath: res.Process.Exe, exitCode: errProcessAborted,
+		start: svc.Start, delayed: svc.Delayed, triggered: svc.Triggered}
 	for _, ev := range scm {
 		if w.named(ev.param(0)) && restartedBy(ev, started) {
 			app, _ := events("Application", "*[System[Provider[@Name='Application Error'] and EventID=1000 and "+after(ev.at.Add(-time.Minute))+"]]", 100)

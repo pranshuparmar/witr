@@ -38,11 +38,15 @@ type Ending struct {
 	Signal      string    `json:",omitempty"` // the signal that ended it, such as SIGKILL
 	OutOfMemory bool      `json:",omitempty"` // it was ended because memory ran out
 
-	// LastOutput holds the last lines it wrote, where the system keeps them.
+	// LastOutput holds the last lines it wrote, where the system keeps them. An
+	// earlier line that says what went wrong can come before them.
 	LastOutput []string `json:",omitempty"`
 	// OutputMixed says that earlier runs wrote to the same file, so that
 	// some of those lines may be theirs.
 	OutputMixed bool `json:",omitempty"`
+	// OutputGap says that the first of them is an earlier line, and that others
+	// between it and the rest were left out.
+	OutputGap bool `json:"-"`
 	// Restarts counts the automatic restarts before the end.
 	Restarts      int    `json:",omitempty"`
 	RestartPolicy string `json:",omitempty"` // the setting that restarts it, in its manager's words, such as on-failure

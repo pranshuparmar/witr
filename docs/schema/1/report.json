@@ -407,7 +407,7 @@
           "type": "boolean"
         },
         "LastOutput": {
-          "description": "LastOutput holds the last lines it wrote, where the system keeps them.",
+          "description": "LastOutput holds the last lines it wrote, where the system keeps them. An earlier line that says what went wrong can come before them.",
           "type": "array",
           "items": {
             "type": "string"

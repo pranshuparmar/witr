@@ -137,6 +137,19 @@ func TestHintsAfterEnding(t *testing.T) {
 		t.Errorf("a slow runtime: explained %v, waited %v, %q", ok, runtimesWaited, late)
 	}
 	runtimesWaited = 0
+	// That it isn't known whether a service runs is said beside "nothing",
+	// other notes only with --json.
+	unknown := "Whether ngnixd runs isn't known: only its pidfile says, which wasn't read (try sudo)"
+	findEnding = func(model.Target, bool) ending.Report {
+		return ending.Report{Late: "podman didn't answer within 2s", Notes: []string{"the journal is hidden", unknown}, Unsure: []string{unknown}}
+	}
+	for _, seen := range []map[string]bool{{}, {"podman didn't answer within 2s": true}} {
+		ok, late := explainEnding(rootCmd, &none, model.Target{Type: model.TargetName, Value: "ngnix"}, "nothing", nil, appFlags{given: seen}, false, &[]string{})
+		if ok || !strings.HasPrefix(late, "\n\n"+unknown) || strings.Contains(late, "journal") {
+			t.Errorf("a service that may run: explained %v, %q", ok, late)
+		}
+	}
+	runtimesWaited = 0
 	// With nothing on record but what couldn't be read, JSON has every hint.
 	os.Args = []string{"witr", "ngnix", "--json"}
 	findEnding = func(model.Target, bool) ending.Report { return ending.Report{Notes: []string{"the journal is hidden"}} }
@@ -590,6 +603,17 @@ func TestHints(t *testing.T) {
 		if json.Unmarshal([]byte(out), &doc) != nil || len(doc.Errors) != 1 || len(doc.Errors[0].Suggestions) != 1 ||
 			!reflect.DeepEqual(doc.Errors[0].Suggestions[0].Args, tc.want) || strings.Contains(doc.Errors[0].Error, "mean") {
 			t.Errorf("witr %q = %q, want a suggestion of %q", tc.args, out, tc.want)
+		}
+	}
+}
+
+// cobra adds --version only to the command that runs, and witr has it.
+func TestHintCommandsHaveVersion(t *testing.T) {
+	root := Root()
+	for _, c := range HintCommands(root) {
+		has := slices.ContainsFunc(c.Flags, func(f hint.Flag) bool { return f.Name == "version" })
+		if has != (c.Name == "") {
+			t.Errorf("%q has --version: %v", c.Name, has)
 		}
 	}
 }

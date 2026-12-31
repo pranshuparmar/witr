@@ -137,6 +137,14 @@ func StoppedServices() []StoppedService {
 	return out
 }
 
+// ConfiguredService is the configuration of the service called name, which may
+// be running.
+func ConfiguredService(name string) StoppedService {
+	s := StoppedService{Name: name}
+	s.configure()
+	return s
+}
+
 func (s *StoppedService) configure() {
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+s.Name, registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS)
 	if err != nil {

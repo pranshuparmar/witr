@@ -1027,9 +1027,10 @@ var findEnding = ending.Find
 // a number that is a port's, say. After one that has the name in part, whatever
 // else may have been meant follows.
 //
-// When it didn't, late is what the message has to add, "" for nothing: that a
-// container runtime took too long, so what it has wasn't looked at. Several
-// targets have that, and the note that says the same, once.
+// When it didn't, late is what the message has to add, "" for nothing: that
+// witr can't tell whether a service of that name runs, and that a container
+// runtime took too long, so what it has wasn't looked at. Several targets have
+// the latter, and the note that says the same, once.
 func explainEnding(cmd *cobra.Command, outw io.Writer, t model.Target, msg string, near []model.NearMatch, flags appFlags, multiMode bool, jsonResults *[]string) (explained bool, late string) {
 	if flags.env || flags.tree || flags.warn {
 		return false, ""
@@ -1042,10 +1043,13 @@ func explainEnding(cmd *cobra.Command, outw io.Writer, t model.Target, msg strin
 	if len(r.Endings) == 0 && (len(r.Notes) == 0 || !flags.json) ||
 		// "port 22" is about a port, not about a service with that word in its name.
 		!r.Named && typed(cmd) && hint.SaysType(commandLine(cmd), t, hintSystem) {
-		if r.Late == "" || !flags.first(r.Late) {
-			return false, ""
+		for _, n := range r.Unsure {
+			late += "\n\n" + n
 		}
-		late = "\n\n" + r.Late + ", so containers that aren't running weren't looked at"
+		if r.Late == "" || !flags.first(r.Late) {
+			return false, late
+		}
+		late += "\n\n" + r.Late + ", so containers that aren't running weren't looked at"
 		if t.Type == model.TargetName {
 			late += " (witr --container waits longer)"
 		}
@@ -1053,7 +1057,7 @@ func explainEnding(cmd *cobra.Command, outw io.Writer, t model.Target, msg strin
 	}
 	var hints []model.Suggestion
 	switch {
-	case flags.short:
+	case flags.short && len(r.Endings) > 0:
 	case r.Named:
 		hints = flags.once(unclear(cmd, t, multiMode))
 	default:

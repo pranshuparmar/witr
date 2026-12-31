@@ -50,11 +50,15 @@ func idleServices(string) []idleService {
 	return out
 }
 
+// stateOf is launchd.StateOf. A variable for tests.
+var stateOf = launchd.StateOf
+
 // systemEndings searches launchd's jobs, its log, and macOS's crash and
 // memory reports.
 func systemEndings(s search) results {
 	booted := procpkg.BootTime()
-	jobs := launchd.Histories(launchd.ReadLog(s.since))
+	entries := launchd.ReadLog(s.since)
+	jobs := launchd.Histories(entries)
 	crashes, kills, notes := readReports(s)
 	r := results{notes: notes}
 	if s.pid > 0 {
@@ -72,11 +76,16 @@ func systemEndings(s search) results {
 		}
 		seen[key] = true
 		j := job{domain: domain, label: label, history: h, booted: booted}
+		if s.everything() && j.macOSOwn() && !reported(h, crashes, kills) {
+			return // worthListing leaves it out, and there are a hundred of them to ask launchd about
+		}
 		var info *launchd.LaunchdInfo
 		if loaded {
-			j.state, info = launchd.StateOf(domain, label)
+			j.state, info = stateOf(domain, label)
 		}
-		j.disabled = launchd.IsDisabled(domain, label)
+		if j.disabled = launchd.IsDisabled(domain, label); j.disabled {
+			j.disable = launchd.LastDisable(jobs, domain, label)
+		}
 		if h != nil {
 			if run := h.Last(booted); run != nil {
 				j.crash, j.killed = reportOf(run.PID, run.EndedAt(), crashes, kills)
@@ -130,6 +139,9 @@ func systemEndings(s search) results {
 	if len(loaded) == 0 {
 		r.notes = append(r.notes, "launchd didn't answer, so some of its jobs may be missing")
 	}
+	// asked are the jobs of which the log has no run, only a request, which may
+	// have named the user's other domain than the one that the job is in.
+	var asked []func()
 	for _, key := range slices.Sorted(maps.Keys(jobs)) {
 		h := jobs[key]
 		label := h.Label
@@ -156,7 +168,14 @@ func systemEndings(s search) results {
 		} else if s.pid == 0 {
 			match = wanted(h.Label, "", 0, time.Time{})
 		}
-		if match > matchNone || s.everything() && run != nil && h.Running(booted) == 0 && !run.EndedAt().Before(s.since) {
+		switch {
+		case run == nil && !isLoaded && match > matchNone:
+			asked = append(asked, func() {
+				if !elsewhere(h, loaded, seen) {
+					add(h.Domain, label, "", h, false, false, match)
+				}
+			})
+		case match > matchNone || s.everything() && run != nil && h.Running(booted) == 0 && !run.EndedAt().Before(s.since):
 			add(h.Domain, label, "", h, isLoaded, false, match)
 		}
 	}
@@ -173,9 +192,22 @@ func systemEndings(s search) results {
 	if s.name != "" {
 		// Jobs that launchd has no trace of: never loaded, or disabled.
 		for _, p := range launchd.JobPlists() {
-			if match := wanted(p.Label, "", 0, time.Time{}); match > matchNone && !anyLoaded(loaded, p) {
-				add(p.Domains[0], p.Label, p.Path, jobs[p.Domains[0]+"/"+p.Label], false, false, match)
+			match := wanted(p.Label, "", 0, time.Time{})
+			if match == matchNone || anyLoaded(loaded, p) {
+				continue
 			}
+			p.Label = p.OwnLabel()
+			domain, isLoaded := p.Domains[0], false
+			for _, d := range p.Domains {
+				if _, ok := loaded[d+"/"+p.Label]; ok {
+					domain, isLoaded = d, true
+					break
+				}
+			}
+			add(domain, p.Label, p.Path, jobs[domain+"/"+launchd.CleanLabel(p.Label)], isLoaded, false, match)
+		}
+		for _, f := range asked {
+			f()
 		}
 		domains := launchd.UserDomains()
 		known := func(label string) bool { // loaded, or a finding already
@@ -194,14 +226,16 @@ func systemEndings(s search) results {
 	}
 
 	var now running
+	since := func(crash) bool { return false }
 	if s.everything() && len(crashes)+len(kills) > 0 {
 		list, _ := procpkg.ListProcesses()
 		now = runningNow(list)
+		since = newJobsSince(loaded, jobs, entries).over
 	}
 	for _, c := range crashes {
 		match := s.matches(c.name, baseName(c.path))
 		again, unsure := now.again(c.name, "", c.at)
-		if told[c.pid] || s.pid > 0 && c.pid != s.pid || s.name != "" && match == matchNone || again {
+		if since(c) || told[c.pid] || s.pid > 0 && c.pid != s.pid || s.name != "" && match == matchNone || again {
 			continue
 		}
 		told[c.pid] = true // its newest report is the one that counts
@@ -215,7 +249,7 @@ func systemEndings(s search) results {
 	for _, k := range kills {
 		match := s.matches(k.name)
 		again, unsure := now.again(k.name, "", k.at)
-		if told[k.pid] || s.pid > 0 && k.pid != s.pid || s.name != "" && match == matchNone || again {
+		if since(crash{pid: k.pid, name: k.name, signal: "SIGKILL", at: k.at}) || told[k.pid] || s.pid > 0 && k.pid != s.pid || s.name != "" && match == matchNone || again {
 			continue
 		}
 		told[k.pid] = true
@@ -232,11 +266,96 @@ func systemEndings(s search) results {
 	return r
 }
 
+// elsewhere reports whether the job of h, of which the log has only a request,
+// is loaded in the user's other domain, or looked at there already.
+func elsewhere(h *launchd.JobHistory, loaded map[string]launchd.LoadedJob, seen map[string]bool) bool {
+	key := launchd.OtherDomain(h.Domain) + "/" + launchd.CleanLabel(h.Label)
+	_, isLoaded := loaded[key]
+	return isLoaded || seen[key]
+}
+
 // worthListing reports whether `witr down` should mention a job. macOS's own
 // jobs exit with errors, and end one another, as a matter of course: only
 // their crashes say something. A job that runs again now isn't down.
 func worthListing(e model.Ending, j job) bool {
 	return e.State.Bad() && (!j.macOSOwn() || e.State == model.EndCrashed && e.Report != "" || e.OutOfMemory)
+}
+
+// jobsSince tells which crashes are history: those of the process of a launchd
+// job that has run again, or ended in another way, since.
+type jobsSince struct {
+	loaded map[string]launchd.LoadedJob // by domain/label
+	jobs   map[string]*launchd.JobHistory
+	exits  map[int][]launchd.LogEntry // the ends in launchd's log, by PID
+	state  func(domain, label string) launchd.JobState
+	// newer are the ends asked about, by the job's label and the signal.
+	newer map[string]bool
+}
+
+func newJobsSince(loaded map[string]launchd.LoadedJob, jobs map[string]*launchd.JobHistory, entries []launchd.LogEntry) *jobsSince {
+	exits := map[int][]launchd.LogEntry{}
+	for _, e := range entries {
+		if e.Kind == launchd.LogExited || e.Kind == launchd.LogReason {
+			exits[e.PID] = append(exits[e.PID], e)
+		}
+	}
+	state := func(domain, label string) launchd.JobState { st, _ := launchd.StateOf(domain, label); return st }
+	return &jobsSince{loaded, jobs, exits, state, map[string]bool{}}
+}
+
+// over reports whether c, a crash or a kill for memory, which has no job's
+// label, is history. To be asked about the newest of them first. Any user can
+// add lines to launchd's log, so what it says only counts where launchd itself
+// has nothing: which process was the job's own, and what became of a job that
+// isn't loaded any more.
+func (o *jobsSince) over(c crash) bool {
+	label := c.job
+	var logged *launchd.LogEntry
+	for i, x := range o.exits[c.pid] {
+		if d := x.At.Sub(c.at); (label == "" || x.Label == label) && -time.Minute < d && d < time.Minute {
+			logged = &o.exits[c.pid][i]
+		}
+	}
+	killed := label == ""
+	if killed && logged != nil {
+		label = logged.Label
+	}
+	// One of several processes of a job says nothing of the others, and an
+	// app's goes by the app's name.
+	if label == "" || launchd.CleanLabel(label) != label || !killed && c.parentPID != 1 {
+		return false
+	}
+	isLoaded, over, own := false, true, logged != nil && !killed
+	for _, domain := range launchd.UserDomains() {
+		l, ok := o.loaded[domain+"/"+label]
+		if !ok {
+			continue
+		}
+		isLoaded = true
+		if !own { // a child of the job's counts as the job's too
+			if baseName(o.state(domain, label).Program) != c.name {
+				return false
+			}
+		}
+		switch {
+		case l.PID > 0:
+		case l.Status == 0: // or it never ran since it was loaded
+			over = over && o.state(domain, label).Exited
+		case l.Signal() == c.signal:
+			over = over && o.newer[label+" "+c.signal]
+		}
+	}
+	if isLoaded {
+		o.newer[label+" "+c.signal] = true
+		return over
+	}
+	if killed || !own || strings.Contains(c.path, ".app/") {
+		return false // an app isn't loaded any more once it has ended
+	}
+	h := o.jobs[logged.Domain+"/"+label]
+	return h != nil && slices.Contains(launchd.UserDomains(), logged.Domain) && slices.ContainsFunc(h.Runs, func(r launchd.JobRun) bool {
+		return !r.Instance && r.PID != c.pid && r.StartedAt().After(c.at.Add(-clockSteps))
+	})
 }
 
 func anyLoaded(loaded map[string]launchd.LoadedJob, p launchd.JobPlist) bool {
@@ -259,6 +378,15 @@ func reportOf(pid int, ended time.Time, crashes []crash, kills []memoryKill) (*c
 		}
 	}
 	return nil, nil
+}
+
+// reported reports whether one of the runs in h, which may be nil, has a crash
+// report, or an entry in a memory report.
+func reported(h *launchd.JobHistory, crashes []crash, kills []memoryKill) bool {
+	return h != nil && slices.ContainsFunc(h.Runs, func(r launchd.JobRun) bool {
+		c, k := reportOf(r.PID, r.EndedAt(), crashes, kills)
+		return c != nil || k != nil
+	})
 }
 
 // under is what the crashed process ran under, as its report says.
@@ -325,16 +453,21 @@ func jobProgram(info *launchd.LaunchdInfo) string {
 }
 
 // jobStarts says what starts a job: loading it, which happens at login for an
-// agent and at boot for a daemon, its schedule, or files that change.
+// agent and at boot for a daemon, unless its plist is elsewhere; its schedule;
+// or files that change.
 func jobStarts(info *launchd.LaunchdInfo, loaded, brew bool, label string) []string {
 	var out []string
 	if brew {
 		return []string{"by hand: brew services start " + lastPart(label)}
 	}
 	if info.RunAtLoad {
-		if strings.HasSuffix(filepath.Dir(info.PlistPath), "LaunchDaemons") || info.Domain == "system" {
+		switch folder := filepath.Base(filepath.Dir(info.PlistPath)); {
+		case info.PlistPath != "" && !slices.Contains([]string{"LaunchAgents", "LaunchDaemons", "LaunchAngels"}, folder):
+			// launchd loads none from there by itself: somebody did.
+			out = append(out, "when it's loaded")
+		case folder == "LaunchDaemons" || info.Domain == "system":
 			out = append(out, "at boot")
-		} else {
+		default:
 			out = append(out, "at login")
 		}
 	}
@@ -357,11 +490,15 @@ func writtenBy(path string, started, ended time.Time) (lines []string, mixed boo
 	if err != nil || fi.ModTime().Before(started) || !ended.IsZero() && fi.ModTime().After(ended.Add(2*time.Second)) {
 		return nil, false
 	}
-	data, err := safefile.Tail(path, 16<<10)
+	data, err := safefile.Tail(path, 64<<10)
 	if err != nil {
 		return nil, false
 	}
-	lines = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	text := strings.TrimRight(string(data), "\n")
+	if text == "" {
+		return nil, false // the job's other file may have more
+	}
+	lines = strings.Split(text, "\n")
 	born := time.Time{}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
 		born = time.Unix(st.Birthtimespec.Unix())
@@ -475,31 +612,70 @@ func previousRun(res model.Result) *model.Ending {
 		return nil
 	}
 	for _, h := range launchd.AllHistories() {
-		for i, r := range h.Runs {
-			if i == 0 || r.PID != res.Process.PID || r.Start.Sub(res.Process.StartedAt).Abs() > 10*time.Second {
-				continue
-			}
-			prev := h.Runs[i-1]
-			if prev.Exit == nil || prev.Stop != nil {
-				return nil
-			}
-			crashes, kills, _ := readReports(search{since: prev.EndedAt().Add(-time.Minute)})
-			j := job{domain: h.Domain, label: h.Label, booted: booted}
-			j.crash, j.killed = reportOf(prev.PID, prev.EndedAt(), crashes, kills)
-			e := model.Ending{Type: model.SourceLaunchd, Name: launchd.CleanLabel(h.Label), State: model.EndNotStarted}
-			j.lastRun(&e, &prev)
-			// Its last words are in its output file, unless this run has
-			// written there since.
-			if _, info := launchd.StateOf(h.Domain, h.Label); info != nil && len(e.LastOutput) == 0 {
-				for _, p := range []string{info.StandardErrorPath, info.StandardOutPath} {
-					if fi, err := os.Stat(p); err == nil && fi.ModTime().Before(res.Process.StartedAt) {
-						e.LastOutput, e.OutputMixed = writtenBy(p, e.StartedAt, e.EndedAt)
-						break
-					}
-				}
-			}
-			return &e
+		prev, now := runBefore(h, res.Process.PID, res.Process.StartedAt, booted)
+		if prev == nil {
+			continue
 		}
+		crashes, kills, _ := readReports(search{since: prev.EndedAt().Add(-time.Minute)})
+		j := job{domain: h.Domain, label: h.Label, booted: booted}
+		j.crash, j.killed = reportOf(prev.PID, prev.EndedAt(), crashes, kills)
+		e := model.Ending{Type: model.SourceLaunchd, Name: launchd.CleanLabel(h.Label), State: model.EndNotStarted}
+		j.lastRun(&e, prev)
+		st, info := stateOf(h.Domain, h.Label)
+		if j.crash == nil && j.killed == nil && onlyLog(prev, st) {
+			e.Notes = append(e.Notes, onlyLogged)
+		}
+		// Its last words are in its output file, unless this run has
+		// written there since.
+		if info != nil && len(e.LastOutput) == 0 {
+			e.LastOutput, e.OutputMixed = lastWords([]string{info.StandardErrorPath, info.StandardOutPath}, e, startOf(*now))
+		}
+		return &e
 	}
 	return nil
+}
+
+// runBefore is the job's run before now, the one that is the process pid since
+// started. nil when that isn't on record, when somebody asked for its end, and
+// for one from before the system started: the shutdown ended that.
+func runBefore(h *launchd.JobHistory, pid int, started, booted time.Time) (prev, now *launchd.JobRun) {
+	for i := 1; i < len(h.Runs); i++ {
+		if now = &h.Runs[i]; now.PID != pid || now.Start.Sub(started).Abs() > 10*time.Second {
+			continue
+		}
+		if prev = &h.Runs[i-1]; prev.Exit == nil || prev.Stop != nil || prev.EndedAt().Before(booted) {
+			break
+		}
+		return prev, now
+	}
+	return nil, nil
+}
+
+// onlyLog reports whether launchd's log alone tells who or what ended run, or
+// that it ended so: launchd, which is in state st, remembers it otherwise.
+func onlyLog(run *launchd.JobRun, st launchd.JobState) bool {
+	by := sender(run.Exit)
+	return !st.EndedAs(run.Exit) || by.PID > 0 && by.PID != run.PID
+}
+
+// lastWords is the end of the first of paths, a job's output files, that e's
+// run was the last to write to: the next one began at a time.
+func lastWords(paths []string, e model.Ending, next time.Time) (lines []string, mixed bool) {
+	for _, p := range paths {
+		if fi, err := os.Stat(p); err == nil && fi.ModTime().Before(next) {
+			if lines, mixed = writtenBy(p, e.StartedAt, e.EndedAt); len(lines) > 0 {
+				return lines, mixed
+			}
+		}
+	}
+	return nil, false
+}
+
+// startOf is when the process of a run started, to the microsecond: launchd
+// often starts a job again within the second in which it ended.
+func startOf(r launchd.JobRun) time.Time {
+	if kp, err := unix.SysctlKinfoProc("kern.proc.pid", r.PID); err == nil && int(kp.Proc.P_pid) == r.PID {
+		return time.Unix(kp.Proc.P_starttime.Unix())
+	}
+	return r.Start
 }

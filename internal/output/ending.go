@@ -71,7 +71,7 @@ func RenderEnding(w io.Writer, target string, r ending.Report, color, verbose bo
 	line(c.cyan, "Crash Log", e.Report)
 
 	if lines := e.LastOutput; len(lines) > 0 {
-		skipped := false
+		skipped := e.OutputGap
 		if !verbose {
 			lines, skipped = ending.KeyLines(lines, lastOutputLines)
 		}
@@ -319,7 +319,7 @@ func RenderDownNotes(w io.Writer, notes []string, color bool) {
 }
 
 // renderLastExit prints how the run before this one ended, with the line of
-// its output that says the most.
+// its output that says the most and what witr can't be sure of.
 func renderLastExit(p Printer, e *model.Ending, color bool) {
 	if e == nil {
 		return
@@ -327,6 +327,9 @@ func renderLastExit(p Printer, e *model.Ending, color bool) {
 	c := endingPalette(color)
 	p.Printf("%sLast Exit%s   : ", c.magenta, c.reset)
 	printEnd(p, *e, c)
+	for _, n := range e.Notes {
+		p.Printf("              %snote%s %s\n", c.yellow, c.reset, n)
+	}
 }
 
 // printNotRunning names what is called what was looked up and failed, where

@@ -49,6 +49,12 @@ mysql_prestart()
 }
 `
 
+// scriptPidfile is the pidfile that a script declares.
+func scriptPidfile(script string) string {
+	pidfile, _, _ := readScript(script).service()
+	return pidfile
+}
+
 func TestScriptPidfile(t *testing.T) {
 	old := hostname
 	t.Cleanup(func() { hostname = old })
@@ -89,9 +95,26 @@ func TestScriptServiceProgram(t *testing.T) {
 		{"name=x\ncommand=${x_program}\n", "", ""}, // from rc.conf, no default
 		{"name=x\n", "", ""},
 	} {
-		_, program, interp := scriptService(c.script)
+		_, program, interp := readScript(c.script).service()
 		if program != c.program || interp != c.interp {
-			t.Errorf("scriptService(%q) = %q, %q; want %q, %q", c.script, program, interp, c.program, c.interp)
+			t.Errorf("service of %q = %q, %q; want %q, %q", c.script, program, interp, c.program, c.interp)
+		}
+	}
+}
+
+func TestScriptVar(t *testing.T) {
+	for _, c := range []struct{ script, want string }{
+		{"name=nginx\nrcvar=nginx_enable\n", "nginx_enable"},
+		{"name=\"php-fpm\"\n", "php_fpm_enable"},
+		{"name=web\nrcvar=\"${name}_on\"\n", "web_on"},
+		{"name=web\nrcvar=\n", ""},
+		{"# no name\n", ""},
+		// OpenVPN's: a link to it with another name is another service.
+		{"case \"$0\" in\n/etc/rc*)\n\tname=\"$_file\"\n\t;;\n*)\n\tname=\"$0\"\n\t;;\nesac\n\nname=\"${name##*/}\"\nrcvar=\"${name}_enable\"\n", "open_vpn_enable"},
+		{"name=${0##*/}\n", "open_vpn_enable"},
+	} {
+		if got := scriptVar(c.script, "open-vpn"); got != c.want {
+			t.Errorf("scriptVar(%q) = %q, want %q", c.script, got, c.want)
 		}
 	}
 }
@@ -387,7 +410,7 @@ func TestRcScripts(t *testing.T) {
 	daemon := func(user, args string) rcService {
 		vars := readScript("name=ghost\npidfile=/var/run/ghost.pid\ncommand=/usr/sbin/daemon\n" + user + "command_args=\"" + args + "\"\n")
 		pidfile, program, _ := vars.service()
-		return rcService{name: "ghost", program: program, pidfile: pidfile, daemon: vars.daemon(pidfile), viaDaemon: true}
+		return rcService{name: "ghost", program: program, pidfile: pidfile, user: vars.user(), daemon: vars.daemon(pidfile), viaDaemon: true}
 	}
 	for _, tt := range []struct {
 		name          string
@@ -399,12 +422,39 @@ func TestRcScripts(t *testing.T) {
 		{"daemon's", daemon("", "-f -p ${pidfile} /usr/local/bin/node /srv/a.js --x"), "/usr/local/bin/node", "root", "/srv/a.js --x"},
 		{"daemon's, as a user", daemon("", "-u www -P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "www", ""},
 		{"daemon's, as a user of rc.conf's", daemon("", "-u ${ghost_runas} -P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, that rc.subr runs as a user", daemon("ghost_user=web\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "web", ""},
+		{"daemon's, as rc.conf's user or its own", daemon(": ${ghost_user:=\"web\"}\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "web", ""},
+		{"daemon's, as a user that the shell works out", daemon("ghost_user=$(id -un)\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, as a user of a branch", daemon("if x; then\n\tghost_user=web\nfi\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, as one of two users", daemon("ghost_user=web\nghost_user=www\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, with a user in a comment", daemon("# ghost_user=web\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "root", ""},
+		{"its own program, as a user", rcService{name: "webd", program: "/usr/local/sbin/webd", user: "web"}, "/usr/local/sbin/webd", "web", ""},
+		{"its own program, which root may change", rcService{name: "webd", program: "/usr/local/sbin/webd", user: "root"}, "/usr/local/sbin/webd", "", ""},
 		{"daemon's, unknown", daemon("", "-p ${pidfile} ${ghost_program}"), "/usr/sbin/daemon", "", ""},
 	} {
 		loadRcScripts = func() rcScripts { return rcScripts{byName: map[string]rcService{"x": tt.svc}} }
 		got := RcScripts()[0]
 		if got.Program != tt.program || got.User != tt.user || strings.Join(got.Args, " ") != tt.args {
 			t.Errorf("%s: %q as %q with %q", tt.name, got.Program, got.User, got.Args)
+		}
+	}
+}
+
+func TestInJail(t *testing.T) {
+	oldJail, oldName := processJail, jailName
+	t.Cleanup(func() { processJail, jailName = oldJail, oldName })
+	processJail = func(pid int) (int, bool) { return pid, pid < 9 } // PID 9's can't be read
+	jailName = func(jid int) string { return map[int]string{3: "www", 4: "db"}[jid] }
+	for _, c := range []struct {
+		pid, jid int
+		want     bool
+	}{
+		{0, 0, true}, {3, 3, true}, {3, 0, false}, {0, 3, false}, {3, 4, false},
+		{3, 2, true}, // jail 2 is no more, and may be 3 now
+		{0, 2, false}, {9, 0, true},
+	} {
+		if got := InJail(c.pid, c.jid); got != c.want {
+			t.Errorf("InJail(%d, %d) = %v", c.pid, c.jid, got)
 		}
 	}
 }

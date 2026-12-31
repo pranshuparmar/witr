@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"iter"
@@ -32,6 +33,7 @@ type rcService struct {
 	path    string // the script's file
 	pidfile string
 	rcvar   string // the rc.conf setting that enables it, "" for one that always runs
+	user    string // the script's <name>_user, as whom rc.subr starts it
 
 	daemon    daemonArgs // of a script whose command is daemon(8)
 	viaDaemon bool       // daemon(8) runs the program, wherever the script calls it
@@ -69,8 +71,9 @@ func readRcScripts() rcScripts {
 			if err == nil && len(data) <= 1<<20 {
 				vars := readScript(string(data))
 				pidfile, svc.program, svc.interp = vars.service()
-				svc.rcName, svc.rcvar = scriptName(string(data)), scriptVar(string(data))
+				svc.rcName, svc.rcvar = scriptName(string(data)), scriptVar(string(data), svc.name)
 				svc.daemon = vars.daemon(pidfile)
+				svc.user = vars.user()
 				svc.pidfile, svc.viaDaemon = pidfile, callsDaemon.MatchString(string(data))
 			}
 			if _, seen := s.byName[svc.name]; !seen {
@@ -98,15 +101,23 @@ var (
 // differ from its file's: mysql-server's is mysql. "" when it has none, or one
 // the shell works out (${0##*/}).
 func scriptName(script string) string {
+	name, computed := nameSetting(script)
+	if computed {
+		return ""
+	}
+	return name
+}
+
+// nameSetting is what the script sets its name to, and whether that is for the
+// shell to work out.
+func nameSetting(script string) (name string, computed bool) {
 	for line := range strings.Lines(script) {
 		if m := rcAssign.FindStringSubmatch(strings.TrimRight(line, "\r\n")); m != nil && m[1] == "name" {
-			if name := m[3] + m[4] + m[5]; !strings.ContainsAny(name, "$`") {
-				return name
-			}
-			return ""
+			name = m[3] + m[4] + m[5]
+			return name, strings.ContainsAny(name, "$`")
 		}
 	}
-	return ""
+	return "", false
 }
 
 // callsDaemon finds a call of daemon(8) anywhere in a script, in a function of
@@ -116,9 +127,15 @@ var callsDaemon = regexp.MustCompile(`(?m)^[^#\n]*/usr/sbin/daemon\b`)
 var rcvarName = regexp.MustCompile(`(?m)^\s*rcvar=["']?((?:\$\{?name\}?|[A-Za-z0-9_])*)["']?\s*(?:#.*)?$`)
 
 // scriptVar is the rc.conf setting that enables the script's service: rcvar,
-// by default its name with _enable; "" for a script that needs none.
-func scriptVar(script string) string {
-	name := strings.NewReplacer("-", "_", ".", "_").Replace(scriptName(script))
+// by default its name with _enable; "" for a script that needs none. A script
+// that works its name out takes it from its file's, as OpenVPN's does, to run
+// once more under another one.
+func scriptVar(script, file string) string {
+	name, computed := nameSetting(script)
+	if computed {
+		name = file
+	}
+	name = strings.NewReplacer("-", "_", ".", "_").Replace(name)
 	m := rcvarName.FindStringSubmatch(script)
 	if m == nil {
 		if name == "" {
@@ -136,8 +153,8 @@ type RcScript struct {
 	Path    string
 	Program string // "" when the script doesn't say, as one without a daemon
 	// Args are the arguments of a Program that daemon(8) runs, as far as the
-	// script says them, and User is who runs it, "" when the script doesn't
-	// say all of that.
+	// script says them, and User is who runs the Program, "" when the script
+	// doesn't say.
 	Args    []string
 	User    string
 	Pidfile string
@@ -161,9 +178,11 @@ func RcScripts() []RcScript {
 					script.Args = append(script.Args, w.text)
 				}
 			}
-			if script.User = d.user; d.user == "" && d.complete {
-				script.User = "root"
+			if script.User = d.user; d.user == "" && d.complete && s.user != unknownUser {
+				script.User = cmp.Or(s.user, "root")
 			}
+		} else if s.user != unknownUser && s.user != "root" { // root's may change its user
+			script.User = s.user
 		}
 		out = append(out, script)
 	}
@@ -187,17 +206,6 @@ func ServiceJail(service string) string {
 	return "svcj-" + service
 }
 
-// scriptPidfile returns the pidfile an rc.d script declares; see
-// scriptService.
-func scriptPidfile(script string) string {
-	pidfile, _, _ := scriptService(script)
-	return pidfile
-}
-
-func scriptService(script string) (pidfile, program, interp string) {
-	return readScript(script).service()
-}
-
 // scriptVars is what an rc.d script assigns at its top level, not expanded.
 type scriptVars struct {
 	vars map[string]string
@@ -207,7 +215,13 @@ type scriptVars struct {
 	branch map[string][]string
 	// varies: what rc.subr starts isn't all in the variables above.
 	varies bool
+	// users are the <name>_user settings of which vars hasn't got all: one the
+	// shell works out, one of a branch or a function, a second one.
+	users map[string]bool
 }
+
+// userSetting matches a script's setting of a <name>_user.
+var userSetting = regexp.MustCompile(`(?:^|[\s;{])(?:\$\{)?([A-Za-z_][A-Za-z0-9_]*_user):?=`)
 
 // service returns what an rc.d script declares at its top level, with
 // its own variables and defaults filled in: its pidfile (an absolute path),
@@ -240,6 +254,28 @@ func (s scriptVars) service() (pidfile, program, interp string) {
 	return pidfile, program, expand(vars["command_interpreter"])
 }
 
+// unknownUser is user's answer for a script that has a user of its own, but
+// not one that it spells out.
+const unknownUser = "?"
+
+// user returns the user a script starts its service as, by its <name>_user
+// setting: rc.subr then runs the command, daemon(8) too, through su. "" for a
+// script without one.
+func (s scriptVars) user() string {
+	name, _ := expandRc(s.vars["name"], s.vars, 0)
+	v, ok := s.vars[name+"_user"]
+	if s.users[name+"_user"] {
+		return unknownUser
+	}
+	if !ok || v == "" {
+		return ""
+	}
+	if user, ok := expandRc(v, s.vars, 0); ok && user != "" {
+		return user
+	}
+	return unknownUser
+}
+
 // daemon returns what an rc.d script whose command is daemon(8) has it do;
 // pidfile is the script's own (service).
 func (s scriptVars) daemon(pidfile string) daemonArgs {
@@ -270,9 +306,13 @@ func startsWhat(line string) []string {
 // readScript reads an rc.d script's assignments.
 func readScript(script string) scriptVars {
 	vars, raw, branch := map[string]string{}, map[string]string{}, map[string][]string{}
-	inFunc, varies := false, false
+	inFunc, varies, users := false, false, map[string]bool{}
 	for line := range scriptLines(script) {
 		line = fillHostname(line)
+		if m := userSetting.FindStringSubmatch(line); m != nil && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			_, set := vars[m[1]]
+			users[m[1]] = users[m[1]] || set || !rcAssign.MatchString(line) && !rcDefault.MatchString(line)
+		}
 		if s := startsWhat(line); s != nil {
 			// A second assignment, one in a function or a branch, or a start
 			// of the script's own.
@@ -310,7 +350,7 @@ func readScript(script string) scriptVars {
 			vars[m[1]] = val
 		}
 	}
-	return scriptVars{vars, raw, branch, varies}
+	return scriptVars{vars, raw, branch, varies, users}
 }
 
 // scriptLines is a script's lines without their ends, one that a backslash
@@ -725,6 +765,23 @@ func inServiceJail(pid int, svc rcService) bool {
 	return !ok || jid == 0 || jailName(jid) == svc.jailName()
 }
 
+// InServiceJail reports whether pid runs where the rc.d service name would:
+// in witr's own jail or on the host itself, or in the service's own jail.
+func InServiceJail(pid int, name string) bool {
+	svc, ok := loadRcScripts().byName[name]
+	if !ok {
+		svc = rcService{name: name}
+	}
+	return inServiceJail(pid, svc)
+}
+
+// InJail reports whether pid runs in the jail jid, 0 for witr's own, or, once
+// that one is no more, in any other: a jail that starts again has a new JID.
+func InJail(pid, jid int) bool {
+	in, ok := processJail(pid)
+	return !ok || in == jid || in > 0 && jid > 0 && jailName(jid) == ""
+}
+
 // isProgram reports whether a process whose first argument is arg0 and whose
 // kernel name is comm runs program: arg0 is its path or name, as given or
 // retitled ("name:", "(name)", "[name]"), or, when the arguments can't be
@@ -746,6 +803,9 @@ func readPidfile(path string) int {
 	pid, _ := pidfileOwner(path)
 	return pid
 }
+
+// PidfileOwner is pidfileOwner.
+func PidfileOwner(path string) (int, error) { return pidfileOwner(path) }
 
 // pidfileOwner reads the PID in a pidfile: 0 for one that holds none.
 func pidfileOwner(path string) (int, error) {

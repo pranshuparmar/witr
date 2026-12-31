@@ -40,6 +40,9 @@ func containerEndings(s search) results {
 	if s.pid > 0 {
 		return results{} // a runtime forgets the PIDs of what ended
 	}
+	if s.name != "" && wordless(s.name) {
+		return results{}
+	}
 	var r results
 	var list []procpkg.EndedContainer
 	var missing error
@@ -52,13 +55,10 @@ func containerEndings(s search) results {
 		list, missing = endedContainers(s.name, s.exact)
 	}
 	r.addMissing(missing)
-	findMemoryKills(list)
+	findMemoryKills(list, s.since)
 	for _, c := range list {
 		e := containerEnding(c)
-		at := e.EndedAt
-		if at.IsZero() {
-			at = c.CreatedAt // it never ran
-		}
+		at := endedAbout(c, e)
 		if s.everything() && (!e.State.Bad() || at.Before(s.since)) {
 			r.over = append(r.over, c.ID)
 			continue
@@ -76,9 +76,33 @@ func containerEndings(s search) results {
 				match = matchExact
 			}
 		}
-		r.found = append(r.found, found{Ending: e, match: match, container: c.ID, more: func(e *model.Ending) { containerDetails(e, c) }})
+		r.found = append(r.found, found{Ending: e, match: match, container: c.ID, other: at, more: func(e *model.Ending) { containerDetails(e, c) }})
 	}
 	return r
+}
+
+// endedAbout is when c, which ended as e, did so for witr down's list: about,
+// where e has no time.
+func endedAbout(c procpkg.EndedContainer, e model.Ending) time.Time {
+	restarts := c.RestartPolicy != "" && c.RestartPolicy != "no"
+	switch {
+	case !e.EndedAt.IsZero():
+		return e.EndedAt
+	case e.State == model.EndRestarting || c.Error != "" && restarts:
+		return time.Now() // its runtime keeps trying, or did when it started itself
+	case c.Error != "":
+		return later(c.FinishedAt, c.CreatedAt) // when its start failed isn't on record
+	case !c.EndedAbout.IsZero():
+		return c.EndedAbout
+	}
+	return c.CreatedAt // it never ran
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // addMissing notes whose containers are missing, by the error of a listing.
@@ -102,14 +126,10 @@ func containerNotes(missing error) []string {
 }
 
 // findMemoryKills looks in the kernel's messages for the containers of list
-// that SIGKILL ended: not every runtime notices that the kernel did it.
-func findMemoryKills(list []procpkg.EndedContainer) {
-	var since time.Time
-	for _, c := range list {
-		if c.ExitCode == 137 && !c.OOMKilled && (since.IsZero() || c.StartedAt.Before(since)) {
-			since = c.StartedAt
-		}
-	}
+// that SIGKILL ended after a time, if one is given: not every runtime notices
+// that the kernel did it.
+func findMemoryKills(list []procpkg.EndedContainer, after time.Time) {
+	since := killsFrom(list, after)
 	if since.IsZero() {
 		return
 	}
@@ -123,17 +143,27 @@ func findMemoryKills(list []procpkg.EndedContainer) {
 	}
 }
 
+// killsFrom is from when the kernel's messages, which can be many, have to be
+// read for list; the zero time when they needn't be.
+func killsFrom(list []procpkg.EndedContainer, after time.Time) (since time.Time) {
+	for _, c := range list {
+		// One whose runtime didn't say when it started can't be looked for.
+		if c.ExitCode == 137 && !c.OOMKilled && !c.StartedAt.IsZero() && !c.FinishedAt.Before(after) && (since.IsZero() || c.StartedAt.Before(since)) {
+			since = c.StartedAt
+		}
+	}
+	return since
+}
+
 // containerPorts finds the containers that would publish port, if they ran.
 func containerPorts(port int) results {
 	var r results
 	list, late, missing := containersSoon("", false, runtimeWait)
 	r.late = late
 	r.addMissing(missing)
-	findMemoryKills(list)
+	list = slices.DeleteFunc(list, func(c procpkg.EndedContainer) bool { return !slices.Contains(c.HostPorts, port) })
+	findMemoryKills(list, time.Time{})
 	for _, c := range list {
-		if !slices.Contains(c.HostPorts, port) {
-			continue
-		}
 		e := containerEnding(c)
 		e.Notes = append(e.Notes, "It publishes port "+itoa(port)+" when it runs")
 		r.found = append(r.found, found{Ending: e, match: matchExact, more: func(e *model.Ending) { containerDetails(e, c) }})
@@ -158,14 +188,26 @@ func containerEnding(c procpkg.EndedContainer) model.Ending {
 		e.Name = c.ID[:min(len(c.ID), 12)]
 	}
 	switch {
+	case !c.Inspected && c.Exited && c.ExitCode != 0:
+		// Its listing is all there is. One that somebody stopped ends with
+		// one of these codes, most of the time.
+		if e.ExitCode = ptr(c.ExitCode); c.ExitCode != 128+9 && c.ExitCode != 128+15 {
+			e.State = model.EndFailed
+		}
+		e.StartedAt = time.Time{}
+		e.Chain = append(e.Chain, step(containerProgram(c), 0, exitText(c.ExitCode)))
 	case !c.Inspected:
 		status := c.Status
 		if status == "" {
 			status = c.State
 		}
 		e.Chain = append(e.Chain, step(c.Runtime, 0, "says it's "+strings.ToLower(status)))
-	case c.FinishedAt.IsZero() && c.Error != "":
-		e.State, e.StartedAt = model.EndFailed, c.StartedAt
+	case c.Error != "" && !oldError(c):
+		// The rest is about a run before that.
+		e.State, e.StartedAt, e.EndedAt = model.EndFailed, time.Time{}, time.Time{}
+		if !c.FinishedAt.IsZero() {
+			e.Notes = append(e.Notes, c.Runtime+" doesn't say when that was; its last run ended "+agoText(c.FinishedAt))
+		}
 		e.Chain = append(e.Chain, step(c.Runtime, 0, "couldn't start it: "+shortIDs(c.Error)))
 	case c.FinishedAt.IsZero():
 		e.State = model.EndNotStarted
@@ -190,13 +232,13 @@ func containerEnding(c procpkg.EndedContainer) model.Ending {
 			// Who sent it is for the runtime's events to say.
 			e.State, e.Signal, what = model.EndKilled, sig, "was ended by "+sig+" (exit code "+strconv.Itoa(c.ExitCode)+")"
 		}
-		if c.Error != "" {
-			what += ": " + shortIDs(c.Error)
-		}
 		e.Chain = append(e.Chain, step(containerProgram(c), 0, what))
 		if c.OOMKilled {
 			e.Notes = append(e.Notes, "The kernel killed another process in it for lack of memory")
 		}
+	}
+	if oldError(c) {
+		e.Notes = append(e.Notes, c.Runtime+" has an error on record about it, which may be of a start since: "+shortIDs(c.Error))
 	}
 	if strings.EqualFold(c.State, "restarting") {
 		e.State = model.EndRestarting
@@ -205,13 +247,22 @@ func containerEnding(c procpkg.EndedContainer) model.Ending {
 	return e
 }
 
+// oldError reports whether the error that the runtime has on record needn't be
+// about a start of c that failed: Podman notes those of stopping a container and
+// of attaching to it as well. The exit code of a failed start is one of its own.
+func oldError(c procpkg.EndedContainer) bool {
+	return c.Error != "" && c.Runtime == "podman" && !c.FinishedAt.IsZero() && (c.ExitCode < 125 || c.ExitCode > 128)
+}
+
 // containerDetails reads the container's last output, and what the runtime
 // remembers of its end.
 func containerDetails(e *model.Ending, c procpkg.EndedContainer) {
 	if !c.Inspected {
 		return
 	}
-	e.LastOutput = c.LastOutput(outputLines)
+	if c.Error == "" || oldError(c) {
+		e.LastOutput = c.LastOutput(outputRead)
+	}
 	if e.State != model.EndRestarting && e.State != model.EndNotStarted {
 		switch c.RestartPolicy {
 		case "always":

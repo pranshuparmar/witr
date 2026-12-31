@@ -123,3 +123,139 @@ func TestContainerSearch(t *testing.T) {
 		t.Errorf("a port: %+v", p.found)
 	}
 }
+
+// What a runtime says when a start failed is about that start, not about the
+// run before it, whose end isn't when the container went down.
+func TestContainerThatCouldNotStartAgain(t *testing.T) {
+	const why = "failed to bind host port 0.0.0.0:8099/tcp: address already in use"
+	c := dead("web", func(c *procpkg.EndedContainer) { c.ExitCode, c.Error = 128, why })
+	e := containerEnding(c)
+	if got := chainText(e.Chain); got != "docker couldn't start it: "+why || e.State != model.EndFailed || !e.StartedAt.IsZero() || !e.EndedAt.IsZero() || e.ExitCode != nil {
+		t.Errorf("%s: %+v", got, e)
+	}
+	if len(e.Notes) != 1 || !strings.HasPrefix(e.Notes[0], "docker doesn't say when that was; its last run ended ") {
+		t.Errorf("notes: %q", e.Notes)
+	}
+
+	old := endedContainers
+	defer func() { endedContainers = old }()
+	list := []procpkg.EndedContainer{c}
+	endedContainers = func(string, bool) ([]procpkg.EndedContainer, error) { return list, nil }
+	down := func(since time.Time) bool { return len(containerEndings(search{since: since}).found) == 1 }
+	if !down(c.FinishedAt) || down(c.FinishedAt.Add(time.Hour)) {
+		t.Error("one that somebody starts is down since its last run, as far as is known")
+	}
+	list[0].CreatedAt = c.FinishedAt.Add(2 * time.Hour)
+	if r := containerEndings(search{since: c.FinishedAt.Add(time.Hour)}); len(r.found) != 1 || !r.found[0].other.Equal(list[0].CreatedAt) {
+		t.Errorf("one that was made after its last run is down since then: %+v", r.found)
+	}
+	list[0].CreatedAt = time.Time{}
+	list[0].RestartPolicy = "always" // docker tried when it started itself
+	if r := containerEndings(search{since: c.FinishedAt.Add(time.Hour)}); len(r.found) != 1 || time.Since(r.found[0].other) > time.Minute {
+		t.Errorf("one that the runtime starts by itself is down since now: %+v", r.found)
+	}
+}
+
+// Podman notes the errors of stopping and attaching, too, beside a run that
+// ended otherwise.
+func TestContainerWithAnOldError(t *testing.T) {
+	const why = "given PID did not die within timeout"
+	c := dead("web", func(c *procpkg.EndedContainer) { c.Runtime, c.ExitCode, c.Error = "podman", 137, why })
+	e := containerEnding(c)
+	if got := chainText(e.Chain); got != "redis-server was ended by SIGKILL (exit code 137)" || e.State != model.EndKilled || e.EndedAt.IsZero() {
+		t.Errorf("[%s] %s", e.State, got)
+	}
+	if len(e.Notes) != 1 || !strings.HasSuffix(e.Notes[0], why) {
+		t.Errorf("notes: %q", e.Notes)
+	}
+	for name, set := range map[string]func(*procpkg.EndedContainer){
+		"a failed start's code": func(c *procpkg.EndedContainer) { c.ExitCode = 127 },
+		"it never ran":          func(c *procpkg.EndedContainer) { c.FinishedAt = time.Time{} },
+		"Docker":                func(c *procpkg.EndedContainer) { c.Runtime = "docker" },
+	} {
+		c := c
+		if set(&c); containerEnding(c).State != model.EndFailed {
+			t.Errorf("%s isn't a failed start", name)
+		}
+	}
+}
+
+// Of a container that couldn't be asked about, its listing has the exit code.
+func TestContainerByItsListingAlone(t *testing.T) {
+	for _, tt := range []struct {
+		code  int
+		state model.EndState
+		want  string
+	}{
+		{1, model.EndFailed, "redis-server exited with code 1"},
+		{137, model.EndStopped, "redis-server exited with code 137, as after SIGKILL"},
+		{0, model.EndStopped, "docker says it's exited (0) 5 minutes ago"},
+	} {
+		e := containerEnding(dead("web", func(c *procpkg.EndedContainer) {
+			c.Inspected, c.Exited, c.ExitCode, c.Status, c.StartedAt, c.FinishedAt = false, true, tt.code, "Exited (0) 5 minutes ago", time.Time{}, time.Time{}
+		}))
+		if got := chainText(e.Chain); got != tt.want || e.State != tt.state {
+			t.Errorf("%d: [%s] %s, want [%s] %s", tt.code, e.State, got, tt.state, tt.want)
+		}
+	}
+}
+
+// Where a container's end has no time, witr down goes by what its listing says,
+// and one that never ran by when it was made.
+func TestEndedAbout(t *testing.T) {
+	made := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	ended := made.Add(time.Hour)
+	of := func(c procpkg.EndedContainer) procpkg.EndedContainer {
+		c.ContainerMatch = &model.ContainerMatch{CreatedAt: made}
+		return c
+	}
+	for _, tt := range []struct {
+		name string
+		c    procpkg.EndedContainer
+		e    model.Ending
+		at   time.Time
+	}{
+		{"known", procpkg.EndedContainer{}, model.Ending{EndedAt: ended}, ended},
+		{"by its listing", procpkg.EndedContainer{EndedAbout: ended}, model.Ending{}, ended},
+		{"never ran", procpkg.EndedContainer{}, model.Ending{}, made},
+		{"its first start failed", procpkg.EndedContainer{Error: "no such file"}, model.Ending{}, made},
+		{"waits for its next start", procpkg.EndedContainer{}, model.Ending{State: model.EndRestarting}, time.Now()},
+	} {
+		if at := endedAbout(of(tt.c), tt.e); at.Sub(tt.at).Abs() > time.Minute {
+			t.Errorf("%s: %v, want %v", tt.name, at, tt.at)
+		}
+	}
+}
+
+// The kernel's messages are read only from the start of a container that they
+// can explain, and not for one that ended before the time asked about.
+func TestKillsFrom(t *testing.T) {
+	at := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	c := func(code int, ended time.Time) procpkg.EndedContainer {
+		return procpkg.EndedContainer{ContainerMatch: &model.ContainerMatch{StartedAt: ended.Add(-time.Hour)}, ExitCode: code, FinishedAt: ended}
+	}
+	list := []procpkg.EndedContainer{c(137, at.Add(-72*time.Hour)), c(137, at), c(1, at.Add(-3*time.Hour))}
+	if got := killsFrom(list, at.Add(-24*time.Hour)); !got.Equal(at.Add(-time.Hour)) {
+		t.Errorf("since yesterday: %v", got)
+	}
+	if got := killsFrom(list, time.Time{}); !got.Equal(at.Add(-73 * time.Hour)) {
+		t.Errorf("any: %v", got)
+	}
+	if got := killsFrom(list, at.Add(time.Hour)); !got.IsZero() {
+		t.Errorf("none: %v", got)
+	}
+}
+
+// A name that is only signs is in every image and command.
+func TestContainersOfSigns(t *testing.T) {
+	old := endedContainers
+	t.Cleanup(func() { endedContainers = old })
+	endedContainers = func(string, bool) ([]procpkg.EndedContainer, error) {
+		return []procpkg.EndedContainer{{ContainerMatch: &model.ContainerMatch{ID: "0123456789ab", Name: "web", Image: "docker.io/library/nginx"}}}, nil
+	}
+	for name, want := range map[string]int{"/": 0, "./": 0, "nginx": 1} {
+		if r := containerEndings(search{name: name}); len(r.found) != want {
+			t.Errorf("%s: %+v", name, r.found)
+		}
+	}
+}

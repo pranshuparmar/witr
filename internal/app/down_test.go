@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
 )
@@ -85,6 +88,36 @@ func TestDown(t *testing.T) {
 		if !errors.As(err, &code) || code.code != ExitInvalidInput || errOut != "" {
 			t.Errorf("%q --json: %v, want exit code %d; stderr %q", args, err, ExitInvalidInput, errOut)
 		}
+	}
+}
+
+// The command that witr down suggests for a name asks for that name.
+func TestNamesAsTyped(t *testing.T) {
+	quoted := map[bool]string{false: "'Google Chrome' web", true: `"Google Chrome" web`}[runtime.GOOS == "windows"]
+	for want, names := range map[string][]string{"nginx": {"nginx"}, quoted: {"Google Chrome", "web"}, "-- all": {"all"}, "-- web -x": {"web", "-x"}, "web all": {"web", "all"}} {
+		if got := namesAsTyped(rootCmd, names); got != want {
+			t.Errorf("%q: %s, want %s", names, got, want)
+		}
+	}
+}
+
+// With --json, --short leaves out no suggestion of a lookup that finds
+// nothing: only the line about what ended has no room for them.
+func TestShortJSONKeepsSuggestions(t *testing.T) {
+	oldEnding, oldSystem, oldArgs := findEnding, hintSystem, os.Args
+	t.Cleanup(func() { findEnding, hintSystem, os.Args = oldEnding, oldSystem, oldArgs })
+	hintSystem.Processes = func() ([]target.Candidate, map[int]bool) {
+		return []target.Candidate{{PID: 9, Names: []string{"nginx"}}}, nil
+	}
+	os.Args = []string{"witr", "ngnix", "--json", "--short"}
+	findEnding = func(model.Target, bool) ending.Report {
+		return ending.Report{Notes: []string{"Some containers weren't read: podman didn't answer within 2s"}}
+	}
+	var out bytes.Buffer
+	var results []string
+	explainEnding(rootCmd, &out, model.Target{Type: model.TargetName, Value: "ngnix"}, "nothing", nil, appFlags{json: true, short: true}, false, &results)
+	if !strings.Contains(out.String(), `"Suggestions"`) {
+		t.Errorf("no suggestions:\n%s", out.String())
 	}
 }
 
