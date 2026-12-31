@@ -576,7 +576,7 @@ func parseDockerTime(s string) time.Time {
 	}
 	for _, layout := range dockerCreatedAtLayouts {
 		if t, err := time.Parse(layout, s); err == nil {
-			return t
+			return t.Local()
 		}
 	}
 	return time.Time{}
@@ -866,7 +866,7 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 			}
 		}
 	}
-	if t, err := time.Parse(time.RFC3339Nano, c.State.StartedAt); err == nil && !t.IsZero() {
+	if t := runtimeTime(c.State.StartedAt); !t.IsZero() {
 		match.StartedAt = t
 	}
 	match.RestartCount = c.RestartCount

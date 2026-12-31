@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -162,7 +161,6 @@ func parseLXDLikeList(out []byte, runtime string) []*model.ContainerMatch {
 		}
 		rememberLXDProject(in.Name, in.Project)
 		state := strings.ToLower(in.Status)
-		created, _ := time.Parse(time.RFC3339Nano, in.CreatedAt)
 		matches = append(matches, &model.ContainerMatch{
 			Runtime:   runtime,
 			ID:        in.Name,
@@ -170,7 +168,7 @@ func parseLXDLikeList(out []byte, runtime string) []*model.ContainerMatch {
 			Image:     image,
 			State:     state,
 			Status:    in.Status,
-			CreatedAt: created,
+			CreatedAt: runtimeTime(in.CreatedAt),
 		})
 	}
 	return matches

@@ -294,8 +294,8 @@ func (e *EndedContainer) apply(d endedInspect) {
 	e.Inspected = true
 	e.ExitCode, e.OOMKilled, e.Error, e.Memory = d.State.ExitCode, d.State.OOMKilled, d.State.Error, d.HostConfig.Memory
 	e.Stopped = d.State.StoppedByUser
-	e.StartedAt = runTime(d.State.StartedAt)
-	e.FinishedAt = runTime(d.State.FinishedAt)
+	e.StartedAt = runtimeTime(d.State.StartedAt)
+	e.FinishedAt = runtimeTime(d.State.FinishedAt)
 	if d.Path != "" {
 		e.Command = strings.Join(append([]string{d.Path}, d.Args...), " ")
 	}
@@ -307,16 +307,6 @@ func (e *EndedContainer) apply(d endedInspect) {
 		}
 	}
 	slices.Sort(e.HostPorts)
-}
-
-// runTime is a time of an inspect document, zero for the year 1 that stands
-// for never.
-func runTime(s string) time.Time {
-	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil || t.Year() <= 1970 {
-		return time.Time{}
-	}
-	return t
 }
 
 // LastOutput is the last n lines the container wrote, stdout and stderr as
@@ -459,7 +449,7 @@ func parseContainerEvents(data []byte) []ContainerEvent {
 			ev.Action = d.Status
 			var when string
 			if json.Unmarshal(d.Time, &when) == nil {
-				ev.At, _ = time.Parse(time.RFC3339Nano, when)
+				ev.At = runtimeTime(when)
 			}
 		}
 		if ev.Action == "died" { // podman's word

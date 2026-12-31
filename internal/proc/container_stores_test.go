@@ -407,6 +407,25 @@ printf '%s\n' 'NAME       STATE   IPV4       IPV6 ' 'witre2e-bb RUNNING 10.0.3.2
 	}
 }
 
+// crictl gives its times in UTC, the listing's and inspect's.
+func TestCrictlTimesAreLocal(t *testing.T) {
+	patient(t)
+	inIndia(t)
+	fakeRuntime(t, "crictl", `case "$1" in
+ps) echo '{"containers":[{"id":"ab12","metadata":{"name":"web"},"state":"CONTAINER_RUNNING","createdAt":"2026-12-24T18:06:15Z"}]}' ;;
+inspect) echo '{"status":{"startedAt":"2026-12-24T18:06:16Z"}}' ;;
+esac
+`)
+	list, err := crictlList()
+	if err != nil || len(list) != 1 || list[0].StartedAt.Format(time.RFC3339) != "2026-12-24T23:36:15+05:30" {
+		t.Fatalf("listed: %v, %v", list, err)
+	}
+	crictlRuntime{}.Enrich(list[0])
+	if got := list[0].StartedAt.Format(time.RFC3339); got != "2026-12-24T23:36:16+05:30" {
+		t.Errorf("inspected: started %s", got)
+	}
+}
+
 // crictl's name lookup has the time limit every runtime query has, and a
 // wrapper's child can't keep it waiting past it.
 func TestCrictlNameBounded(t *testing.T) {

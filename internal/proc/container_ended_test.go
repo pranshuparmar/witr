@@ -1,6 +1,8 @@
 package proc
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -40,6 +42,52 @@ not json
 func TestEndedContainerInspect(t *testing.T) {
 	if binOf("docker") != "docker" || binOf("lxc") != "" {
 		t.Errorf("binOf: %q, %q", binOf("docker"), binOf("lxc"))
+	}
+}
+
+// inIndia makes the local time zone one that isn't UTC.
+func inIndia(t *testing.T) {
+	t.Helper()
+	old := time.Local
+	t.Cleanup(func() { time.Local = old })
+	time.Local = time.FixedZone("IST", 5*3600+1800)
+}
+
+// Runtimes give most times in UTC; witr's are all local, in JSON too.
+func TestRuntimeTimesAreLocal(t *testing.T) {
+	inIndia(t)
+	const utc, local = "2026-12-24T18:06:15.25Z", "2026-12-24T23:36:15.25+05:30"
+	for in, want := range map[string]string{
+		utc: local, "2026-12-24T19:06:15.25+01:00": local, "": "", "garbage": "",
+		"0001-01-01T00:00:00Z": "", "1970-01-01T00:00:00Z": "", // crictl's and docker's for never
+	} {
+		got := runtimeTime(in)
+		if want == "" && !got.IsZero() || want != "" && got.Format(time.RFC3339Nano) != want {
+			t.Errorf("runtimeTime(%q) = %v, want %q", in, got, want)
+		}
+	}
+
+	ended := EndedContainer{ContainerMatch: &model.ContainerMatch{}}
+	var d endedInspect
+	doc := []byte(`{"State":{"StartedAt":"` + utc + `","FinishedAt":"` + utc + `"}}`)
+	if err := errors.Join(json.Unmarshal(doc, &d), json.Unmarshal(doc, &d.containerInspect)); err != nil {
+		t.Fatal(err)
+	}
+	ended.apply(d)
+	var running model.ContainerMatch
+	applyDockerInspect(&running, d.containerInspect)
+	lxd := parseLXDLikeList([]byte(`[{"name":"db","status":"Stopped","created_at":"`+utc+`"}]`), "lxd")
+	if len(lxd) != 1 {
+		t.Fatalf("LXD's: %v", lxd)
+	}
+	for what, got := range map[string]time.Time{
+		"a stopped container's start": ended.StartedAt, "a stopped container's end": ended.FinishedAt, "a running container's start": running.StartedAt,
+		"docker's list": parseDockerTime("2026-12-24 18:06:15.25 +0000 UTC"), "LXD's list": lxd[0].CreatedAt,
+		"podman's events": parseContainerEvents([]byte(`{"Status":"died","Time":"` + utc + `"}`))[0].At,
+	} {
+		if got.Format(time.RFC3339Nano) != local {
+			t.Errorf("%s: %v, want %s", what, got, local)
+		}
 	}
 }
 

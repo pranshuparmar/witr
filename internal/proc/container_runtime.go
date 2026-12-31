@@ -41,6 +41,17 @@ type stoppedLister interface {
 	listStopped() ([]*model.ContainerMatch, error)
 }
 
+// runtimeTime is a time as a container runtime gives it, mostly in UTC, in
+// the local time zone as every other time in witr. It's zero for none, and
+// for the year 1 or 1970 that stands for never.
+func runtimeTime(s string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil || t.Year() <= 1970 {
+		return time.Time{}
+	}
+	return t.Local()
+}
+
 // listingsBy is when every listing has to be done, nil for no such time.
 var listingsBy atomic.Pointer[listingLimit]
 
