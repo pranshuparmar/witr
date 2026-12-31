@@ -721,7 +721,7 @@ a.brand-mark:hover { text-decoration: underline; }
     background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px;
     box-shadow: 0 18px 50px -12px rgba(0,0,0,0.35); font-family: var(--sans);
   }
-  .lang-pick option { display: flex; align-items: center; gap: 8px; min-height: 0; padding: 6px 12px 6px 8px; border-radius: 7px; background: none; font-size: 13px; line-height: 20px; }
+  .lang-pick option { display: flex; align-items: center; gap: 8px; min-height: 0; padding-block: 6px; padding-inline: 8px 12px; border-radius: 7px; background: none; font-size: 13px; line-height: 20px; }
   .lang-pick option::checkmark { width: 1em; color: var(--accent); }
   .lang-pick option:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 14%, transparent); outline: none; }
   .lang-pick option:checked { font-weight: 600; }

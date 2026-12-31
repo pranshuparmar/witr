@@ -2,6 +2,7 @@ package target
 
 import (
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -193,6 +194,9 @@ func TestLookupFind(t *testing.T) {
 // Command lines are other users' text: however long one is, a lookup reads it
 // about once.
 func TestFitOfLongCommandLines(t *testing.T) {
+	// On a busy FreeBSD machine the garbage collector's threads hold each other
+	// up, and the lookups take many times as long.
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	lookUp := func(size int) time.Duration {
 		at := time.Now()
 		for _, part := range []string{"sh ", "sh -x ", "python -W ", "bash -o ", "pwsh ", "alpha ", "a.b/", "/a", "a:", "a."} {

@@ -67,8 +67,15 @@ for cmd in curl install; do
   fi
 done
 
+# fetch downloads with curl. GitHub has several addresses; one that doesn't
+# answer gives way to the next after some seconds, where curl alone waits for
+# minutes.
+fetch() {
+    curl --connect-timeout 10 -fL "$@"
+}
+
 # Get latest release tag from GitHub API
-LATEST=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | cut -d '"' -f4)
+LATEST=$(fetch -sS "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | cut -d '"' -f4)
 if [[ -z "$LATEST" ]]; then
     echo "Could not determine latest release tag." >&2
     exit 1
@@ -89,15 +96,15 @@ cleanup() {
 trap cleanup EXIT
 
 # Download release
-curl -fL "$URL" -o "$TMP"
-curl -fsSL "$SUMSURL" -o "$SUMS_TMP"
+fetch "$URL" -o "$TMP"
+fetch -sS "$SUMSURL" -o "$SUMS_TMP"
 
 # The man pages: witr.1 and one per subcommand (witr-all.1, ...), as many as
 # the release lists. Releases before 0.4.0 list none, and have witr.1 alone.
 MAN_NAMES=$(awk '{ n = $2; sub(/^\*/, "", n) } n ~ /^witr(-[a-z0-9-]+)?\.1$/ { print n }' "$SUMS_TMP")
 [[ -n "$MAN_NAMES" ]] || MAN_NAMES="witr.1"
 for name in $MAN_NAMES; do
-    curl -fL "https://github.com/$REPO/releases/download/$LATEST/$name" -o "$MAN_TMP/$name"
+    fetch "https://github.com/$REPO/releases/download/$LATEST/$name" -o "$MAN_TMP/$name"
 done
 
 # file_sha256 prints a file's SHA-256 with the tool the system has: sha256sum

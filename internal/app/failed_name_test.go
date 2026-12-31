@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -230,16 +231,19 @@ func TestExitedWhileRead(t *testing.T) {
 		findName, groupNamed, findFailed, findEnding, exited, os.Args = oldFind, oldGroup, oldFailed, oldEnding, oldExited, oldArgs
 	})
 	os.Args = []string{"witr"}
-	self, system := os.Getpid(), 1
-	if runtime.GOOS == "windows" {
-		system = 4
+	// Both run and can be read anywhere: a FreeBSD jail hides PID 1.
+	self := os.Getpid()
+	started, _ := sleeper(t)
+	child, err := strconv.Atoi(started)
+	if err != nil {
+		t.Fatal(err)
 	}
 	const goneA, goneB = 900001, 900002
 	checked := map[int]bool{}
 	exited = func(pid int) bool { // the first look still finds it
 		again := checked[pid]
 		checked[pid] = true
-		return again && pid != self && pid != system
+		return again && pid != self && pid != child
 	}
 	findFailed = func(string, bool) ([]model.Ending, string) { return nil, "" }
 	findEnding = func(model.Target, bool) ending.Report { return ending.Report{} }
@@ -271,10 +275,10 @@ func TestExitedWhileRead(t *testing.T) {
 		{"every mention", target.InCommandLine, []int{goneA, goneB}, nil, "No matching process", ExitNotFound, 0},
 		{"the only answer", target.Argument, []int{goneA}, nil, missing, ExitNotFound, 0},
 		{"one of two answers", target.Argument, []int{goneA, self}, nil, "Process     : ", -1, 0},
-		{"one of three answers", target.Argument, []int{goneA, self, system}, nil, "Multiple matching processes", ExitInvalidInput, 2},
+		{"one of three answers", target.Argument, []int{goneA, self, child}, nil, "Multiple matching processes", ExitInvalidInput, 2},
 		{"both answers", target.Argument, []int{goneA, goneB}, nil, missing, ExitNotFound, 0},
-		{"what started another", target.Argument, []int{goneA, self, system}, map[int]int{goneA: self}, "Multiple matching processes", ExitInvalidInput, 2},
-		{"what another started", target.Argument, []int{self, goneA, system}, map[int]int{self: goneA}, "Multiple matching processes", ExitInvalidInput, 2},
+		{"what started another", target.Argument, []int{goneA, self, child}, map[int]int{goneA: self}, "Multiple matching processes", ExitInvalidInput, 2},
+		{"what another started", target.Argument, []int{self, goneA, child}, map[int]int{self: goneA}, "Multiple matching processes", ExitInvalidInput, 2},
 	} {
 		for _, flags := range []appFlags{{noColor: true}, {json: true}} {
 			clear(checked)
