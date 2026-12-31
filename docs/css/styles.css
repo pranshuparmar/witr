@@ -700,9 +700,11 @@ a.brand-mark:hover { text-decoration: underline; }
 }
 
 /* ---- language picker ----
-   A button showing the current language's code, with the native list laid
+   A button showing the current language's code, with a real <select> laid
    invisibly over it: clicking anywhere on it opens the list, and keyboards
-   and screen readers get a real <select>. On phones the menu shows the name. */
+   and screen readers get what they know. On phones the menu shows the name.
+   Browsers that let a page style the list (base-select) draw it as the page's
+   other popups; the rest show their own list in the page's colors. */
 .lang-pick { position: relative; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .lang-pick .lang-name { display: none; }
 .lang-pick select {
@@ -710,6 +712,20 @@ a.brand-mark:hover { text-decoration: underline; }
   cursor: pointer; border: 0; font-size: 16px; appearance: none;
 }
 .lang-pick:focus-within { border-color: var(--accent); }
+.lang-pick option { background-color: var(--panel); color: var(--text); font-size: 14px; }
+@supports (appearance: base-select) {
+  .lang-pick select, .lang-pick ::picker(select) { appearance: base-select; }
+  .lang-pick ::picker(select) {
+    position-area: block-end span-inline-start; position-try-fallbacks: block-start span-inline-start;
+    margin-block: 6px; padding: 6px; scrollbar-width: thin;
+    background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px;
+    box-shadow: 0 18px 50px -12px rgba(0,0,0,0.35); font-family: var(--sans);
+  }
+  .lang-pick option { display: flex; align-items: center; gap: 8px; min-height: 0; padding: 6px 12px 6px 8px; border-radius: 7px; background: none; font-size: 13px; line-height: 20px; }
+  .lang-pick option::checkmark { width: 1em; color: var(--accent); }
+  .lang-pick option:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 14%, transparent); outline: none; }
+  .lang-pick option:checked { font-weight: 600; }
+}
 @media (max-width: 720px) {
   .lang-pick .lang-code { display: none; }
   .lang-pick .lang-name { display: inline; }

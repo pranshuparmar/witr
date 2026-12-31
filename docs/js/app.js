@@ -104,7 +104,7 @@ class App {
     if (more && readme) more.href = `${README_URL}/blob/main/${readme}`;
     const sel = document.getElementById('lang-select');
     if (!sel) return;
-    // The button shows the code (the menu on phones the name); the native
+    // The button shows the code (the menu on phones the name); the
     // list it opens shows every language under its own name.
     document.getElementById('lang-code').textContent = lang().toUpperCase();
     document.getElementById('lang-name').textContent = LANGS.find(([c]) => c === lang())[1];
