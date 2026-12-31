@@ -498,6 +498,9 @@ func missAdvice(report json.RawMessage) string {
 	return strings.Join(advice, " ")
 }
 
+// services is target.Services; a variable for tests.
+var services = target.Services
+
 // onlyInCommandLines says so when a name to list is no listed process's name:
 // witr then lists those with it anywhere on their command line, which may have
 // nothing to do with the program meant.
@@ -510,7 +513,9 @@ func onlyInCommandLines(names []string, listed []target.Candidate) string {
 			named = named || fit.ByName()
 			mentioned = mentioned || fit == target.Argument || fit == target.InCommandLine
 		}
-		if mentioned && !named {
+		// A running service of that name has it too, though what it runs may be
+		// called anything, and Service has only one of a service's names.
+		if mentioned && !named && len(target.WithServices(name, nil, services)) == 0 {
 			only = append(only, strconv.Quote(name))
 		}
 	}
@@ -523,35 +528,38 @@ func onlyInCommandLines(names []string, listed []target.Candidate) string {
 var (
 	capabilitiesField = regexp.MustCompile(`,"Capabilities":\[[^\]]*\]`)
 	portsField        = regexp.MustCompile(`,"(?:Hidden)?Ports":\[(?:\{[^{}]*\},?)*\]`)
-	cmdlineField      = regexp.MustCompile(`"Cmdline":"(?:[^"\\]|\\.)*"`)
+	cmdlineField      = regexp.MustCompile(`"(?:Cmdline|Command|MatchedArgument)":"(?:[^"\\]|\\.)*"`)
 )
 
 // shorten takes from the JSON what a model pays for and rarely needs: the
 // indentation, the ends of very long command lines, as the text report does,
 // and unless verbose, the capabilities, which every process of root's repeats
-// in full. What is left still follows the schema that the report names. A field's name can't be mistaken inside a
-// value, where its quotes are escaped.
+// in full. What is left still follows the schema that the report names. A
+// field's name can't be mistaken inside a value, where its quotes are escaped.
+// For a report as witr writes it: a command line that is cut already would be
+// cut again.
 func shorten(report []byte, verbose bool) json.RawMessage {
-	var compact bytes.Buffer
-	if json.Compact(&compact, report) != nil {
-		return report
-	}
-	short := compact.Bytes()
+	short := []byte(compactJSON(report))
 	if !verbose {
 		short = capabilitiesField.ReplaceAll(short, nil)
 	}
 	return cmdlineField.ReplaceAllFunc(short, func(field []byte) []byte {
 		var cmdline string
-		_, value, _ := bytes.Cut(field, []byte(":"))
+		name, value, _ := bytes.Cut(field, []byte(":"))
 		if json.Unmarshal(value, &cmdline) != nil || output.CommandLine(cmdline) == cmdline {
 			return field
 		}
-		cut, err := json.Marshal(output.CommandLine(cmdline))
-		if err != nil {
-			return field
-		}
-		return append([]byte(`"Cmdline":`), cut...)
+		return slices.Concat(name, []byte(":"), plainJSON(output.CommandLine(cmdline)))
 	})
+}
+
+// compactJSON is a report without its indentation.
+func compactJSON(report []byte) json.RawMessage {
+	var compact bytes.Buffer
+	if json.Compact(&compact, report) != nil {
+		return report
+	}
+	return compact.Bytes()
 }
 
 // maxEntries is how long the lists in a report too large for one answer stay:
@@ -567,12 +575,13 @@ func fitLists(report json.RawMessage, inside string, limit int) (short json.RawM
 			break
 		}
 	}
-	return short, fmt.Sprintf("The report was too long, so its lists are cut to their first %d entries (listening sockets before connections).", n)
+	return short, fmt.Sprintf("The report was too long, so its lists are cut to their first %d entries (listening sockets before connections); process chains and last output keep their last %d.", n, n)
 }
 
 // cutLists cuts the lists in a report to n entries: a busy server has a socket
-// for every connection. Given the name of a list in it, that one stays whole
-// and only the lists inside its entries are cut.
+// for every connection. A chain of processes keeps its end, which is the
+// process that it's about, and what started that. Given the name of a list in
+// it, that one stays whole and only the lists inside its entries are cut.
 func cutLists(report json.RawMessage, inside string, n int) json.RawMessage {
 	dec := json.NewDecoder(bytes.NewReader(report))
 	dec.UseNumber() // numbers stay as written
@@ -580,13 +589,14 @@ func cutLists(report json.RawMessage, inside string, n int) json.RawMessage {
 	if dec.Decode(&doc) != nil {
 		return report
 	}
+	end := func(list []any) []any { return list[max(0, len(list)-n):] }
 	var cut func(v any) any
 	cut = func(v any) any {
 		switch v := v.(type) {
 		case map[string]any:
 			for name, value := range v {
-				if lines, ok := value.([]any); ok && name == "LastOutput" {
-					value = lines[max(0, len(lines)-n):] // its end says why
+				if list, ok := value.([]any); ok && (name == "LastOutput" || name == "Ancestry") {
+					value = end(list) // the last lines of an output say why it ended
 				}
 				v[name] = cut(value)
 			}
@@ -612,14 +622,13 @@ func cutLists(report json.RawMessage, inside string, n int) json.RawMessage {
 		cut(doc)
 	} else if whole, ok := doc[inside].([]any); ok {
 		for i := range whole {
+			if chain, ok := whole[i].([]any); ok { // of view short
+				whole[i] = end(chain)
+			}
 			whole[i] = cut(whole[i])
 		}
 	}
-	short, err := output.MarshalJSON(doc)
-	if err != nil {
-		return report
-	}
-	return shorten([]byte(short), true)
+	return plainJSON(doc)
 }
 
 // explainCommand is the witr command line that explains t.
@@ -646,14 +655,15 @@ func accessAdvice(args []string) string {
 	case elevated():
 		return ""
 	case runtime.GOOS == "windows":
+		const advice = "witr has the rights of this app's user here. The user can run the same in an administrator terminal"
 		words := []string{"witr"}
 		for _, a := range args {
-			if strings.ContainsAny(a, " \t") {
-				a = `"` + a + `"`
+			if !output.CanQuote(a) || output.SanitizeTerminalLine(a) != a {
+				return advice + "." // cmd.exe or PowerShell would read it as something else
 			}
-			words = append(words, a)
+			words = append(words, output.ShellQuote(a))
 		}
-		return "witr has the rights of this app's user here. The user can run the same in an administrator terminal: " + strings.Join(words, " ")
+		return advice + ": " + strings.Join(words, " ")
 	}
 	return "witr has the rights of this app's user here, and can't ask for a password. The user can run the same in a terminal: " +
 		sudoCommand(append([]string{sudoProgram(os.Args[0])}, args...))
@@ -686,9 +696,7 @@ func mcpList(args toolArgs) toolAnswer {
 	var err error
 	set := func(flag, value string) {
 		err = errors.Join(err, cmd.Flags().Set(flag, value))
-		if words = append(words, "--"+flag); value != "true" {
-			words = append(words, value)
-		}
+		words = append(words, flagWords(cmd, flag, value)...)
 	}
 	view := "summary"
 	if v := args["view"]; len(v) > 0 {
@@ -794,6 +802,15 @@ func mcpList(args toolArgs) toolAnswer {
 	return fitReport(answer, listens)
 }
 
+// flagWords is how a command line of cmd's sets the flag: a user can be called
+// true, which only a flag that is on or off goes without.
+func flagWords(cmd *cobra.Command, flag, value string) []string {
+	if f := cmd.Flags().Lookup(flag); f != nil && f.Value.Type() == "bool" {
+		return []string{"--" + flag}
+	}
+	return []string{"--" + flag, value}
+}
+
 // mcpDown answers as `witr down --json` does.
 func mcpDown(args toolArgs) toolAnswer {
 	cmd := &cobra.Command{}
@@ -842,7 +859,7 @@ func fitDown(report json.RawMessage, limit int) (short json.RawMessage, advice s
 		if err != nil {
 			return report
 		}
-		return shorten([]byte(text), true)
+		return compactJSON([]byte(text))
 	}
 	all := len(r.Down)
 	size := len(whole())

@@ -9,12 +9,15 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/hint"
@@ -400,6 +403,15 @@ func TestMCPDown(t *testing.T) {
 		t.Errorf("%d entries, the first %s, advice %q", len(r.Down), r.Down[0].Name, a.Advice)
 	}
 
+	// What a command line lost is counted once, and < and & as one character.
+	web.Cmdline = strings.Repeat("<&", 3000)
+	found.Endings = slices.Repeat([]model.Ending{web}, 60)
+	a, _ = ask(t, "down", `{}`)
+	r = model.DownReport{}
+	if err := json.Unmarshal(a.Report, &r); err != nil || len(a.Report) > maxReport || len(a.Report) < maxReport*9/10 || !strings.HasSuffix(r.Down[0].Cmdline, "& … (5000 more characters)") {
+		t.Errorf("%v: %d bytes, %d entries, %s", err, len(a.Report), len(r.Down), r.Down[0].Cmdline[990:])
+	}
+
 	for args, says := range map[string]string{
 		`{"since":"soon"}`:      `invalid --since`,
 		`{"since":["1h","2h"]}`: `since takes one value`,
@@ -468,6 +480,16 @@ func TestMCPAccessAdvice(t *testing.T) {
 			t.Errorf("%v: %q should end with %q", tc.target, got, tc.want)
 		}
 	}
+	// What the user is told to paste says the same to their shell.
+	for name, want := range map[string]string{
+		"web&calc":   map[bool]string{true: ` --container "web&calc"`, false: ` --container 'web&calc'`}[runtime.GOOS == "windows"],
+		"my web":     map[bool]string{true: ` --container "my web"`, false: ` --container 'my web'`}[runtime.GOOS == "windows"],
+		"web$(calc)": map[bool]string{true: ` administrator terminal.`, false: ` --container 'web$(calc)'`}[runtime.GOOS == "windows"],
+	} {
+		if got := accessAdvice(explainCommand(model.Target{Type: model.TargetContainer, Value: name}, false)); !strings.HasSuffix(got, want) {
+			t.Errorf("%s: %q should end with %q", name, got, want)
+		}
+	}
 	elevated = func() bool { return true }
 	if got := accessAdvice([]string{"all"}); got != "" {
 		t.Errorf("no advice helps an administrator, got %q", got)
@@ -505,6 +527,11 @@ func TestMCPList(t *testing.T) {
 		if a.Outcome != tc.outcome || !strings.Contains(raw.Text, tc.has) || raw.Failed != (tc.outcome == outcomeInvalid) {
 			t.Errorf("%s: want %s with %s, got failed %v: %.400s", tc.args, tc.outcome, tc.has, raw.Failed, raw.Text)
 		}
+	}
+	cmd := &cobra.Command{}
+	addAllFlags(cmd)
+	if got := slices.Concat(flagWords(cmd, "tree", "true"), flagWords(cmd, "user", "true")); !slices.Equal(got, []string{"--tree", "--user", "true"}) {
+		t.Errorf("the command for the user true: %q", got)
 	}
 	if _, raw := ask(t, "list", `{"view":"full","pid":[`+parent+`]}`); strings.Contains(raw.Text, `"Processes":[{"Target":{"Type":"pid","Value":"`+pid+`"`) {
 		t.Error("witr shouldn't list itself")
@@ -550,7 +577,16 @@ func TestMCPTooLargeAList(t *testing.T) {
 	if got := cutLists(output, "", 2); string(got) != `{"NotRunning":[{"LastOutput":["b","c"],"Notes":["a","b"]}]}` {
 		t.Errorf("got %s", got)
 	}
-	if n := strings.Count(string(short), `"Command":`); len(short) > maxReport || n != 20 || !strings.Contains(advice, "first 20 entries") {
+	// A chain of processes ends with the one it's about.
+	chain := json.RawMessage(`{"Ancestry":[{"PID":1},{"PID":2},{"PID":3}],"Process":{"PID":3}}`)
+	if got := cutLists(chain, "", 2); string(got) != `{"Ancestry":[{"PID":2},{"PID":3}],"Process":{"PID":3}}` {
+		t.Errorf("got %s", got)
+	}
+	list := json.RawMessage(`{"Processes":[[{"PID":1},{"PID":2},{"PID":3}],[{"PID":1},{"PID":4}],[{"PID":5}]]}`)
+	if got := cutLists(list, "Processes", 2); string(got) != `{"Processes":[[{"PID":2},{"PID":3}],[{"PID":1},{"PID":4}],[{"PID":5}]]}` {
+		t.Errorf("view short: got %s", got)
+	}
+	if n := strings.Count(string(short), `"Command":`); len(short) > maxReport || n != 20 || !strings.Contains(advice, "first 20 entries") || !strings.Contains(advice, "keep their last 20") {
 		t.Errorf("%d bytes, %d entries, advice %q", len(short), n, advice)
 	}
 
@@ -687,6 +723,19 @@ func TestMCPShortenedReport(t *testing.T) {
 	if !strings.Contains(string(shorten([]byte(doc), true)), `"Capabilities":["CAP_CHOWN","CAP_KILL"]`) {
 		t.Error("verbose keeps the capabilities")
 	}
+	// Whatever else has a command line, with <, > and & as they are.
+	line := strings.Repeat("<&>", 500)
+	want := strings.Repeat("<&>", 333) + "< … (500 more characters)"
+	for _, name := range []string{"Cmdline", "Command", "MatchedArgument"} {
+		got := shorten([]byte(`{"`+name+`": "`+line+`"}`), false)
+		if string(got) != `{"`+name+`":"`+want+`"}` {
+			t.Errorf("%s: %s", name, got)
+		}
+		// What is cut once says how much is missing, also when the lists are cut.
+		if again := cutLists(got, "", 5); string(again) != string(got) {
+			t.Errorf("%s, cut again: %s", name, again)
+		}
+	}
 	// A document names its schema, and can have lists with nothing in them.
 	named := `{"$schema":"https://example.com/all.json","Processes":[{"Cmdline":"jq {\"$schema\":\"x\"}","Capabilities":[]}],"HiddenPorts":[],"Errors":[]}`
 	if got := portsField.ReplaceAll(shorten([]byte(named), false), nil); string(got) != `{"$schema":"https://example.com/all.json","Processes":[{"Cmdline":"jq {\"$schema\":\"x\"}"}],"Errors":[]}` {
@@ -774,6 +823,14 @@ func TestMCPListPorts(t *testing.T) {
 // What a name found is said to be worth when no process is called that:
 // snapfuse's "nodev" isn't node.
 func TestMCPNameAdvice(t *testing.T) {
+	old := services
+	t.Cleanup(func() { services = old })
+	services = func(alike func(string) bool) []target.Service {
+		if !alike("quokka") {
+			return nil
+		}
+		return []target.Service{{Name: "quokka", PIDs: []int{80}}}
+	}
 	fuse := target.Candidate{Names: []string{"snapfuse"}, Path: "/usr/bin/snapfuse", Cmdline: "snapfuse -o ro,nodev /snap"}
 	for _, c := range []struct {
 		names  []string
@@ -784,6 +841,8 @@ func TestMCPNameAdvice(t *testing.T) {
 		{[]string{"NODE"}, []target.Candidate{fuse, {Names: []string{"node"}, Cmdline: "node app.js"}}, ""},
 		{[]string{"snapfuse", "node"}, []target.Candidate{fuse}, `No process is named "node":`},
 		{[]string{"web"}, []target.Candidate{{Names: []string{"app", "app", "web.service"}, Cmdline: "app --web"}}, ""},
+		// A service runs under more names than its process's report has.
+		{[]string{"quokka"}, []target.Candidate{{PID: 80, Names: []string{"node", "node", "web.service"}, Cmdline: "node /srv/a.js quokka"}}, ""},
 		// A script's name is a name.
 		{[]string{"checkout"}, []target.Candidate{{Names: []string{"python3"}, Cmdline: "python3 /srv/checkout.py"}}, ""},
 		{[]string{"node"}, nil, ""},
