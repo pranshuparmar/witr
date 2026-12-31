@@ -100,6 +100,10 @@ func TestKeyComment(t *testing.T) {
 	if got := keyComment("deploy", "SHA256:other"); got != "" {
 		t.Errorf("another key's comment: %q", got)
 	}
+	write("no-pty\tssh-ed25519\t" + key + "\tdeploy@desk of\tAnn\n")
+	if got := keyComment("deploy", sha); got != "deploy@desk of\tAnn" {
+		t.Errorf("with tabs: %q", got)
+	}
 	write("ssh-ed25519 " + key + "\n")
 	if got := keyComment("deploy", sha); got != "" {
 		t.Errorf("a key without a comment: %q", got)

@@ -67,8 +67,11 @@ func matchKeyLine(line, fingerprint string) (comment string, ok bool) {
 	// field that is one, of the type the field before it names.
 	typ := ""
 	for rest := line; rest != ""; {
-		field, after, _ := strings.Cut(rest, " ")
-		rest = strings.TrimLeft(after, " \t")
+		field := rest
+		if i := strings.IndexAny(rest, " \t"); i >= 0 {
+			field = rest[:i]
+		}
+		rest = strings.TrimLeft(rest[len(field):], " \t")
 		if typ != "" && keyFingerprint(typ, field, fingerprint) {
 			return strings.TrimSpace(rest), true
 		}
