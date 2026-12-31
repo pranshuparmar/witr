@@ -5,7 +5,6 @@ package target
 import (
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
 )
@@ -45,17 +44,5 @@ func servicePIDs(name string) []int {
 	return instances
 }
 
-// serviceCalled is what a lookup takes for the names of the job labelled label,
-// and the text whose words it goes by: without the com. or org. that so many
-// begin with. macOS's own jobs go by their labels alone, since their programs
-// are called much the same.
-func serviceCalled(label string) (whole []string, words string) {
-	if strings.HasPrefix(label, "com.apple.") {
-		return []string{label}, ""
-	}
-	words = label
-	if _, rest, ok := strings.Cut(label, "."); ok && strings.Contains(rest, ".") {
-		words = rest
-	}
-	return []string{label, launchd.LastPart(label)}, words // jobLabel has the other label of a Homebrew service
-}
+// serviceCalled is jobCalled; a variable for tests.
+var serviceCalled = jobCalled

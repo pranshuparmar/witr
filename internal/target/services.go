@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/launchd"
 )
 
 // Service is a running service, by a name that its service manager has for it
@@ -35,6 +36,38 @@ func Services(alike func(name string) bool) []Service {
 	return out
 }
 
+// nameOf is the first of the names of the running service called service that
+// is accepts, "" for none. serviceCalled is what a lookup takes for those names,
+// that one first, and the text whose words the service goes by.
+func nameOf(service string, is func(name string) bool) string {
+	names, _ := serviceCalled(service)
+	if i := slices.IndexFunc(names, is); i >= 0 {
+		return names[i]
+	}
+	return ""
+}
+
+// jobCalled is serviceCalled for the launchd job labelled label. Its words are
+// those without the com. or org. that so many begin with. macOS's own jobs go
+// by their labels alone, since their programs are called much the same.
+func jobCalled(label string) (whole []string, words string) {
+	whole = []string{label}
+	if strings.HasPrefix(label, "com.apple.") {
+		return whole, ""
+	}
+	if last := launchd.LastPart(label); !isNumber(last) { // jobLabel has the other label of a Homebrew service
+		whole = append(whole, last)
+	}
+	words = label
+	if _, rest, ok := strings.Cut(label, "."); ok && strings.Contains(rest, ".") {
+		words = rest
+	}
+	return whole, words
+}
+
+// isNumber reports whether s has nothing but digits, if it has anything.
+func isNumber(s string) bool { return strings.Trim(s, "0123456789") == "" }
+
 // MisspeltService is Misspelt for the name of a service, which can be typed as
 // systemd's units are called.
 func MisspeltService(typed, name string) (distance int, ok bool) {
@@ -52,7 +85,7 @@ func MisspeltService(typed, name string) (distance int, ok bool) {
 // of one. A number is more often a PID, a port or a user's than what somebody
 // calls user@1000.service, so it has to be the whole name.
 func serviceFit(service, name string) Fit {
-	if name = strings.TrimSpace(name); strings.Trim(name, "0123456789") == "" && name != service {
+	if name = strings.TrimSpace(name); isNumber(name) && name != service {
 		return NoFit
 	}
 	whole, words := serviceCalled(service)

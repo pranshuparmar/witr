@@ -9,6 +9,5 @@ func serviceNames() []string { return procpkg.RunningServiceNames() }
 // servicePIDs are the processes of the services called name.
 func servicePIDs(name string) []int { return procpkg.ServicePIDs(name) }
 
-// serviceCalled is what a lookup takes for the names of the service called
-// name, and the text whose words it goes by.
-func serviceCalled(name string) (whole []string, words string) { return []string{name}, name }
+// serviceCalled has a service go by its name alone. A variable for tests.
+var serviceCalled = func(name string) (whole []string, words string) { return []string{name}, name }

@@ -30,7 +30,7 @@ witr explains the closest match. From the closest to the least close, upper and 
 | `argument` | an argument on its command line or an option's value, or a file or folder one leads to, or a word of the file's name | `checkout` for `java -jar /opt/checkout.jar`, `/srv/app` for `python3 /srv/app/main.py` |
 
 - Several programs that match equally well are listed to pick from (exit `4`). Programs that match less closely are named (`Near matches`), but an argument or a container's name counts only when no process has the name.
-- When no process has the name, a running service answers to it too, whatever its program is called: by its whole name, a word of it or the start of one (`postgresql` for `postgresql@16-main.service`). A number has to be the whole name, since it's more often a PID or a port. On macOS a launchd job also goes by the name of its plist file, and Apple's own jobs only by their whole labels.
+- When no process has the name, a running service answers to it too, whatever its program is called: by its whole name, a word of it or the start of one (`postgresql` for `postgresql@16-main.service`). A number has to be the whole name, since it's more often a PID or a port. On macOS a launchd job also goes by the last part of its label and the name of its plist file, and Apple's own jobs only by their whole labels. On FreeBSD a service also goes by the name its script gives itself: `mysql` for `mysql-server`.
 - When the process isn't called that, the report says how it matched (`Matched     : by /opt/checkout.jar on its command line`).
 - A name that is only somewhere else on a command line answers nothing (exit `2`): `node` in `/app/node_modules/esbuild`, a word in the code given to `sh -c` or `python3 -c`, a part of a web address, an option's own name (`sandbox` in `--no-sandbox`) or a part of a dotted name or a list with commas it's set to (`--type=node.mojom.Service`). In a longer list with colons, as a Java program's libraries are, a file counts only by its whole name. The message lists the processes that mention it. One or two letters that are only part of a word (`sh` in `crashpad`) are a mention too.
 - Both lists, the one to pick from and the one of mentions, show every process with what started it, as `--short` does, and a line below: its command line, or the part of it with the name. Processes of one program share an entry when the same process started them and the line below is the same. A match that started another one is in that one's entry, and a line about only some of an entry's processes begins with their PIDs (`pid 2400: node …`).
@@ -48,7 +48,7 @@ After a lookup that finds nothing, or a value or an option it can't use, witr sa
 |-----------|---------------|------|
 | `ngnix` | `witr nginx` | a running process, its script or a word of its name is spelled almost like that |
 | `postgresql@16-mian`, `com.example.taks` | `witr postgresql@16-main`, `witr com.example.tasks` | a running service is called almost that: a systemd unit, a launchd job, an rc.d or a Windows service |
-| `ordres` | `witr orders` | a service that isn't running, failed or stopped, is called almost that: `witr orders` says why it isn't |
+| `ordres` | `witr orders` | a service that isn't running, failed, stopped or never started, is called almost that: `witr orders` says why it isn't |
 | `5432`, `:5432`, `localhost:5432`, `http://localhost:5432/login` | `witr --port 5432` | something uses the port, and the address is this machine's |
 | `813` | `witr --pid 813` | a process has that PID |
 | `/etc/hosts`, `app.log` | `witr --file /etc/hosts` | the file exists. On Linux witr doesn't look on a FUSE disk (`sshfs`, `rclone mount`), which may never answer |
@@ -74,7 +74,7 @@ After a lookup that finds nothing, or a value or an option it can't use, witr sa
 - `--tree`, `--env`, `--warnings` and `witr all` are about what runs, so they get no suggestion of something that doesn't.
 - The other options of the command stay as they were. After a lookup of several targets, each one's suggestion is about that target alone.
 - Container runtimes have a second to answer for this. One that takes longer, or that took too long for the lookup itself, is left out, and the others' containers are still suggested, also when `--container` says that it can't tell.
-- On macOS, a launchd job is suggested by its label or, unless it's one of Apple's, by the last part of it: `witr ngnix` finds Homebrew's `sh.brew.nginx` as `witr nginx`. FreeBSD's services go by their script's name and the one the script gives itself: `mysql-server` and `mysql`.
+- On macOS, a launchd job is suggested by its label or, unless it's one of Apple's, by the last part of it: `witr ngnix` finds Homebrew's `sh.brew.nginx` as `witr nginx`. One that is installed but not loaded goes by its plist's file name. FreeBSD's services go by their script's name and the one the script gives itself: `mysql-server` and `mysql`.
 - In `witr all`, a `--source` or a `--user` that doesn't exist gets the closest one that does.
 
 ### Several matches of one program

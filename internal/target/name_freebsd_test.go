@@ -3,6 +3,8 @@
 package target
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -42,5 +44,22 @@ func TestNameRowNamedExactly(t *testing.T) {
 	short := nameRow{comm: "sshd", raw: "sshd"}
 	if !short.namedExactly("sshd") || short.namedExactly("ssh") {
 		t.Error("a short name matches only itself")
+	}
+}
+
+// A service goes by the name its script gives itself, too: the base system's
+// bgfsck calls itself background_fsck.
+func TestServiceCalled(t *testing.T) {
+	if _, err := os.Stat("/etc/rc.d/bgfsck"); err != nil {
+		t.Skip(err)
+	}
+	if names, _ := serviceCalled("bgfsck"); !slices.Equal(names, []string{"bgfsck", "background_fsck"}) {
+		t.Errorf("bgfsck is called %q", names)
+	}
+	if fit := serviceFit("bgfsck", "background_fsck"); fit != IsName {
+		t.Errorf("background_fsck for bgfsck: %v", fit)
+	}
+	if names, _ := serviceCalled("witr-no-such-service"); !slices.Equal(names, []string{"witr-no-such-service"}) {
+		t.Errorf("a service without a script is called %q", names)
 	}
 }

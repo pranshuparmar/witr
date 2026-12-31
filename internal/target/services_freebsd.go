@@ -10,6 +10,12 @@ func serviceNames() []string { return procpkg.RcServiceNames() }
 // servicePIDs is the main process of the service called name.
 func servicePIDs(name string) []int { return oneService(resolveRcServicePID)(name) }
 
-// serviceCalled is what a lookup takes for the names of the service called
-// name, and the text whose words it goes by.
-func serviceCalled(name string) (whole []string, words string) { return []string{name}, name }
+// serviceCalled has a service go by the name its script gives itself, too. A
+// variable for tests.
+var serviceCalled = func(name string) (whole []string, words string) {
+	whole = []string{name}
+	if own := procpkg.RcOwnName(name); own != "" {
+		whole = append(whole, own) // mysql, of the script mysql-server
+	}
+	return whole, name
+}

@@ -2,7 +2,6 @@ package target
 
 import (
 	"cmp"
-	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -90,12 +89,13 @@ func Similar(name string, candidates []Candidate, skip map[int]bool, services fu
 			}
 		}
 	}
+	alike := func(n string) bool { _, ok := MisspeltService(query, strings.ToLower(n)); return ok }
 	var running []Service
 	if services != nil {
-		running = services(func(n string) bool { _, ok := MisspeltService(query, strings.ToLower(n)); return ok })
+		running = services(func(n string) bool { return nameOf(n, alike) != "" })
 	}
 	for _, s := range running {
-		add(s.Name, true, MisspeltService)
+		add(nameOf(s.Name, alike), true, MisspeltService)
 	}
 	likes := make([]Like, 0, len(found))
 	for _, l := range found {
@@ -120,8 +120,9 @@ func Similar(name string, candidates []Candidate, skip map[int]bool, services fu
 
 // answer sets l's processes: those that a lookup of its name explains, or
 // witr all lists. As in a lookup, services count when no process is called
-// that.
-func (l *Like) answer(candidates []Candidate, skip map[int]bool, services []Service, way Way) {
+// that, and by another name than the one they are listed by (nameOf) when no
+// process has it in its name either. named is whether anything is called that.
+func (l *Like) answer(candidates []Candidate, skip map[int]bool, services []Service, way Way) (named bool) {
 	fits, apps := map[int]Fit{}, map[int]Fit{}
 	for _, c := range candidates {
 		if skip[c.PID] {
@@ -145,14 +146,25 @@ func (l *Like) answer(candidates []Candidate, skip map[int]bool, services []Serv
 	if len(fits) == 0 {
 		fits = apps
 	}
-	if !slices.Contains(slices.Collect(maps.Values(fits)), IsName) {
+	inName := false
+	for _, fit := range fits {
+		named, inName = named || fit == IsName, inName || fit.Explains() && fit.ByName()
+	}
+	called := func(n string) bool { return strings.EqualFold(n, l.Name) }
+	count := func(is func(service string) bool) {
 		for _, s := range services {
 			for _, pid := range s.PIDs {
-				if strings.EqualFold(s.Name, l.Name) {
+				if is(s.Name) {
 					fits[pid], l.Service = IsName, true
 				}
 			}
 		}
+	}
+	if !named {
+		count(called)
+	}
+	if !l.Service && !inName {
+		count(func(n string) bool { return nameOf(n, called) != "" })
 	}
 	found := foundBy(fits)
 	if way.List {
@@ -165,6 +177,7 @@ func (l *Like) answer(candidates []Candidate, skip map[int]bool, services []Serv
 		l.PIDs = append(l.PIDs, f.PID)
 		l.Whole = l.Whole && f.Fit == IsName
 	}
+	return named || l.Service
 }
 
 // called reports whether --exact finds c by name.
@@ -352,15 +365,13 @@ func Called(name string, candidates []Candidate, skip map[int]bool, services fun
 	}
 	var running []Service
 	if services != nil {
-		running = services(func(n string) bool { return strings.EqualFold(n, name) })
-	}
-	if len(running) == 0 && !slices.ContainsFunc(candidates, func(c Candidate) bool {
-		return !skip[c.PID] && (way.Exact && c.called(name) || !way.Exact && FitOf(name, c) == IsName)
-	}) {
-		return Like{}, false
+		called := func(n string) bool { return strings.EqualFold(n, name) }
+		running = services(func(n string) bool { return nameOf(n, called) != "" })
 	}
 	l = Like{Name: name, Whole: true}
-	l.answer(candidates, skip, running, way)
+	if !l.answer(candidates, skip, running, way) {
+		return Like{}, false
+	}
 	return l, true
 }
 

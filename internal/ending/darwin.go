@@ -21,13 +21,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// idleServices are the loaded launchd jobs that aren't running, apps' aside: a
-// lookup goes by the app's name.
+// idleServices are the launchd jobs that aren't running, loaded or only
+// installed, apps' aside: a lookup goes by the app's name.
 func idleServices(string) []idleService {
-	up := map[string]bool{}
+	up, loaded := map[string]bool{}, map[string]bool{}
 	var idle []launchd.LoadedJob
 	for _, d := range launchd.UserDomains() {
-		for _, j := range launchd.LoadedJobs(d) {
+		for _, j := range loadedJobs(d) {
+			loaded[launchd.CleanLabel(j.Label)] = true
 			switch {
 			case j.PID > 0:
 				up[launchd.CleanLabel(j.Label)] = true
@@ -39,16 +40,61 @@ func idleServices(string) []idleService {
 	var out []idleService
 	for _, j := range idle {
 		if label := launchd.CleanLabel(j.Label); !up[label] { // one of its processes may run
-			last := lastPart(label)
-			s := idleService{name: label, also: append(launchd.Labels(label)[1:], last), failed: j.Status != 0}
-			if !strings.HasPrefix(label, "com.apple.") {
-				s.short = []string{last} // Homebrew's sh.brew.nginx is nginx to people
-			}
+			s := idleJob(label)
+			s.failed = j.Status != 0
 			out = append(out, s)
 		}
 	}
+	return append(out, installedServices(loaded)...)
+}
+
+func idleJob(label string) idleService {
+	last := lastPart(label)
+	s := idleService{name: label, also: append(launchd.Labels(label)[1:], last)}
+	if !strings.HasPrefix(label, "com.apple.") {
+		s.short = []string{last} // Homebrew's sh.brew.nginx is nginx to people
+	}
+	return s
+}
+
+// installedServices are the jobs that launchd hasn't loaded, by their plists:
+// those in its folders, macOS's own aside, and those of Homebrew's formulae. They
+// go by the file's name, which is the label by custom; one that is alike gets its
+// plist read, as its job may be loaded under the label in there.
+func installedServices(loaded map[string]bool) []idleService {
+	if len(loaded) == 0 {
+		return nil // launchd didn't answer: any of them may run
+	}
+	var out []idleService
+	seen := maps.Clone(loaded)
+	add := func(label string, own func() string) {
+		if slices.ContainsFunc(launchd.Labels(label), func(l string) bool { return seen[l] }) {
+			return
+		}
+		seen[label] = true
+		s := idleJob(label)
+		s.idle = func() bool { return !loaded[launchd.CleanLabel(own())] }
+		out = append(out, s)
+	}
+	for _, p := range jobPlists() {
+		if !strings.HasPrefix(p.Path, "/System/") {
+			add(p.Label, p.OwnLabel)
+		}
+	}
+	for _, p := range brewServices(brewFolders...) {
+		label := strings.TrimSuffix(filepath.Base(p), ".plist")
+		add(label, func() string { return label })
+	}
 	return out
 }
+
+// loadedJobs is launchd.LoadedJobs, jobPlists launchd.JobPlists, and brewFolders
+// are where Homebrew is; variables for tests.
+var (
+	loadedJobs  = launchd.LoadedJobs
+	jobPlists   = launchd.JobPlists
+	brewFolders = []string{"/opt/homebrew", "/usr/local"}
+)
 
 // stateOf is launchd.StateOf. A variable for tests.
 var stateOf = launchd.StateOf
@@ -216,7 +262,7 @@ func systemEndings(s search) results {
 				return isLoaded || seen[d+"/"+label]
 			})
 		}
-		for _, p := range brewServices("/opt/homebrew", "/usr/local") {
+		for _, p := range brewServices(brewFolders...) {
 			label := strings.TrimSuffix(filepath.Base(p), ".plist")
 			if match := wanted(label, "", 0, time.Time{}); match > matchNone && !slices.ContainsFunc(launchd.Labels(label), known) {
 				add(domains[0], label, p, nil, false, true, match)

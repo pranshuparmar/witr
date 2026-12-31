@@ -251,3 +251,61 @@ func TestSimilarServices(t *testing.T) {
 		t.Errorf("Called(mail) = %+v", got)
 	}
 }
+
+// A launchd job goes by the last part of its label too, unless it's one of
+// Apple's: that is what people type.
+func TestSimilarJobs(t *testing.T) {
+	old := serviceCalled
+	t.Cleanup(func() { serviceCalled = old })
+	serviceCalled = jobCalled
+	candidates := []Candidate{
+		{PID: 1, Names: []string{"launchd"}},
+		{PID: 10, Names: []string{"python3"}, Cmdline: "python3 /srv/bill.py"},
+		{PID: 11, Names: []string{"ssh-agent"}},
+		{PID: 12, Names: []string{"python3"}},
+		{PID: 13, Names: []string{"quokkad"}},
+		{PID: 14, Names: []string{"beam.smp"}},
+		{PID: 15, Names: []string{"python3"}},
+		{PID: 16, Names: []string{"python3"}},
+	}
+	services := func(alike func(string) bool) []Service {
+		return slices.DeleteFunc([]Service{
+			{"com.example.billrunner", []int{10}}, {"com.example.agent", []int{12}}, {"com.apple.quokkad", []int{13}},
+			{"sh.brew.rabbitmq@4.1", []int{14}}, {"com.example.importer", []int{15}}, {"org.example.importer", []int{16}}, {"com.example.1000", []int{16}},
+		}, func(s Service) bool { return !alike(s.Name) })
+	}
+	job := func(name string, pids ...int) *Like { return &Like{Name: name, PIDs: pids, Whole: true, Service: true} }
+	for _, tc := range []struct {
+		typed string
+		way   Way
+		want  *Like
+	}{
+		{"billruner", Way{}, job("billrunner", 10)},
+		{"BillRuner", Way{Exact: true}, job("billrunner", 10)},
+		{"billruner", Way{List: true}, job("billrunner", 10)},
+		{"com.example.billruner", Way{}, job("com.example.billrunner", 10)},
+		{"rabbitmq@4.2", Way{}, job("rabbitmq@4.1", 14)},
+		{"improter", Way{}, job("importer", 15, 16)},
+		{"qoukkad", Way{}, &Like{Name: "quokkad", PIDs: []int{13}, Whole: true}}, // the process
+		{"com.apple.qoukkad", Way{}, job("com.apple.quokkad", 13)},
+		// A lookup finds the process with that word in its name, not the job.
+		{"agnet", Way{}, &Like{Name: "agent", PIDs: []int{11}, Word: false}},
+	} {
+		got := Similar(tc.typed, candidates, nil, services, tc.way)
+		if len(got) == 1 {
+			got[0].Distance = 0
+		}
+		if !reflect.DeepEqual(got, []Like{*tc.want}) {
+			t.Errorf("Similar(%q) for %+v = %+v, want %+v", tc.typed, tc.way, got, *tc.want)
+		}
+	}
+	for name, want := range map[string][]int{
+		"billrunner": {10}, "com.example.billrunner": {10}, "Importer": {15, 16}, "ssh-agent": {11},
+		"agent": nil, // the process found isn't called that
+		"1000":  nil, // more often a PID or a port
+	} {
+		if got, ok := Called(name, candidates, nil, services, Way{}); ok != (want != nil) || !slices.Equal(got.PIDs, want) {
+			t.Errorf("Called(%s) = %+v, %v, want %v", name, got, ok, want)
+		}
+	}
+}

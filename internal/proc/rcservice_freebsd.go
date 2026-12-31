@@ -615,6 +615,10 @@ func readRcServicePIDs(s rcScripts) map[int]string {
 	return byPID
 }
 
+// RcOwnName is what the rc.d script called name calls itself, "" when it
+// doesn't say.
+func RcOwnName(name string) string { return loadRcScripts().byName[name].rcName }
+
 // RcServiceNames lists the rc.d services that detectRcService finds a process
 // of.
 func RcServiceNames() []string {

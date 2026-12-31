@@ -1,6 +1,7 @@
 package hint
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -230,6 +231,28 @@ func TestFailed(t *testing.T) {
 		got := told(Failed(line(tc.line), model.Target{Type: model.TargetType(tc.typ), Value: tc.value}, machine()))
 		if got != tc.want {
 			t.Errorf("witr %s: %s %q\n got: %s\nwant: %s", tc.line, tc.typ, tc.value, got, tc.want)
+		}
+	}
+}
+
+// On macOS a job goes by the last part of its label, which no process has here.
+func TestFailedJob(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("launchd's labels")
+	}
+	for cmdline, want := range map[string]string{
+		"taks":           "tasks | 2 processes run as that service",
+		"--exact taks":   "--exact tasks | 2 processes run as that service",
+		"--port tasks":   "tasks | 2 processes run as that service",
+		"--port example": "",
+	} {
+		l := line(cmdline)
+		typ := model.TargetName
+		if strings.HasPrefix(cmdline, "--port") {
+			typ = model.TargetPort
+		}
+		if got := told(Failed(l, model.Target{Type: typ, Value: l.Args[len(l.Args)-1]}, machine())); got != want {
+			t.Errorf("witr %s: %q, want %q", cmdline, got, want)
 		}
 	}
 }

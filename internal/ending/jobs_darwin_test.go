@@ -3,6 +3,7 @@ package ending
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -223,5 +224,58 @@ func TestElsewhere(t *testing.T) {
 		if got := elsewhere(&launchd.JobHistory{Domain: tt.domain, Label: tt.label}, loaded, seen); got != tt.want {
 			t.Errorf("%s/%s: %v", tt.domain, tt.label, got)
 		}
+	}
+}
+
+// A job whose plist is installed but not loaded is one that isn't running too,
+// once for both of the labels that a Homebrew service can have; macOS's own
+// aren't listed, nor one that runs under the label in its plist.
+func TestInstalledServices(t *testing.T) {
+	oldLoaded, oldPlists, oldBrew := loadedJobs, jobPlists, brewFolders
+	t.Cleanup(func() { loadedJobs, jobPlists, brewFolders = oldLoaded, oldPlists, oldBrew })
+	brew := t.TempDir()
+	for _, f := range []string{"redis/sh.brew.redis.plist", "nginx/sh.brew.nginx.plist"} {
+		path := filepath.Join(brew, "opt", f)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	brewFolders = []string{brew}
+	agents := t.TempDir()
+	plist := func(file, label string) launchd.JobPlist {
+		path := filepath.Join(agents, file+".plist")
+		if err := os.WriteFile(path, []byte("<plist><dict><key>Label</key><string>"+label+"</string></dict></plist>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return launchd.JobPlist{Path: path, Label: file, Domains: []string{"gui/501"}}
+	}
+	plists := []launchd.JobPlist{
+		plist("com.example.ledger", "com.example.ledger"),
+		plist("com.example.web", "com.example.web"),
+		plist("com.example.named", "com.example.otherwise"),
+		plist("homebrew.mxcl.nginx", "homebrew.mxcl.nginx"),
+		{Path: "/System/Library/LaunchDaemons/ssh.plist", Label: "ssh", Domains: []string{"system"}},
+	}
+	jobPlists = func() []launchd.JobPlist { return plists }
+	jobs := []launchd.LoadedJob{{Label: "com.example.web"}, {Label: "com.example.otherwise", PID: 40}, {Label: "com.apple.other", PID: 41}}
+	loadedJobs = func(domain string) []launchd.LoadedJob {
+		if domain != "system" {
+			return nil
+		}
+		return jobs
+	}
+	any := func(string) bool { return true }
+	if got, want := IdleNames(any), []string{"com.example.web", "com.example.ledger", "homebrew.mxcl.nginx", "sh.brew.redis"}; !slices.Equal(got, want) {
+		t.Errorf("idle: %q, want %q", got, want)
+	}
+	if got := IdleNames(func(n string) bool { return n == "redis" || n == "ledger" || n == "ssh" }); !slices.Equal(got, []string{"ledger", "redis"}) {
+		t.Errorf("by the short names: %q", got)
+	}
+	jobs = nil // launchd didn't answer: they may all run
+	if got := IdleNames(any); len(got) != 0 {
+		t.Errorf("without launchd: %q", got)
 	}
 }
