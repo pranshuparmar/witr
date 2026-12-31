@@ -162,7 +162,7 @@ function readCSV(val) {
   }
 }
 
-const SUBCOMMANDS = new Set(['all', 'down', 'skill', 'mcp', 'help', 'completion']);
+export const SUBCOMMANDS = new Set(['all', 'down', 'skill', 'mcp', 'help', 'completion']);
 
 // tokenize splits a command line into words as a shell does, with quotes.
 // Given home, a word's unquoted leading ~ (alone or before /) becomes home,
@@ -255,7 +255,10 @@ function parseCommand(tokens) {
   return parsed;
 }
 
-function parseWith(tokens, boolFlags, valueFlags, command) {
+function parseWith(tokens, bools, values, command) {
+  // Without what every object inherits: a process can be called "constructor".
+  const boolFlags = Object.assign(Object.create(null), bools);
+  const valueFlags = Object.assign(Object.create(null), values);
   const flags = {
     short: false, tree: false, json: false, env: false, warnings: false,
     verbose: false, exact: false, noColor: false, forceColor: false, interactive: false,

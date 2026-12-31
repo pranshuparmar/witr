@@ -419,11 +419,11 @@ func scriptOf(words []string) string {
 	default:
 		return ""
 	}
-	i, _, ok := procpkg.ScriptArg(interp, words[1:])
+	script, _, ok := procpkg.ScriptArg(interp, words[1:])
 	if !ok {
 		return ""
 	}
-	return programName(words[1+i])
+	return programName(script)
 }
 
 // managesOthers reports whether a command line is a process manager's: run by
@@ -476,7 +476,7 @@ func shellScript(shell, cmdline string) string {
 			i++ // its value
 		case strings.HasPrefix(w, "--"), strings.HasPrefix(w, "+"):
 		case strings.HasPrefix(w, "-"):
-			if strings.Contains(w, "c") { // -c, -lc: a command, not a script
+			if strings.ContainsAny(w, "cs") { // -c, -lc: a command, not a script; -s: it's read from standard input
 				return ""
 			}
 			if strings.HasSuffix(w, "o") { // -euo pipefail

@@ -112,3 +112,15 @@ func TestResolveNameLongName(t *testing.T) {
 		t.Errorf("ResolveName(%q, exact) = %v, want %d", name, pids, named.Process.Pid)
 	}
 }
+
+// startMention starts a program with word as an argument.
+func startMention(t *testing.T, word string) (pid int) {
+	t.Helper()
+	// Not one with a pipe from the test, which would count as reading its output.
+	cmd := exec.Command("/usr/bin/tail", "-f", "/dev/null", word)
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
+}

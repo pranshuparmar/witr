@@ -284,11 +284,11 @@ func socketPasser(cmdline string) bool {
 	name := path.Base(words[0])
 	interp := strings.ToLower(name)
 	if strings.HasPrefix(interp, "python") || strings.HasPrefix(interp, "ruby") || strings.HasPrefix(interp, "perl") {
-		switch i, module, ok := procpkg.ScriptArg(interp, words[1:]); {
+		switch script, module, ok := procpkg.ScriptArg(interp, words[1:]); {
 		case ok && module:
-			name = words[1+i][strings.LastIndex(words[1+i], ".")+1:]
+			name = script[strings.LastIndex(script, ".")+1:]
 		case ok:
-			name = path.Base(words[1+i])
+			name = path.Base(script)
 		}
 	}
 	switch name {
@@ -329,7 +329,7 @@ func (m *machine) findName(name string) []target.Found {
 	for _, p := range m.w.Processes {
 		candidates = append(candidates, target.Candidate{PID: p.PID, Names: []string{p.Command}, Cmdline: p.Cmdline})
 	}
-	return target.FindIn(name, candidates, skip, nameOnly, m.unitMainPID)
+	return target.WithServices(name, target.FindIn(name, candidates, skip, nameOnly, m.unitMainPID), m.hintSystem().Services)
 }
 
 // unitMainPID is the main process of the systemd unit called name, or 0.
@@ -347,7 +347,8 @@ func (m *machine) unitMainPID(name string) int {
 
 // resolveName mirrors target.ResolveName on Linux: the processes a list of a
 // name's matches has, the closest first, and with --exact (resolveExact) the
-// whole name, or else a whole argument or any path segment of one.
+// whole name, a process's or else a running service's, or else a whole argument
+// or any path segment of one.
 func (m *machine) resolveName(name string, exact bool) ([]int, error) {
 	var pids []int
 	if !exact {
@@ -370,10 +371,10 @@ func (m *machine) resolveName(name string, exact bool) ([]int, error) {
 			}
 		}
 		if len(pids) == 0 {
-			pids = byCmdline
+			pids = target.CalledExactly(name, m.hintSystem().Services)
 		}
-		if pid := m.unitMainPID(name); len(pids) == 0 && pid > 0 {
-			pids = []int{pid}
+		if len(pids) == 0 {
+			pids = byCmdline
 		}
 		sort.Ints(pids)
 	}
@@ -462,20 +463,32 @@ func (m *machine) fileExists(abs string) bool {
 	return false
 }
 
-// resolveContainer mirrors proc.ResolveContainer's matching: an ID prefix of
-// 4 or more hex digits (with --exact the whole ID, or its short 12), or the
-// name, image, command, Compose project or service, whole with --exact.
+// resolveContainer mirrors proc.ResolveContainer: the containers matchContainer
+// finds, or the one that query is the whole name of. When that one isn't
+// running, none is.
 func (m *machine) resolveContainer(query string, exact bool) []*model.ContainerMatch {
 	q := strings.ToLower(query)
-	var out []*model.ContainerMatch
+	var out, named []*model.ContainerMatch
 	for _, c := range m.w.Containers {
 		if matchContainer(c, q, exact) {
 			out = append(out, m.toMatch(c))
+			if strings.EqualFold(c.Name, q) {
+				named = out[len(out)-1:]
+			}
 		}
+	}
+	if named != nil {
+		return named
+	}
+	if slices.ContainsFunc(m.w.Endings, func(e worldEnding) bool { return e.Container != nil && strings.EqualFold(e.Name, q) }) {
+		return nil
 	}
 	return out
 }
 
+// matchContainer mirrors proc.matchContainer: an ID prefix of 4 or more hex
+// digits (with --exact the whole ID, or its short 12), or the name, image,
+// command, Compose project or service, whole with --exact.
 func matchContainer(c container, q string, exact bool) bool {
 	id := strings.ToLower(c.ID)
 	if len(q) >= 4 && strings.Trim(q, "0123456789abcdef") == "" {
@@ -1242,6 +1255,7 @@ func cmdCases() []cmdCase {
 		{"node_json_verbose", "webbox", named("node"), []string{j, "--verbose"}},
 		{"node_json_short", "webbox", named("node"), []string{j, "--short"}},
 		{"node_json_tree", "webbox", named("node"), []string{j, "--tree"}},
+		{"init_json_tree", "webbox", pid("1"), []string{j, "--tree"}}, // with a child that it adopted
 		{"node_json_warnings", "webbox", named("node"), []string{j, "--warnings"}},
 		{"node_env", "webbox", pid("14233"), []string{"--env"}},
 		{"node_env_json", "webbox", named("node"), []string{j, "--env"}},
@@ -1342,10 +1356,13 @@ func cmdCases() []cmdCase {
 		{"name_argument", "webbox", named("expense-manager"), nil},
 		{"name_argument_json", "webbox", named("expense-manager"), []string{j, "--warnings"}},
 		{"name_unit_json", "webbox", named("apt-daily-upgrade"), []string{j, "--short"}},
+		{"name_service_word", "webbox", named("postgresql"), nil},
+		{"name_service_json", "webbox", named("postgresql@16"), []string{j, "--short"}},
+		{"name_service_number_json", "devbox", named("1000"), []string{j}}, // not user@1000.service
 		{"name_mentioned", "webbox", named("download"), nil},
 		{"name_mentioned_ended", "webbox", named("expense"), nil}, // a container of that name has ended
 		{"name_argument_env", "devbox", named("shop"), []string{"--env"}},
-		{"name_mentioned_several", "webbox", named("mai"), nil},
+		{"name_mentioned_several", "webbox", named("back"), nil},
 		{"name_mentioned_linked", "devbox", named("modules"), nil},
 		{"name_mentioned_json", "devbox", named("typescript"), []string{j}},
 		{"name_inside", "webbox", named("sy"), nil},
@@ -1419,6 +1436,13 @@ func fits(machines map[string]*machine) []byte {
 		{[]string{"npm exec vite"}, "npm exec vite"},
 		{[]string{"i3"}, "i3"},
 		{[]string{"python3.12"}, "python3.12 -W ignore -m http.server 8000"},
+		{[]string{"python3"}, "python3 -mhttp.server 8000"},
+		{[]string{"python3"}, "python3 -Bum http.server 8000"},
+		{[]string{"python3"}, "python3 - web"},
+		{[]string{"bash"}, "bash -s -- web"},
+		{[]string{"server"}, "server -p8080 -v"},
+		{[]string{"zsh"}, "-zsh"},
+		{[]string{"nginx"}, "nginx -stop"},
 		{[]string{"python3"}, "python3 -c import app; app.run()"},
 		{[]string{"node-22"}, "node-22 --require dotenv/config /srv/api/server.min.js --port 80"},
 		{[]string{"node"}, "node -e require('api')"},
@@ -1460,8 +1484,8 @@ func fits(machines map[string]*machine) []byte {
 	}
 	names := strings.Split("zsh,code,signing,gpu,decoder,bluetooth,update,next-server,tmux,server,npm,vite,i3,python,python3.12,http.server,http,app,"+
 		"node,api,dotenv,server.min,rails,shop,deploy,deploy.sh,web,devserver,checkout,tomcat,kafka,conmon,type,example,notes,manage.py runserver,runserver,"+
-		"日本,sh,go,d,e,-,.,/srv,ssh,sshd,postgr,gres,systemd,journal,log,master,docker,container,uploads,gunicorn,rsync,backup,tsserver,esbuild,build,build.sh,wip,"+
-		"zygote,8000,defunct,PM2,GOD, code ,/srv/shop,/srv/shop/,srv/deploy.sh,srv/deploy,./deploy.sh,shop/bin/rails,/shop,shop/,ervice,本,no-build,mode,go-go,yml,c,web-core,1.2,checkout:1.2,team/checkout-service:1.2", ",")
+		"日本,sh,go,d,e,-,.,/,./,/srv,ssh,sshd,postgr,gres,systemd,journal,log,master,docker,container,uploads,gunicorn,rsync,backup,tsserver,esbuild,build,build.sh,wip,"+
+		"zygote,8000,8080,defunct,PM2,GOD, code ,/srv/shop,/srv/shop/,srv/deploy.sh,srv/deploy,./deploy.sh,shop/bin/rails,/shop,shop/,ervice,本,no-build,mode,go-go,yml,c,web-core,1.2,checkout:1.2,team/checkout-service:1.2", ",")
 	rows := make([][]int, len(candidates))
 	for i, c := range candidates {
 		for _, n := range names {
@@ -1730,6 +1754,10 @@ func usageCases() []usageCase {
 		{"usage_bad_since", []string{"all", "--since", "soon"}},
 		{"usage_bad_source", []string{"all", "--source", "magic"}},
 		{"usage_down_name", []string{"down", "nginx", "web"}},
+		{"usage_down_names_quoted", []string{"down", "Google Chrome", "web"}},
+		{"usage_down_command_name", []string{"down", "all"}},
+		{"usage_down_dash_name", []string{"down", "--", "-x"}},
+		{"usage_down_odd_name", []string{"down", "constructor", "__proto__"}},
 		{"usage_down_bad_since", []string{"down", "--since", "soon"}},
 		{"usage_down_color_flags", []string{"down", "--force-color", "--no-color"}},
 		{"usage_down_bad_flag", []string{"down", "--tree"}},
@@ -1758,6 +1786,7 @@ func usageCases() []usageCase {
 		{"usage_flag_mistyped_value", []string{"all", "--usr=root", "--summry"}},
 		{"usage_flag_of_all", []string{"node", "--summary"}},
 		{"usage_flag_of_all_short", []string{"-u", "root", "--sinc", "1h"}},
+		{"usage_flag_version_of_all", []string{"all", "--version"}},
 		{"usage_flag_of_witr", []string{"all", "--interactive"}},
 		{"usage_flag_near_all", []string{"al", "--listening"}},
 		{"usage_flag_near_of_all", []string{"my app", "--summry"}},

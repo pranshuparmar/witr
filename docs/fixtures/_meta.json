@@ -68,6 +68,16 @@
         ".json"
       ],
       "kind": "cmd",
+      "line": "witr --pid 1 --json --tree",
+      "name": "init_json_tree",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
       "line": "witr node --json --warnings",
       "name": "node_json_warnings",
       "world": "webbox"
@@ -908,6 +918,37 @@
       "world": "webbox"
     },
     {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "cmd",
+      "line": "witr postgresql",
+      "name": "name_service_word",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr postgresql@16 --json --short",
+      "name": "name_service_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "cmd",
+      "line": "witr 1000 --json",
+      "name": "name_service_number_json",
+      "world": "devbox"
+    },
+    {
       "exit": 2,
       "exts": [
         ".txt",
@@ -947,7 +988,7 @@
         ".ansi"
       ],
       "kind": "cmd",
-      "line": "witr mai",
+      "line": "witr back",
       "name": "name_mentioned_several",
       "world": "webbox"
     },
@@ -2123,6 +2164,46 @@
         ".txt"
       ],
       "kind": "usage",
+      "line": "witr down 'Google Chrome' web",
+      "name": "usage_down_names_quoted",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr down all",
+      "name": "usage_down_command_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr down -- -x",
+      "name": "usage_down_dash_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr down constructor __proto__",
+      "name": "usage_down_odd_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
       "line": "witr down --since soon",
       "name": "usage_down_bad_since",
       "world": "webbox"
@@ -2385,6 +2466,16 @@
       "kind": "usage",
       "line": "witr -u root --sinc 1h",
       "name": "usage_flag_of_all_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 4,
+      "exts": [
+        ".txt"
+      ],
+      "kind": "usage",
+      "line": "witr all --version",
+      "name": "usage_flag_version_of_all",
       "world": "webbox"
     },
     {

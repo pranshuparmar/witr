@@ -708,11 +708,15 @@ func nameFit(p model.Process, name string) target.Fit {
 	return fit
 }
 
+// services is target.Services; a variable for tests.
+var services = target.Services
+
 // namedProcess is the process `witr -i <name>` opens on, among shown: the one
 // `witr <name>` explains, which started the other matches of its program
 // (target.GroupFound). When several programs fit the name equally well it is
 // the first one's in the list, and when none is called that, the first that
-// mentions it. all is every process, for what started each.
+// mentions it. all is every process, for what started each. What a service of
+// that name runs is found too, whatever its program is called.
 func namedProcess(shown, all []model.Process, name string) (int, bool) {
 	var found []target.Found
 	for _, p := range shown {
@@ -720,6 +724,9 @@ func namedProcess(shown, all []model.Process, name string) (int, bool) {
 			found = append(found, target.Found{PID: p.PID, Fit: fit})
 		}
 	}
+	found = slices.DeleteFunc(target.WithServices(name, found, services), func(f target.Found) bool {
+		return !slices.ContainsFunc(all, func(p model.Process) bool { return p.PID == f.PID })
+	})
 	answers := target.Answers(found)
 	if len(answers) == 0 {
 		answers = target.Matching(found)

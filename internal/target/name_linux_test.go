@@ -61,3 +61,29 @@ func TestResolveNameExactCutName(t *testing.T) {
 		t.Errorf("ResolveName(%q, exact) found pid %d, which only begins with it", name[:14], pid)
 	}
 }
+
+// systemctl takes some names for patterns, which name no service.
+func TestServiceNameIsNoPattern(t *testing.T) {
+	if _, err := resolveSystemdServiceMainPID("systemd-journald"); err != nil {
+		t.Skip(err)
+	}
+	for _, name := range []string{"systemd-journal[d]", "systemd-journal*", "systemd-journal?"} {
+		if pid, err := resolveSystemdServiceMainPID(name); err == nil {
+			t.Errorf("%s: found pid %d", name, pid)
+		}
+	}
+}
+
+// A program with a service's other name as an argument isn't the service.
+func TestResolveExactAlias(t *testing.T) {
+	const alias = "syslog" // rsyslog's, or another's
+	service, err := resolveSystemdServiceMainPID(alias)
+	if err != nil {
+		t.Skip(err)
+	}
+	startMention(t, alias)
+	time.Sleep(50 * time.Millisecond) // a process just forked has its parent's arguments
+	if pids, err := resolveExact(alias); err != nil || !slices.Equal(pids, []int{service}) {
+		t.Errorf("found %v, %v, want the service's process %d", pids, err, service)
+	}
+}

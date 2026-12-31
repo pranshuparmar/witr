@@ -3,7 +3,9 @@ package target
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestFitOf(t *testing.T) {
@@ -32,6 +34,7 @@ func TestFitOf(t *testing.T) {
 		{"backup.sh", Candidate{Names: []string{"bash"}, Cmdline: "bash /srv/backup.sh"}, IsName},
 		{"deploy", Candidate{Names: []string{"bash"}, Cmdline: "bash -euo pipefail /srv/deploy.sh -c x"}, IsName},
 		{"http.server", Candidate{Names: []string{"python3"}, Cmdline: "python3 -m http.server 8000"}, IsName},
+		{"http.server", Candidate{Names: []string{"python3"}, Cmdline: "python3 -mhttp.server 8000"}, IsName},
 		{"worker", Candidate{Names: []string{"ruby"}, Cmdline: "ruby -rdate /srv/worker.rb"}, IsName},
 		{"worker", Candidate{Names: []string{"ruby"}, Cmdline: "ruby -r date /srv/worker.rb"}, IsName},
 		{"worker", Candidate{Names: []string{"perl"}, Cmdline: "perl -MStorable -I/opt/share /srv/worker.pl"}, IsName},
@@ -68,7 +71,8 @@ func TestFitOf(t *testing.T) {
 		{"/System/Library/CoreServices/Finder.app", Candidate{Names: []string{"Finder"}, Path: "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder"}, Argument},
 		{"/app", Candidate{Names: []string{"python3"}, Cmdline: "python3 /srv/app/main.py"}, InCommandLine},
 		{"srv/ap", Candidate{Names: []string{"python3"}, Cmdline: "python3 /srv/app/main.py"}, InCommandLine},
-		{"/", Candidate{Names: []string{"python3"}, Cmdline: "python3 /srv/app/main.py"}, InCommandLine},
+		{"/", Candidate{Names: []string{"python3"}, Cmdline: "python3 /srv/app/main.py"}, NoFit},
+		{"/", Candidate{Names: []string{"logd"}, Path: "/usr/libexec/logd", Cmdline: "/usr/libexec/logd"}, NoFit}, // macOS has the path too
 		// An option's value, after a space or an equals sign.
 		{"checkout", Candidate{Names: []string{"envoy"}, Cmdline: "envoy --config /etc/checkout.yml"}, Argument},
 		{"checkout", Candidate{Names: []string{"envoy"}, Cmdline: "envoy --config=/etc/checkout.yml"}, Argument},
@@ -107,6 +111,11 @@ func TestFitOf(t *testing.T) {
 		{"checkout", Candidate{Names: []string{"java"}, Cmdline: "java -jar checkout-service-1.4.jar"}, Argument},
 		{"tomcat", Candidate{Names: []string{"java"}, Cmdline: "java -Dcatalina.home=/opt/apache-tomcat-9.0.1 org.apache.Main"}, Argument},
 		{"kafka", Candidate{Names: []string{"java"}, Cmdline: "java -Dname=kafka Main"}, Argument},
+		{"8080", Candidate{Names: []string{"server"}, Cmdline: "server -p8080"}, Argument},
+		{"sh", Candidate{Names: []string{"zsh"}, Cmdline: "-zsh"}, InsideName},
+		{"top", Candidate{Names: []string{"nginx"}, Cmdline: "nginx -stop"}, InCommandLine},
+		{"nginx", Candidate{Names: []string{"bash"}, Cmdline: "bash -s -- nginx"}, Argument}, // what the script it reads is given
+		{"nginx", Candidate{Names: []string{"python3"}, Cmdline: "python3 - nginx"}, Argument},
 		{"manage.py runserver", Candidate{Names: []string{"python3"}, Cmdline: "python3 manage.py runserver"}, Argument},
 		{"web", Candidate{Names: []string{"conmon"}, Cmdline: "/usr/bin/conmon -c 2095 -u 2095 -n web-1"}, Container},
 		{"manage.py runserver", Candidate{Names: []string{"uwsgi"}, Cmdline: "uwsgi --run /srv/manage.py runserver"}, Argument},
@@ -181,6 +190,29 @@ func TestLookupFind(t *testing.T) {
 }
 
 // Any user can start a process with any bytes on its command line.
+// Command lines are other users' text: however long one is, a lookup reads it
+// about once.
+func TestFitOfLongCommandLines(t *testing.T) {
+	lookUp := func(size int) time.Duration {
+		at := time.Now()
+		for _, part := range []string{"sh ", "sh -x ", "python -W ", "bash -o ", "pwsh ", "alpha ", "a.b/", "/a", "a:", "a."} {
+			long := strings.Repeat(part, size/len(part))
+			for _, query := range []string{"web", "srv/web", "alpha beta"} {
+				for _, cmdline := range []string{"env " + long, "x " + long, long, "env " + long + " webs srv/webs alpha betas", "java /srv/webs" + long} {
+					FitOf(query, Candidate{Names: []string{"x"}, Cmdline: cmdline})
+				}
+			}
+		}
+		return time.Since(at)
+	}
+	// Eight times as long takes about eight times as long, however busy the
+	// machine is, not 64 times.
+	short, long := lookUp(32<<10), lookUp(256<<10)
+	if long > 5*time.Second && long > 30*short {
+		t.Errorf("took %v, and %v for lines an eighth as long", long, short)
+	}
+}
+
 func FuzzFitOf(f *testing.F) {
 	for _, s := range []string{"perl -\xff app", "node --eval=\xe9", "C:\\a;b:c:", "sudo -u x sh -c a", "-", "\x80=\x80/", "a:b:c/d.e"} {
 		f.Add("app", "perl", s)

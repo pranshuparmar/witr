@@ -17,9 +17,12 @@ var valueOptions = map[string][]string{
 
 // ScriptArg finds what an interpreter (python3, node, sh; its file name in
 // lower case) runs in args, its command line's words after the first: the
-// index of the script, or of the module after Python's -m. An option's value
-// isn't it (python3 -W ignore app.py). ok is false when args names neither.
-func ScriptArg(interpreter string, args []string) (i int, module, ok bool) {
+// script, or the module that Python's -m names, in the same word or the next.
+// An option's value isn't it (python3 -W ignore app.py), nor is an argument of
+// a program that comes from standard input (python3 - app.py). ok is false when
+// args names neither.
+func ScriptArg(interpreter string, args []string) (script string, module, ok bool) {
+	python := strings.HasPrefix(interpreter, "python")
 	var takesValue []string
 	for name, options := range valueOptions {
 		if strings.HasPrefix(interpreter, name) {
@@ -28,10 +31,25 @@ func ScriptArg(interpreter string, args []string) (i int, module, ok bool) {
 	}
 	for i := 0; i < len(args); i++ {
 		switch arg := args[i]; {
-		case arg == "-m" && strings.HasPrefix(interpreter, "python"):
-			return i + 1, true, i+1 < len(args)
 		case !strings.HasPrefix(arg, "-"):
-			return i, false, true
+			return arg, false, true
+		case arg == "-" && len(takesValue) > 0: // a shell's only ends its options
+			return "", false, false
+		case python && !strings.HasPrefix(arg, "--"):
+			// Of its letters, these take the rest of the word, or the next one.
+			at := strings.IndexAny(arg, "mcWXQ")
+			if at < 0 || arg[at] != 'm' && arg[at] != 'c' {
+				break
+			}
+			switch rest := arg[at+1:]; {
+			case arg[at] == 'c':
+				return "", false, false
+			case rest != "":
+				return rest, true, true
+			case i+1 < len(args):
+				return args[i+1], true, true
+			}
+			return "", false, false
 		}
 		for _, option := range takesValue {
 			if args[i] == option {
@@ -40,7 +58,7 @@ func ScriptArg(interpreter string, args []string) (i int, module, ok bool) {
 			}
 		}
 	}
-	return 0, false, false
+	return "", false, false
 }
 
 // TakesValue reports whether an interpreter's option has its value in the
@@ -77,12 +95,12 @@ func CommandProgram(cmdline string) string {
 	if !strings.HasPrefix(interp, "python") && !strings.HasPrefix(interp, "ruby") && !strings.HasPrefix(interp, "perl") {
 		return name
 	}
-	i, module, ok := ScriptArg(interp, words[1:])
+	script, module, ok := ScriptArg(interp, words[1:])
 	switch {
 	case !ok:
 		return name
 	case module: // python3 -m supervisor.supervisord
-		return words[1+i][strings.LastIndex(words[1+i], ".")+1:]
+		return script[strings.LastIndex(script, ".")+1:]
 	}
-	return path.Base(words[1+i])
+	return path.Base(script)
 }

@@ -1,6 +1,7 @@
 package target
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -45,3 +46,63 @@ func MisspeltService(typed, name string) (distance int, ok bool) {
 	}
 	return 0, false
 }
+
+// serviceFit is how closely name, in any case, fits a running service, by what
+// finds it when it isn't running too: its whole name, a word of it or the start
+// of one. A number is more often a PID, a port or a user's than what somebody
+// calls user@1000.service, so it has to be the whole name.
+func serviceFit(service, name string) Fit {
+	if name = strings.TrimSpace(name); strings.Trim(name, "0123456789") == "" && name != service {
+		return NoFit
+	}
+	whole, words := serviceCalled(service)
+	if unit := strings.TrimSuffix(name, ".service"); unit != "" && slices.ContainsFunc(whole, func(n string) bool { return strings.EqualFold(n, name) || strings.EqualFold(n, unit) }) {
+		return IsName
+	}
+	if fit := NameFit(words, name); fit == IsName || fit == NameWord || fit == NameStart {
+		return fit
+	}
+	return NoFit
+}
+
+// withServices adds to found, the processes that name fits, those of the
+// running services that it fits. Only when no process goes by that name: what
+// a service runs can be called anything.
+func withServices(name string, found []Found) []Found {
+	return WithServices(name, found, runningServices)
+}
+
+// WithServices is withServices for the running services that running gives.
+func WithServices(name string, found []Found, running func(alike func(name string) bool) []Service) []Found {
+	if len(keep(found, func(f Fit) bool { return f.Explains() && f.ByName() })) > 0 {
+		return found
+	}
+	fits := map[int]Fit{}
+	for _, f := range found {
+		fits[f.PID] = f.Fit
+	}
+	for _, s := range running(func(n string) bool { return serviceFit(n, name) != NoFit }) {
+		for _, pid := range s.PIDs {
+			fits[pid] = closer(fits[pid], serviceFit(s.Name, name))
+		}
+	}
+	return foundBy(fits)
+}
+
+// calledExactly is withServices for --exact.
+func calledExactly(name string) []int {
+	return CalledExactly(name, runningServices)
+}
+
+// CalledExactly is calledExactly for the running services that running gives.
+func CalledExactly(name string, running func(alike func(name string) bool) []Service) []int {
+	var pids []int
+	for _, s := range running(func(n string) bool { return serviceFit(n, name) == IsName }) {
+		pids = append(pids, s.PIDs...)
+	}
+	slices.Sort(pids)
+	return slices.Compact(pids)
+}
+
+// runningServices is Services; a variable for tests.
+var runningServices = Services

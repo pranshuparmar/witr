@@ -128,11 +128,10 @@ func managerNames(p model.Process) []string {
 	if !interpreter.MatchString(interp) {
 		return names
 	}
-	i, module, ok := procpkg.ScriptArg(interp, fields[1:])
+	arg, module, ok := procpkg.ScriptArg(interp, fields[1:])
 	if !ok {
 		return names
 	}
-	arg := fields[1+i]
 	if module { // python3 -m supervisor.supervisord
 		return append(names, clean(arg[strings.LastIndex(arg, ".")+1:]))
 	}

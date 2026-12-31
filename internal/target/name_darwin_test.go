@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
 	"github.com/pranshuparmar/witr/internal/sysbin"
@@ -200,5 +201,47 @@ func TestBrewLabelsOfRunningJob(t *testing.T) {
 		if pids := jobPIDs(name); !slices.Equal(pids, want) {
 			t.Errorf("%s: %v, want %v", name, pids, want)
 		}
+	}
+}
+
+// A job is found by its plist's name too, when its label is another.
+func TestJobByItsPlist(t *testing.T) {
+	dir := t.TempDir()
+	plist := func(file, label string) launchd.JobPlist {
+		path := filepath.Join(dir, file+".plist")
+		text := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>` + label + `</string></dict></plist>`
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return launchd.JobPlist{Path: path, Label: file, Domains: []string{"system"}}
+	}
+	launchctl := filepath.Join(dir, "launchctl")
+	script := "#!/bin/sh\ncase \"$2\" in\n*/com.example.witr-sshd|*/witr-own) printf 'x = {\\n\\tpid = 4242\\n}\\n' ;;\n*) exit 113 ;;\nesac\n"
+	if err := os.WriteFile(launchctl, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old, oldInstances, oldPlists := sysbin.Locations["launchctl"], instancePIDs, jobPlists
+	t.Cleanup(func() { sysbin.Locations["launchctl"], instancePIDs, jobPlists = old, oldInstances, oldPlists })
+	sysbin.Locations["launchctl"], instancePIDs = launchctl, func(string) []int { return nil }
+	list := []launchd.JobPlist{plist("witr-ssh", "com.example.witr-sshd"), plist("witr-own", "com.example.witr-none"), plist("witr-same", "witr-same")}
+	jobPlists = func() []launchd.JobPlist { return list }
+	for name, want := range map[string][]int{"witr-ssh": {4242}, "witr-own": {4242}, "witr-same": nil, "witr-other": nil} {
+		if pids := jobPIDs(name); !slices.Equal(pids, want) {
+			t.Errorf("%s: %v, want %v", name, pids, want)
+		}
+	}
+}
+
+// A program with a system job's label as an argument isn't the job.
+func TestResolveExactSystemJob(t *testing.T) {
+	const label = "com.apple.mDNSResponder"
+	job, err := resolveLaunchdServicePID(jobLabel(label))
+	if err != nil {
+		t.Skip(err)
+	}
+	startMention(t, label)
+	time.Sleep(50 * time.Millisecond) // a process just forked has its parent's arguments
+	if pids, err := resolveExact(label); err != nil || !slices.Equal(pids, []int{job}) {
+		t.Errorf("found %v, %v, want the job's process %d", pids, err, job)
 	}
 }

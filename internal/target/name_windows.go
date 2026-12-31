@@ -26,7 +26,7 @@ func FindName(name string) ([]Found, error) {
 	l.skip, l.nameOnly = windowsCallers(procs)
 	l.pipeline = pipelineMates
 	l.candidates = candidatesOf(procs)
-	found := l.find()
+	found := withServices(name, l.find())
 	if !slices.ContainsFunc(found, func(f Found) bool { return f.Fit.Explains() && f.Fit.ByName() }) {
 		for i, c := range l.candidates {
 			if c.Cmdline == "" && !l.skip[c.PID] && !l.nameOnly[c.PID] {
@@ -107,7 +107,8 @@ func resolveExact(name string) ([]int, error) {
 			byName = append(byName, p.PID)
 		}
 	}
-	if len(byName) == 0 {
+	services := procpkg.ServicePIDs(name) // a service's name in any case
+	if len(services)+len(byName) == 0 {
 		for _, p := range procs {
 			if skip[p.PID] || nameOnly[p.PID] {
 				continue
@@ -117,6 +118,7 @@ func resolveExact(name string) ([]int, error) {
 				byCmdline = append(byCmdline, p.PID)
 			}
 		}
+		byCmdline = outsidePipeline(byCmdline, skip, nil) // Windows has no list to go by
 	}
-	return mergeExact(name, procpkg.ServicePIDs(name), byName, byCmdline)
+	return mergeExact(name, services, byName, byCmdline)
 }

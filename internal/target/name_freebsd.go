@@ -36,7 +36,7 @@ func FindName(name string) ([]Found, error) {
 	}
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
-	found := l.find()
+	found := withServices(name, l.find())
 	if len(found) == 0 {
 		return nil, NameNotFound(name)
 	}
@@ -66,7 +66,9 @@ func resolveExact(name string) ([]int, error) {
 	var byName, byCmdline []int
 	lower := strings.ToLower(name)
 	skip, nameOnly := callerChain()
+	pids := make([]int, 0, len(rows))
 	for _, r := range rows {
+		pids = append(pids, r.pid)
 		// Prevent matching the PID itself as a name
 		if lower == strconv.Itoa(r.pid) || skip[r.pid] {
 			continue
@@ -78,7 +80,15 @@ func resolveExact(name string) ([]int, error) {
 			byCmdline = append(byCmdline, r.pid)
 		}
 	}
-	return mergeExact(name, oneService(resolveRcServicePID)(name), byName, byCmdline)
+	byCmdline = outsidePipeline(byCmdline, skip, pids)
+	services := oneService(resolveRcServicePID)(name)
+	if len(services)+len(byName) == 0 {
+		services = calledExactly(name)
+	}
+	if len(services) > 0 {
+		byCmdline = nil // these only have the service's name as an argument
+	}
+	return mergeExact(name, services, byName, byCmdline)
 }
 
 // nameRow is one process's name (untruncated where its first argument shows

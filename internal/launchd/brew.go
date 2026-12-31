@@ -31,3 +31,12 @@ func Labels(label string) []string {
 	}
 	return labels
 }
+
+// LastPart is what a job's label ends with: db of com.example.db. A Homebrew
+// formula's name is whole, as it can have dots: mysql@8.4.
+func LastPart(label string) string {
+	if formula := BrewFormula(label); formula != "" {
+		return formula
+	}
+	return label[strings.LastIndexByte(label, '.')+1:]
+}

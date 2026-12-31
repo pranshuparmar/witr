@@ -262,6 +262,8 @@ func TestShellScript(t *testing.T) {
 		{"bash", "bash -o pipefail run.sh", "run.sh"},
 		{"bash", "bash --norc run.sh", "run.sh"},
 		{"sh", "sh -c run.sh", ""},
+		{"bash", "bash -s -- run.sh", ""}, // curl … | bash -s
+		{"bash", "bash -es run.sh", ""},
 		{"zsh", "zsh -lc run.sh", ""},
 		{"powershell", "powershell -NoProfile -File run.ps1", "run.ps1"},
 		{"powershell", "powershell -Command run.ps1", ""},

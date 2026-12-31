@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/table"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -29,6 +30,25 @@ func TestNamedProcess(t *testing.T) {
 		pid, ok := namedProcess(list, list, name)
 		if pid != want || ok != (want != 0) {
 			t.Errorf("namedProcess(%q) = %d, %v, want %d", name, pid, ok, want)
+		}
+	}
+}
+
+// `witr -i <service>` opens on what the service runs, whatever that is called.
+func TestNamedService(t *testing.T) {
+	defer func(f func(func(string) bool) []target.Service) { services = f }(services)
+	services = func(alike func(string) bool) (out []target.Service) {
+		for _, s := range []target.Service{{Name: "web.shop", PIDs: []int{60}}, {Name: "web.gone", PIDs: []int{61}}} {
+			if alike(s.Name) {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	list := []model.Process{{PID: 1, Command: "init"}, {PID: 60, PPID: 1, Command: "gunicorn", Cmdline: "gunicorn app"}, {PID: 70, PPID: 1, Command: "queued"}}
+	for name, want := range map[string]int{"web.shop": 60, "shop": 60, "queued": 70, "web.gone": 0, "70": 0} {
+		if pid, _ := namedProcess(list, list, name); pid != want {
+			t.Errorf("namedProcess(%q) = %d, want %d", name, pid, want)
 		}
 	}
 }

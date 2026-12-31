@@ -107,7 +107,11 @@ func FitOf(name string, c Candidate) Fit {
 	if c.Path != "" {
 		best = closer(best, argumentFit(c.Path, name))
 	}
-	return closer(best, cmdlineFit(c.Cmdline, name))
+	best = closer(best, cmdlineFit(c.Cmdline, name))
+	if best == InCommandLine && !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+		return NoFit // every path has a slash
+	}
+	return best
 }
 
 func closer(a, b Fit) Fit {
@@ -247,8 +251,7 @@ func scriptRun(cmdline string) string {
 	program := firstProgram(words)
 	script := shellScript(program, cmdline)
 	if script == "" && scriptOf(words) != "" {
-		i, _, _ := procpkg.ScriptArg(program, words[1:])
-		script = words[1+i]
+		script, _, _ = procpkg.ScriptArg(program, words[1:])
 	}
 	return script[strings.LastIndexAny(script, `/\`)+1:]
 }
@@ -261,10 +264,14 @@ type code struct {
 	shell bool   // a shell's, which starts with a command
 }
 
+// maxLead is how far into a command line the program that another one starts
+// is looked for. Command lines are other users' text, and can be very long.
+const maxLead = 200
+
 // codeIn finds the code on a command line, also behind a program that starts
 // the shell or the interpreter (sudo bash -c, timeout 60 python3 -c).
 func codeIn(words []string) code {
-	for i := range words {
+	for i := range min(len(words), maxLead) {
 		if i > 0 && !startsCommand(words, i) {
 			continue
 		}
@@ -422,6 +429,9 @@ func interpreterCode(program string, words []string) code {
 				}
 				return codeFrom(words, i+1, false)
 			}
+			if program == "python" && l == 'm' {
+				return code{} // python3 -mhttp.server
+			}
 			if strings.IndexByte(letters.value, l) >= 0 {
 				if rest == "" && strings.IndexByte(letters.nextWord, l) >= 0 {
 					i++
@@ -454,11 +464,14 @@ func arguments(cmdline string) []string {
 	return append(args, first[0])
 }
 
+// maxExtensions is how many extensions of a file name count as such.
+const maxExtensions = 10
+
 // fileForms are the names a file goes by, given its file name in lower case:
 // with its extensions and without them.
 func fileForms(lower string) []string {
 	forms := []string{lower}
-	for base := lower; ; {
+	for base := lower; len(forms) <= maxExtensions; {
 		i := strings.LastIndexByte(base, '.')
 		if i <= 0 {
 			return forms
@@ -466,6 +479,7 @@ func fileForms(lower string) []string {
 		base = base[:i]
 		forms = append(forms, base)
 	}
+	return forms
 }
 
 // cmdlineFit is how closely query fits a command line.
@@ -545,6 +559,11 @@ func argumentFit(arg, query string) Fit {
 		value = arg
 	}
 	if lower == query || strings.ToLower(value) == query {
+		return Argument
+	}
+	// -p8080, but not what only begins with a dash and a letter: -stop, or
+	// -zsh, as a login shell calls itself.
+	if option && len(arg) > 2 && letter(arg[1]) && lower[2:] == query && strings.ContainsAny(query, "0123456789") {
 		return Argument
 	}
 	if strings.Contains(arg, "://") {

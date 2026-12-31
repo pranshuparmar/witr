@@ -18,7 +18,7 @@ func FindName(name string) ([]Found, error) {
 	l.candidates, _ = candidates()
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
-	found := l.find()
+	found := withServices(name, l.find())
 	if len(found) == 0 {
 		return nil, NameNotFound(name)
 	}
@@ -40,7 +40,9 @@ func resolveExact(name string) ([]int, error) {
 	var byName, byCmdline []int
 	lower := strings.ToLower(name)
 	skip, nameOnly := callerChain()
+	var pids []int
 	for _, r := range nameRows() {
+		pids = append(pids, r.pid)
 		if lower == strconv.Itoa(r.pid) || skip[r.pid] {
 			continue
 		}
@@ -53,14 +55,20 @@ func resolveExact(name string) ([]int, error) {
 			byCmdline = append(byCmdline, r.pid)
 		}
 	}
-	// Only consult systemd when the /proc scan found nothing. A running
-	// service's main process is virtually always caught by the comm/cmdline
-	// match above, so this skips a systemctl fork on the common path and only
-	// pays it when resolving a service whose process name differs (or a service
-	// that isn't currently running).
+	byCmdline = outsidePipeline(byCmdline, skip, pids)
+	// Only consult systemd when no process is called that. Most services'
+	// main processes are, so this skips a systemctl fork on the common path and
+	// only pays it when resolving a service whose process name differs (or a
+	// service that isn't currently running).
 	var services []int
-	if len(byName)+len(byCmdline) == 0 {
+	if len(byName) == 0 {
 		services = oneService(resolveSystemdServiceMainPID)(name)
+	}
+	if len(services)+len(byName) == 0 {
+		services = calledExactly(name)
+	}
+	if len(services) > 0 {
+		byCmdline = nil // these only have the service's name as an argument
 	}
 	return mergeExact(name, services, byName, byCmdline)
 }
@@ -111,6 +119,10 @@ func programNameOf(pid, comm string) string {
 // its MainPID if running: a system service, or else one of the caller's own
 // user services.
 func resolveSystemdServiceMainPID(name string) (int, error) {
+	// systemctl would take it for a pattern, and answer for any unit that fits.
+	if strings.ContainsAny(name, "*?[") {
+		return 0, fmt.Errorf("invalid service name %q", name)
+	}
 	// Accept both foo and foo.service
 	svcName := name
 	if !strings.HasSuffix(svcName, ".service") {

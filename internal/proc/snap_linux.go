@@ -49,8 +49,8 @@ func snapOfProgram(cmdline string) string {
 	program := fields[0]
 	switch base := path.Base(program); {
 	case base == "sh", base == "bash", base == "dash", base == "perl", strings.HasPrefix(base, "python"):
-		if i, module, ok := ScriptArg(base, fields[1:]); ok && !module {
-			program = fields[1+i]
+		if script, module, ok := ScriptArg(base, fields[1:]); ok && !module {
+			program = script
 		}
 	}
 	// Fedora, Arch and openSUSE mount snaps in /var/lib/snapd/snap.

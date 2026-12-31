@@ -21,7 +21,7 @@ witr explains the closest match. From the closest to the least close, upper and 
 
 | `MatchedBy` | The name is | Example |
 |-------------|-------------|---------|
-| `name` | what the process, its program or its service is called, the script it runs, or the macOS app whose main program it is. A version, the script's extension, a login shell's dash and what a server adds about its state don't count | `python` for `python3.12`, `app` or `app.py` for `python3 /srv/app.py`, `postgres` for `postgres: writer`, `visual studio code` for `Code`, the main program of `Visual Studio Code.app` |
+| `name` | what the process, its program or its service is called, the script or Python module it runs, or the macOS app whose main program it is. A version, the script's extension, a login shell's dash and what a server adds about its state don't count | `python` for `python3.12`, `app` or `app.py` for `python3 /srv/app.py`, `http.server` for `python3 -m http.server`, `postgres` for `postgres: writer`, `visual studio code` for `Code`, the main program of `Visual Studio Code.app` |
 | `name-word` | a whole word of that name, or all of it but a daemon's final d | `code` in `Code Helper`, `bluetooth` in `bluetoothd` |
 | `name-start` | the start of a word of it | `postgr` in `postgres` |
 | `name-part` | inside a word of it | `gres` in `postgres` |
@@ -30,6 +30,7 @@ witr explains the closest match. From the closest to the least close, upper and 
 | `argument` | an argument on its command line or an option's value, or a file or folder one leads to, or a word of the file's name | `checkout` for `java -jar /opt/checkout.jar`, `/srv/app` for `python3 /srv/app/main.py` |
 
 - Several programs that match equally well are listed to pick from (exit `4`). Programs that match less closely are named (`Near matches`), but an argument or a container's name counts only when no process has the name.
+- When no process has the name, a running service answers to it too, whatever its program is called: by its whole name, a word of it or the start of one (`postgresql` for `postgresql@16-main.service`). A number has to be the whole name, since it's more often a PID or a port. On macOS a launchd job also goes by the name of its plist file, and Apple's own jobs only by their whole labels.
 - When the process isn't called that, the report says how it matched (`Matched     : by /opt/checkout.jar on its command line`).
 - A name that is only somewhere else on a command line answers nothing (exit `2`): `node` in `/app/node_modules/esbuild`, a word in the code given to `sh -c` or `python3 -c`, a part of a web address, an option's own name (`sandbox` in `--no-sandbox`) or a part of a dotted name or a list with commas it's set to (`--type=node.mojom.Service`). In a longer list with colons, as a Java program's libraries are, a file counts only by its whole name. The message lists the processes that mention it. One or two letters that are only part of a word (`sh` in `crashpad`) are a mention too.
 - Both lists, the one to pick from and the one of mentions, show every process with what started it, as `--short` does, and a line below: its command line, or the part of it with the name. Processes of one program share an entry when the same process started them and the line below is the same. A match that started another one is in that one's entry, and a line about only some of an entry's processes begins with their PIDs (`pid 2400: node …`).
@@ -458,7 +459,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 
 ## Interactive mode
 
-- With several targets, `witr -i` opens on the first of each kind. The status line names the ones waiting in other tabs, and says when a PID doesn't exist.
+- With several targets, `witr -i` opens on the first of each kind. The status line names the ones waiting in other tabs, and says when a PID doesn't exist. A name opens on the process that `witr <name>` explains.
 - The **Ports** tab lists what `witr all --listening` counts, not a program's outgoing UDP sockets. Ports inside a container's own network aren't listed, only the ones it publishes.
 - On a port, Enter opens its owner, or the container it's published for. When a port has several owners, it moves to them first, to pick one.
 - The **Locks** tab says what the scan couldn't cover, such as other users' locks without sudo. `a` adds every open file, the programs that processes run included.

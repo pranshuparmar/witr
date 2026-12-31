@@ -190,6 +190,7 @@ export class TUI {
     const answers = answersOf(found);
     const pick = new Map((answers.length > 0 ? answers : matching(found)).map((f) => [f.pid, f]));
     const listed = rows.filter((p) => pick.has(p.pid)).map((p) => pick.get(p.pid));
+    if (listed.length === 0) listed.push(...pick.values()); // a service's, whose program is called something else
     if (listed.length === 0) return null;
     return this.engine.groupFound(listed, name)[0].pid;
   }
@@ -272,7 +273,7 @@ export class TUI {
     if (initialName && pid == null) {
       pid = this._namedProcess(rows, initialName);
       // namedPID: a container's program, which only the container's conmon
-      // names, is listed until the search is edited.
+      // names, or a service's is listed until the search is edited.
       if (pid != null && !rows.some((p) => p.pid === pid)) this.namedPid = pid;
     }
     if (pid != null) {

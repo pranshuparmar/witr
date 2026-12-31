@@ -21,18 +21,21 @@ func TestScriptArg(t *testing.T) {
 		{"ruby -I lib -r bundler/setup /usr/bin/god", "/usr/bin/god", false},
 		{"perl -I /opt/lib -W /opt/run.pl", "/opt/run.pl", false}, // its -W takes no value
 		{"sh -m /opt/run.sh", "/opt/run.sh", false},               // job control, not a module
+		{"python3 -mhttp.server 8000", "http.server", true},
+		{"python3 -um http.server", "http.server", true},
+		{"python3 -Wm /srv/app.py", "/srv/app.py", false}, // -W's value
+		{"python3 -Bc print() /srv/app.py", "", false},
+		{"python3 - /srv/app.py", "", false}, // the program comes from standard input
+		{"node - /srv/app.js", "", false},
 		{"python3", "", false},
 		{"python3 -m", "", false},
+		{"python3 -Im", "", false},
 		{"python3 -W", "", false},
 		{"python3 -W ignore", "", false},
 	} {
 		words := strings.Fields(tc.cmdline)
-		i, module, ok := ScriptArg(words[0], words[1:])
-		got := ""
-		if ok {
-			got = words[1+i]
-		}
-		if got != tc.want || ok && module != tc.module {
+		got, module, ok := ScriptArg(words[0], words[1:])
+		if ok != (tc.want != "") || got != tc.want || ok && module != tc.module {
 			t.Errorf("ScriptArg(%q) = %q (module %v), want %q (module %v)", tc.cmdline, got, module, tc.want, tc.module)
 		}
 	}
@@ -47,6 +50,7 @@ func TestCommandProgram(t *testing.T) {
 		"/usr/sbin/nginx -g daemon off;":                          "nginx",
 		"python3":                                                 "python3",
 		"python3 -m supervisor.supervisord -n":                    "supervisord",
+		"python3 -msupervisor.supervisord -n":                     "supervisord",
 		"/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /opt/homebrew/bin/supervisord -n": "supervisord",
 		"": "",
 	} {

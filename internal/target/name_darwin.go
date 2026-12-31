@@ -36,7 +36,7 @@ func FindName(name string) ([]Found, error) {
 	}
 	l.skip, l.nameOnly = callerChain()
 	l.pipeline = pipelineMates
-	found := l.find()
+	found := withServices(name, l.find())
 	if len(found) == 0 {
 		return nil, NameNotFound(name)
 	}
@@ -77,7 +77,9 @@ func resolveExact(name string) ([]int, error) {
 	var byName, byApp, byCmdline []int
 	lower := strings.ToLower(name)
 	skip, nameOnly := callerChain()
+	pids := make([]int, 0, len(rows))
 	for _, r := range rows {
+		pids = append(pids, r.pid)
 		// Prevent matching the PID itself as a name
 		if lower == strconv.Itoa(r.pid) || skip[r.pid] {
 			continue
@@ -92,6 +94,7 @@ func resolveExact(name string) ([]int, error) {
 			byCmdline = append(byCmdline, r.pid)
 		}
 	}
+	byCmdline = outsidePipeline(byCmdline, skip, pids)
 	if len(byName) == 0 {
 		byName = byApp
 	}
@@ -99,6 +102,12 @@ func resolveExact(name string) ([]int, error) {
 	services := oneService(resolveLaunchdServicePID)(label)
 	if len(services) == 0 && len(byName) == 0 && len(byCmdline) == 0 {
 		services = userJobPIDs(label)
+	}
+	if len(services)+len(byName) == 0 {
+		services = calledExactly(name)
+	}
+	if len(services) > 0 {
+		byCmdline = nil // these only have the service's name as an argument
 	}
 	return mergeExact(name, services, byName, byCmdline)
 }
@@ -197,10 +206,22 @@ func jobPIDs(name string) []int {
 // jobLabel is the label to look for a job called name by: name, or when no job
 // has it, the other one that a Homebrew service can have, if a job has that. A
 // job labelled name is the one that's meant, also when it isn't running and
-// the other is.
+// the other is. A job is called as its plist is, too: ssh for ssh.plist, whose
+// label is com.openssh.sshd.
 func jobLabel(name string) string {
+	if !isValidServiceLabel(name) {
+		return name
+	}
 	labels := launchd.Labels(name)
-	if len(labels) == 1 || !isValidServiceLabel(name) {
+	for _, p := range jobPlists() {
+		if p.Label != name {
+			continue
+		}
+		if own := p.OwnLabel(); !slices.Contains(labels, own) {
+			labels = append(labels, own)
+		}
+	}
+	if len(labels) == 1 {
 		return name
 	}
 	for _, label := range labels {
@@ -212,6 +233,9 @@ func jobLabel(name string) string {
 	}
 	return name
 }
+
+// jobPlists is launchd.JobPlists. A variable for tests.
+var jobPlists = launchd.JobPlists
 
 // userJobPIDs is jobPIDs without the system's jobs of a single process.
 func userJobPIDs(name string) []int {

@@ -1,0 +1,15 @@
+[38;5;67mTarget[0m      : postgres
+
+[38;5;67mProcess[0m     : [1mpostgres[0m (pid 2010)
+[38;5;67mUser[0m        : postgres
+[38;5;67mCommand[0m     : /usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main
+[38;5;134mStarted[0m     : 6 days ago (Thu 2026-12-17 10:52:49 +00:00)
+
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m [1mpostgres[0m (pid 2010)
+
+[38;5;31mSource[0m      : postgresql@16-main.service (systemd)
+[38;5;31mDescription[0m : PostgreSQL Cluster 16-main
+[38;5;31mUnit File[0m   : /lib/systemd/system/postgresql@.service
+[38;5;31mLogs[0m        : journalctl -u postgresql@16-main.service
+[38;5;28mSockets[0m     : 127.0.0.1:5432 (TCP | LISTENING)

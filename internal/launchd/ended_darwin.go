@@ -3,11 +3,16 @@
 package launchd
 
 import (
+	"bytes"
+	"cmp"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pranshuparmar/witr/internal/safefile"
 )
 
 // logDir is where launchd keeps its log: launchd.log, and the older ones it
@@ -64,6 +69,89 @@ type JobPlist struct {
 	Domains []string // where its job loads
 }
 
+// OwnLabel is the label that the plist itself gives its job, which launchd goes
+// by: ssh.plist's is com.openssh.sshd. The file's name when that can't be read.
+func (p JobPlist) OwnLabel() string {
+	data, err := safefile.Read(p.Path, 1<<20)
+	if err != nil {
+		return p.Label
+	}
+	return cmp.Or(xmlLabel(data), binaryLabel(data), plistLabel(p.Path), p.Label)
+}
+
+var (
+	labelKey   = []byte("<key>Label</key>")
+	labelValue = regexp.MustCompile(`^\s*<string>([^<&]+)</string>`)
+)
+
+// xmlLabel is the Label of a plist in XML, "" when that takes a real reader of
+// XML. A lookup can go by hundreds of plists, so plutil isn't started for each.
+func xmlLabel(plist []byte) string {
+	_, after, ok := bytes.Cut(plist, labelKey)
+	if !ok || bytes.Contains(after, labelKey) || bytes.Contains(plist, []byte("<!--")) {
+		return ""
+	}
+	if m := labelValue.FindSubmatch(after); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+// binaryLabel is the Label of a binary plist, "" for another file: the last 32
+// bytes say where the offsets of its objects are, and which one is the dict
+// that has it.
+func binaryLabel(plist []byte) string {
+	if !bytes.HasPrefix(plist, []byte("bplist00")) || len(plist) < 40 {
+		return ""
+	}
+	number := func(at, size int) int { // -1 outside the file
+		if size < 1 || size > 8 || at < 0 || at > len(plist)-size {
+			return -1
+		}
+		n := 0
+		for _, b := range plist[at : at+size] {
+			n = n<<8 | int(b)
+		}
+		return max(n, -1)
+	}
+	end := len(plist) - 32
+	offsetSize, refSize, top, table := number(end+6, 1), number(end+7, 1), number(end+16, 8), number(end+24, 8)
+	// object is the kind of an object, how much it holds, and where.
+	object := func(ref int) (kind, count, at int) {
+		if ref < 0 || ref > len(plist) || table < 0 || table > len(plist) {
+			return -1, 0, 0
+		}
+		at = number(table+ref*offsetSize, offsetSize)
+		mark := number(at, 1)
+		if at++; mark < 0 {
+			return -1, 0, 0
+		}
+		if count = mark & 0xf; count == 0xf {
+			size := 1 << (max(number(at, 1), 0) & 0xf)
+			count = number(at+1, size)
+			at += 1 + size
+		}
+		return mark >> 4, count, at
+	}
+	text := func(ref int) string {
+		kind, count, at := object(ref)
+		if kind != 5 || count < 0 || at > len(plist)-count { // ASCII
+			return ""
+		}
+		return string(plist[at : at+count])
+	}
+	kind, count, at := object(top)
+	if kind != 0xd || count > len(plist) {
+		return ""
+	}
+	for i := range count {
+		if text(number(at+i*refSize, refSize)) == "Label" {
+			return text(number(at+(count+i)*refSize, refSize))
+		}
+	}
+	return ""
+}
+
 // JobPlists lists the plists of the folders launchd loads for the user whose
 // jobs count (witr's own, or under sudo the one who ran it) and the system.
 func JobPlists() []JobPlist {
@@ -103,6 +191,14 @@ type LoadedJob struct {
 	Label  string
 	PID    int // 0 when it isn't running
 	Status int // what its last run ended with: an exit code, or a signal's number below 0
+}
+
+// Signal is the signal that ended its last run, "" for none.
+func (j LoadedJob) Signal() string {
+	if j.Status >= 0 {
+		return ""
+	}
+	return signalNumber(-j.Status)
 }
 
 // LoadedJobs lists the jobs loaded in domain, none when witr may not ask.
