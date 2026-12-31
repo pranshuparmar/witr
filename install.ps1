@@ -62,11 +62,30 @@ if (-not (Test-Path $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 }
 
-Write-Host "Extracting to $InstallDir..."
-Expand-Archive -Path $ZipPath -DestinationPath $InstallDir -Force
+# Windows doesn't replace a program that runs, such as the "witr mcp" of an AI
+# app, but it can be renamed. The next update removes it.
+$Current = Join-Path $InstallDir "witr.exe"
+$Old = Join-Path $InstallDir "witr-old-$([DateTime]::Now.Ticks).exe"
+Remove-Item (Join-Path $InstallDir "witr-old-*.exe") -ErrorAction SilentlyContinue
+if (Test-Path $Current) {
+    try {
+        [System.IO.File]::Open($Current, "Open", "ReadWrite", "None").Close()
+    } catch {
+        Move-Item $Current $Old
+        Write-Host "witr is running; what runs now stays the old version until it's started again."
+    }
+}
 
-# Cleanup downloads
-Remove-Item $ZipPath, $ChecksumPath -ErrorAction SilentlyContinue
+Write-Host "Extracting to $InstallDir..."
+try {
+    Expand-Archive -Path $ZipPath -DestinationPath $InstallDir -Force
+} catch {
+    if (Test-Path $Old) { Move-Item $Old $Current -Force }
+    throw
+} finally {
+    # Cleanup downloads
+    Remove-Item $ZipPath, $ChecksumPath -ErrorAction SilentlyContinue
+}
 
 # 6. Update PATH
 if ($UserPath -notlike "*$InstallDir*") {

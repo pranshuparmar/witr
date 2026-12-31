@@ -3,6 +3,7 @@ package snapshot
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -49,11 +50,14 @@ type NodeSource struct {
 // the ancestors that connect them. A process hangs under the parent its own
 // analysis found, so a parent PID that was reused never misplaces it.
 // Roots and children are ordered by PID. With ports, each has the ports it
-// listens on.
+// listens on. macOS's launchd, which has a result for each job whose port it
+// holds, is one node with the names of them all.
 func Tree(results []model.Result, ports bool) []*Node {
 	nodes := map[int]*Node{}
 	parent := map[int]int{} // 0 for a root
 	fromOwn := map[int]bool{}
+	of := map[int][]model.Process{} // by PID, as each of its results has it
+	names := map[int][]string{}     // and what each says started it
 
 	place := func(chain []model.Process, i int, own bool) {
 		p := chain[i]
@@ -84,14 +88,19 @@ func Tree(results []model.Result, ports bool) []*Node {
 		for i := range chain {
 			place(chain, i, i == len(chain)-1 && chain[i].PID == r.Process.PID)
 		}
-		n := nodes[r.Process.PID]
+		pid := r.Process.PID
+		n := nodes[pid]
 		n.Context = false
 		n.Command = r.Process.Command
-		n.Source = &NodeSource{Type: r.Source.Type, Name: GroupName(r)}
+		if name := GroupName(r); !slices.Contains(names[pid], name) {
+			names[pid] = append(names[pid], name)
+		}
+		of[pid] = append(of[pid], r.Process)
+		n.Source = &NodeSource{Type: r.Source.Type, Name: strings.Join(names[pid], ", ")}
 		n.Warnings = r.Warnings
 		n.traced = r.Source.Type != model.SourceUnknown && r.Process.LeftWorkers == 0
 		if ports {
-			n.Ports = Ports(r.Process)
+			n.Ports = Ports(of[pid]...)
 		}
 	}
 

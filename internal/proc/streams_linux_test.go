@@ -262,3 +262,44 @@ func TestExeMode(t *testing.T) {
 		}
 	}
 }
+
+// Without statx (Linux before 4.11, some sandboxes) a file is known by a plain
+// look, but not one on another user's disk, where a look could hang.
+func TestStreamsWithoutStatx(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "app.log")
+	log, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = r.Close(), w.Close() }()
+	pid := startWithOutput(t, log, w)
+	want, wantMode := readStreams(pid, nil), fs.FileMode(0)
+	if wantMode, err = ExeMode(pid); err != nil {
+		t.Fatal(err)
+	}
+
+	old := statx
+	t.Cleanup(func() { statx = old })
+	for _, refused := range []error{unix.ENOSYS, unix.EPERM} {
+		statx = func(int, string, int, int, *unix.Statx_t) error { return refused }
+		if got := readStreams(pid, nil); got != want || got.Stdout.Path != path || got.Stderr.Kind != StreamPipe {
+			t.Errorf("%v: got %+v, want %+v", refused, got, want)
+		}
+		if mode, err := ExeMode(pid); err != nil || mode != wantMode {
+			t.Errorf("%v: mode %v, %v; want %v", refused, mode, err, wantMode)
+		}
+	}
+	othersDisk(t, dir)
+	if got := readStreams(pid, nil).Stdout; got != (Stream{}) {
+		t.Errorf("witr looked at a file on another user's disk: %+v", got)
+	}
+}

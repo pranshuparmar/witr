@@ -139,6 +139,47 @@ func TestViewListActionShowsTarget(t *testing.T) {
 	}
 }
 
+// The end of a prompt has its keys: a long name, or a narrow terminal, must not
+// push them off the one line the footer has.
+func TestActionPromptsKeepTheirKeys(t *testing.T) {
+	long := "com.example.a-program-with-a-very-long-name-that-goes-on.helper"
+	for _, tc := range []struct {
+		width   int
+		command string
+		pending actionKind
+		want    []string
+	}{
+		{80, "firefox", actionNone, []string{"[k]ill", "Esc/q: cancel"}},
+		{80, long, actionNone, []string{"[k]ill", "Esc/q: cancel"}},
+		{80, long, actionKill, []string{"Kill com.example.", "(PID 1234567)? [y]es / [n]o"}},
+		{80, long, actionInterrupt, []string{"(PID 1234567)? [y]es / [n]o"}},
+		{74, "firefox", actionInterrupt, []string{"to PID 1234567? [y]es / [n]o"}},
+		{80, long, actionRenice, []string{"(PID 1234567) (−20…19): "}},
+		{160, long, actionNone, []string{long + " (PID 1234567) → [k]ill", "Esc/q: cancel"}},
+	} {
+		m := sized(t, tc.width, 24)
+		m.actionTarget = &model.Process{PID: 1234567, Command: tc.command, User: "alice", StartedAt: time.Now()}
+		m.pendingAction, m.actionMenuOpen = tc.pending, true
+		m.reniceInput.SetValue("-20")
+		out := m.render()
+		for _, want := range append(tc.want, map[bool]string{true: "-20"}[tc.pending == actionRenice]) {
+			if !strings.Contains(out, want) {
+				t.Errorf("%d columns, %s, %v: no %q in\n%s", tc.width, tc.command, tc.pending, want, out)
+			}
+		}
+	}
+}
+
+// Every search box spans the window.
+func TestSearchBoxesFollowTheWindow(t *testing.T) {
+	m := sized(t, 160, 40)
+	for i, in := range []textInput{m.input, m.portInput, m.containerInput, m.lockInput, m.downInput} {
+		if in.Width != 152 {
+			t.Errorf("box %d is %d columns wide", i+1, in.Width)
+		}
+	}
+}
+
 func TestActionTargetLineFitsWidth(t *testing.T) {
 	p := model.Process{PID: 1, Command: "node", User: "u", Cmdline: strings.Repeat("x", 300)}
 	if got := lipgloss.Width(actionTargetLine(p, 60)); got > 60 {

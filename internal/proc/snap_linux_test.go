@@ -3,6 +3,7 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -84,30 +85,37 @@ func TestFlatpakScopeAndInfo(t *testing.T) {
 	}
 }
 
-// Only a root that is a mount can be a sandbox's, and one on another user's FUSE
-// disk isn't looked at.
+// Only a root in memory can be Flatpak's. One on a FUSE disk isn't looked at, nor
+// one over it: in a user namespace, another user's says it's user 0's.
 func TestLooksInRoot(t *testing.T) {
 	const (
-		disk    = "50 1 259:2 / / rw shared:1 - ext4 /dev/root rw\n"
-		sandbox = "60 59 0:50 /newroot / rw,nosuid,nodev - tmpfs tmpfs rw\n"
-		proc    = "61 60 0:51 / /proc rw - proc proc rw\n"
-		theirs  = "70 1 0:45 /jail / rw - fuse.sshfs h:/x rw,user_id=1001,group_id=1001,allow_other\n"
-		inside  = "71 1 0:45 / /data rw - fuse.sshfs h:/x rw,user_id=1001,group_id=1001,allow_other\n"
+		disk     = "50 1 259:2 / / rw shared:1 - ext4 /dev/root rw\n"
+		sandbox  = "60 59 0:50 /newroot / rw,nosuid,nodev - tmpfs tmpfs rw\n"
+		proc     = "61 60 0:51 / /proc rw - proc proc rw\n"
+		theirs   = "70 1 0:45 /jail / rw - fuse.sshfs h:/x rw,user_id=1001,group_id=1001,allow_other\n"
+		hidden   = "72 60 0:45 / /.flatpak-info rw - fuse h:/x rw,user_id=0,group_id=0\n"
+		rootless = "73 1 0:45 / / rw - fuse.fuse-overlayfs fuse-overlayfs rw,user_id=0,group_id=0\n"
+		info     = "74 60 0:50 /bindfileAbc123 /.flatpak-info ro,nosuid,nodev - tmpfs tmpfs rw\n"
+		overlay  = "75 1 0:46 / / rw - overlay overlay rw,lowerdir=/theirs,upperdir=/tmp/u,workdir=/tmp/w\n"
+		inside   = "71 1 0:45 / /data rw - fuse.sshfs h:/x rw,user_id=1001,group_id=1001,allow_other\n"
 	)
 	for _, tc := range []struct {
 		name, mounts string
-		uid          int
 		want         bool
 	}{
-		{"an ordinary process", disk + proc, 0, true},
-		{"a sandbox", sandbox + proc, 0, true},
-		{"their disk elsewhere", disk + inside, 0, true},
-		{"their disk as the root", theirs + proc, 0, false},
-		{"one's own disk as the root", theirs + proc, 1001, true},
-		{"a chroot in a folder, whose mount it doesn't see", proc, 0, false},
-		{"unreadable", "", 0, false},
+		{"an ordinary process", disk + proc, false},
+		{"a sandbox", sandbox + proc, true},
+		{"their disk elsewhere", sandbox + inside, true},
+		{"the sandbox's own file", sandbox + info, true},
+		{"an overlay, which may be over their disk", overlay + proc, false},
+		{"an overlay over the file", sandbox + strings.Replace(overlay, " / rw", " /.flatpak-info rw", 1), false},
+		{"their disk as the root", theirs + proc, false},
+		{"a disk of a user namespace as the root", rootless + proc, false},
+		{"a disk over the file", sandbox + hidden, false},
+		{"a chroot in a folder, whose mount it doesn't see", proc, false},
+		{"unreadable", "", false},
 	} {
-		if got := looksInRoot(tc.mounts, tc.uid); got != tc.want {
+		if got := looksInRoot(tc.mounts); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}

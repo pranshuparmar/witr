@@ -256,3 +256,15 @@ func TestTreeSessionLeader(t *testing.T) {
 		t.Errorf("node = %+v, want it orphaned, with PPID 1 and session leader 50", n)
 	}
 }
+
+// launchd has a result for each job whose port it holds.
+func TestTreeOfJobPorts(t *testing.T) {
+	job := func(label string, port int) model.Result {
+		launchd := model.Process{PID: 1, Command: "launchd", Sockets: []model.Socket{{Port: port, Protocol: "TCP", Address: "127.0.0.1", State: "LISTEN"}}}
+		return result(model.Source{Type: model.SourceLaunchd, Name: label}, nil, launchd)
+	}
+	roots := Tree([]model.Result{job("com.openssh.sshd", 22), job("com.apple.ftp-proxy", 8021), job("com.apple.ftp-proxy", 8022)}, true)
+	if len(roots) != 1 || roots[0].Source.Name != "com.openssh.sshd, com.apple.ftp-proxy" || len(roots[0].Ports) != 3 {
+		t.Errorf("got %+v of %+v", roots[0], roots[0].Source)
+	}
+}

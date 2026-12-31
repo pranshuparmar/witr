@@ -5,7 +5,6 @@ import (
 	"os"
 	"path"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -85,7 +84,7 @@ func flatpakOf(pid int, mounts string, env []string) (app string, ok bool) {
 			return unescapeUnit(m[1]), true
 		}
 	}
-	if !looksInRoot(mounts, os.Geteuid()) {
+	if !looksInRoot(mounts) {
 		return "", false
 	}
 	info, err := flatpakInfo(fmt.Sprintf("/proc/%d/root", pid))
@@ -99,16 +98,24 @@ func flatpakOf(pid int, mounts string, env []string) (app string, ok bool) {
 }
 
 // looksInRoot reports whether the root folder of a process with that mountinfo
-// is worth a look for a sandbox's file, and safe. A sandbox's root is a mount of
-// its own, so a plain folder, as in most chroots, isn't one; and on another
-// user's FUSE disk a look could hang (MayLook).
-func looksInRoot(mounts string, uid int) bool {
+// can be Flatpak's, whose file system is in memory (bwrap makes it so), and so is
+// the file in it. Nothing else is looked at: another user's FUSE disk, or an
+// overlay over one, may never answer (MayLook), and whose it is can't be told,
+// since in a user namespace of its own everyone is user 0.
+func looksInRoot(mounts string) bool {
+	root := false
 	for line := range strings.Lines(mounts) {
-		if f := strings.Fields(line); len(f) > 4 && f[4] == "/" {
-			return !slices.Contains(othersMounts(mounts, uid), "/")
+		mount, system, _ := strings.Cut(line, " - ")
+		f := strings.Fields(mount)
+		if len(f) < 5 || f[4] != "/" && f[4] != "/.flatpak-info" {
+			continue
 		}
+		if kind, _, _ := strings.Cut(system, " "); kind != "tmpfs" {
+			return false
+		}
+		root = root || f[4] == "/"
 	}
-	return false
+	return root
 }
 
 // flatpakInfo reads the .flatpak-info at the root folder root of a process,

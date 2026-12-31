@@ -358,29 +358,51 @@ func (m MainModel) actionFooter() string {
 	if m.actionTarget == nil {
 		return ""
 	}
-	label := actionTargetLabel(*m.actionTarget)
+	// The footer is one line, and its end has the keys, or after columns of
+	// input: the name gives way.
+	prompt := func(format string, after int) string {
+		label := actionTargetLabel(*m.actionTarget)
+		if over := ansi.StringWidth(fmt.Sprintf(format, label)) - (m.width - 6 - after); over > 0 {
+			pid := fmt.Sprintf("PID %d", m.actionTarget.PID)
+			if name := output.SanitizeTerminalLine(m.actionTarget.Command); ansi.StringWidth(name)-over >= minNameWidth {
+				label = truncateMiddle(name, ansi.StringWidth(name)-over) + " (" + pid + ")"
+			} else {
+				label = pid
+			}
+		}
+		return fmt.Sprintf(format, label)
+	}
 	switch m.pendingAction {
 	case actionKill:
-		return confirmStyle.Render(fmt.Sprintf("Kill %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Kill %s? [y]es / [n]o", 0))
 	case actionTerm:
-		return confirmStyle.Render(fmt.Sprintf("Terminate %s%s? [y]es / [n]o", label, terminateNote))
+		return confirmStyle.Render(prompt("Terminate %s"+terminateNote+"? [y]es / [n]o", 0))
 	case actionHangup:
-		return confirmStyle.Render(fmt.Sprintf("Send hangup (SIGHUP) to %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Send hangup (SIGHUP) to %s? [y]es / [n]o", 0))
 	case actionInterrupt:
-		return confirmStyle.Render(fmt.Sprintf("Send interrupt (SIGINT, as Ctrl+C) to %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Send interrupt (SIGINT, as Ctrl+C) to %s? [y]es / [n]o", 0))
 	case actionPause:
-		return confirmStyle.Render(fmt.Sprintf("Pause %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Pause %s? [y]es / [n]o", 0))
 	case actionResume:
-		return confirmStyle.Render(fmt.Sprintf("Resume %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Resume %s? [y]es / [n]o", 0))
 	case actionRenice:
-		return confirmStyle.Render(fmt.Sprintf("Nice value for %s (−20…19): ", label)) + m.reniceInput.View()
+		return confirmStyle.Render(prompt("Nice value for %s (−20…19): ", ansi.StringWidth(m.reniceInput.View()))) + m.reniceInput.View()
 	}
 	signals := ""
 	if signalsSupported {
 		signals = "[h]up [i]nt "
 	}
-	return actionMenuStyle.Render(fmt.Sprintf("%s → [k]ill [t]erm %s[p]ause [r]esume [n]ice | Esc/q: cancel", label, signals))
+	keys := "[k]ill [t]erm " + signals + "[p]ause [r]esume [n]ice | Esc/q: cancel"
+	menu := prompt("%s → "+keys, 0)
+	if ansi.StringWidth(menu) > m.width-6 {
+		menu = keys // the line above it, or the view it's in, names the process
+	}
+	return actionMenuStyle.Render(menu)
 }
+
+// minNameWidth is how little of a process's name still says something in an
+// action's prompt.
+const minNameWidth = 8
 
 // actionTargetLine identifies the action target in the list view, where the
 // highlighted row alone isn't proof of which process was picked: the list

@@ -2,6 +2,8 @@ package systemzone
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -25,5 +27,16 @@ func TestParseKeepsTheSystemsZone(t *testing.T) {
 	}
 	if got.Location() != time.Local {
 		t.Errorf("in %v, want witr's own zone", got.Location())
+	}
+}
+
+// Without a zone, a Unix system's is UTC, whatever TZ says.
+func TestNoZoneIsUTC(t *testing.T) {
+	want := time.UTC
+	if runtime.GOOS == "windows" {
+		want = time.Local
+	}
+	if got := zoneOf(filepath.Join(t.TempDir(), "localtime")); got != want {
+		t.Errorf("%v, want %v", got, want)
 	}
 }

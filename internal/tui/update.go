@@ -632,7 +632,7 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 
 	// The search boxes span the window: the box's border and padding, the
 	// status line's indent, the prompt and the cursor take 8 columns.
-	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput} {
+	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput, &m.downInput} {
 		in.SetWidth(max(10, msg.Width-8))
 	}
 
