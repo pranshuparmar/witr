@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -18,6 +19,11 @@ import (
 	"github.com/pranshuparmar/witr/internal/schema"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
+
+// noSuchName is a name that no process has. It differs from run to run: the
+// name is on the command line of the witr that looks for it, where a run of
+// these tests beside this one would find it.
+func noSuchName() string { return fmt.Sprintf("witr-no-such-%d-process", os.Getpid()) }
 
 // buildWitr compiles the real witr binary once so the process exit codes can be
 // characterized end to end (Execute -> runApp -> os.Exit). The exit-code
@@ -117,7 +123,7 @@ func TestAllJSON(t *testing.T) {
 		t.Errorf("expected every process explained, got total %d and %d processes", snap.Total, len(snap.Processes))
 	}
 
-	out, _ = exec.Command(bin, "all", "witr-no-such-process", "--json").Output()
+	out, _ = exec.Command(bin, "all", noSuchName(), "--json").Output()
 	if err := json.Unmarshal(out, &snap); err != nil || len(snap.Processes) != 0 || len(snap.Errors) != 1 {
 		t.Errorf("a name that matches nothing should still print the wrapper with its error, got %q (%v)", out, err)
 	}
@@ -189,10 +195,10 @@ func TestJSONFollowsSchema(t *testing.T) {
 		{"--port", port, "--verbose"},
 		{"--file", file.Name()},
 		{"--pid", "1", "--verbose"},
-		{"witr-no-such-process"},
+		{noSuchName()},
 		{"--port", "70000"},
 		{"--container", "witr-no-such-container"},
-		{"--pid", pid, "--port", port, "witr-no-such-process"},
+		{"--pid", pid, "--port", port, noSuchName()},
 		{"--pid", pid, "--port", port, "--short"},
 		{"all", "--verbose"},
 		{"all", "--short"},
@@ -202,7 +208,7 @@ func TestJSONFollowsSchema(t *testing.T) {
 		{"all", "--summary"},
 		{"all", "--summary", "--tree"},
 		{"all", "--pid", pid, "--port", port, "--listening", "--since", "1d"},
-		{"all", "witr-no-such-process", "--short"},
+		{"all", noSuchName(), "--short"},
 		{"all", "--since", "yesterday"},
 		{"all", "--listening"},
 		{"all", "--listening", "--summary", "--tree"},
@@ -253,9 +259,9 @@ func TestExitCodes(t *testing.T) {
 		{"no such container", []string{"--container", "witr-no-such-container"}, ExitNotFound},
 		{"no such container with --env", []string{"--container", "witr-no-such-container", "--env"}, ExitNotFound},
 		// A value that holds the words of another failure is still not found.
-		{"no such name, holding a permission error's words", []string{"witr-no-such permission denied"}, ExitNotFound},
+		{"no such name, holding a permission error's words", []string{noSuchName() + " permission denied"}, ExitNotFound},
 		{"no such container, holding a permission error's words", []string{"--container", "witr-no-such permission denied"}, ExitNotFound},
-		{"all: no such name, holding a permission error's words", []string{"all", "witr-no-such permission denied", "--short"}, ExitNotFound},
+		{"all: no such name, holding a permission error's words", []string{"all", noSuchName() + " permission denied", "--short"}, ExitNotFound},
 		{"combined short flags", []string{"-sp", ghostPID}, ExitNotFound},
 		{"attached short flag value", []string{"-p" + ghostPID}, ExitNotFound},
 		// Multi-target exit code is the highest severity among targets, not the
@@ -267,7 +273,7 @@ func TestExitCodes(t *testing.T) {
 		{"all: both color flags", []string{"all", "--no-color", "--force-color"}, ExitInvalidInput},
 		{"all: every process", []string{"all", "--summary", "--no-color"}, ExitOK},
 		{"all: filters that leave nothing", []string{"all", "--user", "witr-no-such-user", "--short"}, ExitOK},
-		{"all: name that matches nothing", []string{"all", "witr-no-such-process", "--short"}, ExitNotFound},
+		{"all: name that matches nothing", []string{"all", noSuchName(), "--short"}, ExitNotFound},
 		{"all: ghost pid", []string{"all", "--pid", ghostPID, "--json"}, ExitNotFound},
 		{"all: unknown source", []string{"all", "--source", "nope"}, ExitInvalidInput},
 		{"all: unreadable since", []string{"all", "--since", "yesterday"}, ExitInvalidInput},

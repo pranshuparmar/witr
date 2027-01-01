@@ -46,7 +46,7 @@ func detectSSH(ancestry []model.Process) *model.Source {
 	var remoteIP, envIP, tty string
 
 	for i := len(ancestry) - 1; i >= 0 && (envIP == "" || tty == ""); i-- {
-		if envIP != "" && isSSHDaemon(ancestry[i].Command) {
+		if i < len(ancestry)-1 && isSSHDaemon(ancestry[i].Command) {
 			break // what is above belongs to the login that started this sshd
 		}
 		needIP := envIP == ""
@@ -137,6 +137,21 @@ func sshLoginUser(ancestry []model.Process) string {
 	return ancestry[last].User
 }
 
+// nearestSSHDs returns the sshd processes of the session that the end of chain
+// belongs to: the last ones in a row. An sshd further up, with other processes
+// between, is the one of the login that started these.
+func nearestSSHDs(chain []model.Process) []model.Process {
+	end := len(chain)
+	for end > 0 && !isSSHDaemon(chain[end-1].Command) {
+		end--
+	}
+	first := end
+	for first > 0 && isSSHDaemon(chain[first-1].Command) {
+		first--
+	}
+	return chain[first:end]
+}
+
 // sshPeer returns the client's address from the connection an sshd process
 // in chain holds, the nearest one first: an established TCP socket with a
 // remote end. A session's sshd also holds the connections its port forwards
@@ -146,13 +161,11 @@ func sshLoginUser(ancestry []model.Process) string {
 // on the forwarded one. "" when none is visible (another user's sshd without
 // root).
 func sshPeer(chain []model.Process) string {
+	chain = nearestSSHDs(chain)
 	for i := len(chain) - 1; i >= 0; i-- {
-		if !isSSHDaemon(chain[i].Command) {
-			continue
-		}
 		served := map[int]bool{}
 		for j, p := range chain {
-			if j == i || !isSSHDaemon(p.Command) {
+			if j == i {
 				continue
 			}
 			for _, s := range p.Sockets {
@@ -191,8 +204,9 @@ func sshTitleTTY(chain []model.Process) string {
 	if c, ok := nearestSSHConnection(chain); ok {
 		chain = chain[c.first : c.last+1]
 	}
+	chain = nearestSSHDs(chain)
 	for i := len(chain) - 1; i >= 0; i-- {
-		if chain[i].Cmdline == "" || !isSSHDaemon(chain[i].Command) {
+		if chain[i].Cmdline == "" {
 			continue
 		}
 		if m := titleTerminal.FindStringSubmatch(sshTitle(chain[i])); m != nil && m[2] != "" {

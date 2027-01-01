@@ -83,6 +83,31 @@ func TestDetectSSH(t *testing.T) {
 			{PID: 930, Command: "sshd", User: "root"},
 			{PID: 950, Command: "rsync", User: "alice", Env: []string{"SSH_CLIENT=203.0.113.5 50000 2222"}},
 		}, "SSH session from 203.0.113.5 (alice)"},
+		// alice started an sshd as root and bob logged in through it: to her,
+		// bob's environment and connection are out of sight, and her own
+		// login's aren't his.
+		{"out of sight, below an sshd started in another login", []model.Process{
+			{PID: 1, Command: "systemd"},
+			{PID: 900, Command: "sshd-session", Cmdline: "sshd-session: alice@pts/7", User: "alice", Sockets: []model.Socket{
+				{Protocol: "TCP", State: "ESTABLISHED", Port: 22, RemoteAddress: "10.0.0.1", RemotePort: 50000},
+			}},
+			{PID: 920, Command: "bash", User: "alice", Env: []string{"SSH_CLIENT=10.0.0.1 50000 22", "SSH_TTY=/dev/pts/7"}},
+			{PID: 930, Command: "sshd", User: "root"},
+			{PID: 940, Command: "sshd-session", Cmdline: "sshd-session: bob@pts/8", User: "bob"},
+			{PID: 950, Command: "vim", User: "bob"},
+		}, "SSH session"},
+		{"no terminal, below alice's own sshd, all variables hidden", []model.Process{
+			{PID: 1, Command: "launchd"},
+			{PID: 900, Command: "sshd-session", Cmdline: "sshd-session: alice@ttys004", User: "alice", Sockets: []model.Socket{
+				{Protocol: "TCP", State: "ESTABLISHED", Port: 22091, RemoteAddress: "203.0.113.5", RemotePort: 50000},
+			}},
+			{PID: 920, Command: "zsh", User: "alice"},
+			{PID: 930, Command: "sshd", Cmdline: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", User: "alice"},
+			{PID: 940, Command: "sshd-session", Cmdline: "sshd-session: alice@notty", User: "alice", Sockets: []model.Socket{
+				{Protocol: "TCP", State: "ESTABLISHED", Port: 22092, RemoteAddress: "127.0.0.1", RemotePort: 50001},
+			}},
+			{PID: 950, Command: "zsh", User: "alice"},
+		}, "SSH session from 127.0.0.1 (alice)"},
 	}
 	for _, tt := range tests {
 		src := detectSSH(tt.ancestry)

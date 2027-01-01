@@ -559,7 +559,7 @@ func TestMCPList(t *testing.T) {
 		{`{"view":"full","pid":[` + parent + `],"source":[]}`, outcomeListed, `"Filters":{"PIDs":[` + parent + `]}`},
 		{`{"warnings":true,"view":"full","pid":[` + parent + `]}`, outcomeListed, `"Warnings":true`},
 		{`{"parent":[1],"since":"1000d"}`, outcomeListed, `"Since":`},
-		{`{"name":["witr-no-such-process"]}`, outcomeNotFound, `"Errors":[{`},
+		{`{"name":["` + noSuchName() + `"]}`, outcomeNotFound, `"Errors":[{`},
 		{`{"view":"everything"}`, outcomeInvalid, `use one of summary, tree, short, full`},
 		{`{"source":["magic"]}`, outcomeInvalid, `use one of container, ssh`},
 		{`{"since":"soon"}`, outcomeInvalid, `invalid --since`},
