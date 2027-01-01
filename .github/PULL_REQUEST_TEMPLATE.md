@@ -19,7 +19,7 @@ Check all that apply:
 - [ ] Platform-specific changes are checked in every platform's file (`_linux`, `_darwin`, `_freebsd`, `_windows`)
 - [ ] Features that exist in both the CLI and the TUI are updated in both
 - [ ] Output changes are mirrored in the playground (`docs/js/engine.js`, fixtures regenerated)
-- [ ] New `--json` fields are recorded in the JSON contract golden file
+- [ ] New `--json` fields have a comment that describes them, and `make schema` has been run
 - [ ] I have made corresponding changes to the documentation (README, `docs/reference.md`, agent skill)
 
 ## Thank you for your contribution! 🎉

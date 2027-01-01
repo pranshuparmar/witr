@@ -3,7 +3,7 @@ package model
 import "time"
 
 // Process is one process. What the system doesn't have, or doesn't let witr
-// read, is empty or left out. On Windows CPU and memory are then 0.
+// read, is empty or left out.
 type Process struct {
 	PID       int
 	PPID      int       // its parent's PID. ParentExited says when that isn't what started it; on Windows it is then still the PID of the one that exited, which another process may have by now

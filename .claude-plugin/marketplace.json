@@ -5,13 +5,13 @@
     "url": "https://github.com/pranshuparmar"
   },
   "metadata": {
-    "description": "The official witr plugin: an agent skill for explaining why a process is running and what started it."
+    "description": "The official witr plugin: an agent skill for explaining why a process is running and what started it, or why it isn't running."
   },
   "plugins": [
     {
       "name": "witr",
       "source": "./plugins/witr",
-      "description": "Explains why a process is running and what started it: the official skill for using the witr CLI."
+      "description": "Explains why a process is running and what started it, or why it isn't running: the official skill for using the witr CLI."
     }
   ]
 }

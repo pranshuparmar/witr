@@ -602,7 +602,7 @@
       ]
     },
     "Process": {
-      "description": "Process is one process. What the system doesn't have, or doesn't let witr read, is empty or left out. On Windows CPU and memory are then 0.",
+      "description": "Process is one process. What the system doesn't have, or doesn't let witr read, is empty or left out.",
       "type": "object",
       "properties": {
         "PID": {

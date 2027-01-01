@@ -108,10 +108,13 @@ docs/
     engine.js           faithful witr output engine  ← fidelity-critical
     parser.js           witr command-line parser
     shell.js            command routing + flavour commands
+    ending.js           what isn't running: `witr down`, and a lookup of it
+    hint.js             suggested commands after a lookup that finds nothing
     terminal.js         dependency-free terminal widget
     map.js              three.js process constellation, loaded when its view opens
     tree.js             the same view as an indented process tree
     tui.js              interactive TUI dashboard
+    tui-help.js         the keys that `?` shows in it
     tutorial.js         mission definitions + progression
     app.js              wires it all together
   locales/              translations, one <code>.json per language
@@ -165,7 +168,12 @@ visitors.
 
 1. Add `worlds/<id>.json` (see the schema the existing worlds follow).
 2. Add the id to `WORLD_IDS` in `js/app.js` and a card in `index.html`.
-3. Optionally add fixtures for it in `fixtures/gen/main.go`.
+3. Optionally add its tutorial to `js/tutorial.js`, and fixtures for it in
+   `fixtures/gen/main.go`.
+
+A new module in `js/` needs a `modulepreload` line in `index.html` too, unless
+it's loaded only when needed, as `map.js` is:
+`node docs/scripts/check-preload.mjs` says when one is missing.
 
 ## Translations
 
@@ -222,8 +230,8 @@ Branch: `main` / `/docs`.**
 
 Every push to `main` then publishes automatically — no build step, no workflow.
 `.nojekyll` is present so files (including `fixtures/_meta.json`) are served
-verbatim. CI (`.github/workflows/playground.yml`) only runs the fidelity and
-translation checks.
+verbatim. CI (`.github/workflows/playground.yml`) only runs the fidelity,
+translation and preload checks.
 
 ## Credits
 

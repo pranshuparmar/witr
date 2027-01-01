@@ -86,7 +86,7 @@ var exitCodes = [][2]string{
 	{"2", "Not found: no matching process, service or container, or none you may see (the message then says so)"},
 	{"3", "Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo)"},
 	{"4", "Invalid input: bad arguments, or several separate programs match"},
-	{"5", "Internal error: an unexpected failure occurred, or a container runtime, or macOS's lsof, didn't answer in time"},
+	{"5", "Internal error: an unexpected failure occurred, or a container runtime, a network disk, or macOS's lsof, didn't answer in time"},
 	{"6", "Cause unknown: process found, but what started it can't be traced (its warnings say why)"},
 }
 
@@ -99,7 +99,7 @@ var allExitCodes = [][2]string{
 	{"2", "Not found: the names, --pid, --port, --file or --container match no process"},
 	{"3", "Permission denied: a matching process may be hidden from you, a container runtime refuses you, or the process list can't be read (retry with sudo)"},
 	{"4", "Invalid input: bad arguments"},
-	{"5", "Internal error: the process list couldn't be read, or a container runtime, or macOS's lsof, didn't answer in time"},
+	{"5", "Internal error: the process list couldn't be read, or a container runtime, a network disk, or macOS's lsof, didn't answer in time"},
 }
 
 const allNote = "Processes witr couldn't read are listed at the end of the output (Errors in JSON) and don't change the exit code."
