@@ -82,7 +82,7 @@ jobs:
 
       - name: Set up Go
         id: go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: '1.26'
           check-latest: true
@@ -102,7 +102,7 @@ jobs:
       # Lint each platform's build tags in turn. Without this, _windows/_darwin/
       # _freebsd files are skipped under the default GOOS=linux and never analyzed.
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
           skip-cache: true
