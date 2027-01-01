@@ -116,6 +116,7 @@ A network disk that is gone doesn't answer either. After 15 seconds `--file` say
 - `--container` takes every process in the container. On macOS and Windows witr ties no process to a container (process-isolated Windows containers included), and the error says so; use `witr --container <name>` there.
 - `--warnings` always narrows the run to processes with warnings, whatever the view.
 - `--listening` counts TCP listeners and UDP sockets with no fixed peer. Windows doesn't say whether a UDP socket is connected, so there a UDP socket on port 49152 or above, the range Windows gives clients, doesn't count.
+- When everything that a name, `--pid`, `--port`, `--file` or `--container` found has ended before witr could read it, or is the kernel's or witr itself, which `witr all` leaves out, `Errors` says so. That counts as nothing found (exit `2`).
 - A `Note` says when a filter may miss processes for lack of access, or names a `--user` that doesn't exist or a `--parent` that isn't running.
 
 ### `witr all --summary` and its tree

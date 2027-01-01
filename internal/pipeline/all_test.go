@@ -131,8 +131,8 @@ func TestAnalyzeAllExplainsEveryProcessButItself(t *testing.T) {
 	if !reflect.DeepEqual(streamed, pids(snap)) || !started {
 		t.Errorf("OnStart should come first and OnResult stream each result in order: %v", streamed)
 	}
-	if snap.Total != 5 || targeted != 5 {
-		t.Errorf("total = %d, targeted = %d, want 5 and 5", snap.Total, targeted)
+	if snap.Total != 5 || len(targeted) != 4 {
+		t.Errorf("total = %d, targeted = %v, want 5 and all but the one that exited", snap.Total, targeted)
 	}
 	want := []model.SnapshotError{{PID: 200, Command: "sshd", Error: "process 200 exists but can't be read (insufficient permissions)"}}
 	if !reflect.DeepEqual(snap.Errors, want) {
@@ -294,8 +294,8 @@ func TestAnalyzeAllFilters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(pids(snap), tc.want) || targeted != tc.wantTargeted {
-			t.Errorf("%s: got %v (targeted %d), want %v (targeted %d)", tc.name, pids(snap), targeted, tc.want, tc.wantTargeted)
+		if !reflect.DeepEqual(pids(snap), tc.want) || len(targeted) != tc.wantTargeted {
+			t.Errorf("%s: got %v (targeted %v), want %v (targeted %d)", tc.name, pids(snap), targeted, tc.want, tc.wantTargeted)
 		}
 	}
 }
@@ -307,7 +307,7 @@ func TestAnalyzeAllContainerWithNothingVisible(t *testing.T) {
 	snap, targeted, _ := AnalyzeAll(AllConfig{Containers: inContainer(&model.ContainerMatch{ID: "gone", Name: "db"})})
 	db := model.Target{Type: model.TargetContainer, Value: "db"}
 	want := model.SnapshotError{Target: &db, Error: "container db has no process visible from here; witr --container db shows the container"}
-	if targeted != 0 || len(snap.Results) != 0 || len(snap.Errors) != 1 || !reflect.DeepEqual(snap.Errors[0], want) {
+	if len(targeted) != 0 || len(snap.Results) != 0 || len(snap.Errors) != 1 || !reflect.DeepEqual(snap.Errors[0], want) {
 		t.Errorf("a container with no visible process should be an error entry pointing to witr --container: %+v", snap.Errors)
 	}
 
@@ -324,6 +324,46 @@ func TestAnalyzeAllContainerWithNothingVisible(t *testing.T) {
 	snap, _, _ = AnalyzeAll(AllConfig{Containers: inContainer(&model.ContainerMatch{ID: id})})
 	if len(snap.Errors) != 1 || snap.Errors[0].Error != "container abababababab has no process visible from here; witr --container abababababab shows the container" {
 		t.Errorf("unnamed container: %+v", snap.Errors)
+	}
+}
+
+// A target filter's processes that end before they are read count as not found,
+// and a container says so when that goes for all of its own.
+func TestAnalyzeAllTargetsThatEnded(t *testing.T) {
+	db := model.Target{Type: model.TargetContainer, Value: "db"}
+	for _, tt := range []struct {
+		name     string
+		exited   []int
+		env      bool
+		cfg      AllConfig
+		targeted map[int]bool
+		errs     []model.SnapshotError
+	}{
+		{"one of two", []int{100}, false, AllConfig{Only: map[int]bool{100: true, 300: true}}, map[int]bool{300: true}, nil},
+		{"both", []int{100, 300}, false, AllConfig{Only: map[int]bool{100: true, 300: true}}, map[int]bool{}, nil},
+		{"before the list was read", nil, false, AllConfig{Only: map[int]bool{5555: true}}, map[int]bool{}, nil},
+		{"left out by another filter", nil, false, AllConfig{Only: map[int]bool{100: true}, Filter: snapshot.Filter{Users: []string{"dev"}}}, map[int]bool{100: true}, nil},
+		{"a container's", []int{100, 101}, false, AllConfig{Containers: []ContainerTarget{{Match: &model.ContainerMatch{ID: "c1"}, Target: db}}}, map[int]bool{},
+			[]model.SnapshotError{{Target: &db, Error: "the 2 processes that matched have ended since"}}},
+		{"one of a container's", []int{101}, false, AllConfig{Containers: []ContainerTarget{{Match: &model.ContainerMatch{ID: "c1"}, Target: db}}}, map[int]bool{100: true}, nil},
+		{"before its environment was read", nil, true, AllConfig{Env: true, Only: map[int]bool{300: true}}, map[int]bool{}, nil},
+	} {
+		f := newFake()
+		f.inside["c1"] = []int{100, 101}
+		for _, pid := range tt.exited {
+			f.exited[pid] = true
+		}
+		f.install(t)
+		if tt.env {
+			r := f.results[300]
+			r.Process.EnvUnreadable = true
+			f.results[300] = r
+			gone = func(pid int) bool { return pid == 300 }
+		}
+		snap, targeted, err := AnalyzeAll(tt.cfg)
+		if err != nil || !reflect.DeepEqual(targeted, tt.targeted) || !reflect.DeepEqual(snap.Errors, tt.errs) {
+			t.Errorf("%s: targeted %v, errors %+v, %v; want %v, %+v", tt.name, targeted, snap.Errors, err, tt.targeted, tt.errs)
+		}
 	}
 }
 

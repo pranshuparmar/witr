@@ -794,17 +794,17 @@ func machineOf(t *testing.T, results ...model.Result) {
 	t.Helper()
 	old := analyzeAll
 	t.Cleanup(func() { analyzeAll = old })
-	analyzeAll = func(cfg pipeline.AllConfig) (model.Snapshot, int, error) {
+	analyzeAll = func(cfg pipeline.AllConfig) (model.Snapshot, map[int]bool, error) {
 		snap := model.Snapshot{CapturedAt: time.Now(), Hostname: "web", Total: len(results)}
 		if cfg.OnStart != nil {
 			cfg.OnStart(snap)
 		}
-		matched := 0
+		matched := map[int]bool{}
 		for _, r := range results {
 			if !cfg.Filter.Match(r) {
 				continue
 			}
-			matched++
+			matched[r.Process.PID] = true
 			if cfg.OnResult != nil {
 				cfg.OnResult(r)
 			}

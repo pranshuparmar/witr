@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"reflect"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/pipeline"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
 )
@@ -423,6 +425,71 @@ func TestResolveAllTargetsLeftOutPID(t *testing.T) {
 	if found, _ := resolveAllTargets(allCmd, allSpec{pids: []int{2, 301}}, false); found.code != ExitNotFound {
 		code := found.code
 		t.Errorf("kernel process and thread: code %d, want %d", code, ExitNotFound)
+	}
+}
+
+// A target whose processes all ended before they were read, or are the
+// kernel's own, says so, and counts as not found; one that was still there has
+// no such entry, whatever the other filters make of it.
+func TestAllTargetsThatEnded(t *testing.T) {
+	oldResolve, oldHeld, oldGone, oldKernel, oldAnalyze := portHolders, heldForJob, gonePID, kernelPID, analyzeAll
+	t.Cleanup(func() {
+		portHolders, heldForJob, gonePID, kernelPID, analyzeAll = oldResolve, oldHeld, oldGone, oldKernel, oldAnalyze
+	})
+	const there, other, ended, ended2, kernel, kernel2, hidden = 1<<30 + 1, 1<<30 + 2, 1<<30 + 3, 1<<30 + 4, 1<<30 + 5, 1<<30 + 6, 1<<30 + 7
+	holders := map[string][]int{"1": {there, ended}, "2": {ended}, "3": {ended, ended2}, "4": {kernel}, "5": {kernel, kernel2}, "6": {kernel, ended}, "7": {hidden}, "8": {os.Getpid()}}
+	portHolders = func(t model.Target, _ bool) ([]int, error) { return slices.Clone(holders[t.Value]), nil }
+	heldForJob = func(int) bool { return false }
+	gonePID = func(pid int) bool { return pid == ended || pid == ended2 }
+	kernelPID = func(pid int) bool { return pid == kernel || pid == kernel2 }
+	analyzeAll = func(cfg pipeline.AllConfig) (model.Snapshot, map[int]bool, error) {
+		targeted := map[int]bool{}
+		if cfg.Only[there] {
+			targeted[there] = true
+		}
+		cfg.OnStart(model.Snapshot{})
+		return model.Snapshot{}, targeted, nil
+	}
+	for _, tt := range []struct {
+		ports []string
+		code  int
+		errs  []string
+	}{
+		{[]string{"1"}, ExitOK, nil},
+		{[]string{"2"}, ExitNotFound, []string{"2: the process that matched has ended since"}},
+		{[]string{"1", "2"}, ExitOK, []string{"2: the process that matched has ended since"}},
+		{[]string{"3"}, ExitNotFound, []string{"3: the 2 processes that matched have ended since"}},
+		{[]string{"4"}, ExitNotFound, []string{fmt.Sprintf("4: process %d belongs to the kernel, which witr all leaves out", kernel)}},
+		{[]string{"5"}, ExitNotFound, []string{"5: the 2 processes that matched belong to the kernel, which witr all leaves out"}},
+		{[]string{"6"}, ExitNotFound, []string{fmt.Sprintf("6: process %d belongs to the kernel, which witr all leaves out", kernel)}},
+		{[]string{"8"}, ExitNotFound, []string{fmt.Sprintf("8: process %d is witr itself, which witr all leaves out", os.Getpid())}},
+		{[]string{"7"}, ExitPermission, []string{fmt.Sprintf("7: process %d exists but can't be read (insufficient permissions)", hidden)}},
+	} {
+		cmd := &cobra.Command{Use: "all", RunE: runAll, SilenceUsage: true}
+		addAllFlags(cmd)
+		var out strings.Builder
+		cmd.SetOut(&out)
+		args := []string{"--json"}
+		for _, p := range tt.ports {
+			args = append(args, "--port", p)
+		}
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		code := ExitOK
+		if e := (*exitCodeError)(nil); errors.As(err, &e) {
+			code = e.code
+		}
+		var doc struct{ Errors []model.SnapshotError }
+		if jerr := json.Unmarshal([]byte(out.String()), &doc); jerr != nil {
+			t.Fatalf("%v: %v: %s", tt.ports, jerr, out.String())
+		}
+		var errs []string
+		for _, e := range doc.Errors {
+			errs = append(errs, e.Target.Value+": "+e.Error)
+		}
+		if code != tt.code || !slices.Equal(errs, tt.errs) {
+			t.Errorf("%v: exit %d, %q; want %d, %q", tt.ports, code, errs, tt.code, tt.errs)
+		}
 	}
 }
 

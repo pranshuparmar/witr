@@ -230,6 +230,12 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 	}
 	snap.Version = version
 	snap.Filters = spec.record
+	for _, f := range found.found {
+		if !pipeline.AnyOf(f.pids, targeted) {
+			msg, c := unseen(f.pids)
+			found.fail(f.target, msg, c)
+		}
+	}
 	snap.Errors = append(found.errs, snap.Errors...)
 	if spec.filter.Listening {
 		if ports := hiddenPorts(); len(ports) > 0 {
@@ -275,7 +281,7 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 		output.RenderAll(outw, snap, opts)
 	}
 
-	if spec.hasTargets() && targeted == 0 {
+	if spec.hasTargets() && len(targeted) == 0 {
 		cmd.SilenceErrors = true
 		return withExitCode(found.code, errors.New("no process matched"))
 	}
@@ -759,11 +765,35 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 // didn't find.
 type allTargets struct {
 	only       map[int]bool
+	found      []foundPIDs // the same, by target
 	rank       map[int]int // how closely a name fits each, the closest lowest
 	jobPorts   []int
 	containers []pipeline.ContainerTarget
 	errs       []model.SnapshotError
 	code       int // when nothing was found
+}
+
+// foundPIDs are the processes one target filter found.
+type foundPIDs struct {
+	target model.Target
+	pids   []int
+}
+
+// fail records that t found nothing, and why.
+func (a *allTargets) fail(t model.Target, msg string, code int, hints ...model.Suggestion) {
+	a.errs = append(a.errs, model.SnapshotError{Target: &t, Error: msg, Suggestions: hints})
+	if exitSeverity[code] > exitSeverity[a.code] {
+		a.code = code
+	}
+}
+
+func (a *allTargets) add(t model.Target, pids ...int) {
+	if len(pids) > 0 {
+		a.found = append(a.found, foundPIDs{t, pids})
+	}
+	for _, pid := range pids {
+		a.only[pid] = true
+	}
 }
 
 // resolveAllTargets finds the processes the name, PID, port and file filters
@@ -777,12 +807,7 @@ func resolveAllTargets(cmd *cobra.Command, spec allSpec, exact bool) (found allT
 		return found, nil
 	}
 	found.only, found.rank = map[int]bool{}, map[int]int{}
-	fail := func(t model.Target, msg string, c int, hints ...model.Suggestion) {
-		found.errs = append(found.errs, model.SnapshotError{Target: &t, Error: msg, Suggestions: hints})
-		if exitSeverity[c] > exitSeverity[found.code] {
-			found.code = c
-		}
-	}
+	fail := found.fail
 	record := func(t model.Target, pids []int, err error) error {
 		switch {
 		case errors.Is(err, target.ErrUnsupported):
@@ -797,9 +822,7 @@ func resolveAllTargets(cmd *cobra.Command, spec allSpec, exact bool) (found allT
 		case len(pids) == 0:
 			fail(t, "no matching process found", ExitNotFound)
 		}
-		for _, pid := range pids {
-			found.only[pid] = true
-		}
+		found.add(t, pids...)
 		return nil
 	}
 	resolve := func(t model.Target) error {
@@ -843,7 +866,7 @@ func resolveAllTargets(cmd *cobra.Command, spec allSpec, exact bool) (found allT
 			fail(t, msg, c)
 			continue
 		}
-		found.only[pid] = true
+		found.add(t, pid)
 	}
 	for _, port := range spec.ports {
 		t := model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)}
@@ -922,6 +945,24 @@ func unlistedPID(pid int) (string, int) {
 		return procpkg.NoSuchProcess(pid), ExitNotFound
 	}
 	return fmt.Sprintf("process %d exists but can't be read (insufficient permissions)", pid), ExitPermission
+}
+
+// unseen explains a target none of whose processes the run explained: they are
+// the kernel's own or witr's, which it leaves out, or have ended since they
+// were found.
+func unseen(pids []int) (string, int) {
+	kernels := slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !kernelPID(pid) })
+	switch {
+	case len(kernels) == 1:
+		return unlistedPID(kernels[0])
+	case slices.Contains(pids, os.Getpid()):
+		return fmt.Sprintf("process %d is witr itself, which witr all leaves out", os.Getpid()), ExitNotFound
+	case len(kernels) == 0 && slices.ContainsFunc(pids, gonePID):
+		return pipeline.Ended(len(pids)), ExitNotFound
+	case len(kernels) == 0:
+		return unlistedPID(pids[0])
+	}
+	return fmt.Sprintf("the %d processes that matched belong to the kernel, which witr all leaves out", len(kernels)), ExitNotFound
 }
 
 // gonePID, listedPIDs, kernelPID, threadGroup, portHolders and heldForJob

@@ -86,15 +86,16 @@ var (
 // what it started, and the kernel's own processes: the same analysis AnalyzePID gives one
 // process, with lookups shared across the run. Processes that exit before
 // their turn are left out; ones that can't be read are listed in Errors.
-// targeted counts the processes the target filters (Only, Containers) found,
-// before the other filters; without target filters it is every process.
-func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
+// targeted are the processes the target filters (Only, Containers) found that
+// were still there, before the other filters; without target filters it is
+// every process.
+func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted map[int]bool, err error) {
 	end := batch.Begin()
 	defer end()
 
 	list, err := listAll()
 	if err != nil {
-		return model.Snapshot{}, 0, fmt.Errorf("can't list processes: %w", err)
+		return model.Snapshot{}, nil, fmt.Errorf("can't list processes: %w", err)
 	}
 	snap = model.Snapshot{CapturedAt: time.Now(), BootedAt: procpkg.BootTime()}
 	snap.Hostname, _ = os.Hostname()
@@ -113,13 +114,15 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 	}
 	allowed := cfg.Only
+	inside := make([][]int, len(cfg.Containers)) // each container's processes
 	if len(cfg.Containers) > 0 || len(cfg.JobPorts) > 0 {
 		allowed = maps.Clone(cfg.Only)
 		if allowed == nil {
 			allowed = map[int]bool{}
 		}
-		for _, c := range cfg.Containers {
+		for i, c := range cfg.Containers {
 			in := containerProcesses(c.Match, pids)
+			inside[i] = in
 			if len(in) == 0 {
 				snap.Errors = append(snap.Errors, hiddenContainer(c))
 			}
@@ -149,6 +152,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 	if cfg.OnStart != nil {
 		cfg.OnStart(snap)
 	}
+	targeted = map[int]bool{}
 	var todo []model.Process
 	for _, p := range list {
 		if ours[p.PID] {
@@ -157,7 +161,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		if allowed != nil && !allowed[p.PID] && (p.PID != 1 || len(cfg.JobPorts) == 0) {
 			continue
 		}
-		targeted++
+		targeted[p.PID] = true
 		if len(cfg.Filter.Parents) > 0 && !descends(parents, p.PID, cfg.Filter.Parents) {
 			continue
 		}
@@ -198,9 +202,11 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			SkipLogin: true,
 		})
 		if err != nil {
-			if !gone(p.PID) {
-				snap.Errors = append(snap.Errors, model.SnapshotError{PID: p.PID, Command: p.Command, Error: err.Error()})
+			if gone(p.PID) {
+				delete(targeted, p.PID)
+				continue
 			}
+			snap.Errors = append(snap.Errors, model.SnapshotError{PID: p.PID, Command: p.Command, Error: err.Error()})
 			continue
 		}
 		if len(cfg.Filter.Users) > 0 && (res.Process.User == "" || res.Process.User == snapshot.UnknownUser) {
@@ -212,6 +218,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 		if cfg.Env && (res.Process.EnvUnreadable || res.Process.EnvHidden != "") {
 			if gone(p.PID) {
+				delete(targeted, p.PID)
 				continue
 			}
 			reason := "insufficient permissions"
@@ -235,6 +242,11 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			cfg.OnResult(res)
 		}
 	}
+	for i, c := range cfg.Containers {
+		if len(inside[i]) > 0 && !AnyOf(inside[i], targeted) {
+			snap.Errors = append(snap.Errors, model.SnapshotError{Target: &c.Target, Error: Ended(len(inside[i]))})
+		}
+	}
 	snap.Notes = append(snap.Notes, unmatchableNotes(cfg.Filter, list, owners)...)
 	if err := socketsUnread(0); err != nil {
 		snap.Notes = append(snap.Notes, fmt.Sprintf("the processes' sockets couldn't all be read (%v), so --listening may miss some", err))
@@ -243,6 +255,20 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		snap.Notes = append(snap.Notes, unknownOwnersNote(unknownOwners))
 	}
 	return snap, targeted, nil
+}
+
+// AnyOf reports whether one of pids is among those AnalyzeAll targeted.
+func AnyOf(pids []int, targeted map[int]bool) bool {
+	return slices.ContainsFunc(pids, func(pid int) bool { return targeted[pid] })
+}
+
+// Ended says that the n processes a target filter found ended before they could
+// be read.
+func Ended(n int) string {
+	if n == 1 {
+		return "the process that matched has ended since"
+	}
+	return fmt.Sprintf("the %d processes that matched have ended since", n)
 }
 
 // unmatchableNotes names the filter values that can match nothing, which
