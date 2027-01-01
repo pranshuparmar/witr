@@ -211,7 +211,8 @@ func containerEnding(c procpkg.EndedContainer) model.Ending {
 		}
 		e.Chain = append(e.Chain, step(c.Runtime, 0, "couldn't start it: "+shortIDs(c.Error)))
 	case c.FinishedAt.IsZero():
-		e.State = model.EndNotStarted
+		// Podman gives the time it was made as its start.
+		e.State, e.StartedAt = model.EndNotStarted, time.Time{}
 		e.Chain = append(e.Chain, happened("it was created, but nothing has started it"))
 	case c.OOMKilled && c.ExitCode == 137:
 		e.State, e.OutOfMemory, e.ExitCode = model.EndKilled, true, ptr(c.ExitCode)

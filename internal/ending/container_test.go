@@ -34,6 +34,8 @@ func TestContainerEnding(t *testing.T) {
 			"it went over its memory limit of 32 MB → the kernel killed redis-server"},
 		{"a helper out of memory", func(c *procpkg.EndedContainer) { c.OOMKilled = true }, model.EndExited, "redis-server finished, with exit code 0"},
 		{"created", func(c *procpkg.EndedContainer) { c.StartedAt, c.FinishedAt = time.Time{}, time.Time{} }, model.EndNotStarted, "it was created, but nothing has started it"},
+		// Podman gives the time it was made as its start.
+		{"created, by Podman", func(c *procpkg.EndedContainer) { c.Runtime, c.FinishedAt = "podman", time.Time{} }, model.EndNotStarted, "it was created, but nothing has started it"},
 		{"couldn't start", func(c *procpkg.EndedContainer) {
 			c.StartedAt, c.FinishedAt, c.Error = time.Time{}, time.Time{}, "endpoint x ("+strings.Repeat("ab", 32)+"): port is already allocated"
 		}, model.EndFailed, "docker couldn't start it: endpoint x (abababababab): port is already allocated"},
@@ -45,6 +47,9 @@ func TestContainerEnding(t *testing.T) {
 		e := containerEnding(dead("cache", tt.set))
 		if got := chainText(e.Chain); got != tt.want || e.State != tt.state {
 			t.Errorf("%s:\n got [%s] %s\nwant [%s] %s", tt.name, e.State, got, tt.state, tt.want)
+		}
+		if tt.state == model.EndNotStarted && !e.StartedAt.IsZero() {
+			t.Errorf("%s: started at %v, though nothing has started it", tt.name, e.StartedAt)
 		}
 	}
 }
