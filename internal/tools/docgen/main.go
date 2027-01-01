@@ -78,7 +78,7 @@ func main() {
 	}
 }
 
-// exitCodes mirrors the exit codes in internal/app and the README's Exit Codes
+// exitCodes mirrors the exit codes in internal/app and the README's Exit codes
 // table; cobra has no exit-status section of its own.
 var exitCodes = [][2]string{
 	{"0", "Clean: process found, no warnings (it may have notes)"},

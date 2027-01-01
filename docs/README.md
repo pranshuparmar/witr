@@ -16,8 +16,9 @@ playground links to it from the scenario picker and the welcome text.
 
 > This directory also holds `cli/`, the generated witr man pages and markdown
 > reference (produced by `make docs`), `schema/`, the JSON schemas of witr's
-> `--json` output (`make schema`), and [`reference.md`](reference.md), the
-> README's fine print. None of them is part of the playground.
+> `--json` output (`make schema`), [`reference.md`](reference.md), the README's
+> fine print, [`install.md`](install.md), every way to install witr, and
+> `images/`, the README's pictures. None of them is part of the playground.
 
 ---
 
@@ -41,8 +42,9 @@ playground links to it from the scenario picker and the welcome text.
   Clearing all three is the finale, with the install command. Feature coverage
   (`--port`, `witr all --summary --tree`, `--file`, `--pid`, the causal chain)
   falls out of the investigation; `--tree`, `--short`, `--json`, `--verbose`,
-  `--env`, `--container`, `witr all --warnings` (webbox) or `witr all --summary`
-  (devbox) and the TUI are optional side quests that tick off as they're tried.
+  `--env`, `--container`, `witr all --warnings` and `witr down` (webbox) or
+  `witr all --summary` (devbox) and the TUI are optional side quests that tick
+  off as they're tried.
 - **Reactive world.** The loaded world is a mutable clone: `kill`/`pkill` make a
   process exit as on Linux, closing its files and dropping its locks. Its
   zombie children are reaped and the others are adopted by the nearest
@@ -127,10 +129,13 @@ docs/
     check-fixtures.mjs  playground ⇄ golden fixture diff
     check-i18n.mjs      translations ⇄ the English in the source
     check-preload.mjs   the modules index.html preloads ⇄ those js/app.js imports
+    readme-images/      draws the pictures of witr's README into images/
   vendor/
     three.module.min.js three.js r160 (vendored, MIT)
   cli/                  generated witr man pages + markdown (from `make docs`)
   schema/               generated JSON schemas of the `--json` output (from `make schema`); their addresses are in that output, so don't move them
+  install.md            every way to install witr, and how to check, complete and remove it
+  images/               the README's pictures, light and dark
   reference.md          the README's details: matching rules, JSON shapes, permissions
   llms.txt              copy of the root llms.txt, made on push to main by update-docs.yml (edit the root one)
   .nojekyll             serve files as-is (no Jekyll processing)
@@ -219,6 +224,18 @@ commands differ from the English, and on a `readme` link to a missing heading.
 English with no translation is a warning, so an English edit never blocks CI.
 To translate new text, give a translator the `--missing` list and merge the
 result into the language's file, keyed by the exact English.
+
+## The README's pictures
+
+`images/` has the pictures of the repository's README, not of the playground.
+They show what witr really prints for `webbox`, so draw them again after a
+change to the report, the dashboard or that world. It needs Go and Node.js:
+
+```bash
+node docs/scripts/readme-images/draw.mjs
+```
+
+The name at the top, `images/witr.svg`, comes from `wordmark.py` beside it.
 
 ## Deployment
 

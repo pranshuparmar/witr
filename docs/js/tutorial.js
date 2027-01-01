@@ -61,7 +61,8 @@ export const INCIDENTS = {
       { id: 'env', cmd: 'witr node --env', label: 'environment variables', test: (c) => c.command === 'witr' && !!c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
       { id: 'container', cmd: 'witr --container redis', label: 'a container with no host process', test: (c) => c.targets.some((t) => t.type === 'container'), note: '<b>--container</b> finds Docker/Podman/compose workloads by name, image or service — even with no visible host process.' },
       { id: 'warnings', cmd: 'witr all --warnings', label: 'only what needs attention', test: (c) => c.command === 'all' && !!c.flags.warnings, note: '<b>witr all --warnings</b> lists only the processes witr flags, each with its warnings — the <b>⚠</b> marks from the summary, explained.' },
-      { id: 'tui', cmd: 'witr', label: 'the live TUI dashboard', test: (c) => c.action === 'tui', note: '<b>witr</b> with no arguments opens the live TUI — Processes / Ports / Containers / Locks.' },
+      { id: 'down', cmd: 'witr down', label: 'what stopped, and why', test: (c) => c.command === 'down', note: '<b>witr down</b> lists what failed, crashed or was killed and hasn’t come back. Add a name, as in <b>witr down certbot</b>, for how it ended and what is in its way.' },
+      { id: 'tui', cmd: 'witr', label: 'the live TUI dashboard', test: (c) => c.action === 'tui', note: '<b>witr</b> with no arguments opens the live TUI — Processes / Ports / Containers / Locks / Down.' },
     ],
   },
 
@@ -107,7 +108,7 @@ export const INCIDENTS = {
       { id: 'env', cmd: 'witr --port 5173 --env', label: 'environment variables', test: (c) => c.command === 'witr' && !!c.flags.env, note: '<b>--env</b> dumps the process’s environment variables.' },
       { id: 'containers', cmd: 'witr --container shop', label: 'the docker-compose stack', test: (c) => c.targets.some((t) => t.type === 'container'), note: '<b>--container</b> matches every container in a compose project — pass the exact name to pick one.' },
       { id: 'all', cmd: 'witr all --summary', label: 'the whole machine at a glance', test: (c) => c.command === 'all', note: '<b>witr all</b> explains every process at once — <b>--summary</b> groups them by what started them, and <b>--summary --tree</b> draws one tree of the machine.' },
-      { id: 'tui', cmd: 'witr', label: 'the live TUI dashboard', test: (c) => c.action === 'tui', note: '<b>witr</b> with no arguments opens the live TUI — Processes / Ports / Containers / Locks.' },
+      { id: 'tui', cmd: 'witr', label: 'the live TUI dashboard', test: (c) => c.action === 'tui', note: '<b>witr</b> with no arguments opens the live TUI — Processes / Ports / Containers / Locks / Down.' },
     ],
   },
 };

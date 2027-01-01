@@ -18,7 +18,7 @@ on these operating systems:
 | Windows | :white_check_mark: |
 | FreeBSD | :white_check_mark: |
 
-See our [Feature Compatibility Matrix](README.md#91-feature-compatibility-matrix) for more details.
+The README says [what works on each of them](README.md#platforms).
 
 ## Reporting a Vulnerability
 

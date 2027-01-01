@@ -1,6 +1,6 @@
 # witr in detail
 
-The [README](../README.md) covers everyday use. This page has the fine print: how witr picks a process, what each part of the report means, every JSON shape, and what each system lets witr see. For the flags, see the [CLI reference](cli/witr.md).
+The [README](../README.md) covers everyday use. This page has the fine print: how witr picks a process, what each part of the report means, every JSON shape, and what each system lets witr see. For the flags, see the [CLI reference](cli/witr.md), and for every way to install witr, [Installing witr](install.md).
 
 - [Finding a process](#finding-a-process)
 - [Reading the report](#reading-the-report)
@@ -118,6 +118,9 @@ A network disk that is gone doesn't answer either. After 15 seconds `--file` say
 
 ### `witr all` filters
 
+- Repeating a filter matches any of its values (`--user root --user www-data`); different filters must all match.
+- An empty value (`--pid "$PID"` with `PID` unset) is an error, never a filter that quietly matches everything.
+- witr itself and kernel threads are left out. Processes that can't be read are listed at the end.
 - `--port` finds what `witr --port` finds, including the container behind a published port.
 - `--container` takes every process in the container. On macOS and Windows witr ties no process to a container (process-isolated Windows containers included), and the error says so; use `witr --container <name>` there.
 - `--warnings` always narrows the run to processes with warnings, whatever the view.
@@ -147,6 +150,20 @@ A network disk that is gone doesn't answer either. After 15 seconds `--file` say
 
 ## Reading the report
 
+| Part | What it shows |
+|------|---------------|
+| **Process** | Name, PID, user, command, start time and health (`zombie`, `stopped`, `high-cpu`, `high-mem`). Where they apply: restarts with the restart policy and how the last run ended, the container with its image, ports and Compose project, and how the process is confined |
+| **Why It Exists** | The chain of processes that led to this one. `? (original parent exited)` marks where a link is gone, instead of crediting whatever adopted the process |
+| **Source** | What started or manages the process, with its unit file, schedule and restart setting where there are any |
+| **Logs** | Where to read its logs: the files its output goes to, or the command that shows them, such as `journalctl -u nginx.service` |
+| **Login** | For a process that comes from an SSH login: who logged in, and from which address |
+| **Clues** | For a process whose starter has exited: what its environment still says about where it was started |
+| **Working Dir, Git Repo, Sockets** | Its folder, the repository and branch that folder is in, and its sockets: listeners first, then connections as `local → remote` |
+| **Notes** | Facts that are normal for many processes |
+| **Warnings** | Signs that something is wrong |
+
+For something that isn't running, the report has **Not Running** (its name and state, and its last run), **Why It Isn't Running** (what led to the end, from what came first to what keeps it down now), **Source**, and **Last Output**.
+
 The text report shows at most 10 entries of a long list (sockets, child processes, open files) and the first 1,000 characters of a command line. `--json` has everything witr read.
 
 ### Colors
@@ -164,7 +181,17 @@ The text report shows at most 10 entries of a long list (sockets, child processe
 
 ### Source
 
-witr names one primary source, the nearest system that explains the process.
+witr names one primary source, the nearest system that explains the process:
+
+- a systemd unit, launchd job, Windows service or FreeBSD rc.d service
+- a container (Docker, Podman, Kubernetes and others), or on Linux a Snap or Flatpak sandbox
+- a process manager: pm2, supervisord, runit, s6, circus, monit, god or nssm
+- a cron job
+- an SSH session, with the remote address and the terminal
+- an interactive shell, with its tmux or screen session
+- `unknown`, when the process that started it has exited and nothing else explains it
+
+How it decides:
 
 - **Cron and process managers** get the credit for what they start. The description says what runs the manager itself, such as `which systemd runs as cron.service`.
 - **Shells** count only when somebody used them, not when a service runs its own commands through one.
@@ -390,7 +417,7 @@ macOS's launchd log is the exception: launchd writes a job's label into it as th
 
 ## JSON shapes
 
-The README's [JSON Output](../README.md#83-json-output) says what is stable. These are the shapes, and [Schemas](#schemas) describe each one field by field:
+The README's [JSON Output](../README.md#json) says what is stable. These are the shapes, and [Schemas](#schemas) describe each one field by field:
 
 | Command | Output |
 |---------|--------|
@@ -494,6 +521,20 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 ---
 
 ## Interactive mode
+
+### Keys
+
+| Where | Keys |
+|-------|------|
+| Everywhere | `1`–`5` switch tabs (`1`–`4` on Windows, which has no Locks tab); `/` searches the current tab for rows with every word typed, in any order (`python 8000`); `?` lists the keys that work on the screen you are on; `q` or Esc goes back or quits; Ctrl+C always quits |
+| Lists | ↑/↓ or `j`/`k` move; Enter opens the row; Tab, ←/→ or `h`/`l` move between the list and its side panel; `a` opens the actions (Processes), or shows all sockets (Ports) or open files (Locks) |
+| Sorting (again to reverse) | Processes: `p` PID, `n` name, `u` user, `c` CPU, `m` memory, `t` start time · Ports: `p` port, `t` protocol, `n` address, `s` state · Containers: `i` ID, `n` name, `r` runtime, `g` image, `s` status · Locks: `p` PID, `n` process, `t` type, `m` mode, `f` path · Down: `t` time, `n` name, `s` state, `r` source |
+| Process details | ↑/↓ scroll; Tab, ←/→ or `h`/`l` switch between the report and the environment variables; `a` opens the actions |
+| Actions (after `a`) | `k` kill, `t` terminate, `h` hang up (SIGHUP), `i` interrupt (SIGINT, as Ctrl+C), `p` pause, `r` resume, `n` renice; then `y` confirms, and `n` or Esc cancels. Renice asks for a nice value (−20 to 19) instead. Windows has no hang up or interrupt |
+
+The mouse works too: click to select, double-click to open, click a column header to sort.
+
+### Behaviour
 
 - With several targets, `witr -i` opens on the first of each kind. The status line names the ones waiting in other tabs, and says when a PID doesn't exist. A name opens on the process that `witr <name>` explains.
 - The **Ports** tab lists what `witr all --listening` counts, not a program's outgoing UDP sockets. Ports inside a container's own network aren't listed, only the ones it publishes.

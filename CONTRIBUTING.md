@@ -43,7 +43,7 @@ This project and everyone participating in it is governed by the [witr Code of C
 
 ## I Have a Question
 
-> If you want to ask a question, we assume that you have read the available [documentation](README.md) and its [details](docs/reference.md).
+> If you want to ask a question, we assume that you have read the available [documentation](README.md) and its details ([installing](docs/install.md), [everything else](docs/reference.md)).
 
 Before you ask a question, it is best to search for existing [Issues](https://github.com/pranshuparmar/witr/issues) that might help you. In case you have found a suitable issue and still need clarification, you can write your question in this issue. It is also advisable to search the internet for answers first.
 
@@ -111,6 +111,7 @@ Dependencies are vendored in `vendor/`, so there is nothing to download.
 - Changing flags, JSON fields or exit codes? Update the README, its details in `docs/reference.md` and the agent skill (`plugins/witr/skills/witr/SKILL.md`, copied to `internal/skill/SKILL.md`, which `witr skill` prints; a test fails until they match) too, and regenerate the man pages and CLI reference in `docs/cli` with `make docs`. The exit-code tables in those pages are kept by hand in `internal/tools/docgen/main.go`: update them with the README's. On every push to main, CI regenerates `docs/cli` and copies `llms.txt` to `docs/llms.txt`.
 - A version bump edits `internal/version/VERSION`, the root `VERSION`, the plugin's `version` in `plugins/witr/.claude-plugin/plugin.json`, the version that the agent skill says it describes, in both copies (tests fail until these match). No test checks the other two: the playground's `WITR_VERSION_FALLBACK` in `docs/js/shell.js` and, for a new minor version, the supported versions in `SECURITY.md`.
 - Changing what witr prints (`internal/output`)? Mirror it in the playground engine (`docs/js/engine.js`), regenerate its fixtures with `go run -tags fixtures ./docs/fixtures/gen` and check them with `node docs/scripts/check-fixtures.mjs`; CI does the same.
+- Changing how the report or the dashboard looks? The README's pictures are witr's real output: draw them again with `node docs/scripts/readme-images/draw.mjs`. CI doesn't check them.
 - Adding a `--json` field? Give it a comment that says what it means to someone reading the output, run `make schema` and commit what it changes: the comment becomes the field's description in the published schemas (`docs/schema`), and a test's list of all fields is updated. Renaming, removing or retyping a field, or renaming a `Type` value, breaks the JSON contract: `make schema` refuses it, and CI compares the schemas with the last release's.
 - A new filter of `witr all`, or a new kind of target? Offer it in `witr mcp` too (`internal/app/mcp.go`). Its tools' names, arguments and outcomes are a contract, like the JSON.
 - Changing dependencies? Run `go mod tidy && go mod vendor`; CI checks that `vendor/` is in sync.

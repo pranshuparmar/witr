@@ -1,17 +1,18 @@
 # witr
 
-> A single static-binary CLI (Linux, macOS, Windows, FreeBSD) that answers "why is this running?" by tracing any process, port, container, or open file back to the exact causal chain that started it (supervisors, containers, services, shells), as human-readable output, JSON, or an interactive TUI. `witr all` does the same for every running process at once, or every one matching a filter. When something isn't running, witr says how it ended and what ended it, and `witr down` lists everything that failed, crashed or was killed.
+> A single static-binary CLI (Linux, macOS, Windows, FreeBSD) that answers "why is this running?" by tracing any process, port, container, or open file back to the exact causal chain that started it (supervisors, containers, services, shells), as human-readable output, JSON, or an interactive TUI. `witr all` does the same for every running process at once, or every one matching a filter. When something isn't running, witr says how it ended and what ended it, and `witr down` lists everything that failed, crashed or was killed, or with a name explains everything of that name that isn't running.
 
 ## Docs
 
-- [README](https://raw.githubusercontent.com/pranshuparmar/witr/main/README.md): the manual: purpose (section 1), installation (2), using witr with AI coding agents (3), using witr in GitHub Actions (4), the interactive TUI (5), example outputs (6), flags and options (7), exit codes, output sections and the `--json` contract (8), and platform support (9).
+- [README](https://raw.githubusercontent.com/pranshuparmar/witr/main/README.md): the overview: what witr answers, how to install it, which command fits which question, using it from AI coding agents and in GitHub Actions, the dashboard, options, exit codes, the `--json` contract, and what differs between systems.
+- [Installing witr](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/install.md): every package manager, the install scripts, the steps by hand, running it without installing, checking a download, shell completion, updating and removing.
 - [witr in detail](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/reference.md): the exact rules: how a name, port, file or container is matched, what witr suggests when nothing matches, what each part of the report means, where the reason comes from when something isn't running, every JSON shape, and what each system lets witr see.
 - [Agent skill](https://raw.githubusercontent.com/pranshuparmar/witr/main/plugins/witr/skills/witr/SKILL.md): how an AI agent should use witr: which command fits, reading the JSON and exit codes, and asking before stopping anything. `witr skill` prints the same guide.
 - [MCP server](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/reference.md#mcp-server): `witr mcp`, for AI apps that speak the Model Context Protocol: its three read-only tools, their arguments and answers.
 - [JSON schemas](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/reference.md#schemas): a JSON Schema for each shape of `--json` output, which says what every field means. The output names its own in `$schema`.
 - [CLI reference](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/cli/witr.md): every flag, the exit codes and example commands, generated from `witr --help`.
 - [witr all reference](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/cli/witr_all.md): explaining every running process at once, or every one that matches a name or filter, with its flags and exit codes.
-- [witr down reference](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/cli/witr_down.md): what failed, crashed or was killed since the system started and isn't running now, and why, with its flags and exit codes.
+- [witr down reference](https://raw.githubusercontent.com/pranshuparmar/witr/main/docs/cli/witr_down.md): what failed, crashed or was killed since the system started and isn't running now, or everything of a name that isn't, and why, with its flags.
 - [GitHub Action](https://raw.githubusercontent.com/pranshuparmar/setup-witr/main/README.md): setup-witr installs witr on GitHub Actions runners, with recipes for explaining a busy port when a step fails, listing what a job left running, and keeping a snapshot of every process with the job's results.
 
 ## Optional

@@ -579,7 +579,7 @@ class App {
     const w = this.currentWorld();
     const hints = this.worldId === 'devbox'
       ? t('Try <code>witr code</code>, inspect the <code>witr --port 5173</code> dev server, trace the <code>witr --pid 6120</code> zombie, see the whole box with <code>witr all --summary</code>, or open the <code>witr</code> dashboard.')
-      : t('Try <code>witr node</code>, see what’s on <code>witr --port 5000</code>, trace <code>witr nginx</code>, see the whole box with <code>witr all --summary</code>, or open the <code>witr</code> dashboard.');
+      : t('Try <code>witr node</code>, see what’s on <code>witr --port 5000</code>, trace <code>witr nginx</code>, see the whole box with <code>witr all --summary</code>, find what stopped with <code>witr down</code>, or open the <code>witr</code> dashboard.');
     this.term.printHtml(`<div class="welcome">
       <div class="welcome-logo">witr <span>· ${t('why is this running?')}</span></div>
       <div class="welcome-sub">${t('Free play on {machine} — a <span class="sim-badge">simulated</span> {distro}. Nothing here touches your real computer; it’s a recreation, so the real witr may look and behave slightly differently.', { machine: `<b>${escapeHtml(w.promptUser)}@${escapeHtml(w.hostname)}</b>`, distro: escapeHtml(w.distro) })}</div>
@@ -844,7 +844,7 @@ class App {
     this.syncPrompt();
     this.renderIncident();
     const chips = this.worldId === 'webbox'
-      ? ['witr --port 8000', 'witr all --summary --tree', 'witr --file /var/lib/dpkg/lock', 'witr ng', 'witr']
+      ? ['witr --port 8000', 'witr all --summary --tree', 'witr --file /var/lib/dpkg/lock', 'witr down', 'witr ng', 'witr']
       : ['witr --file /home/pranshu/projects/shop/.git/index.lock', 'witr --pid 6120', 'top', 'witr --pid 6001', 'witr'];
     document.getElementById('chips').innerHTML = chips.map((c) => `<button class="chip" data-cmd="${escapeAttr(c)}">${escapeHtml(c)}</button>`).join('');
   }

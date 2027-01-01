@@ -21,9 +21,10 @@ func TestUnitNames(t *testing.T) {
 // A service that has no process now, or that systemd can't say one of, is none
 // to suggest.
 func TestServices(t *testing.T) {
-	old := listUnits
-	t.Cleanup(func() { listUnits = old; batch.Expire() })
+	oldRuns, oldList := systemdRuns, listUnits
+	t.Cleanup(func() { systemdRuns, listUnits = oldRuns, oldList; batch.Expire() })
 	batch.Expire()
+	systemdRuns = func() bool { return true } // a container or a build sandbox has none
 	asked := 0
 	listUnits = func(string) string { asked++; return "witr-no-such-unit.service loaded active running x\n" }
 	for range 2 {

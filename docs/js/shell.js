@@ -455,16 +455,16 @@ export class Shell {
       case 'uname': return this.uname(args);
       case 'ps': return this.ps(args);
       case 'top': return this.top();
-      case 'htop': return { output: `htop: command not found. Try ${ESC.cyan}top${ESC.reset}.\n`, exit: 127 };
+      case 'htop': return { output: `htop: command not found. ${bidi(t('Try {cmd}.', { cmd: `${ESC.cyan}top${ESC.reset}` }))}\n`, exit: 127 };
       case 'neofetch': case 'witr-info': return { output: this.neofetch(), exit: 0 };
       case 'echo': return { output: args.join(' ') + '\n', exit: 0 };
       case 'scenario': case 'scenarios': return { output: '', exit: 0, action: 'scenario' };
       case 'man': return this.man(args);
-      case 'exit': case 'logout': return { output: 'There is no escape from a simulation.\n', exit: 0 };
+      case 'exit': case 'logout': return { output: `${bidi(t('There is no escape from a simulation.'))}\n`, exit: 0 };
       case 'sudo': return { output: `${this.world.promptUser} is not in the sudoers file. This incident will (not) be reported.\n`, exit: 1 };
       case 'kill': case 'pkill': return this.kill(cmd, args);
       default:
-        return { output: `${cmd}: command not found. Type ${ESC.cyan}help${ESC.reset}.\n`, exit: 127 };
+        return { output: `${cmd}: command not found. ${bidi(t('Type {cmd}.', { cmd: `${ESC.cyan}help${ESC.reset}` }))}\n`, exit: 127 };
     }
   }
 

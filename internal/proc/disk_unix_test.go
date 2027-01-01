@@ -4,7 +4,10 @@ package proc
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,6 +29,15 @@ func fakeTest(t *testing.T, script string) (started func() int) {
 	useTestTool(t, tool)
 	if sysbin.Command("test").Path != tool {
 		t.Skip("root runs no program that others could have changed")
+	}
+	probe := filepath.Join(dir, "probe")
+	if err := os.WriteFile(probe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(probe).Run(); errors.Is(err, fs.ErrPermission) {
+		t.Skip("no program runs from the temporary folder (noexec)")
+	} else if err != nil {
+		t.Fatal(err)
 	}
 	return func() int {
 		text, _ := os.ReadFile(log)
@@ -76,10 +88,14 @@ func TestDiskAnswersTheMorePatient(t *testing.T) {
 	dir := t.TempDir()
 	hasty := make(chan bool, 1)
 	go func() { hasty <- DiskAnswers(dir, time.Second) }()
+	start := time.Now()
 	for started() == 0 {
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("the disk was never asked")
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	start := time.Now()
+	start = time.Now()
 	patient := DiskAnswers(dir, 20*time.Second)
 	if <-hasty || !patient {
 		t.Errorf("the patient one is told that the disk didn't answer, after %v", time.Since(start))
