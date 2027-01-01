@@ -102,6 +102,8 @@ The report and its warnings are about the process shown. `witr all <name>` expla
 
 `--file` finds the processes that hold a file open: a lock file, a log, a named pipe, a running program (what "Text file busy" is about), or the server behind a Unix socket (the server and the connections it accepted, not its clients). It goes by the file itself, so a container's program at the same path isn't counted. On Linux, a file on another user's FUSE disk (`sshfs`, `rclone mount`) goes by its path on that disk instead, as the kernel keeps it: such a disk may never answer, and would hold witr with it. There a hard link, or a link on the disk itself, doesn't find the process, and witr can't say whether the file exists.
 
+A network disk that is gone doesn't answer either. After 15 seconds `--file` says that it can't tell which process holds the file (exit `5`). On Linux, witr still finds a process that has it open, by the file's path.
+
 ### Containers
 
 - `--container` matches a name, image, command, Compose project or service, or an ID (or a prefix of at least 4 characters). When it's a container's whole name, only that container is meant, also when it isn't running: `web` isn't `web-db`.
@@ -197,7 +199,7 @@ It's there while the login is open. A process that stays behind after it, or one
 - **The address** is the one the connection comes from. Behind a jump host or a NAT, that's theirs. sshd's own process for the login holds the connection, but without root Linux hides that. witr then takes the one that sshd's log names, or `SSH_CONNECTION` in the environment of your own processes. When only the environment names it and the system shows no such connection, the line adds `(only its environment says so)`, since any program can set its own variables. On macOS without `sudo`, such a made-up address is shown, with that mark, even though the user's own sshd process shows a connection: that one may be a port forward's. With forwards in use, a login there may have no Login line, since macOS hides zsh's environment.
 - **How they got in** is what sshd logged for that very connection: a password, a key with its type and fingerprint, or a certificate with its ID and authority.
 - **The name in parentheses** is the comment beside that key in the user's `~/.ssh/authorized_keys`. It's whatever was written there, so it's a hint and proves nothing. A key from anywhere else (an `AuthorizedKeysCommand`, another file) has none.
-- **Which sshd counts:** only one that root runs (SYSTEM on Windows). Anyone can start a program called `sshd`, so what it shows proves nothing, and a process below it has no Login line. On macOS and FreeBSD the same goes for an sshd whose program was replaced since, such as by an update.
+- **Which sshd counts:** only one that root runs (SYSTEM on Windows). Anyone can start a program called `sshd`, so what it shows proves nothing, and a process below it has no Login line.
 
 | System | Where sshd's log is read | Needs |
 |--------|--------------------------|-------|
@@ -251,7 +253,7 @@ Otherwise the line comes from the source:
 
 ### Git
 
-The repository and branch of the working folder, or with a detached HEAD the commit, as in `(detached at 1a2b3c4)` (JSON `GitCommit`). There's none for a folder that was deleted, which may have been a repository of its own. On Linux, there's none either for a folder on a FUSE file system that another user mounted, nor where `.git` leads to one: their program could keep witr waiting forever.
+The repository and branch of the working folder, or with a detached HEAD the commit, as in `(detached at 1a2b3c4)` (JSON `GitCommit`). There's none for a folder that was deleted, which may have been a repository of its own. On Linux, there's none either for a folder on a FUSE file system that another user mounted, nor where `.git` leads to one: their program could keep witr waiting forever. Nor is there one for a folder on a network disk that is gone, which witr gives 2 seconds to answer.
 
 ---
 
@@ -354,7 +356,7 @@ macOS's launchd log is the exception: launchd writes a job's label into it as th
 - Running for over 90 days.
 - No healthcheck configured for its container.
 - Suspended, on Windows, which does this to background apps itself.
-- Sockets missing, on FreeBSD, when `sockstat` failed or gave no answer within 10 seconds: the report then can't show what the process listens on.
+- Sockets may be missing: on FreeBSD when `sockstat` failed or gave no answer within 10 seconds, on macOS when `lsof` gave none within 15. The report then may not show all that the process listens on.
 
 ---
 
@@ -444,7 +446,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 | `ambiguous` | Several separate programs match: `Matches` in the report lists them (exit 4) |
 | `invalid_input` | A wrong or missing argument (exit 4) |
 | `too_large` | A `list` answer over 48 KB in the views `tree`, `short` or `full` (about 20 full reports): add filters, or use `summary`, which always answers |
-| `failed` | witr failed, or a container runtime didn't answer in time (exit 5) |
+| `failed` | witr failed, or a container runtime, or macOS's lsof, didn't answer in time (exit 5) |
 
 - `invalid_input`, `too_large` and `failed` are marked as errors, so that the app's model tries again. The others are answers.
 - `Report` is what the command line prints, `$schema` included, which is the address of a [description of every field](#schemas). It is shortened: command lines end after 1,000 characters, as in the text report, and `Capabilities` needs `verbose`. In a report that would still pass 48 KB, such as a busy server's with a socket for every connection, lists end after 50 entries (or 20, or 8), listening sockets first, and `Advice` says so.
@@ -507,6 +509,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 
   witr then says that other users' sockets are hidden (exit `3`).
 - For a socket of another user's server, macOS names only the process that used it last, often a worker. witr explains the main process instead when the worker runs as a different user from the one that opened the socket, as nginx's and Apache's do. Under `sudo` it always can.
+- witr asks `lsof` which process holds a file or a socket, and `lsof` looks at every mounted disk first. A network disk that is gone holds it up for about 5 seconds. After 15 witr goes on without it: `--file` says that it can't tell who holds the file (exit `5`), and so does `--port` where the socket tables don't tell either. The Ports and Locks tabs and the reports note what may be missing.
 - Without Full Disk Access, files in privacy-protected folders (Desktop, Documents, Downloads, iCloud), on other volumes or on network file systems aren't checked for locks. A note counts them.
 
 ### Windows

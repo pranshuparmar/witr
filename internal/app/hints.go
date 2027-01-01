@@ -30,19 +30,17 @@ var hintSystem = hint.System{
 	Idle:       ending.IdleNames,
 	Containers: containers,
 	PathKind: func(path string) string {
-		return inTime(func() string {
-			if procpkg.OnSilentMount(path) {
-				return ""
-			}
-			info, err := os.Stat(path)
-			switch {
-			case err != nil:
-				return ""
-			case info.IsDir():
-				return "folder"
-			}
-			return "file"
-		})
+		if procpkg.OnSilentMount(path) || !procpkg.DiskAnswers(path, hintWait) {
+			return ""
+		}
+		info, err := os.Stat(path)
+		switch {
+		case err != nil:
+			return ""
+		case info.IsDir():
+			return "folder"
+		}
+		return "file"
 	},
 	PortOf: func(service string) int {
 		return inTime(func() int {
@@ -298,8 +296,8 @@ func askRuntimes(f func()) bool {
 	return true
 }
 
-// inTime is what f returns, or nothing when it takes longer than hintWait,
-// as a file on a network drive that is gone can.
+// inTime is what f returns, or nothing when it takes longer than hintWait, as the
+// name of a service can where a network service is asked for it.
 func inTime[T any](f func() T) T {
 	done := make(chan T, 1)
 	go func() { done <- f() }()

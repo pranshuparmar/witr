@@ -691,7 +691,7 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	}
 
 	m.portTable.SetWidth(portTableWidth)
-	m.portTable.SetHeight(portListHeight)
+	m.portRows = portListHeight
 
 	portDetailWidth := availableWidth - portPaneWidth - 5
 	if portDetailWidth < 10 {
@@ -699,7 +699,8 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	}
 
 	m.portDetailTable.SetWidth(portDetailWidth)
-	m.portDetailTable.SetHeight(portListHeight - 2)
+	m.portHeight = 0 // the tables' widths may have changed
+	m.fitPortTables()
 	m.fitPorts()
 
 	m.containerTable.SetWidth(availableWidth)
@@ -890,13 +891,19 @@ func (m MainModel) handleDebounce(msg debounceMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m MainModel) handlePortList(msg portListMsg) (tea.Model, tea.Cmd) {
-	if !m.scanDone(tabPorts, msg.scan, msg.err == nil) {
+	listed := msg.err == nil || len(msg.ports) > 0
+	if !m.scanDone(tabPorts, msg.scan, listed) {
 		return m, nil // a newer list is shown
 	}
-	if msg.err != nil {
+	if !listed {
 		return m.handleListError(msg.err)
 	}
 	m.ports = msg.ports
+	m.portNote = ""
+	if msg.err != nil {
+		m.portNote = fmt.Sprintf("%v, so some of a port's processes may be missing.", msg.err)
+	}
+	m.fitPortTables()
 	m.updatePortTable()
 	m.updatePortDetails()
 	return m, nil
@@ -934,6 +941,15 @@ func (m *MainModel) fitLockTable() {
 	if h := max(1, m.lockRows-(m.noteLines(m.lockNote)-1)); h != m.lockHeight {
 		m.lockTable.SetHeight(h)
 		m.lockHeight = h
+	}
+}
+
+// fitPortTables does the same for the Ports tab's tables.
+func (m *MainModel) fitPortTables() {
+	if h := max(3, m.portRows-(m.noteLines(m.portNote)-1)); h != m.portHeight {
+		m.portTable.SetHeight(h)
+		m.portDetailTable.SetHeight(h - 2)
+		m.portHeight = h
 	}
 }
 

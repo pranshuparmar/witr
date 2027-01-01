@@ -19,22 +19,29 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// ListOpenPorts returns every TCP and UDP socket with its owner. When lsof gives
+// no answer, the error is ErrLsofSilent, beside what the kernel's socket tables
+// have: of the processes that share a socket, those name only one or two.
 func ListOpenPorts() ([]model.OpenPort, error) {
 	// lsof exits 1 when it has nothing to list (e.g. a user with no sockets);
 	// its output is still valid.
-	out, err := toolCommand("lsof", "-i", "-P", "-n").Output()
+	out, err := Lsof("-i", "-P", "-n")
 	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
+	if errors.As(err, &exitErr) {
+		err = nil
+	}
+	silent := errors.Is(err, ErrLsofSilent)
+	if err != nil && !silent {
 		return nil, err
 	}
 	ports := parseLsofPorts(string(out))
 
 	// Without root, lsof only sees this user's processes; the kernel's socket
 	// tables have every socket, and usually its owner too.
-	if os.Geteuid() != 0 {
+	if silent || os.Geteuid() != 0 {
 		ports = append(ports, missingPorts(SocketTable(), ports)...)
 	}
-	return ports, nil
+	return ports, err
 }
 
 // SocketTable lists every TCP and UDP socket on the system, with its owner

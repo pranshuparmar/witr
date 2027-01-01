@@ -32,6 +32,14 @@ func noHolderError(path string) error {
 	return NotFound("no process found holding file: %s", path)
 }
 
+// silentDisk is the error of a file whose disk doesn't answer (procpkg.DiskAnswers).
+func silentDisk(path string) error {
+	return fmt.Errorf("can't tell which process holds %s: %w", path, procpkg.ErrDiskSilent)
+}
+
+// diskAnswers is procpkg.DiskAnswers; a variable for tests.
+var diskAnswers = func(path string) bool { return procpkg.DiskAnswers(path, procpkg.DiskWait) }
+
 // rootLacksPtrace reports whether witr runs as root without CAP_SYS_PTRACE,
 // as in a container by default. A variable for tests.
 var rootLacksPtrace = procpkg.RootLacksPtrace

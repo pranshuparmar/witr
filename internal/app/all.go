@@ -392,10 +392,7 @@ var hiddenPorts = func() []model.ListeningPort {
 	if runtime.GOOS == "freebsd" || !ownersHidden() {
 		return nil
 	}
-	sockets, err := listOpenPorts()
-	if err != nil {
-		return nil
-	}
+	sockets, _ := listOpenPorts() // next to an error, those that could be read
 	// --listening explains listeners in networks of their own too.
 	return portsWithoutProcess(append(slices.Clone(sockets), procpkg.ListOwnNetworkPorts()...))
 }

@@ -3,7 +3,6 @@ package pipeline
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/user"
 	"reflect"
 	"runtime"
@@ -31,11 +30,12 @@ type fakeSystem struct {
 
 func (f fakeSystem) install(t *testing.T) {
 	t.Helper()
-	oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans := listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID
+	oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans, oldOwn := listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID, ownPID
 	t.Cleanup(func() {
-		listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID = oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans
+		listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID, ownPID = oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans, oldOwn
 	})
 	startedAt = func(pid int) time.Time { return f.started[pid] }
+	ownPID = func() int { return witrPID }
 	// As on Windows, where a reused parent PID can make a process look like
 	// witr's; TestAnalyzeAllLeavesOutWitrsDescendantsByPPID covers the rest.
 	orphansKeepParentPID = true
@@ -72,6 +72,9 @@ func (f fakeSystem) install(t *testing.T) {
 	gone = func(pid int) bool { return f.exited[pid] }
 }
 
+// witrPID is witr's own in a fakeSystem: this test's could be one of the others.
+const witrPID = 900
+
 func newFake() fakeSystem {
 	f := fakeSystem{results: map[int]model.Result{}, unreadable: map[int]bool{}, exited: map[int]bool{}, inside: map[string][]int{}, prefetched: &[][]int{}, started: map[int]time.Time{}}
 	add := func(pid, ppid int, cmd, user string, src model.SourceType, chain ...int) {
@@ -88,10 +91,10 @@ func newFake() fakeSystem {
 	add(101, 100, "nginx", "www-data", model.SourceSystemd, 1, 100)
 	add(200, 1, "sshd", "root", model.SourceSystemd, 1)
 	add(300, 200, "bash", "dev", model.SourceShell, 1, 200)
-	add(os.Getpid(), 300, "witr", "dev", model.SourceShell, 1, 200, 300)
-	add(999999, os.Getpid(), "conhost", "dev", model.SourceShell, 1, 200, 300, os.Getpid())
+	add(witrPID, 300, "witr", "dev", model.SourceShell, 1, 200, 300)
+	add(999999, witrPID, "conhost", "dev", model.SourceShell, 1, 200, 300, witrPID)
 	now := time.Now()
-	f.started[os.Getpid()] = now
+	f.started[witrPID] = now
 	f.started[999999] = now.Add(time.Millisecond)
 	return f
 }
@@ -148,7 +151,7 @@ func TestAnalyzeAllExplainsEveryProcessButItself(t *testing.T) {
 // and no start time is read to tell.
 func TestAnalyzeAllLeavesOutWitrsDescendantsByPPID(t *testing.T) {
 	f := newFake()
-	for _, p := range []model.Process{{PID: 5000, PPID: os.Getpid(), Command: "ps"}, {PID: 5001, PPID: 5000, Command: "sh"}} {
+	for _, p := range []model.Process{{PID: 5000, PPID: witrPID, Command: "ps"}, {PID: 5001, PPID: 5000, Command: "sh"}} {
 		f.list = append(f.list, p)
 		f.results[p.PID] = model.Result{Process: p}
 	}
@@ -176,11 +179,11 @@ func TestAnalyzeAllKeepsAnOlderProcessOnWitrsPID(t *testing.T) {
 		f.list = append(f.list, p)
 		f.results[pid] = model.Result{Process: p}
 	}
-	add(5000, os.Getpid(), "explorer.exe")
+	add(5000, witrPID, "explorer.exe")
 	add(5001, 5000, "chrome.exe")
 	add(999998, 999999, "conhost-child")
 	now := time.Now()
-	f.started[os.Getpid()] = now
+	f.started[witrPID] = now
 	f.started[5000] = now.Add(-48 * time.Hour)
 	f.started[5001] = now.Add(time.Second) // started during the run, still explorer's
 	f.started[999999] = now.Add(time.Millisecond)
@@ -223,8 +226,8 @@ func TestAnalyzeAllKeepsSessionProcessesOnAReusedLauncherPID(t *testing.T) {
 		f.list = append(f.list, p)
 		f.results[pid] = model.Result{Process: p}
 	}
-	add(600, os.Getpid(), "csrss.exe")
-	add(604, os.Getpid(), "wininit.exe")
+	add(600, witrPID, "csrss.exe")
+	add(604, witrPID, "wininit.exe")
 	add(700, 604, "services.exe")
 	add(800, 700, "svchost.exe")
 	f.install(t)
@@ -252,7 +255,7 @@ func TestAnalyzeAllKeepsAProcessOnTheReusedPIDOfWitrsChild(t *testing.T) {
 	add(5000, 999999, "explorer.exe")
 	add(5001, 5000, "chrome.exe")
 	add(5002, 5001, "chrome.exe")
-	now := f.started[os.Getpid()]
+	now := f.started[witrPID]
 	f.started[5000] = now.Add(-48 * time.Hour)
 	f.started[5001] = now.Add(-47 * time.Hour)
 	f.started[5002] = now.Add(time.Second)

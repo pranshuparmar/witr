@@ -32,6 +32,7 @@ type daemonArgs struct {
 	supervisor string   // the pidfile daemon writes its own PID to (-P)
 	child      string   // the one it writes its child's PID to (-p)
 	user       string   // who runs the command (-u), "" when it's daemon's own user
+	title      string   // what daemon calls itself (-t), "" for the program's name
 	complete   bool     // the script alone says all of daemon's options
 	command    []rcWord // what it runs, nil when the script alone doesn't say
 }
@@ -252,7 +253,7 @@ func (svc rcService) started(daemon, child int, pidfile string) bool {
 	for i := range args {
 		args[i].sure = args[i].sure || strings.HasSuffix(args[i].text, pidfile)
 	}
-	told := daemonTold(daemon, program, child)
+	told := svc.daemon.told(daemon, program, child)
 	_, argv := processNames(child)
 	// A script follows its interpreter, and maybe that one's option.
 	given := slices.Contains(argv[:min(len(argv), 3)], program) || processExe(child) == program
@@ -267,11 +268,15 @@ func (svc rcService) started(daemon, child int, pidfile string) bool {
 	return !given || hasSureWords(argv, args)
 }
 
-// daemonTold reports whether daemon, a daemon(8), says in its title that it
-// started program as child.
-func daemonTold(daemon int, program string, child int) bool {
+// told reports whether daemon, a daemon(8), says in its title that it started
+// program as child: by program's name, or by the title the script gives it.
+func (a daemonArgs) told(daemon int, program string, child int) bool {
 	_, title := processNames(daemon)
-	return len(title) > 0 && title[0] == "daemon: "+program+"["+strconv.Itoa(child)+"]"
+	if len(title) == 0 {
+		return false
+	}
+	name, ok := strings.CutSuffix(title[0], "["+strconv.Itoa(child)+"]")
+	return ok && (name == "daemon: "+program || a.title != "" && name == "daemon: "+a.title)
 }
 
 // processParent is ParentPID; a variable for tests.
@@ -297,7 +302,7 @@ func (svc rcService) daemonStarted(pid int) bool {
 	if RunsAnything(program) {
 		return svc.started(parent, pid, svc.pidfile)
 	}
-	return daemonTold(parent, program, pid)
+	return svc.daemon.told(parent, program, pid) || svc.started(parent, pid, svc.pidfile)
 }
 
 func hasSureWords(argv []string, words []rcWord) bool {
@@ -367,6 +372,9 @@ func daemonCommand(args string, vars map[string]string) daemonArgs {
 		case "u", "user":
 			read.user = value
 			read.complete = read.complete && value != ""
+			continue
+		case "t", "title":
+			read.title = value
 			continue
 		case "P", "supervisor-pidfile":
 			pidfile = &read.supervisor

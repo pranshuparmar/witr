@@ -705,8 +705,8 @@ func forgotten(name string, manager int) []string {
 
 // userManagers are the users whose service managers count: witr's own user's,
 // or as root the user's who ran sudo, else everyone's, up to maxManagers; more
-// says that there are others.
-func userManagers() (uids []int, more bool) {
+// says that there are others. A variable for tests.
+var userManagers = func() (uids []int, more bool) {
 	if uid := os.Geteuid(); uid != 0 {
 		return []int{uid}, false
 	}

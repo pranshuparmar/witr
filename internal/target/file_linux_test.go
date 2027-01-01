@@ -234,7 +234,7 @@ func TestResolveFileOthersDisk(t *testing.T) {
 	}
 	orig := onOthersMount
 	t.Cleanup(func() { onOthersMount = orig })
-	leadsTo := func(path string) { onOthersMount = func(string) (string, bool) { return path, true } }
+	leadsTo := func(path string) { onOthersMount = func(string) (string, bool, error) { return path, true, nil } }
 
 	for _, path := range []string{f.Name(), exe} {
 		leadsTo(path)
@@ -320,7 +320,7 @@ func othersDiskChroot(t *testing.T, dir string, bin []byte) {
 	orig := onOthersMount
 	t.Cleanup(func() { onOthersMount = orig })
 	for _, path := range []string{held, prog} {
-		onOthersMount = func(string) (string, bool) { return path, true }
+		onOthersMount = func(string) (string, bool, error) { return path, true, nil }
 		if pids, err := ResolveFile("/no/such/link"); err != nil || !slices.Contains(pids, child.Process.Pid) {
 			t.Errorf("%s: %v, %v; want the process in the chroot (%d)", path, pids, err, child.Process.Pid)
 		}

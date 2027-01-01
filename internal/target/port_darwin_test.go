@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -162,5 +163,38 @@ func TestSocketPortPIDsClosed(t *testing.T) {
 	open.PID, open.State, open.Closed, open.RemotePort = 701, "CLOSE_WAIT", false, 61001
 	if pids, err := socketPortPIDs([]model.OpenPort{closed, open}, 443); err != nil || !slices.Equal(pids, []int{701}) {
 		t.Errorf("beside a connection a process still holds: %v (%v), want [701]", pids, err)
+	}
+}
+
+// An lsof that gives no answer leaves it to the kernel's socket table, which has
+// every socket: only where that is hidden, or names nobody, can't witr tell.
+func TestResolvePortSilentLsof(t *testing.T) {
+	oldLsof, oldTable, oldHidden := lsof, socketTable, socketTableHidden
+	t.Cleanup(func() { lsof, socketTable, socketTableHidden = oldLsof, oldTable, oldHidden })
+	lsof = func(...string) ([]byte, error) { return nil, procpkg.ErrLsofSilent }
+	table := []model.OpenPort{
+		{PID: 4242, Port: 8080, Protocol: "TCP", State: "LISTEN"},
+		{Port: 8081, Protocol: "TCP", State: "LISTEN"},
+	}
+	for _, tt := range []struct {
+		port   int
+		hidden bool
+		want   []int
+		err    error
+	}{
+		{8080, false, []int{4242}, nil},
+		{8081, false, nil, procpkg.ErrLsofSilent},
+		{8082, false, nil, ErrNotFound},
+		{8082, true, nil, procpkg.ErrLsofSilent},
+	} {
+		socketTable = func() []model.OpenPort { return table }
+		if tt.hidden {
+			socketTable = func() []model.OpenPort { return nil }
+		}
+		socketTableHidden = func() bool { return tt.hidden }
+		pids, err := ResolvePort(tt.port)
+		if !slices.Equal(pids, tt.want) || !errors.Is(err, tt.err) || tt.err == procpkg.ErrLsofSilent && errors.Is(err, ErrNotFound) {
+			t.Errorf("port %d, table hidden %v: %v, %v", tt.port, tt.hidden, pids, err)
+		}
 	}
 }

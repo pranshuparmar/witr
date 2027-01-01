@@ -114,7 +114,7 @@ func TestMissingSocketsAreNoted(t *testing.T) {
 	for _, unread := range []bool{false, true} {
 		socketsUnread = func(int) error { return nil }
 		if unread {
-			socketsUnread = func(int) error { return errors.New("no answer within 10s") }
+			socketsUnread = func(int) error { return errors.New(why) }
 		}
 		pid := os.Getppid()
 		one, err := AnalyzePID(AnalyzeConfig{PID: pid})

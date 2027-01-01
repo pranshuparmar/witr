@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -1910,5 +1911,30 @@ func TestOlderProcessListIsDropped(t *testing.T) {
 	m, _ = step(t, m, processListMsg{scan: before + 2, processes: []model.Process{{PID: 1, Command: "init"}, {PID: 3, Command: "db"}}})
 	if len(m.processes) != 2 || !m.scanRunning(tabProcesses) {
 		t.Errorf("got %+v, running %v", m.processes, m.scanRunning(tabProcesses))
+	}
+}
+
+// A list next to an error is shown, with a note of why it may lack some, until a
+// scan has them all.
+func TestPortListNextToAnError(t *testing.T) {
+	m := InitialModel("test")
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 60, Height: 30})
+	m.activeTab = tabPorts
+	full := m.portTable.Height()
+	ports := []model.OpenPort{{PID: 7, Port: 8080, Protocol: "TCP", State: "LISTEN", Address: "127.0.0.1"}}
+	why := errors.New("lsof didn't answer within 15s")
+	m, _ = step(t, m, portListMsg{scan: m.scans[tabPorts].started, ports: ports, err: why})
+	if len(m.ports) != 1 || !strings.Contains(m.portNote, why.Error()) || m.statusMsg != "" {
+		t.Fatalf("%d ports, note %q, status %q", len(m.ports), m.portNote, m.statusMsg)
+	}
+	if lines := m.noteLines(m.portNote); lines < 2 || m.portTable.Height() != full-lines+1 {
+		t.Errorf("a note of %d lines leaves the table %d of %d", lines, m.portTable.Height(), full)
+	}
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "lsof didn't answer") || lipgloss.Height(view) > 30 {
+		t.Errorf("%d lines:\n%s", lipgloss.Height(view), view)
+	}
+	m, _ = step(t, m, portListMsg{scan: m.scans[tabPorts].started, ports: ports})
+	if m.portNote != "" || m.portTable.Height() != full {
+		t.Errorf("after a whole list: note %q, height %d of %d", m.portNote, m.portTable.Height(), full)
 	}
 }

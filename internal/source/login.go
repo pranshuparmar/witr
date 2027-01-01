@@ -38,12 +38,12 @@ var programMode = func(p model.Process) (fs.FileMode, error) {
 		return 0, fs.ErrNotExist // a program on another user's disk isn't the system's
 	}
 	// The running file itself, renamed or deleted since as it may be, unless
-	// the process has ended since.
-	if mode, err := procpkg.ExeMode(p.PID); !errors.Is(err, fs.ErrNotExist) {
+	// the process has ended since. FreeBSD keeps another user's from witr, but
+	// not its path.
+	mode, err := procpkg.ExeMode(p.PID)
+	byPath := p.Exe != "" && !p.ExeDeleted && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission))
+	if err == nil || !byPath {
 		return mode, err
-	}
-	if p.Exe == "" || p.ExeDeleted {
-		return 0, fs.ErrNotExist
 	}
 	fi, err := os.Stat(p.Exe)
 	if err != nil {

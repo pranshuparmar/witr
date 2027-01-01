@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"strconv"
 	"syscall"
@@ -111,6 +112,7 @@ const (
 	offRegionAddress = 80  // prp_prinfo.pri_address in proc_regionwithpathinfo
 	offRegionSize    = 88  // prp_prinfo.pri_size
 	offRegionDev     = 96  // prp_vip.vip_vi.vi_stat.vst_dev (uint32)
+	offRegionMode    = 100 // prp_vip.vip_vi.vi_stat.vst_mode (uint16)
 	offRegionIno     = 104 // prp_vip.vip_vi.vi_stat.vst_ino (uint64)
 	offRegionPath    = 248 // prp_vip.vip_path
 
@@ -358,6 +360,54 @@ func executableFile(pid int, path string) (id fileKey, ok bool) {
 		addr = next
 	}
 	return fileKey{}, false
+}
+
+// programRegion is what the kernel says of the first region mapped in pid, which
+// is the program's own: of the file it runs, renamed, replaced or deleted since
+// as it may be. Only the process's owner and root may read it.
+func programRegion(pid int) ([]byte, error) {
+	buf := make([]byte, sizeofRegionWithPathInfo)
+	n, err := procInfo(procInfoCallPIDInfo, pid, procPIDRegionPathInfo, 0, buf)
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, err
+	}
+	if err != nil || n < len(buf) {
+		return nil, fs.ErrNotExist
+	}
+	return buf, nil
+}
+
+// mappedExecutable is the last path of the file pid runs, with its device and
+// inode, for one proc_pidpath can't name as it was deleted. It is "" when the
+// kernel has none either, as on a disk that was ejected by force: the regions
+// that follow are named, but they are dyld's and the libraries'.
+func mappedExecutable(pid int) (path string, id fileKey) {
+	buf, err := programRegion(pid)
+	if err != nil {
+		return "", fileKey{}
+	}
+	id = fileKey{uint64(le.Uint32(buf[offRegionDev:])), le.Uint64(buf[offRegionIno:])}
+	return cString(buf[offRegionPath : offRegionPath+maxPathLen]), id
+}
+
+// ExeMode is the mode of the file pid runs itself (see programRegion).
+func ExeMode(pid int) (fs.FileMode, error) {
+	buf, err := programRegion(pid)
+	if err != nil {
+		return 0, err
+	}
+	if le.Uint64(buf[offRegionIno:]) == 0 {
+		return 0, fs.ErrNotExist
+	}
+	m := uint32(le.Uint16(buf[offRegionMode:]))
+	mode := fs.FileMode(m & 0o777)
+	if m&syscall.S_ISUID != 0 {
+		mode |= fs.ModeSetuid
+	}
+	if m&syscall.S_ISGID != 0 {
+		mode |= fs.ModeSetgid
+	}
+	return mode, nil
 }
 
 func cString(b []byte) string {

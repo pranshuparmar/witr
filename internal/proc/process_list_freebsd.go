@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	"time"
-
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -64,7 +62,7 @@ func ListProcesses() ([]model.Process, error) {
 
 		// lstart format: "Mon Jan 1 12:00:00 2024" (5 fields)
 		timeStr := strings.Join(fields[3:8], " ")
-		started, _ := time.Parse("Mon Jan 2 15:04:05 2006", timeStr)
+		started := parseLstart(timeStr)
 
 		cpu, _ := strconv.ParseFloat(fields[8], 64)
 		rss, _ := strconv.ParseUint(fields[9], 10, 64)

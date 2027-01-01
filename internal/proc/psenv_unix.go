@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
@@ -64,6 +65,17 @@ func cpuTimeSeconds(s string) float64 {
 		total = total*60 + v
 	}
 	return days*86400 + total
+}
+
+// parseLstart reads the start time ps prints ("Thu Jan 2 10:26:00 2025", its
+// blanks joined), which is in UTC, as buildEnvForPS has it. It is given in
+// local time, as every other time witr shows.
+func parseLstart(s string) time.Time {
+	t, err := time.Parse("Mon Jan 2 15:04:05 2006", s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.Local()
 }
 
 // toolCommand is exec.Command for ps or lsof, in buildEnvForPS's environment.

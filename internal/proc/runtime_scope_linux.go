@@ -24,8 +24,8 @@ var commandState = func(pid string) (program, cgroup string) {
 	return program, string(data)
 }
 
-// procUID is the user a process runs as, or -1.
-func procUID(pid string) int64 {
+// procUID is the user a process runs as, or -1; a variable for tests.
+var procUID = func(pid string) int64 {
 	if info, err := os.Stat("/proc/" + pid); err == nil {
 		if st, ok := info.Sys().(*syscall.Stat_t); ok {
 			return int64(st.Uid)

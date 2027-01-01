@@ -68,6 +68,7 @@ type ContainerTarget struct {
 var (
 	listAll            = procpkg.ListAll
 	startedAt          = processStart
+	ownPID             = os.Getpid
 	analyze            = AnalyzePID
 	containerProcesses = procpkg.ContainerProcesses
 	gone               = procpkg.Gone
@@ -236,7 +237,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 	}
 	snap.Notes = append(snap.Notes, unmatchableNotes(cfg.Filter, list, owners)...)
 	if err := socketsUnread(0); err != nil {
-		snap.Notes = append(snap.Notes, fmt.Sprintf("the processes' sockets couldn't be read (sockstat: %v), so --listening may miss some", err))
+		snap.Notes = append(snap.Notes, fmt.Sprintf("the processes' sockets couldn't all be read (%v), so --listening may miss some", err))
 	}
 	if unknownOwners > 0 {
 		snap.Notes = append(snap.Notes, unknownOwnersNote(unknownOwners))
@@ -380,7 +381,7 @@ func hiddenContainer(c ContainerTarget) model.SnapshotError {
 // witr can read what it started, but not a protected process without
 // elevation.
 func ownProcesses(list []model.Process, parents map[int]int) map[int]bool {
-	self := os.Getpid()
+	self := ownPID()
 	var selfStart time.Time
 	ours := map[int]bool{self: true}
 	var mine func(pid int) bool

@@ -123,7 +123,6 @@ class App {
   viewSetWorld(w) { this.map.setWorld(w); this.tree.setWorld(w); }
   viewHighlight(pids) { this.resetLegendUI(); this.map.highlightPids(pids); this.tree.highlightPids(pids); }
   viewClear() { this.resetLegendUI(); this.map.clearHighlight(); this.tree.clearHighlight(); }
-  viewRemove(pid) { this.map.removeProcess(pid); this.tree.setWorld(this.currentWorld()); }
 
   // ---- constellation legend (click a category to light up its nodes) ------
 

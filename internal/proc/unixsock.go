@@ -25,7 +25,11 @@ type socketMatcher struct {
 }
 
 func newSocketMatcher(path string) (*socketMatcher, error) {
-	if there, theirs := OnOthersMount(path); theirs {
+	there, theirs, err := OnOthersMount(path)
+	if err != nil {
+		return nil, err
+	}
+	if theirs {
 		return &socketMatcher{
 			names: map[string]bool{path: true, there: true},
 			bases: map[string]bool{filepath.Base(path): true, filepath.Base(there): true},

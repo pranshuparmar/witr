@@ -65,6 +65,8 @@ func ResolveFile(path string) ([]int, error) {
 		return nil, fmt.Errorf("can't tell which process holds %s: Windows can't reach that network folder", abs)
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, NotFound("file %s does not exist", abs)
+	case errors.Is(err, windows.ERROR_INVALID_NAME):
+		return nil, fmt.Errorf("invalid file: Windows allows no file called %s", abs)
 	case err == nil && fi.IsDir():
 		return nil, fmt.Errorf("invalid file: %s is a folder, and Windows tells only which process holds a file", abs)
 	}

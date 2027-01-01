@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -21,10 +20,11 @@ import (
 // processes that inherited it), so a forking server is its master and not
 // its workers (socketOwners).
 func ResolvePort(port int) ([]int, error) {
-	holders := portHolders(port)
+	holders, silent := socketHolders(port)
 	if len(holders) == 0 {
-		// Other users' sockets, which lsof doesn't show without root.
-		return resolvePortSocketTable(port)
+		// Other users' sockets, which lsof doesn't show without root, or all when
+		// it didn't answer.
+		return resolvePortSocketTable(port, silent)
 	}
 	return socketOwners(holders, parentPID), nil
 }
@@ -32,30 +32,47 @@ func ResolvePort(port int) ([]int, error) {
 // portHolders are the processes holding each of port's sockets, as lsof
 // shows them.
 func portHolders(port int) map[string][]int {
-	holders := make(map[string][]int)
-	lsof := func(args ...string) {
+	holders, _ := socketHolders(port)
+	return holders
+}
+
+// socketHolders is portHolders, with procpkg.ErrLsofSilent when lsof didn't
+// answer: there may be others then.
+func socketHolders(port int) (holders map[string][]int, silent error) {
+	holders = make(map[string][]int)
+	ask := func(args ...string) {
 		args = append(args, "-n", "-P", "-F", "pdn")
-		if out, err := sysbin.Command("lsof", args...).Output(); err == nil {
+		out, err := lsof(args...)
+		switch {
+		case err == nil:
 			addLocalHolders(holders, args[1], string(out), port)
+		case errors.Is(err, procpkg.ErrLsofSilent):
+			silent = err
 		}
 	}
 
-	lsof("-i", fmt.Sprintf("TCP:%d", port), "-s", "TCP:LISTEN")
+	ask("-i", fmt.Sprintf("TCP:%d", port), "-s", "TCP:LISTEN")
 	// UDP sockets bound to the port. lsof -i UDP:<port> also matches a socket
 	// connected *to* the port, such as a browser's QUIC connection to 443, so
 	// only sockets whose local end is the port count.
-	lsof("-i", fmt.Sprintf("UDP:%d", port))
+	ask("-i", fmt.Sprintf("UDP:%d", port))
 
 	if len(holders) == 0 {
 		// Fallback: processes with a TCP connection from this port. A
 		// connection to the port on another machine doesn't count.
-		lsof("-i", fmt.Sprintf("TCP:%d", port))
+		ask("-i", fmt.Sprintf("TCP:%d", port))
 	}
 
 	dropLaunchdHolder(holders)
 	dropPassers(holders, passesSocket)
-	return holders
+	return holders, silent
 }
+
+// lsof is procpkg.Lsof and socketTable procpkg.SocketTable; variables for tests.
+var (
+	lsof        = procpkg.Lsof
+	socketTable = procpkg.SocketTable
+)
 
 // parentPID is procpkg.ParentPID; a variable for tests.
 var parentPID = procpkg.ParentPID
@@ -122,8 +139,13 @@ func dropLaunchd(pids map[int]bool) {
 	}
 }
 
-func resolvePortSocketTable(port int) ([]int, error) {
-	pids, err := socketPortPIDs(procpkg.SocketTable(), port)
+// resolvePortSocketTable finds the processes behind port in the kernel's socket
+// table, for a port lsof shows none of, or about which it was silent.
+func resolvePortSocketTable(port int, silent error) ([]int, error) {
+	pids, err := socketPortPIDs(socketTable(), port)
+	if err != nil && silent != nil && (errors.Is(err, ErrSocketOwnerUnknown) || socketTableHidden()) {
+		return nil, fmt.Errorf("can't tell which process holds port %d: %w", port, silent)
+	}
 	return pids, hiddenPortError(err, port, os.Geteuid() != 0 && socketTableHidden())
 }
 

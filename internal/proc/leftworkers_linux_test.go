@@ -195,7 +195,11 @@ func TestStackStart(t *testing.T) {
 	if own == "" || !strings.Contains(string(stat), " "+own+" ") {
 		t.Errorf("own stack %q isn't in %s", own, stat)
 	}
-	if child := stackStart(c.Process.Pid); child == "" || child == own {
+	child := stackStart(c.Process.Pid)
+	for end := time.Now().Add(5 * time.Second); child == "" && time.Now().Before(end); child = stackStart(c.Process.Pid) {
+		time.Sleep(time.Millisecond) // the kernel is still loading the program
+	}
+	if child == "" || child == own {
 		t.Errorf("a program just run has the stack address %q, its parent %q", child, own)
 	}
 }

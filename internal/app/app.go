@@ -1510,6 +1510,9 @@ func classifyError(err error) int {
 // may quote t's value, such as a file named "permission denied", so the words
 // are looked for only in the rest of it.
 func classifyLookupError(err error, t model.Target) int {
+	if errors.Is(err, procpkg.ErrDiskSilent) {
+		return ExitInternalError // without AbsPath, which would wait for the disk again
+	}
 	return classify(err, withoutValue(err.Error(), t))
 }
 

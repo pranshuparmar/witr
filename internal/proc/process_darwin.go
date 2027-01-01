@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
 	"github.com/pranshuparmar/witr/internal/sysbin"
@@ -37,7 +36,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	uid, _ := strconv.Atoi(fields[2])
 
 	lstartStr := strings.Join(fields[3:8], " ")
-	startedAt, _ := time.Parse("Mon Jan 2 15:04:05 2006", lstartStr)
+	startedAt := parseLstart(lstartStr)
 
 	state := fields[8]
 
@@ -58,10 +57,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	// root, a process the kernel gives no environment for (a zombie, a
 	// protected system process) has none to show.
 	envUnreadable := (envErr != nil || len(env) == 0) && uid != os.Geteuid() && os.Geteuid() != 0
-	// The kernel names the working directory and the executable as they are;
-	// lsof escapes what it can't print ("\xe2\x80\xae" for U+202E), so it's
-	// only the fallback for a deleted executable, which proc_pidpath no
-	// longer names.
+	// The kernel names the working directory and the executable as they are,
+	// where lsof escapes what it can't print ("\xe2\x80\xae" for U+202E).
 	cwd, cwdID, cwdKnown := workingDirFile(pid)
 	if cwd == "" {
 		cwd = "unknown"
@@ -69,9 +66,9 @@ func ReadProcess(pid int) (model.Process, error) {
 	binPath := executablePath(pid, make([]byte, procPIDPathInfoMaxSize))
 	exeDeleted := false
 	if binPath == "" {
-		lsofBin := lsofExecutable(pid)
-		binPath = unescapeLsof(lsofBin)
-		exeDeleted = executableDeleted(lsofBin)
+		var id fileKey
+		binPath, id = mappedExecutable(pid)
+		exeDeleted = binPath != "" && fileGone(binPath, id, true)
 	} else if id, ok := executableFile(pid, binPath); ok {
 		exeDeleted = fileGone(binPath, id, true)
 	}
@@ -109,8 +106,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	}
 
 	// Display name resolution order:
-	//   1. filepath.Base(binPath) — the executable's path (proc_pidpath, else
-	//      lsof's txt line), so spaces in .app bundle paths are preserved.
+	//   1. filepath.Base(binPath) — the executable's path, so spaces in .app
+	//      bundle paths are preserved.
 	//   2. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
 	//   3. extractExecutableName(cmdline) — last resort. The command line joins
 	//      argv with single spaces and does not quote paths, so this can
@@ -246,54 +243,6 @@ func fileGone(path string, id fileKey, known bool) bool {
 	return known && id.ino != 0 && ok && (fileKey{uint64(uint32(st.Dev)), st.Ino}) != id
 }
 
-// executableDeleted reports whether the executable lsof names for a process
-// no longer exists. A path lsof had to escape ("\t", "^[", "\xNN" for
-// characters it can't print) isn't the file's real name, so only a path
-// printed as is can be reported deleted: a false "deleted binary" warning
-// reads like an attack.
-func executableDeleted(printed string) bool {
-	return printed != "" && unescapeLsof(printed) == printed && !pathExists(printed)
-}
-
-func pathExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil || !os.IsNotExist(err)
-}
-
-// unescapeLsof undoes lsof's escapes for unprintable characters in a name:
-// \b \f \n \r \t, \xNN, and ^X for other control characters (^? for DEL).
-func unescapeLsof(s string) string {
-	if !strings.ContainsAny(s, "\\^") {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == '\\' && i+1 < len(s) && strings.IndexByte("bfnrt", s[i+1]) >= 0:
-			b.WriteByte("\b\f\n\r\t"[strings.IndexByte("bfnrt", s[i+1])])
-			i++
-		case c == '\\' && i+3 < len(s) && s[i+1] == 'x' && isHex(s[i+2]) && isHex(s[i+3]):
-			v, _ := strconv.ParseUint(s[i+2:i+4], 16, 8)
-			b.WriteByte(byte(v))
-			i += 3
-		case c == '^' && i+1 < len(s) && s[i+1] >= '@' && s[i+1] <= '_':
-			b.WriteByte(s[i+1] - '@')
-			i++
-		case c == '^' && i+1 < len(s) && s[i+1] == '?':
-			b.WriteByte(0x7f)
-			i++
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
-}
-
-func isHex(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
 // processRow returns pid's psProcessFormat row: from the run's table, or from
 // its own ps call.
 func processRow(pid int) (string, error) {
@@ -365,21 +314,6 @@ func processComm(pid int) string {
 		return ""
 	}
 	return string(out)
-}
-
-// lsofExecutable returns the executable lsof names for a process, its first
-// txt mapping, as lsof prints it, or "".
-func lsofExecutable(pid int) string {
-	if t := prefetched(); t != nil && t.bins != nil && t.asked[pid] {
-		return t.bins[pid]
-	}
-	// lsof may exit non-zero when it can't read a descriptor, but still print
-	// the rest: salvage stdout when there is some.
-	out, err := toolCommand("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "txt", "-F", "n").Output()
-	if err != nil && len(out) == 0 {
-		return ""
-	}
-	return parseLsofTxt(string(out))[pid]
 }
 
 // detectLaunchdService returns the label of the launchd job pid runs as, as

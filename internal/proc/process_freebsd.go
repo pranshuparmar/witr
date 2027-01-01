@@ -8,7 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -215,25 +214,6 @@ func getCwdAndBinaryPath(pid int) (cwd, binPath string, exeErr error) {
 	}
 	binPath, exeErr = kernelExe(pid)
 	return cwd, binPath, exeErr
-}
-
-func parseLstart(lstartStr string) time.Time {
-	if lstartStr == "" {
-		return time.Time{}
-	}
-	// FreeBSD lstart format with LC_ALL=C: "Thu Jan  2 10:26:00 2025"
-	// strings.Fields collapses double spaces, so try the standard format.
-	formats := []string{
-		"Mon Jan 2 15:04:05 2006",
-		"Mon Jan  2 15:04:05 2006",
-		"Mon Jan 02 15:04:05 2006",
-	}
-	for _, format := range formats {
-		if t, err := time.Parse(format, lstartStr); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
 }
 
 // getEnvironment reads a process's environment from the kernel

@@ -16,21 +16,6 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// lsof is asked only for an executable proc_pidpath can't name; its first
-// txt mapping is the executable.
-func TestLsofExecutable(t *testing.T) {
-	binPath := filepath.Join(t.TempDir(), "fakebin")
-	lsofScript := filepath.Join(t.TempDir(), "lsof")
-	script := fmt.Sprintf("#!/bin/sh\nprintf 'p123\\nftxt\\nn%s\\nftxt\\nn/usr/lib/dyld\\n'", binPath)
-	if err := os.WriteFile(lsofScript, []byte(script), 0o755); err != nil {
-		t.Fatalf("write lsof script: %v", err)
-	}
-	useFakeTool(t, "lsof", lsofScript)
-	if got := lsofExecutable(123); got != binPath {
-		t.Fatalf("lsofExecutable(123) = %q, want %q", got, binPath)
-	}
-}
-
 // The working directory comes from the kernel as it is: lsof wrote what it
 // couldn't print (a tab, an RLM, a flag's tag characters) as \xNN text. One
 // removed afterwards keeps its path and reads as deleted.
@@ -67,48 +52,6 @@ func TestReadProcessWorkingDirAsIs(t *testing.T) {
 	}
 	if got := workingDir(os.Getpid()); got == "" {
 		t.Error("workingDir of witr's own process is empty")
-	}
-}
-
-func TestUnescapeLsof(t *testing.T) {
-	for printed, want := range map[string]string{
-		"/usr/sbin/cron":             "/usr/sbin/cron",
-		`/tmp/a\tb`:                  "/tmp/a\tb",
-		`/tmp/line\nbreak`:           "/tmp/line\nbreak",
-		"/tmp/esc^[[31m":             "/tmp/esc\x1b[31m",
-		`/tmp/caf\xc3\xa9`:           "/tmp/café",
-		"/tmp/del^?":                 "/tmp/del\x7f",
-		`/tmp/not\qan escape^`:       `/tmp/not\qan escape^`,
-		"/Applications/A^B Tool.app": "/Applications/A\x02 Tool.app",
-	} {
-		if got := unescapeLsof(printed); got != want {
-			t.Errorf("unescapeLsof(%q) = %q, want %q", printed, got, want)
-		}
-	}
-}
-
-// An executable is reported deleted only when lsof printed its path as is
-// and nothing is there: a path lsof escaped isn't the file's real name.
-func TestExecutableDeleted(t *testing.T) {
-	dir := t.TempDir()
-	tabbed := filepath.Join(dir, "with\ttab")
-	if err := os.WriteFile(tabbed, nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cases := []struct {
-		printed string
-		want    bool
-	}{
-		{"", false},
-		{tabbed, false},
-		{filepath.Join(dir, `with\ttab`), false},
-		{filepath.Join(dir, `gone\ttoo`), false},
-		{filepath.Join(dir, "gone"), true},
-	}
-	for _, tc := range cases {
-		if got := executableDeleted(tc.printed); got != tc.want {
-			t.Errorf("executableDeleted(%q) = %v, want %v", tc.printed, got, tc.want)
-		}
 	}
 }
 

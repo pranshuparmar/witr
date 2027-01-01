@@ -12,6 +12,7 @@ var Locations = map[string]string{
 	"service":  "/usr/sbin/service",
 	"sockstat": "/usr/bin/sockstat",
 	"netstat":  "/usr/bin/netstat",
+	"test":     "/bin/test",
 }
 
 // Fixed reports whether name runs from its fixed place in the base system

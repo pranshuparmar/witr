@@ -84,6 +84,6 @@ witr all [process name...] [flags]
 | 2 | Not found: the names, --pid, --port, --file or --container match no process |
 | 3 | Permission denied: a matching process may be hidden from you, a container runtime refuses you, or the process list can't be read (retry with sudo) |
 | 4 | Invalid input: bad arguments |
-| 5 | Internal error: the process list couldn't be read, or a container runtime didn't answer in time |
+| 5 | Internal error: the process list couldn't be read, or a container runtime, or macOS's lsof, didn't answer in time |
 
 Processes witr couldn't read are listed at the end of the output (Errors in JSON) and don't change the exit code.

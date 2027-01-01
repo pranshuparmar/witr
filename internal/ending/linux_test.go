@@ -206,6 +206,47 @@ func TestManagersIn(t *testing.T) {
 	}
 }
 
+// What one answer lacks is said in that one and in no later one: an earlier
+// question that had to do without the journal says nothing about this one.
+func TestNotesOfOneAnswer(t *testing.T) {
+	oldJournal, oldManagers := journalctl, userManagers
+	t.Cleanup(func() {
+		journalctl, userManagers = oldJournal, oldManagers
+		journalSlow.Store(false)
+		systemdSlow.Store(false)
+	})
+	journalctl = func(ctx context.Context, _ ...string) *exec.Cmd { return exec.CommandContext(ctx, "true") }
+	more := false
+	userManagers = func() ([]int, bool) { return nil, more }
+	has := func(word string) bool {
+		notes := systemEndings(search{name: "witr-no-such-name"}).notes
+		return slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, word) })
+	}
+
+	if has("systemd didn't answer") {
+		t.Skip("systemd doesn't answer here")
+	}
+	journalSlow.Store(true)
+	systemdSlow.Store(true)
+	if has("systemd didn't answer about") {
+		t.Error("an earlier question's silent systemd is told again")
+	}
+	journalSlow.Store(true)
+	if has("took too long") {
+		t.Error("an earlier question's slow journal is told again")
+	}
+
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		t.Skip("no systemd, so no users' service managers")
+	}
+	if has("users' own services") {
+		t.Error("nobody's services were left out")
+	}
+	if more = true; !has("Only 8 users' own services") {
+		t.Error("the answer should say that more users have services")
+	}
+}
+
 // The kernel names the thread that crashed; the service that it ended has told
 // of it already.
 func TestThreadOfAService(t *testing.T) {

@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -19,7 +20,13 @@ func TestOthersMounts(t *testing.T) {
 93 22 259:5 / /mnt/win rw,relatime - fuseblk /dev/sdb1 rw,user_id=0,group_id=0,blksize=4096
 94 22 0:48 / /sys/fs/fuse/connections rw - fusectl fusectl rw
 95 22 0:49 / /mnt/fuse rw - ext4 fuse rw
+96 22 0:50 / /net/home rw,relatime shared:4 - nfs4 nas:/home rw,vers=4.2,hard
+97 22 0:51 / /mnt/share rw - cifs //nas/share rw,username=ann
+98 22 0:52 / /proc/fs/nfsd rw - nfsd nfsd rw
 `
+	if got := networkMounts(mountinfo); !slices.Equal(got, []string{"/net/home", "/mnt/share"}) {
+		t.Errorf("of the network: %q", got)
+	}
 	if got := othersMounts(mountinfo, 1002); !slices.Equal(got, []string{"/home/ann/my disk"}) {
 		t.Errorf("as bob: got %q", got)
 	}
@@ -42,8 +49,8 @@ func othersDisk(t *testing.T, dir string) {
 		return oldPoints, oldRead
 	}
 	points, read := set([]string{dir}, time.Now().Add(time.Hour))
-	silent := ownView.silent
-	t.Cleanup(func() { set(points, read); ownView.silent = silent })
+	silent, network := ownView.silent, ownView.network
+	t.Cleanup(func() { set(points, read); ownView.silent, ownView.network = silent, network })
 }
 
 // Where a user's disk doesn't answer, looking for what a name may be a path of
@@ -181,7 +188,7 @@ func TestOnOthersMount(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if there, theirs := OnOthersMount(filepath.Join(disk, "file")); theirs {
+	if there, theirs, _ := OnOthersMount(filepath.Join(disk, "file")); theirs {
 		t.Errorf("no such disk: got %q", there)
 	}
 	othersDisk(t, disk)
@@ -191,7 +198,7 @@ func TestOnOthersMount(t *testing.T) {
 		if want != "" {
 			want = filepath.Join(root, want)
 		}
-		if there, theirs := OnOthersMount(root + "/" + path); there != want || theirs != (want != "") {
+		if there, theirs, _ := OnOthersMount(root + "/" + path); there != want || theirs != (want != "") {
 			t.Errorf("OnOthersMount(%s) = %q, %v; want %q", path, there, theirs, want)
 		}
 	}
@@ -256,5 +263,50 @@ func TestUnixSocketHoldersOthersDisk(t *testing.T) {
 	}
 	if pids, err := UnixSocketHolders(bound); err != nil || !slices.Contains(pids, os.Getpid()) {
 		t.Errorf("the socket on the disk: %v, %v; want this process", pids, err)
+	}
+}
+
+// A process can work in a folder on a network disk that is gone. Any look at it,
+// for a repository say, would hang for good, so nothing there is looked at, and
+// the disk is waited for once.
+func TestGoneNetworkDisk(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, repo := filepath.Join(root, "disk"), filepath.Join(root, "disk", "repo")
+	mustMkdir(t, filepath.Join(repo, ".git"))
+	if err := os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	othersDisk(t, filepath.Join(root, "theirs")) // with one of those, links are followed
+	ownView.silent, ownView.network = nil, []string{disk}
+	if name, branch, _ := detectGitInfo(link); name != "link" || branch != "main" {
+		t.Errorf("while it answers: %q, %q", name, branch)
+	}
+
+	started := fakeTest(t, "case $2 in '"+disk+"'*|'"+link+"'*) exec sleep 60;; esac\n")
+	start := time.Now()
+	for _, dir := range []string{repo, link, disk} {
+		if name, _, _ := detectGitInfo(dir); name != "" || MayLook(filepath.Join(dir, "x")) {
+			t.Errorf("%s was looked at", dir)
+		}
+	}
+	ownView.silent = []string{filepath.Join(root, "fuse")}
+	if !MayLook(root) || OnSilentMount(root) || !OnSilentMount(repo) {
+		t.Error("only what is on that disk is left alone")
+	}
+	if took := time.Since(start); took > 2*lookWait || started() != 1 {
+		t.Errorf("waited %v, asked %d times", took, started())
+	}
+	looks.Lock()
+	looks.silent[disk] = silence{time.Now(), DiskWait}
+	looks.Unlock()
+	if there, theirs, err := OnOthersMount(link); !errors.Is(err, ErrDiskSilent) || theirs {
+		t.Errorf("OnOthersMount = %q, %v, %v", there, theirs, err)
 	}
 }

@@ -47,14 +47,17 @@ func SocketsUnread(pid int) error {
 	err := openPortsCacheErr
 	openPortsCacheMu.Unlock()
 	jails := (*JailSocketsError)(nil)
+	if err == nil {
+		return nil
+	}
 	if !errors.As(err, &jails) {
-		return err
+		return fmt.Errorf("sockstat: %w", err)
 	}
 	if pid == 0 {
-		return fmt.Errorf("jail %s: %w", strings.Join(jails.Jails, ", "), jails.Err)
+		return fmt.Errorf("sockstat: jail %s: %w", strings.Join(jails.Jails, ", "), jails.Err)
 	}
 	if jid, ok := kernelJID(pid); ok && slices.Contains(jails.Jails, strconv.Itoa(jid)) {
-		return jails.Err
+		return fmt.Errorf("sockstat: %w", jails.Err)
 	}
 	return nil
 }

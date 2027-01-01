@@ -131,7 +131,7 @@ func (m *MainModel) scanDone(t tab, n int, listed bool) bool {
 }
 
 // portListMsg is the Ports tab's list as scan n read it, or the error the
-// scan ended with.
+// scan ended with. A list next to an error may lack some.
 type portListMsg struct {
 	scan  int
 	ports []model.OpenPort
@@ -173,11 +173,10 @@ type lockListMsg struct {
 func refreshLocks(n int, all bool, file fileTarget) tea.Cmd {
 	return func() tea.Msg {
 		locks := proc.ListLockedFiles()
-		note := proc.LockNote()
 		if all {
 			locks = mergeLocksAndOpenFiles(locks, proc.ListAllOpenFiles())
 		}
-		msg := lockListMsg{scan: n, all: all, locks: locks, note: note}
+		msg := lockListMsg{scan: n, all: all, locks: locks, note: proc.LockNote()}
 		if file.arg != "" {
 			var err error
 			if msg.holders, err = fileHolders(file, locks, all); err != nil {

@@ -152,12 +152,12 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	}
 
 	warnings, notes := source.Warnings(ancestry, restartCount, src.Type), source.Notes(ancestry, src.Type)
-	if err := socketsUnread(cfg.PID); err != nil {
-		notes = append(notes, fmt.Sprintf("sockets missing (sockstat: %v)", err))
-	}
 	clues := source.Clues(ancestry, src)
 	if heldForJob {
 		warnings, notes, clues = nil, socketNotes(notes), nil
+	}
+	if err := socketsUnread(cfg.PID); err != nil {
+		notes = append(notes, fmt.Sprintf("sockets may be missing (%v)", err))
 	}
 	var login *model.SSHLogin
 	if !cfg.SkipLogin {

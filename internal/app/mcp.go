@@ -441,7 +441,7 @@ func mcpExplain(args toolArgs) toolAnswer {
 		}
 	default:
 		answer.Outcome = outcomeFailed
-		answer.Advice = "If a container runtime didn't answer in time, trying again may help."
+		answer.Advice = "If a container runtime or lsof didn't answer in time, trying again may help."
 	}
 	if t.Type == model.TargetName && !flags.exact {
 		answer.advise(nameAdvice(t.Value, answer.Report))

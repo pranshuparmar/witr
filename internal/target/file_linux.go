@@ -21,28 +21,40 @@ import (
 //
 // A file on another user's FUSE file system goes by its name alone: witr could
 // hang for good if it looked at the file (see procpkg.MayLook). So a holder that
-// has it open under another name of its own (a hard link) isn't found.
+// has it open under another name of its own (a hard link) isn't found. The same
+// goes for a file whose disk doesn't answer, such as a network disk that is gone.
 func ResolveFile(path string) ([]int, error) {
-	absPath, err := procpkg.AbsPath(path)
+	absPath, err := procpkg.KernelPath(path)
 	if err != nil {
 		return nil, err
 	}
 
-	realPath, theirs := onOthersMount(absPath)
-	if theirs {
+	realPath, byName, err := onOthersMount(absPath)
+	silent := err != nil || !byName && !diskAnswers(absPath)
+	if silent {
+		realPath = absPath
+	}
+	if byName || silent {
 		want, ok := wantedByName(realPath)
 		pids, err := fileHolders(realPath, absPath, want, ok)
-		if err == nil && len(pids) == 0 {
-			pids, _ = procpkg.UnixSocketHolders(absPath)
+		if err == nil && len(pids) == 0 && !silent {
+			pids, _ = unixSocketHolders(absPath)
 		}
-		if err == nil && len(pids) == 0 {
+		switch {
+		case err != nil || len(pids) > 0:
+		case silent:
+			err = silentDisk(absPath)
+		default:
 			err = noHolderByName(absPath)
 		}
 		return pids, err
 	}
 
+	if absPath, err = procpkg.AbsPath(path); err != nil {
+		return nil, err
+	}
 	if fi, err := os.Stat(absPath); err == nil && fi.Mode()&fs.ModeSocket != 0 {
-		pids, err := procpkg.UnixSocketHolders(absPath)
+		pids, err := unixSocketHolders(absPath)
 		if err != nil || len(pids) == 0 {
 			return nil, noHolderError(absPath)
 		}
@@ -61,8 +73,12 @@ func ResolveFile(path string) ([]int, error) {
 	return pids, err
 }
 
-// onOthersMount is a variable for tests.
-var onOthersMount = procpkg.OnOthersMount
+// onOthersMount and unixSocketHolders, which looks at the file, are variables for
+// tests.
+var (
+	onOthersMount     = procpkg.OnOthersMount
+	unixSocketHolders = procpkg.UnixSocketHolders
+)
 
 // noHolderByName is noHolderError for a file that only its name was looked for:
 // it's on another user's FUSE disk, which may never answer.

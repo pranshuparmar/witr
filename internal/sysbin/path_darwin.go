@@ -14,4 +14,5 @@ var Locations = map[string]string{
 	"pmset":     "/usr/bin/pmset",
 	"log":       "/usr/bin/log",
 	"plutil":    "/usr/bin/plutil",
+	"test":      "/bin/test",
 }

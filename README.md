@@ -1479,7 +1479,7 @@ It takes no names: `witr <name>` explains one thing that isn't running in full. 
 | 2 | Not found: no matching process, service or container (a word that is only mentioned on a command line is no match), or none you may see (the message then says so) |
 | 3 | Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo; see [9.2](#92-permissions-note)) |
 | 4 | Invalid input: bad arguments, or several separate programs match equally well |
-| 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
+| 5 | Internal error: an unexpected failure occurred, or a container runtime, or macOS's lsof, didn't answer in time |
 | 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why) |
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).

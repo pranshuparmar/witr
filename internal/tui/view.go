@@ -251,6 +251,9 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	if m.activeTab == tabLocks && m.lockNote != "" {
 		aboveFooter = m.renderNote(m.lockNote)
 	}
+	if m.activeTab == tabPorts && m.portNote != "" {
+		aboveFooter = m.renderNote(m.portNote)
+	}
 	if note := m.downNote(); m.activeTab == tabDown && note != "" {
 		aboveFooter = m.renderNote(note)
 	}

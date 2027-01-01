@@ -162,6 +162,9 @@ func TestUnreachableNetworkFile(t *testing.T) {
 			t.Errorf("%s: %v", path, err)
 		}
 	}
+	if _, err := ResolveFile(`C:\witr?.txt`); err == nil || !strings.HasPrefix(err.Error(), "invalid file: ") {
+		t.Errorf("a name that Windows doesn't allow: %v", err)
+	}
 	missing := filepath.Join(t.TempDir(), "a.txt")
 	if _, err := ResolveFile(missing); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a file that isn't there: %v", err)

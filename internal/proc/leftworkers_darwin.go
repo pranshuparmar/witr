@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,8 +14,8 @@ import (
 
 // listenerHolders tells which of pids hold a listening TCP or UDP socket that
 // p holds, and which can't be read. launchd is neither: its own sockets need
-// root to read, and forkedBelow answers for it without them. A variable for
-// tests.
+// root to read, and forkedBelow answers for it without them. When lsof doesn't
+// answer, none can be read. A variable for tests.
 var listenerHolders = func(p model.Process, pids []int) (holders, unknown []int) {
 	all := []int{p.PID}
 	for _, pid := range pids {
@@ -22,7 +23,11 @@ var listenerHolders = func(p model.Process, pids []int) (holders, unknown []int)
 			all = append(all, pid)
 		}
 	}
-	for _, group := range listenersOf(all) {
+	sockets, err := listenersOf(all)
+	if err != nil {
+		return nil, pids
+	}
+	for _, group := range sockets {
 		if !slices.Contains(group, p.PID) {
 			continue
 		}
@@ -38,26 +43,37 @@ var listenerHolders = func(p model.Process, pids []int) (holders, unknown []int)
 // listenersOf is the listening TCP and UDP sockets of pids, each with those
 // that hold it. A run asks once for the workers of one server, which each ask
 // about all of them.
-func listenersOf(pids []int) map[string][]int {
+func listenersOf(pids []int) (map[string][]int, error) {
 	slices.Sort(pids)
 	list := make([]string, len(pids))
 	for i, pid := range pids {
 		list[i] = strconv.Itoa(pid)
 	}
 	of := strings.Join(list, ",")
-	return knownListeners.Get(of, func() map[string][]int {
+	l := knownListeners.Get(of, func() listeners {
 		sockets := make(map[string][]int)
 		for _, which := range [][]string{{"-iTCP", "-sTCP:LISTEN"}, {"-iUDP"}} {
 			// lsof fails when one of the processes has no such socket, and
 			// still lists the others'.
-			out, _ := toolCommand("lsof", append([]string{"-a", "-p", of, "-n", "-P", "-F", "pfdn"}, which...)...).Output()
+			out, err := Lsof(append([]string{"-a", "-p", of, "-n", "-P", "-F", "pfdn"}, which...)...)
+			if errors.Is(err, ErrLsofSilent) {
+				return listeners{err: err}
+			}
 			addListeners(sockets, which[0], string(out))
 		}
-		return sockets
+		return listeners{sockets: sockets}
 	})
+	return l.sockets, l.err
 }
 
-var knownListeners batch.Memo[string, map[string][]int]
+// listeners are the processes of each listening socket, or why they aren't
+// known.
+type listeners struct {
+	sockets map[string][]int
+	err     error
+}
+
+var knownListeners batch.Memo[string, listeners]
 
 // addListeners adds the processes in `lsof -F pfdn` output to the sockets they
 // hold, keyed by the socket's kernel address (lsof's DEVICE). A socket with a

@@ -223,8 +223,11 @@ type MainModel struct {
 	locks              []*model.LockedFile
 	filteredLocks      []*model.LockedFile
 	lockNote           string // what the lock scan couldn't cover (macOS, FreeBSD)
+	portNote           string // why the Ports tab's list may lack some (macOS)
 	lockRows           int    // the Locks and Down tables' height without a note's extra lines
 	lockHeight         int    // the height the Locks table was last given
+	portRows           int    // the Ports tables' height without a note's extra lines
+	portHeight         int    // the height the Ports table was last given
 	downTable          table.Model
 	downInput          textInput
 	down               []model.Ending
@@ -641,8 +644,12 @@ func resolvedPath(path string) string {
 	if err != nil {
 		return path
 	}
-	if there, theirs := proc.OnOthersMount(abs); theirs {
+	there, theirs, err := proc.OnOthersMount(abs)
+	if theirs {
 		return there // looking further could hang
+	}
+	if err != nil || !proc.DiskAnswers(abs, proc.DiskWait) {
+		return abs
 	}
 	if real, err := filepath.EvalSymlinks(abs); err == nil {
 		return real
