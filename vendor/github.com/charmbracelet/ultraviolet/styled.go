@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"image/color"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/parser"
 )
 
 // StyledString is a string that can be decomposed into a series of styled
@@ -123,7 +125,8 @@ func passThrough[T []byte | string](seq T) bool {
 		!ansi.HasSosPrefix(seq) && !ansi.HasPmPrefix(seq) {
 		return false
 	}
-	return terminated(seq)
+	// The terminal can take a C1 character in it for its end, and run the rest.
+	return seq[0] == ansi.ESC && !hasC1(seq) && terminated(seq)
 }
 
 // terminated reports whether a string-type sequence ended with ST.
@@ -178,6 +181,11 @@ func printString[T []byte | string](
 	lastX, lastY := -1, -1 // last cell written, for folding in combining marks
 	var pending []byte     // pass-through sequences awaiting a cell to ride on
 	for len(str) > 0 {
+		if state == parser.GroundState && startsWithC1(str) {
+			// The decoder can join it to a rune that is cut off after it.
+			str = str[2:]
+			continue
+		}
 		seq, width, n, newState := decoder(str, state, p)
 		// The decoder's ASCII fast path doesn't check for trailing combining
 		// sequences, so re-decode as a full cluster when one starts here.
@@ -185,6 +193,14 @@ func printString[T []byte | string](
 		if n == 1 && seq[0] > 0x1f && seq[0] < 0x7f && len(str) > 1 && str[1] >= 0xc0 {
 			if cluster, cw := ansi.FirstGraphemeCluster(str, method); len(cluster) > 1 {
 				seq, width, n = cluster, cw, len(cluster)
+			}
+		}
+		if width > 0 || len(seq) > 0 && seq[0] >= 0xc0 {
+			// A rune that is cut off takes the rest of the string with it, which
+			// can hold a control character. That is decoded by itself.
+			if i := controlIn(seq); i > 0 {
+				seq, n = seq[:i], i
+				width = method.StringWidth(string(seq))
 			}
 		}
 		switch {
@@ -331,6 +347,162 @@ func printString[T []byte | string](
 	return lines
 }
 
+// startsWithC1 reports whether s starts with a C1 control character, U+0080 to
+// U+009F, encoded as UTF-8. Some terminals run these like the escape sequences
+// that they stand for, so none may reach the terminal.
+func startsWithC1[T []byte | string](s T) bool {
+	return len(s) >= 2 && s[0] == 0xc2 && s[1] >= 0x80 && s[1] < 0xa0
+}
+
+// controlIn returns the index of the first control character in s, or -1.
+func controlIn[T []byte | string](s T) int {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f || startsWithC1(s[i:]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// hasC1 reports whether s has a C1 control character anywhere.
+func hasC1[T []byte | string](s T) bool {
+	for i := range len(s) {
+		if startsWithC1(s[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// IndependentLine reports whether line, one line of a styled string, draws
+// the same on its own as it does in the whole string, as
+// [StyledString.Draw] draws it without wrapping, with the width method m,
+// provided the lines above it are independent too. A program that keeps what
+// it drew can then draw again only the lines that changed.
+//
+// A line is independent when it:
+//
+//   - is valid UTF-8, since a cut-off rune groups with what follows it;
+//   - carries no pass-through sequence, which rides on the next cell drawn,
+//     or with none after it on the last one, either of which may be on
+//     another line;
+//   - has no zero-width mark before its first character, which joins the
+//     last cell drawn on the line above;
+//   - unless it is the last line, as last says, leaves no style, hyperlink
+//     or sequence open for the line below.
+//
+// It reads line by the rules Draw draws by, so the two change together.
+func IndependentLine(m WidthMethod, line string, last bool) bool {
+	if !utf8.ValidString(line) {
+		return false
+	}
+
+	decode := ansi.DecodeSequenceWc[string]
+	if m == ansi.GraphemeWidth {
+		decode = ansi.DecodeSequence[string]
+	}
+	if plainLine(line, decode, last) {
+		return true
+	}
+
+	p := ansi.GetParser()
+	defer ansi.PutParser(p)
+
+	var style Style
+	var link Link
+	var state byte
+	var printed bool
+	for len(line) > 0 {
+		// Printable ASCII opens nothing: it is skipped a run at a time.
+		if state == parser.GroundState && line[0] >= 0x20 && line[0] < 0x7f {
+			n := 1
+			for n < len(line) && line[n] >= 0x20 && line[n] < 0x7f {
+				n++
+			}
+			line, printed = line[n:], true
+			continue
+		}
+		if state == parser.GroundState && startsWithC1(line) {
+			line = line[2:]
+			continue
+		}
+		seq, width, n, newState := decode(line, state, p)
+		switch {
+		case width > 0:
+			printed = true
+		case ansi.HasCsiPrefix(seq) && p.Command() == 'm':
+			ReadStyle(p.Params(), &style)
+		case ansi.HasOscPrefix(seq) && p.Command() == 8:
+			ReadLink(p.Data(), &link)
+		case ansi.HasApcPrefix(seq) || ansi.HasDcsPrefix(seq) || ansi.HasSosPrefix(seq) || ansi.HasPmPrefix(seq):
+			return false
+		case !printed && len(seq) > 0 && seq[0] >= 0xc0:
+			return false
+		}
+		state, line = newState, line[n:]
+	}
+	return last || state == parser.GroundState && style.IsZero() && link.IsZero()
+}
+
+// plainLine is a quick [IndependentLine] for the common line: one whose only
+// sequences are CSI sequences and hyperlinks, whose last style sequence is a
+// reset, whose last hyperlink, if any, closes one without params, and whose
+// first character is printed rather than a mark. It reports false for any
+// other line, which is then read in full.
+func plainLine(line string, decode func(string, byte, *ansi.Parser) (string, int, int, byte), last bool) bool {
+	first, reset, link := true, true, false
+	for len(line) > 0 {
+		i := strings.IndexByte(line, ansi.ESC)
+		if i != 0 && first {
+			first = false
+			if c := line[0]; c < 0x20 || c == ansi.DEL {
+				return false // a mark after a control still joins the line above
+			} else if _, width, _, _ := decode(line, parser.GroundState, nil); width == 0 {
+				return false
+			}
+		}
+		if i < 0 {
+			break
+		}
+
+		line = line[i+1:]
+		if strings.HasPrefix(line, "]8;") {
+			// A hyperlink, up to a BEL or an ST.
+			n := 1
+			for n < len(line) && line[n] >= 0x20 {
+				n++
+			}
+			link = line[:n] != "]8;;"
+			switch {
+			case n < len(line) && line[n] == ansi.BEL:
+				line = line[n+1:]
+			case strings.HasPrefix(line[n:], "\x1b\\"):
+				line = line[n+2:]
+			default:
+				return false
+			}
+			continue
+		}
+
+		// Parameter and intermediate bytes, then a final byte.
+		if len(line) == 0 || line[0] != '[' {
+			return false
+		}
+		n := 1
+		for n < len(line) && line[n] >= 0x20 && line[n] < 0x40 {
+			n++
+		}
+		if n == len(line) || line[n] < 0x40 || line[n] > 0x7e {
+			return false
+		}
+		if line[n] == 'm' {
+			reset = n == 1 || line[1:n] == "0"
+		}
+		line = line[n+1:]
+	}
+	return last || reset && !link
+}
+
 // ReadStyle reads a Select Graphic Rendition (SGR) escape sequences from a
 // list of parameters into pen.
 func ReadStyle(params ansi.Params, pen *Style) {
@@ -440,6 +612,11 @@ func ReadStyle(params ansi.Params, pen *Style) {
 
 // ReadLink reads a hyperlink escape sequence from a data buffer into link.
 func ReadLink(p []byte, link *Link) {
+	if hasC1(p) {
+		// It would end the link, and the terminal would run what follows.
+		*link = Link{}
+		return
+	}
 	// OSC 8 sequences have this structure `OSC 8 ; params ; URI ST`.
 	// Only the first two semicolons are delimiters, semicolons that follow after are part of the URI.
 	params := bytes.SplitN(p, []byte{';'}, 3)

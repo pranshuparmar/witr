@@ -37,63 +37,94 @@ func NewLine(width int) Line {
 	return l
 }
 
-// Set sets the cell at the given x position.
+// Set sets the cell at the given x position. A wide cell that the new cell
+// only partly covers is replaced with blanks in its style, so no part of it is
+// left behind.
 func (l Line) Set(x int, c *Cell) {
-	lineWidth := len(l)
-	if x < 0 || x >= lineWidth {
-		return
+	l.set(x, c)
+}
+
+// set is [Line.Set], returning the columns it changed, [lo, hi). The range
+// reaches past the new cell when a wide cell it partly covered was blanked, and
+// it is empty when x is out of bounds.
+func (l Line) set(x int, c *Cell) (lo, hi int) {
+	if x < 0 || x >= len(l) {
+		return x, x
 	}
 
-	// When a wide cell is partially overwritten, we need
-	// to fill the rest of the cell with space cells to
-	// avoid rendering issues.
-	var prev *Cell
-	if prev = l.At(x); prev != nil { //nolint:nestif
-		if pw := prev.Width; pw > 1 {
-			// Writing to the first wide cell
-			for j := 0; j < pw && x+j < lineWidth; j++ {
-				l[x+j] = *prev
-				l[x+j].Empty()
-			}
-		} else if pw == 0 {
-			// Writing to wide cell placeholders
-			for j := 1; x-j >= 0; j++ {
-				if wide := l.At(x - j); wide != nil {
-					if ww := wide.Width; ww > 1 && j < ww {
-						for k := range ww {
-							l[x-j+k] = *wide
-							l[x-j+k].Empty()
-						}
-						break
-					}
-				}
-			}
-		}
+	w := 1
+	if c != nil && c.Width > 1 {
+		w = c.Width
 	}
+	end := min(x+w, len(l))
+	lo, hi = l.cutEdges(x, end)
 
-	if c == nil {
+	switch {
+	case c == nil:
 		// Nil cells are treated as blank empty cells.
 		l[x] = EmptyCell
-		return
-	}
-
-	l[x] = *c
-	cw := c.Width
-	if x+cw > lineWidth {
+	case x+w > len(l):
 		// If the cell is too wide, we write blanks with the same style.
-		for i := 0; i < cw && x+i < lineWidth; i++ {
-			l[x+i] = *c
-			l[x+i].Empty()
+		for i := x; i < end; i++ {
+			l[i] = *c
+			l[i].Empty()
 		}
-		return
-	}
-
-	if cw > 1 {
+	default:
+		l[x] = *c
 		// Mark wide cells with zero-width placeholder cells.
-		for j := 1; j < cw && x+j < lineWidth; j++ {
-			l[x+j] = Cell{}
+		for i := x + 1; i < end; i++ {
+			l[i] = Cell{}
 		}
 	}
+	return lo, hi
+}
+
+// fill writes c across the columns [x0, x1), one cell width apart, and returns
+// the columns it changed. The range is empty, lo >= hi, when it changed none.
+func (l Line) fill(c *Cell, x0, x1 int) (lo, hi int) {
+	w := 1
+	if c != nil && c.Width > 1 {
+		w = c.Width
+	}
+	lo, hi = len(l), 0
+	for x := x0; x < x1; x += w {
+		if s, e := l.set(x, c); s < e {
+			lo, hi = min(lo, s), max(hi, e)
+		}
+	}
+	return lo, hi
+}
+
+// cutEdges blanks the wide cells that cross column x0 or x1, so that rewriting
+// the columns between them can't leave part of one behind. It returns [x0, x1)
+// widened to take in the cells it blanked.
+func (l Line) cutEdges(x0, x1 int) (lo, hi int) {
+	lo, hi = l.cut(x0)
+	s, e := l.cut(x1)
+	return min(lo, s), max(hi, e)
+}
+
+// cut blanks the wide cell that crosses column x, one that starts before x and
+// ends after it, keeping its style. It returns the columns it blanked, or the
+// empty range at x when no cell crosses x.
+func (l Line) cut(x int) (lo, hi int) {
+	if x <= 0 || x >= len(l) || l[x].Width != 0 {
+		return x, x
+	}
+	h := x - 1
+	for h > 0 && l[h].Width == 0 {
+		h--
+	}
+	wide := l[h]
+	if h+wide.Width <= x {
+		return x, x
+	}
+	hi = min(h+wide.Width, len(l))
+	for i := h; i < hi; i++ {
+		l[i] = wide
+		l[i].Empty()
+	}
+	return h, hi
 }
 
 // At returns the cell at the given x position.
@@ -339,6 +370,7 @@ func (b *Buffer) Resize(width int, height int) {
 		}
 	} else if width < curWidth {
 		for i := range b.Lines {
+			b.Lines[i].cut(width)
 			b.Lines[i] = b.Lines[i][:width]
 		}
 	}
@@ -363,14 +395,8 @@ func (b *Buffer) Fill(c *Cell) {
 
 // FillArea fills the buffer with the given cell and rectangle.
 func (b *Buffer) FillArea(c *Cell, area Rectangle) {
-	cellWidth := 1
-	if c != nil && c.Width > 1 {
-		cellWidth = c.Width
-	}
-	for y := area.Min.Y; y < area.Max.Y; y++ {
-		for x := area.Min.X; x < area.Max.X; x += cellWidth {
-			b.SetCell(x, y, c)
-		}
+	for y := max(area.Min.Y, 0); y < min(area.Max.Y, len(b.Lines)); y++ {
+		b.Lines[y].fill(c, area.Min.X, area.Max.X)
 	}
 }
 
@@ -462,6 +488,12 @@ func (b *Buffer) InsertLine(y, n int, c *Cell) {
 // rectangle's horizontal bounds are affected. Lines are pushed out of the
 // rectangle bounds and lost. This follows terminal [ansi.IL] behavior.
 func (b *Buffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
+	b.insertLineArea(y, n, c, area, nil)
+}
+
+// insertLineArea is [Buffer.InsertLineArea]. It passes touch the columns of
+// each line it blanks a wide cell on, as [Buffer.cutSides] does.
+func (b *Buffer) insertLineArea(y, n int, c *Cell, area Rectangle, touch func(x, y, n int)) {
 	if n <= 0 || y < area.Min.Y || y >= area.Max.Y || y >= b.Height() {
 		return
 	}
@@ -470,6 +502,7 @@ func (b *Buffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
 	if y+n > area.Max.Y {
 		n = area.Max.Y - y
 	}
+	b.cutSides(y, area, touch)
 
 	// Move existing lines down within the bounds
 	for i := area.Max.Y - 1; i >= y+n; i-- {
@@ -493,6 +526,12 @@ func (b *Buffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
 // new blank lines are created at the bottom. This follows terminal [ansi.DL]
 // behavior.
 func (b *Buffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
+	b.deleteLineArea(y, n, c, area, nil)
+}
+
+// deleteLineArea is [Buffer.DeleteLineArea]. It passes touch the columns of
+// each line it blanks a wide cell on, as [Buffer.cutSides] does.
+func (b *Buffer) deleteLineArea(y, n int, c *Cell, area Rectangle, touch func(x, y, n int)) {
 	if n <= 0 || y < area.Min.Y || y >= area.Max.Y || y >= b.Height() {
 		return
 	}
@@ -501,6 +540,7 @@ func (b *Buffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
 	if n > area.Max.Y-y {
 		n = area.Max.Y - y
 	}
+	b.cutSides(y, area, touch)
 
 	// Shift cells up within the bounds
 	for dst := y; dst < area.Max.Y-n; dst++ {
@@ -526,6 +566,19 @@ func (b *Buffer) DeleteLine(y, n int, c *Cell) {
 	b.DeleteLineArea(y, n, c, b.Bounds())
 }
 
+// cutSides blanks the wide cells that cross the left or right side of area on
+// lines [y, area.Max.Y), which moving cells between the lines would split. A
+// non-nil touch is passed the columns of each line, from the area's columns
+// widened to take in the cells it blanked.
+func (b *Buffer) cutSides(y int, area Rectangle, touch func(x, y, n int)) {
+	for i := max(y, 0); i < min(area.Max.Y, len(b.Lines)); i++ {
+		lo, hi := b.Lines[i].cutEdges(area.Min.X, area.Max.X)
+		if touch != nil {
+			touch(lo, i, hi-lo)
+		}
+	}
+}
+
 // InsertCell inserts new cells at the given position, with the given optional
 // cell, within the specified rectangles. If no rectangles are specified, it
 // inserts cells in the entire buffer. This follows terminal [ansi.ICH]
@@ -538,27 +591,30 @@ func (b *Buffer) InsertCell(x, y, n int, c *Cell) {
 // optional cell, within the rectangle bounds. Only cells within the
 // rectangle's bounds are affected, following terminal [ansi.ICH] behavior.
 func (b *Buffer) InsertCellArea(x, y, n int, c *Cell, area Rectangle) {
-	if n <= 0 || y < area.Min.Y || y >= area.Max.Y || y >= b.Height() ||
-		x < area.Min.X || x >= area.Max.X || x >= b.Width() {
-		return
+	b.insertCellArea(x, y, n, c, area)
+}
+
+// insertCellArea is [Buffer.InsertCellArea], returning the columns of line y
+// it changed, [lo, hi), or an empty range when it changed none.
+func (b *Buffer) insertCellArea(x, y, n int, c *Cell, area Rectangle) (lo, hi int) {
+	if n <= 0 || y < max(area.Min.Y, 0) || y >= area.Max.Y || y >= b.Height() ||
+		x < max(area.Min.X, 0) || x >= area.Max.X || x >= b.Width() {
+		return x, x
 	}
 
-	// Limit number of cells to insert to available space
-	if x+n > area.Max.X {
-		n = area.Max.X - x
-	}
+	l := b.Lines[y]
+	right := min(area.Max.X, len(l))
+	n = min(n, right-x)
 
-	// Move existing cells within rectangle bounds to the right
-	for i := area.Max.X - 1; i >= x+n && i-n >= area.Min.X; i-- {
-		// We don't need to clone c here because we're just moving cells to the
-		// right.
-		b.Lines[y][i] = b.Lines[y][i-n]
+	// Blank the wide cells that cross either edge, or that the shift would
+	// push across the right one, rather than split them.
+	lo, hi = l.cutEdges(x, right)
+	l.cut(right - n)
+	copy(l[x+n:right], l[x:right-n])
+	if s, e := l.fill(c, x, x+n); s < e {
+		lo, hi = min(lo, s), max(hi, e)
 	}
-
-	// Clear the newly inserted cells within rectangle bounds
-	for i := x; i < x+n && i < area.Max.X; i++ {
-		b.SetCell(i, y, c)
-	}
+	return lo, hi
 }
 
 // DeleteCell deletes cells at the given position, with the given optional
@@ -573,30 +629,30 @@ func (b *Buffer) DeleteCell(x, y, n int, c *Cell) {
 // optional cell, within the rectangle bounds. Only cells within the
 // rectangle's bounds are affected, following terminal [ansi.DCH] behavior.
 func (b *Buffer) DeleteCellArea(x, y, n int, c *Cell, area Rectangle) {
-	if n <= 0 || y < area.Min.Y || y >= area.Max.Y || y >= b.Height() ||
-		x < area.Min.X || x >= area.Max.X || x >= b.Width() {
-		return
+	b.deleteCellArea(x, y, n, c, area)
+}
+
+// deleteCellArea is [Buffer.DeleteCellArea], returning the columns of line y
+// it changed, [lo, hi), or an empty range when it changed none.
+func (b *Buffer) deleteCellArea(x, y, n int, c *Cell, area Rectangle) (lo, hi int) {
+	if n <= 0 || y < max(area.Min.Y, 0) || y >= area.Max.Y || y >= b.Height() ||
+		x < max(area.Min.X, 0) || x >= area.Max.X || x >= b.Width() {
+		return x, x
 	}
 
-	// Calculate how many positions we can actually delete
-	remainingCells := area.Max.X - x
-	if n > remainingCells {
-		n = remainingCells
-	}
+	l := b.Lines[y]
+	right := min(area.Max.X, len(l))
+	n = min(n, right-x)
 
-	// Shift the remaining cells to the left
-	for i := x; i < area.Max.X-n; i++ {
-		if i+n < area.Max.X {
-			// We need to use SetCell here to ensure we blank out any wide
-			// cells we encounter.
-			b.SetCell(i, y, b.CellAt(i+n, y))
-		}
+	// Blank the wide cells that cross either edge, or that lose their first
+	// column to the deletion, rather than split them.
+	lo, hi = l.cutEdges(x, right)
+	l.cut(x + n)
+	copy(l[x:right-n], l[x+n:right])
+	if s, e := l.fill(c, right-n, right); s < e {
+		lo, hi = min(lo, s), max(hi, e)
 	}
-
-	// Fill the vacated positions with the given cell
-	for i := area.Max.X - n; i < area.Max.X; i++ {
-		b.SetCell(i, y, c)
-	}
+	return lo, hi
 }
 
 // ScreenBuffer is a buffer that can be used as a [Screen].
@@ -701,17 +757,18 @@ func (b *RenderBuffer) TouchedLines() int {
 // SetCell sets the cell at the given x, y position and marks the line as
 // touched.
 func (b *RenderBuffer) SetCell(x, y int, c *Cell) {
-	if p := b.CellAt(x, y); !cellEqual(p, c) {
-		width := 1
-		if c != nil && c.Width > 0 {
-			width = c.Width
-		}
-		if p != nil && p.Width > 0 {
-			width = max(width, p.Width)
-		}
-		b.TouchLine(x, y, width)
+	if y < 0 || y >= len(b.Lines) {
+		return
 	}
-	b.Buffer.SetCell(x, y, c)
+
+	l := b.Lines[y]
+	// Writing over a placeholder blanks the wide cell it belongs to, even when
+	// the cells are equal.
+	p := l.At(x)
+	same := p != nil && p.Width > 0 && cellEqual(p, c)
+	if lo, hi := l.set(x, c); lo < hi && !same {
+		b.TouchLine(lo, y, hi-lo)
+	}
 }
 
 // InsertLine inserts n lines at the given line position, with the given
@@ -728,7 +785,7 @@ func (b *RenderBuffer) InsertLine(y, n int, c *Cell) {
 // rectangle's horizontal bounds are affected. Lines are pushed out of the
 // rectangle bounds and lost. This follows terminal [ansi.IL] behavior.
 func (b *RenderBuffer) InsertLineArea(y, n int, c *Cell, area Rectangle) {
-	b.Buffer.InsertLineArea(y, n, c, area)
+	b.insertLineArea(y, n, c, area, b.TouchLine)
 	for i := area.Min.Y; i < area.Max.Y; i++ {
 		b.TouchLine(area.Min.X, i, area.Max.X-area.Min.X)
 		b.TouchLine(area.Min.X, i-n, area.Max.X-area.Min.X)
@@ -748,7 +805,7 @@ func (b *RenderBuffer) DeleteLine(y, n int, c *Cell) {
 // new blank lines are created at the bottom. This follows terminal [ansi.DL]
 // behavior.
 func (b *RenderBuffer) DeleteLineArea(y, n int, c *Cell, area Rectangle) {
-	b.Buffer.DeleteLineArea(y, n, c, area)
+	b.deleteLineArea(y, n, c, area, b.TouchLine)
 	for i := area.Min.Y; i < area.Max.Y; i++ {
 		b.TouchLine(area.Min.X, i, area.Max.X-area.Min.X)
 		b.TouchLine(area.Min.X, i+n, area.Max.X-area.Min.X)
@@ -767,11 +824,9 @@ func (b *RenderBuffer) InsertCell(x, y, n int, c *Cell) {
 // optional cell, within the rectangle bounds. Only cells within the
 // rectangle's bounds are affected, following terminal [ansi.ICH] behavior.
 func (b *RenderBuffer) InsertCellArea(x, y, n int, c *Cell, area Rectangle) {
-	b.Buffer.InsertCellArea(x, y, n, c, area)
-	if x+n > area.Max.X {
-		n = area.Max.X - x
+	if lo, hi := b.insertCellArea(x, y, n, c, area); lo < hi {
+		b.TouchLine(lo, y, hi-lo)
 	}
-	b.TouchLine(x, y, n)
 }
 
 // DeleteCell deletes cells at the given position, with the given optional
@@ -786,18 +841,23 @@ func (b *RenderBuffer) DeleteCell(x, y, n int, c *Cell) {
 // optional cell, within the rectangle bounds. Only cells within the
 // rectangle's bounds are affected, following terminal [ansi.DCH] behavior.
 func (b *RenderBuffer) DeleteCellArea(x, y, n int, c *Cell, area Rectangle) {
-	b.Buffer.DeleteCellArea(x, y, n, c, area)
-	remainingCells := area.Max.X - x
-	if n > remainingCells {
-		n = remainingCells
+	if lo, hi := b.deleteCellArea(x, y, n, c, area); lo < hi {
+		b.TouchLine(lo, y, hi-lo)
 	}
-	b.TouchLine(x, y, n)
 }
 
 // Resize resizes the buffer and touches every cell it creates, since the
-// screen there still shows whatever the last render left.
+// screen there still shows whatever the last render left. It also touches the
+// blanks left by a wide cell that the new right edge cuts through.
 func (b *RenderBuffer) Resize(width, height int) {
 	curWidth, curHeight := b.Width(), b.Height()
+	if width < curWidth {
+		for y := range min(curHeight, height) {
+			if lo, _ := b.Lines[y].cut(width); lo < width {
+				b.TouchLine(lo, y, width-lo)
+			}
+		}
+	}
 	b.Buffer.Resize(width, height)
 
 	if width > curWidth {
@@ -822,11 +882,7 @@ func (b *RenderBuffer) Clear() {
 // ClearArea clears the buffer with space cells within the specified rectangle
 // and marks the affected lines as touched.
 func (b *RenderBuffer) ClearArea(area Rectangle) {
-	b.Buffer.ClearArea(area)
-	w := area.Max.X - area.Min.X
-	for y := area.Min.Y; y < area.Max.Y; y++ {
-		b.TouchLine(area.Min.X, y, w)
-	}
+	b.FillArea(nil, area)
 }
 
 // Fill fills the buffer with the given cell and marks all lines as touched.
@@ -837,10 +893,10 @@ func (b *RenderBuffer) Fill(c *Cell) {
 // FillArea fills the buffer with the given cell within the specified rectangle
 // and marks the affected lines as touched.
 func (b *RenderBuffer) FillArea(c *Cell, area Rectangle) {
-	b.Buffer.FillArea(c, area)
-	w := area.Max.X - area.Min.X
-	for y := area.Min.Y; y < area.Max.Y; y++ {
-		b.TouchLine(area.Min.X, y, w)
+	for y := max(area.Min.Y, 0); y < min(area.Max.Y, len(b.Lines)); y++ {
+		if lo, hi := b.Lines[y].fill(c, area.Min.X, area.Max.X); lo < hi {
+			b.TouchLine(lo, y, hi-lo)
+		}
 	}
 }
 

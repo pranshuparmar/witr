@@ -5,6 +5,7 @@ import (
 	"errors"
 	"hash/maphash"
 	"io"
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -150,6 +151,7 @@ type TerminalRenderer struct {
 	termW, termH     int          // the size [TerminalRenderer.Resize] was last told
 	termResized      bool         // whether the terminal changed size since the last render
 	damaged          []bool       // rows this render disturbed itself, see [TerminalRenderer.damage]
+	painted          [][]span     // the cells of each row this render changed, see [TerminalRenderer.Painted]
 	logger           Logger       // The logger used for debugging.
 
 	// profile is the color profile to use when downsampling colors. This is
@@ -398,8 +400,11 @@ func (s *TerminalRenderer) moveCursor(newbuf *RenderBuffer, x, y int, overwrite 
 		_ = s.buf.WriteByte('\r')
 		s.cur.X, s.cur.Y = 0, 0
 	}
-	seq := moveCursor(s, newbuf, x, y, overwrite)
+	seq, from := moveCursor(s, newbuf, x, y, overwrite)
 	_, _ = s.buf.WriteString(seq)
+	if from >= 0 {
+		s.paint(y, from, x)
+	}
 	s.cur.X, s.cur.Y = x, y
 }
 
@@ -502,6 +507,54 @@ func cellEqual(a, b *Cell) bool {
 	return a.Equal(b)
 }
 
+// asciiContent holds the content of every one-byte ASCII cell, so the model of
+// the screen keeps those, nearly every cell of a frame, without allocating.
+var asciiContent = func() (t [utf8.RuneSelf]string) {
+	var all [utf8.RuneSelf]byte
+	for i := range all {
+		all[i] = byte(i)
+	}
+	s := string(all[:])
+	for i := range t {
+		t[i] = s[i : i+1]
+	}
+	return t
+}()
+
+// ownContent returns s in memory of its own. A cell drawn from a styled string
+// holds a substring of the whole frame, so a cell of the model of the screen
+// that kept it would keep that frame alive for as long as the screen shows the
+// cell.
+func ownContent(s string) string {
+	if len(s) == 1 && s[0] < utf8.RuneSelf {
+		return asciiContent[s[0]]
+	}
+	return strings.Clone(s)
+}
+
+// adoptCells copies src into dst, a line of the model of the screen, giving
+// each cell whose content changed a copy of its own (see [ownContent]). A cell
+// whose content is unchanged keeps the copy it has.
+func adoptCells(dst, src Line) {
+	for i := range min(len(dst), len(src)) {
+		content := dst[i].Content
+		dst[i] = src[i]
+		if content != dst[i].Content {
+			content = ownContent(dst[i].Content)
+		}
+		dst[i].Content = content
+	}
+}
+
+// adoptCell sets cell x of l, a line of the model of the screen, to c, with
+// its content copied as [adoptCells] does.
+func adoptCell(l Line, x int, c *Cell) {
+	l.Set(x, c)
+	if x >= 0 && x < len(l) {
+		l[x].Content = ownContent(l[x].Content)
+	}
+}
+
 // putCell draws a cell at the current cursor position.
 //
 // The lower right corner is written with autowrap off, since a pending wrap
@@ -572,6 +625,7 @@ func (s *TerminalRenderer) putAttrCell(newbuf *RenderBuffer, cell *Cell) {
 		_, _ = s.buf.WriteString(cell.Content)
 		cellWidth = cell.Width
 	}
+	s.paint(s.cur.Y, s.cur.X, s.cur.X+cellWidth)
 
 	s.cur.X += cellWidth
 	if s.cur.X >= newbuf.Width() {
@@ -672,6 +726,7 @@ func (s *TerminalRenderer) emitRange(newbuf *RenderBuffer, line Line, n int) (eo
 			if hasECH && count > len(ech)+len(cup) && canClearWith(&cell0) {
 				s.updatePen(&cell0)
 				_, _ = s.buf.WriteString(ech)
+				s.paint(s.cur.Y, s.cur.X, s.cur.X+count)
 
 				// If this is the last cell, we don't need to move the cursor.
 				if count < n {
@@ -698,6 +753,7 @@ func (s *TerminalRenderer) emitRange(newbuf *RenderBuffer, line Line, n int) (eo
 				repCount-- // cell0 is a single width cell ASCII character
 
 				_, _ = s.buf.WriteString(ansi.RepeatPreviousCharacter(repCount))
+				s.paint(s.cur.Y, s.cur.X, s.cur.X+repCount)
 				s.cur.X += repCount
 				if wrapPossible {
 					s.putCell(newbuf, &cell0)
@@ -739,7 +795,9 @@ func (s *TerminalRenderer) putRange(newbuf *RenderBuffer, oldLine, newLine Line,
 			if cellEqual(oldCell, newCell) {
 				same++
 			} else {
-				if same > end-start {
+				// Moving the cursor past a run of unchanged cells is cheaper
+				// than writing them again, and leaves them alone.
+				if same > inline {
 					s.emitRange(newbuf, newLine[start:], j-same-start)
 					s.move(newbuf, j, y)
 					start = j
@@ -774,7 +832,7 @@ func (s *TerminalRenderer) clearToEnd(newbuf *RenderBuffer, blank *Cell, force b
 			if j >= 0 {
 				c := curline.At(j)
 				if !cellEqual(c, blank) {
-					curline.Set(j, blank)
+					adoptCell(curline, j, blank)
 					force = true
 				}
 			}
@@ -786,6 +844,7 @@ func (s *TerminalRenderer) clearToEnd(newbuf *RenderBuffer, blank *Cell, force b
 		count := newbuf.Width() - s.cur.X
 		if s.el0Cost() <= count {
 			_, _ = s.buf.WriteString(ansi.EraseLineRight)
+			s.paint(s.cur.Y, s.cur.X, math.MaxInt)
 		} else {
 			for i := 0; i < count; i++ {
 				s.putCell(newbuf, blank)
@@ -810,6 +869,8 @@ func (s *TerminalRenderer) insertCells(newbuf *RenderBuffer, line Line, count in
 		// Otherwise, use [ansi.IRM] mode.
 		_, _ = s.buf.WriteString(ansi.SetModeInsertReplace)
 	}
+	// Everything right of the cursor moves.
+	s.paint(s.cur.Y, s.cur.X, math.MaxInt)
 
 	for i := 0; count > 0; i++ {
 		s.putAttrCell(newbuf, line.At(i))
@@ -861,11 +922,31 @@ func lineHasDrift(m ansi.Method, line Line) bool {
 	return false
 }
 
+// lineUnchanged reports whether two lines hold the same cells.
+func lineUnchanged(a, b Line) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !cellEqual(a.At(i), b.At(i)) {
+			return false
+		}
+	}
+	return true
+}
+
 // paintLine brings row y of the screen in line with newbuf. A drift-prone row,
 // or any row when force is set, is repainted; every other row is diffed.
 func (s *TerminalRenderer) paintLine(newbuf *RenderBuffer, y int, force bool) {
 	drift := lineHasDrift(s.method, s.curbuf.Line(y)) || lineHasDrift(s.method, newbuf.Line(y))
 	s.markDrift(y, newbuf.Height(), drift)
+	// A drift-prone row is repainted rather than diffed, but one that matches
+	// the model and that this render did not disturb (see
+	// [TerminalRenderer.damage]) is already on screen as is. Without this,
+	// every touched row holding a wide cell is rewritten on every frame.
+	if drift && !force && (y >= len(s.damaged) || !s.damaged[y]) && lineUnchanged(s.curbuf.Line(y), newbuf.Line(y)) {
+		return
+	}
 	switch {
 	case drift && !s.flags.Contains(tGraphemeWidth):
 		// Clip a cluster the terminal measures wider than the model instead of
@@ -893,6 +974,7 @@ func (s *TerminalRenderer) repaintLine(newbuf *RenderBuffer, y int) {
 	blank := s.clearBlank()
 	s.updatePen(blank)
 	_, _ = s.buf.WriteString(ansi.EraseLineRight)
+	s.paint(s.cur.Y, 0, math.MaxInt)
 	s.cur.X = 0
 
 	// A cell whose width runs past the right margin cannot be shown, so stop
@@ -926,7 +1008,7 @@ func (s *TerminalRenderer) repaintLine(newbuf *RenderBuffer, y int) {
 	// would let a later frame skip the cell, and a resize that widens the line
 	// would leave the half-glyph on screen forever.
 	if len(oldLine) == len(newLine) {
-		copy(oldLine, newLine)
+		adoptCells(oldLine, newLine)
 		for x := clipped; x < width && x < len(oldLine); x++ {
 			oldLine[x] = Cell{}
 		}
@@ -991,14 +1073,16 @@ func (s *TerminalRenderer) transformLine(newbuf *RenderBuffer, y int) {
 					s.move(newbuf, 0, y)
 					s.updatePen(blank)
 					_, _ = s.buf.WriteString(ansi.EraseLineRight)
+					s.paint(s.cur.Y, 0, math.MaxInt)
 				} else {
 					s.move(newbuf, nFirstCell-1, y)
 					s.updatePen(blank)
 					_, _ = s.buf.WriteString(ansi.EraseLineLeft)
+					s.paint(s.cur.Y, 0, s.cur.X+1)
 				}
 
 				for firstCell < nFirstCell {
-					oldLine.Set(firstCell, blank)
+					adoptCell(oldLine, firstCell, blank)
 					firstCell++
 				}
 			}
@@ -1027,9 +1111,9 @@ func (s *TerminalRenderer) transformLine(newbuf *RenderBuffer, y int) {
 			s.move(newbuf, firstCell, y)
 			s.putRange(newbuf, oldLine, newLine, y, firstCell, nLastCell)
 			if firstCell < len(oldLine) && firstCell < len(newLine) {
-				copy(oldLine[firstCell:], newLine[firstCell:])
+				adoptCells(oldLine[firstCell:], newLine[firstCell:])
 			} else {
-				copy(oldLine, newLine)
+				adoptCells(oldLine, newLine)
 			}
 		}
 
@@ -1139,9 +1223,9 @@ func (s *TerminalRenderer) transformLine(newbuf *RenderBuffer, y int) {
 
 	// Update the old line with the new line
 	if firstCell < len(oldLine) && firstCell < len(newLine) {
-		copy(oldLine[firstCell:], newLine[firstCell:])
+		adoptCells(oldLine[firstCell:], newLine[firstCell:])
 	} else {
-		copy(oldLine, newLine)
+		adoptCells(oldLine, newLine)
 	}
 }
 
@@ -1186,6 +1270,8 @@ func (s *TerminalRenderer) deleteCells(count int) {
 	// [ansi.DCH] will shift in cells from the right margin so we need to
 	// ensure that they are the right style.
 	_, _ = s.buf.WriteString(ansi.DeleteCharacter(count))
+	// Everything right of the cursor moves.
+	s.paint(s.cur.Y, s.cur.X, math.MaxInt)
 }
 
 // clearToBottom clears the screen from the current cursor position to the end
@@ -1198,6 +1284,8 @@ func (s *TerminalRenderer) clearToBottom(blank *Cell) {
 
 	s.updatePen(blank)
 	_, _ = s.buf.WriteString(ansi.EraseScreenBelow)
+	s.paint(row, max(col, 0), math.MaxInt)
+	s.paintRows(row+1, math.MaxInt)
 	// Clear the rest of the current line
 	s.curbuf.ClearArea(Rect(col, row, s.curbuf.Width()-col, 1))
 	// Clear everything below the current line
@@ -1265,6 +1353,7 @@ func (s *TerminalRenderer) clearScreen(blank *Cell) {
 	s.updatePen(blank)
 	_, _ = s.buf.WriteString(ansi.CursorHomePosition)
 	_, _ = s.buf.WriteString(ansi.EraseEntireScreen)
+	s.paintRows(0, math.MaxInt)
 	s.cur.X, s.cur.Y = 0, 0
 	s.curbuf.Fill(blank)
 }
@@ -1415,6 +1504,62 @@ func (s *TerminalRenderer) beginDamage(height int) {
 	clear(s.damaged)
 }
 
+// span is the columns [start, end) of a row.
+type span struct{ start, end int }
+
+// beginPaint starts a fresh record of the cells this render changes, sized to
+// the screen it is about to paint, see [TerminalRenderer.Painted]. The rows
+// keep their slices when the size holds, so a steady stream of frames
+// allocates nothing.
+func (s *TerminalRenderer) beginPaint(height int) {
+	if len(s.painted) != height {
+		s.painted = make([][]span, height)
+		return
+	}
+	for y := range s.painted {
+		s.painted[y] = s.painted[y][:0]
+	}
+}
+
+// paint records that this render changed the cells [x0, x1) of row y on
+// screen: wrote them, erased them, or moved them.
+func (s *TerminalRenderer) paint(y, x0, x1 int) {
+	x0 = max(x0, 0)
+	if y < 0 || y >= len(s.painted) || x0 >= x1 {
+		return
+	}
+	// Cells are mostly written left to right, so a write usually extends the
+	// last span of its row.
+	row := s.painted[y]
+	if n := len(row) - 1; n >= 0 && x0 <= row[n].end && x1 >= row[n].start {
+		row[n] = span{min(row[n].start, x0), max(row[n].end, x1)}
+		return
+	}
+	s.painted[y] = append(row, span{x0, x1})
+}
+
+// paintRows records that this render changed every cell of the rows [y0, y1).
+func (s *TerminalRenderer) paintRows(y0, y1 int) {
+	for y := max(y0, 0); y < min(y1, len(s.painted)); y++ {
+		s.painted[y] = append(s.painted[y][:0], span{0, math.MaxInt})
+	}
+}
+
+// Painted reports whether the last [TerminalRenderer.Render] changed any cell
+// of area on screen: wrote it, erased it, or moved it by inserting, deleting,
+// or scrolling. Whatever else was drawn over a cell the render left alone, such
+// as an image, is still there.
+func (s *TerminalRenderer) Painted(area Rectangle) bool {
+	for y := max(area.Min.Y, 0); y < min(area.Max.Y, len(s.painted)); y++ {
+		for _, sp := range s.painted[y] {
+			if sp.start < area.Max.X && sp.end > area.Min.X {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Redraw forces a full redraw of the screen. It's equivalent to calling
 // [TerminalRenderer.Erase] and [TerminalRenderer.Render].
 func (s *TerminalRenderer) Redraw(newbuf *RenderBuffer) {
@@ -1425,6 +1570,8 @@ func (s *TerminalRenderer) Redraw(newbuf *RenderBuffer) {
 // Render renders changes of the screen to the internal buffer. Call
 // [terminalWriter.Flush] to flush pending changes to the screen.
 func (s *TerminalRenderer) Render(newbuf *RenderBuffer) {
+	s.beginPaint(newbuf.Height())
+
 	// Do we need to render anything? A latched resize counts: the terminal moved
 	// content the application cannot know about, so a frame it considers
 	// unchanged still has to be put back on screen.
@@ -1625,8 +1772,12 @@ func notLocal(cols, fx, fy, tx, ty int) bool {
 //
 // It is safe to call this function with a nil [Buffer]. In that case, it won't
 // use any optimizations that require the new buffer such as overwrite.
-func relativeCursorMove(s *TerminalRenderer, newbuf *RenderBuffer, fx, fy, tx, ty int, overwrite, useTabs, useBackspace bool) string {
+//
+// It also returns the column of row ty the sequence starts writing cells at to
+// overwrite them, or -1 if it writes none.
+func relativeCursorMove(s *TerminalRenderer, newbuf *RenderBuffer, fx, fy, tx, ty int, overwrite, useTabs, useBackspace bool) (string, int) {
 	var seq strings.Builder
+	from := -1
 	if newbuf == nil {
 		overwrite = false // We can't overwrite the current buffer.
 	}
@@ -1733,6 +1884,7 @@ func relativeCursorMove(s *TerminalRenderer, newbuf *RenderBuffer, fx, fy, tx, t
 
 			if overwrite && len(ovw) < len(xseq) {
 				xseq = ovw
+				from = fx
 			}
 		} else if tx < fx {
 			n := fx - tx
@@ -1768,7 +1920,7 @@ func relativeCursorMove(s *TerminalRenderer, newbuf *RenderBuffer, fx, fy, tx, t
 		seq.WriteString(xseq)
 	}
 
-	return seq.String()
+	return seq.String(), from
 }
 
 // moveCursor moves and returns the cursor movement sequence to move the cursor
@@ -1778,8 +1930,12 @@ func relativeCursorMove(s *TerminalRenderer, newbuf *RenderBuffer, fx, fy, tx, t
 //
 // It is safe to call this function with a nil [Buffer]. In that case, it won't
 // use any optimizations that require the new buffer such as overwrite.
-func moveCursor(s *TerminalRenderer, newbuf *RenderBuffer, x, y int, overwrite bool) (seq string) {
+//
+// It also returns the column of row y the sequence starts writing cells at to
+// overwrite them, or -1 if it writes none.
+func moveCursor(s *TerminalRenderer, newbuf *RenderBuffer, x, y int, overwrite bool) (seq string, from int) {
 	fx, fy := s.cur.X, s.cur.Y
+	from = -1
 
 	if !s.flags.Contains(tRelativeCursor) {
 		width := -1 // Use -1 to indicate that we don't know the width of the screen.
@@ -1796,7 +1952,7 @@ func moveCursor(s *TerminalRenderer, newbuf *RenderBuffer, x, y int, overwrite b
 		// Method #0: Use [ansi.CUP] if the distance is long.
 		seq = ansi.CursorPosition(x+1, y+1)
 		if fx == -1 || fy == -1 || width == -1 || notLocal(width, fx, fy, x, y) {
-			return seq
+			return seq, from
 		}
 	}
 
@@ -1820,29 +1976,29 @@ func moveCursor(s *TerminalRenderer, newbuf *RenderBuffer, x, y int, overwrite b
 		useBackspace := i&1 != 0
 
 		// Method #1: Use local movement sequences.
-		nseq1 := relativeCursorMove(s, newbuf, fx, fy, x, y, overwrite, useHardTabs, useBackspace)
+		nseq1, from1 := relativeCursorMove(s, newbuf, fx, fy, x, y, overwrite, useHardTabs, useBackspace)
 		if (i == 0 && len(seq) == 0) || len(nseq1) < len(seq) {
-			seq = nseq1
+			seq, from = nseq1, from1
 		}
 
 		// Method #2: Use [ansi.CR] and local movement sequences.
-		nseq2 := relativeCursorMove(s, newbuf, 0, fy, x, y, overwrite, useHardTabs, useBackspace)
+		nseq2, from2 := relativeCursorMove(s, newbuf, 0, fy, x, y, overwrite, useHardTabs, useBackspace)
 		nseq2 = "\r" + nseq2
 		if len(nseq2) < len(seq) {
-			seq = nseq2
+			seq, from = nseq2, from2
 		}
 
 		if !s.flags.Contains(tRelativeCursor) {
 			// Method #3: Use [ansi.CursorHomePosition] and local movement sequences.
-			nseq3 := relativeCursorMove(s, newbuf, 0, 0, x, y, overwrite, useHardTabs, useBackspace)
+			nseq3, from3 := relativeCursorMove(s, newbuf, 0, 0, x, y, overwrite, useHardTabs, useBackspace)
 			nseq3 = ansi.CursorHomePosition + nseq3
 			if len(nseq3) < len(seq) {
-				seq = nseq3
+				seq, from = nseq3, from3
 			}
 		}
 	}
 
-	return seq
+	return seq, from
 }
 
 // xtermCaps returns whether the terminal is xterm-like. This means that the
