@@ -24,8 +24,8 @@ func fakeTest(t *testing.T, script string) (started func() int) {
 		t.Fatal(err)
 	}
 	useTestTool(t, tool)
-	if err := sysbin.Command("test").Err; err != nil {
-		t.Skip(err) // root runs no program that others could have changed
+	if sysbin.Command("test").Path != tool {
+		t.Skip("root runs no program that others could have changed")
 	}
 	return func() int {
 		text, _ := os.ReadFile(log)

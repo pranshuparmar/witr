@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -260,9 +261,17 @@ func containerDetails(e *model.Ending, c procpkg.EndedContainer) {
 	if !c.Inspected {
 		return
 	}
+	// Each is a command of the runtime's, so they run side by side.
+	var wg sync.WaitGroup
 	if c.Error == "" || oldError(c) {
-		e.LastOutput = c.LastOutput(outputRead)
+		wg.Go(func() { e.LastOutput = c.LastOutput(outputRead) })
 	}
+	var events []procpkg.ContainerEvent
+	ended := !e.EndedAt.IsZero() && !e.OutOfMemory
+	if ended {
+		wg.Go(func() { events = c.Events() })
+	}
+	wg.Wait()
 	if e.State != model.EndRestarting && e.State != model.EndNotStarted {
 		switch c.RestartPolicy {
 		case "always":
@@ -271,8 +280,8 @@ func containerDetails(e *model.Ending, c procpkg.EndedContainer) {
 			e.Starts = append(e.Starts, "by hand: "+strings.ToLower(runtimeCLI(c.Runtime))+" start "+e.Name)
 		}
 	}
-	if !e.EndedAt.IsZero() && !e.OutOfMemory {
-		stoppedBy(e, c, c.Events())
+	if ended {
+		stoppedBy(e, c, events)
 	}
 }
 

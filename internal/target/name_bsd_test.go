@@ -3,9 +3,7 @@
 package target
 
 import (
-	"errors"
 	"slices"
-	"syscall"
 	"testing"
 )
 
@@ -24,9 +22,4 @@ func TestResolveNameLeavesOutItsOwnPS(t *testing.T) {
 			t.Fatalf("the process list holds witr's own ps (pid %d), which no longer exists", pid)
 		}
 	}
-}
-
-// gone reports whether pid no longer exists.
-func gone(pid int) bool {
-	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }

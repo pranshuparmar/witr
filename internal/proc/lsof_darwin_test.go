@@ -39,9 +39,18 @@ func fakeLsof(t *testing.T, script string) (started func() int) {
 	}
 }
 
+// withoutKernelSockets has the kernel's records look unknown, so lsof is asked.
+func withoutKernelSockets(t *testing.T) {
+	t.Helper()
+	orig := kernelSockets
+	kernelSockets = func([]int) ([]HeldSocket, bool) { return nil, false }
+	t.Cleanup(func() { kernelSockets = orig })
+}
+
 // An lsof that hangs is waited for once, however many processes want to know
 // something of it, and what it can't tell isn't taken for nothing.
 func TestSilentLsof(t *testing.T) {
+	withoutKernelSockets(t)
 	started := fakeLsof(t, "sleep 60\n") // the shell's child keeps the output open
 	start := time.Now()
 	defer batch.Begin()()

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -17,6 +18,14 @@ import (
 // SystemctlWait is how long systemctl may take to find what witr was asked
 // about. A systemd that hangs would otherwise hold witr up for good.
 const SystemctlWait = 5 * time.Second
+
+// SystemdRuns reports whether systemd is the running init system, as
+// libsystemd's sd_booted() tells. Without it there is no user's service manager
+// either: systemd --user refuses to start.
+func SystemdRuns() bool {
+	_, err := os.Stat("/run/systemd/system")
+	return err == nil
+}
 
 // Systemctl is the output of systemctl with args.
 func Systemctl(ctx context.Context, args ...string) ([]byte, error) {

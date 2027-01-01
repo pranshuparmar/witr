@@ -652,12 +652,12 @@ func portEndings(port int) results { return containerPorts(port) }
 
 // previousRun explains the run of a job before the one it's on, for a job
 // that launchd keeps running (KeepAlive).
-func previousRun(res model.Result) *model.Ending {
+func previousRun(res model.Result) (*model.Ending, string) {
 	booted := procpkg.BootTime()
 	if res.Source.Type != model.SourceLaunchd || res.Source.Details["keepalive"] == "" || res.Process.StartedAt.Sub(booted) < 2*time.Minute {
-		return nil
+		return nil, ""
 	}
-	for _, h := range launchd.AllHistories() {
+	for _, h := range launchd.HistoriesOf(res.Source.Name) {
 		prev, now := runBefore(h, res.Process.PID, res.Process.StartedAt, booted)
 		if prev == nil {
 			continue
@@ -676,9 +676,9 @@ func previousRun(res model.Result) *model.Ending {
 		if info != nil && len(e.LastOutput) == 0 {
 			e.LastOutput, e.OutputMixed = lastWords([]string{info.StandardErrorPath, info.StandardOutPath}, e, startOf(*now))
 		}
-		return &e
+		return &e, ""
 	}
-	return nil
+	return nil, ""
 }
 
 // runBefore is the job's run before now, the one that is the process pid since

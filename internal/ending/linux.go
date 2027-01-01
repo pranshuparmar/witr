@@ -860,8 +860,10 @@ func readHead(path string, max int) (data []byte, owner int, err error) {
 // crashes, kills for lack of memory, and programs of which only the last
 // words are known. alone says that no unit explains what is searched for.
 func (m machine) processes(s search, traces []entry, told map[int]bool, alone bool) []found {
-	var now running
-	var list []model.Process
+	// What runs now is read when there is an end to compare it with. The
+	// snapshot has no command lines.
+	list := sync.OnceValue(func() []model.Process { l, _ := listProcesses(); return l })
+	now := sync.OnceValue(func() running { return runningNow(list()) })
 	// Processes' start times are by today's clock, which can have been set
 	// forward since something ended.
 	kernelBoot := procpkg.BootTime()
@@ -873,10 +875,6 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 		}
 		return at
 	}
-	if !s.everything() || len(m.faults)+len(m.oom) > 0 {
-		list, _ = listProcesses() // the snapshot has no command lines
-		now = runningNow(list)
-	}
 	containers := map[string][]model.Process{}
 	// again is running.again, but of what ran in a container only that one's
 	// processes can be it: another's of the same name is another program.
@@ -887,18 +885,18 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 			// ended as root, before it changed to its own user. The others in
 			// it can be anyone's: cron.service has every user's jobs.
 			service := strings.HasSuffix(e.Under, ".service") && !strings.HasPrefix(e.Under, "user@")
-			mine := now.only(name, func(p model.Process) bool {
+			mine := now().only(name, func(p model.Process) bool {
 				return uid == "" || p.User == e.User || p.User == uid || service && isMain(p.PID, e.Under)
 			})
 			return mine.again(name, e.Cmdline, ended)
 		}
 		in, known := containers[inside]
 		if !known {
-			in = containerProcesses(inside, list)
+			in = containerProcesses(inside, list())
 			containers[inside] = in
 		}
 		if len(in) == 0 { // it's gone, and another may have taken its place
-			return now.again(name, e.Cmdline, ended)
+			return now().again(name, e.Cmdline, ended)
 		}
 		if !slices.ContainsFunc(in, func(p model.Process) bool { return p.StartedAt.Before(ended.Add(-clockSteps)) }) {
 			return true, false // the whole container has been started again
@@ -1026,13 +1024,13 @@ func portEndings(port int) results { return containerPorts(port) }
 
 // previousRun explains the run of a unit before the one it's on, when systemd
 // started it again by itself.
-func previousRun(res model.Result) *model.Ending {
+func previousRun(res model.Result) (*model.Ending, string) {
 	if res.Source.Type != model.SourceSystemd || res.RestartCount == 0 {
-		return nil
+		return nil, ""
 	}
 	name, manager := source.UnitOf(res.Process.PID)
 	if name != res.Source.Name {
-		return nil
+		return nil, ""
 	}
 	u := unit{name: name, manager: manager}
 	u.properties()
@@ -1044,7 +1042,7 @@ func previousRun(res model.Result) *model.Ending {
 		}
 	}
 	if run == "" {
-		return nil
+		return nil, ""
 	}
 	// Its last words may be further back than the current run's many.
 	key, own := "_SYSTEMD_UNIT=", []string{"-n", itoa(outputRead)}
@@ -1059,7 +1057,7 @@ func previousRun(res model.Result) *model.Ending {
 	u.oom = memoryKills(since)
 	u.faults = mergeFaults(apportFaults(since), parseCoredumps(journal("MESSAGE_ID="+msgCoredump, coredumpSlice, "--since", at(since), "-n", "200")))
 	e := u.runEnding()
-	return &e
+	return &e, ""
 }
 
 // owned adds whose unit it is, when it isn't the system's.

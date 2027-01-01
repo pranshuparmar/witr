@@ -1,12 +1,6 @@
 package source
 
-import (
-	"fmt"
-	"os"
-)
+import procpkg "github.com/pranshuparmar/witr/internal/proc"
 
 // readCgroup reads /proc/<pid>/cgroup. A variable for tests.
-var readCgroup = func(pid int) (string, error) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
-	return string(data), err
-}
+var readCgroup = procpkg.ReadCgroup

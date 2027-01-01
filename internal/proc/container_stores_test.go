@@ -679,3 +679,49 @@ func TestOldOwnersAreDropped(t *testing.T) {
 		t.Errorf("a recent owner is lost: %d, %v", uid, ok)
 	}
 }
+
+// For one question a runtime that refuses witr or isn't running is asked once,
+// however many listings the answer takes. Any other failure may have passed, and
+// so may each by the next question.
+func TestQuestionAsksUnreachableRuntimeOnce(t *testing.T) {
+	patient(t)
+	for _, tt := range []struct {
+		name, says string
+		calls      int // of six listings
+		denied     bool
+	}{
+		{"not running", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", 1, false},
+		{"refuses", "permission denied while trying to connect to the Docker daemon socket", 1, true},
+		{"nerdctl's words", `level=fatal msg="cannot access containerd socket \"/run/containerd/containerd.sock\": no such file or directory"`, 1, false},
+		{"another failure", "Error response from daemon: No such container: 123", 6, false},
+	} {
+		log := filepath.Join(t.TempDir(), "calls")
+		fakeRuntime(t, "docker", "echo x >> "+log+"\ncat >&2 <<'EOF'\n"+tt.says+"\nEOF\nexit 1\n")
+		calls := func() int { b, _ := os.ReadFile(log); return strings.Count(string(b), "x") }
+		ask := func() {
+			t.Helper()
+			for _, filters := range [][]string{nil, {"--all"}} {
+				if got, err := dockerLikeList("docker", "docker", filters...); len(got) != 0 || err == nil || (deniedOf(err) != nil) != tt.denied || timeoutOf(err) != nil {
+					t.Errorf("%s: %v, %v", tt.name, got, err)
+				}
+			}
+			if _, err := toolListing("docker", "docker", "ps"); err == nil || (deniedOf(err) != nil) != tt.denied {
+				t.Errorf("%s: toolListing: %v", tt.name, err)
+			}
+		}
+		for i := range 2 {
+			end := Question()
+			ask()
+			Question()() // a part of the same one
+			ask()
+			end()
+			if calls() != (i+1)*tt.calls {
+				t.Errorf("%s: docker ran %d times after question %d", tt.name, calls(), i+1)
+			}
+		}
+		before := calls()
+		if ask(); calls() != before+3 {
+			t.Errorf("%s: outside a question docker ran %d times, want 3", tt.name, calls()-before)
+		}
+	}
+}

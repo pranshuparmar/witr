@@ -12,7 +12,7 @@ import (
 )
 
 func ResolveAncestry(pid int) ([]model.Process, error) {
-	chain, err := resolveAncestry(pid, readProcessShared, processGone)
+	chain, err := resolveAncestry(pid, chainReader(pid), processGone)
 	markLeftWorkers(chain)
 	return chain, err
 }
@@ -34,12 +34,9 @@ func readProcessShared(pid int) (model.Process, error) {
 	return r.p, r.err
 }
 
-// deepChain is how many processes up a chain prefetchChain takes over.
-const deepChain = 8
-
-// prefetchChain, where set (macOS), reads the rest of a deep chain from pid
-// up ahead of the walk and returns the function that ends what it began.
-var prefetchChain func(pid int) (end func())
+// chainReader is what a walk up from pid reads each process with. macOS has one
+// that reads them ahead.
+var chainReader = func(pid int) func(int) (model.Process, error) { return readProcessShared }
 
 // resolveAncestry walks from pid up through its parents. gone reports whether
 // a PID that couldn't be read no longer exists at all. Where the process that
@@ -47,6 +44,12 @@ var prefetchChain func(pid int) (end func())
 // leader if it still runs (see sessionLeader), and else ends above whatever
 // adopted it.
 func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone func(int) bool) ([]model.Process, error) {
+	return walkAncestry(pid, readProcess, gone, adopted)
+}
+
+// walkAncestry is resolveAncestry with its way to tell an orphan from a child of
+// the process above it.
+func walkAncestry(pid int, readProcess func(int) (model.Process, error), gone func(int) bool, adopted func(child, parent model.Process) bool) ([]model.Process, error) {
 	var chain []model.Process
 	var readErr error
 	seen := make(map[int]bool)
@@ -58,11 +61,6 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			break // loop protection
 		}
 		seen[current] = true
-		// A chain this deep is read ahead in one go where every read is
-		// costly (macOS), rather than one process at a time.
-		if len(chain) == deepChain && prefetchChain != nil {
-			defer prefetchChain(current)()
-		}
 
 		p, err := readProcess(current)
 		// traced takes the walk past whatever adopted child, or holds its
@@ -203,6 +201,12 @@ func adopted(child, parent model.Process) bool {
 	if parent.PID == 1 && child.Service == "" && launchdAdopted(child.PID) {
 		return true
 	}
+	return fromOtherSession(child, parent)
+}
+
+// fromOtherSession is adopted without launchd's list, as far as the sessions
+// tell.
+func fromOtherSession(child, parent model.Process) bool {
 	known := parent.Session > 0 || runtime.GOOS == "linux"
 	return child.Session > 0 && child.Session != child.PID &&
 		known && parent.Session != child.Session && adopts(parent)

@@ -1,10 +1,8 @@
 package proc
 
 import (
-	"errors"
+	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 
 	"golang.org/x/sys/unix"
 
@@ -41,27 +39,13 @@ var listenerHolders = func(p model.Process, pids []int) (holders, unknown []int)
 }
 
 // listenersOf is the listening TCP and UDP sockets of pids, each with those
-// that hold it. A run asks once for the workers of one server, which each ask
-// about all of them.
+// that hold it. A socket with a remote end accepts nothing. A run asks once for
+// the workers of one server, which each ask about all of them.
 func listenersOf(pids []int) (map[string][]int, error) {
 	slices.Sort(pids)
-	list := make([]string, len(pids))
-	for i, pid := range pids {
-		list[i] = strconv.Itoa(pid)
-	}
-	of := strings.Join(list, ",")
-	l := knownListeners.Get(of, func() listeners {
-		sockets := make(map[string][]int)
-		for _, which := range [][]string{{"-iTCP", "-sTCP:LISTEN"}, {"-iUDP"}} {
-			// lsof fails when one of the processes has no such socket, and
-			// still lists the others'.
-			out, err := Lsof(append([]string{"-a", "-p", of, "-n", "-P", "-F", "pfdn"}, which...)...)
-			if errors.Is(err, ErrLsofSilent) {
-				return listeners{err: err}
-			}
-			addListeners(sockets, which[0], string(out))
-		}
-		return listeners{sockets: sockets}
+	l := knownListeners.Get(fmt.Sprint(pids), func() listeners {
+		socks, err := HeldSockets(pids...)
+		return listeners{groupListeners(socks), err}
 	})
 	return l.sockets, l.err
 }
@@ -75,31 +59,15 @@ type listeners struct {
 
 var knownListeners batch.Memo[string, listeners]
 
-// addListeners adds the processes in `lsof -F pfdn` output to the sockets they
-// hold, keyed by the socket's kernel address (lsof's DEVICE). A socket with a
-// remote end ("->") accepts nothing, and without an address one can't be told
-// from another on the same port.
-func addListeners(sockets map[string][]int, which, out string) {
-	pid, device := 0, ""
-	for line := range strings.Lines(out) {
-		line = strings.TrimSpace(line)
-		if len(line) < 2 {
-			continue
-		}
-		switch line[0] {
-		case 'p':
-			pid, _ = strconv.Atoi(line[1:])
-		case 'f':
-			device = ""
-		case 'd':
-			device = line[1:]
-		case 'n':
-			key := which + " " + device
-			if pid > 0 && device != "" && !strings.Contains(line, "->") && !slices.Contains(sockets[key], pid) {
-				sockets[key] = append(sockets[key], pid)
-			}
+// groupListeners is the listening sockets among socks, by their ID.
+func groupListeners(socks []HeldSocket) map[string][]int {
+	groups := make(map[string][]int)
+	for _, s := range socks {
+		if s.ID != "" && s.RemotePort == 0 && (s.Protocol == "UDP" || s.State == "LISTEN") && !slices.Contains(groups[s.ID], s.PID) {
+			groups[s.ID] = append(groups[s.ID], s.PID)
 		}
 	}
+	return groups
 }
 
 // forkedBelow reports whether another program than launchd started p. launchd

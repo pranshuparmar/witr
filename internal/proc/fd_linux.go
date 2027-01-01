@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 func socketsForPID(pid int) []string {
@@ -14,9 +16,29 @@ func socketsForPID(pid int) []string {
 	return inodes
 }
 
+// SocketInodes are the inodes of the sockets pid holds, each once; none when
+// its descriptors can't be read.
+func SocketInodes(pid int) []string { return socketsForPID(pid) }
+
 // socketInodes is socketsForPID with the reason when pid's descriptors can't
-// be read.
+// be read. A run reads them once: each worker of a server is asked for what it
+// shares with every other one.
 func socketInodes(pid int) ([]string, error) {
+	h := heldSockets.Get(pid, func() socketsHeld {
+		inodes, err := readSocketInodes(pid)
+		return socketsHeld{inodes, err}
+	})
+	return h.inodes, h.err
+}
+
+type socketsHeld struct {
+	inodes []string
+	err    error
+}
+
+var heldSockets batch.Memo[int, socketsHeld]
+
+func readSocketInodes(pid int) ([]string, error) {
 	var inodes []string
 	seen := make(map[string]bool)
 	fdPath := "/proc/" + strconv.Itoa(pid) + "/fd"

@@ -58,7 +58,9 @@ func OnEnd(f func()) {
 // Active reports whether a run is in progress.
 func Active() bool { return current.Load() != 0 }
 
-// Memo keeps one value per key for the length of a run. Concurrent callers
+// Memo keeps one value per key for the length of a run, and lets go of them
+// when it ends: a witr that stays up (witr mcp) would otherwise hold its last
+// answer's whole list until the next question. Concurrent callers
 // asking for the same key wait for the first one's result.
 type Memo[K comparable, V any] struct {
 	mu      sync.Mutex
@@ -82,6 +84,7 @@ func (m *Memo[K, V]) Get(k K, f func() V) V {
 	m.mu.Lock()
 	if m.gen != gen {
 		m.gen, m.entries = gen, map[K]*entry[V]{}
+		OnEnd(func() { m.forget(gen) })
 	}
 	e := m.entries[k]
 	if e == nil {
@@ -94,6 +97,14 @@ func (m *Memo[K, V]) Get(k K, f func() V) V {
 		e.done.Store(true)
 	})
 	return e.v
+}
+
+func (m *Memo[K, V]) forget(gen uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.gen == gen {
+		m.gen, m.entries = 0, nil
+	}
 }
 
 // Kept returns the run's value for k if there is one already; ok is false when

@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net"
 	"strconv"
+	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -225,20 +228,42 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 	return ports, nil
 }
 
-// GetSocketsForPID returns every IP socket owned by a PID, including
-// non-listening sockets.
-func GetSocketsForPID(pid int) []model.Socket {
+// ownedSockets is the last list of sockets, by PID. Each process of a report,
+// and of a witr all, asks for its own.
+var ownedSockets struct {
+	sync.Mutex
+	byPID map[int][]WinSocket
+	at    time.Time
+}
+
+var ownedSocketsTTL = time.Second
+
+// socketsByPID is ListSockets by PID, nil when the sockets can't be read.
+func socketsByPID() map[int][]WinSocket {
+	o := &ownedSockets
+	o.Lock()
+	defer o.Unlock()
+	if o.byPID != nil && batch.Fresh(o.at, ownedSocketsTTL) {
+		return o.byPID
+	}
 	socks, err := ListSockets()
 	if err != nil {
 		return nil
 	}
+	o.byPID = make(map[int][]WinSocket)
+	for _, s := range socks {
+		o.byPID[s.PID] = append(o.byPID[s.PID], s)
+	}
+	o.at = time.Now()
+	return o.byPID
+}
 
+// GetSocketsForPID returns every IP socket owned by a PID, including
+// non-listening sockets.
+func GetSocketsForPID(pid int) []model.Socket {
 	var sockets []model.Socket
 	seen := make(map[string]bool)
-	for _, s := range socks {
-		if s.PID != pid {
-			continue
-		}
+	for _, s := range socketsByPID()[pid] {
 		key := s.Protocol + "|" + s.LocalIP + "|" + strconv.Itoa(s.LocalPort) + "|" + s.State + "|" + s.RemoteIP + "|" + strconv.Itoa(s.RemotePort)
 		if seen[key] {
 			continue

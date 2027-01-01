@@ -149,6 +149,7 @@ func TestHelpKeepsTheStatus(t *testing.T) {
 }
 
 func TestHelpFitsAndScrolls(t *testing.T) {
+	t.Parallel()
 	for _, size := range [][2]int{{80, 24}, {120, 40}, {40, 12}, {20, 8}} {
 		for _, m := range []MainModel{sized(t, size[0], size[1]), detailOf(t, size[0], size[1])} {
 			m = openHelp(t, m)

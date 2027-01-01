@@ -577,26 +577,36 @@ var maxEntries = []int{50, 20, 8}
 // fitLists cuts the lists in a report until it is no longer than limit, or as
 // far as cutLists goes, and says so.
 func fitLists(report json.RawMessage, inside string, limit int) (short json.RawMessage, advice string) {
-	n := 0
-	for _, n = range maxEntries {
-		if short = cutLists(report, inside, n); len(short) <= limit {
-			break
+	short = report
+	n := maxEntries[0]
+	if doc := readReport(report); doc != nil {
+		for _, n = range maxEntries {
+			cutLists(doc, inside, n)
+			if short = plainJSON(doc); len(short) <= limit {
+				break
+			}
 		}
 	}
 	return short, fmt.Sprintf("The report was too long, so its lists are cut to their first %d entries (listening sockets before connections); process chains and last output keep their last %d.", n, n)
 }
 
-// cutLists cuts the lists in a report to n entries: a busy server has a socket
-// for every connection. A chain of processes keeps its end, which is the
-// process that it's about, and what started that. Given the name of a list in
-// it, that one stays whole and only the lists inside its entries are cut.
-func cutLists(report json.RawMessage, inside string, n int) json.RawMessage {
+// readReport reads a report for cutLists; nil when it isn't a JSON object.
+func readReport(report json.RawMessage) map[string]any {
 	dec := json.NewDecoder(bytes.NewReader(report))
 	dec.UseNumber() // numbers stay as written
 	var doc map[string]any
 	if dec.Decode(&doc) != nil {
-		return report
+		return nil
 	}
+	return doc
+}
+
+// cutLists cuts the lists in a report to n entries: a busy server has a socket
+// for every connection. A chain of processes keeps its end, which is the
+// process that it's about, and what started that. Given the name of a list in
+// it, that one stays whole and only the lists inside its entries are cut. What
+// it cut can be cut again to fewer entries.
+func cutLists(doc map[string]any, inside string, n int) {
 	end := func(list []any) []any { return list[max(0, len(list)-n):] }
 	var cut func(v any) any
 	cut = func(v any) any {
@@ -636,7 +646,33 @@ func cutLists(report json.RawMessage, inside string, n int) json.RawMessage {
 			whole[i] = cut(whole[i])
 		}
 	}
-	return plainJSON(doc)
+}
+
+// uncut is how many bytes of a report are outside its lists: cutLists leaves at
+// least those. An escaped rune counts as one, as it may be written without the
+// escape.
+func uncut(report []byte) (n int) {
+	lists, quoted := 0, false
+	for i := 0; i < len(report); i++ {
+		switch b := report[i]; {
+		case b == '"':
+			quoted = !quoted
+		case quoted && b == '\\':
+			i++
+			if i < len(report) && report[i] == 'u' {
+				i += 4
+			}
+		case quoted:
+		case b == '[':
+			lists++
+		case b == ']':
+			lists--
+		}
+		if lists == 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // explainCommand is the witr command line that explains t.
@@ -911,10 +947,16 @@ func fitReport(answer toolAnswer, listens map[int]bool) toolAnswer {
 		answer.advise(advice)
 		return answer
 	}
-	if short, advice := fitLists(answer.Report, "Processes", limit); len(short) <= limit {
-		answer.Report = short
-		answer.advise(advice)
-		return answer
+	least := 0
+	for _, p := range all.Processes {
+		least += uncut(p)
+	}
+	if least <= limit {
+		if short, advice := fitLists(answer.Report, "Processes", limit); len(short) <= limit {
+			answer.Report = short
+			answer.advise(advice)
+			return answer
+		}
 	}
 	what := "the answer"
 	if len(all.Processes) > 0 {

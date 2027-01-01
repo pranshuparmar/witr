@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/launchd"
 	"github.com/pranshuparmar/witr/internal/sysbin"
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // psProcessFormat is the ps columns ReadProcess reads for a process.
@@ -64,6 +66,17 @@ func prefetched() *darwinTables {
 
 func readDarwinTables(pids []int) *darwinTables {
 	t := &darwinTables{}
+
+	// Most executables come from the kernel. Of the processes whose executable
+	// proc_pidpath no longer names (deleted ones), ps tells what they're called.
+	var unnamed []int
+	buf := make([]byte, procPIDPathInfoMaxSize)
+	for _, pid := range pids {
+		if executablePath(pid, buf) == "" {
+			unnamed = append(unnamed, pid)
+		}
+	}
+
 	var wg sync.WaitGroup
 	run := func(f func()) {
 		wg.Add(1)
@@ -73,17 +86,11 @@ func readDarwinTables(pids []int) *darwinTables {
 		}()
 	}
 	run(func() {
-		cmd := sysbin.Command("ps", "-axo", psProcessFormat)
-		cmd.Env = buildEnvForPS()
-		if out, err := cmd.Output(); err == nil {
+		if out, err := psRowsCommand("-ax").Output(); err == nil {
 			t.ps = psRows(string(out), true)
 		}
 	})
-	run(func() {
-		if out, err := toolCommand("ps", "-axo", "pid=,comm=").Output(); err == nil {
-			t.comm = psRows(string(out), false)
-		}
-	})
+	run(func() { t.comm = psComms(unnamed) })
 	run(func() { launchd.Prefetch(pids) })
 	wg.Wait()
 	return t
@@ -109,30 +116,38 @@ func psRows(out string, whole bool) map[int]string {
 	return rows
 }
 
-func init() { prefetchChain = prefetchAncestors }
+func init() { chainReader = chainAhead }
 
-// prefetchAncestors reads pid and every process above it with the batch run's
-// few commands, for an ancestry walk that turned out deep: one witr --pid
-// otherwise spends tens of milliseconds per ancestor (123 took 6.7 s). Inside
-// a run, the run's own prefetch already covers them.
-func prefetchAncestors(pid int) func() {
+// chainAhead reads ps's rows of pid and every process above it with one call,
+// which takes a few milliseconds for one process or for a hundred. In a run,
+// its own prefetch already has them.
+func chainAhead(pid int) func(int) (model.Process, error) {
 	if batch.Active() {
-		return func() {}
-	}
-	procs, err := ListProcessSnapshot()
-	if err != nil {
-		return func() {}
-	}
-	parents := make(map[int]int, len(procs))
-	for _, p := range procs {
-		parents[p.PID] = p.PPID
+		return readProcessShared
 	}
 	var chain []int
-	for cur, seen := pid, map[int]bool{}; cur > 0 && !seen[cur]; cur = parents[cur] {
+	for cur, seen := pid, map[int]bool{}; cur > 0 && !seen[cur]; cur = ParentPID(cur) {
 		seen[cur] = true
 		chain = append(chain, cur)
 	}
-	end := batch.Begin()
-	Prefetch(chain, false)
-	return end
+	if len(chain) < 2 {
+		return readProcessShared
+	}
+	// ps leaves out one that has exited since; it's then asked for alone.
+	out, _ := psRowsCommand("-p", pidList(chain)).Output()
+	rows := psRows(string(out), true)
+	return func(pid int) (model.Process, error) {
+		if row, ok := rows[pid]; ok {
+			return readProcessRow(pid, row)
+		}
+		return readProcessShared(pid)
+	}
+}
+
+// psRowsCommand is ps with the columns ReadProcess reads, for the processes
+// that which selects.
+func psRowsCommand(which ...string) *exec.Cmd {
+	cmd := sysbin.Command("ps", append(which, "-o", psProcessFormat)...)
+	cmd.Env = buildEnvForPS()
+	return cmd
 }

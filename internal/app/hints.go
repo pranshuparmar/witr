@@ -273,7 +273,11 @@ func containers() []hint.Container {
 func newQuestion(ctx context.Context) (done func()) {
 	batch.Expire()
 	runtimesWaited = 0
-	return batch.Answering(ctx)
+	answered, end := batch.Answering(ctx), procpkg.Question()
+	return func() {
+		end()
+		answered()
+	}
 }
 
 // hintWait is how long a hint is worth waiting for.

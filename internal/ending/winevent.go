@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -126,6 +127,40 @@ func (e event) running() string {
 		return ""
 	}
 	return name
+}
+
+// maxStarts is how many events about services' starts are read at most. A
+// variable for tests.
+var maxStarts = 5000
+
+// startedServices looks up whether services started, for winService.ranSince,
+// in the events that read gives (readStarts). For several services it reads
+// those since boot, once. For one it reads only those since the time asked
+// about: there can be thousands from before.
+func startedServices(boot time.Time, one bool, read func(since time.Time, count int) ([]event, bool)) func(name string, at time.Time) (ran, known bool) {
+	var list []event           // what was read last, newest first
+	var done, all, logged bool // all: nothing is missing from it; logged: this Windows logs starts
+	return func(name string, at time.Time) (ran, known bool) {
+		started := func(ev event) bool { return ev.at.After(at) && strings.EqualFold(ev.running(), name) }
+		switch {
+		case one && !slices.ContainsFunc(list, started):
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				last, _ := read(boot, 1)
+				logged = len(last) > 0
+			})
+			list, all = read(at, maxStarts)
+			wg.Wait()
+		case !one && !done:
+			list, all = read(boot, maxStarts)
+			logged, done = len(list) > 0, true
+		}
+		if slices.ContainsFunc(list, started) {
+			return true, true
+		}
+		// The log can be too short to go back to then.
+		return false, all && logged && (len(list) < maxStarts || list[len(list)-1].at.Before(at))
+	}
 }
 
 // fromUTF16 decodes wevtutil's output, which is UTF-16 with /uni:true.
@@ -353,6 +388,13 @@ func (s winService) fits(ev event) bool {
 func restartedBy(ev event, started time.Time) bool {
 	d := started.Sub(ev.at) - time.Duration(atoi(ev.param(2)))*time.Millisecond
 	return -2*time.Second < d && d < 30*time.Second
+}
+
+// hostOfMany reports whether a source's name is that of a process that runs
+// several services ("BFE, mpssvc"). The log names each of them by itself, so
+// it has nothing on that name. displayName is "" for a name no service has.
+func hostOfMany(source string, displayName func(service string) string) bool {
+	return strings.Contains(source, ", ") && displayName(source) == ""
 }
 
 func (s winService) user(sid string) string {

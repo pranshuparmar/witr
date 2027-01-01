@@ -149,7 +149,8 @@ func kernelsOwn(pid, ppid int, name string) bool {
 // CPU usage is the lifetime average — total kernel + user CPU time divided
 // by wall-clock time since the process started — not an instantaneous %.
 // Memory is the private commit (PrivateUsage).
-func GetResourceContext(pid int) *model.ResourceContext {
+func GetResourceContext(p model.Process) *model.ResourceContext {
+	pid := p.PID
 	handle, err := syscall.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return nil

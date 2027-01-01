@@ -181,6 +181,9 @@ func serviceStatus(name string) ([]byte, error) {
 	return out, err
 }
 
+// hasRcScript is procpkg.HasRcScript. A variable for tests.
+var hasRcScript = procpkg.HasRcScript
+
 // resolveRcServicePID tries to resolve a FreeBSD rc.d service and returns its PID if running.
 func resolveRcServicePID(name string) (int, error) {
 	// Validate input before using in command
@@ -191,6 +194,10 @@ func resolveRcServicePID(name string) (int, error) {
 	// The script's pidfile, when its PID runs what the script starts.
 	if pid := procpkg.RcServicePID(name); pid > 0 {
 		return pid, nil
+	}
+
+	if !hasRcScript(name) {
+		return 0, fmt.Errorf("service %q not found", name)
 	}
 
 	// Try service <name> status

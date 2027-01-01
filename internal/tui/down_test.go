@@ -139,6 +139,7 @@ func TestDownTabMouse(t *testing.T) {
 // The note about jobs that aren't listed names as many as there is room for, so
 // that what it says of them can be read.
 func TestDownNoteFits(t *testing.T) {
+	t.Parallel()
 	const why = "Only launchd's log tells whether somebody asked for that, and any user can add lines there"
 	other := "launchd didn't answer, so some of its jobs may be missing"
 	for _, width := range []int{60, 80, 150, 220} {
@@ -198,7 +199,7 @@ func TestDownTabNothing(t *testing.T) {
 		t.Error("the tick reads the logs again at once")
 	}
 	m, _ = step(t, m, []model.Process{{PID: 1, Command: "init"}})
-	m.lastRefresh, m.downRead = time.Now().Add(-time.Minute), time.Now().Add(-time.Minute)
+	m.lastRefresh, m.downRead, m.scans[tabDown].next = time.Now().Add(-time.Minute), time.Now().Add(-time.Minute), time.Time{}
 	m, _ = step(t, m, tickMsg(time.Now()))
 	if m.scans[tabDown].started != n+1 {
 		t.Error("the tick never reads the logs again")

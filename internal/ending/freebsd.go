@@ -406,4 +406,4 @@ func rcConf() map[string]string {
 func portEndings(port int) results { return containerPorts(port) }
 
 // previousRun: rc.d services aren't started again by themselves.
-func previousRun(model.Result) *model.Ending { return nil }
+func previousRun(model.Result) (*model.Ending, string) { return nil, "" }

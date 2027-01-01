@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -203,8 +204,15 @@ func addOpenFiles(pid int, files map[fileKey]*lockedFile, order *[]fileKey, vbuf
 }
 
 // flockMarks lists, for each file, the processes whose open file of it is
-// marked for a flock lock (see lockedFile).
+// marked for a flock lock (see lockedFile). A run, where each process that holds
+// a lock needs it, reads it once.
 func flockMarks() map[fileKey]*lockedFile {
+	return allFlockMarks.Get(struct{}{}, readFlockMarks)
+}
+
+var allFlockMarks batch.Memo[struct{}, map[fileKey]*lockedFile]
+
+func readFlockMarks() map[fileKey]*lockedFile {
 	pids, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil

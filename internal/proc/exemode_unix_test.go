@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // The mode of a running file is told from the process, also when the file is
@@ -39,7 +40,12 @@ func TestExeMode(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Skipf("can't run a copy of sleep here: %v", err)
 		}
-		if got, err := ExeMode(cmd.Process.Pid); err != nil || got != want {
+		// On a busy machine it runs this test's own program for some milliseconds more.
+		got, err := ExeMode(cmd.Process.Pid)
+		for end := time.Now().Add(10 * time.Second); got != want && time.Now().Before(end); got, err = ExeMode(cmd.Process.Pid) {
+			time.Sleep(time.Millisecond)
+		}
+		if err != nil || got != want {
 			t.Errorf("ExeMode = %v, %v; want %v", got, err, want)
 		}
 		if err := os.Remove(prog); err != nil {

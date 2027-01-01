@@ -81,10 +81,11 @@ var plistSearchPaths = []string{
 var errNotAJob = errors.New("process is no launchd job of its own")
 
 // GetServiceLabel returns the label and domain of the launchd job pid runs
-// as. A batch run knows every job from the state it read first. Otherwise
-// launchctl's quicker commands are asked, which don't show the jobs of other
-// users' and other processes' domains, and then launchd's whole state, but
-// only for a process that launchd is the parent of, as it is of every job.
+// as. A batch run knows every job from the state it read first. Otherwise a
+// process that launchd isn't the parent of, as it is of every job, is none,
+// and for another launchctl's quicker commands are asked, which don't show
+// the jobs of other users' and other processes' domains, and then launchd's
+// whole state.
 func GetServiceLabel(pid int) (string, string, error) {
 	if job, isJob, known := preloadedState().jobFrom(pid); known {
 		if !isJob {
@@ -92,8 +93,11 @@ func GetServiceLabel(pid int) (string, string, error) {
 		}
 		return job.label, job.domain, nil
 	}
+	if !launchdsChild(pid) {
+		return "", "", errNotAJob
+	}
 	label, domain, err := serviceLabel(pid)
-	if err != nil && launchdsChild(pid) {
+	if err != nil {
 		if job, isJob, known := stateFor(pid, anyAge).jobFrom(pid); known && isJob {
 			return job.label, job.domain, nil
 		}
@@ -101,11 +105,17 @@ func GetServiceLabel(pid int) (string, string, error) {
 	return label, domain, err
 }
 
-// launchdsChild reports whether launchd is pid's parent. A variable for tests.
+// launchdsChild reports whether launchd is pid's parent, or was until a
+// debugger attached to pid and took its place. A variable for tests.
 var launchdsChild = func(pid int) bool {
-	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	return err == nil && int(kp.Proc.P_pid) == pid && kp.Eproc.Ppid == 1
+	kp := kernelRecord(pid)
+	if kp == nil {
+		return false
+	}
+	return kp.Eproc.Ppid == 1 || kp.Proc.P_flag&pTraced != 0 && kp.Proc.P_oppid == 1
 }
+
+const pTraced = 0x800 // P_TRACED (sys/proc.h)
 
 // serviceLabel asks launchctl's blame, list and print about pid.
 func serviceLabel(pid int) (string, string, error) {
@@ -165,7 +175,7 @@ func splitServicePath(path string) (domain, label string) {
 // findServiceByPID queries launchctl list to find a service matching the given PID
 func findServiceByPID(pid int) (string, string) {
 	// launchctl list shows: PID Status Label
-	out, err := launchctlList.Get(struct{}{}, func() commandOutput {
+	out, err := launchctlList.get("", func() commandOutput {
 		out, err := sysbin.Command("launchctl", "list").Output()
 		return commandOutput{out, err}
 	}).values()
@@ -233,22 +243,45 @@ func FindPlistPath(label string) string {
 
 // ParsePlist reads and parses a launchd plist file
 func ParsePlist(path string) (*LaunchdInfo, error) {
-	// Use plutil to convert to XML (handles binary plists)
-	out, err := sysbin.Command("plutil", "-convert", "xml1", "-o", "-", path).Output()
+	out, err := plistXML(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert plist: %w", err)
 	}
+	return parsePlistFile(path, out)
+}
 
-	info := &LaunchdInfo{
-		PlistPath: path,
-	}
-
-	// Parse the XML plist
-	if err := parsePlistXML(out, info); err != nil {
+func parsePlistFile(path string, xml []byte) (*LaunchdInfo, error) {
+	info := &LaunchdInfo{PlistPath: path}
+	if err := parsePlistXML(xml, info); err != nil {
 		return nil, err
 	}
-
 	return info, nil
+}
+
+// plistXML is the plist files at paths as XML, whichever format they are in,
+// one after the other. It fails when one of them can't be read. A variable for
+// tests.
+var plistXML = func(paths ...string) ([]byte, error) {
+	return sysbin.Command("plutil", append([]string{"-convert", "xml1", "-o", "-"}, paths...)...).Output()
+}
+
+// readPlists parses the plists at paths for a run about to look them all up:
+// starting plutil takes far longer than what it does. Where it can't read one
+// of them, each half is asked for, so that the others are still read together.
+func readPlists(paths []string) {
+	if len(paths) < 2 {
+		return // read when asked for
+	}
+	out, err := plistXML(paths...)
+	if docs := strings.SplitAfter(string(out), "</plist>\n"); err == nil && len(docs) == len(paths)+1 {
+		for i, path := range paths {
+			info, err := parsePlistFile(path, []byte(docs[i]))
+			plists.put(path, parsedPlist{info, err})
+		}
+		return
+	}
+	readPlists(paths[:len(paths)/2])
+	readPlists(paths[len(paths)/2:])
 }
 
 // parsePlistXML parses XML plist data into LaunchdInfo
@@ -577,7 +610,7 @@ func isPlistFile(path string) bool {
 func jobInfo(label, domain, plistPath string, files jobFiles) *LaunchdInfo {
 	info := LaunchdInfo{Label: label}
 	if plistPath != "" {
-		parsed := plists.Get(plistPath, func() parsedPlist {
+		parsed := plists.get(plistPath, func() parsedPlist {
 			info, err := ParsePlist(plistPath)
 			return parsedPlist{info, err}
 		})
@@ -703,12 +736,26 @@ func jobDomains(pid int) []string {
 
 // processUID returns the effective uid pid runs as.
 func processUID(pid int) (int, bool) {
-	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	if err != nil || int(kp.Proc.P_pid) != pid {
+	kp := kernelRecord(pid)
+	if kp == nil {
 		return 0, false
 	}
 	return int(kp.Eproc.Ucred.Uid), true
 }
+
+// kernelRecord is what the kernel has on pid, nil when there is no such
+// process. A run, which asks several times about each, reads it once.
+func kernelRecord(pid int) *unix.KinfoProc {
+	return kernelRecords.Get(pid, func() *unix.KinfoProc {
+		kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+		if err != nil || int(kp.Proc.P_pid) != pid {
+			return nil
+		}
+		return kp
+	})
+}
+
+var kernelRecords batch.Memo[int, *unix.KinfoProc]
 
 // domainJob is a job loaded in a domain, with its process's PID, 0 when it
 // isn't running, and the status its last run ended with: an exit code, or a
@@ -1039,18 +1086,18 @@ func pathStateCondition(text string) string {
 	return ""
 }
 
-// A batch run lists launchd jobs, parses each plist and asks launchctl about
-// each process once.
+// What launchctl list prints, each plist, and what launchctl says about each
+// process.
 var (
-	launchctlList batch.Memo[struct{}, commandOutput]
-	plists        batch.Memo[string, parsedPlist]
-	blames        batch.Memo[int, commandOutput]
+	launchctlList = newCache[commandOutput]()
+	plists        = newCache[parsedPlist]()
+	blames        = newCache[commandOutput]()
 )
 
 // Blame returns what `launchctl blame` says started pid: a job such as
 // "gui/501/com.example.app", or a reason such as "speculative".
 func Blame(pid int) ([]byte, error) {
-	return blames.Get(pid, func() commandOutput {
+	return blames.get(strconv.Itoa(pid), func() commandOutput {
 		out, err := blameCommand(pid)
 		return commandOutput{out, err}
 	}).values()
@@ -1222,9 +1269,13 @@ func (c *cache[V]) get(key string, f func() V) V {
 		return e.v
 	}
 	v := f()
+	c.put(key, v)
+	return v
+}
+
+func (c *cache[V]) put(key string, v V) {
 	c.mu.Lock()
 	maps.DeleteFunc(c.entries, func(_ string, e cacheEntry[V]) bool { return !batch.Fresh(e.at, cacheTTL) })
 	c.entries[key] = cacheEntry[V]{v, time.Now()}
 	c.mu.Unlock()
-	return v
 }

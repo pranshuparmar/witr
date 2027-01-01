@@ -877,7 +877,7 @@ Running `witr` with no arguments, or with `-i`, opens a live terminal dashboard.
 - **Details:** Enter opens the full report, with child processes, open files and environment variables.
 - **Actions:** kill, terminate, hang up, interrupt, pause, resume or renice a process, after a confirmation that names it. witr won't act on itself or on the shell and terminal it runs in. Windows has no hang up or interrupt.
 
-Every tab refreshes by itself every 3 seconds (Down every 15), less often when the machine is too busy to keep up. The colors follow the terminal's background.
+Every tab refreshes by itself every 3 seconds (Down every 15), less often when the machine is too busy to keep up or a list takes long to read. The colors follow the terminal's background.
 
 ### Keys
 

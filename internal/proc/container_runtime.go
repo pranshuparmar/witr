@@ -1,8 +1,10 @@
 package proc
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -112,6 +114,56 @@ func silentError(runtime string) error {
 	return nil
 }
 
+// unreachable is why the listings of the question being answered failed, by
+// runtime; nil when no question goes on (Question).
+var unreachable atomic.Pointer[sync.Map]
+
+// Question marks that witr begins to answer one question, and returns the
+// function that ends it. A lookup that finds nothing lists the containers
+// several times over, each time with other arguments: a runtime that refuses
+// witr, or whose daemon isn't running, isn't started again for the same
+// question. Without one, as in the TUI, every listing asks.
+func Question() (end func()) {
+	q := new(sync.Map)
+	if !unreachable.CompareAndSwap(nil, q) {
+		return func() {} // part of the one that goes on
+	}
+	return func() { unreachable.CompareAndSwap(q, nil) }
+}
+
+// failedBefore is the error that name's listing had for this question.
+func failedBefore(name string) error {
+	if q := unreachable.Load(); q != nil {
+		if err, ok := q.Load(name); ok {
+			return err.(error)
+		}
+	}
+	return nil
+}
+
+// failedNow is err, the error of name's listing, whose commands had errs. When
+// each would fail the same way again, the next listing gets it at once.
+func failedNow(name string, err error, errs ...error) error {
+	if q := unreachable.Load(); q != nil && !slices.ContainsFunc(errs, func(e error) bool { return !refused(e) && !notRunning(e) }) {
+		q.Store(name, err)
+	}
+	return err
+}
+
+// notRunning reports whether a runtime's command failed because it couldn't
+// reach its daemon, by what it printed: Docker's "Cannot connect to the Docker
+// daemon" and "failed to connect to the docker API", Podman's "unable to
+// connect to Podman socket", nerdctl's "cannot access containerd socket". Any
+// other failure, such as over a container removed meanwhile, may not come again.
+func notRunning(err error) bool {
+	ee, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return false
+	}
+	said := strings.ToLower(string(ee.Stderr))
+	return strings.Contains(said, "connect") || strings.Contains(said, "containerd socket")
+}
+
 // listingCommand starts toolListing's command. A variable for tests.
 var listingCommand = sysbin.Tool
 
@@ -123,7 +175,7 @@ var listingCommand = sysbin.Tool
 // error, which listChecked callers drop (unanswered): a runtime that fails
 // at once, as one that isn't running does, has no containers to show.
 func toolListing(name, bin string, args ...string) ([]byte, error) {
-	if err := silentError(name); err != nil {
+	if err := cmp.Or(silentError(name), failedBefore(name)); err != nil {
 		return nil, err
 	}
 	ctx, cancel := listingContext(runtimeQueryTimeout)
@@ -133,9 +185,12 @@ func toolListing(name, bin string, args ...string) ([]byte, error) {
 		return nil, listingTimeout(name)
 	}
 	if refused(err) {
-		return nil, &RuntimeDeniedError{Runtimes: []string{name}}
+		return nil, failedNow(name, &RuntimeDeniedError{Runtimes: []string{name}}, err)
 	}
-	return out, err
+	if err != nil {
+		return nil, failedNow(name, err, err)
+	}
+	return out, nil
 }
 
 // ResolveContainer queries every available container runtime and returns the

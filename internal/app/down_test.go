@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,7 +161,7 @@ func TestLastExitOnlyWhereShown(t *testing.T) {
 	old := previousEnding
 	t.Cleanup(func() { previousEnding = old })
 	asked := 0
-	previousEnding = func(model.Result) *model.Ending { asked++; e := deadWeb(); return &e }
+	previousEnding = func(model.Result) (*model.Ending, string) { asked++; e := deadWeb(); return &e, "" }
 	for _, flags := range []appFlags{{short: true}, {tree: true}, {warn: true}} {
 		var r model.Result
 		if addLastExit(&r, flags); r.LastExit != nil || asked > 0 {
@@ -168,7 +169,13 @@ func TestLastExitOnlyWhereShown(t *testing.T) {
 		}
 	}
 	var r model.Result
-	if addLastExit(&r, appFlags{}); r.LastExit == nil {
-		t.Error("the report has no last exit")
+	if addLastExit(&r, appFlags{}); r.LastExit == nil || len(r.Notes) > 0 {
+		t.Errorf("the report has the last exit %v and notes %q", r.LastExit, r.Notes)
+	}
+	// What the log may have had is said when it wasn't read.
+	previousEnding = func(model.Result) (*model.Ending, string) { return nil, "not read" }
+	r = model.Result{Notes: []string{"running as root"}}
+	if addLastExit(&r, appFlags{}); r.LastExit != nil || !slices.Equal(r.Notes, []string{"running as root", "not read"}) {
+		t.Errorf("without the log: last exit %v, notes %q", r.LastExit, r.Notes)
 	}
 }

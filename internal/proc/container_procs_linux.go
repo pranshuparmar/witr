@@ -3,8 +3,6 @@
 package proc
 
 import (
-	"fmt"
-	"os"
 	"strings"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -24,6 +22,6 @@ func ContainerProcesses(m *model.ContainerMatch, pids []int) []int {
 }
 
 func conmonOf(pid int, id string) bool {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
-	return err == nil && strings.Contains(string(data), "conmon-"+id)
+	cgroup, err := ReadCgroup(pid)
+	return err == nil && strings.Contains(cgroup, "conmon-"+id)
 }

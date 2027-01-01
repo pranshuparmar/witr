@@ -31,9 +31,39 @@ func AllHistories() map[string]*JobHistory {
 
 var allHistories = newCache[map[string]*JobHistory]()
 
+// HistoriesOf is AllHistories of the jobs whose label has label in it. Most of
+// the log is about others, and finding the lines that aren't takes far less time
+// than reading them all.
+func HistoriesOf(label string) map[string]*JobHistory {
+	return Histories(readLog(time.Time{}, func(data []byte) []byte { return linesWith(data, []byte(label)) }))
+}
+
+// linesWith is the lines of data that word is in.
+func linesWith(data, word []byte) []byte {
+	var out []byte
+	for len(data) > 0 {
+		i := bytes.Index(data, word)
+		if i < 0 {
+			break
+		}
+		start, end := bytes.LastIndexByte(data[:i], '\n')+1, len(data)
+		if n := bytes.IndexByte(data[i:], '\n'); n >= 0 {
+			end = i + n + 1
+		}
+		out = append(out, data[start:end]...)
+		data = data[end:]
+	}
+	return out
+}
+
 // ReadLog reads launchd's log, the rotated files included, oldest first.
 // since bounds how far back: a file last written before it is left out.
 func ReadLog(since time.Time) []LogEntry {
+	return readLog(since, func(data []byte) []byte { return data })
+}
+
+// readLog is ReadLog of what part takes from each file.
+func readLog(since time.Time, part func(data []byte) []byte) []LogEntry {
 	var entries []LogEntry
 	for i := 9; i >= 0; i-- {
 		path := filepath.Join(logDir, "launchd.log")
@@ -45,7 +75,7 @@ func ReadLog(since time.Time) []LogEntry {
 			continue
 		}
 		if data, err := os.ReadFile(path); err == nil {
-			entries = append(entries, ParseLog(data)...)
+			entries = append(entries, ParseLog(part(data))...)
 		}
 	}
 	return entries
@@ -208,6 +238,18 @@ func LoadedJobs(domain string) []LoadedJob {
 		jobs = append(jobs, LoadedJob{Label: j.label, PID: j.pid, Status: j.status})
 	}
 	return jobs
+}
+
+// Loaded reports whether the job label is loaded in domain, and its PID, 0 when
+// it isn't running. launchd's list of a domain's jobs answers for any number of
+// them, in the time that asking about one takes.
+func Loaded(domain, label string) (pid int, loaded bool) {
+	for _, j := range printedDomain(domain) {
+		if j.label == label {
+			return j.pid, true
+		}
+	}
+	return 0, false
 }
 
 // InstancePIDs are the running processes of the job label that have labels of

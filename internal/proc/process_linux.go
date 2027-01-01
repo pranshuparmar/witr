@@ -65,9 +65,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	// Container detection
 	container := ""
 	var containerID, containerRuntime string
-	cgroupFile := fmt.Sprintf("/proc/%d/cgroup", pid)
-	if cgroupData, err := os.ReadFile(cgroupFile); err == nil {
-		cgroupStr := string(cgroupData)
+	cgroupStr, err := ReadCgroup(pid)
+	if err == nil {
 		// A runtime's own service (docker.service, podman.service,
 		// containerd.service) names the runtime too, but holds its daemons and
 		// helpers (dockerd, docker-proxy, containerd-shim), not containers. Only
@@ -159,7 +158,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	// Resolve the owning systemd .service from the process cgroup — a cheap file
 	// read with no subprocess. (This replaced a per-ancestor `systemctl status`
 	// probe whose parser never matched, so the field used to be empty.)
-	service := serviceFromCgroup(pid)
+	service := serviceUnitFromCgroup(cgroupStr)
 
 	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
 
@@ -256,7 +255,7 @@ func ReadProcess(pid int) (model.Process, error) {
 			if name != "" {
 				container = "snap: " + name
 			}
-		} else if app, ok := flatpakOf(pid, string(mounts), env); ok {
+		} else if app, ok := flatpakOf(pid, cgroupStr, string(mounts), env); ok {
 			container = "flatpak"
 			if app != "" {
 				container = "flatpak: " + app

@@ -2,28 +2,11 @@
 
 package proc
 
-import (
-	"fmt"
-	"os"
-	"strings"
-)
+import "strings"
 
-// serviceFromCgroup derives the systemd .service unit owning pid from its cgroup
-// membership (/proc/<pid>/cgroup) — a cheap file read, no subprocess. The cgroup
-// file is world-readable, so this works for processes the caller does not own.
-// Returns "" when the process belongs to a .scope (login session, app scope) or
-// to no systemd unit.
-func serviceFromCgroup(pid int) string {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
-	if err != nil {
-		return ""
-	}
-	return serviceUnitFromCgroup(string(data))
-}
-
-// serviceUnitFromCgroup parses /proc/<pid>/cgroup content and returns the
-// deepest systemd unit the process belongs to, but only when that unit is a
-// .service. A process whose nearest unit is a .scope (a session or app scope,
+// serviceUnitFromCgroup parses /proc/<pid>/cgroup content, which anyone can read
+// for any process, and returns the deepest systemd unit the process belongs to,
+// but only when that unit is a .service. A process whose nearest unit is a .scope (a session or app scope,
 // or init.scope) is not a managed service, so it yields "". A user manager is
 // one: user@<uid>.service, whose init.scope it keeps itself in.
 func serviceUnitFromCgroup(content string) string {

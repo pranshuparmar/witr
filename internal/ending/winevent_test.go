@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -174,14 +176,103 @@ func TestServiceThatRanSince(t *testing.T) {
 	}
 }
 
-func TestEventRunning(t *testing.T) {
-	hexOf := func(s string) string {
-		var b []byte
-		for _, c := range utf16.Encode([]rune(s)) {
-			b = binary.LittleEndian.AppendUint16(b, c)
-		}
-		return fmt.Sprintf("%X", b)
+// hexOf is s as events have it in their binary data.
+func hexOf(s string) string {
+	var b []byte
+	for _, c := range utf16.Encode([]rune(s)) {
+		b = binary.LittleEndian.AppendUint16(b, c)
 	}
+	return fmt.Sprintf("%X", b)
+}
+
+// Whether a service has run since is the same by the events since then as by
+// all since boot, however many of those are read.
+func TestStartedServices(t *testing.T) {
+	old := maxStarts
+	t.Cleanup(func() { maxStarts = old })
+	boot := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	sec := func(n int) time.Time { return boot.Add(time.Duration(n) * time.Second) }
+	entry := func(n int, state string) event { return event{id: 7036, at: sec(n), binary: hexOf(state + "\x00")} }
+	logs := map[string][]event{ // newest first
+		"empty":        nil,
+		"it ran":       {entry(9, "WebSvc/1"), entry(8, "WebSvc/4"), entry(5, "Spooler/4"), entry(2, "WebSvc/1"), entry(1, "WebSvc/4")},
+		"others ran":   {entry(9, "Spooler/1"), entry(8, "Spooler/4"), entry(7, "W32Time/4"), entry(1, "WebSvc/4")},
+		"only earlier": {entry(2, "WebSvc/1"), entry(1, "WebSvc/4")},
+	}
+	for name, log := range logs {
+		for _, limit := range []int{1, 2, 3, 4, 5, 6, 5000} {
+			for _, whole := range []bool{true, false} {
+				maxStarts = limit
+				var mu sync.Mutex
+				reads := 0
+				read := func(since time.Time, count int) ([]event, bool) {
+					mu.Lock()
+					defer mu.Unlock()
+					reads++
+					n := 0
+					for n < len(log) && n < count && !log[n].at.Before(since) {
+						n++
+					}
+					return log[:n], whole
+				}
+				some, one := startedServices(boot, false, read), startedServices(boot, true, read)
+				for at := 10; at >= 0; at-- { // as winService.ending asks, the newest first
+					wantRan, wantKnown := some("websvc", sec(at))
+					if ran, known := one("websvc", sec(at)); ran != wantRan || known != wantKnown {
+						t.Errorf("%s, %d read, all %v, since second %d: ran %v, known %v by the events since then, %v, %v by all", name, limit, whole, at, ran, known, wantRan, wantKnown)
+					}
+				}
+				reads = 0
+				for range 3 {
+					some("websvc", sec(0))
+				}
+				if reads != 0 {
+					t.Errorf("%s: the events since boot are read %d times more", name, reads)
+				}
+			}
+		}
+	}
+	for _, tc := range []struct {
+		log        string
+		whole      bool
+		ran, known bool
+	}{{"it ran", true, true, true}, {"it ran", false, true, true}, {"others ran", true, false, true}, {"others ran", false, false, false}, {"empty", true, false, false}} {
+		for _, one := range []bool{true, false} {
+			started := startedServices(boot, one, func(time.Time, int) ([]event, bool) { return logs[tc.log], tc.whole })
+			if ran, known := started("WebSvc", sec(5)); ran != tc.ran || known != tc.known {
+				t.Errorf("%s, all read %v, for one service %v: ran %v, known %v; want %v, %v", tc.log, tc.whole, one, ran, known, tc.ran, tc.known)
+			}
+		}
+	}
+
+	// More of them than are read may not go back to the time asked about.
+	maxStarts = 2
+	some := startedServices(boot, false, func(time.Time, int) ([]event, bool) { return logs["others ran"][:2], true })
+	if _, known := some("WebSvc", sec(1)); known {
+		t.Error("known for a time before the first event read")
+	}
+	if _, known := some("WebSvc", sec(9)); !known {
+		t.Error("not known for a time after it")
+	}
+
+	// Once it's known that the service ran, earlier times need no other read.
+	maxStarts = 5000
+	var reads atomic.Int32
+	one := startedServices(boot, true, func(since time.Time, _ int) ([]event, bool) {
+		reads.Add(1)
+		return []event{entry(8, "WebSvc/4")}, true
+	})
+	for at := 7; at > 0; at-- {
+		if ran, _ := one("WebSvc", sec(at)); !ran {
+			t.Errorf("since second %d: didn't run", at)
+		}
+	}
+	if n := reads.Load(); n != 2 {
+		t.Errorf("%d reads, want 2 for all times", n)
+	}
+}
+
+func TestEventRunning(t *testing.T) {
 	for _, tc := range []struct {
 		id           int
 		binary, want string
@@ -189,6 +280,18 @@ func TestEventRunning(t *testing.T) {
 		ev := eventsOf(strings.Replace(winEvent(scmProvider, tc.id, "2026-12-24T10:00:05Z", "", "Web Service", "wird ausgeführt"), "570065", tc.binary, 1))
 		if len(ev) != 1 || ev[0].running() != tc.want {
 			t.Errorf("%d %s: %+v, want %q", tc.id, tc.binary, ev, tc.want)
+		}
+	}
+}
+
+// The log is only asked about a name that a service can have.
+func TestHostOfMany(t *testing.T) {
+	displayName := func(service string) string {
+		return map[string]string{"BFE": "Base Filtering Engine", "mpssvc": "Windows Defender Firewall", "Alerts, daily": "Daily alerts"}[service]
+	}
+	for source, want := range map[string]bool{"BFE": false, "BFE, mpssvc": true, "Alerts, daily": false, "Service Control Manager": false} {
+		if got := hostOfMany(source, displayName); got != want {
+			t.Errorf("%q: %v, want %v", source, got, want)
 		}
 	}
 }

@@ -3,11 +3,14 @@
 package target
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -134,19 +137,21 @@ func (r nameRow) name() string {
 // nameRows lists every process. The executable and the command line come
 // from separate listings, so neither is split at a space.
 func nameRows() ([]nameRow, error) {
-	comms, err := psColumn("comm")
-	if err != nil {
+	var args, comms map[int]string
+	var argsPS, commsPS int
+	var argsErr, commsErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { args, argsPS, argsErr = psColumn("args") })
+	wg.Go(func() { comms, commsPS, commsErr = psColumn("comm") })
+	wg.Wait()
+	if err := cmp.Or(commsErr, argsErr); err != nil {
 		return nil, fmt.Errorf("failed to list processes: %w", err)
 	}
-	args, err := psColumn("args")
-	if err != nil {
-		return nil, fmt.Errorf("failed to list processes: %w", err)
-	}
-	listed := make([]int, 0, len(comms))
-	for pid := range comms {
-		listed = append(listed, pid)
-	}
-	exes := procpkg.ExecutableNames(listed)
+	// ps lists itself, and the other one. Both have exited by now, so
+	// `witr -x ps` would name a process that no longer exists.
+	delete(comms, argsPS)
+	delete(comms, commsPS)
+	exes := procpkg.ExecutableNames(slices.Collect(maps.Keys(comms)))
 	rows := make([]nameRow, 0, len(comms))
 	for pid, comm := range comms {
 		r := nameRow{pid: pid, comm: comm, exe: exes[pid], args: args[pid]}
@@ -165,19 +170,15 @@ func nameRows() ([]nameRow, error) {
 }
 
 // psColumn lists one ps column for every process, by PID, in the locale witr
-// reads ps in.
-func psColumn(column string) (map[int]string, error) {
+// reads ps in. ps is that ps's own PID.
+func psColumn(column string) (rows map[int]string, ps int, err error) {
 	cmd := sysbin.Command("ps", "-axo", "pid=,"+column+"=")
 	cmd.Env = procpkg.PSEnv()
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	rows := parsePSColumn(string(out))
-	// ps lists itself. It has exited by now, so `witr -x ps` would name a
-	// process that no longer exists.
-	delete(rows, cmd.Process.Pid)
-	return rows, nil
+	return parsePSColumn(string(out)), cmd.Process.Pid, nil
 }
 
 // parsePSColumn reads "pid value" lines; the value is the rest of the line,
@@ -226,7 +227,7 @@ func jobLabel(name string) string {
 	}
 	for _, label := range labels {
 		for _, domain := range launchd.UserDomains() {
-			if st, _ := launchd.StateOf(domain, label); st.Loaded {
+			if _, loaded := launchd.Loaded(domain, label); loaded {
 				return label
 			}
 		}
@@ -261,8 +262,8 @@ var agentPID = func(name string) int {
 		if domain == "system" {
 			continue // resolveLaunchdServicePID's
 		}
-		if st, _ := launchd.StateOf(domain, name); st.PID > 0 {
-			return st.PID
+		if pid, _ := launchd.Loaded(domain, name); pid > 0 {
+			return pid
 		}
 	}
 	return 0
@@ -270,7 +271,6 @@ var agentPID = func(name string) int {
 
 // resolveLaunchdServicePID tries to resolve a launchd service and returns its PID if running.
 func resolveLaunchdServicePID(name string) (int, error) {
-	// Validate input before using in command
 	if !isValidServiceLabel(name) {
 		return 0, fmt.Errorf("invalid service name %q", name)
 	}
@@ -284,22 +284,8 @@ func resolveLaunchdServicePID(name string) (int, error) {
 	}
 
 	for _, label := range labels {
-		// All labels are derived from validated name, so they're safe
-		// launchctl print system/<label> or gui/<uid>/<label>
-		out, err := sysbin.Command("launchctl", "print", "system/"+label).Output()
-		if err == nil {
-			// Parse output to find PID
-			// Look for "pid = <number>"
-			for line := range strings.Lines(string(out)) {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "pid = ") {
-					pidStr := strings.TrimPrefix(line, "pid = ")
-					pid, err := strconv.Atoi(strings.TrimSpace(pidStr))
-					if err == nil && pid > 0 {
-						return pid, nil
-					}
-				}
-			}
+		if pid, _ := launchd.Loaded("system", label); pid > 0 {
+			return pid, nil
 		}
 	}
 

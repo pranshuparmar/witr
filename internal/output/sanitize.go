@@ -17,6 +17,9 @@ const hexDigits = "0123456789abcdef"
 //   - "a\tb\nc"        -> "a\tb\nc" (tabs/newlines are untouched)
 //   - "x\u202egpj.exe" -> "x\u202egpj.exe" (a hidden format character, see hiddenFormat)
 func SanitizeTerminal(s string) string {
+	if PlainASCII(s) {
+		return s
+	}
 	idx := 0
 	// fast path: scan until we find a control rune / invalid UTF-8 byte
 	for idx < len(s) {
@@ -77,6 +80,18 @@ func SanitizeTerminal(s string) string {
 	}
 
 	return b.String()
+}
+
+// PlainASCII reports whether s is printable ASCII throughout, as nearly every
+// name and path is: nothing in it needs escaping, and each byte takes one
+// column.
+func PlainASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < ' ' || s[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // hiddenFormat reports whether r is a Unicode format character (Cf) that
@@ -148,6 +163,9 @@ const minFlagTags, maxFlagTags = 3, 7
 // separators can break a single-line field the same way, so they are escaped
 // to visible sequences as well.
 func SanitizeTerminalLine(s string) string {
+	if PlainASCII(s) {
+		return s
+	}
 	if strings.ContainsAny(s, "\n\t\u2028\u2029") {
 		s = strings.NewReplacer(
 			"\n", `\n`,

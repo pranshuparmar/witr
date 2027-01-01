@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -92,70 +93,84 @@ func noHolderByName(path string) error {
 // fileHolders finds the processes that have want open or run it. Where want
 // has no stat, or wantOK is false, the file's two names decide.
 func fileHolders(realPath, absPath string, want wanted, wantOK bool) ([]int, error) {
-	mountsByView := map[string]map[int]mount{}
-	// mnt_id and ino are in fdinfo's first lines: one buffer, reused, keeps
-	// a lookup over many descriptors cheap.
-	fdinfoBuf := make([]byte, 512)
-
+	var views mountViews
+	held, err := ofEachProcess(func(pid int) bool {
+		return runsFile(pid, realPath, absPath, want, wantOK) || hasOpen(pid, realPath, absPath, want, wantOK, &views)
+	})
+	if err != nil {
+		return nil, err
+	}
 	var pids []int
+	for _, h := range held {
+		if h.answer {
+			pids = append(pids, h.pid)
+		}
+	}
+	return pids, nil
+}
 
-	procDirs, err := os.ReadDir("/proc")
+type answered[T any] struct {
+	pid    int
+	answer T
+}
+
+// ofEachProcess calls ask for each process that runs, several at once, and
+// returns the answers in the order /proc lists the processes.
+func ofEachProcess[T any](ask func(pid int) T) ([]answered[T], error) {
+	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, fmt.Errorf("failed to read /proc: %w", err)
 	}
-
-	for _, d := range procDirs {
-		if !d.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(d.Name())
-		if err != nil {
-			continue
-		}
-		if runsFile(pid, realPath, absPath, want, wantOK) {
-			pids = append(pids, pid)
-			continue
-		}
-
-		fdDir := filepath.Join("/proc", d.Name(), "fd")
-		fds, err := os.ReadDir(fdDir)
-		if err != nil {
-			continue
-		}
-
-		var mounts map[int]mount
-		var root string
-		for _, fd := range fds {
-			fdPath := filepath.Join(fdDir, fd.Name())
-			linkPath, err := os.Readlink(fdPath)
-			if err != nil {
-				continue
-			}
-			pathMatch := linkPath == realPath || linkPath == absPath
-			// The link names the file as its process sees it: a container's
-			// path, or another name of the file (a bind mount, a hard link).
-			// Where the kernel says which mount the file is on, the file
-			// decides; otherwise the name does. Sockets and pipes aren't
-			// paths.
-			match := pathMatch
-			if wantOK && strings.HasPrefix(linkPath, "/") {
-				if mounts == nil {
-					mounts = processMounts(pid, mountsByView)
-					root, _ = os.Readlink("/proc/" + d.Name() + "/root")
-				}
-				info := readFdinfo("/proc/"+d.Name()+"/fdinfo/"+fd.Name(), fdinfoBuf)
-				if same, known := sameOpenFile(fdPath, underRoot(linkPath, root), info, mounts, want); known {
-					match = same
-				}
-			}
-			if match {
-				pids = append(pids, pid)
-				break
-			}
+	var all []answered[T]
+	for _, e := range entries {
+		if pid, err := strconv.Atoi(e.Name()); err == nil {
+			all = append(all, answered[T]{pid: pid})
 		}
 	}
+	procpkg.Together(len(all), func(i int) { all[i].answer = ask(all[i].pid) })
+	return all, nil
+}
 
-	return pids, nil
+// hasOpen reports whether one of pid's descriptors is the file.
+func hasOpen(pid int, realPath, absPath string, want wanted, wantOK bool, views *mountViews) bool {
+	proc := "/proc/" + strconv.Itoa(pid)
+	fds, err := os.ReadDir(proc + "/fd")
+	if err != nil {
+		return false
+	}
+	// mnt_id and ino are in fdinfo's first lines: one buffer, reused, keeps
+	// a lookup over many descriptors cheap.
+	fdinfoBuf := make([]byte, 512)
+	var mounts map[int]mount
+	var root string
+	for _, fd := range fds {
+		fdPath := proc + "/fd/" + fd.Name()
+		linkPath, err := os.Readlink(fdPath)
+		if err != nil {
+			continue
+		}
+		pathMatch := linkPath == realPath || linkPath == absPath
+		// The link names the file as its process sees it: a container's
+		// path, or another name of the file (a bind mount, a hard link).
+		// Where the kernel says which mount the file is on, the file
+		// decides; otherwise the name does. Sockets and pipes aren't
+		// paths.
+		match := pathMatch
+		if wantOK && strings.HasPrefix(linkPath, "/") {
+			if mounts == nil {
+				mounts = views.of(pid)
+				root, _ = os.Readlink(proc + "/root")
+			}
+			info := readFdinfo(proc+"/fdinfo/"+fd.Name(), fdinfoBuf)
+			if same, known := sameOpenFile(fdPath, underRoot(linkPath, root), info, mounts, want); known {
+				match = same
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 // runsFile reports whether pid's executable is the file. The link names it as
@@ -291,16 +306,24 @@ func readFdinfo(path string, buf []byte) []byte {
 	return buf[:n]
 }
 
-// processMounts maps pid's mount IDs to the mounts, read once per view of
-// the mounts: a container's processes share one. mountinfo lists only the
-// mounts under the process's root, so a chrooted process sees fewer than the
-// rest of its mount namespace, and the view is the namespace and the root.
-func processMounts(pid int, byView map[string]map[int]mount) map[int]mount {
+// mountViews keeps the mounts, by their IDs, of each view of them: a
+// container's processes share one. mountinfo lists only the mounts under the
+// process's root, so a chrooted process sees fewer than the rest of its mount
+// namespace, and the view is the namespace and the root.
+type mountViews struct {
+	mu     sync.Mutex
+	byView map[string]map[int]mount
+}
+
+// of is the mounts as pid sees them.
+func (v *mountViews) of(pid int) map[int]mount {
 	ns, nsErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", pid))
 	root, rootErr := os.Readlink(fmt.Sprintf("/proc/%d/root", pid))
 	cache := nsErr == nil && rootErr == nil
 	view := ns + "\x00" + root
-	if m, ok := byView[view]; ok && cache {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if m, ok := v.byView[view]; ok && cache {
 		return m
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
@@ -309,7 +332,10 @@ func processMounts(pid int, byView map[string]map[int]mount) map[int]mount {
 	}
 	m := parseMountinfo(data)
 	if cache {
-		byView[view] = m
+		if v.byView == nil {
+			v.byView = map[string]map[int]mount{}
+		}
+		v.byView[view] = m
 	}
 	return m
 }

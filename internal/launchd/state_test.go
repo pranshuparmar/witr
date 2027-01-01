@@ -210,8 +210,12 @@ func fakeState(t *testing.T, out string, err error) (reads *int) {
 	return reads
 }
 
-// resetState forgets the last state read, and any failure to read one.
-func resetState() { current, preloaded, failed = nil, false, time.Time{} }
+// resetState forgets the last state read, any failure to read one, and what
+// launchctl said about each process.
+func resetState() {
+	current, preloaded, failed = nil, false, time.Time{}
+	blames = newCache[commandOutput]()
+}
 
 func TestServiceLabelFromState(t *testing.T) {
 	reads := fakeState(t, sampleState(), nil)

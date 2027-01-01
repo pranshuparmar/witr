@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/launchd"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
@@ -62,18 +64,27 @@ func TestResolveNameMatchesExecutable(t *testing.T) {
 	}
 }
 
-// ownPSListed returns the PID of the ps psColumn ran, if its rows list it:
-// a child of this test other than the one named ps, that has exited.
-func ownPSListed(t *testing.T, named int) int {
+// ownPSListed returns the PID of a ps that nameRows ran, if its rows list one.
+func ownPSListed(t *testing.T, _ int) int {
 	t.Helper()
-	rows, err := psColumn("ppid")
+	dir := t.TempDir()
+	ran, ps := filepath.Join(dir, "ran"), filepath.Join(dir, "ps")
+	if err := os.WriteFile(ps, []byte("#!/bin/sh\necho $$ >>'"+ran+"'\nexec /bin/ps \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer func(path string) { sysbin.Locations["ps"] = path }(sysbin.Locations["ps"])
+	sysbin.Locations["ps"] = ps
+	rows, err := nameRows()
 	if err != nil {
 		t.Skip(err)
 	}
-	self := strconv.Itoa(os.Getpid())
-	for pid, ppid := range rows {
-		if ppid == self && pid != named && gone(pid) {
-			return pid
+	pids, _ := os.ReadFile(ran)
+	if n := len(strings.Fields(string(pids))); n != 2 {
+		t.Fatalf("nameRows ran ps %d times", n)
+	}
+	for _, r := range rows {
+		if slices.Contains(strings.Fields(string(pids)), strconv.Itoa(r.pid)) {
+			return r.pid
 		}
 	}
 	return 0
@@ -180,19 +191,10 @@ func TestBrewLabelsOfRunningJob(t *testing.T) {
 	if len(domains) < 2 {
 		t.Skip("no user's launchd domain")
 	}
-	launchctl := filepath.Join(t.TempDir(), "launchctl")
-	script := "#!/bin/sh\ncase \"$2\" in\n" +
-		"*/sh.brew.witr-test@1) printf 'x = {\\n\\tpid = 4242\\n}\\n' ;;\n" +
-		domains[0] + "/sh.brew.witr-both|" + domains[0] + "/sh.brew.witr-two) printf 'x = {\\n\\tpid = 4243\\n}\\n' ;;\n" +
-		domains[0] + "/homebrew.mxcl.witr-both) printf 'x = {\\n\\tstate = not running\\n}\\n' ;;\n" +
-		"system/homebrew.mxcl.witr-two) printf 'x = {\\n\\tpid = 4244\\n}\\n' ;;\n" +
-		"*) exit 113 ;;\nesac\n"
-	if err := os.WriteFile(launchctl, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old, oldInstances := sysbin.Locations["launchctl"], instancePIDs
-	t.Cleanup(func() { sysbin.Locations["launchctl"], instancePIDs = old, oldInstances })
-	sysbin.Locations["launchctl"], instancePIDs = launchctl, func(string) []int { return nil }
+	fakeJobs(t, map[string]string{
+		domains[0]: "4242 - sh.brew.witr-test@1\n4243 - sh.brew.witr-both\n4243 - sh.brew.witr-two\n0 0 homebrew.mxcl.witr-both",
+		"system":   "4244 - homebrew.mxcl.witr-two",
+	})
 	for name, want := range map[string][]int{
 		"sh.brew.witr-test@1": {4242}, "homebrew.mxcl.witr-test@1": {4242}, "homebrew.mxcl.witr-test": nil,
 		"sh.brew.witr-both": {4243}, "homebrew.mxcl.witr-both": nil,
@@ -202,6 +204,24 @@ func TestBrewLabelsOfRunningJob(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, pids, want)
 		}
 	}
+}
+
+// fakeJobs has launchctl list jobs, lines of "PID status label" by domain, as
+// all that's loaded.
+func fakeJobs(t *testing.T, jobs map[string]string) {
+	t.Helper()
+	script := "#!/bin/sh\ncase \"$1 $2\" in\n"
+	for domain, list := range jobs {
+		script += "\"print " + domain + "\") printf '" + domain + " = {\\n\\tservices = {\\n" + list + "\\n\\t}\\n}\\n' ;;\n"
+	}
+	launchctl := filepath.Join(t.TempDir(), "launchctl")
+	if err := os.WriteFile(launchctl, []byte(script+"*) exit 113 ;;\nesac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := sysbin.Locations["launchctl"]
+	t.Cleanup(func() { sysbin.Locations["launchctl"] = old; batch.Expire() })
+	sysbin.Locations["launchctl"] = launchctl
+	batch.Expire()
 }
 
 // A job is found by its plist's name too, when its label is another.
@@ -215,14 +235,9 @@ func TestJobByItsPlist(t *testing.T) {
 		}
 		return launchd.JobPlist{Path: path, Label: file, Domains: []string{"system"}}
 	}
-	launchctl := filepath.Join(dir, "launchctl")
-	script := "#!/bin/sh\ncase \"$2\" in\n*/com.example.witr-sshd|*/witr-own) printf 'x = {\\n\\tpid = 4242\\n}\\n' ;;\n*) exit 113 ;;\nesac\n"
-	if err := os.WriteFile(launchctl, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old, oldInstances, oldPlists := sysbin.Locations["launchctl"], instancePIDs, jobPlists
-	t.Cleanup(func() { sysbin.Locations["launchctl"], instancePIDs, jobPlists = old, oldInstances, oldPlists })
-	sysbin.Locations["launchctl"], instancePIDs = launchctl, func(string) []int { return nil }
+	fakeJobs(t, map[string]string{"system": "4242 - com.example.witr-sshd\n4242 - witr-own"})
+	oldPlists := jobPlists
+	t.Cleanup(func() { jobPlists = oldPlists })
 	list := []launchd.JobPlist{plist("witr-ssh", "com.example.witr-sshd"), plist("witr-own", "com.example.witr-none"), plist("witr-same", "witr-same")}
 	jobPlists = func() []launchd.JobPlist { return list }
 	for name, want := range map[string][]int{"witr-ssh": {4242}, "witr-own": {4242}, "witr-same": nil, "witr-other": nil} {

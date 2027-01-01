@@ -3,7 +3,6 @@
 package proc
 
 import (
-	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -55,7 +54,7 @@ func markLeftWorkers(chain []model.Process) {
 		}
 		program := strings.TrimPrefix(CommandProgram(parent.Cmdline), "-") // a login shell's "-sh"
 		// On macOS most processes are launchd's own, many with the same name,
-		// and forkedBelow tells them without the lsof runs listenerHolders needs.
+		// and forkedBelow tells them without reading any sockets.
 		if runtime.GOOS == "darwin" && !p.ParentExited && !onlyStarts[program] && !forkedApart(*p, parent, nil) {
 			continue
 		}
@@ -63,7 +62,7 @@ func markLeftWorkers(chain []model.Process) {
 		if len(workers) == 0 {
 			continue
 		}
-		holders, unknown := holdersOnce(*p, append(workers, parent.PID))
+		holders, unknown := holdersOnce(*p, parent.PID, workers)
 		if !p.ParentExited {
 			if slices.Contains(holders, parent.PID) || slices.Contains(unknown, parent.PID) ||
 				!onlyStarts[program] && !forkedApart(*p, parent, holders) {
@@ -78,13 +77,12 @@ func markLeftWorkers(chain []model.Process) {
 	}
 }
 
-// holdersOnce is listenerHolders, asked once in a run about the same
-// processes: each process below p has p in its own chain, and on macOS every
-// answer takes two runs of lsof.
-func holdersOnce(p model.Process, pids []int) (holders, unknown []int) {
-	key := fmt.Sprint(p.PID, slices.Sorted(slices.Values(pids)))
-	h := knownHolders.Get(key, func() holding {
-		holders, unknown := listenerHolders(p, pids)
+// holdersOnce is listenerHolders for p's parent and the workers that
+// sameProgram found beside p. A run asks once about p: each process below it has
+// p in its own chain.
+func holdersOnce(p model.Process, parent int, workers []int) (holders, unknown []int) {
+	h := knownHolders.Get([2]int{p.PID, parent}, func() holding {
+		holders, unknown := listenerHolders(p, append(workers, parent))
 		return holding{holders, unknown}
 	})
 	return slices.Clone(h.holders), h.unknown // the caller takes some out
@@ -92,7 +90,7 @@ func holdersOnce(p model.Process, pids []int) (holders, unknown []int) {
 
 type holding struct{ holders, unknown []int }
 
-var knownHolders batch.Memo[string, holding]
+var knownHolders batch.Memo[[2]int, holding]
 
 // forkedApart is forkedBelow; a variable for tests.
 var forkedApart = forkedBelow

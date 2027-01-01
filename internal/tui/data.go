@@ -7,7 +7,6 @@ import (
 	"os"
 	"runtime"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,7 +16,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/muesli/reflow/wrap"
 	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
@@ -66,6 +64,7 @@ type scanState struct {
 	started int       // number of the latest scan started
 	shown   int       // number of the scan whose list is shown
 	since   time.Time // when the latest scan started; zero once it's back
+	next    time.Time // the earliest that a refresh scans again, by how long the latest took
 }
 
 // showTab switches to tab t, as its number key and its click in the tab bar
@@ -77,9 +76,12 @@ func (m *MainModel) showTab(t tab) tea.Cmd {
 	if t == tabPorts {
 		m.portTable.Focus()
 		m.portDetailTable.Blur()
+		if m.ownersOld {
+			m.updatePortOwners()
+		}
 	}
 	if t == tabProcesses {
-		return nil // the refresh tick keeps it current
+		return m.readTree(false) // the refresh tick keeps the list current
 	}
 	return m.startScan(t)
 }
@@ -112,13 +114,20 @@ func (m MainModel) scanRunning(t tab) bool {
 	return !s.since.IsZero() && time.Since(s.since) < maxRefreshInterval
 }
 
+// scanDue reports whether a refresh of the screen scans tab t's list again. One
+// that takes long to read, such as every open file, is read less often.
+func (m MainModel) scanDue(t tab) bool {
+	return !m.scanRunning(t) && !time.Now().Before(m.scans[t].next) && !(t == tabDown && time.Since(m.downRead) < downEvery)
+}
+
 // scanDone records that scan n of tab t's list is back and reports whether to
 // show its list: not when the list of a newer scan is shown already. A scan
 // that failed (listed false) has no list to show, so the tab still counts as
 // loading until one succeeds.
 func (m *MainModel) scanDone(t tab, n int, listed bool) bool {
 	s := &m.scans[t]
-	if n == s.started {
+	if n == s.started && !s.since.IsZero() {
+		s.next = s.since.Add(min(scanRest*time.Since(s.since), maxRefreshInterval))
 		s.since = time.Time{}
 	}
 	if n < s.shown {
@@ -302,21 +311,97 @@ func (m MainModel) fetchContainerDetail(listed *model.ContainerMatch) tea.Cmd {
 // enrichContainer fills in a container's details. A variable for tests.
 var enrichContainer = proc.EnrichContainer
 
-// fetchTree reads p's tree for the latest selection.
-func (m MainModel) fetchTree(p model.Process) tea.Cmd {
-	id := m.selectionID
+// treeReads tracks the reads of the selected process's tree. One can start ten
+// programs on macOS, so the tree that is shown is read again only when the
+// process list says something else of the processes in it, and every treeEvery
+// for what the list doesn't have, such as the source.
+type treeReads struct {
+	id, pid int       // the latest read's number and process
+	since   time.Time // when that read started; zero once it's back
+	family  []member  // what the list said then of the processes in the tree
+	shown   time.Time // when the read of the tree that is shown started
+}
+
+// member is what the process list says of a process in a tree.
+type member struct {
+	pid, ppid     int
+	name, cmdline string
+	started       time.Time
+}
+
+// same reports whether m and o are one process that says the same. Linux's
+// boot time, which start times count from, can move by a second between lists.
+func (m member) same(o member) bool {
+	apart := m.started.Sub(o.started).Abs()
+	m.started = o.started
+	return m == o && apart < 2*time.Second
+}
+
+// family is what the process list says of the processes in p's tree: p, whose
+// command line the pane shows, its children and those above it.
+func (m MainModel) family(p model.Process, children []model.Process) []member {
+	of := func(q model.Process) member {
+		return member{pid: q.PID, ppid: q.PPID, name: output.ChainName(q), started: q.StartedAt}
+	}
+	target := of(p)
+	target.cmdline = p.Cmdline
+	out := []member{target}
+	for _, c := range children {
+		out = append(out, of(c))
+	}
+	byPID := m.processesByPID()
+	seen := map[int]bool{p.PID: true}
+	for pid := p.PPID; byPID[pid] != nil && !seen[pid]; pid = byPID[pid].PPID {
+		seen[pid] = true
+		out = append(out, of(*byPID[pid]))
+	}
+	return out
+}
+
+// readTree starts a read of the selected process's tree, when the side pane is
+// on the screen and has to show another: the tree is of another process, or
+// is old, or the list says that it changed. None starts while one for the same
+// process runs, as one with a container runtime that hangs can take long.
+// listed says that the process list has just been read, so that the children
+// can be taken from it.
+func (m *MainModel) readTree(listed bool) tea.Cmd {
+	i := m.processCursor()
+	if i < 0 || i >= len(m.filtered) || m.activeTab != tabProcesses || m.state != stateList {
+		return nil
+	}
+	p, r := m.filtered[i], &m.tree
+	if p.PID == r.pid && !r.since.IsZero() && time.Since(r.since) < maxRefreshInterval {
+		return nil
+	}
+	children := pipeline.DirectChildren(m.processes, p)
+	family := m.family(p, children)
+	if !m.treeStale() && time.Since(r.shown) < treeEvery && slices.EqualFunc(r.family, family, member.same) {
+		return nil
+	}
+	if !listed || p.PID == os.Getppid() { // the list leaves witr itself out, which that one started
+		children = nil
+	}
+	m.selectionID++
+	*r = treeReads{id: m.selectionID, pid: p.PID, since: time.Now(), family: family, shown: r.shown}
+	return fetchTree(r.id, r.since, p, children)
+}
+
+// fetchTree reads p's tree for selection id. children are p's where the
+// process list has just been read; nil has them looked for.
+func fetchTree(id int, read time.Time, p model.Process, children []model.Process) tea.Cmd {
 	return func() tea.Msg {
 		res, err := pipeline.AnalyzePID(pipeline.AnalyzeConfig{
 			PID:                  p.PID,
 			Verbose:              false,
 			Tree:                 true,
+			Children:             children,
 			SkipContainerDetails: true,
 			SkipLogin:            true,
 		})
 		if err != nil {
-			res = model.Result{Process: p}
+			return treeMsg{id: id, Result: model.Result{Process: p}} // the next refresh tries again
 		}
-		return treeMsg{id: id, Result: res}
+		return treeMsg{id: id, read: read, Result: res}
 	}
 }
 
@@ -483,64 +568,52 @@ func analyzeDetail(pid int, target model.Target) tea.Msg {
 	return res
 }
 
-type processSorter struct {
-	procs []model.Process
-	keys  []string // pre-computed lowercase keys (nil for non-string sorts)
-	col   string
-	desc  bool
-}
-
-func (s processSorter) Len() int { return len(s.procs) }
-
-func (s processSorter) Swap(i, j int) {
-	s.procs[i], s.procs[j] = s.procs[j], s.procs[i]
-	if s.keys != nil {
-		s.keys[i], s.keys[j] = s.keys[j], s.keys[i]
-	}
-}
-
-func (s processSorter) Less(i, j int) bool {
-	var n int
-	switch s.col {
-	case "pid":
-		n = cmp.Compare(s.procs[i].PID, s.procs[j].PID)
-	case "name", "user":
-		n = cmp.Compare(s.keys[i], s.keys[j])
-	case "cpu":
-		n = cmp.Compare(s.procs[i].CPUPercent, s.procs[j].CPUPercent)
-	case "time":
-		n = cmp.Compare(s.procs[i].StartedAt.UnixNano(), s.procs[j].StartedAt.UnixNano())
-	default: // "mem"
-		n = cmp.Compare(s.procs[i].MemoryRSS, s.procs[j].MemoryRSS)
-	}
-	if n == 0 {
-		n = cmp.Compare(s.procs[i].PID, s.procs[j].PID)
-	}
-	if s.desc {
-		return n > 0
-	}
-	return n < 0
-}
-
+// sortProcesses orders the processes by the sort column, then by PID.
 func (m *MainModel) sortProcesses() {
-	s := processSorter{
-		procs: m.processes,
-		col:   m.sortCol,
-		desc:  m.sortDesc,
-	}
-
+	procs := m.processes
+	var keys []string // of the columns of text, in lower case
 	if m.sortCol == "name" || m.sortCol == "user" {
-		s.keys = make([]string, len(m.processes))
-		for i := range m.processes {
+		keys = make([]string, len(procs))
+		for i := range procs {
 			if m.sortCol == "name" {
-				s.keys[i] = strings.ToLower(m.processes[i].Command)
+				keys[i] = strings.ToLower(procs[i].Command)
 			} else {
-				s.keys[i] = strings.ToLower(m.processes[i].User)
+				keys[i] = strings.ToLower(procs[i].User)
 			}
 		}
 	}
 
-	sort.Stable(s)
+	// A process is large, so their places are sorted and each is moved once.
+	order := make([]int, len(procs))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(i, j int) int {
+		a, b := &procs[i], &procs[j]
+		n := 0
+		switch m.sortCol {
+		case "pid":
+		case "name", "user":
+			n = cmp.Compare(keys[i], keys[j])
+		case "cpu":
+			n = cmp.Compare(a.CPUPercent, b.CPUPercent)
+		case "time":
+			n = cmp.Compare(a.StartedAt.UnixNano(), b.StartedAt.UnixNano())
+		default: // "mem"
+			n = cmp.Compare(a.MemoryRSS, b.MemoryRSS)
+		}
+		if n == 0 {
+			n = cmp.Compare(a.PID, b.PID)
+		}
+		if m.sortDesc {
+			return -n
+		}
+		return n
+	})
+	m.processes = make([]model.Process, len(procs))
+	for i, from := range order {
+		m.processes[i] = procs[from]
+	}
 }
 
 // selectedPID returns the PID of the selected process. PID 0 is a valid
@@ -763,44 +836,33 @@ func (m *MainModel) filterProcesses() {
 		}
 		return 20
 	}
-	nameWidth := colWidth(colName)
-	cmdlineWidth := colWidth(colCommand)
-	memColWidth := colWidth(colMem)
 
 	words := searchWords(filter)
 	matches := func(p model.Process) bool { return processMatches(p, words) }
 	if m.exactName && filter != "" {
 		matches = exactMatch(m.processes, filter)
 	}
-	m.filtered = nil
-	for _, p := range m.processes {
-		match := matches(p) || m.namedPID != 0 && p.PID == m.namedPID
-
-		if match {
-			m.filtered = append(m.filtered, p)
-			startedStr := p.StartedAt.Local().Format("Jan 02 15:04:05")
-			if p.StartedAt.IsZero() {
-				startedStr = ""
-			}
-
-			mem := output.FormatBytes(p.MemoryRSS)
-			if memColWidth >= memShareWidth {
-				mem = fmt.Sprintf("%s (%.1f%%)", mem, p.MemoryPercent)
-			}
-
-			row := table.Row{
-				fmt.Sprintf("%8d", p.PID),
-				output.SanitizeTerminalLine(p.User),
-				truncateMiddle(output.SanitizeTerminalLine(p.Command), nameWidth),
-				fmt.Sprintf("%9s", fmt.Sprintf("%.1f%%", p.CPUPercent)),
-				fmt.Sprintf("%*s", memColWidth, mem),
-				startedStr,
-			}
-			if m.showCmdCol {
-				row = append(row, truncateMiddle(output.SanitizeTerminalLine(p.Cmdline), cmdlineWidth))
-			}
-			rows = append(rows, row)
+	m.filtered = make([]model.Process, 0, len(m.processes))
+	layout := processLayout{count: len(m.processes), name: colWidth(colName), mem: colWidth(colMem)}
+	if layout.count > 0 {
+		layout.list = &m.processes[0]
+	}
+	if m.showCmdCol {
+		layout.command = colWidth(colCommand)
+	}
+	if m.rowLayout != layout {
+		m.rowLayout, m.processRows = layout, make([]table.Row, layout.count)
+	}
+	for i := range m.processes {
+		p := &m.processes[i]
+		if !matches(*p) && (m.namedPID == 0 || p.PID != m.namedPID) {
+			continue
 		}
+		if m.processRows[i] == nil {
+			m.processRows[i] = layout.row(p)
+		}
+		m.filtered = append(m.filtered, *p)
+		rows = append(rows, m.processRows[i])
 	}
 	m.table.SetRows(rows)
 	if len(m.filtered) == 0 {
@@ -809,6 +871,51 @@ func (m *MainModel) filterProcesses() {
 		m.clearTree()
 		m.treeLoaded = false
 	}
+}
+
+// processLayout is what the rows of the process list were written for: the
+// list, which a refresh and a new order each replace, and the widths of the
+// columns whose text is cut, command being 0 when it has none. While it stays
+// the same, a search shows the rows there are instead of writing them again.
+type processLayout struct {
+	list               *model.Process // its first
+	count              int
+	name, mem, command int
+}
+
+// row is p's row in the process list.
+func (l processLayout) row(p *model.Process) table.Row {
+	started := ""
+	if !p.StartedAt.IsZero() {
+		started = p.StartedAt.Local().Format("Jan 02 15:04:05")
+	}
+	mem := output.FormatBytes(p.MemoryRSS)
+	if l.mem >= memShareWidth {
+		mem += " (" + percent(p.MemoryPercent) + ")"
+	}
+	row := append(make(table.Row, 0, colCommand+1),
+		alignRight(strconv.Itoa(p.PID), 8),
+		output.SanitizeTerminalLine(p.User),
+		truncateMiddle(output.SanitizeTerminalLine(p.Command), l.name),
+		alignRight(percent(p.CPUPercent), 9),
+		alignRight(mem, l.mem),
+		started,
+	)
+	if l.command > 0 {
+		row = append(row, truncateMiddle(output.SanitizeTerminalLine(p.Cmdline), l.command))
+	}
+	return row
+}
+
+// percent writes f as the lists do: "12.5%".
+func percent(f float64) string { return strconv.FormatFloat(f, 'f', 1, 64) + "%" }
+
+// alignRight puts s, plain text, at the right of width columns.
+func alignRight(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return strings.Repeat(" ", width-len(s)) + s
 }
 
 func centerHeader(title string, width int) string {
@@ -895,7 +1002,7 @@ func rowKey(row table.Row) string {
 // open twice), the same one of them. A row that is gone leaves the cursor
 // where it was.
 func setRowsKeepingSelection(t *table.Model, rows []table.Row, key func(table.Row) string) {
-	setKeyedRows(t, rows, rowKeys(t.Rows(), key), rowKeys(rows, key))
+	setRowsOf(t, rows, rowKeys(t.Rows(), key), rowKeys(rows, key), func(a, b string) bool { return a == b })
 }
 
 func rowKeys(rows []table.Row, key func(table.Row) string) []string {
@@ -906,17 +1013,18 @@ func rowKeys(rows []table.Row, key func(table.Row) string) []string {
 	return keys
 }
 
-// setKeyedRows is setRowsKeepingSelection given the keys of the rows that t
-// has and of the new ones.
-func setKeyedRows(t *table.Model, rows []table.Row, was, now []string) {
+// setRowsOf is setRowsKeepingSelection given what the rows are of: was for
+// those that t has, now for the new ones, and same for what makes two of them
+// alike.
+func setRowsOf[T any](t *table.Model, rows []table.Row, was, now []T, same func(a, b T) bool) {
 	selected := t.Cursor()
 	hasSelected := len(t.SelectedRow()) > 0 && selected < len(was)
-	var want string
+	var want T
 	alike := 0 // rows like the selected one above it
 	if hasSelected {
 		want = was[selected]
-		for _, k := range was[:selected] {
-			if k == want {
+		for _, w := range was[:selected] {
+			if same(w, want) {
 				alike++
 			}
 		}
@@ -929,8 +1037,8 @@ func setKeyedRows(t *table.Model, rows []table.Row, was, now []string) {
 		return
 	}
 	at := -1
-	for i, k := range now[:len(rows)] {
-		if k == want {
+	for i, n := range now[:len(rows)] {
+		if same(n, want) {
 			at = i
 			if alike--; alike < 0 {
 				break
@@ -971,11 +1079,7 @@ func (m *MainModel) updatePortTable() {
 	words := searchWords(filter)
 	seen := make(map[string]bool)
 
-	procMap := make(map[int]model.Process)
-	for _, p := range m.processes {
-		procMap[p.PID] = p
-	}
-
+	procMap := m.processesByPID()
 	m.needPorts(procMap)
 	m.fitPorts()
 
@@ -1012,15 +1116,32 @@ func (m *MainModel) updatePortTable() {
 	m.updatePortDetailsWithMap(procMap)
 }
 
-func (m *MainModel) updatePortDetails() {
-	procMap := make(map[int]model.Process, len(m.processes))
-	for _, p := range m.processes {
-		procMap[p.PID] = p
+// updatePortOwners names the ports' owners from a new process list. Another tab
+// hides them: then showTab does it, once they show.
+func (m *MainModel) updatePortOwners() {
+	m.ownersOld = m.activeTab != tabPorts
+	if m.ownersOld {
+		return
 	}
+	procMap := m.processesByPID()
+	m.needPorts(procMap)
+	m.fitPorts()
 	m.updatePortDetailsWithMap(procMap)
 }
 
-func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
+func (m *MainModel) updatePortDetails() {
+	m.updatePortDetailsWithMap(m.processesByPID())
+}
+
+func (m *MainModel) processesByPID() map[int]*model.Process {
+	byPID := make(map[int]*model.Process, len(m.processes))
+	for i := range m.processes {
+		byPID[m.processes[i].PID] = &m.processes[i]
+	}
+	return byPID
+}
+
+func (m *MainModel) updatePortDetailsWithMap(procMap map[int]*model.Process) {
 	selected := m.portTable.SelectedRow()
 	if len(selected) < 4 {
 		m.portDetailTable.SetRows(nil)
@@ -1100,6 +1221,9 @@ func (m *MainModel) updatePortDetailsWithMap(procMap map[int]model.Process) {
 }
 
 func (m *MainModel) updateDetailViewport() {
+	if m.selectedDetail == nil && m.selectedEnding == nil && m.selectedContainer == nil {
+		return
+	}
 	useReportColors()
 	var b strings.Builder
 	switch {
@@ -1123,13 +1247,11 @@ func (m *MainModel) updateDetailViewport() {
 		}
 		label := "container " + m.selectedContainer.Name
 		output.RenderContainerFallback(&b, label, m.selectedContainer, source.ContainerWarnings(m.selectedContainer), source.ContainerNotes(m.selectedContainer), !noColor, true)
-	default:
-		return
 	}
 
 	content := b.String()
 	if m.viewport.Width() > 0 {
-		content = wrap.String(content, m.viewport.Width())
+		content = wrapText(content, m.viewport.Width())
 	}
 	m.viewport.SetContent(content)
 }
@@ -1160,7 +1282,7 @@ func (m *MainModel) updateEnvViewport() {
 
 	content := b.String()
 	if m.envViewport.Width() > 0 {
-		content = wrap.String(content, m.envViewport.Width())
+		content = wrapText(content, m.envViewport.Width())
 	}
 	m.envViewport.SetContent(content)
 }
@@ -1436,7 +1558,7 @@ func (m *MainModel) renderTreeContent(res model.Result, ancestry []model.Process
 	if res.Process.Cmdline != "" {
 		command := fmt.Sprintf("\n%s\n%s\n", sectionLabel.Render("Command:"), output.SanitizeTerminalLine(res.Process.Cmdline))
 		if width > 0 {
-			command = wrap.String(command, width)
+			command = wrapText(command, width)
 		}
 		content += command
 	}
@@ -1609,14 +1731,32 @@ func centerCursor(t *table.Model, i int) {
 	}
 }
 
+// wrapText breaks the lines of s that are wider than width, between any two
+// characters: a path or a command line has few words to break at.
+func wrapText(s string, width int) string {
+	return ansi.Hardwrap(strings.ReplaceAll(s, "\t", "    "), width, false)
+}
+
+// textWidth is how many terminal cells s takes. Most text is plain ASCII, whose
+// bytes take one each.
+func textWidth(s string) int {
+	if output.PlainASCII(s) {
+		return len(s)
+	}
+	return ansi.StringWidth(s)
+}
+
 // truncate cuts s to at most n terminal cells, ending in an ellipsis when it
 // doesn't fit. Wide characters count as two cells, and none is split.
 func truncate(s string, n int) string {
-	if ansi.StringWidth(s) <= n {
+	if textWidth(s) <= n {
 		return s
 	}
 	if n <= 1 {
 		return "…"
+	}
+	if output.PlainASCII(s) {
+		return s[:n-1] + "…"
 	}
 	return ansi.Truncate(s, n, "…")
 }
@@ -1626,7 +1766,7 @@ func truncate(s string, n int) string {
 // truncation for paths and command lines where the unique part is usually
 // at the end (e.g. .../Google Chrome Helper).
 func truncateMiddle(s string, n int) string {
-	w := ansi.StringWidth(s)
+	w := textWidth(s)
 	if w <= n {
 		return s
 	}
@@ -1636,11 +1776,14 @@ func truncateMiddle(s string, n int) string {
 	// Below ~8 chars there's no room to show meaningful head+tail; fall
 	// back to head truncation rather than emit something like "/…r".
 	if n < 8 {
-		return ansi.Truncate(s, n, "…")
+		return truncate(s, n)
 	}
 	keep := n - 1 // reserve one cell for the ellipsis
 	head := keep / 2
 	tail := keep - head
+	if output.PlainASCII(s) {
+		return s[:head] + "…" + s[w-tail:]
+	}
 	// A wide character that would straddle a cut is left out, so the text
 	// may be a cell short of n, never over it.
 	end := ansi.TruncateLeft(s, w-tail, "")
@@ -1653,8 +1796,6 @@ func truncateMiddle(s string, n int) string {
 func (m *MainModel) updateLockTable() {
 	m.sortLocks()
 	words := searchWords(m.lockInput.Value())
-
-	m.needLocks()
 	m.fitLocks()
 
 	cols := m.lockTable.Columns()
@@ -1687,7 +1828,7 @@ func (m *MainModel) updateLockTable() {
 			continue
 		}
 		row := lockCells(l)
-		row[0] = fmt.Sprintf("%8s", row[0])
+		row[0] = alignRight(row[0], 8)
 		row[1] = truncateMiddle(row[1], w(1))
 		row[2] = truncate(row[2], w(2))
 		row[3] = truncate(row[3], w(3))
@@ -1697,16 +1838,8 @@ func (m *MainModel) updateLockTable() {
 	}
 	// By the whole locks: a cell that is cut can be cut elsewhere now, where
 	// a column got wider.
-	setKeyedRows(&m.lockTable, rows, lockKeys(m.filteredLocks), lockKeys(filtered))
+	setRowsOf(&m.lockTable, rows, m.filteredLocks, filtered, func(a, b *model.LockedFile) bool { return *a == *b })
 	m.filteredLocks = filtered
-}
-
-func lockKeys(locks []*model.LockedFile) []string {
-	keys := make([]string, len(locks))
-	for i, l := range locks {
-		keys[i] = strings.Join(lockCells(l), "\x00")
-	}
-	return keys
 }
 
 const openFilesDisplayCap = 100

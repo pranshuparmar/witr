@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 func TestFiletimeTicksToDuration(t *testing.T) {
@@ -34,7 +36,7 @@ func TestFiletimeTicksToDuration(t *testing.T) {
 }
 
 func TestGetResourceContextSelf(t *testing.T) {
-	rc := GetResourceContext(os.Getpid())
+	rc := GetResourceContext(model.Process{PID: os.Getpid()})
 	if rc == nil {
 		t.Fatalf("GetResourceContext(self) = nil")
 	}
@@ -50,7 +52,7 @@ func TestGetResourceContextSelf(t *testing.T) {
 }
 
 func TestGetResourceContextNonexistentPID(t *testing.T) {
-	if got := GetResourceContext(0); got != nil {
+	if got := GetResourceContext(model.Process{}); got != nil {
 		t.Errorf("GetResourceContext(0) = %+v, want nil", got)
 	}
 }

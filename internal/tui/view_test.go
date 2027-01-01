@@ -330,6 +330,7 @@ func TestScreensFitTheWindow(t *testing.T) {
 // The columns of every table fit its width from 80 columns up, so headers
 // stay on one line and rows aren't cut.
 func TestColumnsFitTheirTables(t *testing.T) {
+	t.Parallel()
 	for w := 80; w <= 220; w++ {
 		m := layoutModel(t, w, 40)
 		for name, tbl := range map[string]table.Model{

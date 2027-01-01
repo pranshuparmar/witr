@@ -15,6 +15,9 @@ import (
 // serviceNames are the services that systemd has started, and the user's own,
 // without .service.
 func serviceNames() []string {
+	if !systemdRuns() {
+		return nil
+	}
 	scopes := []string{"--system"}
 	if os.Geteuid() != 0 {
 		scopes = append(scopes, "--user")

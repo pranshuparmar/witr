@@ -55,13 +55,41 @@ func lastOutput(lines []string) (kept []string, gap bool) {
 	return tail, false
 }
 
+// trouble is a pattern for lines that say that something went wrong. Most lines
+// of most output don't, and a quick look at their words tells so in a small part
+// of the pattern's time.
+type trouble struct{ *regexp.Regexp }
+
+// MatchString reports whether the pattern matches l.
+func (t trouble) MatchString(l string) bool { return mayComplain(l) && t.Regexp.MatchString(l) }
+
+// troubles are in every line that a trouble pattern matches, in small letters: a
+// new word in one of those needs its own here, unless one of these is part of it.
+var troubles = []string{
+	"emerg", "alert", "crit", "err", "fatal", "panic", "exception", "fail", "cannot", "can't", "could", "unable",
+	"denied", "refused", "invalid", "unknown", "missing", "no such", "not found", "in use", "out of memory", "abort",
+	"unexpected", "undefined", "segmentation", "eaddrinuse", "eacces", "enoent", "uncaught",
+	"already allocated", "only one usage", "running on port",
+}
+
+// mayComplain reports whether l has a word of troubles.
+func mayComplain(l string) bool {
+	for i := range len(l) {
+		if l[i] >= utf8.RuneSelf {
+			return true // a pattern takes some other letters for its own, such as ſ for s
+		}
+	}
+	l = strings.ToLower(l)
+	return slices.ContainsFunc(troubles, func(t string) bool { return strings.Contains(l, t) })
+}
+
 // complaint matches a line that says what went wrong, as programs write it.
-var complaint = regexp.MustCompile(`(?i)\b(?:emerg|alert|crit(?:ical)?|err(?:or)?|errno|fatal|panic|exception|fail(?:ed|ure)?|cannot|can't|could ?n[o']t|unable|denied|refused|invalid|unknown|missing|no such|not found|in use|out of memory|abort(?:ed|ing)?|unexpected|undefined|segmentation)\b|[A-Za-z]Error\b|Exception\b|EADDRINUSE|EACCES|ENOENT`)
+var complaint = trouble{regexp.MustCompile(`(?i)\b(?:emerg|alert|crit(?:ical)?|err(?:or)?|errno|fatal|panic|exception|fail(?:ed|ure)?|cannot|can't|could ?n[o']t|unable|denied|refused|invalid|unknown|missing|no such|not found|in use|out of memory|abort(?:ed|ing)?|unexpected|undefined|segmentation)\b|[A-Za-z]Error\b|Exception\b|EADDRINUSE|EACCES|ENOENT`)}
 
 // gist matches the first line of an error that a dump of the program's state
 // follows, so the lines after it say less: Go's panics, Node's and Java's
 // exceptions.
-var gist = regexp.MustCompile(`^(?:panic: |fatal error: |Exception in thread |Uncaught |[A-Za-z.]*Error: |thread '.*' panicked at )`)
+var gist = trouble{regexp.MustCompile(`^(?:panic: |fatal error: |Exception in thread |Uncaught |[A-Za-z.]*Error: |thread '.*' panicked at )`)}
 
 // telling reports whether a line says the most of all: an error that a dump
 // follows, or that the port is taken.
@@ -121,7 +149,7 @@ func KeyLines(lines []string, n int) (key []string, skipped bool) {
 // inUse matches the ways a program says that its port is taken: the C
 // library's EADDRINUSE on each system, Windows' WSAEADDRINUSE, and the own
 // words of Docker, Java servers, certbot, Flask, PostgreSQL and MySQL.
-var inUse = regexp.MustCompile(`(?i)address (?:is )?already in use|EADDRINUSE|port is already allocated|port \d+ (?:because it )?(?:was|is) (?:already )?in use|only one usage of each socket address|another postmaster already running on port|another mysqld server running on port`)
+var inUse = trouble{regexp.MustCompile(`(?i)address (?:is )?already in use|EADDRINUSE|port is already allocated|port \d+ (?:because it )?(?:was|is) (?:already )?in use|only one usage of each socket address|another postmaster already running on port|another mysqld server running on port`)}
 
 // goesOn matches a line about a taken port whose program tries another one.
 var goesOn = regexp.MustCompile(`(?i)\btrying\b|\busing (?:available |another |port )|\binstead\b`)

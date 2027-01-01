@@ -18,14 +18,12 @@ import (
 
 // treeMsg is the tree of a process that was selected, read for selection id.
 type treeMsg struct {
-	id int
+	id   int
+	read time.Time // when the read started; zero when it failed
 	model.Result
 }
 
-type debounceMsg struct {
-	id  int
-	pid int
-}
+type debounceMsg struct{ id int }
 
 type tickMsg time.Time
 
@@ -161,10 +159,13 @@ func (m MainModel) handleTick(msg tickMsg) (tea.Model, tea.Cmd) {
 		cmd = m.startScan(tabProcesses)
 		// The process list is quick; the tab's own scan may not be, so it
 		// isn't started again while one is running.
-		if t := m.activeTab; t != tabProcesses && !m.scanRunning(t) && !(t == tabDown && time.Since(m.downRead) < downEvery) {
+		if t := m.activeTab; t != tabProcesses && m.scanDue(t) {
 			cmd = tea.Batch(cmd, m.startScan(t))
 		}
 	}
+	// A tick only starts scans, so there is nothing new to draw, unless the
+	// footer says how long ago an action's target started.
+	m.sameScreen = !m.actionActive()
 	return m, tea.Batch(cmd, waitTick())
 }
 
@@ -264,8 +265,7 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Y == 1 && isClick && msg.X >= 1 && msg.X <= 6 {
 		m.blurSearch()
 		m.closeDetail()
-		m.showTab(tabProcesses)
-		cmd := m.startScan(tabProcesses)
+		cmd := tea.Batch(m.showTab(tabProcesses), m.startScan(tabProcesses))
 		return m, cmd
 	}
 
@@ -623,7 +623,7 @@ func (m MainModel) switchTab(t tab) (tea.Model, tea.Cmd) {
 	m.closeDetail()
 	cmd := m.showTab(t)
 	if t == tabProcesses {
-		cmd = m.startScan(t)
+		cmd = tea.Batch(cmd, m.startScan(t))
 	}
 	return m, cmd
 }
@@ -787,7 +787,7 @@ func (m MainModel) handleProcessList(msg processListMsg) (tea.Model, tea.Cmd) {
 	}
 	// The ports can arrive first; their owners are named from this list.
 	if len(m.ports) > 0 {
-		m.updatePortTable()
+		m.updatePortOwners()
 	}
 
 	// `witr -i <name>` opens on a process of that name, as `witr <name>`
@@ -829,9 +829,8 @@ func (m MainModel) handleProcessList(msg processListMsg) (tea.Model, tea.Cmd) {
 			m.table.SetCursor(newIdx)
 		}
 
-		m.selectionID++
-		p := m.filtered[newIdx]
-		return m, m.fetchTree(p)
+		cmd := m.readTree(true)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -861,33 +860,8 @@ func (m MainModel) handleDebounce(msg debounceMsg) (tea.Model, tea.Cmd) {
 		m.sameScreen = true
 		return m, nil
 	}
-	var targetProc model.Process
-	found := false
-	row := m.table.SelectedRow()
-	if len(row) > 0 {
-		var pID int
-		fmt.Sscanf(row[0], "%d", &pID)
-		if pID == msg.pid {
-			idx := m.table.Cursor()
-			if idx >= 0 && idx < len(m.filtered) {
-				targetProc = m.filtered[idx]
-				found = true
-			}
-		}
-	}
-	if !found {
-		for _, p := range m.processes {
-			if p.PID == msg.pid {
-				targetProc = p
-				found = true
-				break
-			}
-		}
-	}
-	if found {
-		return m, m.fetchTree(targetProc)
-	}
-	return m, nil
+	cmd := m.readTree(false)
+	return m, cmd
 }
 
 func (m MainModel) handlePortList(msg portListMsg) (tea.Model, tea.Cmd) {
@@ -905,7 +879,6 @@ func (m MainModel) handlePortList(msg portListMsg) (tea.Model, tea.Cmd) {
 	}
 	m.fitPortTables()
 	m.updatePortTable()
-	m.updatePortDetails()
 	return m, nil
 }
 
@@ -929,6 +902,7 @@ func (m MainModel) handleLockList(msg lockListMsg) (tea.Model, tea.Cmd) {
 	}
 	m.fileLocks = msg.holders
 	m.lockNote = msg.note
+	m.needLocks()
 	m.fitLockTable()
 	m.updateLockTable()
 	return m, nil
@@ -972,6 +946,9 @@ func (m *MainModel) dropLocks() {
 }
 
 func (m MainModel) handleTree(msg treeMsg) (tea.Model, tea.Cmd) {
+	if msg.id == m.tree.id {
+		m.tree.since = time.Time{}
+	}
 	if msg.id < m.treeShown {
 		return m, nil // read before the tree that is shown
 	}
@@ -980,7 +957,7 @@ func (m MainModel) handleTree(msg treeMsg) (tea.Model, tea.Cmd) {
 		var currentPID int
 		fmt.Sscanf(selected[0], "%d", &currentPID)
 		if msg.Process.PID == currentPID {
-			m.treeShown = msg.id
+			m.treeShown, m.tree.shown = msg.id, msg.read
 			m.updateTreeViewport(msg.Result)
 		}
 	}
@@ -1124,16 +1101,8 @@ func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick b
 				moveByWheel(&m.table, msg.Button, wheel)
 			}
 			if m.table.Cursor() != prevCursor {
-				selected := m.table.SelectedRow()
-				if len(selected) > 0 {
-					pid := 0
-					fmt.Sscanf(selected[0], "%d", &pid)
-					m.selectionID++
-					id := m.selectionID
-					return m, tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-						return debounceMsg{id: id, pid: pid}
-					})
-				}
+				cmd := m.treeSoon()
+				return m, cmd
 			}
 			return m, nil
 		}
@@ -1161,11 +1130,8 @@ func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick b
 			return m, detailCmd
 		}
 
-		m.selectionID++
-		id := m.selectionID
-		return m, tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-			return debounceMsg{id: id, pid: pid}
-		})
+		cmd := m.treeSoon()
+		return m, cmd
 
 	} else {
 		if isClick {
@@ -1551,11 +1517,15 @@ func (m *MainModel) selectionMoved(prev int) tea.Cmd {
 	if idx == prev || idx < 0 || idx >= len(m.filtered) || len(m.table.SelectedRow()) == 0 {
 		return nil
 	}
+	return m.treeSoon()
+}
+
+// treeSoon reads the selected process's tree once the selection has stayed on
+// it for selectionDebounce.
+func (m *MainModel) treeSoon() tea.Cmd {
 	m.selectionID++
-	id, pid := m.selectionID, m.filtered[idx].PID
-	return tea.Tick(selectionDebounce, func(time.Time) tea.Msg {
-		return debounceMsg{id: id, pid: pid}
-	})
+	id := m.selectionID
+	return tea.Tick(selectionDebounce, func(time.Time) tea.Msg { return debounceMsg{id: id} })
 }
 
 // actionActive reports whether the action menu, a confirmation prompt or the
@@ -1966,16 +1936,7 @@ func (m MainModel) editSearch(msg tea.Msg) (MainModel, tea.Cmd) {
 
 		var treeCmd tea.Cmd
 		if len(m.filtered) > 0 {
-			selected := m.table.SelectedRow()
-			if len(selected) > 0 {
-				pid := 0
-				fmt.Sscanf(selected[0], "%d", &pid)
-				m.selectionID++
-				id := m.selectionID
-				treeCmd = tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-					return debounceMsg{id: id, pid: pid}
-				})
-			}
+			treeCmd = m.treeSoon()
 		}
 		return m, tea.Batch(inputCmd, treeCmd)
 	}

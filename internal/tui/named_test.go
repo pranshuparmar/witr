@@ -206,3 +206,28 @@ func TestSetRowsKeepingSelection(t *testing.T) {
 		}
 	}
 }
+
+// A new scan of the Locks tab keeps the selected lock selected among those of
+// the same process and file, and the same one of two that are alike.
+func TestLockScanKeepsTheSelectedLock(t *testing.T) {
+	scan := func(rows ...string) lockListMsg {
+		var msg lockListMsg
+		for _, r := range rows {
+			f := strings.Fields(r)
+			msg.locks = append(msg.locks, &model.LockedFile{PID: 7, Process: "db", Path: f[0], Type: f[1], Mode: f[2]})
+		}
+		return msg
+	}
+	before := []string{"/a FLOCK W", "/a POSIX R", "/a POSIX W", "/b POSIX W", "/b POSIX W"}
+	for i, lock := range before {
+		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+		m.activeTab = tabLocks
+		m, _ = step(t, m, scan(before...))
+		m = pressArrow(t, m, tea.KeyDown, i)
+		m, _ = step(t, m, scan(append([]string{"/a FLOCK R"}, before...)...))
+		row := m.lockTable.SelectedRow()
+		if got := strings.Join([]string{row[4], row[2], row[3]}, " "); m.lockTable.Cursor() != i+1 || got != lock {
+			t.Errorf("row %d (%s): row %d (%s) is selected after a scan with a new first row", i, lock, m.lockTable.Cursor(), got)
+		}
+	}
+}

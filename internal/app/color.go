@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -65,15 +66,30 @@ func fileOf(w io.Writer) (*os.File, bool) {
 
 // stdoutWriter remembers the first write to stdout that failed, so a run whose
 // output went nowhere (stdout closed, or a full disk) doesn't report success.
+// It also puts witr's version line in the place of cobra's.
 type stdoutWriter struct {
 	w   io.Writer
 	err error
 }
 
 func (s *stdoutWriter) Write(p []byte) (int, error) {
-	n, err := s.w.Write(p)
+	out := p
+	if string(p) == cobraVersionLine() {
+		out = []byte(versionLine())
+	}
+	n, err := s.w.Write(out)
 	if err != nil && s.err == nil {
 		s.err = err
 	}
-	return n, err
+	return min(n, len(p)), err
 }
+
+// versionLine is what --version prints.
+func versionLine() string {
+	return fmt.Sprintf("witr %s (commit %s, built %s)\n", version, commit, buildDate)
+}
+
+// cobraVersionLine is what cobra prints for it. Its SetVersionTemplate would
+// take witr's line, but it brings in text/template, which calls methods by
+// name: the linker then keeps every method in the binary, called or not.
+func cobraVersionLine() string { return "witr version " + version + "\n" }

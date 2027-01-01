@@ -1,24 +1,59 @@
 package proc
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
-// ps cuts its lines at COLUMNS, which some shells export.
-func TestCmdlineIsWholeWithColumns(t *testing.T) {
-	t.Setenv("COLUMNS", "40")
-	long := strings.Repeat("long-", 40) + "end"
-	c := exec.Command("/bin/sh", "-c", "read wait", long)
-	if _, err := c.StdinPipe(); err != nil { // open until the test is over
+// The command line read from the kernel is the one that ps prints, for every
+// process there is and for a few with unusual arguments.
+func TestGetCmdlineAsPS(t *testing.T) {
+	long := "witr-" + strings.Repeat("a", 20)
+	for _, args := range [][]string{
+		{"sleep", "60"}, {"/bin/sleep", "60"}, {"witr-title: idle", "60"}, {"", "60"}, {"sleep", "60", "", ""},
+		{" sleep", "60"}, {"sleep\\", "60"}, {"sleep\nx", "60"}, {"sl\u00e9ep", "60"}, {"sleep\tx", "60"}, {long, "60"},
+	} {
+		c := exec.Command("/bin/sleep")
+		c.Args = args
+		if args[0] == long {
+			c = exec.Command("/bin/cp", "/bin/sleep", t.TempDir()+"/"+long)
+			if err := c.Run(); err != nil {
+				t.Fatal(err)
+			}
+			c = exec.Command(c.Args[2], "60")
+		}
+		if len(args) > 2 {
+			c = exec.Command("/bin/sh", "-c", "read x", "", "") // empty arguments
+			if _, err := c.StdinPipe(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+		if got, want := GetCmdline(c.Process.Pid), psCmdline(c.Process.Pid); got != want || got == "(unknown)" {
+			t.Errorf("%q: %q, and by ps %q", args, got, want)
+		}
+	}
+	table, err := kernelTable()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
+	stop := time.Now().Add(5 * time.Second)
+	for _, p := range table {
+		if time.Now().After(stop) {
+			break
+		}
+		got, want := GetCmdline(p.pid), psCmdline(p.pid)
+		if got != want && GetCmdline(p.pid) == got && psCmdline(p.pid) == want { // not one that changed or exited between
+			t.Errorf("%d: %q, and by ps %q", p.pid, got, want)
+		}
 	}
-	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
-	if got := GetCmdline(c.Process.Pid); !strings.HasSuffix(got, long) {
-		t.Errorf("GetCmdline = %q", got)
+	if got := GetCmdline(os.Getpid()); !strings.Contains(got, "proc.test") {
+		t.Errorf("its own: %q", got)
 	}
 }

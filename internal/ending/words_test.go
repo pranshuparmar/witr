@@ -1,10 +1,92 @@
 package ending
 
 import (
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// matches are texts that a pattern matches, each of its alternatives in turn.
+func matches(re *syntax.Regexp) []string {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return []string{string(re.Rune)}
+	case syntax.OpCharClass:
+		return []string{string(re.Rune[:1])}
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return []string{"x"}
+	case syntax.OpStar, syntax.OpQuest, syntax.OpRepeat:
+		return append([]string{""}, matches(re.Sub[0])...)
+	case syntax.OpPlus, syntax.OpCapture:
+		return matches(re.Sub[0])
+	case syntax.OpAlternate:
+		var all []string
+		for _, sub := range re.Sub {
+			all = append(all, matches(sub)...)
+		}
+		return all
+	case syntax.OpConcat:
+		all := []string{""}
+		for _, sub := range re.Sub {
+			var longer []string
+			for _, head := range all {
+				for _, tail := range matches(sub) {
+					longer = append(longer, head+tail)
+				}
+			}
+			all = longer
+		}
+		return all
+	}
+	return []string{""} // an end or a border of a word
+}
+
+// The quick look leaves out no line that a pattern matches: whoever adds a word
+// to one adds it to troubles too.
+func TestTroublesHasEveryWord(t *testing.T) {
+	for name, pattern := range map[string]trouble{"complaint": complaint, "gist": gist, "inUse": inUse} {
+		re, err := syntax.Parse(pattern.String(), syntax.Perl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, l := range matches(re) {
+			if !pattern.Regexp.MatchString(l) {
+				continue // such as a word without the letter before it
+			}
+			n++
+			if !mayComplain(l) || !mayComplain(strings.ToUpper(l)) {
+				t.Errorf("%s matches %q, which has no word of troubles", name, l)
+			}
+		}
+		if n < 5 {
+			t.Errorf("%s: only %d texts tried", name, n)
+		}
+	}
+	for _, l := range []string{"addreſs in uſe", "FAILED", "listening on :8080", "GET /health 200 in 3 ms"} {
+		if want := complaint.Regexp.MatchString(l) || inUse.Regexp.MatchString(l); want && !mayComplain(l) {
+			t.Errorf("%q is left out", l)
+		}
+	}
+	if mayComplain("GET /health 200 in 3 ms") {
+		t.Error("an ordinary line goes through every pattern")
+	}
+}
+
+// BenchmarkComplaintInCleanOutput is what an ending's output costs when nothing
+// in it went wrong.
+func BenchmarkComplaintInCleanOutput(b *testing.B) {
+	lines := make([]string, outputRead)
+	for i := range lines {
+		lines[i] = "2026-12-24T10:00:00Z INFO request served " + strings.Repeat("path=/api/v1/items status=200 took=3ms ", 10)
+	}
+	for b.Loop() {
+		lastOutput(lines)
+		takenPort(lines)
+		Complaint(lines)
+	}
+}
 
 func TestTakenPort(t *testing.T) {
 	for line, want := range map[string]int{

@@ -56,36 +56,65 @@ const rcScriptsTTL = 10 * time.Second
 var loadRcScripts = func() rcScripts { return rcScriptsRead.Get(rcScriptsTTL, readRcScripts) }
 
 func readRcScripts() rcScripts {
-	s := rcScripts{byPidfile: map[string]rcService{}, byName: map[string]rcService{}}
+	var scripts []rcService
 	for _, dir := range rcScriptDirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
 		for _, e := range entries {
-			if !e.Type().IsRegular() {
-				continue
+			if e.Type().IsRegular() {
+				scripts = append(scripts, rcService{name: e.Name(), path: filepath.Join(dir, e.Name())})
 			}
-			svc, pidfile := rcService{name: e.Name(), path: filepath.Join(dir, e.Name())}, ""
-			data, err := os.ReadFile(svc.path)
-			if err == nil && len(data) <= 1<<20 {
-				vars := readScript(string(data))
-				pidfile, svc.program, svc.interp = vars.service()
-				svc.rcName, svc.rcvar = scriptName(string(data)), scriptVar(string(data), svc.name)
-				svc.daemon = vars.daemon(pidfile)
-				svc.user = vars.user()
-				svc.pidfile, svc.viaDaemon = pidfile, callsDaemon.MatchString(string(data))
-			}
-			if _, seen := s.byName[svc.name]; !seen {
-				s.byName[svc.name] = svc
-			}
-			if _, taken := s.byPidfile[pidfile]; pidfile != "" && !taken {
-				s.byPidfile[pidfile] = svc
-			}
+		}
+	}
+	s := rcScripts{byPidfile: map[string]rcService{}, byName: map[string]rcService{}}
+	for _, svc := range scripts {
+		svc.read()
+		if _, seen := s.byName[svc.name]; !seen {
+			s.byName[svc.name] = svc
+		}
+		if _, taken := s.byPidfile[svc.pidfile]; svc.pidfile != "" && !taken {
+			s.byPidfile[svc.pidfile] = svc
 		}
 	}
 	return s
 }
+
+// read fills svc with what its script says.
+func (svc *rcService) read() {
+	data, err := os.ReadFile(svc.path)
+	if err != nil || len(data) > 1<<20 {
+		return
+	}
+	script := string(data)
+	vars := readScript(script)
+	svc.pidfile, svc.program, svc.interp = vars.service()
+	svc.rcName, svc.rcvar = scriptName(script), scriptVar(script, svc.name)
+	svc.daemon = vars.daemon(svc.pidfile)
+	svc.user = vars.user()
+	svc.viaDaemon = callsDaemon(script)
+}
+
+// HasRcScript reports whether service(8) may have a script called name to run:
+// one of the usual folders holds it, or rc.conf has others.
+func HasRcScript(name string) bool {
+	for _, dir := range rcScriptDirs {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	for _, file := range rcConfFiles {
+		if data, err := os.ReadFile(file); err == nil && (strings.Contains(string(data), "local_startup") || strings.Contains(string(data), "rc_conf_files")) {
+			return true
+		}
+	}
+	return false
+}
+
+// rcConfFiles are the system's settings beside the defaults. A variable for
+// tests.
+var rcConfFiles = []string{"/etc/defaults/vendor.conf", "/etc/rc.conf", "/etc/rc.conf.local"}
 
 var (
 	rcAssign  = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=("((?:[^"\\]|\\.)*)"|'([^']*)'|(\S*))\s*(#.*)?$`)
@@ -112,7 +141,10 @@ func scriptName(script string) string {
 // shell to work out.
 func nameSetting(script string) (name string, computed bool) {
 	for line := range strings.Lines(script) {
-		if m := rcAssign.FindStringSubmatch(strings.TrimRight(line, "\r\n")); m != nil && m[1] == "name" {
+		if !strings.HasPrefix(line, "name=") {
+			continue
+		}
+		if m := assignment(strings.TrimRight(line, "\r\n")); m != nil {
 			name = m[3] + m[4] + m[5]
 			return name, strings.ContainsAny(name, "$`")
 		}
@@ -120,9 +152,13 @@ func nameSetting(script string) (name string, computed bool) {
 	return "", false
 }
 
-// callsDaemon finds a call of daemon(8) anywhere in a script, in a function of
-// its own too.
-var callsDaemon = regexp.MustCompile(`(?m)^[^#\n]*/usr/sbin/daemon\b`)
+// callsDaemon reports whether a script calls daemon(8) anywhere, in a function
+// of its own too.
+func callsDaemon(script string) bool {
+	return strings.Contains(script, "/usr/sbin/daemon") && daemonCall.MatchString(script)
+}
+
+var daemonCall = regexp.MustCompile(`(?m)^[^#\n]*/usr/sbin/daemon\b`)
 
 var rcvarName = regexp.MustCompile(`(?m)^\s*rcvar=["']?((?:\$\{?name\}?|[A-Za-z0-9_])*)["']?\s*(?:#.*)?$`)
 
@@ -136,7 +172,10 @@ func scriptVar(script, file string) string {
 		name = file
 	}
 	name = strings.NewReplacer("-", "_", ".", "_").Replace(name)
-	m := rcvarName.FindStringSubmatch(script)
+	var m []string
+	if i := strings.Index(script, "rcvar="); i >= 0 {
+		m = rcvarName.FindStringSubmatch(script[strings.LastIndex(script[:i], "\n")+1:])
+	}
 	if m == nil {
 		if name == "" {
 			return ""
@@ -303,38 +342,66 @@ func startsWhat(line string) []string {
 	return rcStarts.FindStringSubmatch(line)
 }
 
-// readScript reads an rc.d script's assignments.
+// setsUser is userSetting on a line that isn't a comment, which it looks for the
+// word first in, as startsWhat does.
+func setsUser(line string) []string {
+	if !strings.Contains(line, "_user") || strings.HasPrefix(strings.TrimSpace(line), "#") {
+		return nil
+	}
+	return userSetting.FindStringSubmatch(line)
+}
+
+// assignment is rcAssign, and defaultValue rcDefault, on a line that can be one.
+func assignment(line string) []string {
+	if !strings.Contains(line, "=") {
+		return nil
+	}
+	return rcAssign.FindStringSubmatch(line)
+}
+
+func defaultValue(line string) []string {
+	if !strings.HasPrefix(line, ":") {
+		return nil
+	}
+	return rcDefault.FindStringSubmatch(line)
+}
+
+// readScript reads an rc.d script's assignments. Most lines are none of what it
+// looks for, which a plain search tells in a fraction of a pattern's time.
 func readScript(script string) scriptVars {
 	vars, raw, branch := map[string]string{}, map[string]string{}, map[string][]string{}
 	inFunc, varies, users := false, false, map[string]bool{}
 	for line := range scriptLines(script) {
 		line = fillHostname(line)
-		if m := userSetting.FindStringSubmatch(line); m != nil && !strings.HasPrefix(strings.TrimSpace(line), "#") {
+		if m := setsUser(line); m != nil {
 			_, set := vars[m[1]]
-			users[m[1]] = users[m[1]] || set || !rcAssign.MatchString(line) && !rcDefault.MatchString(line)
+			users[m[1]] = users[m[1]] || set || assignment(line) == nil && defaultValue(line) == nil
 		}
 		if s := startsWhat(line); s != nil {
 			// A second assignment, one in a function or a branch, or a start
 			// of the script's own.
 			_, set := vars[s[2]]
-			plain := rcAssign.MatchString(line) || rcDefault.MatchString(line)
+			plain := assignment(line) != nil || defaultValue(line) != nil
 			varies = varies || set || !plain || s[2] == "start_cmd" || s[2] == "rc_flags"
 		}
 		switch {
-		case rcFunc.MatchString(line):
+		case strings.Contains(line, "()") && rcFunc.MatchString(line):
 			inFunc = !rcFuncEnd.MatchString(line)
 		case line == "}":
 			inFunc = false
 		}
-		if m := rcDefault.FindStringSubmatch(line); m != nil {
+		if m := defaultValue(line); m != nil {
 			if _, set := vars[m[1]]; !set {
 				vars[m[1]] = strings.Trim(m[2], `"'`)
 			}
 			continue
 		}
-		m := rcAssign.FindStringSubmatch(line)
+		m := assignment(line)
 		if m == nil {
-			if m := rcAssign.FindStringSubmatch(strings.TrimLeft(line, " \t")); m != nil && !inFunc {
+			if inFunc {
+				continue
+			}
+			if m := assignment(strings.TrimLeft(line, " \t")); m != nil {
 				branch[m[1]] = append(branch[m[1]], assigned(m))
 			}
 			continue

@@ -10,7 +10,6 @@ import (
 	"syscall"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"golang.org/x/sys/unix"
 )
@@ -19,14 +18,51 @@ func ReadProcess(pid int) (model.Process, error) {
 	if pid <= 0 {
 		return model.Process{}, fmt.Errorf("invalid pid %d", pid)
 	}
-	// Format: pid(0) ppid(1) uid(2) lstart(3-7) state(8) pcpu(9) rss(10) time(11) args(12+)
-	// ucomm is excluded because it can contain spaces (e.g. "Microsoft Teams"),
-	// which breaks strings.Fields parsing. The display name is derived from args instead.
 	line, err := processRow(pid)
 	if err != nil {
 		return model.Process{}, err
 	}
+	return readProcessRow(pid, line)
+}
 
+// readProcessRow is ReadProcess with pid's psProcessFormat row.
+func readProcessRow(pid int, line string) (model.Process, error) {
+	p, err := readBriefRow(pid, line)
+	if err != nil {
+		return p, err
+	}
+	p.LoginUser = loginUser(pid, p.User)
+	p.Container = detectContainerFromCmdline(p.Exe, p.Cmdline)
+	if p.Command == "docker-proxy" && p.Container == "" {
+		p.Container = resolveDockerProxyContainer(p.Cmdline)
+	}
+	p.Service = detectLaunchdService(pid)
+	p.GitRepo, p.GitBranch, p.GitCommit = detectGitInfo(p.WorkingDir)
+	p.Sockets = socketsForPID(pid)
+	p.Session = SessionID(pid)
+	p.NoTerminal = noTerminal(pid)
+	p.SecurityLabel = codeSigningLabel(pid)
+	return p, nil
+}
+
+// ReadBrief is ReadProcess without what takes other programs or a search to
+// find out: the service, container, login, Git repository and sockets.
+func ReadBrief(pid int) (model.Process, error) {
+	if pid <= 0 {
+		return model.Process{}, fmt.Errorf("invalid pid %d", pid)
+	}
+	line, err := processRow(pid)
+	if err != nil {
+		return model.Process{}, err
+	}
+	return readBriefRow(pid, line)
+}
+
+// readBriefRow is ReadBrief with pid's psProcessFormat row.
+func readBriefRow(pid int, line string) (model.Process, error) {
+	// Format: pid(0) ppid(1) uid(2) lstart(3-7) state(8) pcpu(9) rss(10) time(11) args(12+)
+	// ucomm is excluded because it can contain spaces (e.g. "Microsoft Teams"),
+	// which breaks strings.Fields parsing. The display name is derived from args instead.
 	fields := strings.Fields(line)
 	if len(fields) < 12 {
 		return model.Process{}, fmt.Errorf("unexpected ps output format for pid %d", pid)
@@ -105,71 +141,54 @@ func ReadProcess(pid int) (model.Process, error) {
 		memPercent = float64(memBytes) / float64(total) * 100.0
 	}
 
-	// Display name resolution order:
-	//   1. filepath.Base(binPath) — the executable's path, so spaces in .app
-	//      bundle paths are preserved.
-	//   2. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
-	//   3. extractExecutableName(cmdline) — last resort. The command line joins
-	//      argv with single spaces and does not quote paths, so this can
-	//      truncate names when the executable path contains spaces (issue #201).
-	displayName := binaryBasename(binPath)
-	if displayName == "" {
-		displayName = binaryBasename(processComm(pid))
-	}
-	if displayName == "" {
-		displayName = extractExecutableName(cmdline)
-	}
-	displayName = undefunct(pid, displayName)
+	name := displayName(pid, binPath, cmdline)
 	if cmdline == "" || cmdline == defunctName {
-		cmdline = displayName
+		cmdline = name
 	}
 
-	if ppid != 1 && displayName != "launchd" {
+	if ppid != 1 && name != "launchd" {
 		forked = "forked"
 	} else {
 		forked = "not-forked"
 	}
 
-	user := readUserByUID(uid)
-	container := detectContainerFromCmdline(binPath, cmdline)
-
-	if displayName == "docker-proxy" && container == "" {
-		container = resolveDockerProxyContainer(cmdline)
-	}
-
-	service := detectLaunchdService(pid)
-	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
-	procSockets := socketsForPID(pid)
-
 	return model.Process{
 		PID:           pid,
 		PPID:          ppid,
-		Command:       displayName,
+		Command:       name,
 		Cmdline:       cmdline,
 		StartedAt:     startedAt,
-		User:          user,
-		LoginUser:     loginUser(pid, user),
+		User:          readUserByUID(uid),
 		CPUPercent:    cpuPct,
 		MemoryRSS:     memBytes,
 		MemoryPercent: memPercent,
 		WorkingDir:    cwd,
-		GitRepo:       gitRepo,
-		GitBranch:     gitBranch,
-		GitCommit:     gitCommit,
-		Container:     container,
-		Service:       service,
-		Sockets:       procSockets,
 		Health:        health,
 		Forked:        forked,
-		Session:       SessionID(pid),
-		NoTerminal:    noTerminal(pid),
 		Env:           env,
 		EnvUnreadable: envUnreadable,
 		EnvHidden:     envHidden,
 		Exe:           binPath,
 		ExeDeleted:    exeDeleted,
-		SecurityLabel: codeSigningLabel(pid),
 	}, nil
+}
+
+// displayName is what pid is called, in this order:
+//  1. filepath.Base(exe) — the executable's path, so spaces in .app bundle
+//     paths are preserved.
+//  2. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
+//  3. extractExecutableName(cmdline) — last resort. The command line joins
+//     argv with single spaces and does not quote paths, so this can truncate
+//     names when the executable path contains spaces (issue #201).
+func displayName(pid int, exe, cmdline string) string {
+	name := binaryBasename(exe)
+	if name == "" {
+		name = binaryBasename(processComm(pid))
+	}
+	if name == "" {
+		name = extractExecutableName(cmdline)
+	}
+	return undefunct(pid, name)
 }
 
 // argvCommandLine joins a process's argv from the kernel (KERN_PROCARGS2)
@@ -250,10 +269,11 @@ func processRow(pid int) (string, error) {
 		if row, ok := t.ps[pid]; ok {
 			return row, nil
 		}
+		if processGone(pid) { // most that the table misses: parents that exited
+			return "", fmt.Errorf("process %d does not exist", pid)
+		}
 	}
-	cmd := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", psProcessFormat)
-	cmd.Env = buildEnvForPS()
-	out, err := cmd.Output()
+	out, err := psRowsCommand("-p", strconv.Itoa(pid)).Output()
 	line := strings.TrimSpace(string(out))
 	if (err != nil || line == "") && processGone(pid) {
 		// as the ancestry walk says it, not as "not found: exit status 1"

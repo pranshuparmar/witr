@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -11,12 +12,18 @@ import (
 // p holds. sockstat lists every process's sockets, so none is unknown unless
 // it fails. A variable for tests.
 var listenerHolders = func(p model.Process, pids []int) (holders, unknown []int) {
-	rows, _ := Sockstat("-l", "-P", "tcp,udp")
+	rows := listenerRows.Get(struct{}{}, func() []SockstatRow {
+		rows, _ := Sockstat("-l", "-P", "tcp,udp")
+		return rows
+	})
 	if len(rows) == 0 {
 		return nil, pids
 	}
 	return sharingListener(rows, p.PID, pids), nil
 }
+
+// listenerRows keeps the list for a run, where each orphan needs it.
+var listenerRows batch.Memo[struct{}, []SockstatRow]
 
 // forkedBelow has nothing to tell: init, the only one witr knows to adopt
 // orphans here, is alone in its session.

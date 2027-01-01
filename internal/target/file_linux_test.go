@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -144,8 +145,8 @@ func TestProcessMountsChroot(t *testing.T) {
 	}
 	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
 
-	byView := map[string]map[int]mount{}
-	chrooted := processMounts(child.Process.Pid, byView)
+	var views mountViews
+	chrooted := views.of(child.Process.Pid)
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		t.Fatal(err)
@@ -154,8 +155,8 @@ func TestProcessMountsChroot(t *testing.T) {
 	if len(chrooted) >= len(all) {
 		t.Skipf("the chroot sees all %d mounts here", len(all))
 	}
-	if got := processMounts(os.Getpid(), byView); len(got) != len(all) {
-		t.Errorf("processMounts(self) after a chrooted process = %d mounts, want %d", len(got), len(all))
+	if got := views.of(os.Getpid()); len(got) != len(all) {
+		t.Errorf("the mounts of this process after a chrooted process = %d mounts, want %d", len(got), len(all))
 	}
 }
 
@@ -360,5 +361,38 @@ func TestSameOpenFileByName(t *testing.T) {
 		if same, known := sameOpenFile("/no/such/fd", tc.link, []byte("mnt_id:\t7\nino:\t5\n"), tc.mounts, want); same != tc.same || known != tc.known {
 			t.Errorf("%s: sameOpenFile = %v, %v; want %v, %v", tc.name, same, known, tc.same, tc.known)
 		}
+	}
+}
+
+// Processes are asked several at once; the answers stay each process's own, in
+// the order /proc lists them.
+func TestOfEachProcessKeepsOrder(t *testing.T) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := ofEachProcess(func(pid int) int { return -pid })
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := map[string]int{}
+	for i, e := range entries {
+		place[e.Name()] = i
+	}
+	last, self := -1, false
+	for _, a := range all {
+		if a.answer != -a.pid {
+			t.Errorf("pid %d got the answer of %d", a.pid, -a.answer)
+		}
+		self = self || a.pid == os.Getpid()
+		if at, ok := place[strconv.Itoa(a.pid)]; ok { // else it began since
+			if at < last {
+				t.Errorf("pid %d is out of order", a.pid)
+			}
+			last = at
+		}
+	}
+	if !self {
+		t.Error("this process is missing")
 	}
 }

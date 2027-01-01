@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"maps"
@@ -171,6 +172,7 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 	// finding them listed, such as each container runtime's containers.
 	end := batch.Begin()
 	defer end()
+	defer procpkg.Question()()
 	found, err := resolveAllTargets(cmd, spec, flags.exact)
 	if err != nil {
 		return allFailed(cmd, flags, view, ExitInvalidInput, err)
@@ -190,7 +192,11 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 	if view != output.AllSummary && view != output.AllSummaryTree {
 		cfg.Rank = found.rank // the summaries order what they group themselves
 	}
-	// Per-process views print each process as it is explained and keep none.
+	// Per-process views print each process as it is explained and keep none:
+	// each in one write, as a renderer alone would make one per label and value.
+	// A write that fails is outw's to remember.
+	buf := bufio.NewWriterSize(outw, 64<<10)
+	flush := func() { _ = buf.Flush() }
 	streaming := view.PerProcess()
 	var jw *output.AllJSONWriter
 	shown := 0
@@ -200,18 +206,20 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 			s.Version, s.Filters = version, spec.record
 			switch {
 			case flags.json:
-				jw = output.NewAllJSONWriter(outw, s, view)
+				jw = output.NewAllJSONWriter(buf, s, view)
 			case view != output.AllShort:
-				output.RenderAllHeader(outw, s, opts.Color)
+				output.RenderAllHeader(buf, s, opts.Color)
 			}
+			flush()
 		}
 		cfg.OnResult = func(r model.Result) {
 			seen(r)
 			if jw != nil {
 				jw.Add(r)
 			} else {
-				output.RenderAllEntry(outw, r, shown, opts)
+				output.RenderAllEntry(buf, r, shown, opts)
 			}
+			flush()
 			shown++
 		}
 	}
@@ -260,7 +268,9 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 
 	switch {
 	case jw != nil:
-		if err := jw.Close(snap); err != nil {
+		err := jw.Close(snap)
+		flush()
+		if err != nil {
 			if w, ok := outw.(*stdoutWriter); ok && w.err != nil {
 				return nil // Execute reports output that can't be written, as for text
 			}
@@ -271,15 +281,16 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 		if err != nil {
 			return withExitCode(ExitInternalError, fmt.Errorf("failed to generate json output: %w", err))
 		}
-		fmt.Fprintln(outw, jsonStr)
+		_, _ = fmt.Fprintln(buf, jsonStr)
 	case view == output.AllShort:
 		opts.Color = useColor(flags, cmd.ErrOrStderr())
 		output.RenderAllErrors(cmd.ErrOrStderr(), snap, opts)
 	case streaming:
-		output.RenderAllFooter(outw, snap, shown, opts)
+		output.RenderAllFooter(buf, snap, shown, opts)
 	default:
-		output.RenderAll(outw, snap, opts)
+		output.RenderAll(buf, snap, opts)
 	}
+	flush()
 
 	if spec.hasTargets() && len(targeted) == 0 {
 		cmd.SilenceErrors = true

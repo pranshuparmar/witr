@@ -4,6 +4,7 @@ package target
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -129,6 +130,9 @@ func resolveSystemdServiceMainPID(name string) (int, error) {
 	if !strings.HasSuffix(svcName, ".service") {
 		svcName += ".service"
 	}
+	if !systemdRuns() {
+		return 0, errors.New("systemd isn't running")
+	}
 	ctx, cancel := context.WithTimeout(batch.Context(), systemctlWait)
 	defer cancel()
 	pid, err := serviceMainPID(ctx, "--system", svcName)
@@ -139,6 +143,11 @@ func resolveSystemdServiceMainPID(name string) (int, error) {
 	}
 	return pid, err
 }
+
+// systemdRuns is procpkg.SystemdRuns: systemctl, when it's there but systemd
+// isn't (many containers, WSL), only takes its time to say so. A variable for
+// tests.
+var systemdRuns = procpkg.SystemdRuns
 
 // systemctlWait is procpkg.SystemctlWait, for both service managers together;
 // a variable for tests.

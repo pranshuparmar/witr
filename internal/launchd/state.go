@@ -3,6 +3,7 @@
 package launchd
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
-	"golang.org/x/sys/unix"
 )
 
 // state is what launchd knows of every job in every domain at one moment,
@@ -205,8 +205,8 @@ const (
 )
 
 // Prefetch reads launchd's state for a batch run about to look up pids, in
-// one call instead of several for each process. Where launchctl gives none,
-// it asks about each of pids, a few at a time.
+// one call instead of several for each process, and the plists of their jobs.
+// Where launchctl gives none, it asks about each of pids, a few at a time.
 func Prefetch(pids []int) {
 	if !batch.Active() {
 		return
@@ -218,6 +218,14 @@ func Prefetch(pids []int) {
 		return
 	}
 	batch.OnEnd(func() { setState(s, false) })
+	files := map[string]bool{}
+	for _, pid := range pids {
+		if job, ok := s.jobs[pid]; ok {
+			files[jobPlist(job.label, job.files)] = true
+		}
+	}
+	delete(files, "")
+	readPlists(slices.Sorted(maps.Keys(files)))
 }
 
 func setState(s *state, forRun bool) {
@@ -318,8 +326,8 @@ func (j stateJob) runs(pid int) bool {
 // startedBefore reports whether pid is known to have started before t. The
 // kernel's start time has microseconds. A variable for tests.
 var startedBefore = func(pid int, t time.Time) bool {
-	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	if err != nil || int(kp.Proc.P_pid) != pid {
+	kp := kernelRecord(pid)
+	if kp == nil {
 		return false
 	}
 	return time.Unix(kp.Proc.P_starttime.Unix()).Before(t)

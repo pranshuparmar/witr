@@ -182,3 +182,24 @@ func TestContextIsTheQuestions(t *testing.T) {
 		t.Error("an answered question should be over")
 	}
 }
+
+// A witr that stays up doesn't hold what its last answer looked up.
+func TestMemoLetsGoWhenTheRunEnds(t *testing.T) {
+	var m Memo[int, []int]
+	end := Begin()
+	m.Get(1, func() []int { return make([]int, 1000) })
+	end()
+	if m.entries != nil {
+		t.Errorf("%d values are still held", len(m.entries))
+	}
+	// A lookup that began in the run may end after it.
+	end = Begin()
+	gen := current.Load()
+	m.Get(2, func() []int { return nil })
+	m.forget(gen)
+	m.Get(3, func() []int { return nil })
+	if _, ok := m.Kept(3); !ok {
+		t.Error("a value looked up after the others were let go isn't kept")
+	}
+	end()
+}

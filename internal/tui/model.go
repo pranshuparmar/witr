@@ -202,6 +202,8 @@ type MainModel struct {
 	envViewport        viewport.Model
 	processes          []model.Process
 	filtered           []model.Process
+	processRows        []table.Row // m.processes' rows, nil for one no search has shown yet
+	rowLayout          processLayout
 	selectedDetail     *model.Result
 	detailFocus        focusState
 	listFocus          focusState
@@ -212,6 +214,7 @@ type MainModel struct {
 	portDetailKey      string // the port row whose owners portDetailTable lists
 	portInput          textInput
 	ports              []model.OpenPort
+	ownersOld          bool // the process list is newer than the owners portDetailTable names
 	containerTable     table.Model
 	containerInput     textInput
 	containers         []*model.ContainerMatch
@@ -247,6 +250,7 @@ type MainModel struct {
 
 	selectionID int
 	treeShown   int // the selection whose tree the side pane has
+	tree        treeReads
 
 	sortCol           string
 	sortDesc          bool

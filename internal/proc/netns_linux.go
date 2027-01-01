@@ -36,9 +36,21 @@ var networkOf = func(pid int) uint64 {
 
 // inOwnNetwork reports whether pid is in another network than witr, and which.
 func inOwnNetwork(pid int) (uint64, bool) {
-	id, here := networkOf(pid), networkOf(os.Getpid())
+	return apartFrom(witrsNetwork(), pid)
+}
+
+// apartFrom is inOwnNetwork where the network witr is in is already known.
+func apartFrom(here uint64, pid int) (uint64, bool) {
+	id := networkOf(pid)
 	return id, id != 0 && here != 0 && id != here
 }
+
+// witrsNetwork is the network witr is in.
+func witrsNetwork() uint64 {
+	return ownNetwork.Get(struct{}{}, func() uint64 { return networkOf(os.Getpid()) })
+}
+
+var ownNetwork batch.Memo[struct{}, uint64]
 
 // networkSockets keeps the sockets of other networks, by networkOf's ID, as
 // socketCache keeps those of witr's.
@@ -109,8 +121,9 @@ func ownNetworkPorts(wanted func(model.Socket) bool) []model.OpenPort {
 	pids := processIDs()
 	sockets, uids := make(map[string]model.Socket), make(map[string]uint32)
 	seen := map[uint64]bool{}
+	here := witrsNetwork()
 	for _, pid := range pids {
-		id, own := inOwnNetwork(pid)
+		id, own := apartFrom(here, pid)
 		if !own || seen[id] {
 			continue
 		}

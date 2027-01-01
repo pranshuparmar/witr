@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/safefile"
 )
 
@@ -18,6 +19,19 @@ const maxGitFile = 4096
 // detectGitInfo finds the git repository holding cwd: its name, and the branch
 // checked out, or the commit when HEAD is detached.
 func detectGitInfo(cwd string) (repo, branch, commit string) {
+	c := checkouts.Get(cwd, func() checkout {
+		repo, branch, commit := readGitInfo(cwd)
+		return checkout{repo, branch, commit}
+	})
+	return c.repo, c.branch, c.commit
+}
+
+type checkout struct{ repo, branch, commit string }
+
+// checkouts are the repositories by working folder, which many processes share.
+var checkouts batch.Memo[string, checkout]
+
+func readGitInfo(cwd string) (repo, branch, commit string) {
 	// Only a path can hold a repository. What stands in for a folder witr
 	// can't name ("", "unknown", Linux's "invalid", FreeBSD's "(deleted)") is
 	// relative, and would be looked up in witr's own working folder.

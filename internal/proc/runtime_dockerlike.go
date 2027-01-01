@@ -220,7 +220,7 @@ func containerStores(bin string) []containerStore {
 // dockerLikeListWithin is dockerLikeList with its own time limit. Every store
 // is listed at once, each within the limit.
 func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
-	if err := silentError(bin); err != nil {
+	if err := cmp.Or(silentError(bin), failedBefore(bin)); err != nil {
 		return nil, err
 	}
 	args := append([]string{"ps", "--no-trunc", "--format", listFormat(bin)}, filters...)
@@ -261,9 +261,9 @@ func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...s
 	case timedOut:
 		return matches, listingTimeout(bin)
 	case slices.ContainsFunc(errs, refused) && !answered:
-		return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
+		return nil, failedNow(bin, &RuntimeDeniedError{Runtimes: []string{bin}}, errs...)
 	case !answered:
-		return nil, errs[0]
+		return nil, failedNow(bin, errs[0], errs...)
 	}
 	return matches, nil
 }

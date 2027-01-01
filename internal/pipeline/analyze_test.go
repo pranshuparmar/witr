@@ -55,6 +55,24 @@ func TestAnalyzePID_Verbose(t *testing.T) {
 	}
 }
 
+// The children a caller has just listed are taken as they are, and none of them
+// is an answer too.
+func TestAnalyzePIDGivenChildren(t *testing.T) {
+	self := os.Getpid()
+	for _, children := range [][]model.Process{{{PID: 900, PPID: self, Command: "listed"}}, {}} {
+		res, err := AnalyzePID(AnalyzeConfig{PID: self, Tree: true, Children: children})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Children) != len(children) || len(children) == 1 && res.Children[0].Command != "listed" {
+			t.Errorf("given the children %v, the result has %v", children, res.Children)
+		}
+	}
+	if got := DirectChildren(nil, model.Process{PID: self}); got == nil {
+		t.Error("DirectChildren of a list without any is nil, which would list the processes again")
+	}
+}
+
 // TestAnalyzePID_Nonexistent confirms the pipeline surfaces an error rather than
 // returning a zero-value result for a PID that doesn't exist.
 func TestAnalyzePID_Nonexistent(t *testing.T) {
@@ -75,11 +93,11 @@ func TestDirectChildren(t *testing.T) {
 		{PID: 800, PPID: 1, Command: "other.exe", StartedAt: at(40)},
 	}
 	var got []int
-	for _, p := range directChildren(snapshot, proc) {
+	for _, p := range DirectChildren(snapshot, proc) {
 		got = append(got, p.PID)
 	}
 	if !slices.Equal(got, []int{600, 900}) {
-		t.Errorf("directChildren = %v, want [600 900]", got)
+		t.Errorf("DirectChildren = %v, want [600 900]", got)
 	}
 }
 

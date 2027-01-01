@@ -13,9 +13,8 @@ import (
 )
 
 // FindName finds the processes name fits in any way, the closest first.
-// Names come from ToolHelp32 (instant, no PowerShell). A command line means
-// reading the process's PEB, which costs more, so only programs that run a
-// script are asked for theirs, and the others only when no process's name or
+// Names come from the system's process list. A command line means opening the
+// process, which costs more, so only programs that run a script are asked for theirs, and the others only when no process's name or
 // script has the name.
 func FindName(name string) ([]Found, error) {
 	procs, err := procpkg.ListProcessSnapshot()
@@ -30,7 +29,7 @@ func FindName(name string) ([]Found, error) {
 	if !slices.ContainsFunc(found, func(f Found) bool { return f.Fit.Explains() && f.Fit.ByName() }) {
 		for i, c := range l.candidates {
 			if c.Cmdline == "" && !l.skip[c.PID] && !l.nameOnly[c.PID] {
-				l.candidates[i].Cmdline = commandLine(c.PID)
+				l.candidates[i].Cmdline = procpkg.CommandLine(c.PID)
 			}
 		}
 		found = l.find()
@@ -52,20 +51,10 @@ func candidatesOf(procs []model.Process) []Candidate {
 	for i, p := range procs {
 		out[i] = Candidate{PID: p.PID, Names: []string{p.Command}}
 		if runsScripts(p.Command) {
-			out[i].Cmdline = commandLine(p.PID)
+			out[i].Cmdline = procpkg.CommandLine(p.PID)
 		}
 	}
 	return out
-}
-
-// commandLine is pid's command line, "" where Windows denies it (a service's,
-// for a user).
-func commandLine(pid int) string {
-	info, err := procpkg.GetProcessDetailedInfo(pid)
-	if err != nil {
-		return ""
-	}
-	return info.CommandLine
 }
 
 // runsScripts reports whether a program is an interpreter or a shell.
@@ -113,7 +102,7 @@ func resolveExact(name string) ([]int, error) {
 			if skip[p.PID] || nameOnly[p.PID] {
 				continue
 			}
-			line := strings.ToLower(commandLine(p.PID))
+			line := strings.ToLower(procpkg.CommandLine(p.PID))
 			if MatchesExactToken(line, lower) || !strings.HasSuffix(lower, ".exe") && MatchesExactToken(line, lower+".exe") {
 				byCmdline = append(byCmdline, p.PID)
 			}

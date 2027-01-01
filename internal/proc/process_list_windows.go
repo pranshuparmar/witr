@@ -8,8 +8,9 @@ import (
 
 // ListProcesses returns all running processes with the columns the TUI renders:
 // PID/PPID/command name, owner, start time, command line, CPU% and resident
-// memory. Each process is opened to read its metrics; fields that can't be read
-// (protected/system processes without elevation) are left empty rather than
+// memory. The system's process list has the figures of every process; each one
+// is opened for its owner and command line, which are left empty where they
+// can't be read (protected/system processes without elevation) rather than
 // failing the whole list. The TUI loads this asynchronously.
 //
 // The command line is read via NtQueryInformationProcess (windowsProcessCmdline)
@@ -29,11 +30,9 @@ func ListProcesses() ([]model.Process, error) {
 		if p.PID == 0 {
 			continue
 		}
-		rss, cpu, cpuTime, started := windowsProcMetrics(p.PID)
-		if started.IsZero() {
-			// As ReadProcess reads it, so the TUI's check that an action's
-			// target is still the same process agrees.
-			started = p.Started
+		var cpu float64
+		if !p.Started.IsZero() {
+			cpu = averageCPU(p.CPU, p.Started)
 		}
 		out = append(out, model.Process{
 			PID:           p.PID,
@@ -41,11 +40,11 @@ func ListProcesses() ([]model.Process, error) {
 			Command:       p.Exe,
 			Cmdline:       windowsProcessCmdline(p.PID),
 			User:          readUser(p.PID),
-			StartedAt:     started,
+			StartedAt:     p.Started,
 			CPUPercent:    cpu,
-			MemoryRSS:     rss,
-			MemoryPercent: windowsMemoryPercent(rss),
-			Health:        windowsHealth(rss, cpuTime, suspended[p.PID], kernelsOwn(p.PID, p.PPID, p.Exe)),
+			MemoryRSS:     p.Memory,
+			MemoryPercent: windowsMemoryPercent(p.Memory),
+			Health:        windowsHealth(p.Memory, p.CPU, suspended[p.PID], kernelsOwn(p.PID, p.PPID, p.Exe)),
 		})
 	}
 	return out, nil

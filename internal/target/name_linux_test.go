@@ -94,6 +94,8 @@ func TestSystemctlThatHangs(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root runs only a systemctl that is root's")
 	}
+	defer func(f func() bool) { systemdRuns = f }(systemdRuns)
+	systemdRuns = func() bool { return true }
 	dir := t.TempDir()
 	fake := func(script string) {
 		if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
@@ -117,5 +119,27 @@ func TestSystemctlThatHangs(t *testing.T) {
 	}
 	if took := time.Since(at); took > 10*time.Second {
 		t.Errorf("took %v", took)
+	}
+}
+
+// Where systemd doesn't run, as in most containers, its systemctl isn't started
+// only to say so.
+func TestSystemctlWithoutSystemd(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root runs only a systemctl that is root's")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\necho >>"+dir+"/asked\necho 42\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	defer func(f func() bool) { systemdRuns = f }(systemdRuns)
+	for _, runs := range []bool{false, true} {
+		systemdRuns = func() bool { return runs }
+		pid, err := resolveSystemdServiceMainPID("web")
+		serviceNames()
+		if _, asked := os.Stat(filepath.Join(dir, "asked")); (asked == nil) != runs || (err == nil && pid == 42) != runs {
+			t.Errorf("systemd runs %v: pid %d, %v, asked %v", runs, pid, err, asked == nil)
+		}
 	}
 }

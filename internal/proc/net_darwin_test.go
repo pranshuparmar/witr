@@ -60,17 +60,62 @@ func TestParseNetstatAddr(t *testing.T) {
 	}
 }
 
-const sampleLsof = `COMMAND     PID   USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME
-rapportd    512  alice    4u  IPv4 0x1234567890abcdef      0t0  TCP *:49152 (LISTEN)
-rapportd    512  alice    5u  IPv6 0x1234567890abcdee      0t0  TCP *:49152 (LISTEN)
-Google      700  alice   20u  IPv4 0x1234567890abcdea      0t0  TCP 192.168.1.10:51234->17.57.146.20:443 (ESTABLISHED)
-Google      700  alice   21u  IPv6 0x1234567890abcde9      0t0  TCP [2001:db8::10]:51235->[2001:db8::20]:443 (ESTABLISHED)
-mDNSResp    300  alice    8u  IPv4 0x1234567890abcde8      0t0  UDP *:5353
+const sampleLsof = `p512
+f4
+tIPv4
+d0x1234567890abcdef
+PTCP
+n*:49152
+TST=LISTEN
+f5
+tIPv6
+d0x1234567890abcdee
+PTCP
+n*:49152
+TST=LISTEN
+p700
+f20
+tIPv4
+d0x1234567890abcdea
+PTCP
+n192.168.1.10:51234->17.57.146.20:443
+TST=ESTABLISHED
+f21
+tIPv6
+d0x1234567890abcde9
+PTCP
+n[2001:db8::10]:51235->[2001:db8::20]:443
+TST=ESTABLISHED
+f22
+tIPv4
+d0x1234567890abcde7
+PUDP
+n*:*
+f23
+tIPv4
+d0x1234567890abcde6
+PICMP
+n*:*
+p300
+f8
+tIPv4
+d0x1234567890abcde8
+PUDP
+n*:5353
 `
+
+// lsofPorts is what parseLsofSockets reads, without the sockets' IDs.
+func lsofPorts(out string) []model.OpenPort {
+	var ports []model.OpenPort
+	for _, s := range parseLsofSockets(out) {
+		ports = append(ports, s.OpenPort)
+	}
+	return ports
+}
 
 // A connected socket's lsof NAME is local->remote; the local side is the port
 // the socket holds.
-func TestParseLsofPorts(t *testing.T) {
+func TestParseLsofSockets(t *testing.T) {
 	want := []model.OpenPort{
 		{PID: 512, Port: 49152, Address: "0.0.0.0", Protocol: "TCP", State: "LISTEN"},
 		{PID: 512, Port: 49152, Address: "::", Protocol: "TCP", State: "LISTEN"},
@@ -78,8 +123,11 @@ func TestParseLsofPorts(t *testing.T) {
 		{PID: 700, Port: 51235, Address: "2001:db8::10", Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "2001:db8::20", RemotePort: 443},
 		{PID: 300, Port: 5353, Address: "0.0.0.0", Protocol: "UDP", State: "OPEN"},
 	}
-	if got := parseLsofPorts(sampleLsof); !slices.Equal(got, want) {
-		t.Errorf("parseLsofPorts =\n%+v\nwant\n%+v", got, want)
+	if got := lsofPorts(sampleLsof); !slices.Equal(got, want) {
+		t.Errorf("parseLsofSockets =\n%+v\nwant\n%+v", got, want)
+	}
+	if got := parseLsofSockets(sampleLsof)[1].ID; got != "0x1234567890abcdee" {
+		t.Errorf("the second socket's ID is %q", got)
 	}
 }
 
@@ -116,7 +164,7 @@ func TestMissingPorts(t *testing.T) {
 		{PID: 180, Port: 123, Address: "0.0.0.0", Protocol: "UDP", State: "OPEN"},
 		{PID: 180, Port: 123, Address: "::", Protocol: "UDP", State: "OPEN"},
 	}
-	got := missingPorts(parseNetstatSockets(sampleNetstat), parseLsofPorts(sampleLsof))
+	got := missingPorts(parseNetstatSockets(sampleNetstat), lsofPorts(sampleLsof))
 	if !slices.Equal(got, want) {
 		t.Errorf("missingPorts =\n%+v\nwant\n%+v", got, want)
 	}
@@ -148,18 +196,17 @@ func TestLinkLocalSocketListedOnce(t *testing.T) {
 	if ifc, err := net.InterfaceByIndex(1); err == nil {
 		zone = ifc.Name
 	}
-	lsof := "COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\n" +
-		"Python  30166 me    3u  IPv6 0x3      0t0  TCP [fe80:1::1]:47311 (LISTEN)\n" +
-		"Python  30166 me    4u  IPv6 0x4      0t0  TCP [fe80:1::1]:47311->[fe80:1::2]:5000 (ESTABLISHED)\n" +
-		"Python  30166 me    5u  IPv6 0x5      0t0  UDP [fe80:7fff::9]:5353\n"
-	owned := parseLsofPorts(lsof)
+	lsof := "p30166\nf3\ntIPv6\nd0x3\nPTCP\nn[fe80:1::1]:47311\nTST=LISTEN\n" +
+		"f4\ntIPv6\nd0x4\nPTCP\nn[fe80:1::1]:47311->[fe80:1::2]:5000\nTST=ESTABLISHED\n" +
+		"f5\ntIPv6\nd0x5\nPUDP\nn[fe80:7fff::9]:5353\n"
+	owned := lsofPorts(lsof)
 	want := []model.OpenPort{
 		{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "LISTEN"},
 		{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "fe80::2%" + zone, RemotePort: 5000},
 		{PID: 30166, Port: 5353, Address: "fe80::9%32767", Protocol: "UDP", State: "OPEN"},
 	}
 	if !slices.Equal(owned, want) {
-		t.Errorf("parseLsofPorts =\n%+v\nwant\n%+v", owned, want)
+		t.Errorf("parseLsofSockets =\n%+v\nwant\n%+v", owned, want)
 	}
 	table := []model.OpenPort{{PID: 30166, Port: 47311, Address: "fe80::1%" + zone, Protocol: "TCP", State: "LISTEN"}}
 	if extra := missingPorts(table, owned); len(extra) != 0 {
@@ -206,12 +253,11 @@ udp4       0      0  *.123                  *.*                                 
 // A wildcard bind keeps its address family: "*" is 0.0.0.0 for an IPv4
 // socket but [::] for an IPv6 or dual-stack one.
 func TestWildcardFamily(t *testing.T) {
-	lsof := "COMMAND   PID USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME\n" +
-		"v4      100 me    3u  IPv4 0x1      0t0  TCP *:45211 (LISTEN)\n" +
-		"v6only  101 me    3u  IPv6 0x2      0t0  TCP *:45212 (LISTEN)\n" +
-		"loop6   102 me    3u  IPv6 0x3      0t0  TCP [::1]:45213 (LISTEN)\n"
+	lsof := "p100\nf3\ntIPv4\nd0x1\nPTCP\nn*:45211\nTST=LISTEN\n" +
+		"p101\nf3\ntIPv6\nd0x2\nPTCP\nn*:45212\nTST=LISTEN\n" +
+		"p102\nf3\ntIPv6\nd0x3\nPTCP\nn[::1]:45213\nTST=LISTEN\n"
 	got := map[int]string{}
-	for _, p := range parseLsofPorts(lsof) {
+	for _, p := range lsofPorts(lsof) {
 		got[p.PID] = p.Address
 	}
 	if want := map[int]string{100: "0.0.0.0", 101: "::", 102: "::1"}; !maps.Equal(got, want) {

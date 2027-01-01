@@ -466,8 +466,31 @@ func TestCallsDaemon(t *testing.T) {
 		"command=/usr/local/sbin/nginx\n# not run by /usr/sbin/daemon\n":          false,
 		"command=\"/usr/local/libexec/git-core/git-daemon\"\ncommand_args=\"\"\n": false,
 	} {
-		if got := callsDaemon.MatchString(script); got != want {
+		if got := callsDaemon(script); got != want {
 			t.Errorf("%q: %v", script, got)
 		}
+	}
+}
+
+// service(8) is only asked about a name that a script may have.
+func TestHasRcScript(t *testing.T) {
+	oldDirs, oldConf := rcScriptDirs, rcConfFiles
+	t.Cleanup(func() { rcScriptDirs, rcConfFiles = oldDirs, oldConf })
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "rc.conf")
+	rcScriptDirs, rcConfFiles = []string{filepath.Join(dir, "none"), dir}, []string{filepath.Join(dir, "none"), conf}
+	for name, text := range map[string]string{"web": "#!/bin/sh\n", "rc.conf": "web_enable=\"YES\"\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !HasRcScript("web") || HasRcScript("db") {
+		t.Errorf("web %v, db %v; want true, false", HasRcScript("web"), HasRcScript("db"))
+	}
+	if err := os.WriteFile(conf, []byte("local_startup=\"/opt/rc.d\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasRcScript("db") {
+		t.Error("rc.conf has scripts in other folders, of which db may be one")
 	}
 }

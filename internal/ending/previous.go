@@ -10,25 +10,25 @@ import (
 
 // Previous explains how the run before this one of res's service, job or
 // container ended, when its manager started it again after that. nil when it
-// didn't, or nothing on record says how.
-func Previous(res model.Result) *model.Ending {
+// didn't, or nothing on record says how. note is what the answer has to add
+// when that record wasn't read, "" for nothing.
+func Previous(res model.Result) (e *model.Ending, note string) {
 	p := res.Process
 	if p.PID <= 1 || p.StartedAt.IsZero() {
-		return nil
+		return nil, ""
 	}
-	var e *model.Ending
 	if res.Source.Type == model.SourceContainer {
 		if res.Container != nil && res.RestartCount > 0 {
 			e = previousContainer(res.Container, p.StartedAt)
 		}
 	} else {
-		e = previousRun(res)
+		e, note = previousRun(res)
 	}
 	if e == nil || len(e.Chain) == 0 || e.EndedAt.After(p.StartedAt.Add(time.Second)) {
-		return nil
+		return nil, note
 	}
 	e.LastOutput, e.OutputGap = lastOutput(e.LastOutput)
-	return e
+	return e, note
 }
 
 // runStarted is when a container's last run began, by the events since a time

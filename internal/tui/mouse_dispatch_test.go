@@ -132,6 +132,7 @@ func first(s string) func([]string) bool {
 // where clicks looked them up; and rows cut short at the pane's edge, or that
 // looked alike, weren't told apart.
 func TestClickSelectsTheRowClickedAtEveryWidth(t *testing.T) {
+	t.Parallel()
 	for w := 30; w <= 140; w++ {
 		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: w, Height: 30})
 		pane := int(float64(w-6) * listPaneRatio)
@@ -258,7 +259,11 @@ func TestDoubleClickNeedsBothClicksInTime(t *testing.T) {
 // fieldAt returns the first field drawn on screen row y between columns x0
 // and x1, or "".
 func fieldAt(m MainModel, y, x0, x1 int) string {
-	lines := strings.Split(ansi.Strip(m.render()), "\n")
+	return fieldOf(strings.Split(ansi.Strip(m.render()), "\n"), y, x0, x1)
+}
+
+// fieldOf is fieldAt for the lines of a screen already drawn.
+func fieldOf(lines []string, y, x0, x1 int) string {
 	if y >= len(lines) {
 		return ""
 	}
@@ -274,6 +279,7 @@ func fieldAt(m MainModel, y, x0, x1 int) string {
 // scrolled the Ports, Containers and Locks tables, and a double click opened
 // or focused the row drawn there afterwards.
 func TestClickInAScrolledTableKeepsItsRows(t *testing.T) {
+	t.Parallel()
 	base, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 140, Height: 30})
 	for i := 1; i <= 80; i++ {
 		base.processes = append(base.processes, model.Process{PID: 1000 + i, Command: "proc", User: "u"})
@@ -307,8 +313,9 @@ func TestClickInAScrolledTableKeepsItsRows(t *testing.T) {
 			m := base
 			m.activeTab = tb
 			m = pressArrow(t, m, tea.KeyDown, down)
+			screen := strings.Split(ansi.Strip(m.render()), "\n")
 			for y := 9; y < 7+m.table.Height(); y++ {
-				drawn := fieldAt(m, y, 2, x1)
+				drawn := fieldOf(screen, y, 2, x1)
 				got, _ := step(t, m, click(4, y))
 				if sel := selected[tb](got); sel != drawn {
 					t.Errorf("tab %v, %d rows down: a click on %s selected %s", tb, down, drawn, sel)
@@ -332,8 +339,9 @@ func TestClickInAScrolledTableKeepsItsRows(t *testing.T) {
 	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyTab}) // the owners
 	m = pressArrow(t, m, tea.KeyDown, 25)
 	x0 := 2 + int(float64(m.width-6)*portPaneRatio) + 3
+	screen := strings.Split(ansi.Strip(m.render()), "\n")
 	for y := 11; y < 7+m.portTable.Height(); y++ {
-		drawn := fieldAt(m, y, x0, m.width-2)
+		drawn := fieldOf(screen, y, x0, m.width-2)
 		got, _ := step(t, m, click(x0+2, y))
 		got, _ = step(t, got, click(x0+2, y))
 		if opened := strings.TrimSpace(got.portDetailTable.SelectedRow()[0]); got.state != stateDetail || opened != drawn {
@@ -391,23 +399,24 @@ func TestClickOnTheFooterOfAShortWindow(t *testing.T) {
 // moveCursorTo leaves a table as the arrow keys would: the same row selected
 // and the same rows in view, from any scroll position, in either direction.
 func TestMoveCursorToMatchesTheArrowKeys(t *testing.T) {
+	t.Parallel()
 	cols := []table.Column{{Title: "N", Width: 6}, {Title: "Name", Width: 12}}
 	rows := make([]table.Row, 300)
 	for i := range rows {
 		rows[i] = table.Row{strconv.Itoa(i), fmt.Sprintf("row %d", i)}
 	}
 	for _, h := range []int{5, 20} {
+		at := table.New(table.WithColumns(cols), table.WithRows(rows), table.WithHeight(h), table.WithFocused(true))
 		for _, start := range []int{0, 30, 150, 295} {
+			for at.Cursor() < start {
+				at.MoveDown(1)
+			}
 			for _, d := range []int{-25, -7, -1, 1, 7, 25} {
 				target := start + d
 				if target < 0 || target >= len(rows) {
 					continue
 				}
-				keys := table.New(table.WithColumns(cols), table.WithRows(rows), table.WithHeight(h), table.WithFocused(true))
-				for keys.Cursor() < start {
-					keys.MoveDown(1)
-				}
-				walked := keys
+				keys, walked := at, at
 				for keys.Cursor() < target {
 					keys.MoveDown(1)
 				}
@@ -636,11 +645,11 @@ func TestStaleDebounceKeepsTheScreen(t *testing.T) {
 	m := listWith(t, model.Process{PID: 1, Command: "a"}, model.Process{PID: 2, Command: "b"})
 	m.selectionID = 2
 	screen := m.screen
-	m, cmd := step(t, m, debounceMsg{id: 1, pid: 1})
+	m, cmd := step(t, m, debounceMsg{id: 1})
 	if cmd != nil || m.screen != screen {
 		t.Errorf("a stale debounce: cmd %v, screen changed %v", cmd != nil, m.screen != screen)
 	}
-	if _, cmd = step(t, m, debounceMsg{id: 2, pid: 1}); cmd == nil {
+	if _, cmd = step(t, m, debounceMsg{id: 2}); cmd == nil {
 		t.Errorf("the latest debounce fetched nothing")
 	}
 }

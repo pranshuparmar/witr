@@ -5,17 +5,23 @@ package source
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	sd "github.com/coreos/go-systemd/v22/dbus"
 	"github.com/godbus/dbus/v5"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -323,6 +329,101 @@ func TestUnitLogs(t *testing.T) {
 		geteuid = func() int { return tt.euid }
 		if got := unitLogs(tt.unit, tt.manager); got != tt.want {
 			t.Errorf("euid %d, unitLogs(%q, %d) = %q, want %q", tt.euid, tt.unit, tt.manager, got, tt.want)
+		}
+	}
+}
+
+// A run asks about each unit once, several at a time, and not about those of
+// containers or sessions, whose processes have another source.
+func TestPrefetchUnits(t *testing.T) {
+	defer func(c func(int) (string, error), r func() bool, u func(string, int) unitInfo) {
+		readCgroup, systemdRuns, readUnit = c, r, u
+	}(readCgroup, systemdRuns, readUnit)
+	id := strings.Repeat("ab", 32)
+	groups := map[int]string{
+		1:  "0::/init.scope\n",
+		10: "0::/system.slice/nginx.service\n",
+		11: "0::/system.slice/nginx.service\n",
+		12: "0::/user.slice/user-1000.slice/user@1000.service/app.slice/nginx.service\n", // another manager's unit of that name
+		13: "0::/user.slice/user-1000.slice/session-3.scope\n",
+		14: "0::/system.slice/docker-" + id + ".scope/system.slice/cron.service\n",
+		15: "0::/system.slice/web.service/libpod-payload-" + id + "\n",
+		16: "0::/\n",
+		17: "12:cpu:/\n1:name=systemd:/system.slice/old.service\n",
+	}
+	for i := range 20 {
+		groups[100+i] = fmt.Sprintf("0::/system.slice/s%d.service\n", i)
+	}
+	readCgroup = func(pid int) (string, error) {
+		if g, ok := groups[pid]; ok {
+			return g, nil
+		}
+		return "", os.ErrNotExist
+	}
+	systemdRuns = func() bool { return true }
+	var mu sync.Mutex
+	asked, open, most := map[string]int{}, 0, 0
+	readUnit = func(unit string, manager int) unitInfo {
+		mu.Lock()
+		asked[fmt.Sprintf("%d/%s", manager, unit)]++
+		open++
+		most = max(most, open)
+		mu.Unlock()
+		time.Sleep(time.Millisecond)
+		mu.Lock()
+		open--
+		mu.Unlock()
+		return unitInfo{src: model.Source{Description: "about " + unit}}
+	}
+	pids := append(slices.Sorted(maps.Keys(groups)), 999)
+
+	PrefetchUnits(pids)
+	if len(asked) != 0 {
+		t.Errorf("outside a run nothing keeps the answers, yet it asked about %v", asked)
+	}
+
+	defer batch.Begin()()
+	PrefetchUnits(pids)
+	want := map[string]int{"-1/nginx.service": 1, "1000/nginx.service": 1, "-1/old.service": 1}
+	for i := range 20 {
+		want[fmt.Sprintf("-1/s%d.service", i)] = 1
+	}
+	if !maps.Equal(asked, want) {
+		t.Errorf("asked about %v, want %v", asked, want)
+	}
+	if most < 2 || most > unitsAtOnce {
+		t.Errorf("%d units at a time, want several, at most %d", most, unitsAtOnce)
+	}
+	src := &model.Source{Details: map[string]string{}}
+	enrichFromSystemd(src, "nginx.service", 1000)
+	if src.Description != "about nginx.service" || asked["1000/nginx.service"] != 1 {
+		t.Errorf("the process's own analysis should use what was read: %q, asked %d times", src.Description, asked["1000/nginx.service"])
+	}
+}
+
+// A property an older systemd doesn't have is left out, as it is from all of a
+// unit's; any other failure says nothing about the unit.
+func TestProperties(t *testing.T) {
+	get := func(fail error) func(string) (*sd.Property, error) {
+		return func(name string) (*sd.Property, error) {
+			if name == "LogNamespace" && fail != nil {
+				return nil, fail
+			}
+			return &sd.Property{Name: name, Value: dbus.MakeVariant("its " + name)}, nil
+		}
+	}
+	for _, tt := range []struct {
+		name string
+		fail error
+		want map[string]any
+	}{
+		{"all there", nil, map[string]any{"Restart": "its Restart", "LogNamespace": "its LogNamespace"}},
+		{"older systemd", dbus.Error{Name: "org.freedesktop.DBus.Error.UnknownProperty"}, map[string]any{"Restart": "its Restart"}},
+		{"refused", dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied"}, nil},
+		{"no answer", context.DeadlineExceeded, nil},
+	} {
+		if got := properties(get(tt.fail), "Restart", "LogNamespace"); !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
 		}
 	}
 }

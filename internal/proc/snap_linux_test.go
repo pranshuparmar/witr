@@ -80,7 +80,7 @@ func TestFlatpakScopeAndInfo(t *testing.T) {
 	}
 	// This test runs in no sandbox: FLATPAK_ID alone isn't one.
 	mounts, _ := os.ReadFile("/proc/self/mountinfo")
-	if app, ok := flatpakOf(os.Getpid(), string(mounts), []string{"FLATPAK_ID=org.gimp.GIMP"}); ok {
+	if app, ok := flatpakOf(os.Getpid(), "", string(mounts), []string{"FLATPAK_ID=org.gimp.GIMP"}); ok {
 		t.Errorf("flatpakOf(self) = %q, true; want no sandbox", app)
 	}
 }

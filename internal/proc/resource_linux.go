@@ -5,6 +5,7 @@ package proc
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,25 +14,19 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/pranshuparmar/witr/internal/batch"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// GetResourceContext returns resource usage context for a process
-func GetResourceContext(pid int) *model.ResourceContext {
-	ctx := &model.ResourceContext{}
-	if held := checkPreventsSleep(pid); held != 0 {
+// GetResourceContext returns the resource usage context of p, a process that
+// ReadProcess read.
+func GetResourceContext(p model.Process) *model.ResourceContext {
+	ctx := &model.ResourceContext{CPUUsage: math.Round(p.CPUPercent*10) / 10} // as ps shows it
+	ctx.EnergyImpact = energyImpactLabel(ctx.CPUUsage)
+	if held := checkPreventsSleep(p.PID); held != 0 {
 		ctx.PreventsSleep, ctx.SleepHeld = true, held.String()
 	}
 	ctx.ThermalState = getThermalState()
-	ctx.AppNapped = getAppNapped(pid)
-
-	// Compute CPU% once and derive both the usage figure and the energy-impact
-	// label from it, instead of recomputing CPU via a second (slower) `top`.
-	if cpu, err := GetCPUPercent(pid, true); err == nil {
-		ctx.CPUUsage = cpu
-		ctx.EnergyImpact = energyImpactLabel(cpu)
-	}
+	ctx.AppNapped = getAppNapped(p.PID)
 	return ctx
 }
 
@@ -191,68 +186,4 @@ func energyImpactLabel(cpu float64) string {
 	default:
 		return ""
 	}
-}
-
-func GetCPUPercent(pid int, usePs ...bool) (float64, error) {
-	var cpu float64
-
-	shouldUsePs := len(usePs) > 0 && usePs[0]
-
-	if shouldUsePs && batch.Active() {
-		row, err := psRow(pid, "pcpu=")
-		if err != nil {
-			return 0, err
-		}
-		return strconv.ParseFloat(row[0], 64)
-	}
-
-	if shouldUsePs {
-		ctx, cancel := context.WithTimeout(batch.Context(), 2*time.Second)
-		defer cancel()
-
-		out, err := sysbin.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "pcpu=").Output()
-		if err != nil {
-			return 0, err
-		}
-
-		cpuStr := strings.TrimSpace(string(out))
-		if cpuStr == "" {
-			return 0, fmt.Errorf("empty ps output")
-		}
-
-		cpu, err = strconv.ParseFloat(cpuStr, 64)
-		if err != nil {
-			return 0, err
-		}
-	} else {
-		// Use top (default)
-		ctx, cancel := context.WithTimeout(batch.Context(), 2*time.Second)
-		defer cancel()
-
-		out, err := sysbin.CommandContext(ctx, "top", "-b", "-n", "1", "-p", strconv.Itoa(pid)).Output()
-		if err != nil {
-			return 0, err
-		}
-
-		lines := strings.Split(string(out), "\n")
-		found := false
-
-		for _, line := range lines {
-			fields := strings.Fields(line)
-			if len(fields) >= 9 && fields[0] == strconv.Itoa(pid) {
-				cpuStr := strings.TrimSuffix(fields[8], "%")
-				cpu, err = strconv.ParseFloat(cpuStr, 64)
-				if err == nil {
-					found = true
-					break
-				}
-			}
-		}
-
-		if !found {
-			return 0, fmt.Errorf("process not found in top output")
-		}
-	}
-
-	return cpu, nil
 }

@@ -32,7 +32,7 @@ func CallerChain() (skip, nameOnly map[int]bool) { return callerChain() }
 // callerChain is CallerChain.
 func callerChain() (skip, nameOnly map[int]bool) {
 	self := os.Getpid()
-	chain, err := procpkg.ResolveAncestry(self)
+	chain, err := procpkg.CallerAncestry(self)
 	if err != nil {
 		return map[int]bool{self: true}, map[int]bool{}
 	}

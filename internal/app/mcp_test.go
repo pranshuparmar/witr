@@ -617,19 +617,34 @@ func TestMCPTooLargeAList(t *testing.T) {
 	// Lists of long command lines are cut further.
 	mentions := json.RawMessage(`{"Error":"none","NearMatches":[` + strings.TrimSuffix(strings.Repeat(kb+",", 100), ",") + `]}`)
 	short, advice := fitLists(mentions, "", maxReport)
+	cut := func(report json.RawMessage, inside string, n int) string {
+		doc := readReport(report)
+		cutLists(doc, inside, n)
+		return string(plainJSON(doc))
+	}
 	// The last lines of an output say why it ended.
 	output := json.RawMessage(`{"NotRunning":[{"LastOutput":["a","b","c"],"Notes":["a","b","c"]}]}`)
-	if got := cutLists(output, "", 2); string(got) != `{"NotRunning":[{"LastOutput":["b","c"],"Notes":["a","b"]}]}` {
+	if got := cut(output, "", 2); got != `{"NotRunning":[{"LastOutput":["b","c"],"Notes":["a","b"]}]}` {
 		t.Errorf("got %s", got)
 	}
 	// A chain of processes ends with the one it's about.
 	chain := json.RawMessage(`{"Ancestry":[{"PID":1},{"PID":2},{"PID":3}],"Process":{"PID":3}}`)
-	if got := cutLists(chain, "", 2); string(got) != `{"Ancestry":[{"PID":2},{"PID":3}],"Process":{"PID":3}}` {
+	if got := cut(chain, "", 2); got != `{"Ancestry":[{"PID":2},{"PID":3}],"Process":{"PID":3}}` {
 		t.Errorf("got %s", got)
 	}
 	list := json.RawMessage(`{"Processes":[[{"PID":1},{"PID":2},{"PID":3}],[{"PID":1},{"PID":4}],[{"PID":5}]]}`)
-	if got := cutLists(list, "Processes", 2); string(got) != `{"Processes":[[{"PID":2},{"PID":3}],[{"PID":1},{"PID":4}],[{"PID":5}]]}` {
+	if got := cut(list, "Processes", 2); got != `{"Processes":[[{"PID":2},{"PID":3}],[{"PID":1},{"PID":4}],[{"PID":5}]]}` {
 		t.Errorf("view short: got %s", got)
+	}
+	// Cut again, to fewer, it's what cutting it once to those gives.
+	for _, inside := range []string{"", "Processes"} {
+		mixed := json.RawMessage(`{"Processes":[{"Ancestry":[1,2,3,4,5],"Sockets":[{"RemotePort":1},{"Port":2},{"RemotePort":3},{"Port":4}]},[1,2,3,4,5]]}`)
+		doc := readReport(mixed)
+		cutLists(doc, inside, 3)
+		cutLists(doc, inside, 2)
+		if got, want := string(plainJSON(doc)), cut(mixed, inside, 2); got != want {
+			t.Errorf("cut twice: got %s, want %s", got, want)
+		}
 	}
 	if n := strings.Count(string(short), `"Command":`); len(short) > maxReport || n != 20 || !strings.Contains(advice, "first 20 entries") || !strings.Contains(advice, "keep their last 20") {
 		t.Errorf("%d bytes, %d entries, advice %q", len(short), n, advice)
@@ -646,6 +661,27 @@ func TestMCPTooLargeAList(t *testing.T) {
 	got = fitReport(toolAnswer{Outcome: outcomeListed, Ports: ports, Report: doc(1, kb)}, nil)
 	if size := len(plainJSON(got)); got.Outcome != outcomeListed || size > maxReport+1000 || !strings.Contains(got.Advice, "of 1000 open ports") {
 		t.Errorf("%s, %d bytes, advice %q", got.Outcome, size, got.Advice)
+	}
+}
+
+// A list is given up without cutting it only when no cut could make it fit.
+func TestMCPUncut(t *testing.T) {
+	for report, want := range map[string]int{
+		`{"PID":1}`:                             9,
+		`{"PID":1,"Sockets":[{"Port":80},[1]]}`: len(`{"PID":1,"Sockets":}`) + 1,
+		`{"Cmdline":"[\"\\","Env":["]"]}`:       len(`{"Cmdline":"[""","Env":}`) + 1,
+		`{"Cmdline":"\u202e[é]"}`:               len(`{"Cmdline":" [é]"}`),
+		`["chain"]`:                             1,
+	} {
+		got := uncut([]byte(report))
+		if got != want {
+			t.Errorf("uncut(%s) = %d, want %d", report, got, want)
+		}
+		doc := readReport(json.RawMessage(`{"Processes":[` + report + `]}`))
+		cutLists(doc, "Processes", 1)
+		if least := len(plainJSON(doc)) - len(`{"Processes":[]}`); got > least {
+			t.Errorf("uncut(%s) = %d, but it can be cut to %d", report, got, least)
+		}
 	}
 }
 
@@ -777,7 +813,9 @@ func TestMCPShortenedReport(t *testing.T) {
 			t.Errorf("%s: %s", name, got)
 		}
 		// What is cut once says how much is missing, also when the lists are cut.
-		if again := cutLists(got, "", 5); string(again) != string(got) {
+		doc := readReport(got)
+		cutLists(doc, "", 5)
+		if again := plainJSON(doc); string(again) != string(got) {
 			t.Errorf("%s, cut again: %s", name, again)
 		}
 	}

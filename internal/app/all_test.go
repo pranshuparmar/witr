@@ -493,6 +493,52 @@ func TestAllTargetsThatEnded(t *testing.T) {
 	}
 }
 
+// writeCounter counts the writes it gets.
+type writeCounter struct {
+	strings.Builder
+	n int
+}
+
+func (w *writeCounter) Write(p []byte) (int, error) {
+	w.n++
+	return w.Builder.Write(p)
+}
+
+// Each process is printed when it is known, and whole: one write, whatever is
+// said about it.
+func TestAllWritesEachProcessOnce(t *testing.T) {
+	old := analyzeAll
+	t.Cleanup(func() { analyzeAll = old })
+	process := func(pid int) model.Result {
+		p := model.Process{PID: pid, Command: "web", Cmdline: "web --port 80", User: "www", WorkingDir: "/srv", StartedAt: time.Now()}
+		return model.Result{Target: model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}, Process: p, Ancestry: []model.Process{{PID: 1, Command: "init"}, p}}
+	}
+	for _, view := range [][]string{{}, {"--json"}, {"--short"}, {"--tree"}, {"--warnings", "--json"}} {
+		var out writeCounter
+		analyzeAll = func(cfg pipeline.AllConfig) (model.Snapshot, map[int]bool, error) {
+			cfg.OnStart(model.Snapshot{})
+			for i := range 5 {
+				before := out.n
+				cfg.OnResult(process(100 + i))
+				if out.n != before+1 || len(view) == 0 && !strings.Contains(out.String(), fmt.Sprintf("pid %d", 100+i)) {
+					t.Errorf("%v: %d writes for a process", view, out.n-before)
+				}
+			}
+			return model.Snapshot{}, nil, nil
+		}
+		cmd := &cobra.Command{Use: "all", RunE: runAll, SilenceUsage: true}
+		addAllFlags(cmd)
+		cmd.SetOut(&out)
+		cmd.SetArgs(view)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(view, "--json") && !json.Valid([]byte(out.String())) {
+			t.Errorf("%v: %s", view, out.String())
+		}
+	}
+}
+
 // A port launchd holds for a job is explained by the job, so it's kept apart
 // from the processes; another holder of the port is still one of them.
 func TestResolveAllTargetsJobPort(t *testing.T) {

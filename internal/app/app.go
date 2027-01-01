@@ -210,7 +210,6 @@ func init() {
 	}
 	keepListCompletion(rootCmd)
 	rootCmd.Version = version
-	rootCmd.SetVersionTemplate(fmt.Sprintf("witr {{.Version}} (commit %s, built %s)\n", commit, buildDate))
 	rootCmd.SetErr(output.NewSafeTerminalWriter(os.Stderr))
 
 	rootCmd.Flags().StringSliceP("pid", "p", nil, "pid(s) to look up (repeatable)")
@@ -323,6 +322,7 @@ func runApp(cmd *cobra.Command, args []string) error {
 	var jsonResults []string
 	highestExit := ExitOK
 
+	defer procpkg.Question()()
 	for i, t := range targets {
 		if multiMode && !flags.json {
 			printDivider(outw, t, colorEnabled, i > 0)
@@ -898,7 +898,7 @@ func setMatched(res *model.Result, how model.Result) {
 // renderEnv shows the environment of process pid, for --env; how is as in
 // explainProcess.
 func renderEnv(cmd *cobra.Command, outw io.Writer, outp output.Printer, t model.Target, pid int, how model.Result, flags appFlags, multiMode bool, jsonResults *[]string) int {
-	procInfo, err := procpkg.ReadProcess(pid)
+	procInfo, err := procpkg.ReadBrief(pid)
 	if err != nil {
 		return reportUnread(cmd, outw, outp, t, pid, err, flags, multiMode, jsonResults)
 	}
@@ -1011,7 +1011,10 @@ var previousEnding = ending.Previous
 // show it.
 func addLastExit(res *model.Result, flags appFlags) {
 	if !flags.short && !flags.tree && !flags.warn {
-		res.LastExit = previousEnding(*res)
+		var note string
+		if res.LastExit, note = previousEnding(*res); note != "" {
+			res.Notes = append(res.Notes, note)
+		}
 	}
 }
 
@@ -1262,7 +1265,7 @@ func processMatches(groups []target.Match, described map[int]model.ProcessMatch)
 
 func describeMatch(pid int) model.ProcessMatch {
 	m := model.ProcessMatch{PID: pid, Command: "unknown"}
-	if proc, err := procpkg.ReadProcess(pid); err == nil {
+	if proc, err := procpkg.ReadBrief(pid); err == nil {
 		m.Command, m.Cmdline = proc.Command, proc.Cmdline
 	} else {
 		m.Cmdline = procpkg.GetCmdline(pid)
@@ -1874,7 +1877,6 @@ func SetVersion(v string, c string, bd string) {
 	buildDate = bd
 
 	rootCmd.Version = version
-	rootCmd.SetVersionTemplate(fmt.Sprintf("witr {{.Version}} (commit %s, built %s)\n", commit, buildDate))
 	rootCmd.SilenceUsage = true
 }
 

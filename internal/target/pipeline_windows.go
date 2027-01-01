@@ -4,9 +4,11 @@ package target
 
 import (
 	"os"
+	"slices"
 	"time"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // pipelineSpread is how far apart a shell starts the programs of a pipeline
@@ -23,13 +25,13 @@ func pipelineMates(launchers map[int]bool, _ []int) map[int]bool {
 	if !isPipe(os.Stdout) && !isPipe(os.Stderr) {
 		return mates
 	}
-	own, err := procpkg.ReadProcess(os.Getpid())
-	if err != nil || own.StartedAt.IsZero() {
+	list, _ := procpkg.SharedProcessSnapshot()
+	self := slices.IndexFunc(list, func(p model.Process) bool { return p.PID == os.Getpid() })
+	if self < 0 || list[self].StartedAt.IsZero() {
 		return mates
 	}
-	list, _ := procpkg.SharedProcessSnapshot()
 	for _, p := range list {
-		if launchers[p.PPID] && !launchers[p.PID] && !p.StartedAt.IsZero() && p.StartedAt.Sub(own.StartedAt).Abs() < pipelineSpread {
+		if launchers[p.PPID] && !launchers[p.PID] && !p.StartedAt.IsZero() && p.StartedAt.Sub(list[self].StartedAt).Abs() < pipelineSpread {
 			mates[p.PID] = true
 		}
 	}

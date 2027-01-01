@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -25,30 +27,43 @@ import (
 // these tests beside this one would find it.
 func noSuchName() string { return fmt.Sprintf("witr-no-such-%d-process", os.Getpid()) }
 
-// buildWitr compiles the real witr binary once so the process exit codes can be
-// characterized end to end (Execute -> runApp -> os.Exit). The exit-code
-// contract drives scripting and CI integrations, so it's asserted against the
-// actual binary rather than internal helpers.
+// buildWitr compiles the real witr binary, once for all tests, so the process
+// exit codes can be characterized end to end (Execute -> runApp -> os.Exit).
+// The exit-code contract drives scripting and CI integrations, so it's asserted
+// against the actual binary rather than internal helpers. The tests share the
+// file: they only run it. TestMain removes it.
 func buildWitr(t *testing.T) string {
 	t.Helper()
+	bin, err := builtWitr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
 
+// builtWitrDir is the folder of the built witr, or empty while no test needed
+// it.
+var builtWitrDir string
+
+var builtWitr = sync.OnceValues(func() (string, error) {
 	gomod, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
-		t.Fatalf("go env GOMOD: %v", err)
+		return "", fmt.Errorf("go env GOMOD: %w", err)
 	}
-	root := filepath.Dir(strings.TrimSpace(string(gomod)))
-
-	bin := filepath.Join(t.TempDir(), "witr")
+	if builtWitrDir, err = os.MkdirTemp("", "witr-test-"); err != nil {
+		return "", err
+	}
+	bin := filepath.Join(builtWitrDir, "witr")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
 	build := exec.Command("go", "build", "-o", bin, "./cmd/witr")
-	build.Dir = root
+	build.Dir = filepath.Dir(strings.TrimSpace(string(gomod)))
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build witr: %v\n%s", err, out)
+		return "", fmt.Errorf("build witr: %w\n%s", err, out)
 	}
-	return bin
-}
+	return bin, nil
+})
 
 func runExit(t *testing.T, bin string, args ...string) int {
 	t.Helper()
@@ -80,6 +95,45 @@ func TestJSONFailureIsJSON(t *testing.T) {
 	}
 	if err := json.Unmarshal(out, &entry); err != nil || entry.Error == "" || entry.Target.Value != "2147483646" {
 		t.Errorf("stdout should be a {Target, Error} JSON entry, got %q (%v)", out, err)
+	}
+}
+
+// Cobra knows --version only once it has found the command, so the word after
+// it is no command yet: witr --version all prints the version.
+func TestVersion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	const line = `^witr v\S+ \(commit .+, built .+\)\n$`
+	const noOutput = `^$`
+	for _, tc := range []struct {
+		args string
+		want string
+		code int
+	}{
+		{"--version", line, ExitOK},
+		{"-v", line, ExitOK},
+		{"-v --json", line, ExitOK},
+		{"-sv --pid 1", line, ExitOK},
+		{"-i --version", line, ExitOK},
+		{"--version all", line, ExitOK},
+		{"-v down", line, ExitOK},
+		{"-v --help", `^(?s:.+)\nUsage:\n`, ExitOK},
+		{"-v --no-such-flag", noOutput, ExitInvalidInput},
+		{"all --version", noOutput, ExitInvalidInput},
+		{"down -v", noOutput, ExitInvalidInput},
+	} {
+		out, err := exec.Command(bin, strings.Fields(tc.args)...).Output()
+		code := 0
+		if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if code != tc.code || !regexp.MustCompile(tc.want).Match(out) {
+			t.Errorf("witr %s: exit %d, want %d, output %.200q, want %s", tc.args, code, tc.code, out, tc.want)
+		}
 	}
 }
 

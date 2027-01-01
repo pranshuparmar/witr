@@ -357,7 +357,8 @@ macOS's launchd log is the exception: launchd writes a job's label into it as th
 - Running for over 90 days.
 - No healthcheck configured for its container.
 - Suspended, on Windows, which does this to background apps itself.
-- Sockets may be missing: on FreeBSD when `sockstat` failed or gave no answer within 10 seconds, on macOS when `lsof` gave none within 15. The report then may not show all that the process listens on.
+- Sockets may be missing, on FreeBSD when `sockstat` failed or gave no answer within 10 seconds. The report then may not show all that the process listens on.
+- A crash before this run of a Windows service may be missing, when the event log gave no answer within a second.
 
 ---
 
@@ -510,7 +511,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 
   witr then says that other users' sockets are hidden (exit `3`).
 - For a socket of another user's server, macOS names only the process that used it last, often a worker. witr explains the main process instead when the worker runs as a different user from the one that opened the socket, as nginx's and Apache's do. Under `sudo` it always can.
-- witr asks `lsof` which process holds a file or a socket, and `lsof` looks at every mounted disk first. A network disk that is gone holds it up for about 5 seconds. After 15 witr goes on without it: `--file` says that it can't tell who holds the file (exit `5`), and so does `--port` where the socket tables don't tell either. The Ports and Locks tabs and the reports note what may be missing.
+- witr asks `lsof` which process holds a file, and `lsof` looks at every mounted disk first. A network disk that is gone holds it up for about 5 seconds. After 15 witr goes on without it: `--file` says that it can't tell who holds the file (exit `5`), and the Locks tab notes what may be missing. Ports and sockets come from the kernel and don't wait for a disk.
 - Without Full Disk Access, files in privacy-protected folders (Desktop, Documents, Downloads, iCloud), on other volumes or on network file systems aren't checked for locks. A note counts them.
 
 ### Windows

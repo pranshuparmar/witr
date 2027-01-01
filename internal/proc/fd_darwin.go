@@ -11,7 +11,7 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// Cached results of ListOpenPorts to avoid running lsof multiple times during
+// Cached results of ListOpenPorts to avoid reading every process's sockets again during
 // an ancestry walk (typically 5-10 ReadProcess calls within milliseconds).
 var (
 	openPortsCache     []model.OpenPort
@@ -42,7 +42,7 @@ func SocketsUnread(int) error {
 }
 
 // socketsForPID returns every IP socket owned by a PID, including non-listening
-// sockets. Backed by `lsof -i -P -n` via ListOpenPorts.
+// sockets.
 func socketsForPID(pid int) []model.Socket {
 	all := listOpenPortsCached()
 	var sockets []model.Socket

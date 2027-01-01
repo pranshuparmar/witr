@@ -2,7 +2,6 @@ package proc
 
 import (
 	"fmt"
-	"os"
 	"path"
 	"regexp"
 	"strconv"
@@ -77,12 +76,11 @@ const maxFlatpakInfo = 1 << 20
 // flatpakOf tells whether pid runs in a Flatpak sandbox, and which app's:
 // from its cgroup's app-flatpak-<id>-<n>.scope, or the /.flatpak-info that
 // every sandbox holds at its root. The ID comes from the scope, the info
-// file or FLATPAK_ID in env, and is "" when none says. mounts is its mountinfo.
-func flatpakOf(pid int, mounts string, env []string) (app string, ok bool) {
-	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid)); err == nil {
-		if m := flatpakScope.FindStringSubmatch(string(data)); m != nil {
-			return unescapeUnit(m[1]), true
-		}
+// file or FLATPAK_ID in env, and is "" when none says. cgroup and mounts are
+// its /proc files of those names.
+func flatpakOf(pid int, cgroup, mounts string, env []string) (app string, ok bool) {
+	if m := flatpakScope.FindStringSubmatch(cgroup); m != nil {
+		return unescapeUnit(m[1]), true
 	}
 	if !looksInRoot(mounts) {
 		return "", false

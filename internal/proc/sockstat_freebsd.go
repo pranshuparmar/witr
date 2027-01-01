@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
@@ -140,25 +142,50 @@ func parseVnetJails(out string) []string {
 	return jids
 }
 
+// sockstatForms are the options for sockstat's most telling output, the newest
+// first: FreeBSD 13 and 14 have no JSON. -w keeps the columns apart: without it,
+// FreeBSD 13 runs a foreign address of 22 characters or more into the ID, and
+// the state is lost.
+var sockstatForms = [][]string{{"--libxo=json", "-s", "-i"}, {"-w", "-s", "-i"}, {"-s", "-i"}, {"-s"}, nil}
+
+// sockstatTook is the first of sockstatForms that this system's sockstat took,
+// and when. It is tried first for a while.
+var sockstatTook atomic.Pointer[sockstatForm]
+
+type sockstatForm struct {
+	index int
+	at    time.Time
+}
+
 // sockstatRows runs sockstat with args, within runtimeQueryTimeout. A variable
 // for tests.
 var sockstatRows = func(base []string) ([]SockstatRow, error) {
 	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
-	if out, err := sysbin.CommandContext(ctx, "sockstat", append([]string{"--libxo=json", "-s", "-i"}, base...)...).Output(); err == nil {
-		if rows, err := parseSockstatJSON(out); err == nil {
-			return rows, nil
-		}
+	first := 0
+	if f := sockstatTook.Load(); f != nil && batch.Fresh(f.at, time.Minute) {
+		first = f.index
 	}
-	// -w keeps the columns apart: without it, FreeBSD 13 runs a foreign
-	// address of 22 characters or more into the ID, and the state is lost.
 	var err error
-	for _, extra := range [][]string{{"-w", "-s", "-i"}, {"-s", "-i"}, {"-s"}, nil} {
+	for i := range sockstatForms {
+		form := (first + i) % len(sockstatForms)
 		var out []byte
-		out, err = sysbin.CommandContext(ctx, "sockstat", append(extra, base...)...).Output()
-		if err == nil {
-			return parseSockstatText(string(out)), nil
+		out, err = sysbin.CommandContext(ctx, "sockstat", append(slices.Clone(sockstatForms[form]), base...)...).Output()
+		if err != nil {
+			continue
 		}
+		var rows []SockstatRow
+		if form == 0 {
+			if rows, err = parseSockstatJSON(out); err != nil {
+				continue
+			}
+		} else {
+			rows = parseSockstatText(string(out))
+		}
+		if i > 0 || first == 0 {
+			sockstatTook.Store(&sockstatForm{form, time.Now()})
+		}
+		return rows, nil
 	}
 	if ctx.Err() != nil {
 		err = fmt.Errorf("no answer within %v", runtimeQueryTimeout)

@@ -15,6 +15,10 @@ import (
 func TestMain(m *testing.M) {
 	rootLacksPtrace = func() bool { return false }
 	findEnding = func(model.Target, bool) ending.Report { return ending.Report{} }
-	previousEnding = func(model.Result) *model.Ending { return nil }
-	os.Exit(m.Run())
+	previousEnding = func(model.Result) (*model.Ending, string) { return nil, "" }
+	code := m.Run()
+	if builtWitrDir != "" {
+		_ = os.RemoveAll(builtWitrDir)
+	}
+	os.Exit(code)
 }

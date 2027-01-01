@@ -37,8 +37,8 @@ case "$*" in
 *comm=*)
 	printf '%s\n' " 999999 /usr/local/bin/witrtest"
 	;;
-*'%cpu=,rss='*)
-	printf '%s\n' "  $cpu 20480"
+*args=*)
+	printf '%s\n' " 999999     1   501 $lstart S $cpu 20480 0:01.00 /usr/local/bin/witrtest --serve"
 	;;
 *)
 	printf '%s\n' "  PID  PPID USER     STARTED  %CPU   RSS %MEM ARGS"
@@ -107,21 +107,18 @@ func TestListProcessesIgnoresCallerLocale(t *testing.T) {
 	}
 }
 
-func TestGetCPUAndMemoryUsageIgnoresCallerLocale(t *testing.T) {
+func TestReadProcessIgnoresCallerLocale(t *testing.T) {
 	for _, locale := range []string{"ko_KR.UTF-8", "de_DE.UTF-8"} {
-		t.Run(locale, func(t *testing.T) {
-			installFakePS(t, locale)
-
-			cpu, mem, err := getCPUAndMemoryUsage(999999)
-			if err != nil {
-				t.Fatalf("getCPUAndMemoryUsage() error = %v", err)
-			}
-			if cpu != 1.5 {
-				t.Errorf("cpu = %v, want 1.5", cpu)
-			}
-			if mem != 20480*1024 {
-				t.Errorf("mem = %d, want %d", mem, 20480*1024)
-			}
-		})
+		installFakePS(t, locale)
+		p, err := ReadProcess(999999)
+		if err != nil {
+			t.Fatalf("%s: %v", locale, err)
+		}
+		if want := time.Date(2026, time.July, 29, 15, 37, 10, 0, time.UTC); !p.StartedAt.Equal(want) || p.CPUPercent != 1.5 || p.MemoryRSS != 20480*1024 {
+			t.Errorf("%s: started %v, CPU %v, resident %d", locale, p.StartedAt, p.CPUPercent, p.MemoryRSS)
+		}
+		if ctx := GetResourceContext(p); ctx.CPUUsage != 1.5 {
+			t.Errorf("%s: CPU of the context %v, want 1.5", locale, ctx.CPUUsage)
+		}
 	}
 }

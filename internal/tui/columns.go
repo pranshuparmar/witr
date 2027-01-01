@@ -6,7 +6,6 @@ import (
 
 	"charm.land/bubbles/v2/table"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -44,7 +43,7 @@ type widths [7]int
 func (w *widths) need(cells ...string) bool {
 	grew := false
 	for i, c := range cells {
-		if n := ansi.StringWidth(c); n > w[i] {
+		if n := textWidth(c); n > w[i] {
 			w[i], grew = n, true
 		}
 	}
@@ -168,7 +167,7 @@ func (m *MainModel) fitProcesses() {
 }
 
 // needPorts takes in what the port list and its owners' table have to show.
-func (m *MainModel) needPorts(procs map[int]model.Process) {
+func (m *MainModel) needPorts(procs map[int]*model.Process) {
 	all := m.showsAllSockets()
 	for _, p := range m.ports {
 		if !all && !p.Listening() {

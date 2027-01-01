@@ -10,12 +10,20 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // procStat is the file with the kernel's boot time. A variable for tests.
 var procStat = "/proc/stat"
 
-func bootTime() time.Time {
+var bootMemo batch.Memo[string, time.Time]
+
+// bootTime is when the system started, by today's clock, so setting the clock
+// moves it: only a run keeps it, for the start times of all its processes.
+func bootTime() time.Time { return bootMemo.Get(procStat, readBootTime) }
+
+func readBootTime() time.Time {
 	f, err := os.Open(procStat)
 	if err != nil {
 		return bootByUptime()

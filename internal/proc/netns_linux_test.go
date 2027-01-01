@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -122,5 +123,30 @@ func TestNoTerminal(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	if p, err := ReadProcess(cmd.Process.Pid); err != nil || !p.NoTerminal {
 		t.Errorf("a process in a new session: NoTerminal %v, %v; want true", p.NoTerminal, err)
+	}
+}
+
+// witr's own network is looked at once, not once for every process.
+func TestOwnNetworkAskedOnce(t *testing.T) {
+	old := networkOf
+	t.Cleanup(func() { networkOf = old })
+	asked := 0
+	networkOf = func(pid int) uint64 {
+		if pid == os.Getpid() {
+			asked++
+		}
+		return 1
+	}
+	if OwnNetworkListeners(1); asked > 2 { // for itself, and as one of the processes
+		t.Errorf("asked %d times", asked)
+	}
+	asked = 0
+	end := batch.Begin()
+	defer end()
+	for range 3 {
+		inOwnNetwork(1)
+	}
+	if asked != 1 {
+		t.Errorf("a run asked %d times", asked)
 	}
 }

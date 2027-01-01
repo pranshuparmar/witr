@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,11 +30,7 @@ import (
 const dbusTimeout = 2 * time.Second
 
 // IsSystemdRunning checks whether systemd is actually the running init system.
-// This is the canonical check used by sd_booted() in libsystemd.
-func IsSystemdRunning() bool {
-	_, err := os.Stat("/run/systemd/system")
-	return err == nil
-}
+func IsSystemdRunning() bool { return procpkg.SystemdRuns() }
 
 func detectSystemd(ancestry []model.Process) *model.Source {
 	// Verify systemd is actually the init system, not just that PID 1
@@ -154,8 +151,74 @@ var unitMainPID = func(p model.Process) int {
 	return unitInfoOf(unit, manager).mainPID
 }
 
-// readUnit reads what enrichFromSystemd shows of a unit.
-func readUnit(unitName string, manager int) unitInfo {
+// PrefetchUnits asks systemd about the units pids run in, several at a time,
+// so that explaining the processes one after another doesn't wait for each.
+// Scopes are left to be read when one is shown: they are mostly of sessions and
+// containers, whose processes have another source.
+func PrefetchUnits(pids []int) {
+	if !batch.Active() || !systemdRuns() {
+		return
+	}
+	type key struct {
+		unit    string
+		manager int
+	}
+	asked := map[key]bool{}
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, unitsAtOnce)
+	for _, pid := range pids {
+		data, err := readCgroup(pid)
+		if err != nil || slices.ContainsFunc(strings.Split(data, "\n"), func(line string) bool { return procpkg.CgroupContainer(line) != "" }) {
+			continue
+		}
+		unit, manager := unitFromCgroup(data)
+		if unit == "" || strings.HasSuffix(unit, ".scope") || asked[key{unit, manager}] {
+			continue
+		}
+		asked[key{unit, manager}] = true
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			unitInfoOf(unit, manager)
+		})
+	}
+	wg.Wait()
+}
+
+// unitsAtOnce is how many units PrefetchUnits asks about at a time. readUnit
+// asks for ten properties together, and the system's bus refuses a connection
+// that has more than 128 calls open.
+const unitsAtOnce = 8
+
+// systemdRuns is IsSystemdRunning; a variable for tests.
+var systemdRuns = IsSystemdRunning
+
+// properties asks for the named properties, all at the same time, which takes a
+// third as long as asking for everything a unit has. One that this systemd
+// doesn't know is left out; nil when any other can't be read.
+func properties(get func(name string) (*sd.Property, error), names ...string) map[string]interface{} {
+	got := make([]*sd.Property, len(names))
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() { got[i], errs[i] = get(name) })
+	}
+	wg.Wait()
+	props := map[string]interface{}{}
+	for i, err := range errs {
+		var answer dbus.Error
+		switch {
+		case err == nil:
+			props[names[i]] = got[i].Value.Value()
+		case !errors.As(err, &answer) || answer.Name != "org.freedesktop.DBus.Error.UnknownProperty":
+			return nil
+		}
+	}
+	return props
+}
+
+// readUnit reads what enrichFromSystemd shows of a unit. A variable for tests.
+var readUnit = func(unitName string, manager int) unitInfo {
 	unit := model.Source{Details: map[string]string{}}
 	mainPID, logNamespace := 0, ""
 
@@ -169,13 +232,27 @@ func readUnit(unitName string, manager int) unitInfo {
 	defer release()
 
 	var triggeredBy []string
-	if props, err := conn.GetUnitPropertiesContext(ctx, unitName); err == nil {
+	service := strings.HasSuffix(unitName, ".service")
+	var props, svc map[string]interface{}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		props = properties(func(name string) (*sd.Property, error) {
+			return conn.GetUnitPropertyContext(ctx, unitName, name)
+		}, "Description", "FragmentPath", "SourcePath", "TriggeredBy")
+	})
+	if service {
+		svc = properties(func(name string) (*sd.Property, error) {
+			return conn.GetUnitTypePropertyContext(ctx, unitName, "Service", name)
+		}, "NRestarts", "Restart", "MainPID", "StandardOutput", "StandardError", "LogNamespace")
+	}
+	wg.Wait()
+	if props != nil {
 		applyUnitProperties(&unit, unitName, props)
 		triggeredBy, _ = props["TriggeredBy"].([]string)
 	}
 
-	if strings.HasSuffix(unitName, ".service") {
-		if svc, err := conn.GetUnitTypePropertiesContext(ctx, unitName, "Service"); err == nil {
+	if service {
+		if svc != nil {
 			unit.Details["NRestarts"] = restartCount(svc)
 			if policy := stringProp(svc, "Restart"); policy != "" {
 				unit.Details["Restart"] = policy

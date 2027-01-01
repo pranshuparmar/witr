@@ -69,6 +69,10 @@ func TestListSocketsFindsOwnSockets(t *testing.T) {
 		t.Errorf("GetSocketStateForPort(%d) = %+v, want an explained LISTEN", tcpPort, info)
 	}
 
+	// A list that another test has just read lacks these.
+	ttl := ownedSocketsTTL
+	ownedSocketsTTL = 0
+	t.Cleanup(func() { ownedSocketsTTL = ttl })
 	own := GetSocketsForPID(self)
 	for _, port := range []int{tcpPort, udpPort} {
 		found := false

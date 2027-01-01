@@ -74,8 +74,11 @@ var (
 	gone               = procpkg.Gone
 	elevated           = procpkg.Elevated
 	sessionOf          = procpkg.SessionID
-	prefetch           = procpkg.Prefetch
-	lookupUser         = func(name string) error { _, err := sysbin.LookupUser(name); return err }
+	prefetch           = func(pids []int, verbose bool) {
+		procpkg.Prefetch(pids, verbose)
+		source.PrefetchUnits(pids)
+	}
+	lookupUser = func(name string) error { _, err := sysbin.LookupUser(name); return err }
 	// orphansKeepParentPID is whether an orphan keeps its exited parent's
 	// PID, as on Windows. Elsewhere it is re-parented, so a listed
 	// descendant of witr is always witr's own.

@@ -3,6 +3,7 @@
 package target
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,6 +94,12 @@ func TestServiceStatusHangs(t *testing.T) {
 		}
 	})
 	fake("sleep 5 &\necho 'web is running as pid 42.'\n")
+	if pid, err := resolveRcServicePID("witr-no-such-service"); err == nil {
+		t.Errorf("service was asked about a name that no script has: %d", pid)
+	}
+	oldHas := hasRcScript
+	t.Cleanup(func() { hasRcScript = oldHas })
+	hasRcScript = func(string) bool { return true }
 	if pid, err := resolveRcServicePID("witr-no-such-service"); pid != 42 {
 		t.Errorf("found %d, %v; want 42", pid, err)
 	}
@@ -119,4 +126,9 @@ func TestServiceStatusHangs(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Errorf("the script's sleep (pid %d) still runs", pid)
+}
+
+// gone reports whether pid no longer exists.
+func gone(pid int) bool {
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }

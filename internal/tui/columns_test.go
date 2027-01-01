@@ -65,6 +65,7 @@ func TestFitWidths(t *testing.T) {
 // From 80 columns up, every table gives a name 20 columns, or all it needs,
 // and a wider window never takes a column's place to give it to nothing.
 func TestNamesGetTheirRoom(t *testing.T) {
+	t.Parallel()
 	for w := 80; w <= 240; w++ {
 		m := layoutModel(t, w, 40) // its names are 29 long
 		for name, width := range map[string]int{
@@ -140,6 +141,7 @@ func TestColumnsGrowWithTheList(t *testing.T) {
 // A longer name that arrives moves nothing on screen: neither the list nor,
 // where a column gets wider and cuts its cells elsewhere, the selected lock.
 func TestLongerNamesMoveNothing(t *testing.T) {
+	t.Parallel()
 	m, _ := step(t, InitialModel("v1.2.3"), tea.WindowSizeMsg{Width: 160, Height: 30})
 	var list []model.Process
 	for i := range 100 {
@@ -177,11 +179,9 @@ func TestLongerNamesMoveNothing(t *testing.T) {
 		{PID: 110, Process: "beta", Type: "POSIX", Mode: "WRITE", Path: path + "beta.lock"},
 		{PID: 120, Process: "gamma", Type: "POSIX", Mode: "WRITE", Path: path + "gamma.lock"},
 	}
-	m.locks = slices.Clone(locks)
-	m.updateLockTable()
+	m, _ = step(t, m, lockListMsg{locks: slices.Clone(locks)})
 	m.lockTable.SetCursor(1)
-	m.locks = append([]*model.LockedFile{{PID: 105, Process: "alpha-with-a-long-name", Type: "POSIX", Mode: "WRITE", Path: path + "alpha.lock"}}, locks...)
-	m.updateLockTable()
+	m, _ = step(t, m, lockListMsg{locks: append([]*model.LockedFile{{PID: 105, Process: "alpha-with-a-long-name", Type: "POSIX", Mode: "WRITE", Path: path + "alpha.lock"}}, locks...)})
 	if got := m.filteredLocks[m.lockTable.Cursor()].PID; got != 120 {
 		t.Errorf("the lock of PID %d is selected, want 120", got)
 	}

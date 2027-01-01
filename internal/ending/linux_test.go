@@ -310,3 +310,21 @@ func TestMainCommand(t *testing.T) {
 		}
 	}
 }
+
+// Every process is read only when there is an end to compare it with.
+func TestProcessesReadOnlyForAnEnd(t *testing.T) {
+	oldList := listProcesses
+	t.Cleanup(func() { listProcesses = oldList })
+	read := 0
+	listProcesses = func() ([]model.Process, error) { read++; return nil, nil }
+	m := machine{boot: "b1", booted: procpkg.BootTime()}
+	m.processes(search{name: "shopd"}, nil, map[int]bool{}, true)
+	m.processes(search{pid: 812}, nil, map[int]bool{}, true)
+	if read != 0 {
+		t.Errorf("read %d times with nothing on record", read)
+	}
+	m.faults = []fault{{pid: 812, name: "shopd", signal: "SIGSEGV", at: time.Now()}, {pid: 813, name: "shopd", signal: "SIGSEGV", at: time.Now()}}
+	if m.processes(search{name: "shopd"}, nil, map[int]bool{}, true); read != 1 {
+		t.Errorf("read %d times for two crashes, want once", read)
+	}
+}

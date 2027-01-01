@@ -13,6 +13,9 @@ import (
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
+// lsof is procpkg.Lsof; a variable for tests.
+var lsof = procpkg.Lsof
+
 func ResolveFile(path string) ([]int, error) {
 	// Before filepath.Abs, which looks at the working folder for a relative path.
 	if !diskAnswers(path) {
