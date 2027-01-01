@@ -36,11 +36,22 @@ func TestManagers(t *testing.T) {
 		t.Skip("starts real services and containers; set WITR_TEST_MANAGERS=1")
 	}
 	h := newHarness(t, mode == "all")
+	t.Run("version and help", h.starts)
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			run(t, h)
 		})
+	}
+}
+
+// starts checks that the program built starts and answers, whatever this
+// system's managers are.
+func (h *harness) starts(t *testing.T) {
+	for flag, want := range map[string]string{"--version": "witr v", "--help": "Usage:"} {
+		if out, err := exec.Command(h.witr, flag).CombinedOutput(); err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("witr %s: %v\n%s", flag, err, out)
+		}
 	}
 }
 

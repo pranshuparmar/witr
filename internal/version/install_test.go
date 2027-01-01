@@ -91,6 +91,32 @@ case "$*" in */releases/latest*) echo '"tag_name": "v9.9.9",' ;; esac`})
 	}
 }
 
+// install.sh reads the latest version from where GitHub's release page sends on
+// to, and asks the API, which answers each address only so often, when that
+// names none.
+func TestInstallScriptFindsTheVersion(t *testing.T) {
+	script, bash := installScript(t)
+	bin := standIns(t, bash, map[string]string{
+		"uname": `[ "$1" = -s ] && echo Linux || echo x86_64`,
+		"curl": `case "$*" in
+*api.github.com*) echo '"tag_name": "v1.1.1",' ;;
+*/releases/latest*) printf %s "$TEST_SENDS_TO" ;;
+*) echo "$*"; exit 22 ;;
+esac`,
+	})
+	for _, tc := range []struct{ sendsTo, want string }{
+		{"https://github.com/pranshuparmar/witr/releases/tag/v9.9.9", "/v9.9.9/witr-linux-amd64 "},
+		{"https://github.com/pranshuparmar/witr/releases", "/v1.1.1/witr-linux-amd64 "},
+		{"", "/v1.1.1/witr-linux-amd64 "},
+	} {
+		cmd := exec.Command(bash, script)
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "TEST_SENDS_TO="+tc.sendsTo, "INSTALL_PREFIX="+t.TempDir())
+		if out, _ := cmd.CombinedOutput(); !strings.Contains(string(out), tc.want) {
+			t.Errorf("the page sends on to %q: asks for %q, want %q", tc.sendsTo, out, tc.want)
+		}
+	}
+}
+
 // install.sh asks for the file built for the machine, under the name the
 // release gives it, and says so when there is none.
 func TestInstallScriptPicksTheBinary(t *testing.T) {

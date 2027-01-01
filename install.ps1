@@ -8,13 +8,28 @@ Write-Host "Installing witr..."
 
 # 1. Get Latest Tag
 Write-Host "Fetching latest version..."
-$LatestUrl = "https://api.github.com/repos/$Repo/releases/latest"
+# The latest release's page sends on to .../releases/tag/v1.2.3. GitHub's API
+# knows the tag too, but answers each address only so often an hour.
+$LatestTag = $null
 try {
-    $LatestJson = Invoke-RestMethod -Uri $LatestUrl
-    $LatestTag = $LatestJson.tag_name
+    $Request = [System.Net.WebRequest]::Create("https://github.com/$Repo/releases/latest")
+    $Request.AllowAutoRedirect = $false
+    $Request.Timeout = 10000
+    $Response = $Request.GetResponse()
+    if ($Response.Headers["Location"] -match '/releases/tag/([^/]+)$') { $LatestTag = $Matches[1] }
+    $Response.Close()
 } catch {
-    Write-Error "Failed to fetch latest release version. check internet connection."
-    exit 1
+    $LatestTag = $null
+}
+if (-not $LatestTag) {
+    $LatestUrl = "https://api.github.com/repos/$Repo/releases/latest"
+    try {
+        $LatestJson = Invoke-RestMethod -Uri $LatestUrl
+        $LatestTag = $LatestJson.tag_name
+    } catch {
+        Write-Error "Failed to fetch latest release version. check internet connection."
+        exit 1
+    }
 }
 Write-Host "Detected latest version: $LatestTag"
 
@@ -36,8 +51,16 @@ $ChecksumPath = Join-Path $TempDir "SHA256SUMS"
 
 # 3. Download
 Write-Host "Downloading $DownloadUrl..."
-Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath
-Invoke-WebRequest -Uri $ChecksumUrl -OutFile $ChecksumPath
+# Windows PowerShell 5.1 spends more time on its progress bar than on the
+# download. This script often runs in the user's own session, so put it back.
+$OldProgress = $ProgressPreference
+$ProgressPreference = "SilentlyContinue"
+try {
+    Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath
+    Invoke-WebRequest -Uri $ChecksumUrl -OutFile $ChecksumPath
+} finally {
+    $ProgressPreference = $OldProgress
+}
 
 # 4. Verify Checksum
 Write-Host "Verifying checksum..."

@@ -10,7 +10,9 @@ updates:
     schedule:
       interval: "weekly"
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/go"
     schedule:
       interval: "weekly"
     groups:

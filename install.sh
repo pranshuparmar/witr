@@ -74,8 +74,17 @@ fetch() {
     curl --connect-timeout 10 -fL "$@"
 }
 
-# Get latest release tag from GitHub API
-LATEST=$(fetch -sS "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | cut -d '"' -f4)
+# The latest release's tag, from where its page sends on to: .../releases/tag/v1.2.3.
+# GitHub's API knows it too, but answers each address only so often an hour.
+LATEST=$(curl --connect-timeout 10 -fsS -o /dev/null -w '%{redirect_url}' "https://github.com/$REPO/releases/latest" || true)
+case "$LATEST" in
+    */releases/tag/*)
+        LATEST=${LATEST##*/}
+        ;;
+    *)
+        LATEST=$(fetch -sS "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name"' | cut -d '"' -f4)
+        ;;
+esac
 if [[ -z "$LATEST" ]]; then
     echo "Could not determine latest release tag." >&2
     exit 1
