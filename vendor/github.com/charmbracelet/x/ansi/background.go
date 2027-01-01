@@ -110,7 +110,7 @@ func (x XRGBAColor) String() string {
 //
 // See: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Operating-System-Commands
 func SetForegroundColor(s string) string {
-	return "\x1b]10;" + s + "\x07"
+	return "\x1b]10;" + oscText(s) + "\x07"
 }
 
 // RequestForegroundColor is a sequence that requests the current default
@@ -137,7 +137,7 @@ const ResetForegroundColor = "\x1b]110\x07"
 //
 // See: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Operating-System-Commands
 func SetBackgroundColor(s string) string {
-	return "\x1b]11;" + s + "\x07"
+	return "\x1b]11;" + oscText(s) + "\x07"
 }
 
 // RequestBackgroundColor is a sequence that requests the current default
@@ -163,7 +163,7 @@ const ResetBackgroundColor = "\x1b]111\x07"
 //
 // See: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Operating-System-Commands
 func SetCursorColor(s string) string {
-	return "\x1b]12;" + s + "\x07"
+	return "\x1b]12;" + oscText(s) + "\x07"
 }
 
 // RequestCursorColor is a sequence that requests the current terminal cursor

@@ -39,6 +39,12 @@ func NewStyle(attrs ...Attr) Style {
 	return s
 }
 
+// with returns the style with an attribute added. It copies the style, as two
+// styles made from the same one would otherwise share their last attribute.
+func (s Style) with(attr string) Style {
+	return append(s[:len(s):len(s)], attr)
+}
+
 // String returns the ANSI SGR (Select Graphic Rendition) style sequence for
 // the given style.
 func (s Style) String() string {
@@ -60,37 +66,37 @@ func (s Style) Styled(str string) string {
 // Reset appends the reset style attribute to the style. This resets all
 // formatting attributes to their defaults.
 func (s Style) Reset() Style {
-	return append(s, attrReset)
+	return s.with(attrReset)
 }
 
 // Bold appends the bold or normal intensity style attribute to the style.
 // You can use [Style.Normal] to reset to normal intensity.
 func (s Style) Bold() Style {
-	return append(s, attrBold)
+	return s.with(attrBold)
 }
 
 // Faint appends the faint or normal intensity style attribute to the style.
 // You can use [Style.Normal] to reset to normal intensity.
 func (s Style) Faint() Style {
-	return append(s, attrFaint)
+	return s.with(attrFaint)
 }
 
 // Italic appends the italic or no italic style attribute to the style.
 // When v is true, text is rendered in italic. When false, italic is disabled.
 func (s Style) Italic(v bool) Style {
 	if v {
-		return append(s, attrItalic)
+		return s.with(attrItalic)
 	}
-	return append(s, attrNoItalic)
+	return s.with(attrNoItalic)
 }
 
 // Underline appends the underline or no underline style attribute to the style.
 // When v is true, text is underlined. When false, underline is disabled.
 func (s Style) Underline(v bool) Style {
 	if v {
-		return append(s, attrUnderline)
+		return s.with(attrUnderline)
 	}
-	return append(s, attrNoUnderline)
+	return s.with(attrNoUnderline)
 }
 
 // UnderlineStyle appends the underline style attribute to the style.
@@ -103,13 +109,13 @@ func (s Style) UnderlineStyle(u Underline) Style {
 	case UnderlineSingle:
 		return s.Underline(true)
 	case UnderlineDouble:
-		return append(s, underlineDouble)
+		return s.with(underlineDouble)
 	case UnderlineCurly:
-		return append(s, underlineCurly)
+		return s.with(underlineCurly)
 	case UnderlineDotted:
-		return append(s, underlineDotted)
+		return s.with(underlineDotted)
 	case UnderlineDashed:
-		return append(s, underlineDashed)
+		return s.with(underlineDashed)
 	}
 	return s
 }
@@ -119,9 +125,9 @@ func (s Style) UnderlineStyle(u Underline) Style {
 // blinking is disabled.
 func (s Style) Blink(v bool) Style {
 	if v {
-		return append(s, attrBlink)
+		return s.with(attrBlink)
 	}
-	return append(s, attrNoBlink)
+	return s.with(attrNoBlink)
 }
 
 // RapidBlink appends the rapid blink or no blink style attribute to the style.
@@ -131,9 +137,9 @@ func (s Style) Blink(v bool) Style {
 // Note that this is not widely supported in terminal emulators.
 func (s Style) RapidBlink(v bool) Style {
 	if v {
-		return append(s, attrRapidBlink)
+		return s.with(attrRapidBlink)
 	}
-	return append(s, attrNoBlink)
+	return s.with(attrNoBlink)
 }
 
 // Reverse appends the reverse or no reverse style attribute to the style.
@@ -141,9 +147,9 @@ func (s Style) RapidBlink(v bool) Style {
 // reverse video is disabled.
 func (s Style) Reverse(v bool) Style {
 	if v {
-		return append(s, attrReverse)
+		return s.with(attrReverse)
 	}
-	return append(s, attrNoReverse)
+	return s.with(attrNoReverse)
 }
 
 // Conceal appends the conceal or no conceal style attribute to the style.
@@ -151,9 +157,9 @@ func (s Style) Reverse(v bool) Style {
 // disabled.
 func (s Style) Conceal(v bool) Style {
 	if v {
-		return append(s, attrConceal)
+		return s.with(attrConceal)
 	}
-	return append(s, attrNoConceal)
+	return s.with(attrNoConceal)
 }
 
 // Strikethrough appends the strikethrough or no strikethrough style attribute
@@ -161,78 +167,78 @@ func (s Style) Conceal(v bool) Style {
 // it. When false, strikethrough is disabled.
 func (s Style) Strikethrough(v bool) Style {
 	if v {
-		return append(s, attrStrikethrough)
+		return s.with(attrStrikethrough)
 	}
-	return append(s, attrNoStrikethrough)
+	return s.with(attrNoStrikethrough)
 }
 
 // Normal appends the normal intensity style attribute to the style. This
 // resets [Style.Bold] and [Style.Faint] attributes.
 func (s Style) Normal() Style {
-	return append(s, attrNormalIntensity)
+	return s.with(attrNormalIntensity)
 }
 
 // NoItalic appends the no italic style attribute to the style.
 //
 // Deprecated: use [Style.Italic](false) instead.
 func (s Style) NoItalic() Style {
-	return append(s, attrNoItalic)
+	return s.with(attrNoItalic)
 }
 
 // NoUnderline appends the no underline style attribute to the style.
 //
 // Deprecated: use [Style.Underline](false) instead.
 func (s Style) NoUnderline() Style {
-	return append(s, attrNoUnderline)
+	return s.with(attrNoUnderline)
 }
 
 // NoBlink appends the no blink style attribute to the style.
 //
 // Deprecated: use [Style.Blink](false) or [Style.RapidBlink](false) instead.
 func (s Style) NoBlink() Style {
-	return append(s, attrNoBlink)
+	return s.with(attrNoBlink)
 }
 
 // NoReverse appends the no reverse style attribute to the style.
 //
 // Deprecated: use [Style.Reverse](false) instead.
 func (s Style) NoReverse() Style {
-	return append(s, attrNoReverse)
+	return s.with(attrNoReverse)
 }
 
 // NoConceal appends the no conceal style attribute to the style.
 //
 // Deprecated: use [Style.Conceal](false) instead.
 func (s Style) NoConceal() Style {
-	return append(s, attrNoConceal)
+	return s.with(attrNoConceal)
 }
 
 // NoStrikethrough appends the no strikethrough style attribute to the style.
 //
 // Deprecated: use [Style.Strikethrough](false) instead.
 func (s Style) NoStrikethrough() Style {
-	return append(s, attrNoStrikethrough)
+	return s.with(attrNoStrikethrough)
 }
 
 // DefaultForegroundColor appends the default foreground color style attribute to the style.
 //
 // Deprecated: use [Style.ForegroundColor](nil) instead.
 func (s Style) DefaultForegroundColor() Style {
-	return append(s, attrDefaultForegroundColor)
+	return s.with(attrDefaultForegroundColor)
 }
 
 // DefaultBackgroundColor appends the default background color style attribute to the style.
 //
 // Deprecated: use [Style.BackgroundColor](nil) instead.
 func (s Style) DefaultBackgroundColor() Style {
-	return append(s, attrDefaultBackgroundColor)
+	return s.with(attrDefaultBackgroundColor)
 }
 
 // DefaultUnderlineColor appends the default underline color style attribute to the style.
 //
 // Deprecated: use [Style.UnderlineColor](nil) instead.
 func (s Style) DefaultUnderlineColor() Style {
-	return append(s, attrDefaultUnderlineColor)
+	return s.with(attrDefaultUnderlineColor)
 }
 
 // ForegroundColor appends the foreground color style attribute to the style.
@@ -240,9 +246,9 @@ func (s Style) DefaultUnderlineColor() Style {
 // [IndexedColor] (256-color), and [color.Color] (24-bit RGB).
 func (s Style) ForegroundColor(c Color) Style {
 	if c == nil {
-		return append(s, attrDefaultForegroundColor)
+		return s.with(attrDefaultForegroundColor)
 	}
-	return append(s, foregroundColorString(c))
+	return s.with(foregroundColorString(c))
 }
 
 // BackgroundColor appends the background color style attribute to the style.
@@ -250,9 +256,9 @@ func (s Style) ForegroundColor(c Color) Style {
 // [IndexedColor] (256-color), and [color.Color] (24-bit RGB).
 func (s Style) BackgroundColor(c Color) Style {
 	if c == nil {
-		return append(s, attrDefaultBackgroundColor)
+		return s.with(attrDefaultBackgroundColor)
 	}
-	return append(s, backgroundColorString(c))
+	return s.with(backgroundColorString(c))
 }
 
 // UnderlineColor appends the underline color style attribute to the style.
@@ -260,9 +266,9 @@ func (s Style) BackgroundColor(c Color) Style {
 // [IndexedColor] (256-color), and [color.Color] (24-bit RGB).
 func (s Style) UnderlineColor(c Color) Style {
 	if c == nil {
-		return append(s, attrDefaultUnderlineColor)
+		return s.with(attrDefaultUnderlineColor)
 	}
-	return append(s, underlineColorString(c))
+	return s.with(underlineColorString(c))
 }
 
 // Underline represents an ANSI SGR (Select Graphic Rendition) underline style.
@@ -552,9 +558,9 @@ func foregroundColorString(c Color) string {
 		// "38;2;<r>;<g>;<b>"
 		r, g, b, _ := c.RGBA()
 		return "38;2;" +
-			strconv.FormatUint(uint64(shift(r)), 10) + ";" +
-			strconv.FormatUint(uint64(shift(g)), 10) + ";" +
-			strconv.FormatUint(uint64(shift(b)), 10)
+			strconv.FormatUint(uint64(r>>8), 10) + ";" +
+			strconv.FormatUint(uint64(g>>8), 10) + ";" +
+			strconv.FormatUint(uint64(b>>8), 10)
 	}
 	return attrDefaultForegroundColor
 }
@@ -612,9 +618,9 @@ func backgroundColorString(c Color) string {
 		// "38;2;<r>;<g>;<b>"
 		r, g, b, _ := c.RGBA()
 		return "48;2;" +
-			strconv.FormatUint(uint64(shift(r)), 10) + ";" +
-			strconv.FormatUint(uint64(shift(g)), 10) + ";" +
-			strconv.FormatUint(uint64(shift(b)), 10)
+			strconv.FormatUint(uint64(r>>8), 10) + ";" +
+			strconv.FormatUint(uint64(g>>8), 10) + ";" +
+			strconv.FormatUint(uint64(b>>8), 10)
 	}
 	return attrDefaultBackgroundColor
 }
@@ -640,9 +646,9 @@ func underlineColorString(c Color) string {
 		// "38;2;<r>;<g>;<b>"
 		r, g, b, _ := c.RGBA()
 		return "58;2;" +
-			strconv.FormatUint(uint64(shift(r)), 10) + ";" +
-			strconv.FormatUint(uint64(shift(g)), 10) + ";" +
-			strconv.FormatUint(uint64(shift(b)), 10)
+			strconv.FormatUint(uint64(r>>8), 10) + ";" +
+			strconv.FormatUint(uint64(g>>8), 10) + ";" +
+			strconv.FormatUint(uint64(b>>8), 10)
 	}
 	return attrDefaultUnderlineColor
 }

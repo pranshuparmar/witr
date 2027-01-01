@@ -10,7 +10,7 @@ import "strings"
 //
 // See: https://iterm2.com/documentation-shell-integration.html
 func FinalTerm(pm ...string) string {
-	return "\x1b]133;" + strings.Join(pm, ";") + "\x07"
+	return "\x1b]133;" + oscText(strings.Join(pm, ";")) + "\x07"
 }
 
 // FinalTermPrompt returns an escape sequence that is used for shell

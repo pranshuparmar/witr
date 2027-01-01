@@ -4,6 +4,7 @@ import (
 	"compress/zlib"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 )
@@ -41,11 +42,13 @@ func (e *Encoder) Encode(w io.Writer, m image.Image) error {
 		bounds := m.Bounds()
 		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 			for x := bounds.Min.X; x < bounds.Max.X; x++ {
-				r, g, b, a := m.At(x, y).RGBA()
 				switch e.Format {
 				case RGBA:
-					w.Write([]byte{byte(r >> 8), byte(g >> 8), byte(b >> 8), byte(a >> 8)}) //nolint:errcheck,gosec
+					// Kitty takes colors that are not premultiplied by alpha.
+					c := color.NRGBAModel.Convert(m.At(x, y)).(color.NRGBA)
+					w.Write([]byte{c.R, c.G, c.B, c.A}) //nolint:errcheck,gosec
 				case RGB:
+					r, g, b, _ := m.At(x, y).RGBA()
 					w.Write([]byte{byte(r >> 8), byte(g >> 8), byte(b >> 8)}) //nolint:errcheck,gosec
 				}
 			}

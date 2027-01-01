@@ -315,6 +315,10 @@ func decodeSequence[T string | []byte](m Method, b T, state State, p *Parser) (s
 				// Cancel the sequence
 				return b[:i], 0, i, NormalState
 			case ST:
+				if continuesRune(b, i) {
+					// Data, part of a UTF-8 character.
+					break
+				}
 				if HasOscPrefix(b) {
 					// Ensure we parse the OSC command number
 					parseOscCmd(p)
@@ -417,6 +421,17 @@ func HasSosPrefix[T string | []byte](b T) bool {
 func HasPmPrefix[T string | []byte](b T) bool {
 	return (len(b) > 0 && b[0] == PM) ||
 		(len(b) > 1 && b[0] == ESC && b[1] == '^')
+}
+
+// continuesRune reports whether b[i] continues a UTF-8 character that starts
+// before it.
+func continuesRune[T string | []byte](b T, i int) bool {
+	for j := i - 1; j >= 0 && j > i-utf8.UTFMax; j-- {
+		if utf8.RuneStart(b[j]) {
+			return utf8ByteLen(b[j]) > i-j
+		}
+	}
+	return false
 }
 
 // HasStPrefix returns true if the given byte slice has a ST prefix.

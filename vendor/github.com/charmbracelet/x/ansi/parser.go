@@ -50,6 +50,10 @@ type Parser struct {
 
 	// state is the current state of the parser.
 	state byte
+
+	// runeLeft is the number of bytes left of the UTF-8 character being
+	// collected in a string sequence's data.
+	runeLeft int
 }
 
 // NewParser returns a new parser with the default settings.
@@ -126,6 +130,7 @@ func (p *Parser) Data() []byte {
 func (p *Parser) Reset() {
 	p.clear()
 	p.state = parser.GroundState
+	p.runeLeft = 0
 }
 
 // clear clears the parser parameters and command.
@@ -205,6 +210,17 @@ func (p *Parser) advanceUtf8(b byte) parser.Action {
 
 func (p *Parser) advance(b byte) parser.Action {
 	state, action := parser.Table.Transition(p.state, b)
+
+	// A byte that continues a UTF-8 character in a string sequence is data,
+	// even when it is also a C1 control such as ST (0x9C).
+	if p.runeLeft > 0 && b >= 0x80 && b <= 0xBF {
+		state, action = p.state, parser.PutAction
+		p.runeLeft--
+	} else if action == parser.PutAction && b >= 0xC0 {
+		p.runeLeft = max(utf8ByteLen(b)-1, 0)
+	} else {
+		p.runeLeft = 0
+	}
 
 	// We need to clear the parser state if the state changes from EscapeState.
 	// This is because when we enter the EscapeState, we don't get a chance to

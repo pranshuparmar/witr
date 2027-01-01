@@ -14,7 +14,7 @@ import (
 //
 // See: https://iterm2.com/documentation-escape-codes.html
 func Notify(s string) string {
-	return "\x1b]9;" + s + "\x07"
+	return "\x1b]9;" + oscText(s) + "\x07"
 }
 
 // DesktopNotification sends a desktop notification based on the extensible OSC
@@ -28,5 +28,5 @@ func Notify(s string) string {
 //
 // See: https://sw.kovidgoyal.net/kitty/desktop-notifications/
 func DesktopNotification(payload string, metadata ...string) string {
-	return fmt.Sprintf("\x1b]99;%s;%s\x07", strings.Join(metadata, ":"), payload)
+	return fmt.Sprintf("\x1b]99;%s;%s\x07", oscText(strings.Join(metadata, ":")), oscText(payload))
 }
