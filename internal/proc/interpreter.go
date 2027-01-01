@@ -71,14 +71,26 @@ func TakesValue(interpreter, option string) bool {
 // whatever it's told to, so that its name alone doesn't say what it is: a
 // shell or a language's runtime, with or without its version.
 func RunsAnything(program string) bool {
-	name := strings.ToLower(program[strings.LastIndexAny(program, `/\`)+1:])
-	switch strings.TrimRight(strings.TrimSuffix(name, ".exe"), "0123456789.-") {
+	_, ok := RunnerName(program)
+	return ok
+}
+
+// RunnerName is the plain name of a program that RunsAnything: in lower case,
+// without its folder, its version and Windows' ".exe".
+func RunnerName(program string) (name string, ok bool) {
+	name = strings.ToLower(program)
+	if strings.HasPrefix(name, "xonsh ") {
+		return "xonsh", true // its options are in its process's name on Linux: "xonsh --no-rc"
+	}
+	name = name[strings.LastIndexAny(name, `/\`)+1:]
+	name = strings.TrimRight(strings.TrimSuffix(name, ".exe"), "0123456789.-")
+	switch name {
 	case "sh", "bash", "csh", "tcsh", "ksh", "mksh", "zsh", "fish", "dash", "ash", "nu", "elvish", "xonsh", "cmd", "powershell", "pwsh",
 		"python", "pythonw", "py", "node", "nodejs", "perl", "ruby", "php", "php-cgi", "java", "javaw", "lua", "luajit", "tclsh",
 		"bun", "deno", "mono", "dotnet", "erl", "beam.smp", "rscript", "guile":
-		return true
+		return name, true
 	}
-	return false
+	return "", false
 }
 
 // CommandProgram is the program a command line runs: its first word's file

@@ -478,11 +478,10 @@ type running map[string][]model.Process
 // plainName is a program's name in lower case, that of an interpreter without
 // its version: what one record calls python3.12 is python3 in another.
 func plainName(name string) string {
-	name = strings.ToLower(name)
-	if procpkg.RunsAnything(name) {
-		name = strings.TrimRight(strings.TrimSuffix(name, ".exe"), "0123456789.-")
+	if runner, ok := procpkg.RunnerName(name); ok {
+		return runner
 	}
-	return name
+	return strings.ToLower(name)
 }
 
 func runningNow(list []model.Process) running {
