@@ -38,6 +38,15 @@ func TestIsWindowsBinaryDeleted(t *testing.T) {
 	if !isWindowsBinaryDeleted(missing) {
 		t.Errorf("isWindowsBinaryDeleted(%q) = false; want true for a missing absolute path", missing)
 	}
+
+	// A file server that can't be reached says nothing about the file.
+	unreachable := `\\witr-no-such-server.invalid\share\app.exe`
+	if _, err := os.Stat(unreachable); !errors.Is(err, windows.ERROR_BAD_NETPATH) {
+		t.Skipf("no server by that name, but: %v", err)
+	}
+	if isWindowsBinaryDeleted(unreachable) {
+		t.Errorf("isWindowsBinaryDeleted(%q) = true; its server can't be reached", unreachable)
+	}
 }
 
 // The kernel's own processes (Registry, Secure System, Memory Compression)

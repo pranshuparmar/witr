@@ -243,6 +243,7 @@ type MainModel struct {
 	quitting           bool
 
 	selectionID int
+	treeShown   int // the selection whose tree the side pane has
 
 	sortCol           string
 	sortDesc          bool
@@ -278,17 +279,13 @@ type MainModel struct {
 	drawn      *drawnScreen
 
 	// Adaptive auto-refresh: refreshEvery is the current cadence (it adapts to
-	// how long refreshes take); lastRefresh gates the next one; refreshStartedAt
-	// marks an in-flight refresh so its duration can be measured and two don't
-	// overlap.
-	refreshEvery     time.Duration
-	lastRefresh      time.Time
-	refreshStartedAt time.Time
-	slowStreak       int
-	fastStreak       int
+	// how long refreshes take); lastRefresh gates the next one.
+	refreshEvery time.Duration
+	lastRefresh  time.Time
+	slowStreak   int
+	fastStreak   int
 
-	// scans tracks the list scans of the Ports, Containers, Locks and Down tabs,
-	// indexed by tab.
+	// scans tracks the scans of each tab's list, indexed by tab.
 	scans [tabDown + 1]scanState
 
 	// detailReq numbers the detail view's reads; only the reply to the

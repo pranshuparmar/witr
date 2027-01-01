@@ -42,6 +42,9 @@ func pressArrow(t *testing.T, m MainModel, code rune, n int) MainModel {
 
 func step(t *testing.T, m MainModel, msg tea.Msg) (MainModel, tea.Cmd) {
 	t.Helper()
+	if ps, ok := msg.([]model.Process); ok { // the latest scan's list
+		msg = processListMsg{scan: m.scans[tabProcesses].started, processes: ps}
+	}
 	nm, cmd := m.Update(msg)
 	mm, ok := nm.(MainModel)
 	if !ok {
@@ -402,7 +405,7 @@ func TestListScanErrorKeepsDetail(t *testing.T) {
 	m := InitialModel("test")
 	res := model.Result{Process: model.Process{PID: 1, Command: "x"}, Ancestry: []model.Process{{PID: 1, Command: "x"}}}
 	m = openedWith(t, m, res)
-	for _, msg := range []tea.Msg{error(fmt.Errorf("ps failed")), portListMsg{scan: m.scans[tabPorts].started, err: fmt.Errorf("lsof failed")}} {
+	for _, msg := range []tea.Msg{processListMsg{err: fmt.Errorf("ps failed")}, portListMsg{scan: m.scans[tabPorts].started, err: fmt.Errorf("lsof failed")}} {
 		next, cmd := step(t, m, msg)
 		if next.state != stateDetail || next.selectedDetail == nil {
 			t.Errorf("%T: a failed list scan left the detail view (state %v)", msg, next.state)
@@ -436,11 +439,11 @@ func TestFailedRefreshDoesNotHoldOffTheNext(t *testing.T) {
 	m.lastRefresh = time.Now().Add(-time.Hour)
 	nm, _ := m.handleTick(tickMsg(time.Now()))
 	m = nm.(MainModel)
-	if m.refreshStartedAt.IsZero() {
+	if !m.scanRunning(tabProcesses) {
 		t.Fatal("a due tick should start a refresh")
 	}
 
-	m, _ = step(t, m, error(fmt.Errorf("ps failed")))
+	m, _ = step(t, m, processListMsg{scan: m.scans[tabProcesses].started, err: fmt.Errorf("ps failed")})
 	if m.statusMsg == "" {
 		t.Error("no status message for the failed refresh")
 	}
@@ -663,7 +666,7 @@ func manyProcesses(n int) []model.Process {
 func TestInitialPIDIsScrolledIntoView(t *testing.T) {
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 	m = m.withTargets([]model.Target{{Type: model.TargetPID, Value: "250"}}, false)
-	nm, _ := m.handleProcessList(manyProcesses(400))
+	nm, _ := m.handleProcessList(processListMsg{processes: manyProcesses(400)})
 	m = nm.(MainModel)
 
 	if row := m.table.SelectedRow(); len(row) == 0 || strings.TrimSpace(row[0]) != "250" {
@@ -690,14 +693,14 @@ func TestInitialPIDIsScrolledIntoView(t *testing.T) {
 func TestRefreshKeepsPIDZeroSelected(t *testing.T) {
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 	procs := manyProcesses(50)
-	nm, _ := m.handleProcessList(procs)
+	nm, _ := m.handleProcessList(processListMsg{processes: procs})
 	m = nm.(MainModel)
 	for i, p := range m.filtered {
 		if p.PID == 0 {
 			m.table.SetCursor(i)
 		}
 	}
-	nm, _ = m.handleProcessList(procs)
+	nm, _ = m.handleProcessList(processListMsg{processes: procs})
 	m = nm.(MainModel)
 	if row := m.table.SelectedRow(); len(row) == 0 || strings.TrimSpace(row[0]) != "0" {
 		t.Errorf("after a refresh the selection is %v, want PID 0", row)
@@ -1350,7 +1353,7 @@ func TestTreePaneWaitsForTheSelectedTree(t *testing.T) {
 		{PID: 102, PPID: 1, Command: "second", MemoryRSS: 2},
 	}
 	tree := func(p model.Process) treeMsg {
-		return treeMsg(model.Result{Process: p, Ancestry: []model.Process{{PID: 1, Command: "init"}, p}})
+		return treeMsg{Result: model.Result{Process: p, Ancestry: []model.Process{{PID: 1, Command: "init"}, p}}}
 	}
 	m, _ = step(t, m, procs)
 	m, _ = step(t, m, tree(procs[0]))
@@ -1882,5 +1885,30 @@ func TestFailedPortScanKeepsLoading(t *testing.T) {
 	m, _ = step(t, m, portListMsg{scan: 2, ports: []model.OpenPort{}})
 	if got := m.listCount(tabPorts, 0); got != "Total: 0" {
 		t.Errorf("after an empty list: %q, want Total: 0", got)
+	}
+}
+
+// A list read before the one that is shown would bring back a process that was
+// killed since.
+func TestOlderProcessListIsDropped(t *testing.T) {
+	m := listWith(t, model.Process{PID: 1, Command: "init"}, model.Process{PID: 2, Command: "web"})
+	m.lastRefresh = time.Now().Add(-time.Hour)
+	nm, _ := m.handleTick(tickMsg(time.Now()))
+	m = nm.(MainModel)
+	before := m.scans[tabProcesses].started
+	_ = m.startScan(tabProcesses) // as a kill does
+	m, _ = step(t, m, processListMsg{scan: before + 1, processes: []model.Process{{PID: 1, Command: "init"}}})
+	if m.scanRunning(tabProcesses) {
+		t.Error("the latest scan is back, so none is running")
+	}
+	m, cmd := step(t, m, processListMsg{scan: before, processes: []model.Process{{PID: 1, Command: "init"}, {PID: 2, Command: "web"}}})
+	if len(m.processes) != 1 || len(m.table.Rows()) != 1 || cmd != nil {
+		t.Errorf("the older list is shown: %+v", m.processes)
+	}
+	// In order, both are shown, and the refresh isn't over before the latest.
+	_, _ = m.startScan(tabProcesses), m.startScan(tabProcesses)
+	m, _ = step(t, m, processListMsg{scan: before + 2, processes: []model.Process{{PID: 1, Command: "init"}, {PID: 3, Command: "db"}}})
+	if len(m.processes) != 2 || !m.scanRunning(tabProcesses) {
+		t.Errorf("got %+v, running %v", m.processes, m.scanRunning(tabProcesses))
 	}
 }

@@ -232,6 +232,9 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 	}
 	snap.Notes = append(snap.Notes, unmatchableNotes(cfg.Filter, list, owners)...)
+	if err := socketsUnread(0); err != nil {
+		snap.Notes = append(snap.Notes, fmt.Sprintf("the processes' sockets couldn't be read (sockstat: %v), so --listening may miss some", err))
+	}
 	if unknownOwners > 0 {
 		snap.Notes = append(snap.Notes, unknownOwnersNote(unknownOwners))
 	}

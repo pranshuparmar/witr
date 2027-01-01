@@ -3,7 +3,11 @@
 package proc
 
 import (
+	"errors"
+	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +19,7 @@ import (
 // process visited during an ancestry walk.
 var (
 	openPortsCache     []model.OpenPort
+	openPortsCacheErr  error // why the last listing failed, or lacks some jails
 	openPortsCacheTime time.Time
 	openPortsCacheMu   sync.Mutex
 	openPortsCacheTTL  = 2 * time.Second
@@ -24,16 +29,34 @@ func listOpenPortsCached() []model.OpenPort {
 	openPortsCacheMu.Lock()
 	defer openPortsCacheMu.Unlock()
 
-	if openPortsCache != nil && batch.Fresh(openPortsCacheTime, openPortsCacheTTL) {
+	if !openPortsCacheTime.IsZero() && batch.Fresh(openPortsCacheTime, openPortsCacheTTL) {
 		return openPortsCache
 	}
-	ports, err := ListOpenPorts()
-	if err != nil {
-		return nil
-	}
-	openPortsCache = ports
+	// A failure is kept too: a sockstat that hangs would hold up witr again for
+	// every process.
+	openPortsCache, openPortsCacheErr = listOpenPorts()
 	openPortsCacheTime = time.Now()
-	return ports
+	return openPortsCache
+}
+
+// SocketsUnread is why the process pid, or for 0 any of those read last, has
+// no sockets; nil when its sockets were read. Where only the sockets of some
+// jails are missing, the others' processes have theirs.
+func SocketsUnread(pid int) error {
+	openPortsCacheMu.Lock()
+	err := openPortsCacheErr
+	openPortsCacheMu.Unlock()
+	jails := (*JailSocketsError)(nil)
+	if !errors.As(err, &jails) {
+		return err
+	}
+	if pid == 0 {
+		return fmt.Errorf("jail %s: %w", strings.Join(jails.Jails, ", "), jails.Err)
+	}
+	if jid, ok := kernelJID(pid); ok && slices.Contains(jails.Jails, strconv.Itoa(jid)) {
+		return jails.Err
+	}
+	return nil
 }
 
 // socketsForPID returns every IP socket owned by a PID, including non-listening

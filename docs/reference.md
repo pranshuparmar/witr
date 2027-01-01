@@ -354,6 +354,7 @@ macOS's launchd log is the exception: launchd writes a job's label into it as th
 - Running for over 90 days.
 - No healthcheck configured for its container.
 - Suspended, on Windows, which does this to background apps itself.
+- Sockets missing, on FreeBSD, when `sockstat` failed or gave no answer within 10 seconds: the report then can't show what the process listens on.
 
 ---
 
@@ -511,6 +512,8 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 ### Windows
 
 Details of other users' processes and of system services, sshd's included, need a terminal run as Administrator. Protected processes stay closed even then.
+
+For a file on a network folder that Windows can't reach, `--file` says that it can't tell which process holds it (exit `5`).
 
 ### Container runtimes
 

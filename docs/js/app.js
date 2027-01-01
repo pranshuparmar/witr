@@ -751,6 +751,7 @@ class App {
 
   startTutorial() {
     this.restoreWorld();
+    this.viewClear();
     this.term.clear();
     this.enterScenario(false);
     this.syncPrompt();

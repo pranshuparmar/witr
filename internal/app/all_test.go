@@ -446,3 +446,21 @@ func TestResolveAllTargetsJobPort(t *testing.T) {
 		t.Errorf("a port of PID 1's own: only %v, job ports %v; want just pid 1", only, jobPorts)
 	}
 }
+
+// FreeBSD's sockstat lists no socket without its process, so it isn't asked for
+// them.
+func TestHiddenPortsAskFreeBSDNothing(t *testing.T) {
+	if runtime.GOOS != "freebsd" {
+		t.Skip("elsewhere there are such sockets")
+	}
+	oldHidden, oldList := ownersHidden, listOpenPorts
+	t.Cleanup(func() { ownersHidden, listOpenPorts = oldHidden, oldList })
+	ownersHidden = func() bool { return true }
+	listOpenPorts = func() ([]model.OpenPort, error) {
+		t.Error("sockstat is run for nothing")
+		return nil, nil
+	}
+	if ports := hiddenPorts(); ports != nil {
+		t.Errorf("hidden ports: %v", ports)
+	}
+}

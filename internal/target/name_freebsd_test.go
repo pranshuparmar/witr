@@ -4,9 +4,15 @@ package target
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // ownPSListed returns the PID of the ps psNameRows ran, if its rows list it.
@@ -62,4 +68,55 @@ func TestServiceCalled(t *testing.T) {
 	if names, _ := serviceCalled("witr-no-such-service"); !slices.Equal(names, []string{"witr-no-such-service"}) {
 		t.Errorf("a service without a script is called %q", names)
 	}
+}
+
+// An rc.d script whose status hangs doesn't hold up a lookup for good, and is
+// ended with what it started. An answer counts, though something the script
+// started still holds the output open.
+func TestServiceStatusHangs(t *testing.T) {
+	dir := t.TempDir()
+	path, child := filepath.Join(dir, "service"), filepath.Join(dir, "child")
+	fake := func(script string) {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldWait := serviceStatusWait
+	old, had := sysbin.Locations["service"]
+	serviceStatusWait, sysbin.Locations["service"] = time.Second, path
+	t.Cleanup(func() {
+		serviceStatusWait = oldWait
+		if had {
+			sysbin.Locations["service"] = old
+		} else {
+			delete(sysbin.Locations, "service")
+		}
+	})
+	fake("sleep 5 &\necho 'web is running as pid 42.'\n")
+	if pid, err := resolveRcServicePID("witr-no-such-service"); pid != 42 {
+		t.Errorf("found %d, %v; want 42", pid, err)
+	}
+	fake("sleep 60 &\necho $! >'" + child + "'\nwait\n")
+	start := time.Now()
+	if pid, err := resolveRcServicePID("witr-no-such-service"); err == nil {
+		t.Errorf("found %d", pid)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("took %v", took)
+	}
+	text, err := os.ReadFile(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(text)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 50 {
+		if syscall.Kill(pid, 0) != nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Errorf("the script's sleep (pid %d) still runs", pid)
 }

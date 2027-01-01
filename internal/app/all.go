@@ -139,6 +139,9 @@ func runAll(cmd *cobra.Command, args []string) error {
 	return runAllSeen(cmd, args, func(model.Result) {})
 }
 
+// analyzeAll is pipeline.AnalyzeAll; a variable for tests.
+var analyzeAll = pipeline.AnalyzeAll
+
 // runAllSeen is runAll, giving seen each process that matches as well.
 func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) error {
 	flags := appFlags{
@@ -213,7 +216,7 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 		}
 	}
 
-	snap, targeted, err := pipeline.AnalyzeAll(cfg)
+	snap, targeted, err := analyzeAll(cfg)
 	if err != nil {
 		code := classifyError(err)
 		if code != ExitPermission {
@@ -378,13 +381,18 @@ func badFilter(t model.TargetType, value, msg string) error {
 	return e
 }
 
+// listOpenPorts is procpkg.ListOpenPorts; a variable for tests.
+var listOpenPorts = procpkg.ListOpenPorts
+
 // hiddenPorts are the listening ports whose process witr can't see without
 // root. A variable for tests.
 var hiddenPorts = func() []model.ListeningPort {
-	if !ownersHidden() {
+	// FreeBSD leaves the sockets it hides out of its list, and never has one
+	// without a process: socketsHiddenNote tells of them.
+	if runtime.GOOS == "freebsd" || !ownersHidden() {
 		return nil
 	}
-	sockets, err := procpkg.ListOpenPorts()
+	sockets, err := listOpenPorts()
 	if err != nil {
 		return nil
 	}

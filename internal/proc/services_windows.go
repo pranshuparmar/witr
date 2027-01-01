@@ -234,42 +234,36 @@ func scanServices() (*serviceTable, error) {
 	}
 	defer procCloseServiceHandle.Call(scm)
 
-	// First call with a zero buffer probes for the required size.
-	var bytesNeeded, count, resume uint32
-	procEnumServicesStatusExW.Call(
-		scm,
-		uintptr(scEnumProcessInfo),
-		uintptr(serviceWin32),
-		uintptr(serviceStateAll),
-		0, 0,
-		uintptr(unsafe.Pointer(&bytesNeeded)),
-		uintptr(unsafe.Pointer(&count)),
-		uintptr(unsafe.Pointer(&resume)),
-		0,
-	)
-	if bytesNeeded == 0 {
+	buf, count, err := growing(func(buf []byte) (count, more uint32, err error) {
+		var at *byte
+		if len(buf) > 0 {
+			at = &buf[0]
+		}
+		var resume uint32
+		ret, _, callErr := procEnumServicesStatusExW.Call(
+			scm,
+			uintptr(scEnumProcessInfo),
+			uintptr(serviceWin32),
+			uintptr(serviceStateAll),
+			uintptr(unsafe.Pointer(at)),
+			uintptr(len(buf)),
+			uintptr(unsafe.Pointer(&more)),
+			uintptr(unsafe.Pointer(&count)),
+			uintptr(unsafe.Pointer(&resume)),
+			0,
+		)
+		if ret != 0 {
+			return count, 0, nil
+		}
+		return 0, more, callErr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("EnumServicesStatusEx: %w", err)
+	}
+	if count == 0 {
 		serviceMapCache = newServiceTable(nil)
 		serviceMapCacheTime = time.Now()
 		return serviceMapCache, nil
-	}
-
-	buf := make([]byte, bytesNeeded)
-	count = 0
-	resume = 0
-	ret, _, callErr := procEnumServicesStatusExW.Call(
-		scm,
-		uintptr(scEnumProcessInfo),
-		uintptr(serviceWin32),
-		uintptr(serviceStateAll),
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(bytesNeeded),
-		uintptr(unsafe.Pointer(&bytesNeeded)),
-		uintptr(unsafe.Pointer(&count)),
-		uintptr(unsafe.Pointer(&resume)),
-		0,
-	)
-	if ret == 0 {
-		return nil, fmt.Errorf("EnumServicesStatusEx: %w", callErr)
 	}
 
 	services := make([]installedService, 0, count)
@@ -292,6 +286,23 @@ func scanServices() (*serviceTable, error) {
 	serviceMapCache = t
 	serviceMapCacheTime = time.Now()
 	return t, nil
+}
+
+// growing calls list with no buffer, and then with one large enough for what
+// list says it has more of, until everything fits: services can be installed
+// between two calls.
+func growing(list func(buf []byte) (count, more uint32, err error)) (buf []byte, count uint32, err error) {
+	for range 5 {
+		var more uint32
+		if count, more, err = list(buf); err == nil {
+			return buf, count, nil
+		}
+		if more == 0 || !errors.Is(err, windows.ERROR_MORE_DATA) {
+			return nil, 0, err
+		}
+		buf = make([]byte, len(buf)+int(more))
+	}
+	return nil, 0, err
 }
 
 // serviceLabel names the services a host process runs: its only one, or for

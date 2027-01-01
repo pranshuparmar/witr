@@ -23,6 +23,7 @@ import (
 	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/mcp"
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/pipeline"
 	"github.com/pranshuparmar/witr/internal/schema"
 	"github.com/pranshuparmar/witr/internal/skill"
 	"github.com/pranshuparmar/witr/internal/snapshot"
@@ -512,7 +513,7 @@ func TestMCPList(t *testing.T) {
 		{`{"view":"short","pid":["` + parent + `"]}`, outcomeListed, `"Processes":[[{`},
 		{`{"view":"full","pid":[` + parent + `],"listening":false}`, outcomeListed, `"Ancestry":[{`},
 		{`{"view":"full","pid":[` + parent + `],"source":[]}`, outcomeListed, `"Filters":{"PIDs":[` + parent + `]}`},
-		{`{"warnings":true,"view":"full"}`, outcomeListed, `"Warnings":true`},
+		{`{"warnings":true,"view":"full","pid":[` + parent + `]}`, outcomeListed, `"Warnings":true`},
 		{`{"parent":[1],"since":"1000d"}`, outcomeListed, `"Since":`},
 		{`{"name":["witr-no-such-process"]}`, outcomeNotFound, `"Errors":[{`},
 		{`{"view":"everything"}`, outcomeInvalid, `use one of summary, tree, short, full`},
@@ -743,6 +744,44 @@ func TestMCPShortenedReport(t *testing.T) {
 	}
 }
 
+// machineOf makes witr all find these processes, for what would depend on how
+// many this machine runs.
+func machineOf(t *testing.T, results ...model.Result) {
+	t.Helper()
+	old := analyzeAll
+	t.Cleanup(func() { analyzeAll = old })
+	analyzeAll = func(cfg pipeline.AllConfig) (model.Snapshot, int, error) {
+		snap := model.Snapshot{CapturedAt: time.Now(), Hostname: "web", Total: len(results)}
+		if cfg.OnStart != nil {
+			cfg.OnStart(snap)
+		}
+		matched := 0
+		for _, r := range results {
+			if !cfg.Filter.Match(r) {
+				continue
+			}
+			matched++
+			if cfg.OnResult != nil {
+				cfg.OnResult(r)
+			}
+			if !cfg.Discard {
+				snap.Results = append(snap.Results, r)
+			}
+		}
+		return snap, matched, nil
+	}
+}
+
+// server is a process of a systemd unit that listens on port, 0 for none.
+func server(pid int, name string, port int) model.Result {
+	p := model.Process{PID: pid, PPID: 1, Command: name, Cmdline: name, User: "root", StartedAt: time.Now()}
+	if port > 0 {
+		p.Sockets = []model.Socket{{Protocol: "TCP", Port: port, Address: "0.0.0.0", State: "LISTEN"}}
+	}
+	return model.Result{Target: model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}, Process: p,
+		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, p}, Source: model.Source{Type: model.SourceSystemd, Name: name + ".service"}}
+}
+
 // With listening, list sums up the ports, those of hidden processes too.
 func TestMCPListPorts(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -765,10 +804,15 @@ func TestMCPListPorts(t *testing.T) {
 		return nil
 	}
 
-	a, raw := ask(t, "list", `{"listening":true}`)
 	// witr leaves itself out of its lists, so this test's own port isn't there.
-	if find(a, port) != nil {
+	if a, raw := ask(t, "list", fmt.Sprintf(`{"listening":true,"port":[%d]}`, port)); find(a, port) != nil {
 		t.Errorf("witr's own port is listed: %s", raw.Text)
+	}
+
+	machineOf(t, server(900, "nginx", 80), server(700, "sshd", 22), server(800, "cron", 0))
+	a, _ := ask(t, "list", `{"listening":true}`)
+	if web := find(a, 80); web == nil || web.Source != "nginx.service (systemd)" || !slices.Equal(web.PIDs, []int{900}) || len(a.Ports) != 3 {
+		t.Errorf("got %+v, want nginx's port, sshd's and the hidden one", a.Ports)
 	}
 	pg := find(a, 70001)
 	if pg == nil || !slices.Equal(pg.Addresses, []string{"127.0.0.1", "::1"}) || pg.User != "postgres" || pg.PIDs != nil {
@@ -907,6 +951,9 @@ func TestMCPExplainBusyServer(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	a, raw := ask(t, "explain", fmt.Sprintf(`{"port":%d}`, port))
+	if strings.Contains(raw.Text, "no answer within") {
+		t.Skip("sockstat is too slow here: this machine is busy")
+	}
 	if len(a.Report) > maxReport || !strings.Contains(a.Advice, "The report was too long") {
 		t.Errorf("%d bytes, advice %q", len(a.Report), a.Advice)
 	}

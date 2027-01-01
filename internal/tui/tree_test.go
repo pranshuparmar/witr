@@ -83,7 +83,7 @@ func TestTreeMessagePopulatesViewport(t *testing.T) {
 		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, {PID: 42, Command: "x"}},
 		Children: []model.Process{{PID: 100, Command: "child"}},
 	}
-	m, _ = step(t, m, treeMsg(res))
+	m, _ = step(t, m, treeMsg{Result: res})
 
 	// handleTree -> updateTreeViewport -> renderTreeContent: ancestry then child.
 	if want := []int{1, 42, 100}; !equalInts(m.treePIDs, want) {
@@ -106,10 +106,10 @@ func TestEmptyListDropsTheTree(t *testing.T) {
 	}
 	for name, msgs := range empty {
 		m := listWith(t, model.Process{PID: 42, Command: "x"})
-		m, _ = step(t, m, treeMsg(model.Result{
+		m, _ = step(t, m, treeMsg{Result: model.Result{
 			Process:  model.Process{PID: 42, Command: "x"},
 			Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 42, PPID: 1, Command: "x"}},
-		}))
+		}})
 		if len(m.treePIDs) == 0 {
 			t.Fatalf("%s: precondition: the tree should list PIDs", name)
 		}
@@ -143,7 +143,7 @@ func TestTreeShowsExitedParent(t *testing.T) {
 		Process:  model.Process{PID: 42, Command: "x", ParentExited: true},
 		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, {PID: 42, PPID: 1, Command: "x", ParentExited: true}},
 	}
-	m, _ = step(t, m, treeMsg(res))
+	m, _ = step(t, m, treeMsg{Result: res})
 
 	if !strings.Contains(m.treeViewport.View(), "? (original parent exited)") {
 		t.Errorf("tree should mark the exited parent:\n%s", m.treeViewport.View())
@@ -175,12 +175,12 @@ func TestDebounceMessageFetchesSelection(t *testing.T) {
 // nothing; it used to index the previous tree's rows into the cleared PIDs.
 func TestTreeClickAfterAnEmptyTree(t *testing.T) {
 	m := listWith(t, model.Process{PID: 42, Command: "x"}, model.Process{PID: 0, Command: "kernel"})
-	m, _ = step(t, m, treeMsg(model.Result{
+	m, _ = step(t, m, treeMsg{Result: model.Result{
 		Process:  model.Process{PID: 42, Command: "x"},
 		Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 7, Command: "sh"}, {PID: 42, Command: "x"}},
-	}))
+	}})
 	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // the kernel
-	m, _ = step(t, m, treeMsg(model.Result{Process: model.Process{PID: 0, Command: "kernel"}}))
+	m, _ = step(t, m, treeMsg{Result: model.Result{Process: model.Process{PID: 0, Command: "kernel"}}})
 	if len(m.treeRows) != 0 || len(m.treePIDs) != 0 {
 		t.Errorf("the kernel's tree maps rows %v to PIDs %v, want none", m.treeRows, m.treePIDs)
 	}
@@ -208,7 +208,7 @@ func TestTreeLinesAreCutNotWrapped(t *testing.T) {
 	m.processes = []model.Process{{PID: 42, Command: "x"}}
 	m.filterProcesses()
 	m.table.SetCursor(0)
-	m, _ = step(t, m, treeMsg(model.Result{
+	m, _ = step(t, m, treeMsg{Result: model.Result{
 		Process: model.Process{PID: 42, Command: "x", Cmdline: "/usr/bin/x " + strings.Repeat("--a-long-option ", 6)},
 		Ancestry: []model.Process{
 			{PID: 1, Command: "launchd"},
@@ -216,7 +216,7 @@ func TestTreeLinesAreCutNotWrapped(t *testing.T) {
 			{PID: 42, Command: "x"},
 		},
 		Children: []model.Process{{PID: 77, Command: "kid"}},
-	}))
+	}})
 
 	width := m.treeViewport.Width()
 	lines := strings.Split(m.treeViewport.GetContent(), "\n")
@@ -253,11 +253,11 @@ func TestTreeClickOnlyOnDrawnLines(t *testing.T) {
 	for i := range 12 {
 		kids = append(kids, model.Process{PID: 100 + i, PPID: 42, Command: "kid"})
 	}
-	m, _ = step(t, m, treeMsg(model.Result{
+	m, _ = step(t, m, treeMsg{Result: model.Result{
 		Process:  model.Process{PID: 42, Command: "x", Cmdline: "/usr/bin/x --serve"},
 		Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 42, PPID: 1, Command: "x"}},
 		Children: kids,
-	}))
+	}})
 	if len(m.treeRows) <= m.treeViewport.Height() {
 		t.Fatalf("setup: the tree's %d lines fit the %d-line pane", len(m.treeRows), m.treeViewport.Height())
 	}
@@ -282,7 +282,7 @@ func treeModel(t *testing.T, height int, res model.Result) MainModel {
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: height})
 	m.processes = []model.Process{res.Process}
 	m.filterProcesses()
-	m, _ = step(t, m, treeMsg(res))
+	m, _ = step(t, m, treeMsg{Result: res})
 	m.listFocus = focusSide
 	return m
 }
@@ -351,7 +351,7 @@ func TestTreeHighlightStaysInView(t *testing.T) {
 	other[2].Cmdline = strings.Repeat("--flag=value ", 200)
 	m.processes = []model.Process{other[2]}
 	m.filterProcesses()
-	if m, _ = step(t, m, treeMsg(model.Result{Process: other[2], Ancestry: other})); m.treeViewport.YOffset() != 0 {
+	if m, _ = step(t, m, treeMsg{Result: model.Result{Process: other[2], Ancestry: other}}); m.treeViewport.YOffset() != 0 {
 		t.Errorf("a new tree opened at line %d, want 0", m.treeViewport.YOffset())
 	}
 }
@@ -442,5 +442,31 @@ func TestTreePaneShowsTheSource(t *testing.T) {
 				t.Errorf("source %q: a click on pid %d (screen row %d) selected %d, want %d", source.Name, pid, y, got.treeCursor, i)
 			}
 		}
+	}
+}
+
+// A tree read for an earlier selection doesn't replace a later one's, though
+// both are of the same PID: the process can have become another program.
+func TestOlderTreeIsDropped(t *testing.T) {
+	p := model.Process{PID: 5, PPID: 1, Command: "sh"}
+	m := listWith(t, p)
+	first := m.selectionID
+	tree := func(id int, name string) treeMsg {
+		named := p
+		named.Command = name
+		return treeMsg{id: id, Result: model.Result{Process: named, Ancestry: []model.Process{{PID: 1, Command: "init"}, named}}}
+	}
+	m, _ = step(t, m, []model.Process{p}) // selects it again
+	if m.selectionID == first {
+		t.Fatal("a refresh should read the tree again")
+	}
+	m, _ = step(t, m, tree(m.selectionID, "web"))
+	m, _ = step(t, m, tree(first, "sh"))
+	if v := ansi.Strip(m.render()); !strings.Contains(v, "web (pid 5)") {
+		t.Errorf("the older tree is shown:\n%s", v)
+	}
+	m, _ = step(t, m, tree(m.selectionID, "db"))
+	if v := ansi.Strip(m.render()); !strings.Contains(v, "db (pid 5)") {
+		t.Errorf("the newest tree isn't shown:\n%s", v)
 	}
 }

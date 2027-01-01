@@ -33,3 +33,18 @@ tcp4       0      0 10.0.2.15.22           10.0.2.2.18088         ESTABLISHED
 		t.Errorf("parseNetstatSockets =\n%+v\nwant\n%+v", got, want)
 	}
 }
+
+// netstat cuts long IPv6 addresses unless it is told not to.
+func TestSocketStatesHaveWholeAddresses(t *testing.T) {
+	fakeTool(t, "netstat", `#!/bin/sh
+echo 'Proto Recv-Q Send-Q Local Address          Foreign Address        (state)'
+case "$*" in
+*W*) echo 'tcp6 0 0 fd00:1234:5678:9abc:def0:1234:5678:9abc.18088 *.* LISTEN' ;;
+*) echo 'tcp6 0 0 fd00:1234:5678:9.18088 *.* LISTEN' ;;
+esac
+`)
+	got := GetSocketStateForPort(18088)
+	if got == nil || got.LocalAddr != "fd00:1234:5678:9abc:def0:1234:5678:9abc" {
+		t.Errorf("the listener on 18088 is %+v", got)
+	}
+}

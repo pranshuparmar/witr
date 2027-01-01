@@ -4,6 +4,7 @@ package proc
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -235,4 +236,23 @@ func TestRegistryRecoveryActionsMatchManager(t *testing.T) {
 		t.Skip("no service's key could be read")
 	}
 	t.Logf("compared %d services", compared)
+}
+
+// A service installed between asking for the size and reading makes the list
+// longer than the buffer.
+func TestGrowing(t *testing.T) {
+	need := uint32(100)
+	list := func(buf []byte) (count, more uint32, err error) {
+		defer func() { need = min(need+40, 180) }()
+		if fits := uint32(len(buf)); fits < need {
+			return 0, need - fits, windows.ERROR_MORE_DATA
+		}
+		return 7, 0, nil
+	}
+	if buf, count, err := growing(list); err != nil || count != 7 || len(buf) != 180 {
+		t.Errorf("got %d bytes, %d services, %v; want 180, 7", len(buf), count, err)
+	}
+	if _, _, err := growing(func([]byte) (count, more uint32, err error) { return 0, 0, windows.ERROR_ACCESS_DENIED }); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Errorf("a refusal should be the error, not an empty list: %v", err)
+	}
 }

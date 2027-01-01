@@ -289,23 +289,32 @@ func listStore(limit time.Duration, s containerStore, args []string, runtime str
 // containerOwners records which store listed a container (keyed by bin|id):
 // for root without sudo, the user whose rootless runtime it is; under sudo,
 // root (0) for root's own. Commands about the container then run as that
-// user.
+// user. An owner no listing has named for ownersTTL is dropped: a container
+// still there is looked for in each store again.
 var (
 	ownersMu        sync.Mutex
-	containerOwners = map[string]int{}
+	containerOwners = map[string]storeOwner{}
 )
+
+const ownersTTL = 10 * time.Minute
+
+type storeOwner struct {
+	uid int
+	at  time.Time // when the store last had it
+}
 
 func rememberOwner(bin, id string, uid int) {
 	ownersMu.Lock()
-	containerOwners[bin+"|"+id] = uid
-	ownersMu.Unlock()
+	defer ownersMu.Unlock()
+	maps.DeleteFunc(containerOwners, func(_ string, o storeOwner) bool { return time.Since(o.at) > ownersTTL })
+	containerOwners[bin+"|"+id] = storeOwner{uid: uid, at: time.Now()}
 }
 
 func ownerOf(bin, id string) (int, bool) {
 	ownersMu.Lock()
 	defer ownersMu.Unlock()
-	uid, ok := containerOwners[bin+"|"+id]
-	return uid, ok
+	o, ok := containerOwners[bin+"|"+id]
+	return o.uid, ok
 }
 
 // commandAsOwner runs bin as the owner of a container's store: root's own

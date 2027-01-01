@@ -59,7 +59,10 @@ func copyNamed(t *testing.T, dir, name string) (start func() *exec.Cmd) {
 // startHolding runs a shell whose command line holds name.
 func startHolding(t *testing.T, name string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c", "sleep 60; : "+name)
+	cmd := exec.Command("/bin/sh", "-c", "read wait; : "+name)
+	if _, err := cmd.StdinPipe(); err != nil { // open until the test is over
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}

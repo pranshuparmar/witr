@@ -1,8 +1,10 @@
 package pipeline
 
 import (
+	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,5 +99,34 @@ func TestSocketJobKeepsItsOwnSockets(t *testing.T) {
 	n := []string{"running as root", source.AllInterfacesNote, "over 2h of CPU time used", "running for over 90 days"}
 	if got := socketNotes(n); !slices.Equal(got, []string{source.AllInterfacesNote}) {
 		t.Errorf("socketNotes = %q, want the socket's alone", got)
+	}
+}
+
+// Without its sockets, a report says so: it would look like a process that has
+// none.
+func TestMissingSocketsAreNoted(t *testing.T) {
+	old := socketsUnread
+	t.Cleanup(func() { socketsUnread = old })
+	const why = "sockstat: no answer within 10s"
+	has := func(notes []string) bool {
+		return slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, why) })
+	}
+	for _, unread := range []bool{false, true} {
+		socketsUnread = func(int) error { return nil }
+		if unread {
+			socketsUnread = func(int) error { return errors.New("no answer within 10s") }
+		}
+		pid := os.Getppid()
+		one, err := AnalyzePID(AnalyzeConfig{PID: pid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, _, err := AnalyzeAll(AllConfig{Only: map[int]bool{pid: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if has(one.Notes) != unread || has(all.Notes) != unread {
+			t.Errorf("unread %v: %q and %q", unread, one.Notes, all.Notes)
+		}
 	}
 }

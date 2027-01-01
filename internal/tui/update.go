@@ -16,7 +16,11 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-type treeMsg model.Result
+// treeMsg is the tree of a process that was selected, read for selection id.
+type treeMsg struct {
+	id int
+	model.Result
+}
 
 type debounceMsg struct {
 	id  int
@@ -128,7 +132,7 @@ func (m MainModel) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleBackground(msg)
 	case tea.WindowSizeMsg:
 		return m.handleResize(msg)
-	case []model.Process:
+	case processListMsg:
 		return m.handleProcessList(msg)
 	case debounceMsg:
 		return m.handleDebounce(msg)
@@ -146,8 +150,6 @@ func (m MainModel) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleDetailReply(msg)
 	case exitCheck:
 		return m.handleExitCheck(msg)
-	case error: // the process list's scan
-		return m.handleProcessListError(msg)
 	}
 	return m, nil
 }
@@ -156,8 +158,7 @@ func (m MainModel) handleTick(msg tickMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if m.state == stateList && !m.quitting && !m.actionActive() && !m.searchFocused() && m.refreshDue() {
 		m.lastRefresh = time.Now()
-		m.refreshStartedAt = m.lastRefresh
-		cmd = m.refreshProcesses()
+		cmd = m.startScan(tabProcesses)
 		// The process list is quick; the tab's own scan may not be, so it
 		// isn't started again while one is running.
 		if t := m.activeTab; t != tabProcesses && !m.scanRunning(t) && !(t == tabDown && time.Since(m.downRead) < downEvery) {
@@ -175,7 +176,7 @@ func (m MainModel) handleTick(msg tickMsg) (tea.Model, tea.Cmd) {
 // refresh can't overlap the next tick. A pathologically old in-flight marker is
 // ignored so a lost result can't wedge refreshing permanently.
 func (m MainModel) refreshDue() bool {
-	if !m.refreshStartedAt.IsZero() && time.Since(m.refreshStartedAt) < maxRefreshInterval {
+	if m.scanRunning(tabProcesses) {
 		return false
 	}
 	every := m.refreshEvery
@@ -264,7 +265,8 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.blurSearch()
 		m.closeDetail()
 		m.showTab(tabProcesses)
-		return m, m.refreshProcesses()
+		cmd := m.startScan(tabProcesses)
+		return m, cmd
 	}
 
 	// Handle Detail View Clicks
@@ -621,7 +623,7 @@ func (m MainModel) switchTab(t tab) (tea.Model, tea.Cmd) {
 	m.closeDetail()
 	cmd := m.showTab(t)
 	if t == tabProcesses {
-		cmd = m.refreshProcesses()
+		cmd = m.startScan(t)
 	}
 	return m, cmd
 }
@@ -736,11 +738,17 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
-	// Feed this background refresh's measured duration into the adaptive cadence.
-	if !m.refreshStartedAt.IsZero() {
-		took := time.Since(m.refreshStartedAt)
-		m.refreshStartedAt = time.Time{}
+func (m MainModel) handleProcessList(msg processListMsg) (tea.Model, tea.Cmd) {
+	since := m.scans[tabProcesses].since
+	if !m.scanDone(tabProcesses, msg.scan, msg.err == nil) {
+		return m, nil // a newer list is shown
+	}
+	if msg.err != nil {
+		return m.handleListError(msg.err)
+	}
+	// Feed the latest scan's measured duration into the adaptive cadence.
+	if msg.scan == m.scans[tabProcesses].started && !since.IsZero() {
+		took := time.Since(since)
 		m.refreshEvery, m.slowStreak, m.fastStreak = adjustRefreshInterval(m.refreshEvery, took, m.slowStreak, m.fastStreak)
 	}
 
@@ -759,8 +767,8 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 		m.initialPID = 0
 	}
 
-	m.processes = msg
-	if !slices.ContainsFunc(msg, func(p model.Process) bool { return p.PID == m.namedPID }) {
+	m.processes = msg.processes
+	if !slices.ContainsFunc(m.processes, func(p model.Process) bool { return p.PID == m.namedPID }) {
 		m.namedPID = 0 // exited: another process may get its PID
 	}
 	if m.needProcesses() {
@@ -948,12 +956,16 @@ func (m *MainModel) dropLocks() {
 }
 
 func (m MainModel) handleTree(msg treeMsg) (tea.Model, tea.Cmd) {
+	if msg.id < m.treeShown {
+		return m, nil // read before the tree that is shown
+	}
 	selected := m.table.SelectedRow()
 	if len(selected) > 0 {
 		var currentPID int
 		fmt.Sscanf(selected[0], "%d", &currentPID)
-		if model.Result(msg).Process.PID == currentPID {
-			m.updateTreeViewport(model.Result(msg))
+		if msg.Process.PID == currentPID {
+			m.treeShown = msg.id
+			m.updateTreeViewport(msg.Result)
 		}
 	}
 	return m, nil
@@ -1001,14 +1013,6 @@ func (m MainModel) handleListError(err error) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleProcessListError ends the refresh that failed, so the next due tick
-// starts another; left in flight, it would hold refreshes (and the active
-// tab's scans) off for maxRefreshInterval.
-func (m MainModel) handleProcessListError(err error) (tea.Model, tea.Cmd) {
-	m.refreshStartedAt = time.Time{}
-	return m.handleListError(err)
-}
-
 // done says in the status line what an action did.
 func (m *MainModel) done(msg string) { m.statusMsg, m.doneMsg = msg, msg }
 
@@ -1022,7 +1026,8 @@ func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
 	if errors.As(msg, &exited) {
 		m.done(exited.Error())
 	}
-	return m, m.refreshProcesses()
+	cmd := m.startScan(tabProcesses)
+	return m, cmd
 }
 
 func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick bool, wheel int) (tea.Model, tea.Cmd) {
@@ -1810,14 +1815,16 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 	if action == actionKill || action == actionTerm {
 		// The process is gone, so leave its detail view for the list.
 		m.closeDetail()
-		return m, m.refreshProcesses()
+		cmd := m.startScan(tabProcesses)
+		return m, cmd
 	}
 	cmd := m.refreshDetailAfterAction(t.PID)
 	if action == actionHangup || action == actionInterrupt {
 		// Many programs exit on either signal: the list shows whether this
 		// one did, and its detail view closes once it has.
 		if cmd == nil {
-			return m, m.refreshProcesses()
+			cmd = m.startScan(tabProcesses)
+			return m, cmd
 		}
 		m.exitWatch++
 		cmd = tea.Batch(cmd, m.watchExit(t))
@@ -1833,7 +1840,8 @@ func (m MainModel) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			cmd := m.startScan(tabContainers)
 			return m, cmd
 		}
-		return m, m.refreshProcesses()
+		cmd := m.startScan(tabProcesses)
+		return m, cmd
 	case "a", "A":
 		if actionsSupported && m.selectedDetail != nil {
 			m.openActionMenu(m.selectedDetail.Process)

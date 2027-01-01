@@ -3,10 +3,15 @@
 package target
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
@@ -155,6 +160,26 @@ func psNameRows() ([]nameRow, error) {
 	return rows, nil
 }
 
+// serviceStatusWait is how long an rc.d script's status command may take: it can
+// be anyone's program, and hang. A variable for tests.
+var serviceStatusWait = 5 * time.Second
+
+// serviceStatus is what "service name status" prints. When its time is up, the
+// script is ended with all it started.
+func serviceStatus(name string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), serviceStatusWait)
+	defer cancel()
+	cmd := sysbin.CommandContext(ctx, "service", name, "status")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second // for a program that left the group and holds the output
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) { // only after exit status 0
+		err = nil
+	}
+	return out, err
+}
+
 // resolveRcServicePID tries to resolve a FreeBSD rc.d service and returns its PID if running.
 func resolveRcServicePID(name string) (int, error) {
 	// Validate input before using in command
@@ -168,7 +193,7 @@ func resolveRcServicePID(name string) (int, error) {
 	}
 
 	// Try service <name> status
-	out, err := sysbin.Command("service", name, "status").Output()
+	out, err := serviceStatus(name)
 	if err == nil {
 		outStr := string(out)
 		// Look for "is running as pid <number>" or "PID: <number>"

@@ -17,8 +17,9 @@ func GetSocketStates(port int) ([]model.SocketInfo, error) {
 	var sockets []model.SocketInfo
 
 	// Use netstat to get all socket states (not just LISTEN)
-	// netstat -an -p tcp shows all TCP connections with states
-	out, err := sysbin.Command("netstat", "-an", "-p", "tcp").Output()
+	// netstat -an -p tcp shows all TCP connections with states; -W keeps long
+	// IPv6 addresses whole
+	out, err := sysbin.Command("netstat", "-anW", "-p", "tcp").Output()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get socket states: %w", err)
 	}
@@ -29,7 +30,7 @@ func GetSocketStates(port int) ([]model.SocketInfo, error) {
 	return sockets, nil
 }
 
-// parseNetstatSockets reads the sockets on port from `netstat -an -p tcp`
+// parseNetstatSockets reads the sockets on port from `netstat -anW -p tcp`
 // (Proto Recv-Q Send-Q Local Foreign State). Its addresses end in .port; they
 // are given as the other systems give them: the local address alone, with a
 // wildcard as 0.0.0.0 or ::, and the remote end as ip:port, or "" when there is

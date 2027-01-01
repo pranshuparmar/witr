@@ -2,7 +2,6 @@ package source
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,11 +13,10 @@ import (
 
 func detectContainer(ancestry []model.Process) *model.Source {
 	for _, p := range ancestry {
-		data, err := os.ReadFile("/proc/" + itoa(p.PID) + "/cgroup")
+		content, err := readCgroup(p.PID)
 		if err != nil {
 			continue
 		}
-		content := string(data)
 
 		switch {
 		// A Podman container's unit can be named after docker too (Quadlet's

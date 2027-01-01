@@ -608,12 +608,6 @@ func unitOf(ancestry []model.Process) (string, int) {
 	return "", -1
 }
 
-// readCgroup reads /proc/<pid>/cgroup. A variable for tests.
-var readCgroup = func(pid int) (string, error) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
-	return string(data), err
-}
-
 // inRootCgroup reports whether /proc/<pid>/cgroup content places the process
 // in the root of the unified hierarchy, or of systemd's own on cgroup v1.
 func inRootCgroup(data string) bool {

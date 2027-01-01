@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -646,5 +647,35 @@ esac`)
 	c.StartedAt = time.Time{} // its runtime doesn't say when it ran
 	if got := c.LastOutput(2); len(got) == 0 || got[0] != "all" {
 		t.Errorf("without times: %q", got)
+	}
+}
+
+// What a container wrote counts though something its runtime's command started
+// still holds the output open.
+func TestLogsOfAWrapper(t *testing.T) {
+	fakeRuntime(t, "docker", "sleep 5 &\necho out of memory\n")
+	c := EndedContainer{bin: "docker", limit: time.Minute, ContainerMatch: &model.ContainerMatch{LogDriver: "json-file", ID: strings.Repeat("ab", 32), Name: "web", Runtime: "docker"}}
+	if got := c.logs("--tail", "5"); !slices.Contains(got, "out of memory") {
+		t.Errorf("the container's last lines are %q", got)
+	}
+}
+
+// Owners of containers no listing has any more don't pile up in a witr mcp
+// that runs for days.
+func TestOldOwnersAreDropped(t *testing.T) {
+	ownersMu.Lock()
+	old := containerOwners
+	containerOwners = map[string]storeOwner{
+		"podman|gone": {uid: 1000, at: time.Now().Add(-ownersTTL - time.Minute)},
+		"podman|here": {uid: 1000, at: time.Now().Add(-ownersTTL / 2)},
+	}
+	ownersMu.Unlock()
+	t.Cleanup(func() { ownersMu.Lock(); containerOwners = old; ownersMu.Unlock() })
+	rememberOwner("podman", "new", 0)
+	if _, ok := ownerOf("podman", "gone"); ok || len(containerOwners) != 2 {
+		t.Errorf("got %v", containerOwners)
+	}
+	if uid, ok := ownerOf("podman", "here"); !ok || uid != 1000 {
+		t.Errorf("a recent owner is lost: %d, %v", uid, ok)
 	}
 }

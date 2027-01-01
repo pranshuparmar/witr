@@ -459,7 +459,7 @@ func (e EndedContainer) logs(args ...string) []string {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.WaitDelay = time.Second
-	if cmd.Run() != nil {
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) { // that one only after exit status 0
 		if ctx.Err() != nil {
 			inVain(e.bin, true)
 		}

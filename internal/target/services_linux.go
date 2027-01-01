@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pranshuparmar/witr/internal/sysbin"
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
 // serviceNames are the services that systemd has started, and the user's own,
@@ -30,8 +30,8 @@ func serviceNames() []string {
 var listUnits = func(scope string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	out, err := sysbin.CommandContext(ctx, "systemctl", scope, "list-units", "--type=service",
-		"--state=active,activating,reloading", "--plain", "--no-legend", "--no-pager").Output()
+	out, err := procpkg.Systemctl(ctx, scope, "list-units", "--type=service",
+		"--state=active,activating,reloading", "--plain", "--no-legend", "--no-pager")
 	if err != nil {
 		return ""
 	}

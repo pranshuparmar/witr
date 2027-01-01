@@ -3,13 +3,10 @@
 package proc
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
 
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -113,19 +110,7 @@ done
 // The open ports are TCP and UDP sockets, as on every platform: an SCTP
 // socket isn't listed as UNKNOWN, nor a UDP-Lite one as UDP.
 func TestListOpenPortsTCPAndUDPOnly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sockstat")
-	if err := os.WriteFile(path, []byte(fakeSockstat), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old, had := sysbin.Locations["sockstat"]
-	sysbin.Locations["sockstat"] = path
-	t.Cleanup(func() {
-		if had {
-			sysbin.Locations["sockstat"] = old
-		} else {
-			delete(sysbin.Locations, "sockstat")
-		}
-	})
+	fakeTool(t, "sockstat", fakeSockstat)
 
 	ports, err := ListOpenPorts()
 	if err != nil {

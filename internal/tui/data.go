@@ -27,11 +27,19 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-func (m MainModel) refreshProcesses() tea.Cmd {
+// processListMsg is the process list as scan n read it, or the error the scan
+// ended with.
+type processListMsg struct {
+	scan      int
+	processes []model.Process
+	err       error
+}
+
+func refreshProcesses(scan int) tea.Cmd {
 	return func() tea.Msg {
 		procs, err := proc.ListProcesses()
 		if err != nil {
-			return err
+			return processListMsg{scan: scan, err: err}
 		}
 
 		selfPID := os.Getpid()
@@ -45,7 +53,7 @@ func (m MainModel) refreshProcesses() tea.Cmd {
 			}
 			filteredProcs = append(filteredProcs, p)
 		}
-		return filteredProcs
+		return processListMsg{scan: scan, processes: filteredProcs}
 	}
 }
 
@@ -82,6 +90,8 @@ func (m *MainModel) startScan(t tab) tea.Cmd {
 	s.started++
 	s.since = time.Now()
 	switch t {
+	case tabProcesses:
+		return refreshProcesses(s.started)
 	case tabPorts:
 		return refreshPorts(s.started)
 	case tabContainers:
@@ -293,7 +303,9 @@ func (m MainModel) fetchContainerDetail(listed *model.ContainerMatch) tea.Cmd {
 // enrichContainer fills in a container's details. A variable for tests.
 var enrichContainer = proc.EnrichContainer
 
+// fetchTree reads p's tree for the latest selection.
 func (m MainModel) fetchTree(p model.Process) tea.Cmd {
+	id := m.selectionID
 	return func() tea.Msg {
 		res, err := pipeline.AnalyzePID(pipeline.AnalyzeConfig{
 			PID:                  p.PID,
@@ -303,11 +315,9 @@ func (m MainModel) fetchTree(p model.Process) tea.Cmd {
 			SkipLogin:            true,
 		})
 		if err != nil {
-			return treeMsg(model.Result{
-				Process: p,
-			})
+			res = model.Result{Process: p}
 		}
-		return treeMsg(res)
+		return treeMsg{id: id, Result: res}
 	}
 }
 

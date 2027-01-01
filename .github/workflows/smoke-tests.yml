@@ -119,7 +119,8 @@ jobs:
         uses: vmactions/freebsd-vm@v1
         with:
           usesh: true
-          prepare: pkg install -y go
+          # The Go that the releases are built with; pkg's own go moves on by itself.
+          prepare: pkg install -y go126 && ln -sf go126 /usr/local/bin/go
           run: |
             go build -o witr-freebsd-amd64 ./cmd/witr
             chmod +x witr-freebsd-amd64

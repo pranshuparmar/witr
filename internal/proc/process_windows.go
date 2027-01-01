@@ -3,12 +3,14 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/pranshuparmar/witr/pkg/model"
+	"golang.org/x/sys/windows"
 )
 
 // imageName returns the executable name of pid, or "".
@@ -70,7 +72,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		GitBranch:      gitBranch,
 		GitCommit:      gitCommit,
 		Sockets:        procSockets,
-		Health:         windowsHealth(rss, cpuTime, suspendedPIDs()[pid]),
+		Health:         windowsHealth(rss, cpuTime, suspendedPIDs()[pid], kernelsOwn(pid, info.PPID, name)),
 		Forked:         "unknown",
 		Env:            info.Env,
 		EnvUnreadable:  !info.EnvRead && info.EnvHidden == "",
@@ -91,7 +93,9 @@ func isWindowsBinaryDeleted(path string) bool {
 		return false
 	}
 	_, err := os.Stat(path)
-	return os.IsNotExist(err)
+	// os.IsNotExist would also take a file server that can't be reached for one
+	// without the file.
+	return errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND)
 }
 
 // inServicesSession reports whether pid runs in session 0, which Windows keeps

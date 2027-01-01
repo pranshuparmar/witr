@@ -32,7 +32,7 @@ export class SystemMap {
     this.onClear = null;
     this.hovered = null;
     this.highlightSet = new Set();
-    this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.theme = 'light';
     this.pal = PALETTES.light;
 
@@ -424,13 +424,16 @@ export class SystemMap {
     // anti-aliased lines/points resample each time — that shimmer read as
     // "flicker". So we hold the last frame at rest and only redraw when
     // something actually changes: the camera easing to a target, the highlight
-    // pulse, a hover, a resize, or a rebuild.
+    // pulse, a hover, a resize, or a rebuild. For someone who wants less motion
+    // the camera jumps to its target, and nothing pulses: what is highlighted
+    // is larger already.
+    const still = this.reduced.matches;
     let render = this._needsRender;
     this._needsRender = false;
 
     if (this._camPosTarget && !this._camSettled) {
-      this.camera.position.lerp(this._camPosTarget, 0.09);
-      this._camLook.lerp(this._camLookTarget, 0.09);
+      this.camera.position.lerp(this._camPosTarget, still ? 1 : 0.09);
+      this._camLook.lerp(this._camLookTarget, still ? 1 : 0.09);
       this.camera.lookAt(this._camLook);
       render = true;
       if (this.camera.position.distanceTo(this._camPosTarget) < 0.05 &&
@@ -443,7 +446,7 @@ export class SystemMap {
     }
 
     // Pulse highlighted nodes while a chain is lit.
-    if (this.highlightSet.size > 0) {
+    if (this.highlightSet.size > 0 && !still) {
       this._pulse = (this._pulse || 0) + 0.06;
       const s = 1.5 + Math.sin(this._pulse) * 0.18;
       for (const n of this.nodes) if (this.highlightSet.has(n.pid)) n.mesh.scale.setScalar(s);

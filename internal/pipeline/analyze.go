@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -10,6 +11,9 @@ import (
 	"github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
+
+// socketsUnread is procpkg.SocketsUnread; a variable for tests.
+var socketsUnread = procpkg.SocketsUnread
 
 type AnalyzeConfig struct {
 	PID     int
@@ -148,6 +152,9 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	}
 
 	warnings, notes := source.Warnings(ancestry, restartCount, src.Type), source.Notes(ancestry, src.Type)
+	if err := socketsUnread(cfg.PID); err != nil {
+		notes = append(notes, fmt.Sprintf("sockets missing (sockstat: %v)", err))
+	}
 	clues := source.Clues(ancestry, src)
 	if heldForJob {
 		warnings, notes, clues = nil, socketNotes(notes), nil

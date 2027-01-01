@@ -45,7 +45,7 @@ func ListProcesses() ([]model.Process, error) {
 			CPUPercent:    cpu,
 			MemoryRSS:     rss,
 			MemoryPercent: windowsMemoryPercent(rss),
-			Health:        windowsHealth(rss, cpuTime, suspended[p.PID]),
+			Health:        windowsHealth(rss, cpuTime, suspended[p.PID], kernelsOwn(p.PID, p.PPID, p.Exe)),
 		})
 	}
 	return out, nil

@@ -3,13 +3,13 @@
 package target
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // FindName finds the processes name fits in any way, the closest first.
@@ -128,19 +128,25 @@ func resolveSystemdServiceMainPID(name string) (int, error) {
 	if !strings.HasSuffix(svcName, ".service") {
 		svcName += ".service"
 	}
-	pid, err := serviceMainPID("--system", svcName)
+	ctx, cancel := context.WithTimeout(context.Background(), systemctlWait)
+	defer cancel()
+	pid, err := serviceMainPID(ctx, "--system", svcName)
 	if err != nil && os.Geteuid() != 0 {
-		if userPID, userErr := serviceMainPID("--user", svcName); userErr == nil {
+		if userPID, userErr := serviceMainPID(ctx, "--user", svcName); userErr == nil {
 			return userPID, nil
 		}
 	}
 	return pid, err
 }
 
+// systemctlWait is procpkg.SystemctlWait, for both service managers together;
+// a variable for tests.
+var systemctlWait = procpkg.SystemctlWait
+
 // serviceMainPID asks one service manager (scope "--system" or "--user") for
 // a service's main PID.
-func serviceMainPID(scope, svcName string) (int, error) {
-	out, err := sysbin.Command("systemctl", scope, "show", "-p", "MainPID", "--value", "--", svcName).Output()
+func serviceMainPID(ctx context.Context, scope, svcName string) (int, error) {
+	out, err := procpkg.Systemctl(ctx, scope, "show", "-p", "MainPID", "--value", "--", svcName)
 	if err != nil {
 		return 0, err
 	}

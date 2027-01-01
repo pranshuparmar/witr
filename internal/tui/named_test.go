@@ -86,7 +86,7 @@ func TestNamedContainerIsListed(t *testing.T) {
 		return out
 	}
 	list := func(m MainModel, procs ...model.Process) MainModel {
-		nm, _ := m.handleProcessList(procs)
+		nm, _ := m.handleProcessList(processListMsg{processes: procs})
 		return nm.(MainModel)
 	}
 	for _, exact := range []bool{false, true} {

@@ -14,13 +14,14 @@ import (
 	"unsafe"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"golang.org/x/sys/windows"
 )
 
 // Restart Manager (rstrtmgr.dll) enumerates the processes holding a file open.
 // The kernel copies results into our buffer, so there is no remote
 // process-memory access.
 var (
-	modRstrtmgr             = syscall.NewLazyDLL("rstrtmgr.dll")
+	modRstrtmgr             = windows.NewLazySystemDLL("rstrtmgr.dll") // never one beside witr.exe
 	procRmStartSession      = modRstrtmgr.NewProc("RmStartSession")
 	procRmRegisterResources = modRstrtmgr.NewProc("RmRegisterResources")
 	procRmGetList           = modRstrtmgr.NewProc("RmGetList")
@@ -60,6 +61,8 @@ func ResolveFile(path string) ([]int, error) {
 	}
 	fi, err := os.Stat(abs)
 	switch {
+	case outOfReach(err): // before ErrNotExist, which takes some of these too
+		return nil, fmt.Errorf("can't tell which process holds %s: Windows can't reach that network folder", abs)
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, NotFound("file %s does not exist", abs)
 	case err == nil && fi.IsDir():
@@ -83,7 +86,7 @@ func ResolveFile(path string) ([]int, error) {
 	); ret != 0 {
 		return nil, rmError("RmStartSession", ret, abs)
 	}
-	defer procRmEndSession.Call(uintptr(session))
+	defer func() { _, _, _ = procRmEndSession.Call(uintptr(session)) }()
 
 	// rgsFileNames is an array of WCHAR* — &pathPtr is a one-element array.
 	if ret, _, _ := procRmRegisterResources.Call(
@@ -119,6 +122,22 @@ func ResolveFile(path string) ([]int, error) {
 		return nil, NotFound("no process is holding %s", abs)
 	}
 	return pids, nil
+}
+
+// outOfReach reports whether err, from looking at a file, says that its server
+// or shared folder can't be reached, so nothing about the file itself.
+func outOfReach(err error) bool {
+	var errno syscall.Errno
+	if !errors.As(err, &errno) {
+		return false
+	}
+	switch errno {
+	case windows.ERROR_REM_NOT_LIST, windows.ERROR_BAD_NETPATH, windows.ERROR_UNEXP_NET_ERR,
+		windows.ERROR_NETNAME_DELETED, windows.ERROR_BAD_NET_NAME, windows.ERROR_SEM_TIMEOUT,
+		windows.ERROR_NETWORK_UNREACHABLE, windows.ERROR_HOST_UNREACHABLE:
+		return true
+	}
+	return false
 }
 
 // witrLookups reports which other holders of abs run this same witr program.

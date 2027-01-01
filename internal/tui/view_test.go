@@ -267,7 +267,7 @@ func layoutModel(t *testing.T, w, h int) MainModel {
 		})
 	}
 	m, _ = step(t, m, procs)
-	m, _ = step(t, m, treeMsg(model.Result{Process: procs[0], Ancestry: []model.Process{{PID: 1, Command: "init"}, procs[0]}}))
+	m, _ = step(t, m, treeMsg{Result: model.Result{Process: procs[0], Ancestry: []model.Process{{PID: 1, Command: "init"}, procs[0]}}})
 	m, _ = step(t, m, portListMsg{ports: []model.OpenPort{
 		{PID: 100, Port: 8080, Protocol: "TCP6", Address: "fe80::1234:5678:9abc:def0", State: "LISTEN"},
 		{PID: 101, Port: 52000, Protocol: "TCP", Address: "192.168.100.200", State: "ESTABLISHED"},

@@ -87,3 +87,35 @@ func TestResolveExactAlias(t *testing.T) {
 		t.Errorf("found %v, %v, want the service's process %d", pids, err, service)
 	}
 }
+
+// A systemd that hangs doesn't hold a lookup up for good, and an answer counts
+// though something still holds the output open.
+func TestSystemctlThatHangs(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root runs only a systemctl that is root's")
+	}
+	dir := t.TempDir()
+	fake := func(script string) {
+		if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fake("sleep 3 &\necho 42")
+	if pid, err := resolveSystemdServiceMainPID("web"); pid != 42 {
+		t.Errorf("found %d, %v; want 42", pid, err)
+	}
+	fake("exec sleep 30")
+	defer func(d time.Duration) { systemctlWait = d }(systemctlWait)
+	systemctlWait = 200 * time.Millisecond
+	at := time.Now()
+	if pid, err := resolveSystemdServiceMainPID("web"); err == nil {
+		t.Errorf("found pid %d", pid)
+	}
+	if list := listUnits("--system"); list != "" {
+		t.Errorf("listed %q", list)
+	}
+	if took := time.Since(at); took > 10*time.Second {
+		t.Errorf("took %v", took)
+	}
+}

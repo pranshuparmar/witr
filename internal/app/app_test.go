@@ -39,6 +39,7 @@ func TestClassifyError(t *testing.T) {
 		{"must specify → 4", "must specify --pid, --port, --file, or a process name", ExitInvalidInput},
 
 		{"unknown error → internal", "something exploded", ExitInternalError},
+		{"a network folder out of reach → internal", `can't tell which process holds \\nas\a.txt: Windows can't reach that network folder`, ExitInternalError},
 		{"empty message → internal", "", ExitInternalError},
 
 		{"case-insensitive (uppercase)", "PERMISSION DENIED", ExitPermission},
