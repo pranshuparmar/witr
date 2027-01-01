@@ -67,6 +67,18 @@ func TestDeriveDisplayCommand(t *testing.T) {
 			cmdline: "",
 			want:    "",
 		},
+		{
+			name:    "ignores env assignments holding a path",
+			comm:    "",
+			cmdline: "LD_LIBRARY_PATH=/opt/lib /usr/local/bin/my-very-long-process-name --daemon",
+			want:    "my-very-long-process-name",
+		},
+		{
+			name:    "ignores env assignments holding a path list",
+			comm:    "",
+			cmdline: "PATH=/usr/bin:/bin /usr/local/bin/server --daemon",
+			want:    "server",
+		},
 	}
 
 	for _, tt := range tests {
@@ -118,6 +130,11 @@ func TestExtractExecutableName(t *testing.T) {
 			name:    "loses spaces in unquoted .app path (issue #201)",
 			cmdline: "/Applications/Microsoft Teams.app/Contents/MacOS/Microsoft Teams --arg",
 			want:    "Microsoft",
+		},
+		{
+			name:    "skips env assignments whose value is a path",
+			cmdline: "LD_LIBRARY_PATH=/opt/lib /usr/local/bin/server --mode production",
+			want:    "server",
 		},
 	}
 

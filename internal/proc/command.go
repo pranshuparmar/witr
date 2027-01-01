@@ -59,8 +59,9 @@ func extractExecutableName(cmdline string) string {
 		if arg == "" {
 			continue
 		}
-		if strings.Contains(arg, "=") && !strings.Contains(arg, "/") {
-			// Skip leading environment assignments.
+		if name, _, assignment := strings.Cut(arg, "="); assignment && name != "" && !strings.ContainsAny(name, `/`) {
+			// Skip leading environment assignments; their value may hold a path
+			// (LD_LIBRARY_PATH=/opt/lib), which is no executable.
 			continue
 		}
 		clean := strings.Trim(arg, "\"'")
