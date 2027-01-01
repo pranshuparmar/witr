@@ -115,6 +115,9 @@ func (s *TerminalRenderer) scrolln(newbuf *RenderBuffer, n, top, bot, maxY int) 
 	// and no output, which is the whole point of scrolling in hardware.
 	s.damage(top, bot-top+1)
 
+	// Deleting and inserting lines to scroll moves every row below them too.
+	s.paintRows(top, maxY+1)
+
 	// shift hash values too, they can be reused
 	s.scrollOldhash(n, top, bot)
 
