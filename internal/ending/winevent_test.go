@@ -351,6 +351,22 @@ func TestWindowsCrashes(t *testing.T) {
 	}
 }
 
+// A number too large for what it stands for is none, not the part that fits.
+func TestWindowsNumbers(t *testing.T) {
+	for in, want := range map[string]uint32{"%%1053": 1053, "%%-2140995569": 0x8063000f, "%%2153971727": 0x8063000f, "%%4294967295": 1<<32 - 1,
+		"%%4294967301": 0, "%%-2147483649": 0, "%%99999999999999999999": 0, "1053": 0} {
+		if got, ok := errorOf(in); got != want || ok != (want != 0) {
+			t.Errorf("errorOf(%q) = %d, %v, want %d", in, got, ok, want)
+		}
+	}
+	if hexCode("c0000005") != 0xc0000005 || hexCode("0xC0000005") != 0xc0000005 || hexCode("1c0000005") != 0 || hexCode("x") != 0 {
+		t.Error("hexCode")
+	}
+	if hexPID("0x1f4c") != 8012 || hexPID("1a0") != 416 || hexPID("1000001a0") != 0 || hexPID("") != 0 {
+		t.Error("hexPID")
+	}
+}
+
 // The .NET exception that ended a service is told as that of a program is.
 func TestServiceException(t *testing.T) {
 	const at = "2026-12-24T10:00:04Z"

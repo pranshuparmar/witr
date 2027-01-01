@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -212,7 +213,10 @@ func errorOf(p string) (code uint32, ok bool) {
 		return 0, false
 	}
 	n, err := strconv.ParseInt(m[1], 10, 64)
-	return uint32(n), err == nil
+	if err != nil || n < math.MinInt32 || n > math.MaxUint32 {
+		return 0, false
+	}
+	return uint32(n), true
 }
 
 // named reports whether an event's first parameter, or another given, is
@@ -470,12 +474,12 @@ func parseCrashes(events []event) []winCrash {
 		switch {
 		case ev.provider == "Application Error" && ev.id == 1000 && len(ev.data) >= 11:
 			c := winCrash{name: ev.param(0), module: ev.param(3), at: ev.at, path: ev.param(10)}
-			c.code = uint32(hexNumber(ev.param(6)))
-			c.pid = int(hexNumber(ev.param(8)))
+			c.code = hexCode(ev.param(6))
+			c.pid = hexPID(ev.param(8))
 			c.started = filetime(hexNumber(ev.param(9)))
 			out = append(out, c)
 		case ev.provider == "Application Hang" && ev.id == 1002 && len(ev.data) >= 6:
-			out = append(out, winCrash{name: ev.param(0), pid: int(hexNumber(ev.param(2))), started: filetime(hexNumber(ev.param(3))), path: ev.param(5), at: ev.at, hung: true})
+			out = append(out, winCrash{name: ev.param(0), pid: hexPID(ev.param(2)), started: filetime(hexNumber(ev.param(3))), path: ev.param(5), at: ev.at, hung: true})
 		}
 	}
 	// .NET logs the exception on its own, a moment before.
@@ -519,9 +523,29 @@ func crashOf(crashes []winCrash, app string, ev event) *winCrash {
 }
 
 func hexNumber(s string) uint64 {
-	n, _ := strconv.ParseUint(strings.TrimPrefix(strings.ToLower(s), "0x"), 16, 64)
+	n, _ := strconv.ParseUint(hexDigits(s), 16, 64)
 	return n
 }
+
+// hexCode is an exception code, 0 when it is none.
+func hexCode(s string) uint32 {
+	n, err := strconv.ParseUint(hexDigits(s), 16, 32)
+	if err != nil {
+		return 0
+	}
+	return uint32(n)
+}
+
+// hexPID is a process ID, 0 when it is none.
+func hexPID(s string) int {
+	n, err := strconv.ParseInt(hexDigits(s), 16, 32)
+	if err != nil {
+		return 0
+	}
+	return int(n)
+}
+
+func hexDigits(s string) string { return strings.TrimPrefix(strings.ToLower(s), "0x") }
 
 // filetime is a FILETIME: 100 ns since 1601.
 func filetime(n uint64) time.Time {

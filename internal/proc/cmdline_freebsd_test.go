@@ -39,6 +39,19 @@ func TestGetCmdlineAsPS(t *testing.T) {
 			t.Errorf("%q: %q, and by ps %q", args, got, want)
 		}
 	}
+	// ps stops at 2048 bytes of arguments, and witr gives them all.
+	whole := exec.Command("/bin/sh", "-c", "read x", strings.Repeat("a", 3000))
+	if _, err := whole.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	if err := whole.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = whole.Process.Kill(); _ = whole.Wait() })
+	if got, want := GetCmdline(whole.Process.Pid), strings.Join(whole.Args, " "); got != want {
+		t.Errorf("a long one: %d bytes, want %d", len(got), len(want))
+	}
+	start := func(cmdline string) string { return cmdline[:min(len(cmdline), 2000)] }
 	table, err := kernelTable()
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +62,7 @@ func TestGetCmdlineAsPS(t *testing.T) {
 			break
 		}
 		got, want := GetCmdline(p.pid), psCmdline(p.pid)
-		if got != want && GetCmdline(p.pid) == got && psCmdline(p.pid) == want { // not one that changed or exited between
+		if start(got) != start(want) && GetCmdline(p.pid) == got && psCmdline(p.pid) == want { // not one that changed or exited between
 			t.Errorf("%d: %q, and by ps %q", p.pid, got, want)
 		}
 	}
