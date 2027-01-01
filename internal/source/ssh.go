@@ -46,6 +46,9 @@ func detectSSH(ancestry []model.Process) *model.Source {
 	var remoteIP, envIP, tty string
 
 	for i := len(ancestry) - 1; i >= 0 && (envIP == "" || tty == ""); i-- {
+		if envIP != "" && isSSHDaemon(ancestry[i].Command) {
+			break // what is above belongs to the login that started this sshd
+		}
 		needIP := envIP == ""
 		for _, entry := range ancestry[i].Env {
 			key, val, ok := strings.Cut(entry, "=")

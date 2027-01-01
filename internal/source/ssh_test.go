@@ -77,6 +77,12 @@ func TestDetectSSH(t *testing.T) {
 			{PID: 920, Command: "bash", User: "alice", Env: []string{"SSH_CLIENT=10.0.0.1 50000 22", "SSH_TTY=/dev/pts/7"}},
 			{PID: 950, Command: "vim", User: "alice", Env: []string{"SSH_CLIENT=203.0.113.5 50000 22"}},
 		}, "SSH session from 203.0.113.5 (alice@pts/7)"},
+		{"no terminal, below an sshd started in another login", []model.Process{
+			{PID: 1, Command: "systemd"}, sshd,
+			{PID: 920, Command: "bash", User: "root", Env: []string{"SSH_CLIENT=10.0.0.1 50000 22", "SSH_TTY=/dev/pts/7"}},
+			{PID: 930, Command: "sshd", User: "root"},
+			{PID: 950, Command: "rsync", User: "alice", Env: []string{"SSH_CLIENT=203.0.113.5 50000 2222"}},
+		}, "SSH session from 203.0.113.5 (alice)"},
 	}
 	for _, tt := range tests {
 		src := detectSSH(tt.ancestry)
