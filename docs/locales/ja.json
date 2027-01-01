@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "ノードをクリックで詳細 · 空白をクリックでリセット",
     "click a row to inspect it": "行をクリックで詳細を表示",
+    "the constellation can’t be loaded": "星座を読み込めませんでした",
     "Incident": "インシデント",
     "opening interactive dashboard… (press q or Esc to return)": "インタラクティブなダッシュボードを開いています…（q または Esc で戻ります）",
     "Keep poking:": "ほかにも試してみましょう：",

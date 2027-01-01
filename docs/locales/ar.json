@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "انقر عقدة لفحصها · أو مساحة فارغة لإعادة الضبط",
     "click a row to inspect it": "انقر صفًا لفحصه",
+    "the constellation can’t be loaded": "تعذّر تحميل الكوكبة",
     "Incident": "حادثة",
     "opening interactive dashboard… (press q or Esc to return)": "جارٍ فتح لوحة التحكم التفاعلية… (اضغط q أو Esc للرجوع)",
     "Keep poking:": "واصل التنقيب:",

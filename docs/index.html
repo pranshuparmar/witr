@@ -10,6 +10,21 @@
   <meta property="og:type" content="website" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔎</text></svg>" />
   <link rel="stylesheet" href="css/styles.css" />
+  <!-- What js/app.js imports, directly or not, so that it's all asked for at
+       once: scripts/check-preload.mjs keeps the list. -->
+  <link rel="modulepreload" href="js/analytics.js" />
+  <link rel="modulepreload" href="js/ansi.js" />
+  <link rel="modulepreload" href="js/ending.js" />
+  <link rel="modulepreload" href="js/engine.js" />
+  <link rel="modulepreload" href="js/hint.js" />
+  <link rel="modulepreload" href="js/i18n.js" />
+  <link rel="modulepreload" href="js/parser.js" />
+  <link rel="modulepreload" href="js/shell.js" />
+  <link rel="modulepreload" href="js/terminal.js" />
+  <link rel="modulepreload" href="js/tree.js" />
+  <link rel="modulepreload" href="js/tui.js" />
+  <link rel="modulepreload" href="js/tui-help.js" />
+  <link rel="modulepreload" href="js/tutorial.js" />
 </head>
 <body>
   <header class="topbar">

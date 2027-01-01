@@ -38,6 +38,8 @@ jobs:
       # translator catches up. Broken placeholders, tags or commands fail.
       - name: Check the playground's translations
         run: node docs/scripts/check-i18n.mjs
+      - name: Check that the page preloads the modules it needs
+        run: node docs/scripts/check-preload.mjs
       - uses: actions/setup-go@v6
         with:
           go-version: '1.26'

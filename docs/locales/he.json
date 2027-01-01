@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "לחצו על צומת לבדיקה · על שטח ריק לאיפוס",
     "click a row to inspect it": "לחצו על שורה כדי לבדוק אותה",
+    "the constellation can’t be loaded": "טעינת קבוצת הכוכבים נכשלה",
     "Incident": "תקלה",
     "opening interactive dashboard… (press q or Esc to return)": "פתיחת לוח הבקרה האינטראקטיבי… (q או Esc לחזרה)",
     "Keep poking:": "המשיכו לחטט:",

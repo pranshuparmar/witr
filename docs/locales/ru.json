@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "нажмите на узел для просмотра · на пустое место — сброс",
     "click a row to inspect it": "нажмите на строку для просмотра",
+    "the constellation can’t be loaded": "не удалось загрузить созвездие",
     "Incident": "Инцидент",
     "opening interactive dashboard… (press q or Esc to return)": "открывается интерактивная панель… (для возврата нажмите q или Esc)",
     "Keep poking:": "Покопайтесь ещё:",

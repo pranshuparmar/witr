@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "incelemek için bir düğüme tıklayın · sıfırlamak için boş alana tıklayın",
     "click a row to inspect it": "incelemek için bir satıra tıklayın",
+    "the constellation can’t be loaded": "takımyıldız yüklenemedi",
     "Incident": "Olay",
     "opening interactive dashboard… (press q or Esc to return)": "etkileşimli gösterge paneli açılıyor… (geri dönmek için q veya Esc'ye basın)",
     "Keep poking:": "Kurcalamaya devam:",

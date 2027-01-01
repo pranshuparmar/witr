@@ -419,6 +419,7 @@ export class SystemMap {
 
   _animate() {
     requestAnimationFrame(this._animate);
+    if (this.canvas.offsetParent === null) return; // the tree is shown instead
     // Render on demand only. A perpetually-lerping camera (never quite reaching
     // its target) redraws the whole scene by sub-pixel amounts every frame, and
     // anti-aliased lines/points resample each time — that shimmer read as

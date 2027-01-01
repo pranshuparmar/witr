@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "คลิกโหนดเพื่อตรวจดู · คลิกที่ว่างเพื่อรีเซ็ต",
     "click a row to inspect it": "คลิกแถวเพื่อตรวจดู",
+    "the constellation can’t be loaded": "โหลดกลุ่มดาวไม่สำเร็จ",
     "Incident": "เหตุขัดข้อง",
     "opening interactive dashboard… (press q or Esc to return)": "กำลังเปิดแดชบอร์ดแบบอินเทอร์แอกทีฟ… (กด q หรือ Esc เพื่อกลับ)",
     "Keep poking:": "ลองเล่นต่อ:",

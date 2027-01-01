@@ -109,7 +109,7 @@ docs/
     parser.js           witr command-line parser
     shell.js            command routing + flavour commands
     terminal.js         dependency-free terminal widget
-    map.js              three.js process constellation
+    map.js              three.js process constellation, loaded when its view opens
     tree.js             the same view as an indented process tree
     tui.js              interactive TUI dashboard
     tutorial.js         mission definitions + progression
@@ -123,6 +123,7 @@ docs/
   scripts/
     check-fixtures.mjs  playground ⇄ golden fixture diff
     check-i18n.mjs      translations ⇄ the English in the source
+    check-preload.mjs   the modules index.html preloads ⇄ those js/app.js imports
   vendor/
     three.module.min.js three.js r160 (vendored, MIT)
   cli/                  generated witr man pages + markdown (from `make docs`)

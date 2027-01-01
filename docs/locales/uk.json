@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "клацніть вузол для перегляду · порожнє місце — скинути",
     "click a row to inspect it": "клацніть рядок для перегляду",
+    "the constellation can’t be loaded": "не вдалося завантажити сузір’я",
     "Incident": "Інцидент",
     "opening interactive dashboard… (press q or Esc to return)": "відкриваємо інтерактивну панель… (q або Esc — повернутися)",
     "Keep poking:": "Копайте далі:",

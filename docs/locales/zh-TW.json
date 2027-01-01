@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "點選節點以檢視 · 點空白處重設",
     "click a row to inspect it": "點選一列以檢視",
+    "the constellation can’t be loaded": "無法載入星座圖",
     "Incident": "事故",
     "opening interactive dashboard… (press q or Esc to return)": "正在開啟互動式儀表板…（按 q 或 Esc 返回）",
     "Keep poking:": "繼續玩玩看：",

@@ -2,7 +2,6 @@
 
 import { Shell } from './shell.js';
 import { Terminal } from './terminal.js';
-import { SystemMap } from './map.js';
 import { Tree } from './tree.js';
 import { Incident, INCIDENTS } from './tutorial.js';
 import { TUI } from './tui.js';
@@ -39,24 +38,21 @@ class App {
   }
 
   async boot() {
-    await this.setupLanguage();
-    for (const id of WORLD_IDS) {
+    await Promise.all([this.setupLanguage(), ...WORLD_IDS.map(async (id) => {
       const res = await fetch(`./worlds/${id}.json`);
       this.pristine[id] = await res.json();
-    }
+    })]);
     this.live = cloneWorld(this.pristine[this.worldId]);
 
     this.shell = new Shell(this.live);
     this.term = new Terminal(document.getElementById('terminal'));
-    this.map = new SystemMap(document.getElementById('map-canvas'), document.getElementById('map-labels'));
+    this.map = null; // made by openMap
     this.tree = new Tree(document.getElementById('tree-view'));
     this.incident = new Incident();
     this.tui = new TUI(document.getElementById('tui'));
 
     this.term.onSubmit = (line) => this.handle(line);
     this.term.completer = (v) => this.complete(v);
-    this.map.onSelect = (proc) => this.launchFromPid(proc.pid);
-    this.map.onClear = () => this.viewClear();
     this.tree.onSelect = (pid) => this.launchFromPid(pid);
     this.tui.onClose = () => this.term.focus();
     this.tui.onKill = (pid) => this.killFromTui(pid);
@@ -71,8 +67,7 @@ class App {
     this.incident.onQuestTried = (q) => { track(`quest-tried-${q.id}`); this.onQuestTried(q); };
 
     this.viewSetWorld(this.live);
-    this.map.start();
-    window.addEventListener('resize', () => { this.map.resize(); this.fitTopbar(); });
+    window.addEventListener('resize', () => { this.map?.resize(); this.fitTopbar(); });
     if (document.fonts) document.fonts.ready.then(() => this.fitTopbar());
 
     this.wireChrome();
@@ -120,9 +115,36 @@ class App {
 
   // ---- process views (tree + constellation kept in sync) ----------------
 
-  viewSetWorld(w) { this.map.setWorld(w); this.tree.setWorld(w); }
-  viewHighlight(pids) { this.resetLegendUI(); this.map.highlightPids(pids); this.tree.highlightPids(pids); }
-  viewClear() { this.resetLegendUI(); this.map.clearHighlight(); this.tree.clearHighlight(); }
+  // openMap makes the constellation when it's first shown, as things are by
+  // then: three.js, which draws it, is more than the rest of the page together.
+  async openMap() {
+    if (this.map) { requestAnimationFrame(() => this.map.resize()); return; }
+    if (this._mapLoading) return;
+    this._mapLoading = true;
+    try {
+      const { SystemMap } = await import('./map.js');
+      const map = new SystemMap(document.getElementById('map-canvas'), document.getElementById('map-labels'));
+      map.onSelect = (proc) => this.launchFromPid(proc.pid);
+      map.onClear = () => this.viewClear();
+      map.applyTheme(this.effectiveTheme());
+      map.setWorld(this.currentWorld());
+      const chain = [...this.tree.highlightSet];
+      if (this._legendActive) map.highlightByType(this._legendActive);
+      else if (chain.length && chain.every((pid) => map.nodeByPid.has(pid))) map.highlightPids(chain);
+      map.start();
+      this.map = map;
+    } catch (e) {
+      // Offline, or no WebGL: the tree shows the same, and the next click tries again.
+      if (this.view === 'map') this.showView('tree', t('the constellation can’t be loaded'));
+      // eslint-disable-next-line no-console
+      console.error(e);
+    }
+    this._mapLoading = false;
+  }
+
+  viewSetWorld(w) { this.map?.setWorld(w); this.tree.setWorld(w); }
+  viewHighlight(pids) { this.resetLegendUI(); this.map?.highlightPids(pids); this.tree.highlightPids(pids); }
+  viewClear() { this.resetLegendUI(); this.map?.clearHighlight(); this.tree.clearHighlight(); }
 
   // ---- constellation legend (click a category to light up its nodes) ------
 
@@ -134,12 +156,12 @@ class App {
   toggleLegend(type, btn) {
     if (this._legendActive === type) {
       this._legendActive = null;
-      this.map.clearHighlight();
+      this.map?.clearHighlight();
       this.resetLegendUI();
       return;
     }
     this._legendActive = type;
-    this.map.highlightByType(type);
+    this.map?.highlightByType(type);
     this.tree.clearHighlight();
     document.querySelectorAll('.lg-item').forEach((x) => x.classList.toggle('active', x === btn));
   }
@@ -157,12 +179,16 @@ class App {
   }
 
   setView(v) {
-    this.view = v === 'map' ? 'map' : 'tree';
+    this.showView(v === 'map' ? 'map' : 'tree');
+    try { localStorage.setItem('witr-view', this.view); } catch (_) {}
+    if (this.view === 'map') this.openMap();
+  }
+
+  showView(v, hint) {
+    this.view = v;
     document.getElementById('view-panel').classList.toggle('show-map', this.view === 'map');
     document.querySelectorAll('.vt').forEach((b) => b.classList.toggle('active', b.dataset.view === this.view));
-    document.getElementById('view-hint').textContent = this.view === 'map' ? t('click a node to inspect · empty space to reset') : t('click a row to inspect it');
-    try { localStorage.setItem('witr-view', this.view); } catch (_) {}
-    if (this.view === 'map') requestAnimationFrame(() => this.map.resize());
+    document.getElementById('view-hint').textContent = hint || (this.view === 'map' ? t('click a node to inspect · empty space to reset') : t('click a row to inspect it'));
   }
 
   setupResizer() {
@@ -351,7 +377,7 @@ class App {
         w.processes = w.processes.filter((p) => !remove.has(p.pid));
         w.locks = (w.locks || []).filter((l) => !remove.has(l.pid));
         this.shell.engine.reindex();
-        for (const pid of remove) this.map.removeProcess(pid);
+        for (const pid of remove) this.map?.removeProcess(pid);
         this.tree.setWorld(w);
         this.refreshHostChip();
         this.incident.observe({ targets: [], flags: {}, world: w });
@@ -683,7 +709,6 @@ class App {
     try { saved = localStorage.getItem('witr-theme'); } catch (_) {}
     if (saved === 'light' || saved === 'dark') document.documentElement.setAttribute('data-theme', saved);
     this.updateThemeIcon();
-    this.map.applyTheme(this.effectiveTheme());
     document.getElementById('btn-theme').addEventListener('click', () => this.toggleTheme());
   }
 
@@ -699,7 +724,7 @@ class App {
     document.documentElement.setAttribute('data-theme', next);
     try { localStorage.setItem('witr-theme', next); } catch (_) {}
     this.updateThemeIcon();
-    this.map.applyTheme(next);
+    this.map?.applyTheme(next);
   }
 
   updateThemeIcon() {
@@ -716,8 +741,8 @@ class App {
   // syncAfterKill updates the views after processes exited: the map drops
   // them, and lays itself out again when others changed parent.
   syncAfterKill(killed, adopted) {
-    if (adopted && adopted.length) this.map.setWorld(this.currentWorld());
-    else for (const pid of killed) this.map.removeProcess(pid);
+    if (adopted && adopted.length) this.map?.setWorld(this.currentWorld());
+    else for (const pid of killed) this.map?.removeProcess(pid);
     this.tree.setWorld(this.currentWorld());
     this.refreshHostChip();
   }
@@ -744,7 +769,7 @@ class App {
     this.live = cloneWorld(this.pristine[this.worldId]);
     this.shell.setWorld(this.live);
     this.viewSetWorld(this.live);
-    this.map.resize();
+    this.map?.resize();
     this.applyWorld();
   }
 

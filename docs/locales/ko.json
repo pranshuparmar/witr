@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "노드를 클릭해 살펴보기 · 빈 곳을 클릭해 초기화",
     "click a row to inspect it": "행을 클릭해 살펴보기",
+    "the constellation can’t be loaded": "별자리를 불러오지 못했습니다",
     "Incident": "장애",
     "opening interactive dashboard… (press q or Esc to return)": "대화형 대시보드를 여는 중… (q 또는 Esc를 누르면 돌아옵니다)",
     "Keep poking:": "더 파헤쳐 보세요:",

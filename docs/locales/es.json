@@ -4,6 +4,7 @@
   "strings": {
     "click a node to inspect · empty space to reset": "haz clic en un nodo para inspeccionarlo · en el fondo para restablecer",
     "click a row to inspect it": "haz clic en una fila para inspeccionarla",
+    "the constellation can’t be loaded": "no se pudo cargar la constelación",
     "Incident": "Incidente",
     "opening interactive dashboard… (press q or Esc to return)": "abriendo el panel interactivo… (presiona q o Esc para volver)",
     "Keep poking:": "Sigue curioseando:",
