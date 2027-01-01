@@ -54,7 +54,7 @@ github.com/lucasb-eyer/go-colorful
 # github.com/mattn/go-isatty v0.0.24
 ## explicit; go 1.20
 github.com/mattn/go-isatty
-# github.com/mattn/go-runewidth v0.0.31
+# github.com/mattn/go-runewidth v0.0.34
 ## explicit; go 1.23
 github.com/mattn/go-runewidth
 # github.com/muesli/cancelreader v0.2.2
