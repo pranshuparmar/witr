@@ -381,14 +381,17 @@ func TestFileLookupErrors(t *testing.T) {
 		{missing, ExitNotFound, "file " + missing + " does not exist"},
 		{wordy, ExitNotFound, "file " + wordy + " does not exist"},
 	}
-	// Another user's file: root's /etc/passwd, unless a build sandbox gave it
-	// to the builder.
-	if uid, ok := fileUID("/etc/passwd"); ok && uid == 0 && os.Geteuid() != 0 {
-		cases = append(cases, struct {
-			path  string
-			code  int
-			error string
-		}{"/etc/passwd", ExitPermission, "no visible process holds file: /etc/passwd; it belongs to root (try sudo)"})
+	// Another user's file: one of root's that no program has open while the
+	// tests run, as any that looks up a user's name has /etc/passwd.
+	for _, path := range []string{"/etc/fstab", "/etc/ttys"} {
+		if uid, ok := fileUID(path); ok && uid == 0 && os.Geteuid() != 0 {
+			cases = append(cases, struct {
+				path  string
+				code  int
+				error string
+			}{path, ExitPermission, "no visible process holds file: " + path + "; it belongs to root (try sudo)"})
+			break
+		}
 	}
 	for _, tc := range cases {
 		// --env looks the file up as the main command does.

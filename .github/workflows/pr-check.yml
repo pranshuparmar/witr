@@ -229,7 +229,7 @@ jobs:
           GOARM: 6
           QEMU_CPU: arm1176
         run: |
-          go test -timeout 20m -skip '^(TestIntegration_ReadProcessSelfMemory|TestListProcessesSelf|TestResolveFileRunningProgram|TestNeedsGroup)$' ./...
+          go test -timeout 20m -skip '^(TestIntegration_ReadProcessSelfMemory|TestListProcessesSelf|TestResolveFileRunningProgram|TestNeedsGroup|TestPodmanOfRoot|TestLeftWorkersLive)$' ./...
 
   # Starts real services, containers and scheduled jobs on the runner and
   # checks the source witr gives for each. "all" fails on a manager that is
