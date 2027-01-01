@@ -137,6 +137,20 @@ func TestOwnJobsNotAsked(t *testing.T) {
 	systemEndings(s)
 }
 
+// Beside what runs, only the services that failed are explained: launchd isn't
+// asked about the hundreds of others that have the word.
+func TestOnlyTheFailedAsked(t *testing.T) {
+	old := stateOf
+	t.Cleanup(func() { stateOf = old })
+	stateOf = func(domain, label string) (launchd.JobState, *launchd.LaunchdInfo) {
+		t.Errorf("asked about %s/%s", domain, label)
+		return launchd.JobState{}, nil
+	}
+	if r := systemEndings(search{name: "apple", soon: true, called: true, only: []string{"com.example.apple"}}); len(r.found) > 0 {
+		t.Errorf("found %d", len(r.found))
+	}
+}
+
 // The run before this one says why it was started again, unless the system went
 // down in between, or somebody asked for it.
 func TestRunBefore(t *testing.T) {

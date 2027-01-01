@@ -2,7 +2,7 @@ package ending
 
 import (
 	"errors"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -172,6 +172,25 @@ func containerPorts(port int) results {
 	return r
 }
 
+// composeFile is the first of a container's Compose files, in dir when its path
+// starts from there. Compose can have run on the other side of WSL, so a path of
+// either system is whole.
+func composeFile(files, dir string) string {
+	f, _, _ := strings.Cut(files, ",")
+	switch {
+	case f == "" || dir == "" || strings.HasPrefix(f, "/") || windowsPath(f):
+		return f
+	case windowsPath(dir):
+		return strings.TrimRight(dir, `\/`) + `\` + f
+	}
+	return path.Join(dir, f)
+}
+
+// windowsPath is whether p is a whole path on Windows: C:\app or \\server\app.
+func windowsPath(p string) bool {
+	return strings.HasPrefix(p, `\\`) || len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+}
+
 // containerEnding explains a container by what its runtime says of it.
 func containerEnding(c procpkg.EndedContainer) model.Ending {
 	e := model.Ending{Type: model.SourceContainer, Manager: c.Runtime, Name: c.Name, Description: c.Image, State: model.EndStopped,
@@ -180,11 +199,7 @@ func containerEnding(c procpkg.EndedContainer) model.Ending {
 	if e.RestartPolicy == "no" {
 		e.RestartPolicy = ""
 	}
-	if f, _, _ := strings.Cut(c.ComposeConfigFile, ","); f != "" {
-		if e.File = f; !filepath.IsAbs(f) && c.ComposeWorkingDir != "" {
-			e.File = filepath.Join(c.ComposeWorkingDir, f)
-		}
-	}
+	e.File = composeFile(c.ComposeConfigFile, c.ComposeWorkingDir)
 	if e.Name == "" {
 		e.Name = c.ID[:min(len(c.ID), 12)]
 	}

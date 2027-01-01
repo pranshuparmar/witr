@@ -1239,7 +1239,7 @@ func (m *MainModel) updateDetailViewport() {
 		if w := m.width - 6; w > 0 {
 			m.viewport.SetWidth(w)
 		}
-		output.RenderEnding(&b, m.selectedEnding.Name, ending.Report{Endings: []model.Ending{*m.selectedEnding}}, !noColor, true)
+		output.RenderEnding(&b, model.Target{Type: model.TargetName, Value: m.selectedEnding.Name}, ending.Report{Endings: []model.Ending{*m.selectedEnding}}, !noColor, true)
 	case m.selectedContainer != nil:
 		// Container detail occupies the full width — no env pane to share with.
 		if w := m.width - 6; w > 0 {

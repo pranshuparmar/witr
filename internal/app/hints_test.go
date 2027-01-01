@@ -40,7 +40,7 @@ func init() {
 		PortOf:     func(string) int { return 0 },
 		IsHere:     func(string) bool { return false },
 	}
-	findFailed = func(string, bool) ([]model.Ending, string) { return nil, "" }
+	findFailed = func(string, bool, bool) ([]model.Ending, string) { return nil, "" }
 }
 
 // Every command that explains processes is one hints know, with its flags.
@@ -50,13 +50,13 @@ func TestCommandLine(t *testing.T) {
 	if l.Command != "all" || l.Commands[0].Name != "" {
 		t.Fatalf("commandLine(all) = %+v", l)
 	}
-	noNames := map[string]bool{"": false, "all": false, "down": true, "mcp": true, "skill": true}
+	noNames := map[string]bool{"": false, "all": false, "down": false, "mcp": true, "skill": true}
 	for _, c := range l.Commands {
 		if want, ok := noNames[c.Name]; !ok || c.NoNames != want {
 			t.Errorf("command %q takes no names: %v, want %v (known: %v)", c.Name, c.NoNames, want, ok)
 		}
 		delete(noNames, c.Name)
-		if len(c.Flags) == 0 || !c.NoNames && len(c.Flags) < 10 || c.Short == "" {
+		if len(c.Flags) == 0 || !c.NoNames && len(c.Flags) < 6 || c.Short == "" {
 			t.Errorf("command %q: %d flags, short help %q", c.Name, len(c.Flags), c.Short)
 		}
 	}

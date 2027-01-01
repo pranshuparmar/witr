@@ -3,6 +3,8 @@ package output
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +29,7 @@ func failedUnit() model.Ending {
 func TestRenderEnding(t *testing.T) {
 	other := model.Ending{Name: "web-old", Type: model.SourceContainer, Manager: "docker", State: model.EndStopped, Chain: []model.EndStep{{What: "it was\nasked to"}}}
 	var b bytes.Buffer
-	RenderEnding(&b, "web", ending.Report{Endings: []model.Ending{failedUnit(), other}, Notes: []string{"another"}}, false, false)
+	RenderEnding(&b, model.Target{Type: model.TargetName, Value: "web"}, ending.Report{Endings: []model.Ending{failedUnit(), other}, Notes: []string{"another"}}, false, false)
 	got := b.String()
 	for _, want := range []string{
 		"Target      : web\n",
@@ -40,7 +42,7 @@ func TestRenderEnding(t *testing.T) {
 		"Source      : web.service (systemd)\nUnit File   : /etc/systemd/system/web.service\nStarts      : at boot\nLogs        : journalctl -u web.service\n",
 		"Last Output :\n  Error: listen tcp :80: bind: address already in use\n  …\n  four\n  five\n",
 		"Notes       : a note, another\n",
-		"Also Not Running :\n  web-old [stopped] it was\\nasked to\n",
+		"Also Not Running :\n  web-old [stopped] it was\\nasked to\n  see witr down web\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
@@ -51,7 +53,7 @@ func TestRenderEnding(t *testing.T) {
 	}
 
 	b.Reset()
-	RenderEnding(&b, "web", ending.Report{Endings: []model.Ending{failedUnit()}}, true, true)
+	RenderEnding(&b, model.Target{Type: model.TargetName, Value: "web"}, ending.Report{Endings: []model.Ending{failedUnit()}}, true, true)
 	if got := b.String(); !strings.Contains(got, "\x1b[") || !strings.Contains(got, "  one\n") || strings.Contains(got, "Also Not Running") {
 		t.Errorf("in color, verbose:\n%s", got)
 	}
@@ -60,7 +62,7 @@ func TestRenderEnding(t *testing.T) {
 	evil := failedUnit()
 	evil.LastOutput, evil.Name = []string{"\x1b]0;owned\x07 hi"}, "x\x1b[2J"
 	b.Reset()
-	RenderEnding(&b, "web", ending.Report{Endings: []model.Ending{evil}}, false, false)
+	RenderEnding(&b, model.Target{Type: model.TargetName, Value: "web"}, ending.Report{Endings: []model.Ending{evil}}, false, false)
 	RenderEndingShort(&b, evil, false)
 	RenderDown(&b, model.DownReport{Down: []model.Ending{evil}}, false, false)
 	if strings.ContainsAny(b.String(), "\x1b\x07") {
@@ -142,5 +144,76 @@ func TestSpanText(t *testing.T) {
 		if got := spanText(d); got != want {
 			t.Errorf("spanText(%v) = %q, want %q", d, got, want)
 		}
+	}
+}
+
+// Of many that aren't running, the first are explained in full and the rest
+// named, as of many that run.
+func TestRenderDownNamed(t *testing.T) {
+	r := model.DownReport{Hostname: "box", Names: []string{"gone", "-web"}, RunningNames: []string{"-web"}}
+	for i := range ending.MaxFull + 2 {
+		e := failedUnit()
+		e.Name = fmt.Sprintf("web-%d.service", i)
+		if i > ending.MaxFull {
+			e.State = model.EndStopped
+		}
+		r.Down = append(r.Down, e)
+	}
+	for i := range maxOthers + 2 {
+		r.Running = append(r.Running, model.NearMatch{PID: 100 + i, Command: "web"})
+	}
+	var b bytes.Buffer
+	RenderDownNamed(&b, r, false, false)
+	got := b.String()
+	for _, want := range []string{
+		"----- [web-9.service] -----\nNot Running : web-9.service [failed]\n",
+		"Also Not Running :\n  web-10.service [failed] nginx (pid 41) holds port 80",
+		"  web-11.service [stopped] ",
+		"Total       : 12 not running (11 failed, 1 stopped)\n",
+		"Running     : web (pid 100), web (pid 101), web (pid 102), web (pid 103), web (pid 104) and 2 more, see witr -- -web\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if n := strings.Count(got, "Why It Isn't Running"); n != ending.MaxFull {
+		t.Errorf("%d in full, want %d", n, ending.MaxFull)
+	}
+	b.Reset()
+	RenderDownNamed(&b, r, false, true)
+	if n := strings.Count(b.String(), "Why It Isn't Running"); n != len(r.Down) || strings.Contains(b.String(), "Also Not Running") {
+		t.Errorf("--verbose: %d in full, want %d", n, len(r.Down))
+	}
+}
+
+// The commands witr names for a name ask for that name.
+func TestCommandsForNames(t *testing.T) {
+	quoted := map[bool]string{false: "'Google Chrome' web", true: `"Google Chrome" web`}[runtime.GOOS == "windows"]
+	for _, tc := range []struct {
+		names        []string
+		lookup, down string
+	}{
+		{[]string{"nginx"}, "witr nginx", "witr down nginx"},
+		{[]string{"Google Chrome", "web"}, "witr " + quoted, "witr down " + quoted},
+		{[]string{"all"}, "witr -- all", "witr down all"},
+		{[]string{"web", "all"}, "witr web all", "witr down web all"},
+		{[]string{"web", "-x"}, "witr -- web -x", "witr down -- web -x"},
+	} {
+		if got := LookupCommand(tc.names...); got != tc.lookup {
+			t.Errorf("looking up %q: %s, want %s", tc.names, got, tc.lookup)
+		}
+		if got := DownCommand(tc.names...); got != tc.down {
+			t.Errorf("witr down for %q: %s, want %s", tc.names, got, tc.down)
+		}
+	}
+}
+
+// What nothing manages has no block for its source, and no empty one either.
+func TestRenderEndingWithoutSource(t *testing.T) {
+	crash := model.Ending{Type: model.SourceUnknown, Name: "sync", State: model.EndCrashed, Chain: []model.EndStep{{Program: "sync", PID: 7, What: "crashed with SIGSEGV"}}}
+	var b bytes.Buffer
+	RenderDownNamed(&b, model.DownReport{Hostname: "box", Names: []string{"sync"}, Down: []model.Ending{crash, crash}}, false, false)
+	if got := b.String(); strings.Contains(got, "\n\n\n") || !strings.Contains(got, "SIGSEGV\n\n----- [sync] -----\n") {
+		t.Errorf("got\n%s", got)
 	}
 }

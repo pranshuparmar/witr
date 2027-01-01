@@ -5,6 +5,7 @@ Multiple matching processes found:
 
 Not Running : expense-manager-worker-1 [killed] it went over its memory limit of 256 MB → the kernel killed celery, 2 hours ago
               │ [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+              see witr down worker
 
 Re-run with:
   witr --pid <pid>

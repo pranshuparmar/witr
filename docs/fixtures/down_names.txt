@@ -1,0 +1,43 @@
+Down        : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+----- [expense-manager-worker-1] -----
+Not Running : expense-manager-worker-1 [killed]
+Description : expense-manager-worker:1.4.2
+Command     : celery -A app.tasks worker --concurrency 4
+Started     : 5 days ago (Fri 2026-12-18 10:52:49 +00:00)
+Ended       : 2 hours ago (Wed 2026-12-23 08:39:43 +00:00), after 4 days
+
+Why It Isn't Running :
+  it went over its memory limit of 256 MB → the kernel killed celery
+
+Source      : expense-manager-worker-1 (docker)
+Compose File : /srv/expense-manager/docker-compose.yml
+Starts      : by hand: docker start expense-manager-worker-1
+Logs        : docker logs expense-manager-worker-1
+
+Last Output :
+  [INFO/MainProcess] Task app.tasks.export_year[5d0c] received
+  [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+
+----- [certbot.service] -----
+Not Running : certbot.service [failed]
+Description : Certbot
+Command     : /usr/bin/python3 /usr/bin/certbot -q renew --no-random-sleep-on-renew
+Started     : 5 hours ago (Wed 2026-12-23 05:12:36 +00:00)
+Ended       : 5 hours ago (Wed 2026-12-23 05:12:39 +00:00), after 3.4 s
+
+Why It Isn't Running :
+  nginx (pid 1201) holds port 80 → certbot (pid 21877) exited with code 1
+
+Source      : certbot.service (systemd)
+Unit File   : /lib/systemd/system/certbot.service
+Starts      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
+Logs        : journalctl -u certbot.service
+
+Last Output :
+  Failed to renew certificate webbox.example.com with error: Could not bind TCP port 80 because it is already in use by another process on this system (such as a web server). Please stop the program in question and then try again.
+  …
+    /etc/letsencrypt/live/webbox.example.com/fullchain.pem (failure)
+  1 renew failure(s), 0 parse failure(s)
+
+Total       : 2 not running (1 killed, 1 failed)

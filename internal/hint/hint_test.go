@@ -14,7 +14,7 @@ var (
 	bools  = []Flag{{Name: "short", Shorthand: "s", Bool: true}, {Name: "tree", Shorthand: "t", Bool: true}, {Name: "json", Bool: true}, {Name: "exact", Shorthand: "x", Bool: true}, {Name: "env", Bool: true}, {Name: "verbose", Bool: true}, {Name: "warnings", Bool: true}}
 	values = []Flag{{Name: "pid", Shorthand: "p", List: true}, {Name: "port", Shorthand: "o", List: true}, {Name: "file", Shorthand: "f"}, {Name: "container", Shorthand: "c", List: true}}
 	witr   = Command{Flags: append(append([]Flag{{Name: "interactive", Shorthand: "i", Bool: true}}, bools...), values...)}
-	down   = Command{Name: "down", Short: "Explain what isn't running", NoNames: true, Flags: []Flag{{Name: "short", Shorthand: "s", Bool: true}, {Name: "json", Bool: true}, {Name: "verbose", Bool: true}, {Name: "since"}}}
+	down   = Command{Name: "down", Short: "Explain what isn't running", Flags: []Flag{{Name: "exact", Shorthand: "x", Bool: true}, {Name: "short", Shorthand: "s", Bool: true}, {Name: "json", Bool: true}, {Name: "verbose", Bool: true}, {Name: "since"}}}
 	mcp    = Command{Name: "mcp", Short: "Let an AI app ask witr", NoNames: true, Flags: []Flag{{Name: "help", Shorthand: "h", Bool: true}}}
 	skill  = Command{Name: "skill", Short: "Print the guide", NoNames: true, Flags: []Flag{{Name: "help", Shorthand: "h", Bool: true}}}
 	all    = Command{Name: "all", Short: "Explain every running process", Flags: append(append([]Flag{{Name: "user", Shorthand: "u", List: true}, {Name: "summary", Bool: true}, {Name: "listening", Bool: true}, {Name: "since"}}, bools...), values...)}
@@ -114,6 +114,18 @@ func TestFailed(t *testing.T) {
 		{"app.log", "name", "app.log", "--file app.log | that file exists"},
 		{"/srv", "name", "/srv", "--file /srv | that folder exists"},
 		{"docs", "name", "docs", ""},
+		// witr down explains what has a name and isn't running.
+		{"down ngnix", "name", "ngnix", "down nginx | that service isn't running"},
+		{"down ordesr-db", "name", "ordesr-db", "down orders-db | container orders-db (docker, exited)"},
+		{"down postgers --short", "name", "postgers", "down postgres --short | postgres (pid 900) is running"},
+		{"down chekout", "name", "chekout", ""}, // the container runs
+		{"down checkout", "name", "checkout", "--container checkout | container checkout (docker, running)"},
+		{"down port 5432", "name", "port", "--port 5432 | postgres (pid 900) uses port 5432"},
+		{"down 5432", "name", "5432", "--port 5432 | postgres (pid 900) uses port 5432"},
+		{"down localhost:5432 --json", "name", "localhost:5432", "--port 5432 --json | postgres (pid 900) uses port 5432"},
+		{"down 5432 --since 1h", "name", "5432", ""}, // witr itself has no --since
+		{"down service nginx", "name", "service", "down nginx"},
+		{"dwon certbot", "name", "dwon", "down certbot | explain what isn't running"},
 		// Words that say what the next one is.
 		{"port 5432 --short", "name", "port", "--port 5432 --short | postgres (pid 900) uses port 5432"},
 		{"port 8", "name", "port", "--port 8"},
@@ -375,21 +387,21 @@ func TestBadFlag(t *testing.T) {
 		{"--process", "process", ""},
 		{"-json --pid 1", "j", "--json --pid 1"},
 		{"--json -- -json", "j", ""},
-		// The commands that take no names leave only for what says which
-		// process is meant.
+		// The commands that aren't about what runs leave only for what says
+		// which process is meant.
 		{"down --pid 5 --short", "pid", "--pid 5 --short"},
 		{"down --prot 80", "prot", "--port 80"},
 		{"down --shrt", "shrt", "down --short"},
 		{"down --summary", "summary", ""},
 		{"down --tree", "tree", ""},
-		{"down --name nginx", "name", ""},
+		{"down --name nginx", "name", "down nginx"},
 		{"skill --json", "json", ""},
 		{"mcp --port 80", "port", "--port 80"},
 		{"--exact mcp", "exact", "--exact -- mcp | a process called mcp"},
 		{"skill -x", "x", "-x -- skill | a process called skill"},
 		{"nginx --since 1h", "since", "all nginx --since 1h"},
 		{"dwon --since 1h", "since", "down --since 1h"},
-		{"dwon nginx --since 1h", "since", "all dwon nginx --since 1h"},
+		{"dwon nginx --since 1h", "since", "down nginx --since 1h"},
 	} {
 		if got := told(BadFlag(line(tc.line), tc.flag)); got != tc.want {
 			t.Errorf("witr %s\n got: %s\nwant: %s", tc.line, got, tc.want)

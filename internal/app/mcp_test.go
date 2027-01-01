@@ -38,6 +38,8 @@ import (
 // breaks them.
 func TestMCPToolsContract(t *testing.T) {
 	const want = `down
+  exact boolean
+  name [string]
   since string
 explain
   container string
@@ -418,11 +420,65 @@ func TestMCPDown(t *testing.T) {
 	for args, says := range map[string]string{
 		`{"since":"soon"}`:      `invalid --since`,
 		`{"since":["1h","2h"]}`: `since takes one value`,
-		`{"name":"web"}`:        `unknown argument \"name\": use since`,
+		`{"names":"web"}`:       `unknown argument \"names\": use name, exact, since`,
+		`{"name":""}`:           `invalid name: must not be empty`,
 	} {
 		if a, raw := ask(t, "down", args); a.Outcome != outcomeInvalid || !raw.Failed || !strings.Contains(raw.Text, says) {
 			t.Errorf("%s should say %q: %s", args, says, raw.Text)
 		}
+	}
+}
+
+// With names the tool answers as witr down <name> does.
+func TestMCPDownWithNames(t *testing.T) {
+	oldDown, oldFind, oldGroup := findDownNamed, findName, groupNamed
+	t.Cleanup(func() { findDownNamed, findName, groupNamed = oldDown, oldFind, oldGroup })
+	runs := false
+	findName = func(string) ([]target.Found, error) {
+		if !runs {
+			return nil, nil
+		}
+		return []target.Found{{PID: os.Getpid(), Fit: target.IsName}}, nil
+	}
+	groupNamed = func(_ string, found []target.Found) (out []target.Match) {
+		for _, f := range found {
+			out = append(out, target.Match{Process: model.Process{PID: f.PID}, Fit: f.Fit})
+		}
+		return out
+	}
+	web := deadWeb()
+	web.LastOutput = nil
+	for i := range 20 {
+		web.LastOutput = append(web.LastOutput, fmt.Sprintf("line %d", i))
+	}
+	found, known := ending.Report{Endings: []model.Ending{web}}, true
+	var asked []string
+	var exactly bool
+	findDownNamed = func(names []string, exact, _ bool, _ time.Time) (ending.Report, []bool) {
+		asked, exactly = names, exact
+		return found, slices.Repeat([]bool{known}, len(names))
+	}
+
+	runs = true
+	a, raw := ask(t, "down", `{"name":["web","api"],"exact":true}`)
+	var r model.DownReport
+	if err := json.Unmarshal(a.Report, &r); err != nil || a.Outcome != outcomeListed || raw.Failed || !slices.Equal(asked, []string{"web", "api"}) || !exactly {
+		t.Fatalf("%v, asked for %q, exact %v: %s", err, asked, exactly, raw.Text)
+	}
+	if len(r.Down) != 1 || len(r.Down[0].LastOutput) != 20 || len(r.Running) != 1 || !strings.Contains(a.Advice, "Running has what runs") {
+		t.Errorf("one entry keeps its output, and what runs is there: %s", raw.Text)
+	}
+
+	// --verbose, which the note tells of, is the command line's.
+	found.Notes = []string{ending.FirstInFull}
+	if a, raw = ask(t, "down", `{"name":"web"}`); strings.Contains(raw.Text, "--verbose") || strings.Contains(a.Advice, "Notes say") || !strings.Contains(a.Advice, "Only the first 10 of Down have all their details") {
+		t.Errorf("more than are explained in full: %s", raw.Text)
+	}
+
+	runs, found, known = false, ending.Report{}, false
+	a, raw = ask(t, "down", `{"name":"web"}`)
+	if a.Outcome != outcomeNotFound || raw.Failed || !strings.Contains(a.Advice, "Nothing on record") || !strings.Contains(string(a.Report), `"Errors":[{`) {
+		t.Errorf("unknown: %s", raw.Text)
 	}
 }
 
@@ -983,7 +1039,7 @@ func TestMCPNameAdvice(t *testing.T) {
 		`{"Process":{},"MatchedBy":"name"}`:                        "",
 		`{"Process":{},"MatchedBy":"name","NearMatches":[{}]}`:     "",
 		`{"Process":{},"MatchedBy":"name-start"}`:                  `No process is called exactly "x"`,
-		`{"Process":{},"MatchedBy":"argument","NearMatches":[{}]}`: `it isn't running: down says why`,
+		`{"Process":{},"MatchedBy":"argument","NearMatches":[{}]}`: `it isn't running: down with that name says why`,
 		`{"Process":{},"MatchedBy":"argument","NotRunning":[{}]}`:  "", // missAdvice's
 		`{"Error":"none","NearMatches":[{}]}`:                      `the ones in NearMatches only mention it`,
 		`{"Error":"none"}`:                                         "",

@@ -4,5 +4,5 @@
   "Hostname": "webbox",
   "Version": "v0.6.0",
   "Down": [],
-  "Error": "witr down takes no names; run witr nginx web for why it isn't running"
+  "Error": "invalid name: must not be empty"
 }

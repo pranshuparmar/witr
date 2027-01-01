@@ -236,6 +236,9 @@ func (m machine) units(s search, traces []entry, recent []string, told map[int]b
 			}
 			switch {
 			case s.name != "":
+				if s.only != nil && !slices.Contains(s.only, bare) {
+					continue
+				}
 				if match := s.matches(n, bare); match > matchNone {
 					names[n] = max(names[n], match)
 					delete(hinted, n)
@@ -284,7 +287,7 @@ func idleServices(name string) []idleService {
 	for _, manager := range append([]int{source.SystemManager}, users...) {
 		var units map[string]source.Unit
 		if name != "" {
-			units = source.LoadedUnits(manager, strings.TrimSuffix(name, ".service")+".service")
+			units = source.LoadedUnits(manager, strings.TrimSuffix(name, ".service"))
 		} else {
 			units = source.Units(manager, "")
 		}
@@ -895,8 +898,8 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 			in = containerProcesses(inside, list())
 			containers[inside] = in
 		}
-		if len(in) == 0 { // it's gone, and another may have taken its place
-			return now().again(name, e.Cmdline, ended)
+		if len(in) == 0 { // it's gone, and another container may have taken its place
+			return now().only(name, func(p model.Process) bool { return inContainer(p.PID) }).again(name, e.Cmdline, ended)
 		}
 		if !slices.ContainsFunc(in, func(p model.Process) bool { return p.StartedAt.Before(ended.Add(-clockSteps)) }) {
 			return true, false // the whole container has been started again
@@ -953,7 +956,9 @@ func (m machine) processes(s search, traces []entry, told map[int]bool, alone bo
 			Under: under, User: userName(k.uid),
 			Chain: []model.EndStep{happened(k.reason()), step("the kernel", 0, "killed "+k.victim())}}, inside, k.when)
 	}
-	if len(out) == 0 && len(traces) > 0 {
+	// What ended without a word about how is only worth telling when nothing of
+	// the name runs: a server's processes end all the time (sshd, cron).
+	if len(out) == 0 && len(traces) > 0 && !(s.beside && len(now().called(traces[len(traces)-1].get("_COMM"))) > 0) {
 		last := traces[len(traces)-1]
 		pid := last.pid()
 		e := model.Ending{State: model.EndEnded, Command: last.get("_COMM"), Cmdline: last.get("_CMDLINE"), User: userName(last.get("_UID")),
@@ -995,6 +1000,16 @@ var isMain = func(pid int, service string) bool {
 	data, _ := os.ReadFile("/proc/" + itoa(pid) + "/cgroup")
 	return cgroupOwner(strings.TrimSpace(string(data))) == service && source.MainPIDs([]string{service}, source.SystemManager)[pid] == service
 }
+
+// inContainer reports whether a process runs in a container. It and readCgroup
+// are variables for tests.
+var (
+	readCgroup  = procpkg.ReadCgroup
+	inContainer = func(pid int) bool {
+		groups, _ := readCgroup(pid)
+		return slices.ContainsFunc(strings.Fields(groups), func(group string) bool { return procpkg.CgroupContainer(group) != "" })
+	}
+)
 
 // cgroupOwner is the unit a cgroup belongs to: its last part that names one.
 func cgroupOwner(group string) string {

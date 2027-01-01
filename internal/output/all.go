@@ -143,7 +143,7 @@ func RenderAllFooter(w io.Writer, snap model.Snapshot, shown int, opts AllOption
 			p.Printf("%sWarnings%s    : %s with warnings (witr all --warnings)\n", red, reset, plural(n, "process", "processes"))
 		}
 	}
-	renderSnapshotErrors(p, snap.Errors, red, reset)
+	renderSnapshotErrors(p, "Not read", snap.Errors, red, reset)
 	renderSnapshotNotes(p, snap.Notes, opts.Color)
 }
 
@@ -159,7 +159,7 @@ func RenderAllErrors(w io.Writer, snap model.Snapshot, opts AllOptions) {
 	if len(snap.HiddenPorts) > 0 {
 		renderHiddenPorts(p, snap.HiddenPorts, opts)
 	}
-	renderSnapshotErrors(p, snap.Errors, red, reset)
+	renderSnapshotErrors(p, "Not read", snap.Errors, red, reset)
 	renderSnapshotNotes(p, snap.Notes, opts.Color)
 }
 
@@ -275,11 +275,13 @@ func renderSnapshotNotes(p Printer, notes []string, color bool) {
 	}
 }
 
-func renderSnapshotErrors(p Printer, errs []model.SnapshotError, red, reset ansiString) {
+// renderSnapshotErrors lists errs below label, each with what may have been
+// meant.
+func renderSnapshotErrors(p Printer, label string, errs []model.SnapshotError, red, reset ansiString) {
 	if len(errs) == 0 {
 		return
 	}
-	p.Printf("%sNot read%s    : %d\n", red, reset, len(errs))
+	p.Printf("%s%s%s%*s: %d\n", red, label, reset, 12-len(label), "", len(errs))
 	given := map[string]bool{} // "port 80" is two names that were meant as one
 	for _, e := range errs {
 		p.Printf("  %s: %s\n", errorSubject(e), e.Error)

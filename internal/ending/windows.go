@@ -174,7 +174,7 @@ func idleServices(string) []idleService {
 		failed := s.ExitCode != 0 && s.ExitCode != uint32(windows.ERROR_SERVICE_NEVER_STARTED)
 		out = append(out, idleService{name: s.Name, failed: failed})
 		if s.Display != "" && !strings.EqualFold(s.Display, s.Name) {
-			out = append(out, idleService{name: s.Display, failed: failed})
+			out = append(out, idleService{name: s.Display, also: []string{s.Name}, failed: failed})
 		}
 	}
 	return out

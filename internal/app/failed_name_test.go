@@ -18,8 +18,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// A lookup that finds something not called what was asked for names what is,
-// and failed. The process found stays the answer, with its exit code.
+// A lookup that finds something that runs also names what failed under that
+// name. The process found stays the answer, with its exit code.
 func TestNamesWhatFailed(t *testing.T) {
 	oldFind, oldFailed, oldCandidates, oldArgs, oldWaited := findName, findFailed, procCandidates, os.Args, runtimesWaited
 	t.Cleanup(func() {
@@ -31,7 +31,7 @@ func TestNamesWhatFailed(t *testing.T) {
 		containers bool
 	}
 	var asked []question
-	findFailed = func(name string, containers bool) ([]model.Ending, string) {
+	findFailed = func(name string, exact, containers bool) ([]model.Ending, string) {
 		asked = append(asked, question{name, containers})
 		if name == "slow" {
 			return nil, "podman didn't answer within 1s"
@@ -70,7 +70,8 @@ func TestNamesWhatFailed(t *testing.T) {
 	}{
 		{"web", []target.Fit{target.Argument}, plain, line, []question{{"web", true}}},
 		{"web", []target.Fit{target.NameStart}, plain, line, []question{{"web", false}}},
-		{"web", []target.Fit{target.IsName}, plain, "", nil},
+		// What is called that runs, and a service of the name failed.
+		{"web", []target.Fit{target.IsName}, plain, line, []question{{"web", false}}},
 		{"web", []target.Fit{target.Argument}, appFlags{json: true}, `"NotRunning"`, []question{{"web", true}}},
 		{"8080", []target.Fit{target.Argument}, plain, line, []question{{"8080", false}}},
 		// The views that are about the process alone.
@@ -123,11 +124,11 @@ func TestNamesWhatFailed(t *testing.T) {
 	procCandidates = func() ([]target.Candidate, map[int]bool) {
 		return []target.Candidate{{PID: 9, Names: []string{"web"}}, {PID: 10, Names: []string{"python3"}, Cmdline: "python3 run api"}}, nil
 	}
-	for name, want := range map[string]bool{"web": false, "api": true} {
+	for name, want := range map[string]bool{"web": false, "api": true} { // whether containers are looked for
 		asked = nil
-		how, _ := failedByName(&cobra.Command{}, model.Target{Type: model.TargetName, Value: name}, appFlags{exact: true}, func() target.Fit { return exactFit(name) })
-		if (len(how) > 0) != want {
-			t.Errorf("--exact %s: %v, want something %v", name, how, want)
+		failedByName(&cobra.Command{}, model.Target{Type: model.TargetName, Value: name}, appFlags{exact: true}, func() target.Fit { return exactFit(name) })
+		if !slices.Equal(asked, []question{{name, want}}) {
+			t.Errorf("--exact %s: asked %v, want containers %v", name, asked, want)
 		}
 	}
 }
@@ -161,7 +162,7 @@ func TestExitedWhileWaiting(t *testing.T) {
 	self, waited := os.Getpid(), false
 	const goneA, goneB = 900001, 900002
 	exited = func(pid int) bool { return waited && pid != self }
-	findFailed = func(string, bool) ([]model.Ending, string) {
+	findFailed = func(string, bool, bool) ([]model.Ending, string) {
 		waited = true
 		return nil, "podman didn't answer within 1s"
 	}
@@ -245,7 +246,7 @@ func TestExitedWhileRead(t *testing.T) {
 		checked[pid] = true
 		return again && pid != self && pid != child
 	}
-	findFailed = func(string, bool) ([]model.Ending, string) { return nil, "" }
+	findFailed = func(string, bool, bool) ([]model.Ending, string) { return nil, "" }
 	findEnding = func(model.Target, bool) ending.Report { return ending.Report{} }
 	under := map[int]int{} // by the PID that started it
 	groupNamed = func(_ string, found []target.Found) (out []target.Match) {

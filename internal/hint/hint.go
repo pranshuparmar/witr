@@ -77,7 +77,7 @@ type Line struct {
 type Command struct {
 	Name, Short string
 	Flags       []Flag
-	// NoNames is whether it takes nothing but options (down, skill, mcp).
+	// NoNames is whether it takes nothing but options (skill, mcp).
 	NoNames bool
 }
 
@@ -87,6 +87,18 @@ type Flag struct {
 	Bool            bool
 	// List is whether it takes several values, with commas between them.
 	List bool
+}
+
+// apart reports whether c isn't about what runs, as witr itself and witr all
+// are.
+func (c Command) apart() bool { return c.Name != "" && c.Name != "all" }
+
+// itself is l asked of witr rather than of the command it starts with, if witr
+// takes all of it, but for the word at skip.
+func (l Line) itself(skip int) (Line, bool) {
+	root, _ := l.command("")
+	own := Line{Args: l.with(0, 1), Commands: l.Commands, Several: l.Several}
+	return own, own.valid(root, skip)
 }
 
 // target reports whether f says what to explain, not how.
@@ -274,12 +286,15 @@ func (l Line) exact() bool { return l.on("exact") }
 // explainsEnded reports whether what l runs says why something isn't running:
 // witr all is about what runs, and so are the views of a process.
 func (l Line) explainsEnded() bool {
-	return l.Command == "" && !slices.ContainsFunc([]string{"tree", "env", "warnings", "interactive"}, l.on)
+	return l.Command == "down" || l.Command == "" && !slices.ContainsFunc([]string{"tree", "env", "warnings", "interactive"}, l.on)
 }
 
 // containers are the ones that l can explain.
 func (l Line) containers(sys System) []Container {
 	list := sys.Containers()
+	if l.Command == "down" {
+		return slices.DeleteFunc(slices.Clone(list), func(c Container) bool { return !c.Down })
+	}
 	if l.explainsEnded() {
 		return list
 	}
@@ -595,6 +610,22 @@ func failedName(l Line, given, value string, sys System) []model.Suggestion {
 		}
 	}
 	l = l.only(model.TargetName, given)
+	if l.Command == "down" { // which takes nothing but names
+		own, ok := l.itself(-1)
+		_, isPort := address(value, sys)
+		if _, err := strconv.Atoi(value); err == nil || isPort {
+			if ok {
+				return failedName(own, given, value, sys)
+			}
+			return nil
+		}
+		for _, c := range sys.Containers() {
+			if ok && !c.Down && strings.EqualFold(c.Name, value) { // it isn't down
+				return []model.Suggestion{{Args: own.say(model.TargetName, given, "--container", c.Name), Reason: c.String()}}
+			}
+		}
+		return similarNames(l, model.TargetName, given, value, sys, l.containers(sys))
+	}
 	if n, err := strconv.Atoi(value); err == nil {
 		return number(l, given, n, sys)
 	}
@@ -643,6 +674,13 @@ func typeWord(l Line, i int, sys System) (out []model.Suggestion, ok bool) {
 	}
 	value := l.Args[i+1]
 	flag := typeWords[strings.ToLower(l.Args[i])]
+	if l.Command == "down" && flag != "" { // which has no such option
+		own, ok := l.itself(i - 1)
+		if !ok {
+			return nil, true
+		}
+		return typeWord(own, i-1, sys)
+	}
 	switch flag {
 	case "":
 		l.Args = l.with(i, 1)
@@ -755,7 +793,7 @@ func nearCommand(word string, c Command) bool {
 		return true
 	}
 	near := target.Near
-	if c.NoNames {
+	if c.apart() {
 		near = target.Misspelt
 	}
 	if _, ok := near(word, c.Name); ok {
@@ -798,8 +836,8 @@ func (l Line) valid(c Command, skip int) bool {
 const notRunning = "that service isn't running"
 
 // similarNames finds the names that value may be a misspelling of: those of
-// what runs, then of the services that don't, then of the containers. Only the
-// closest are kept.
+// what runs, then of the services that don't, then of the containers, or for
+// witr down what runs last. Only the closest are kept.
 func similarNames(l Line, typ model.TargetType, given, value string, sys System, containers []Container) []model.Suggestion {
 	var out []model.Suggestion
 	var distances []int
@@ -812,16 +850,22 @@ func similarNames(l Line, typ model.TargetType, given, value string, sys System,
 		}
 	}
 	query := strings.ToLower(value)
-	candidates, skip := sys.Processes()
-	for _, like := range target.Similar(value, candidates, skip, sys.Services, l.way()) {
-		why := howMany(like)
-		if len(like.PIDs) == 1 {
-			why = processName(candidates, like.PIDs[0]) + " is running"
-			if like.Service {
-				why = processName(candidates, like.PIDs[0]) + " runs as that service"
+	running := func() {
+		candidates, skip := sys.Processes()
+		for _, like := range target.Similar(value, candidates, skip, sys.Services, l.way()) {
+			why := howMany(like)
+			if len(like.PIDs) == 1 {
+				why = processName(candidates, like.PIDs[0]) + " is running"
+				if like.Service {
+					why = processName(candidates, like.PIDs[0]) + " runs as that service"
+				}
 			}
+			add(like.Name, like.Distance, l.asName(like.Name), why)
 		}
-		add(like.Name, like.Distance, l.asName(like.Name), why)
+	}
+	down := l.Command == "down"
+	if !down {
+		running()
 	}
 	for _, name := range l.idle(sys, func(n string) bool { _, ok := target.MisspeltService(query, strings.ToLower(n)); return ok }) {
 		d, _ := target.MisspeltService(query, strings.ToLower(name))
@@ -829,8 +873,15 @@ func similarNames(l Line, typ model.TargetType, given, value string, sys System,
 	}
 	for _, c := range containers {
 		if d, ok := target.Misspelt(query, strings.ToLower(c.Name)); ok {
-			add(c.Name, d, []string{"--container", c.Name}, c.String())
+			words := []string{"--container", c.Name}
+			if down {
+				words = l.asName(c.Name)
+			}
+			add(c.Name, d, words, c.String())
 		}
+	}
+	if down {
+		running()
 	}
 	var closest []model.Suggestion
 	for i, h := range out {
@@ -1046,8 +1097,8 @@ func nearFlags(c Command, name, value string, has bool) []string {
 
 // otherCommand gives l to the command that has the flag called flag, which l
 // has at at as given: witr nginx --summary is witr all nginx --summary. Of
-// several, that is the one its first word nearly is. A command that takes no
-// names is left only for what says which process is meant: witr down --pid 5.
+// several, that is the one its first word nearly is. A command that isn't about
+// what runs is left only for what says which process is meant: witr down --pid 5.
 func otherCommand(l Line, at int, given, flag, value string) []model.Suggestion {
 	cmd, _ := l.command(l.Command)
 	if _, ok := cmd.flag(flag); ok {
@@ -1058,7 +1109,7 @@ func otherCommand(l Line, at int, given, flag, value string) []model.Suggestion 
 		if c.Name == l.Command {
 			continue
 		}
-		if f, ok := c.flag(flag); !ok || cmd.NoNames && (c.Name != "" || !f.target()) {
+		if f, ok := c.flag(flag); !ok || cmd.apart() && (c.Name != "" || !f.target()) {
 			continue
 		}
 		moved := Line{Args: slices.Clone(l.Args), Command: l.Command, Commands: l.Commands}

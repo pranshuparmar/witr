@@ -373,6 +373,9 @@ func (s rcService) ending() (e model.Ending, of *kernelEnd) {
 	case s.enabled:
 		e.State = model.EndEnded
 		e.Chain = append(e.Chain, happened("it's set to start at boot, but isn't running"), happened("nothing on record says why"))
+		if maybe == nil {
+			e.Notes = append(e.Notes, "FreeBSD records a stop only when it was asked for through sudo or doas, so it may have been stopped on purpose")
+		}
 	default:
 		what := "it isn't enabled in rc.conf"
 		if s.variable != "" {

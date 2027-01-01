@@ -1499,6 +1499,17 @@
         ".ansi"
       ],
       "kind": "all",
+      "line": "witr all --source cron --short",
+      "name": "all_none_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "all",
       "line": "witr all --since 1h --short",
       "name": "all_since_short",
       "world": "webbox"
@@ -1769,6 +1780,233 @@
       "world": "devbox"
     },
     {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down --short --since 5m",
+      "name": "down_none_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down certbot",
+      "name": "down_name",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down certbot --verbose",
+      "name": "down_name_verbose",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".json"
+      ],
+      "kind": "down",
+      "line": "witr down certbot --json",
+      "name": "down_name_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down expense",
+      "name": "down_name_runs_too",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".json"
+      ],
+      "kind": "down",
+      "line": "witr down --json expense",
+      "name": "down_name_runs_too_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down certbot worker",
+      "name": "down_names",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down -s certbot worker",
+      "name": "down_names_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down nginx",
+      "name": "down_name_up",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down nginx --short",
+      "name": "down_name_up_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".json"
+      ],
+      "kind": "down",
+      "line": "witr down nginx --json",
+      "name": "down_name_up_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down certbot --since 1h",
+      "name": "down_name_since",
+      "world": "webbox"
+    },
+    {
+      "exit": 1,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down --exact certbot certbot.service nginx",
+      "name": "down_name_exact",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down -x expense",
+      "name": "down_name_exact_part",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down certbto",
+      "name": "down_name_mistyped",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".json"
+      ],
+      "kind": "down",
+      "line": "witr down --json certbto",
+      "name": "down_name_mistyped_json",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down expense-manager-cache-1",
+      "name": "down_name_running_container",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down 5000",
+      "name": "down_name_port",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down certbot nope postgers",
+      "name": "down_names_unknown",
+      "world": "webbox"
+    },
+    {
+      "exit": 2,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down certbot nope --short",
+      "name": "down_names_unknown_short",
+      "world": "webbox"
+    },
+    {
+      "exit": 0,
+      "exts": [
+        ".txt",
+        ".ansi"
+      ],
+      "kind": "down",
+      "line": "witr down node",
+      "name": "down_name_devbox",
+      "world": "devbox"
+    },
+    {
       "exit": 4,
       "exts": [
         ".txt"
@@ -1814,8 +2052,8 @@
         ".txt"
       ],
       "kind": "usage",
-      "line": "witr down --json nginx web",
-      "name": "down_name_json",
+      "line": "witr down --json nginx ''",
+      "name": "down_empty_name_json",
       "world": "webbox"
     },
     {
@@ -2154,48 +2392,8 @@
         ".txt"
       ],
       "kind": "usage",
-      "line": "witr down nginx web",
-      "name": "usage_down_name",
-      "world": "webbox"
-    },
-    {
-      "exit": 4,
-      "exts": [
-        ".txt"
-      ],
-      "kind": "usage",
-      "line": "witr down 'Google Chrome' web",
-      "name": "usage_down_names_quoted",
-      "world": "webbox"
-    },
-    {
-      "exit": 4,
-      "exts": [
-        ".txt"
-      ],
-      "kind": "usage",
-      "line": "witr down all",
-      "name": "usage_down_command_name",
-      "world": "webbox"
-    },
-    {
-      "exit": 4,
-      "exts": [
-        ".txt"
-      ],
-      "kind": "usage",
-      "line": "witr down -- -x",
-      "name": "usage_down_dash_name",
-      "world": "webbox"
-    },
-    {
-      "exit": 4,
-      "exts": [
-        ".txt"
-      ],
-      "kind": "usage",
-      "line": "witr down constructor __proto__",
-      "name": "usage_down_odd_name",
+      "line": "witr down nginx ' '",
+      "name": "usage_down_empty_name",
       "world": "webbox"
     },
     {

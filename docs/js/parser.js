@@ -55,8 +55,9 @@ const ALL_VALUE_FLAGS = {
   '--parent': 'parent',
 };
 
-// witr down: no targets of its own.
+// witr down: names only.
 const DOWN_BOOL_FLAGS = {
+  '--exact': 'exact', '-x': 'exact',
   '--short': 'short', '-s': 'short',
   '--json': 'json',
   '--verbose': 'verbose',
@@ -75,7 +76,7 @@ const HELP_BOOL_FLAGS = { '--help': 'help', '-h': 'help' };
 export const COMMAND_FLAGS = [
   { name: '', bools: BOOL_FLAGS, values: VALUE_FLAGS },
   { name: 'all', bools: ALL_BOOL_FLAGS, values: ALL_VALUE_FLAGS },
-  { name: 'down', bools: DOWN_BOOL_FLAGS, values: DOWN_VALUE_FLAGS, noNames: true },
+  { name: 'down', bools: DOWN_BOOL_FLAGS, values: DOWN_VALUE_FLAGS },
   { name: 'mcp', bools: HELP_BOOL_FLAGS, values: {}, noNames: true },
   { name: 'skill', bools: HELP_BOOL_FLAGS, values: {}, noNames: true },
 ];

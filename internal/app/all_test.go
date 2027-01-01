@@ -348,8 +348,17 @@ func TestAllListeningHiddenPorts(t *testing.T) {
 	if out, _ := run("--listening", "--summary"); !strings.Contains(out, block+"\nProcesses   : ") || strings.Contains(out, note) || !strings.Contains(out, ", as far as witr can see\n") {
 		t.Errorf("text should list the port once:\n%s", out)
 	}
-	if out, errOut := run("--listening", "--short"); strings.Contains(out, "70001") || errOut != block {
+	out, errOut := run("--listening", "--short")
+	want := block
+	if out == "" { // nothing else listens here
+		want += "\nProcesses   : 0 of "
+	}
+	if strings.Contains(out, "70001") || !strings.HasPrefix(errOut, want) || out != "" && errOut != want {
 		t.Errorf("--short should give it on stderr: %q", errOut)
+	}
+	// Without a line, --short says on stderr that nothing matches.
+	if out, errOut := run("--short", "--user", "witr-nobody"); out != "" || !strings.HasPrefix(errOut, "Processes   : 0 of ") || !strings.Contains(errOut, "witr-nobody") {
+		t.Errorf("--short that matches nothing: %q, stderr %q", out, errOut)
 	}
 	if out, _ := run("--listening", "--summary", "--user", "witr-nobody"); strings.Contains(out, "70001") || !strings.Contains(out, note) || strings.Contains(out, "as far as") {
 		t.Errorf("with another filter a note has to do:\n%s", out)

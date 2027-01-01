@@ -8,6 +8,7 @@ package ending
 
 import (
 	"cmp"
+	"maps"
 	"path"
 	"regexp"
 	"runtime"
@@ -18,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/pranshuparmar/witr/internal/launchd"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -58,6 +60,8 @@ type found struct {
 	// loaded is whether its manager has it and may start it: a job that
 	// launchd has loaded, rather than one that was unloaded.
 	loaded bool
+	// domain is launchd's that has the job: system, gui/501.
+	domain string
 	// other is when the manager's log has another end of it than the one the
 	// manager remembers, whose own time isn't on record.
 	other time.Time
@@ -85,6 +89,11 @@ type search struct {
 	// called leaves out a container that only its project, image, command or ID
 	// names, and what witr down doesn't list of Apple's own jobs.
 	called bool
+	// beside is whether something else of the name may run, so that what ended
+	// has to be told from it.
+	beside bool
+	// only are the services to look at, by their own names; nil for all.
+	only []string
 }
 
 func (s search) everything() bool { return s.name == "" && s.pid == 0 }
@@ -114,6 +123,11 @@ func matchName(query, name string, exact bool) int {
 		return matchNone
 	case strings.EqualFold(q, name):
 		return matchExact
+	}
+	// A Homebrew service is called by its formula: neither "brew" nor "sh" asks
+	// for what is labelled sh.brew.redis.
+	name = cmp.Or(launchd.BrewFormula(name), name)
+	switch {
 	case exact, wordless(q), strings.Trim(q, "0123456789") == "": // 1000 isn't user@1000.service
 		return matchNone
 	}
@@ -162,7 +176,7 @@ func Find(t model.Target, exact bool) Report {
 func allEndings(s search) results {
 	containers := make(chan results, 1)
 	go func() { containers <- containerEndings(s) }()
-	r := systemEndings(s)
+	r := searchSystem(s)
 	return r.with(<-containers).nameContainers()
 }
 
@@ -209,25 +223,113 @@ func Down(since time.Time) Report {
 	})
 	slices.SortStableFunc(r.found, func(a, b found) int { return b.EndedAt.Compare(a.EndedAt) })
 	r.found = onePerProgram(r.found)
-	full := make([]model.Ending, len(r.found))
+	details(r.found)
+	var full []model.Ending
+	for _, f := range r.found {
+		if f.State.Bad() { // the details may show that somebody asked for it after all
+			full = append(full, f.Ending)
+		}
+	}
+	if len(r.unlisted) > 0 {
+		r.notes = append(r.notes, NotListed(r.unlisted, len(r.unlisted)))
+	}
+	return Report{Endings: full, Notes: r.notes, Unlisted: r.unlisted}
+}
+
+// MaxFull is how many of the things that DownNamed finds have all their details.
+const MaxFull = 10
+
+// FirstInFull is DownNamed's note when it found more than that.
+var FirstInFull = "Only the first " + itoa(MaxFull) + " are explained in full (--verbose: all of them)"
+
+// DownNamed explains everything that one of names fits and that isn't running,
+// whatever the reason, also when something else of that name runs: what ended
+// badly first, then what fits best. With a time, what ended before it is left
+// out. Of more than MaxFull the first have all their details, unless all is set.
+// known says of each name whether anything that isn't running has it.
+func DownNamed(names []string, exact, all bool, since time.Time) (report Report, known []bool) {
+	booted := BootTime()
+	known = make([]bool, len(names))
+	var r results
+	at := map[string]int{} // in r.found, of the names before: several can fit one thing
+	for i, name := range names {
+		s := search{name: strings.TrimSpace(name), exact: exact, beside: true}
+		if since.Before(booted) {
+			s.since = since // else the records of this start of the system say more
+		}
+		one := allEndings(s)
+		known[i] = len(one.found) > 0
+		before := maps.Clone(at)
+		for _, f := range one.found {
+			key := f.key()
+			if j, twice := before[key]; twice {
+				r.found[j].match = max(r.found[j].match, f.match)
+				continue
+			}
+			at[key] = len(r.found)
+			r.found = append(r.found, f)
+		}
+		for _, n := range one.notes {
+			if !slices.Contains(r.notes, n) {
+				r.notes = append(r.notes, n)
+			}
+		}
+	}
+	if !since.IsZero() {
+		r.found = slices.DeleteFunc(r.found, func(f found) bool { return !endedSince(f.Ending, since, booted) && !f.other.After(since) })
+	}
+	slices.SortStableFunc(r.found, func(a, b found) int { return b.EndedAt.Compare(a.EndedAt) })
+	r.found = onePerProgram(r.found)
+	bad := func(f found) int {
+		if f.State.Bad() {
+			return 1
+		}
+		return 0
+	}
+	rank := func() {
+		slices.SortStableFunc(r.found, func(a, b found) int {
+			return cmp.Or(bad(b)-bad(a), b.match-a.match, b.weight(booted)-a.weight(booted), b.EndedAt.Compare(a.EndedAt), cmp.Compare(a.Name, b.Name))
+		})
+	}
+	rank()
+	full := r.found
+	if !all && len(full) > MaxFull {
+		full = full[:MaxFull]
+		r.notes = append(r.notes, FirstInFull)
+	}
+	details(full)
+	rank() // the details may show that somebody asked for it after all
+	for _, f := range r.found {
+		report.Endings = append(report.Endings, f.Ending)
+	}
+	report.Notes = r.notes
+	return report, known
+}
+
+// key is what tells f from everything else that isn't running: for what nothing
+// manages, which run it was.
+func (f found) key() string {
+	parts := []string{string(f.Type), f.Manager, f.Name, f.File, f.User, f.container, f.domain}
+	if f.Type == model.SourceUnknown {
+		parts = append(parts, itoa(f.PID), f.EndedAt.String())
+	}
+	return strings.Join(parts, "\x00")
+}
+
+// details completes each of list, several at a time.
+func details(list []found) {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 6)
-	for i, f := range r.found {
+	for i := range list {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			full[i] = f.full()
+			list[i].Ending = list[i].full()
 		}()
 	}
 	wg.Wait()
-	// The details may show that somebody asked for it after all.
-	full = slices.DeleteFunc(full, func(e model.Ending) bool { return !e.State.Bad() })
-	if len(r.unlisted) > 0 {
-		r.notes = append(r.notes, NotListed(r.unlisted, len(r.unlisted)))
-	}
-	return Report{Endings: full, Notes: r.notes, Unlisted: r.unlisted}
 }
 
 // maxAlike is how many crashes of node, python and the like are listed by

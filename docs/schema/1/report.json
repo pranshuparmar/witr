@@ -96,7 +96,7 @@
       }
     },
     "NotRunning": {
-      "description": "NotRunning are the services and containers that are called exactly what was looked up and failed, when the process shown isn't called that.",
+      "description": "NotRunning are the services that go by the name looked up and failed, though the process shown runs, and the containers when the name is only an argument of that process.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Ending"
@@ -575,7 +575,7 @@
       ]
     },
     "NearMatch": {
-      "description": "NearMatch is a process a name fits less closely than the one explained, or in a failed lookup, not closely enough to explain it.",
+      "description": "NearMatch is a process a name fits less closely than the one explained, in a failed lookup not closely enough to explain it, or in witr down one that runs under the name asked for.",
       "type": "object",
       "properties": {
         "PID": {

@@ -989,24 +989,33 @@ func setMatched(res *model.Result, how model.Result) {
 	res.NotRunning, res.Suggestions = how.NotRunning, how.Suggestions
 }
 
-// failed mirrors app.failedByName and ending.Failed: what is called exactly t,
-// a name, and failed, when the process found isn't called that. fit is how the
-// name fits that one.
+// failed mirrors app.failedByName and ending.Failed: the services that go by t,
+// a name, and failed: those called exactly that, or else, without --exact, those
+// that have it as a word; and containers called that, when the name is only an
+// argument of the process found, as fit says.
 func (m *machine) failed(t model.Target, f flags, fit target.Fit) (out []model.Ending) {
-	if f.env || f.short || f.tree || f.warn || fit == target.IsName || hint.SaysType(m.line, t, m.hintSystem()) {
+	if f.env || f.short || f.tree || f.warn || hint.SaysType(m.line, t, m.hintSystem()) {
 		return nil
 	}
 	name := strings.TrimSpace(t.Value)
 	_, err := strconv.Atoi(name)
+	var word []model.Ending
 	for _, e := range m.endings() {
 		names := []string{e.Name, strings.TrimSuffix(e.Name, ".service")}
 		if c := e.Container; c != nil {
 			names = append(names, c.ComposeService)
 		}
 		asked := e.Container != nil && fit == target.Argument && err != nil || e.Container == nil && e.Type != model.SourceUnknown
-		if asked && e.State.Bad() && slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) }) {
+		switch {
+		case !asked || !e.State.Bad():
+		case slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) }):
 			out = append(out, e.Ending)
+		case e.Container == nil && !f.exact && err != nil && slices.ContainsFunc(names, func(n string) bool { return target.NameFit(n, name) == target.NameWord }):
+			word = append(word, e.Ending)
 		}
+	}
+	if len(out) == 0 {
+		return word
 	}
 	return out
 }
@@ -1057,7 +1066,7 @@ func (m *machine) choices(t model.Target, groups []target.Match, how model.Resul
 			pick += " --env"
 		}
 		var b strings.Builder
-		output.PrintChoices(output.NewPrinter(&b), list, how.NearMatches, how.NotRunning, pick, every(t, f), color)
+		output.PrintChoices(output.NewPrinter(&b), t.Value, list, how.NearMatches, how.NotRunning, pick, every(t, f), color)
 		return b.String()
 	}
 	var matches []output.Candidate
@@ -1584,7 +1593,11 @@ func main() {
 				if c.view == output.AllShort {
 					// What the terminal shows: --short's errors go to stderr,
 					// whose writer is never coloured.
-					output.RenderAllErrors(&buf, snap, output.AllOptions{View: c.view})
+					if len(snap.Results) == 0 {
+						output.RenderAllFooter(&buf, snap, 0, output.AllOptions{View: c.view})
+					} else {
+						output.RenderAllErrors(&buf, snap, output.AllOptions{View: c.view})
+					}
 				}
 			}
 			write(c.name+ext, buf.Bytes())
@@ -1600,7 +1613,11 @@ func main() {
 		exit := 0
 		for _, ext := range exts {
 			var out string
-			out, exit = machines[c.world].down(root, c, ext == ".ansi")
+			run := c
+			if ext == ".txt" {
+				run.args += " --no-color"
+			}
+			out, exit = machines[c.world].down(root, run, ext == ".ansi")
 			write(c.name+ext, []byte(out))
 		}
 		cases = append(cases, map[string]any{"name": c.name, "kind": "down", "world": c.world, "line": strings.TrimSpace("witr down " + c.args), "exit": exit, "exts": exts})
@@ -1637,7 +1654,7 @@ func main() {
 	// message on stderr too (downFlagError).
 	for _, c := range []struct{ name, args, msg, flag string }{
 		{"down_bad_since_json", "--since soon --json", `invalid --since "soon": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`, ""},
-		{"down_name_json", "--json nginx web", "witr down takes no names; run witr nginx web for why it isn't running", ""},
+		{"down_empty_name_json", "--json nginx ''", "invalid name: must not be empty", ""},
 		{"down_color_flags_json", "--json --force-color --no-color", "--force-color can't be used with --no-color", ""},
 		{"down_mistyped_flag_json", "--json --shrt", "unknown flag: --shrt", "shrt"},
 	} {
@@ -1753,11 +1770,7 @@ func usageCases() []usageCase {
 		{"usage_csv_bare_quote", []string{"--pid", `1"2`}},
 		{"usage_bad_since", []string{"all", "--since", "soon"}},
 		{"usage_bad_source", []string{"all", "--source", "magic"}},
-		{"usage_down_name", []string{"down", "nginx", "web"}},
-		{"usage_down_names_quoted", []string{"down", "Google Chrome", "web"}},
-		{"usage_down_command_name", []string{"down", "all"}},
-		{"usage_down_dash_name", []string{"down", "--", "-x"}},
-		{"usage_down_odd_name", []string{"down", "constructor", "__proto__"}},
+		{"usage_down_empty_name", []string{"down", "nginx", " "}},
 		{"usage_down_bad_since", []string{"down", "--since", "soon"}},
 		{"usage_down_color_flags", []string{"down", "--force-color", "--no-color"}},
 		{"usage_down_bad_flag", []string{"down", "--tree"}},
@@ -1927,7 +1940,7 @@ func (m *machine) notFound(t model.Target, msg string, f flags, color bool, near
 	if f.short {
 		output.RenderEndingShort(&b, found[0], color)
 	} else {
-		output.RenderEnding(&b, t.Value, r, color, f.verbose)
+		output.RenderEnding(&b, t, r, color, f.verbose)
 		if len(hints) > 0 {
 			b.WriteString("\n" + output.DidYouMean(hints, "") + "\n")
 		}
@@ -1950,6 +1963,8 @@ type downCase struct {
 	name, world, args    string
 	short, json, verbose bool
 	since                time.Duration
+	names                []string
+	exact                bool
 }
 
 func downCases() []downCase {
@@ -1961,6 +1976,28 @@ func downCases() []downCase {
 		{name: "down_since", world: "webbox", args: "--since 3h", since: 3 * time.Hour},
 		{name: "down_since_none_json", world: "webbox", args: "--since 5m --json", json: true, since: 5 * time.Minute},
 		{name: "down_none", world: "devbox"},
+		{name: "down_none_short", world: "webbox", args: "--short --since 5m", short: true, since: 5 * time.Minute},
+		// With names.
+		{name: "down_name", world: "webbox", args: "certbot", names: []string{"certbot"}},
+		{name: "down_name_verbose", world: "webbox", args: "certbot --verbose", names: []string{"certbot"}, verbose: true},
+		{name: "down_name_json", world: "webbox", args: "certbot --json", names: []string{"certbot"}, json: true},
+		{name: "down_name_runs_too", world: "webbox", args: "expense", names: []string{"expense"}},
+		{name: "down_name_runs_too_json", world: "webbox", args: "--json expense", names: []string{"expense"}, json: true},
+		{name: "down_names", world: "webbox", args: "certbot worker", names: []string{"certbot", "worker"}},
+		{name: "down_names_short", world: "webbox", args: "-s certbot worker", names: []string{"certbot", "worker"}, short: true},
+		{name: "down_name_up", world: "webbox", args: "nginx", names: []string{"nginx"}},
+		{name: "down_name_up_short", world: "webbox", args: "nginx --short", names: []string{"nginx"}, short: true},
+		{name: "down_name_up_json", world: "webbox", args: "nginx --json", names: []string{"nginx"}, json: true},
+		{name: "down_name_since", world: "webbox", args: "certbot --since 1h", names: []string{"certbot"}, since: time.Hour},
+		{name: "down_name_exact", world: "webbox", args: "--exact certbot certbot.service nginx", names: []string{"certbot", "certbot.service", "nginx"}, exact: true},
+		{name: "down_name_exact_part", world: "webbox", args: "-x expense", names: []string{"expense"}, exact: true},
+		{name: "down_name_mistyped", world: "webbox", args: "certbto", names: []string{"certbto"}},
+		{name: "down_name_mistyped_json", world: "webbox", args: "--json certbto", names: []string{"certbto"}, json: true},
+		{name: "down_name_running_container", world: "webbox", args: "expense-manager-cache-1", names: []string{"expense-manager-cache-1"}},
+		{name: "down_name_port", world: "webbox", args: "5000", names: []string{"5000"}},
+		{name: "down_names_unknown", world: "webbox", args: "certbot nope postgers", names: []string{"certbot", "nope", "postgers"}},
+		{name: "down_names_unknown_short", world: "webbox", args: "certbot nope --short", names: []string{"certbot", "nope"}, short: true},
+		{name: "down_name_devbox", world: "devbox", args: "node", names: []string{"node"}},
 	}
 }
 
@@ -1975,6 +2012,9 @@ func (m *machine) down(root string, c downCase, color bool) (string, int) {
 	r.Since = r.BootedAt
 	if c.since > 0 {
 		r.Since = m.now.Add(-c.since)
+	}
+	if c.names != nil {
+		return m.downNamed(r, c, color)
 	}
 	for _, e := range m.endings() {
 		if e.State.Bad() && !e.EndedAt.Before(r.Since) {
@@ -1994,6 +2034,9 @@ func (m *machine) down(root string, c downCase, color bool) (string, int) {
 		for _, e := range r.Down {
 			output.RenderEndingShort(&b, e, color)
 		}
+		if len(r.Down) == 0 { // on stderr
+			output.RenderNothingDown(&b, r, false)
+		}
 	default:
 		output.RenderDown(&b, r, color, c.verbose)
 	}
@@ -2001,6 +2044,104 @@ func (m *machine) down(root string, c downCase, color bool) (string, int) {
 		return b.String(), app.ExitWarnings
 	}
 	return b.String(), app.ExitOK
+}
+
+// downNamed renders `witr down` with names, as app.explainDown does.
+func (m *machine) downNamed(r model.DownReport, c downCase, color bool) (string, int) {
+	m.line = lineOf("down " + c.args)
+	m.line.Several = len(c.names) > 1
+	r.Names = c.names
+	if c.since == 0 {
+		r.Since = time.Time{}
+	}
+	var whole []string // called exactly one of the names: these come first
+	for _, name := range c.names {
+		t := model.Target{Type: model.TargetName, Value: name}
+		found, named := m.find(t, c.exact)
+		for _, e := range found {
+			if named {
+				whole = append(whole, e.Name)
+			}
+			if !slices.ContainsFunc(r.Down, func(d model.Ending) bool { return d.Name == e.Name }) && (r.Since.IsZero() || !e.EndedAt.Before(r.Since)) {
+				r.Down = append(r.Down, e)
+			}
+		}
+		runs := m.runningCalled(name, c.exact)
+		if len(runs) > 0 {
+			r.RunningNames = append(r.RunningNames, name)
+		}
+		for _, p := range runs {
+			if !slices.ContainsFunc(r.Running, func(x model.NearMatch) bool { return x.PID == p.PID }) {
+				r.Running = append(r.Running, p)
+			}
+		}
+		if len(found)+len(runs) == 0 {
+			r.Errors = append(r.Errors, model.SnapshotError{Target: &t, Suggestions: hint.Failed(m.line, t, m.hintSystem()),
+				Error: fmt.Sprintf("no running process or service named %q; nothing on record of one that isn't running either", name)})
+		}
+	}
+	bad := 0
+	slices.SortFunc(r.Down, func(a, b model.Ending) int {
+		rank := func(e model.Ending) int {
+			if slices.Contains(whole, e.Name) {
+				return 0
+			}
+			return 1
+		}
+		return cmp.Or(rank(a)-rank(b), b.EndedAt.Compare(a.EndedAt))
+	})
+	for _, e := range r.Down {
+		if !e.State.Bad() {
+			panic("the order of what was stopped isn't mirrored here")
+		}
+		bad++
+	}
+	var b bytes.Buffer
+	switch {
+	case c.json:
+		js, err := output.DownToJSON(r)
+		if err != nil {
+			panic(err)
+		}
+		b.WriteString(js + "\n")
+	case len(c.names) == 1 && len(r.Errors) > 0:
+		b.WriteString("Error: " + r.Errors[0].Error)
+		if hints := r.Errors[0].Suggestions; len(hints) > 0 {
+			b.WriteString("\n\n" + output.DidYouMean(hints, ""))
+		}
+		b.WriteString("\n")
+	case c.short:
+		for _, e := range r.Down {
+			output.RenderEndingShort(&b, e, color)
+		}
+		if len(r.Down) == 0 {
+			output.RenderNothingDown(&b, r, color)
+		}
+		output.RenderNotKnown(&b, r.Errors, color)
+	default:
+		output.RenderDownNamed(&b, r, color, c.verbose)
+	}
+	switch {
+	case len(r.Errors) > 0:
+		return b.String(), app.ExitNotFound
+	case bad > 0:
+		return b.String(), app.ExitWarnings
+	}
+	return b.String(), app.ExitOK
+}
+
+// runningCalled is app.runningCalled.
+func (m *machine) runningCalled(name string, exact bool) (out []model.NearMatch) {
+	found := slices.DeleteFunc(target.Answers(m.findName(name)), func(f target.Found) bool { return f.Fit == target.Argument || exact && f.Fit != target.IsName })
+	if len(found) == 0 {
+		return nil
+	}
+	best, _ := target.Closest(target.GroupFound(found, name, m.processList(), func(pid int) string { return m.byPID[pid].Cmdline }))
+	for _, g := range best {
+		p := m.match(g.Process.PID)
+		out = append(out, model.NearMatch{PID: p.PID, Command: p.Command, Cmdline: p.Cmdline, MatchedBy: g.Fit.String()})
+	}
+	return out
 }
 
 // ---- witr all (app.resolveAllTargets, pipeline.AnalyzeAll) ------------------
@@ -2037,6 +2178,7 @@ func allCases() []allCase {
 		{name: "devbox_listening_tree", world: "devbox", args: "--listening --summary --tree", view: output.AllSummaryTree, filter: snapshot.Filter{Listening: true}},
 		{name: "all_json_listening", world: "webbox", args: "--listening --summary --json", view: output.AllSummary, json: true, filter: snapshot.Filter{Listening: true}},
 		{name: "all_json_listening_tree", world: "webbox", args: "--listening --summary --tree --json", view: output.AllSummaryTree, json: true, filter: snapshot.Filter{Listening: true}},
+		{name: "all_none_short", world: "webbox", args: "--source cron --short", view: output.AllShort, filter: snapshot.Filter{Sources: []model.SourceType{model.SourceCron}}},
 		{name: "all_since_short", world: "webbox", args: "--since 1h --short", view: output.AllShort, since: time.Hour},
 		{name: "all_containers", world: "webbox", args: "--container expense-manager --summary", view: output.AllSummary, containers: []string{"expense-manager"}},
 		{name: "all_port_pid", world: "webbox", args: "--port 5432 --pid 8123 --source systemd,ssh", view: output.AllStandard, ports: []int{5432}, pids: []int{8123},

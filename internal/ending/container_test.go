@@ -54,6 +54,28 @@ func TestContainerEnding(t *testing.T) {
 	}
 }
 
+// Compose on Windows and a witr in WSL, or the other way round, name the same
+// container's files as their own system does.
+func TestComposeFile(t *testing.T) {
+	for _, tt := range []struct{ files, dir, want string }{
+		{"/srv/app/compose.yml,/srv/app/compose.override.yml", "/srv/app", "/srv/app/compose.yml"},
+		{"/mnt/d/app/compose.yml", "/mnt/d/app", "/mnt/d/app/compose.yml"},
+		{`C:\app\compose.yml,C:\app\more.yml`, `C:\app`, `C:\app\compose.yml`},
+		{"d:/app/compose.yml", `D:\app`, "d:/app/compose.yml"},
+		{`\\server\share\compose.yml`, `C:\app`, `\\server\share\compose.yml`},
+		{"compose.yml", "/srv/app/", "/srv/app/compose.yml"},
+		{"../compose.yml", "/srv/app", "/srv/compose.yml"},
+		{"compose.yml", `C:\app\`, `C:\app\compose.yml`},
+		{"compose.yml", "", "compose.yml"},
+		{"", "/srv/app", ""},
+	} {
+		c := dead("cache", func(c *procpkg.EndedContainer) { c.ComposeConfigFile, c.ComposeWorkingDir = tt.files, tt.dir })
+		if got := containerEnding(c).File; got != tt.want {
+			t.Errorf("%q in %q: %q, want %q", tt.files, tt.dir, got, tt.want)
+		}
+	}
+}
+
 func TestContainerStoppedBy(t *testing.T) {
 	kill := func(sig string) procpkg.ContainerEvent { return procpkg.ContainerEvent{Action: "kill", Signal: sig} }
 	tests := []struct {

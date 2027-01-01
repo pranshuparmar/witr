@@ -110,6 +110,7 @@ func _genExamples() string {
 
   # What failed, crashed or was killed, and why (see witr down --help)
   witr down
+  witr down certbot
 `
 }
 
@@ -802,22 +803,22 @@ func exactFit(name string) target.Fit {
 	return target.Argument
 }
 
-// failedByName explains what is called exactly t, a name, and failed, for the
-// views that show it, when what the lookup found isn't called that: a service,
-// or a container if the name is only an argument of what was found, since the
-// runtimes take longer to ask. fit is how the name fits what was found. late
-// is which of them didn't answer in time, "" for none (lateNote).
+// failedByName explains the services that go by t, a name, and failed, for the
+// views that show it, beside what the lookup found: what was meant may be down
+// though something else of the name runs. Containers are looked for only if the
+// name is just an argument of what was found, since the runtimes take longer to
+// ask. fit is how the name fits what was found. late is which of them didn't
+// answer in time, "" for none (lateNote).
 func failedByName(cmd *cobra.Command, t model.Target, flags appFlags, fit func() target.Fit) (failed []model.Ending, late string) {
 	if flags.env || flags.short || flags.tree || flags.warn {
 		return nil, ""
 	}
-	f := fit()
 	// "port 22" is about a port, and so may a number be.
-	if f == target.IsName || typed(cmd) && hint.SaysType(commandLine(cmd), t, hintSystem) {
+	if typed(cmd) && hint.SaysType(commandLine(cmd), t, hintSystem) {
 		return nil, ""
 	}
 	_, err := strconv.Atoi(strings.TrimSpace(t.Value))
-	failed, late = findFailed(t.Value, f == target.Argument && err != nil)
+	failed, late = findFailed(t.Value, flags.exact, err != nil && fit() == target.Argument)
 	if late != "" {
 		runtimesWaited = hintWait // the suggestions needn't wait for it again
 	}
@@ -1076,13 +1077,41 @@ func explainEnding(cmd *cobra.Command, outw io.Writer, t model.Target, msg strin
 		if r.Missing != "" && !flags.first(r.Missing) {
 			r.Notes = slices.DeleteFunc(slices.Clone(r.Notes), func(n string) bool { return strings.Contains(n, r.Missing) })
 		}
-		output.RenderEnding(outw, t.Value, r, useColor(flags, outw), flags.verbose)
+		if n := lookupNote(t, msg); n != "" {
+			r.Notes = append([]string{n}, r.Notes...)
+		}
+		output.RenderEnding(outw, t, r, useColor(flags, outw), flags.verbose)
 		if len(hints) > 0 {
 			fmt.Fprintf(outw, "\n%s\n", output.DidYouMean(hints, ""))
 		}
 	}
 	return true, ""
 }
+
+// lookupNote is msg, the message of a lookup for t that found nothing, as a note
+// beside why t isn't running, when it says more than that: what still holds the
+// port (a closed connection, a listener in a network of its own), or what hides
+// processes from this user. "" when it doesn't. A runtime that refused witr is
+// left out, as the notes name it already.
+func lookupNote(t model.Target, msg string) string {
+	msg, _, _ = strings.Cut(msg, maybePublishes)
+	value := strings.TrimSpace(t.Value)
+	if t.Type == model.TargetName {
+		value = strconv.Quote(value)
+	} else {
+		value = strings.TrimLeft(value, "0") // port 080 is told as 80
+	}
+	_, more, ok := strings.Cut(msg, value)
+	for _, says := range []string{"; ", " that you can see: ", " does not exist, or "} {
+		if ok && strings.HasPrefix(more, says) {
+			return strings.ToUpper(msg[:1]) + msg[1:]
+		}
+	}
+	return ""
+}
+
+// maybePublishes is how maybePublished goes on after a lookup's own message.
+const maybePublishes = "; a container may publish it, but witr has "
 
 // maybePublished adds to err, a port lookup that found no process, that a
 // container of a runtime witr has no access to may publish the port: through
@@ -1096,7 +1125,7 @@ func maybePublished(err, denied error) error {
 	if !elevated() {
 		check = " (" + moreRights() + " can check)"
 	}
-	return target.NotFound("%s; a container may publish it, but witr has %s%s", err, de, check)
+	return target.NotFound("%s%s%s%s", err, maybePublishes, de, check)
 }
 
 // elevated is procpkg.Elevated; a variable for tests.
@@ -1374,7 +1403,7 @@ func reportChoices(cmd *cobra.Command, outw io.Writer, outp output.Printer, t mo
 	if flags.env {
 		pick += " --env"
 	}
-	output.PrintChoices(outp, list, how.NearMatches, how.NotRunning, pick, allHint(t, flags.exact, flags.env), useColor(flags, outw))
+	output.PrintChoices(outp, t.Value, list, how.NearMatches, how.NotRunning, pick, allHint(t, flags.exact, flags.env), useColor(flags, outw))
 	printLookupNotes(outw, how.Notes)
 	if len(hints) > 0 {
 		fmt.Fprintf(outw, "\n%s\n", output.DidYouMean(hints, ""))

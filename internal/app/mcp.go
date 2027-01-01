@@ -66,11 +66,11 @@ func mcpInstructions() string {
 	return machine + ".\n\n" + mcpGuide
 }
 
-const mcpGuide = `witr explains why something is running on its machine: what started it and what manages it (a systemd unit, launchd job, container, cron job, shell, PM2, a Windows service, ...). When it isn't running, it says how it ended and why.
+const mcpGuide = `witr explains why something is running on its machine: what started it and what manages it (a systemd unit, launchd job, container, cron job, shell, PM2, a Windows service, ...). When it isn't running, it says how and why.
 
 - explain: one port, PID, process name, file or container. "What is on port 3000?", "why is this running?", "why did nginx stop?"
-- list: everything running, or everything that matches filters. "Which ports are open?" (listening: true), "is node running?", "what did this user leave running?"
-- down: what failed, crashed or was killed and is still down. "What is broken on this machine?", "did anything crash last night?"
+- list: everything running, or everything that matches filters. "Which ports are open?" (listening: true), "what did alice leave running?"
+- down: what failed, crashed or was killed and is still down. "What is broken on this machine?", "did anything crash last night?" With name: all of it that's down.
 
 Read Outcome first, then Report, witr's own JSON, whose $schema is the address of a description of every field. Source says what manages a process, Ancestry what started it. Warnings are signs that something is wrong; Notes are normal facts (running as root, listening on all interfaces), not problems. Clues are hints from a process's own environment, not proof. LastExit says how the run before this one ended.
 
@@ -131,8 +131,8 @@ func mcpTools() []mcp.Tool {
 			Name:  "down",
 			Title: "List what isn't running and why",
 			Description: "Lists what failed, crashed or was killed on this machine since it started and is still down, the last first: services, containers and programs, each with why. " +
-				"What somebody stopped on purpose, and a program that just exited, aren't in it: ask explain about one of those by name. " +
-				"The answer has an Outcome (listed, also when nothing is down, invalid_input or failed), sometimes Advice, and a Report: what witr down --json prints, with only the most telling lines of each LastOutput; explain has more of them.",
+				"What somebody stopped on purpose, and a program that just exited, aren't in it, unless name is given: then it has everything called that which isn't running, whatever the reason, also when something else of that name runs (Running). " +
+				"The answer has an Outcome (listed, also when nothing is down, not_found when nothing goes by a name, running or not, invalid_input or failed), sometimes Advice, and a Report: what witr down --json prints, with only the most telling lines of each LastOutput, and all of them for a single entry.",
 			InputSchema: argsSchema(downArguments),
 			Call: func(ctx context.Context, raw json.RawMessage) mcp.Answer {
 				return answerTool(ctx, raw, downArguments, mcpDown)
@@ -187,6 +187,8 @@ var listArgs = []toolArg{
 }
 
 var downArguments = []toolArg{
+	{name: "name", kind: argTexts, desc: "everything with these names, or parts of names, that isn't running, whatever the reason"},
+	{name: "exact", kind: argBool, desc: "match whole names instead of parts of them"},
 	{name: "since", kind: argText, desc: "only what ended within a time (90m, 1h, 2d) or since one (2026-11-29 10:00); without it, since the machine started"},
 }
 
@@ -474,7 +476,7 @@ func nameAdvice(name string, report json.RawMessage) string {
 	case r.MatchedBy != "" && len(r.NotRunning) > 0: // missAdvice says more
 		return ""
 	case r.MatchedBy == target.Argument.String():
-		return fmt.Sprintf("No process is named %q: this one has it on its command line (MatchedArgument). Check that it's the one meant. If a service or container of that name is, it isn't running: down says why, if it failed.", name)
+		return fmt.Sprintf("No process is named %q: this one has it on its command line (MatchedArgument). Check that it's the one meant. If a service or container of that name is, it isn't running: down with that name says why.", name)
 	case r.MatchedBy != "" && r.MatchedBy != target.IsName.String():
 		return fmt.Sprintf("No process is called exactly %q: MatchedBy says how this one fits. Check that it's the one meant.", name)
 	case r.MatchedBy == "" && len(r.Matches) == 0 && len(r.NearMatches) > 0:
@@ -489,6 +491,7 @@ func missAdvice(report json.RawMessage) string {
 	var advice []string
 	var r struct {
 		Error      string
+		MatchedBy  string
 		Matches    []json.RawMessage
 		NotRunning []json.RawMessage
 	}
@@ -496,7 +499,11 @@ func missAdvice(report json.RawMessage) string {
 	switch {
 	case len(r.NotRunning) == 0:
 	case r.Error == "" || len(r.Matches) > 0:
-		advice = append(advice, "Nothing that runs is called exactly that, but what NotRunning has is, and it failed: it's likely the one meant. Tell the user why from its Chain, whose steps go from the cause to the end. What runs only fits the name (MatchedBy).")
+		if r.MatchedBy == target.IsName.String() {
+			advice = append(advice, "It runs, but what NotRunning has goes by that name too, and failed: if the user asks why something failed, that is the one meant. down with the name explains it in full.")
+			break
+		}
+		advice = append(advice, "Nothing that runs is called exactly that, but what NotRunning has goes by that name, and it failed: it's likely the one meant. down with the name explains it in full. What runs only fits the name (MatchedBy).")
 	default:
 		advice = append(advice, "It isn't running. NotRunning has what the system knows of it, the best match first: check that its Name is the one meant, and tell the user why from its Chain, whose steps go from the cause to the end.")
 	}
@@ -530,7 +537,7 @@ func onlyInCommandLines(names []string, listed []target.Candidate) string {
 	if len(only) == 0 {
 		return ""
 	}
-	return "No process is named " + strings.Join(only, " or ") + ": what was found only has it on its command line. exact: true finds only whole names and arguments. If a service of that name is meant, it isn't running: down says why, if it failed."
+	return "No process is named " + strings.Join(only, " or ") + ": what was found only has it on its command line. exact: true finds only whole names and arguments. If a service of that name is meant, it isn't running: down with that name says why."
 }
 
 var (
@@ -862,12 +869,26 @@ func mcpDown(args toolArgs) toolAnswer {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&bytes.Buffer{})
-	err := cmd.Flags().Set("json", "true")
-	for _, v := range args["since"] {
-		err = errors.Join(err, cmd.Flags().Set("since", v))
+	words := []string{"down"}
+	var err error
+	set := func(flag, value string) {
+		err = errors.Join(err, cmd.Flags().Set(flag, value))
+		words = append(words, flagWords(cmd, flag, value)...)
 	}
+	for _, v := range args["since"] {
+		set("since", v)
+	}
+	if args.on("exact") {
+		set("exact", "true")
+	}
+	names := args["name"]
+	if len(names) > 0 {
+		words = append(append(words, "--"), names...)
+	}
+	standsFor(cmd, "down", words)
+	err = errors.Join(err, cmd.Flags().Set("json", "true"))
 	if err == nil {
-		err = runDown(cmd, nil) // also when something is down, after printing it
+		err = runDown(cmd, names) // also when something is down, after printing it
 	}
 	var ece *exitCodeError
 	if errors.As(err, &ece) && ece.code == ExitInvalidInput {
@@ -878,6 +899,14 @@ func mcpDown(args toolArgs) toolAnswer {
 	}
 	answer := toolAnswer{Outcome: outcomeListed}
 	answer.Report, answer.Advice = fitDown(shorten(out.Bytes(), false), maxReport)
+	if ece != nil && ece.code == ExitNotFound {
+		answer.Outcome = outcomeNotFound
+		answer.advise("Nothing on record has a name in Errors, running or not, as far as witr could read. It may be spelled differently: list shows what is running, down without a name what failed.")
+	}
+	if bytes.Contains(answer.Report, []byte(`"Running":[{`)) {
+		answer.advise("Running has what runs under the name: explain says why it does.")
+	}
+	answer.advise(missAdvice(answer.Report))
 	return answer
 }
 
@@ -885,17 +914,25 @@ func mcpDown(args toolArgs) toolAnswer {
 const downLines = 5
 
 // fitDown shortens the report on what is down to limit, and says what it may
-// be missing: each last output keeps the lines that say the most, and of too
-// many entries those that ended last stay.
+// be missing: each last output keeps the lines that say the most, unless it is
+// the only one, and of too many entries those at the top stay.
 func fitDown(report json.RawMessage, limit int) (short json.RawMessage, advice string) {
 	var r model.DownReport
 	if json.Unmarshal(report, &r) != nil {
 		return report, ""
 	}
-	if len(r.Notes) > 0 {
-		advice = "Notes say what this list may be missing: tell the user."
+	if i := slices.Index(r.Notes, ending.FirstInFull); i >= 0 { // the tool has no --verbose
+		r.Notes = slices.Delete(r.Notes, i, i+1)
+		advice = fmt.Sprintf("Only the first %d of Down have all their details: for another's, ask for it by its whole name. ", ending.MaxFull)
 	}
+	if len(r.Notes) > 0 {
+		advice += "Notes say what this list may be missing: tell the user."
+	}
+	advice = strings.TrimSpace(advice)
 	for i := range r.Down {
+		if len(r.Down) == 1 && len(r.Names) > 0 {
+			break
+		}
 		r.Down[i].LastOutput, _ = ending.KeyLines(r.Down[i].LastOutput, downLines)
 	}
 	whole := func() json.RawMessage {
@@ -913,7 +950,11 @@ func fitDown(report json.RawMessage, limit int) (short json.RawMessage, advice s
 		r.Down = r.Down[:last]
 	}
 	if len(r.Down) < all {
-		advice = strings.TrimSpace(fmt.Sprintf("Down has only the %d of %d that ended last: for fewer, give since. ", len(r.Down), all) + advice)
+		which, fewer := "ended last", "since"
+		if len(r.Names) > 0 {
+			which, fewer = "say the most", "since or a longer name"
+		}
+		advice = strings.TrimSpace(fmt.Sprintf("Down has only the %d of %d that %s: for fewer, give %s. ", len(r.Down), all, which, fewer) + advice)
 	}
 	return whole(), advice
 }

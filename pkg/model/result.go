@@ -12,8 +12,9 @@ type ProcessMatch struct {
 	SharesSocket bool `json:",omitempty"`
 }
 
-// NearMatch is a process a name fits less closely than the one explained, or
-// in a failed lookup, not closely enough to explain it.
+// NearMatch is a process a name fits less closely than the one explained, in a
+// failed lookup not closely enough to explain it, or in witr down one that runs
+// under the name asked for.
 type NearMatch struct {
 	PID     int
 	Command string // its name; "unknown" when witr can't read it
@@ -73,8 +74,9 @@ type Result struct {
 	// NearMatches lists the programs the name fits less closely.
 	NearMatches []NearMatch `json:",omitempty"`
 
-	// NotRunning are the services and containers that are called exactly what
-	// was looked up and failed, when the process shown isn't called that.
+	// NotRunning are the services that go by the name looked up and failed,
+	// though the process shown runs, and the containers when the name is only
+	// an argument of that process.
 	NotRunning []Ending `json:",omitempty"`
 
 	// Suggestions are what else the name may have been meant as, when it is

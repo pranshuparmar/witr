@@ -163,7 +163,7 @@ func systemEndings(s search) results {
 		if brew {
 			e.Chain = []model.EndStep{happened("Homebrew has it as a service that isn't loaded")}
 		}
-		r.found = append(r.found, found{Ending: e, match: match, loaded: j.state.Loaded && !j.disabled, other: other, more: func(e *model.Ending) { jobDetails(e, info, plist, brew) }})
+		r.found = append(r.found, found{Ending: e, match: match, loaded: j.state.Loaded && !j.disabled, other: other, domain: domain, more: func(e *model.Ending) { jobDetails(e, info, plist, brew) }})
 	}
 
 	wanted := func(label, program string, pid int, ended time.Time) int {
@@ -172,6 +172,9 @@ func systemEndings(s search) results {
 				return matchExact
 			}
 			return matchNone
+		}
+		if s.only != nil && !slices.Contains(s.only, launchd.CleanLabel(label)) {
+			return matchNone // launchd takes some milliseconds to tell of each
 		}
 		return s.matches(s.jobNames(label, program)...)
 	}
@@ -270,10 +273,11 @@ func systemEndings(s search) results {
 		}
 		r.found = ownLabelFirst(r.found, s.name)
 	}
+	sayWhose(r.found, launchd.UserDomains(), procpkg.UserName)
 
 	var now running
 	since := func(crash) bool { return false }
-	if s.everything() && len(crashes)+len(kills) > 0 {
+	if (s.everything() || s.beside) && len(crashes)+len(kills) > 0 {
 		list, _ := procpkg.ListProcesses()
 		now = runningNow(list)
 		since = newJobsSince(loaded, jobs, entries).over

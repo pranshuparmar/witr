@@ -124,6 +124,20 @@ for (const name of ['all', 'skill', 'mcp', 'completion', 'help']) {
   check(`witr -- ${name}`, golden.output.replaceAll('nosuchname', name), r.output, golden.exit, r.exit, r.action);
 }
 
+// The page's clock moves on while an answer is made, and the pinned one doesn't:
+// what witr says may not depend on it.
+for (const c of meta.cases.filter((x) => x.kind !== 'usage')) {
+  const at = Math.floor(NOW / 1000) * 1000;
+  const pinned = shell(c.world);
+  pinned.engine.setNow(() => at);
+  const moving = shell(c.world);
+  let looks = 0;
+  moving.engine.setNow(() => at + looks++ / 100);
+  const want = pinned.exec(c.line);
+  const r = moving.exec(c.line);
+  check(`${c.line} while the clock moves`, want.output, r.output, want.exit, r.exit);
+}
+
 console.log(`\n${failed === 0 ? '✓' : '✗'} fixtures: ${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
 

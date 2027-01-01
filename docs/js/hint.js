@@ -280,10 +280,10 @@ const isExact = (l) => isOn(l, 'exact');
 
 // explainsEnded mirrors hint.Line.explainsEnded: whether what l runs says why
 // something isn't running.
-const explainsEnded = (l) => l.command === '' && !['tree', 'env', 'warnings', 'interactive'].some((name) => isOn(l, name));
+const explainsEnded = (l) => l.command === 'down' || l.command === '' && !['tree', 'env', 'warnings', 'interactive'].some((name) => isOn(l, name));
 
 // containersOf mirrors hint.Line.containers, and idleOf hint.Line.idle.
-const containersOf = (l, sys) => sys.containers().filter((c) => !c.down || explainsEnded(l));
+const containersOf = (l, sys) => sys.containers().filter((c) => (c.down ? explainsEnded(l) : l.command !== 'down'));
 const idleOf = (l, sys, alike) => (explainsEnded(l) ? sys.idle(alike) : []);
 
 // isOn mirrors hint.Line.on: whether l has a flag that takes no value.
@@ -409,6 +409,16 @@ function valid(l, c, skip) {
   return l.args.slice(0, optionsEnd(l)).every((arg, i) => i === skip || !isOption(arg) || readOption(c, arg) !== null);
 }
 
+// itself mirrors hint.Line.itself: l asked of witr rather than of the command it
+// starts with, or null when witr doesn't take all of it.
+function itself(l, skip) {
+  const line = { ...l, args: replaced(l, 0, 1), command: '' };
+  return valid(line, commandOf(l, ''), skip) ? line : null;
+}
+
+// apart mirrors hint.Command.apart: the commands that aren't about what runs.
+const apart = (c) => !['', 'all'].includes(c.name);
+
 // ---- what a target may have meant (hint.go) -------------------------------
 
 const TYPE_WORDS = { pid: 'pid', port: 'port', file: 'file', container: 'container', process: '', name: '', service: '' };
@@ -473,8 +483,15 @@ function failedName(l, given, value, sys) {
   }
   l = only(l, 'name', given);
   const n = atoi(value);
-  if (n !== null) return number(l, given, n, sys);
   const port = address(value, sys);
+  if (l.command === 'down') { // which takes nothing but names
+    const line = itself(l, -1);
+    if (n !== null || port !== null) return line ? failedName(line, given, value, sys) : [];
+    const up = sys.containers().find((c) => !c.down && c.name.toLowerCase() === value.toLowerCase());
+    if (line && up) return [hint(say(line, 'name', given, '--container', up.name), containerText(up))]; // it isn't down
+    return similarNames(l, 'name', given, value, sys, containersOf(l, sys));
+  }
+  if (n !== null) return number(l, given, n, sys);
   if (port !== null) return portHint(l, 'name', given, port, sys);
   const kind = sys.pathKind(value);
   if (kind === 'file' || (kind !== '' && /[/\\]/.test(value))) return [hint(say(l, 'name', given, '--file', value), `that ${kind} exists`)];
@@ -508,6 +525,10 @@ function typeWord(l, i, sys) {
   if (!isTypeWord(l, i)) return null;
   const flag = typeOf(l.args[i]);
   const next = l.args[i + 1];
+  if (l.command === 'down' && flag !== '') { // which has no such option
+    const line = itself(l, i - 1);
+    return line ? typeWord(line, i - 1, sys) : [];
+  }
   if (flag === '') {
     l = { ...l, args: replaced(l, i, 1) };
     return [hint(say(l, 'name', next, ...asName(l, next)))];
@@ -563,17 +584,18 @@ function commandHint(l, at) {
   return c ? [hint([c.name, ...replaced(l, at, 1)], c.short)] : [];
 }
 
-// nearCommand mirrors hint.nearCommand: a command that takes no names has to be
-// as near as a name does.
+// nearCommand mirrors hint.nearCommand: a command that isn't about what runs has
+// to be as near as a name does.
 function nearCommand(word, c) {
   if (word.length >= 3 && c.name.startsWith(word)) return true;
-  return (c.noNames ? misspelt : near)(word, c.name) > 0 || (c.name === 'all' && ['al', 'ls', 'ps', 'list'].includes(word));
+  return (apart(c) ? misspelt : near)(word, c.name) > 0 || (c.name === 'all' && ['al', 'ls', 'ps', 'list'].includes(word));
 }
 
 const NOT_RUNNING = "that service isn't running";
 
 // similarNames mirrors hint.similarNames: the closest names among those of what
-// runs, the services that don't, and the containers.
+// runs, the services that don't, and the containers, or for witr down what runs
+// last.
 function similarNames(l, typ, given, value, sys, containers) {
   const found = new Map();
   const add = (name, distance, args, why) => {
@@ -581,17 +603,22 @@ function similarNames(l, typ, given, value, sys, containers) {
     if (!found.has(key)) found.set(key, { distance, hint: hint(say(l, typ, given, ...args), why) });
   };
   const query = value.toLowerCase();
-  const { candidates, skip } = sys.processes();
-  for (const like of similar(value, candidates, skip, sys.services, wayOf(l))) {
-    let why = howMany(like);
-    if (like.pids.length === 1) why = `${processName(candidates, like.pids[0])} ${like.service ? 'runs as that service' : 'is running'}`;
-    add(like.name, like.distance, asName(l, like.name), why);
-  }
+  const running = () => {
+    const { candidates, skip } = sys.processes();
+    for (const like of similar(value, candidates, skip, sys.services, wayOf(l))) {
+      let why = howMany(like);
+      if (like.pids.length === 1) why = `${processName(candidates, like.pids[0])} ${like.service ? 'runs as that service' : 'is running'}`;
+      add(like.name, like.distance, asName(l, like.name), why);
+    }
+  };
+  const down = l.command === 'down';
+  if (!down) running();
   for (const name of idleOf(l, sys, (n) => misspeltService(query, n.toLowerCase()) > 0)) add(name, misspeltService(query, name.toLowerCase()), asName(l, name), NOT_RUNNING);
   for (const c of containers) {
     const d = misspelt(query, c.name.toLowerCase());
-    if (d > 0) add(c.name, d, ['--container', c.name], containerText(c));
+    if (d > 0) add(c.name, d, down ? asName(l, c.name) : ['--container', c.name], containerText(c));
   }
+  if (down) running();
   const closest = Math.min(...[...found.values()].map((f) => f.distance));
   return [...found.values()].filter((f) => f.distance === closest).map((f) => f.hint);
 }
@@ -715,7 +742,7 @@ function otherCommand(l, at, given, flag, value) {
   let found = null;
   for (const c of l.commands) {
     const f = c.name !== l.command && flagOf(c, flag);
-    if (!f || (cmd.noNames && (c.name !== '' || !isTarget(f)))) continue;
+    if (!f || (apart(cmd) && (c.name !== '' || !isTarget(f)))) continue;
     const moved = { ...l, args: [...l.args] };
     if (flag !== given) moved.args[at] = `--${flag}${value}`;
     if (l.command !== '') {

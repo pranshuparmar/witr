@@ -14,20 +14,24 @@ import (
 	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/internal/output"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
 
 var downCmd = &cobra.Command{
-	Use:   "down",
+	Use:   "down [name...]",
 	Short: "Explain what isn't running: what failed, crashed or was killed",
 	Long: "witr down lists what ended since the system started without anyone asking for it, and isn't running now: " +
 		"services that failed, programs that crashed or were killed, containers that exited with an error. " +
-		"For each it says why, from what the system has on record. witr <name> explains one of them in full.",
-	Args:    downArgs,
-	Example: downExamples,
-	RunE:    runDown,
+		"For each it says why, from what the system has on record.\n\n" +
+		"With a name it explains in full everything of that name that isn't running, also when something else of that name runs, " +
+		"and also what was stopped on purpose or never started.",
+	Args:              cobra.ArbitraryArgs,
+	ValidArgsFunction: cobra.NoFileCompletions,
+	Example:           downExamples,
+	RunE:              runDown,
 }
 
 const downExamples = `
@@ -40,42 +44,19 @@ const downExamples = `
   # One line each
   witr down --short
 
-  # Why one of them isn't running, in full
-  witr nginx
+  # Everything called certbot that isn't running, in full
+  witr down certbot
 `
 
 func addDownFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
+	f.BoolP("exact", "x", false, "match whole names only")
 	f.String("since", "", "only what ended at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)")
 	f.BoolP("short", "s", false, "show one line each")
 	f.Bool("json", false, "show result as JSON")
 	f.Bool("no-color", false, "disable colorized output")
 	f.Bool("force-color", false, "colorize output even in a pipe or a file")
-	f.Bool("verbose", false, "show more of each program's last output")
-}
-
-// downArgs takes no names: the main command explains one thing that isn't
-// running.
-func downArgs(cmd *cobra.Command, args []string) error {
-	if len(args) == 0 {
-		return nil
-	}
-	return downFailed(cmd, fmt.Errorf("witr down takes no names; run witr %s for why it isn't running", namesAsTyped(cmd.Root(), args)))
-}
-
-// namesAsTyped is how names are typed after witr, so that none is taken for a
-// command of its own or for an option.
-func namesAsTyped(root *cobra.Command, names []string) string {
-	words := make([]string, len(names))
-	dashes := slices.ContainsFunc(root.Commands(), func(c *cobra.Command) bool { return c.Name() == names[0] || c.HasAlias(names[0]) })
-	for i, n := range names {
-		words[i] = output.ShellQuote(n)
-		dashes = dashes || strings.HasPrefix(n, "-")
-	}
-	if dashes {
-		words = append([]string{"--"}, words...)
-	}
-	return strings.Join(words, " ")
+	f.Bool("verbose", false, "show more of each program's last output, and with a name every match in full")
 }
 
 // downFailed ends a run whose command line witr can't use. With --json,
@@ -113,11 +94,16 @@ func downFlagError(cmd *cobra.Command, err error) error {
 	return withExitCode(ExitInvalidInput, err)
 }
 
-// findDown is ending.Down; a variable for tests.
-var findDown = ending.Down
+// findDown is ending.Down, and findDownNamed ending.DownNamed; variables for
+// tests.
+var (
+	findDown      = ending.Down
+	findDownNamed = ending.DownNamed
+)
 
-func runDown(cmd *cobra.Command, _ []string) error {
+func runDown(cmd *cobra.Command, names []string) error {
 	flags := appFlags{
+		exact:      boolFlag(cmd, "exact"),
 		short:      boolFlag(cmd, "short"),
 		json:       boolFlag(cmd, "json"),
 		noColor:    boolFlag(cmd, "no-color"),
@@ -126,6 +112,11 @@ func runDown(cmd *cobra.Command, _ []string) error {
 	}
 	if err := setUpColor(cmd); err != nil {
 		return downFailed(cmd, err)
+	}
+	for _, name := range names {
+		if err := target.Validate(model.Target{Type: model.TargetName, Value: name}); err != nil {
+			return downFailed(cmd, err)
+		}
 	}
 	report := model.DownReport{CapturedAt: time.Now(), Version: version, BootedAt: ending.BootTime()}
 	report.Hostname, _ = os.Hostname()
@@ -136,10 +127,16 @@ func runDown(cmd *cobra.Command, _ []string) error {
 			return downFailed(cmd, err)
 		}
 		report.Since = since
+	} else if len(names) > 0 {
+		report.Since = time.Time{} // whenever it ended
 	}
 
 	end := batch.Begin()
 	defer end()
+	defer procpkg.Question()()
+	if len(names) > 0 {
+		return explainDown(cmd, report, names, flags)
+	}
 	found := findDown(report.Since)
 	report.Down, report.Notes = found.Endings, found.Notes
 	if report.BootedAt.Year() < 2001 { // a board without a clock starts in 1970
@@ -150,6 +147,69 @@ func runDown(cmd *cobra.Command, _ []string) error {
 		report.BootedAt = booted
 	}
 
+	return renderDown(cmd, report, flags)
+}
+
+// explainDown explains everything called what names asks for that isn't running.
+func explainDown(cmd *cobra.Command, report model.DownReport, names []string, flags appFlags) error {
+	report.Names = make([]string, len(names))
+	for i, name := range names {
+		report.Names[i] = strings.TrimSpace(name)
+	}
+	found, known := findDownNamed(report.Names, flags.exact, flags.verbose, report.Since)
+	report.Down, report.Notes = found.Endings, found.Notes
+	if flags.short && !flags.json { // its lines have no details
+		report.Notes = slices.DeleteFunc(slices.Clone(report.Notes), func(n string) bool { return n == ending.FirstInFull })
+	}
+	seen := map[int]bool{}
+	for i, name := range report.Names {
+		running := runningCalled(name, flags.exact)
+		if len(running) > 0 {
+			report.RunningNames = append(report.RunningNames, name)
+		}
+		for _, m := range running {
+			if !seen[m.PID] {
+				seen[m.PID] = true
+				report.Running = append(report.Running, m)
+			}
+		}
+		if known[i] || len(running) > 0 {
+			continue
+		}
+		t := model.Target{Type: model.TargetName, Value: names[i]}
+		report.Errors = append(report.Errors, model.SnapshotError{Target: &t, Suggestions: suggestions(cmd, t, ExitNotFound, len(names) > 1),
+			Error: target.NameNotFound(name).Error() + "; nothing on record of one that isn't running either"})
+	}
+	if len(names) == 1 && len(report.Errors) > 0 && !flags.json {
+		e := report.Errors[0]
+		err := errors.New(strings.Join(append([]string{e.Error}, report.Notes...), "\n\n"))
+		return withExitCode(ExitNotFound, withHints(err, e.Suggestions))
+	}
+	return renderDown(cmd, report, flags)
+}
+
+// runningCalled are the programs that run and that name fits by what they, or
+// their containers, are called, the closest only.
+func runningCalled(name string, exact bool) []model.NearMatch {
+	found, err := findName(name)
+	if err != nil {
+		return nil
+	}
+	found = slices.DeleteFunc(target.Answers(found), func(f target.Found) bool { return f.Fit == target.Argument || exact && f.Fit != target.IsName })
+	if len(found) == 0 {
+		return nil
+	}
+	best, _ := target.Closest(groupNamed(name, found))
+	for i, g := range best {
+		if g.Process.Command == "" { // a single match is found without reading it
+			best[i].Process.Command = describeMatch(g.Process.PID).Command
+		}
+	}
+	return nearMatches(stillRunning(best), true)
+}
+
+// renderDown prints the report, and ends the run with the exit code for it.
+func renderDown(cmd *cobra.Command, report model.DownReport, flags appFlags) error {
 	outw := cmd.OutOrStdout()
 	switch {
 	case flags.json:
@@ -162,11 +222,24 @@ func runDown(cmd *cobra.Command, _ []string) error {
 		for _, e := range report.Down {
 			output.RenderEndingShort(outw, e, useColor(flags, outw))
 		}
-		output.RenderDownNotes(cmd.ErrOrStderr(), report.Notes, useColor(flags, cmd.ErrOrStderr()))
+		// Apart from the lines, so that a script gets none when nothing is down.
+		errw := cmd.ErrOrStderr()
+		if len(report.Down) == 0 {
+			output.RenderNothingDown(errw, report, useColor(flags, errw))
+		} else {
+			output.RenderDownNotes(errw, report.Notes, useColor(flags, errw))
+		}
+		output.RenderNotKnown(errw, report.Errors, useColor(flags, errw))
+	case len(report.Names) > 0:
+		output.RenderDownNamed(outw, report, useColor(flags, outw), flags.verbose)
 	default:
 		output.RenderDown(outw, report, useColor(flags, outw), flags.verbose)
 	}
-	if len(report.Down) > 0 {
+	switch {
+	case len(report.Errors) > 0:
+		cmd.SilenceErrors = true
+		return withExitCode(ExitNotFound, errors.New("nothing goes by one of the names"))
+	case slices.ContainsFunc(report.Down, func(e model.Ending) bool { return e.State.Bad() }):
 		cmd.SilenceErrors = true
 		return withExitCode(ExitWarnings, errors.New("not everything is up"))
 	}

@@ -31,21 +31,51 @@ const lastOutputLines = 3
 
 // RenderEnding explains why the first of the report's endings isn't running,
 // and names the others.
-func RenderEnding(w io.Writer, target string, r ending.Report, color, verbose bool) {
+func RenderEnding(w io.Writer, t model.Target, r ending.Report, color, verbose bool) {
 	if len(r.Endings) == 0 {
 		return
 	}
 	p := NewPrinter(w)
 	c := endingPalette(color)
+	endingLine(p, c.blue, "Target", t.Value, c)
+	p.Println()
 	e := r.Endings[0]
-	line := func(col ansiString, label, value string) {
-		if value != "" {
-			p.Printf("%s%s%s%s: %s\n", col, ansiString(label), c.reset, ansiString(strings.Repeat(" ", max(12-len(label), 1))), value)
+	renderEnding(p, e, append(slices.Clone(e.Notes), r.Notes...), c, verbose)
+	if others := r.Endings[1:]; len(others) > 0 {
+		p.Printf("\n%sAlso Not Running%s :\n", c.blue, c.reset)
+		shown := others
+		if !verbose && len(others) > maxOthers {
+			shown = others[:maxOthers]
+		}
+		printEndings(p, shown, c)
+		if n := len(others) - len(shown); n > 0 {
+			p.Printf("  and %d more (--verbose lists them)\n", n)
+		}
+		if t.Type == model.TargetName {
+			p.Printf("  see %s\n", DownCommand(t.Value))
 		}
 	}
-	line(c.blue, "Target", target)
-	p.Println()
+}
 
+// printEndings names endings, one in a line.
+func printEndings(p Printer, list []model.Ending, c endingColors) {
+	for _, e := range list {
+		p.Printf("  %s%s [%s]%s ", c.bold, e.Name, string(e.State), c.reset)
+		printEndSteps(p, e.Chain, c)
+		p.Println()
+	}
+}
+
+// endingLine prints a line of a report, unless it has no value.
+func endingLine(p Printer, col ansiString, label, value string, c endingColors) {
+	if value != "" {
+		p.Printf("%s%s%s%s: %s\n", col, ansiString(label), c.reset, ansiString(strings.Repeat(" ", max(12-len(label), 1))), value)
+	}
+}
+
+// renderEnding explains in full why one thing isn't running.
+func renderEnding(p Printer, e model.Ending, notes []string, c endingColors, verbose bool) {
+	line := func(col ansiString, label, value string) { endingLine(p, col, label, value, c) }
 	p.Printf("%sNot Running%s : %s%s [%s]%s\n", c.blue, c.reset, c.bold, e.Name, string(e.State), c.reset)
 	line(c.blue, "Description", described(e))
 	line(c.blue, "User", e.User)
@@ -63,7 +93,9 @@ func RenderEnding(w io.Writer, target string, r ending.Report, color, verbose bo
 	printEndSteps(p, e.Chain, c)
 	p.Println()
 
-	p.Println()
+	if EndingSource(e)+e.File+startsText(e)+e.Logs+e.Report != "" {
+		p.Println()
+	}
 	line(c.cyan, "Source", EndingSource(e))
 	line(c.cyan, fileLabel(e.Type), e.File)
 	line(c.cyan, "Starts", startsText(e))
@@ -88,25 +120,9 @@ func RenderEnding(w io.Writer, target string, r ending.Report, color, verbose bo
 		}
 	}
 
-	notes := append(append([]string{}, e.Notes...), r.Notes...)
 	if len(notes) > 0 {
 		p.Println()
 		line(c.yellow, "Notes", strings.Join(notes, ", "))
-	}
-	if others := r.Endings[1:]; len(others) > 0 {
-		p.Printf("\n%sAlso Not Running%s :\n", c.blue, c.reset)
-		shown := others
-		if !verbose && len(others) > maxOthers {
-			shown = others[:maxOthers]
-		}
-		for _, o := range shown {
-			p.Printf("  %s%s [%s]%s ", c.bold, o.Name, string(o.State), c.reset)
-			printEndSteps(p, o.Chain, c)
-			p.Println()
-		}
-		if n := len(others) - len(shown); n > 0 {
-			p.Printf("  and %d more (--verbose lists them)\n", n)
-		}
 	}
 }
 
@@ -249,10 +265,6 @@ func RenderDown(w io.Writer, r model.DownReport, color, verbose bool) {
 	p := NewPrinter(w)
 	c := endingPalette(color)
 	p.Printf("%sDown%s        : %s · %s\n", c.blue, c.reset, r.Hostname, r.CapturedAt.Local().Format("Mon 2006-01-02 15:04:05 -07:00"))
-	since := "since the system started"
-	if !r.Since.Equal(r.BootedAt) {
-		since = "since " + r.Since.Local().Format("Mon 2006-01-02 15:04:05")
-	}
 	for _, e := range r.Down {
 		p.Println()
 		p.Printf("%s%s [%s]%s", c.bold, e.Name, string(e.State), c.reset)
@@ -290,13 +302,140 @@ func RenderDown(w io.Writer, r model.DownReport, color, verbose bool) {
 		}
 	}
 	p.Println()
-	if len(r.Down) == 0 && len(r.Notes) > 0 {
-		p.Printf("As far as witr could read, nothing has failed, crashed or been killed %s and stayed down.\n", since)
-	} else if len(r.Down) == 0 {
-		p.Printf("Nothing has failed, crashed or been killed %s and stayed down.\n", since)
-	} else {
-		p.Printf("%sTotal%s       : %d down %s\n", c.blue, c.reset, len(r.Down), since)
+	if len(r.Down) == 0 {
+		RenderNothingDown(w, r, color)
+		return
 	}
+	p.Printf("%sTotal%s       : %d down %s\n", c.blue, c.reset, len(r.Down), downSince(r))
+	RenderDownNotes(w, r.Notes, color)
+}
+
+// RenderDownNamed explains everything of the names asked for that isn't running,
+// the first of them in full, and says what runs under those names.
+func RenderDownNamed(w io.Writer, r model.DownReport, color, verbose bool) {
+	p := NewPrinter(w)
+	c := endingPalette(color)
+	p.Printf("%sDown%s        : %s · %s\n\n", c.blue, c.reset, r.Hostname, r.CapturedAt.Local().Format("Mon 2006-01-02 15:04:05 -07:00"))
+	if len(r.Down) == 0 {
+		RenderNothingDown(w, r, color)
+		RenderNotKnown(w, r.Errors, color)
+		return
+	}
+	full, rest := r.Down, []model.Ending(nil)
+	if !verbose && len(full) > ending.MaxFull {
+		full, rest = full[:ending.MaxFull], full[ending.MaxFull:]
+	}
+	for _, e := range full {
+		if len(r.Down) > 1 {
+			p.Printf("%s----- [%s] -----%s\n", c.cyan, e.Name, c.reset)
+		}
+		renderEnding(p, e, e.Notes, c, verbose)
+		p.Println()
+	}
+	if len(rest) > 0 {
+		p.Printf("%sAlso Not Running%s :\n", c.blue, c.reset)
+		printEndings(p, rest, c)
+		p.Println()
+	}
+	if len(r.Down) > 1 {
+		p.Printf("%sTotal%s       : %d not running (%s)\n", c.blue, c.reset, len(r.Down), countStates(r.Down))
+	}
+	printRunning(p, r, c)
+	RenderNotKnown(w, r.Errors, color)
+	RenderDownNotes(w, r.Notes, color)
+}
+
+// countStates says how many of list are in each state: "2 failed, 1 stopped".
+func countStates(list []model.Ending) string {
+	var order []model.EndState
+	count := map[model.EndState]int{}
+	for _, e := range list {
+		if count[e.State]++; count[e.State] == 1 {
+			order = append(order, e.State)
+		}
+	}
+	parts := make([]string, len(order))
+	for i, s := range order {
+		parts[i] = fmt.Sprintf("%d %s", count[s], s)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// printRunning names what runs under the names asked for, and how to see it.
+func printRunning(p Printer, r model.DownReport, c endingColors) {
+	if len(r.Running) == 0 {
+		return
+	}
+	var list []string
+	for _, m := range r.Running[:min(len(r.Running), maxOthers)] {
+		list = append(list, fmt.Sprintf("%s (pid %d)", m.Command, m.PID))
+	}
+	named := strings.Join(list, ", ")
+	if n := len(r.Running) - maxOthers; n > 0 {
+		named += fmt.Sprintf(" and %d more", n)
+	}
+	p.Printf("%sRunning%s     : %s, see %s\n", c.blue, c.reset, named, LookupCommand(r.RunningNames...))
+}
+
+// commands are witr's own: a process of that name is looked up with
+// witr -- <name>.
+var commands = []string{"all", "down", "skill", "mcp", "completion", "help"}
+
+// LookupCommand is how names are looked up, so that none is taken for an option
+// or for one of witr's commands: "witr nginx", "witr -- all".
+func LookupCommand(names ...string) string {
+	return withNames("witr", names, len(names) > 0 && slices.Contains(commands, names[0]))
+}
+
+// DownCommand is how what isn't running of names is looked up.
+func DownCommand(names ...string) string { return withNames("witr down", names, false) }
+
+func withNames(command string, names []string, dashes bool) string {
+	words := []string{command}
+	for _, n := range names {
+		words = append(words, ShellQuote(n))
+		dashes = dashes || strings.HasPrefix(n, "-")
+	}
+	if dashes {
+		words = slices.Insert(words, 1, "--")
+	}
+	return strings.Join(words, " ")
+}
+
+// RenderNotKnown names what was asked for that nothing goes by.
+func RenderNotKnown(w io.Writer, errs []model.SnapshotError, color bool) {
+	red, reset := ansiString(""), ansiString("")
+	if color {
+		red, reset = ColorRed, ColorReset
+	}
+	renderSnapshotErrors(NewPrinter(w), "Not found", errs, red, reset)
+}
+
+// downSince is from when on a report tells what ended.
+func downSince(r model.DownReport) string {
+	if r.Since.Equal(r.BootedAt) {
+		return "since the system started"
+	}
+	return "since " + r.Since.Local().Format("Mon 2006-01-02 15:04:05")
+}
+
+// RenderNothingDown says that nothing is down, or nothing of the names asked
+// for, which of them run, and what that may be missing.
+func RenderNothingDown(w io.Writer, r model.DownReport, color bool) {
+	p := NewPrinter(w)
+	nothing := "Nothing"
+	if len(r.Notes) > 0 {
+		nothing = "As far as witr could read, nothing"
+	}
+	switch {
+	case len(r.Names) == 0:
+		p.Printf("%s has failed, crashed or been killed %s and stayed down.\n", nothing, downSince(r))
+	case r.Since.IsZero():
+		p.Printf("%s called %s is down.\n", nothing, strings.Join(r.Names, " or "))
+	default:
+		p.Printf("%s called %s has ended %s and stayed down.\n", nothing, strings.Join(r.Names, " or "), downSince(r))
+	}
+	printRunning(p, r, endingPalette(color))
 	RenderDownNotes(w, r.Notes, color)
 }
 
@@ -332,9 +471,12 @@ func renderLastExit(p Printer, e *model.Ending, color bool) {
 	}
 }
 
-// printNotRunning names what is called what was looked up and failed, where
-// the process shown isn't called that.
-func printNotRunning(p Printer, failed []model.Ending, color bool) {
+// printNotRunning names what goes by name, which was looked up, and failed,
+// beside what runs, and the command that explains it.
+func printNotRunning(p Printer, name string, failed []model.Ending, color bool) {
+	if len(failed) == 0 {
+		return
+	}
 	c := endingPalette(color)
 	for _, e := range failed[:min(len(failed), maxOthers)] {
 		p.Printf("%sNot Running%s : %s%s [%s]%s ", c.blue, c.reset, c.bold, e.Name, string(e.State), c.reset)
@@ -343,6 +485,7 @@ func printNotRunning(p Printer, failed []model.Ending, color bool) {
 	if n := len(failed) - maxOthers; n > 0 {
 		p.Printf("              and %d more\n", n)
 	}
+	p.Printf("              see %s\n", DownCommand(name))
 }
 
 // printEnd prints how something ended, on the rest of a report's line, and

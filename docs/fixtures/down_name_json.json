@@ -1,0 +1,47 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/down.json",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
+  "Hostname": "webbox",
+  "Version": "v0.6.0",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
+  "Names": [
+    "certbot"
+  ],
+  "Down": [
+    {
+      "Type": "systemd",
+      "Name": "certbot.service",
+      "Description": "Certbot",
+      "File": "/lib/systemd/system/certbot.service",
+      "State": "failed",
+      "Chain": [
+        {
+          "Program": "nginx",
+          "PID": 1201,
+          "What": "holds port 80"
+        },
+        {
+          "Program": "certbot",
+          "PID": 21877,
+          "What": "exited with code 1"
+        }
+      ],
+      "PID": 21877,
+      "Command": "certbot",
+      "Cmdline": "/usr/bin/python3 /usr/bin/certbot -q renew --no-random-sleep-on-renew",
+      "StartedAt": "2026-12-23T05:12:36.217Z",
+      "EndedAt": "2026-12-23T05:12:39.63Z",
+      "ExitCode": 1,
+      "LastOutput": [
+        "Failed to renew certificate webbox.example.com with error: Could not bind TCP port 80 because it is already in use by another process on this system (such as a web server). Please stop the program in question and then try again.",
+        "All renewals failed. The following certificates could not be renewed:",
+        "  /etc/letsencrypt/live/webbox.example.com/fullchain.pem (failure)",
+        "1 renew failure(s), 0 parse failure(s)"
+      ],
+      "Starts": [
+        "on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h"
+      ],
+      "Logs": "journalctl -u certbot.service"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+[38;5;67mDown[0m        : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+[38;5;67mNot Running[0m : [1mexpense-manager-worker-1 [killed][0m
+[38;5;67mDescription[0m : expense-manager-worker:1.4.2
+[38;5;67mCommand[0m     : celery -A app.tasks worker --concurrency 4
+[38;5;134mStarted[0m     : 5 days ago (Fri 2026-12-18 10:52:49 +00:00)
+[38;5;134mEnded[0m       : 2 hours ago (Wed 2026-12-23 08:39:43 +00:00), after 4 days
+
+[38;5;134mWhy It Isn't Running[0m :
+  it went over its memory limit of 256 MB[0m [38;5;134m→[0m the kernel [1mkilled celery[0m
+
+[38;5;31mSource[0m      : expense-manager-worker-1 (docker)
+[38;5;31mCompose File[0m : /srv/expense-manager/docker-compose.yml
+[38;5;31mStarts[0m      : by hand: docker start expense-manager-worker-1
+[38;5;31mLogs[0m        : docker logs expense-manager-worker-1
+
+[38;5;31mLast Output[0m :
+  [INFO/MainProcess] Task app.tasks.export_year[5d0c] received
+  [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+

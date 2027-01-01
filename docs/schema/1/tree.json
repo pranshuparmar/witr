@@ -57,7 +57,7 @@
   ],
   "$defs": {
     "NearMatch": {
-      "description": "NearMatch is a process a name fits less closely than the one explained, or in a failed lookup, not closely enough to explain it.",
+      "description": "NearMatch is a process a name fits less closely than the one explained, in a failed lookup not closely enough to explain it, or in witr down one that runs under the name asked for.",
       "type": "object",
       "properties": {
         "PID": {

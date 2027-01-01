@@ -54,6 +54,7 @@ const jobLog = `2026-12-24 10:00:00.000000 (gui/501/com.example.web [100]) <Noti
 2026-12-24 10:00:25.000000 (gui/501/com.example.busy.E85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F [121]) <Notice>: Successfully spawned logind[121] because ipc (socket)
 2026-12-24 10:00:26.000000 (gui/501/com.example.busy.E85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F [121]) <Notice>: exited due to SIGKILL | sent by zsh[90], ran for 1000ms
 2026-12-24 10:00:27.000000 (gui/501/com.example.busy.F85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F [122]) <Notice>: Successfully spawned logind[122] because ipc (socket)
+2026-12-24 10:00:28.000000 (gui/501/com.example.first.E85B4AA5-57B6-4F6E-9D0A-3C1B2A4D5E6F [123]) <Notice>: Successfully spawned logind[123] because ipc (socket)
 `
 
 func TestJobEndings(t *testing.T) {
@@ -179,6 +180,7 @@ func TestJobEndings(t *testing.T) {
 	for name, j := range map[string]job{
 		"with a process":            {label: "x", state: launchd.JobState{Loaded: true, PID: 5}},
 		"with a connection":         {label: "com.example.busy", booted: booted, state: loaded, history: jobs["gui/501/com.example.busy"]},
+		"with its first connection": {label: "com.example.first", booted: booted, state: loaded, history: jobs["gui/501/com.example.first"]},
 		"running, not listed as so": {label: "com.example.up", booted: booted, history: jobs["gui/501/com.example.up"]},
 	} {
 		if e, ok := j.ending(); ok {
@@ -434,6 +436,50 @@ func TestLastPart(t *testing.T) {
 	}
 	if s := (search{name: "mysql@8.4", exact: true}); s.matches(lastPart("sh.brew.mysql@8.4")) != matchExact {
 		t.Error("--exact mysql@8.4 doesn't find sh.brew.mysql@8.4")
+	}
+}
+
+// A Homebrew service is called by its formula or by its whole label: the label's
+// prefix is the same for all of them.
+func TestBrewPrefixIsNoName(t *testing.T) {
+	for _, label := range []string{"sh.brew.redis", "homebrew.mxcl.redis"} {
+		for name, want := range map[string]int{"redis": matchExact, label: matchExact, "brew": matchNone, "sh": matchNone, "homebrew": matchNone, "mxcl": matchNone, "sh.brew": matchNone} {
+			s := search{name: name}
+			if got := s.matches(s.jobNames(label, "redis-server")...); got != want {
+				t.Errorf("%s as %s: %d, want %d", label, name, got, want)
+			}
+		}
+	}
+	if s := (search{name: "brew"}); s.matches("com.example.brew") != matchExact && s.matches("com.example.brew") != matchWord {
+		t.Error("another's job called brew isn't found")
+	}
+}
+
+// Whose job it is comes with one of another user's, and with those that share a
+// label.
+func TestSayWhose(t *testing.T) {
+	own := []string{"gui/501", "user/501", "system"}
+	for _, tc := range []struct{ name, domain, want string }{
+		{"a", "gui/501", ""},
+		{"b", "system", ""},
+		{"c", "user/89", "It's a job of the user u89 (user/89)"},
+		{"d", "pid/77", ""},
+		{"e", "user/x", ""},
+		{"twice", "system", "It's the system's job (system)"},
+		{"twice", "gui/89", "It's a job of the user u89 (gui/89)"},
+		{"f", "", ""}, // a crash of a program called f
+		{"f", "gui/501", ""},
+	} {
+		all := []found{{Ending: model.Ending{Name: tc.name}, domain: tc.domain}}
+		if tc.name == "twice" {
+			all = append(all, found{Ending: model.Ending{Name: tc.name}, domain: "user/501"})
+		} else if tc.name == "f" {
+			all = append(all, found{Ending: model.Ending{Name: tc.name}})
+		}
+		sayWhose(all, own, func(uid uint32) string { return fmt.Sprint("u", uid) })
+		if got := strings.Join(all[0].Notes, "; "); got != tc.want {
+			t.Errorf("%s in %s: %q, want %q", tc.name, tc.domain, got, tc.want)
+		}
 	}
 }
 

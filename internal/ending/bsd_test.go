@@ -129,7 +129,8 @@ func TestRcServiceEnding(t *testing.T) {
 		{"crashed without a pidfile, then stopped", func(s *rcService) {
 			s.ends, s.daemon, s.removed, s.requests = crash, false, true, []request{ask("stop", 5)}
 		}, model.EndStopped, `auth.log says alice ran "sudo service webd stop" 5 min ago → nothing on record has started it since`, 0, ""},
-		{"enabled", func(*rcService) {}, model.EndEnded, "it's set to start at boot, but isn't running → nothing on record says why", 0, ""},
+		{"enabled", func(*rcService) {}, model.EndEnded, "it's set to start at boot, but isn't running → nothing on record says why", 0,
+			"FreeBSD records a stop only when it was asked for through sudo or doas, so it may have been stopped on purpose"},
 		{"not enabled", func(s *rcService) { s.enabled = false }, model.EndNotStarted, "it isn't enabled in rc.conf (webd_enable)", 0, ""},
 		{"no setting", func(s *rcService) { s.enabled, s.variable = false, "" }, model.EndNotStarted, "nothing on record has started it", 0, ""},
 	}

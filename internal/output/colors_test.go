@@ -127,7 +127,7 @@ func TestOnlyLabelsAreColored(t *testing.T) {
 	program := failedUnit()
 	program.Type, program.Under = model.SourceUnknown, "tmux"
 
-	labels := regexp.MustCompile(`^( *[A-Z][A-Za-z/' ]*( \(avg\))?|command|ran under|note|systemd|unknown|[ │├└─]+|\s*(→|->)\s*|⚠|----- \[pid: \d+\] -----)$`)
+	labels := regexp.MustCompile(`^( *[A-Z][A-Za-z/' ]*( \(avg\))?|command|ran under|note|systemd|unknown|[ │├└─]+|\s*(→|->)\s*|⚠|----- \[[^\]]+\] -----)$`)
 	span := regexp.MustCompile(`\x1b\[([\d;]*)m([^\x1b]*)`)
 	for name, render := range map[string]func(*strings.Builder){
 		"report":             func(b *strings.Builder) { RenderStandard(b, full, true, true) },
@@ -140,11 +140,15 @@ func TestOnlyLabelsAreColored(t *testing.T) {
 		"container tree":     func(b *strings.Builder) { RenderContainerFallbackTree(b, match, true) },
 		"container warnings": func(b *strings.Builder) { RenderContainerFallbackWarnings(b, match, nil, nil, true) },
 		"not running": func(b *strings.Builder) {
-			RenderEnding(b, "web", ending.Report{Endings: []model.Ending{ended, program}}, true, true)
+			RenderEnding(b, model.Target{Type: model.TargetName, Value: "web"}, ending.Report{Endings: []model.Ending{ended, program}}, true, true)
 		},
 		"not running short": func(b *strings.Builder) { RenderEndingShort(b, ended, true) },
 		"down": func(b *strings.Builder) {
 			RenderDown(b, model.DownReport{CapturedAt: time.Now(), Down: []model.Ending{ended, program}, Notes: []string{"n"}}, true, true)
+		},
+		"down with names": func(b *strings.Builder) {
+			RenderDownNamed(b, model.DownReport{CapturedAt: time.Now(), Names: []string{"web"}, Down: []model.Ending{ended, program}, Notes: []string{"n"},
+				Running: []model.NearMatch{{PID: 7, Command: "web"}}, Errors: []model.SnapshotError{{Target: &model.Target{Type: model.TargetName, Value: "x"}, Error: "e"}}}, true, true)
 		},
 		"all":         func(b *strings.Builder) { RenderAll(b, allSnapshot(), AllOptions{Color: true}) },
 		"all summary": func(b *strings.Builder) { RenderAll(b, allSnapshot(), AllOptions{View: AllSummary, Color: true}) },

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,6 +63,39 @@ func ownLabelFirst(all []found, name string) []found {
 	})
 }
 
+// sayWhose adds to the jobs in all whose they are, where the label alone
+// doesn't say: several have it, as the system's and a user's can, or it's in
+// none of own, the domains that count as the reader's, and so may run for them.
+// userName names a user.
+func sayWhose(all []found, own []string, userName func(uid uint32) string) {
+	same := map[string]int{}
+	for _, f := range all {
+		if f.domain != "" {
+			same[f.Name]++
+		}
+	}
+	for i := range all {
+		f := &all[i]
+		if whose := ownerOf(f.domain, userName); whose != "" && (same[f.Name] > 1 || !slices.Contains(own, f.domain)) {
+			f.Notes = append(f.Notes, "It's "+whose+" ("+f.domain+")")
+		}
+	}
+}
+
+// ownerOf says whose job one in domain is (system, gui/501, user/89), "" for a
+// domain of another kind.
+func ownerOf(domain string, userName func(uid uint32) string) string {
+	if domain == "system" {
+		return "the system's job"
+	}
+	kind, id, _ := strings.Cut(domain, "/")
+	uid, err := strconv.ParseUint(id, 10, 32)
+	if kind != "gui" && kind != "user" || err != nil {
+		return ""
+	}
+	return "a job of the user " + userName(uint32(uid))
+}
+
 // job is what launchd knows of a job that isn't running.
 type job struct {
 	domain, label string
@@ -85,7 +119,9 @@ func (j job) ending() (model.Ending, bool) {
 	if h == nil {
 		h = &launchd.JobHistory{}
 	}
-	if !j.state.Loaded && h.Running(j.booted) > 0 {
+	// A job that launchd starts anew for each connection or request has no PID
+	// of its own: only the log tells that one of its processes runs.
+	if pid := h.Running(j.booted); pid > 0 && (!j.state.Loaded || h.IsInstance(pid)) {
 		return e, false
 	}
 	run, other := j.last()

@@ -73,6 +73,7 @@ witr [process name...] [flags]
 
   # What failed, crashed or was killed, and why (see witr down --help)
   witr down
+  witr down certbot
 
 ```
 

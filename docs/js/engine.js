@@ -13,7 +13,7 @@
 
 import { ESC } from './ansi.js';
 import { goQuote, colorConflict, COMMAND_FLAGS, SUBCOMMANDS } from './parser.js';
-import { downEndings, downJSON, endingObject, failedEndings, findEndings, notRunningLines, renderDown, renderEnding, renderEndingShort } from './ending.js';
+import { anyBad, downEndings, downJSON, downNamed, endingObject, failedEndings, findEndings, notRunningLines, renderDown, renderDownNamed, renderEnding, renderEndingShort, renderNotKnown, renderNothingDown } from './ending.js';
 import { closestValue, commandsOf, didYouMean, failed, misspelt, near, saysType, shellQuote, suggestionsJSON, unclear } from './hint.js';
 
 const MAX_DISPLAY_ITEMS = 10;
@@ -510,24 +510,63 @@ export class Engine {
     if (!flags.short) hints = list.named ? this.unclear(t, ctx) : this.suggestions(t, ctx, EXIT.NOT_FOUND);
     if (flags.json) return this.emit(ctx, jsonErrorEntry(t, brief, null, near, hints, list.map((e) => endingObject(this, e))));
     const meant = hints.length > 0 ? `\n${didYouMean(hints)}\n` : '';
-    return renderEnding(this, String(t.value), list, flags.color, flags.verbose) + meant;
+    return renderEnding(this, t, list, flags.color, flags.verbose) + meant;
   }
 
   // runDown is `witr down` (internal/app/down.go).
   runDown(parsed, version) {
     const { targets, flags, filters } = parsed;
     const bad = (msg) => ({ text: flags.json ? this.failedDownJSON(version, msg) : `Error: ${msg}\n`, exit: EXIT.INVALID_INPUT });
-    if (targets.length) return bad(`witr down takes no names; run witr ${namesAsTyped(targets.map((x) => x.value))} for why it isn't running`);
     if (colorConflict(flags)) return bad(colorConflict(flags));
-    let since = this.bootedAt();
+    const invalid = targets.map(targetValueError).find((why) => why);
+    if (invalid) return bad(invalid);
+    let since = targets.length ? null : this.bootedAt();
     if (filters.sinceGiven) {
       try { since = parseSince(filters.since.trim(), this.now()); } catch (e) { return bad(e.message); }
     }
+    if (targets.length) return this.explainDown(parsed, version, since);
     const list = downEndings(this, since);
     const exit = list.length ? EXIT.WARNINGS : EXIT.OK;
     if (flags.json) return { text: downJSON(this, list, since, version) + '\n', exit };
-    if (flags.short) return { text: list.map((e) => renderEndingShort(e, flags.color)).join(''), exit };
+    // The binary says on stderr that nothing is down.
+    if (flags.short) return { text: list.map((e) => renderEndingShort(e, flags.color)).join('') || renderNothingDown(this, since), exit };
     return { text: renderDown(this, list, since, flags.color, flags.verbose), exit };
+  }
+
+  // explainDown mirrors app.explainDown: everything of the names asked for that
+  // isn't running.
+  explainDown(parsed, version, since) {
+    const { flags } = parsed;
+    const names = parsed.targets.map((x) => String(x.value).trim());
+    const { endings: list, known } = downNamed(this, names, flags.exact, since);
+    const line = { ...this.commandLine(parsed), several: names.length > 1 };
+    const running = [];
+    const runningNames = [];
+    const errors = [];
+    names.forEach((name, i) => {
+      const runs = this.runningCalled(name, flags.exact);
+      if (runs.length) runningNames.push(name);
+      running.push(...runs.filter((m) => !running.some((x) => x.PID === m.PID)));
+      if (known[i] || runs.length) return;
+      const t = { type: 'name', value: String(parsed.targets[i].value) };
+      errors.push({ target: t, error: `no running process or service named ${goQuote(name)}; nothing on record of one that isn't running either`, hints: failed(line, t, this.hintSystem()) });
+    });
+    const r = { list, names, running, runningNames, errors, since };
+    const exit = errors.length ? EXIT.NOT_FOUND : anyBad(list) ? EXIT.WARNINGS : EXIT.OK;
+    if (names.length === 1 && errors.length && !flags.json) return { text: `Error: ${withMeant(errors[0].error, errors[0].hints)}\n`, exit };
+    if (flags.json) return { text: downJSON(this, list, since, version, null, r) + '\n', exit };
+    if (!flags.short) return { text: renderDownNamed(this, r, flags.color, flags.verbose), exit };
+    const lines = list.map((e) => renderEndingShort(e, flags.color)).join('') || renderNothingDown(this, since, r, flags.color);
+    return { text: lines + renderNotKnown(errors, flags.color), exit };
+  }
+
+  // runningCalled mirrors app.runningCalled: the programs that name fits by what
+  // they, or their containers, are called, the closest only.
+  runningCalled(name, exact) {
+    const found = answersOf(this.findName(name)).filter((f) => f.fit !== FIT.ARGUMENT && (!exact || f.fit === FIT.IS_NAME));
+    if (!found.length) return [];
+    const groups = this.groupFound(found, name);
+    return groups.filter((g) => g.fit === groups[0].fit).map((g) => this.nearMatch(g));
   }
 
   // failedDownJSON mirrors printFailedDown: a command line witr down can't
@@ -588,15 +627,14 @@ export class Engine {
     return this.explainProcess(t, ctx, pid, { alsoMatched: under, notRunning });
   }
 
-  // failedByName mirrors app.failedByName: what is called exactly t, a name,
-  // and failed, when what the lookup found isn't called that.
+  // failedByName mirrors app.failedByName: the services that go by t, a name,
+  // and failed, beside what the lookup found.
   failedByName(t, ctx, fit) {
     const { env, short, tree, warnings } = ctx.flags;
     if (env || short || tree || warnings) return [];
-    const f = fit();
-    if (f === FIT.IS_NAME || saysType(ctx.line, t, this.hintSystem(ctx.cwd))) return [];
+    if (saysType(ctx.line, t, this.hintSystem(ctx.cwd))) return [];
     const name = String(t.value).trim();
-    return failedEndings(this, name, f === FIT.ARGUMENT && !/^[+-]?[0-9]+$/.test(name));
+    return failedEndings(this, name, ctx.flags.exact, !/^[+-]?[0-9]+$/.test(name) && fit() === FIT.ARGUMENT);
   }
 
   // exactFit mirrors app.exactFit: --exact takes a whole name first, and else
@@ -663,7 +701,7 @@ export class Engine {
     }
     const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
     const meant = hints.length > 0 ? `\n${didYouMean(hints)}\n` : '';
-    return { text: this.printMultiMatch(groups, how, flags.color, hint, allHint(t, flags.exact, flags.env)) + meant, exit: EXIT.INVALID_INPUT };
+    return { text: this.printMultiMatch(String(t.value), groups, how, flags.color, hint, allHint(t, flags.exact, flags.env)) + meant, exit: EXIT.INVALID_INPUT };
   }
 
   // nearMatch mirrors app.nearMatches, for one found process or group.
@@ -895,11 +933,11 @@ export class Engine {
   }
 
   // printMultiMatch mirrors output.PrintChoices.
-  printMultiMatch(groups, { nearMatches: near, notRunning }, color, hint, everyHint) {
+  printMultiMatch(name, groups, { nearMatches: near, notRunning }, color, hint, everyHint) {
     const list = groups.map(({ pid, under, sharesSocket }) => listedChoice(this.ancestryOf(this.procByPid.get(pid)), under, sharesSocket));
     let s = `Multiple matching processes found:\n\n${entriesText(list, true, color)}`;
     if (near.length > 0) s += `\nNear matches: ${nearMatchesText(near)}\n`;
-    if (notRunning.length > 0) s += `\n${notRunningLines(this, notRunning, color)}`;
+    if (notRunning.length > 0) s += `\n${notRunningLines(this, name, notRunning, color)}`;
     s += `\nRe-run with:\n  ${hint}\n`;
     if (everyHint) s += `\nOr explain every match:\n  ${everyHint}\n`;
     return s;
@@ -929,7 +967,7 @@ export class Engine {
     o += '\n';
     o += alsoMatchedLine(r, color);
     o += matchedLines(r, color);
-    o += notRunningLines(this, r.notRunning || [], color);
+    o += notRunningLines(this, String(r.target.value), r.notRunning || [], color);
 
     if (proc.user && proc.user !== 'unknown') {
       const user = proc.user + integrityNote(proc.integrityLevel) + loginNote(proc);
@@ -2122,12 +2160,14 @@ function shortEntry(p) {
   return e;
 }
 
-// namesAsTyped mirrors app.namesAsTyped: names as they are typed after witr, so
-// that none is taken for a command of its own or for an option.
-function namesAsTyped(names) {
-  const dashes = SUBCOMMANDS.has(names[0]) || names.some((n) => n.startsWith('-'));
-  return [...(dashes ? ['--'] : []), ...names.map(shellQuote)].join(' ');
+// withNames mirrors output.withNames: names as they are typed after command, so
+// that none is taken for an option, and lookupCommand output.LookupCommand, nor
+// for a command of witr's.
+export function withNames(command, names, dashes = false) {
+  return [command, ...(dashes || names.some((n) => n.startsWith('-')) ? ['--'] : []), ...names.map(shellQuote)].join(' ');
 }
+
+export const lookupCommand = (names) => withNames('witr', names, SUBCOMMANDS.has(names[0]));
 
 // targetEntry mirrors output.targetOf: the target a main-command result
 // answers, for its JSON; witr all passes none.
@@ -3301,6 +3341,7 @@ function renderAll(snap, opts, engine) {
     snap.results.forEach((r, i) => { o += renderAllEntry(r, i, opts, engine); });
     // The binary prints these on stderr, which the terminal shows after;
     // witr's stderr writer isn't a terminal file, so they are never coloured.
+    if (!snap.results.length) return renderAllFooter(snap, 0, { view, color: false });
     return o + renderAllErrors(snap, false);
   }
   o += renderAllHeader(snap, color);
@@ -3339,13 +3380,20 @@ function renderAllFooter(snap, shown, opts) {
   return o + renderAllErrors(snap, opts.color);
 }
 
+// errorObject is model.SnapshotError as JSON has it.
+export function errorObject(e) {
+  return e.target
+    ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error, ...suggested(e) }
+    : { PID: e.pid, Command: e.command, Error: e.error, ...suggested(e) };
+}
+
 // renderAllErrors mirrors output.RenderAllErrors: what couldn't be read, then
 // the notes.
-function renderAllErrors(snap, color) {
+export function renderAllErrors(snap, color, label = 'Not read') {
   const [red, yellow, reset] = color ? [ESC.red, ESC.yellow, ESC.reset] : ['', '', ''];
   let o = '';
   if (snap.errors.length > 0) {
-    o += `${red}Not read${reset}    : ${snap.errors.length}\n`;
+    o += `${red}${label}${reset}${' '.repeat(12 - label.length)}: ${snap.errors.length}\n`;
     const given = new Set();
     for (const e of snap.errors) {
       o += `  ${errorSubject(e)}: ${e.error}\n`;
@@ -3603,9 +3651,7 @@ function allToJSON(snap, view, engine) {
     }[view] || ((r) => resultObject(r, engine));
     doc.Processes = snap.results.map(one);
   }
-  doc.Errors = snap.errors.map((e) => (e.target
-    ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error, ...suggested(e) }
-    : { PID: e.pid, Command: e.command, Error: e.error, ...suggested(e) }));
+  doc.Errors = snap.errors.map(errorObject);
   if ((snap.notes || []).length > 0) doc.Notes = snap.notes;
   const form = {
     [VIEW.SHORT]: 'all-short', [VIEW.TREE]: 'all-tree', [VIEW.WARNINGS]: 'all-warnings', [VIEW.ENV]: 'all-env',

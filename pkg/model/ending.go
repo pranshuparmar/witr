@@ -94,14 +94,27 @@ type EndStep struct {
 }
 
 // DownReport is everything that ended since a time without anyone asking for
-// it and isn't running now (`witr down`).
+// it and isn't running now (`witr down`), or with names, everything called that
+// which isn't running, whatever the reason (`witr down nginx`).
 type DownReport struct {
 	CapturedAt time.Time // when witr looked
 	Hostname   string
 	Version    string    // the version of witr
 	BootedAt   time.Time `json:",omitzero"`
-	Since      time.Time `json:",omitzero"` // the time that the report goes back to: --since, else BootedAt
-	Down       []Ending  // what is down, the last to end first
+	// Since is the time that the report goes back to: --since, else BootedAt.
+	// Left out with Names and no --since, which has no such limit.
+	Since time.Time `json:",omitzero"`
+	Names []string  `json:",omitempty"` // the names asked for
+	// Down is what is down, the last to end first. With Names, what ended badly
+	// comes first; of more than ten, only the first ten have all their details
+	// unless --verbose is given.
+	Down []Ending
+	// Running are the processes called what Names asks for that do run.
+	Running []NearMatch `json:",omitempty"`
+	// RunningNames are those of Names that Running goes by.
+	RunningNames []string `json:"-"`
+	// Errors are the names that nothing goes by, running or not.
+	Errors []SnapshotError `json:",omitempty"`
 	// Error is why witr couldn't look, such as a --since it can't read: Down
 	// is then empty without meaning that nothing is down.
 	Error       string       `json:",omitempty"`

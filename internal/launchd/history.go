@@ -281,6 +281,13 @@ func (h *JobHistory) Running(booted time.Time) int {
 	return 0
 }
 
+// IsInstance reports whether the process pid, which hasn't ended, had a label of
+// its own: launchd runs one for each connection or request of such a job.
+func (h *JobHistory) IsInstance(pid int) bool {
+	r := h.run(pid)
+	return r != nil && r.Instance
+}
+
 // CleanLabel is how a job's label reads to a person: an app's launchd label
 // ("application.com.apple.Terminal.1152921500311915999.1152921500311916004")
 // loses its "application." prefix and instance numbers, and any job's its

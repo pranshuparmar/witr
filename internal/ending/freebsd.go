@@ -132,6 +132,7 @@ func systemEndings(s search) results {
 			switch {
 			case !svc.hidden:
 				unread = append(unread, script.Name)
+			case s.pid > 0 && svc.stale != s.pid: // its pidfile doesn't have the PID asked about
 			case othersHidden() != "":
 				hidden = append(hidden, script.Name)
 			default:
@@ -228,8 +229,9 @@ func systemEndings(s search) results {
 		r.notes = append(r.notes, note)
 	}
 
-	// Of the rest, syslog may have the last words.
-	if len(r.found) == 0 && !s.everything() {
+	// Of the rest, syslog may have the last words, unless something of the name
+	// runs: a server's processes end all the time.
+	if len(r.found) == 0 && !s.everything() && !(s.beside && len(now.called(s.name)) > 0) {
 		var last *logLine
 		all := mergeLogs(logged, auth)
 		for i, l := range all {

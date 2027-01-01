@@ -1,0 +1,30 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/down.json",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
+  "Hostname": "webbox",
+  "Version": "v0.6.0",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
+  "Names": [
+    "certbto"
+  ],
+  "Down": [],
+  "Errors": [
+    {
+      "Target": {
+        "Type": "name",
+        "Value": "certbto"
+      },
+      "Error": "no running process or service named \"certbto\"; nothing on record of one that isn't running either",
+      "Suggestions": [
+        {
+          "Args": [
+            "down",
+            "--json",
+            "certbot"
+          ],
+          "Reason": "that service isn't running"
+        }
+      ]
+    }
+  ]
+}

@@ -108,6 +108,7 @@ Examples:
 
   # What failed, crashed or was killed, and why (see witr down --help)
   witr down
+  witr down certbot
 
 
 Available Commands:
@@ -250,10 +251,12 @@ Flags:
   -h, --help   help for mcp
 `,
 };
-export const WITR_DOWN_HELP = `witr down lists what ended since the system started without anyone asking for it, and isn't running now: services that failed, programs that crashed or were killed, containers that exited with an error. For each it says why, from what the system has on record. witr <name> explains one of them in full.
+export const WITR_DOWN_HELP = `witr down lists what ended since the system started without anyone asking for it, and isn't running now: services that failed, programs that crashed or were killed, containers that exited with an error. For each it says why, from what the system has on record.
+
+With a name it explains in full everything of that name that isn't running, also when something else of that name runs, and also what was stopped on purpose or never started.
 
 Usage:
-  witr down [flags]
+  witr down [name...] [flags]
 
 Examples:
 
@@ -266,18 +269,19 @@ Examples:
   # One line each
   witr down --short
 
-  # Why one of them isn't running, in full
-  witr nginx
+  # Everything called certbot that isn't running, in full
+  witr down certbot
 
 
 Flags:
+  -x, --exact          match whole names only
       --force-color    colorize output even in a pipe or a file
   -h, --help           help for down
       --json           show result as JSON
       --no-color       disable colorized output
   -s, --short          show one line each
       --since string   only what ended at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)
-      --verbose        show more of each program's last output
+      --verbose        show more of each program's last output, and with a name every match in full
 `;
 
 // witr help completion (= witr completion --help), its shells' help, and witr

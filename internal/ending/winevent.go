@@ -165,10 +165,10 @@ func startedServices(boot time.Time, one bool, read func(since time.Time, count 
 
 // fromUTF16 decodes wevtutil's output, which is UTF-16 with /uni:true.
 func fromUTF16(b []byte) []byte {
-	if len(b) < 4 || b[1] != 0 && !(b[0] == 0xff && b[1] == 0xfe) {
+	b, marked := bytes.CutPrefix(b, []byte{0xff, 0xfe}) // all there is when no event matches
+	if !marked && (len(b) < 4 || b[1] != 0) {
 		return b
 	}
-	b = bytes.TrimPrefix(b, []byte{0xff, 0xfe})
 	u := make([]uint16, len(b)/2)
 	for i := range u {
 		u[i] = binary.LittleEndian.Uint16(b[2*i:])

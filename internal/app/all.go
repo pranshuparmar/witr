@@ -284,7 +284,11 @@ func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) erro
 		_, _ = fmt.Fprintln(buf, jsonStr)
 	case view == output.AllShort:
 		opts.Color = useColor(flags, cmd.ErrOrStderr())
-		output.RenderAllErrors(cmd.ErrOrStderr(), snap, opts)
+		if shown == 0 { // no lines at all would read as if witr hadn't run
+			output.RenderAllFooter(cmd.ErrOrStderr(), snap, 0, opts)
+		} else {
+			output.RenderAllErrors(cmd.ErrOrStderr(), snap, opts)
+		}
 	case streaming:
 		output.RenderAllFooter(buf, snap, shown, opts)
 	default:

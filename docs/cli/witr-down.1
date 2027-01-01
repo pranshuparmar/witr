@@ -6,14 +6,21 @@ witr-down - Explain what isn't running: what failed, crashed or was killed
 
 
 .SH SYNOPSIS
-\fBwitr down [flags]\fP
+\fBwitr down [name...] [flags]\fP
 
 
 .SH DESCRIPTION
-witr down lists what ended since the system started without anyone asking for it, and isn't running now: services that failed, programs that crashed or were killed, containers that exited with an error. For each it says why, from what the system has on record. witr  explains one of them in full.
+witr down lists what ended since the system started without anyone asking for it, and isn't running now: services that failed, programs that crashed or were killed, containers that exited with an error. For each it says why, from what the system has on record.
+
+.PP
+With a name it explains in full everything of that name that isn't running, also when something else of that name runs, and also what was stopped on purpose or never started.
 
 
 .SH OPTIONS
+\fB-x\fP, \fB--exact\fP[=false]
+	match whole names only
+
+.PP
 \fB--force-color\fP[=false]
 	colorize output even in a pipe or a file
 
@@ -39,7 +46,7 @@ witr down lists what ended since the system started without anyone asking for it
 
 .PP
 \fB--verbose\fP[=false]
-	show more of each program's last output
+	show more of each program's last output, and with a name every match in full
 
 
 .SH EXIT STATUS
@@ -68,8 +75,8 @@ What witr couldn't read is said at the end of the output (Notes in JSON) and doe
   # One line each
   witr down --short
 
-  # Why one of them isn't running, in full
-  witr nginx
+  # Everything called certbot that isn't running, in full
+  witr down certbot
 
 .EE
 

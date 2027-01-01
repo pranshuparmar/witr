@@ -61,7 +61,8 @@ After a lookup that finds nothing, or a value or an option it can't use, witr sa
 | `--prot 80`, `-port 80`, `--name nginx` | `witr --port 80`, `witr nginx` | always |
 | `nginx --summary`, `al`, `dwon` | `witr all nginx --summary`, `witr all`, `witr down` | the option or the command is that command's |
 | `ps`, `ls`, `list` | `witr all` | witr finds nothing of that name |
-| `down --pid 813` | `witr --pid 813` | always: `witr down` takes no process |
+| `down --pid 813`, `down 8080` | `witr --pid 813`, `witr --port 8080` | always for an option that only witr itself has, and for a number when something uses the port or has the PID: `witr down` takes names only |
+| `down certbto` | `witr down certbot` | a service or container that isn't running, or else something that runs, is called almost that |
 | `mcp --exact` | `witr --exact -- mcp` | always: a process called that |
 
 - When something of exactly that name isn't running and the system has on record why, that comes first ([When it isn't running](#when-it-isnt-running)). Only another reading of what you typed follows it, such as a port for a number. After something that has the name only in part, every suggestion does; the word `port` in `witr port 22` isn't looked up that way. `--short` gives none there.
@@ -98,7 +99,7 @@ The report and its warnings are about the process shown. `witr all <name>` expla
 - **Sockets a manager opens and hands over** (systemd's or launchd's socket activation, inetd, supervisord's `fcgi-program`, circus, einhorn) belong to the program that was started.
 - **Servers that each opened a socket of their own** on the port (`SO_REUSEPORT`) are listed as separate matches.
 - **Container ports:** a port held by a container port forwarder (`docker-proxy`, Docker Desktop, Podman, RootlessKit) or by no process is traced to the container that publishes it.
-- **Closed connections:** when only `TIME_WAIT` or similar connections are left, no process has the port, and witr says that a closed connection still holds it.
+- **Closed connections:** when only `TIME_WAIT` or similar connections are left, no process has the port, and witr says that a closed connection still holds it. Beside the explanation of a stopped container that publishes the port, it says so in the `Notes` line (with `--json`, in `Error`).
 - **Other networks (Linux):** `--port` looks at the network witr runs in. When only a process with a network of its own (a container, a `PrivateNetwork=yes` service) listens on the port, it's still not found (exit `2`), and the message names that process. `witr all --listening` includes such processes.
 
 ### Files
@@ -270,32 +271,52 @@ When nothing running matches a name, `--pid`, `--container`, or a `--port`, witr
 - **Not Running** names it, with its state: `failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting` (its manager waits before it starts it again), or `ended` (it's gone, and nothing on record says how).
 - **Why It Isn't Running** is a chain, as Why It Exists is: from what came first to the end, and what keeps it down since. Every link is something a record says, or that witr can see now.
 - **Last Output** has the last lines the run wrote, where the system keeps them, with an earlier line that says what went wrong when the last ones don't. The report shows 3 lines, `--verbose` up to 20. On macOS a job's runs share one output file: when it's older than the last run, the heading says that some lines may be from earlier ones (JSON `OutputMixed`), and only the last line counts for the chain. It says so on FreeBSD too when the lines were found by the program's name, since its PID isn't on record.
-- **Also Not Running** names other matches, five at most unless `--verbose` is given. Of several that have the name equally well, one that ended badly since the system started comes first, then a job that launchd has loaded and starts when it's needed, then those that were unloaded or ended before.
+- **Also Not Running** names other matches, five at most unless `--verbose` is given. Of several that have the name equally well, one that ended badly since the system started comes first, then a job that launchd has loaded and starts when it's needed, then those that were unloaded or ended before. For a name, `witr down <name>` explains them all.
 
 When a service ran well, was stopped, and its next start failed before its program ran, the answer is about that start and not about the run before: a command of `ExecStartPre=` that failed, a dependency, a file that is missing, a container's port that was taken. Docker and Podman don't record when such a start was, so a note says that, and when the last run ended. Podman keeps other errors in the same place, such as one of stopping the container: when the exit code isn't one of a failed start, the answer is about the last run, and the error is a note.
 
 When the last output, or the container runtime, says that a port was taken, witr looks at who holds it now. The holder comes first in the chain if it was there before the end. If it started later, a note says so instead. When the output doesn't say which port, the command's arguments may name one that's held, and the chain says that it comes from there.
 
-When something else has the name, that is explained, since it runs: `witr shop` finds `python3 /srv/shop/worker.py`. If no running program is called exactly that, but a service is, and it failed, crashed, was killed, keeps restarting, or is gone with no record of why, the report names it below the process:
+When something else has the name, that is explained, since it runs: `witr shop` finds `python3 /srv/shop/worker.py`. If a service goes by that name too, and it failed, crashed, was killed, keeps restarting, or is gone with no record of why, the report names it below the process, with the command that explains it:
 
 ```
 Process     : python3 (pid 4120)
 Matched     : by /srv/shop/worker.py on its command line
 Not Running : shop.service [failed] node (pid 4011) exited with code 1, 5 min ago
               │ Error: Cannot find module 'express'
+              see witr down shop
 ```
 
-The list to pick from has it too, and `--json` as `NotRunning`. The exit code goes by the process alone. A container is looked for as well, by its name or its Compose service's, but only when the name is just an argument of the process found, as asking the runtimes takes longer. They have a second for it: when one doesn't answer in time, a line after the report says so (with `--json`, in `Notes`). `--short`, `--tree`, `--warnings`, `--env` and `witr all` don't have it, and neither does what was stopped on request. `witr shop.service` or `witr --container shop` explains it in full.
+That is a service called exactly that, or when none is, up to three that have the name as a whole word: `witr certbot`, while certbot runs, names a `certbot-renew.service` that failed. `--exact` takes only the first kind. Services that systemd starts for one connection (`sshd@3-10.0.0.5:22-…`) and macOS's own jobs are left out of the second.
+
+The list to pick from has it too, and `--json` as `NotRunning`. The exit code goes by the process alone. A container is looked for as well, by its name or its Compose service's, but only when the name is just an argument of the process found, as asking the runtimes takes longer. They have a second for it: when one doesn't answer in time, a line after the report says so (with `--json`, in `Notes`). `--short`, `--tree`, `--warnings`, `--env` and `witr all` don't have it, and neither does what was stopped on request.
 
 ### `witr down`
 
 Everything that ended since the system started (or `--since`) without anyone on record asking for it, and isn't running now: the states `failed`, `crashed`, `killed`, `restarting` and `ended`. What has no time of its end on record is left out with a `--since` later than the system's start, unless launchd's log has a different end of that job since then. A program that crashed many times is listed once, with its last crash. Where nothing on record says what a `node`, `python` or the like was running (macOS, FreeBSD and Windows never do), two crashes may have been of different programs: the last three are listed, and a note names those before them.
 
+`--short` prints one line for each on stdout. What witr couldn't read, or that nothing is down, goes to stderr, so a script gets no line when there is nothing to list. `witr all --short` does the same when no process matches.
+
+#### With a name
+
+`witr down certbot` looks only at what isn't running, whether or not something else of that name runs, and explains every match in full: services, containers and programs that crashed.
+
+- **What is in it:** everything of that name, also what was stopped on purpose, finished, is disabled or was never started, each with its state. A name fits as in `witr certbot`, so `certbot-renew` is found too; `--exact` takes only the whole name.
+- **The order:** what ended badly comes first, then what fits the name best. The first ten are explained in full and the rest named, unless `--verbose` is given.
+- **How far back:** whenever it ended, as far as the system has it on record. `--since` leaves out what ended before, and what has no time of its end, unless it goes back to the system's start.
+- **What runs under that name** is one line below, `Running`, with the command that explains it.
+- **On macOS**, a job can belong to another user, such as Spotlight's own, and the system and a user can each have one with the same label: a note then says whose it is.
+- **Several names** are one report: `witr down certbot nginx`. A name that nothing goes by, running or not, is listed under `Not found`.
+- **Exit codes:** `1` when any of it ended badly, `0` when none did (stopped, finished, never started, or all of it runs), and `2` when nothing goes by one of the names.
+- **JSON** has `Names`, `Running` and `Errors` as well, and `Since` only with `--since`.
+
+#### What counts as down
+
 A program that crashed counts as running again when another of its name has started since, on Linux and FreeBSD as the same user, or on Linux as the main process of the same service. For `node`, `python`, `java` and the like, and shells, the name says little: there the command line has to be the same. Only systemd-coredump and Apport (Linux) record it. Without it, the crash is listed with a note that another program of the name has started since. Linux's kernel logs only the first 15 characters of a name, and for a program with threads, the name of the thread that crashed: witr takes the program's own name where the line has it, and lists a crash once when the kernel and a service or a crash handler both tell of it.
 
 A container that couldn't be started counts from the end of its last run, or from when it was made if that was later, unless it has a restart policy, by which the runtime starts it by itself: then the failed start may be from any time, and it's always listed.
 
-What the kernel killed or what crashed in a container is named with it: `container web (docker) went over its memory limit`, or the container's short ID when no runtime lists it any more. It's over when the container was started again or runs that program again; another container's program of the same name doesn't count, unless the container itself is gone. In a container that was stopped on request, nothing is listed as down.
+What the kernel killed or what crashed in a container is named with it: `container web (docker) went over its memory limit`, or the container's short ID when no runtime lists it any more. It's over when the container was started again or runs that program again; another container's program of the same name counts only when the container itself is gone, as it may have taken its place, and one outside containers never does. In a container that was stopped on request, nothing is listed as down.
 
 On macOS, Apple's own jobs count only when they crashed or ran out of memory: they exit with errors, and end one another, as a matter of course. A job that launchd starts a process of for each connection, such as Remote Login, isn't down because one connection ended with an error. Nor is a job that crashed, ran again since and ended well.
 
@@ -311,7 +332,7 @@ witr runs nothing in the background and records nothing: this is what each syste
 |--------|------|----------|
 | macOS | launchd's log and state | How each job and app ended, who sent the signal, and who unloaded or disabled it, with the programs that led to that |
 | | Crash and memory reports in `DiagnosticReports` | What a crash was about, or that memory ran out |
-| | Homebrew's folders | Services that are installed but not started, by their formula's name: `witr mysql@8.4`. The label works too, the one since Homebrew 7 (`sh.brew.mysql@8.4`) and the older one (`homebrew.mxcl.mysql@8.4`), whichever the service has. When jobs with both are loaded, the one you name is meant |
+| | Homebrew's folders | Services that are installed but not started, by their formula's name: `witr mysql@8.4`. The label works too, the one since Homebrew 7 (`sh.brew.mysql@8.4`) and the older one (`homebrew.mxcl.mysql@8.4`), whichever the service has. When jobs with both are loaded, the one you name is meant. What comes before the formula's name isn't a name: `witr down brew` doesn't list them all |
 | Linux | systemd | Exit codes, conditions that weren't met, commands before and after the start that failed, failed dependencies, masked units, start limits |
 | | The journal | The runs before this one and their last output, who ran `systemctl` through `sudo` or polkit |
 | | The kernel's messages | Crashes, and out-of-memory kills with the limit that was reached and the container it happened in |
@@ -328,7 +349,7 @@ What it can't tell:
 - **Who sent a signal.** Only launchd logs it. On Linux and FreeBSD, `kill` leaves no trace unless it was run through `sudo`, and the note says so.
 - **Plain programs that just exited.** No system keeps that: only crashes, out-of-memory kills, and services, jobs and containers are on record.
 - **Whether a Windows service has run since it ended.** Most systems log only a service's bad ends, not its starts. When nothing says, a note does.
-- **What root did, and when a service was started, on FreeBSD.** rc.d logs neither. So a service's crash comes with a note that it may have run again since.
+- **What root did, and when a service was started, on FreeBSD.** rc.d logs neither. So a service's crash comes with a note that it may have run again since, and one that is set to start at boot but isn't running with a note that it may have been stopped on purpose: only a stop through `sudo` or `doas` is on record.
 - **Whether some services still run, on FreeBSD without root.** daemon(8) writes pidfiles that only root may read. When such a service starts a script, which can have become another program, witr says that it can't tell rather than that the service isn't running. The same goes for services whose processes are hidden (`security.bsd.see_other_uids=0`), and in a jail that has the host's pidfiles.
 - **Which program a `node` was, on FreeBSD.** The kernel logs the name alone. When a service runs through `node`, `python` or the like, a crash of that name and user is a note, not the reason. For a service that isn't enabled, the note adds "if somebody started it by hand".
 - **The command of a request.** Of what somebody ran with `sudo`, only the part that acts on the service is shown, never the other arguments.
@@ -380,13 +401,13 @@ The README's [JSON Output](../README.md#83-json-output) says what is stable. The
 | `--env --json` | `{Target, PID, Process, Command, Env}` |
 | A container whose processes aren't visible | `{Target, Runtime, ContainerID, ContainerName, Image, …, Warnings, Notes, Note}`. Here `Target` is a text label (`container <name>` or `port <n>`), not `{Type, Value}`, and `Note` says why only the container is shown |
 | Several processes of one program | Any of the above, plus `AlsoMatched`: the others, as `{PID, Command, Cmdline}`. For a port they carry `SharesSocket: true`: workers holding the same socket, left by a server that exited |
-| A process found by name | Any of the above, plus `MatchedBy` (see [Names](#names)), `MatchedArgument` when it was an argument, and `NearMatches`: the programs that match less closely, as `{PID, Command, Cmdline, MatchedBy}`. The full report of an argument's match can have `Suggestions` too, as a failed lookup has. With `--exact` there are none of these. The full report has `NotRunning` when a service or container of [exactly that name](#when-it-isnt-running) failed and the process isn't called that |
+| A process found by name | Any of the above, plus `MatchedBy` (see [Names](#names)), `MatchedArgument` when it was an argument, and `NearMatches`: the programs that match less closely, as `{PID, Command, Cmdline, MatchedBy}`. The full report of an argument's match can have `Suggestions` too, as a failed lookup has. With `--exact` there are none of these. The full report has `NotRunning` when a service [that goes by that name](#when-it-isnt-running) failed, though the process runs |
 | A failed lookup | `{Target, Error}`, plus `Matches` when the target was ambiguous: every program that matches equally well, as `{PID, Command, Cmdline}` for processes, with `Under` naming the PID of the match it belongs to. For a name also `NearMatches`: those that match less closely, or when nothing has the name, those that only mention it (`MatchedBy: "command-line"`, or `name-part`). When the system has on record how what you asked for ended, or beside `Matches`, how a service or container of exactly that name failed, `NotRunning`: a list, the best match first, and `Notes` on what witr couldn't read. `Suggestions` lists what else may have been meant ([When nothing matches](#when-nothing-matches)), as `{Args, Reason}`: the arguments to run witr with, and what speaks for it |
 | Several targets | A list of the above, one entry per target, in the order given |
 | `witr all --json` | `{CapturedAt, Hostname, Version, BootedAt, Total, Filters, Processes, Errors, Notes}` |
 | `witr all --summary --json` | The same, with `Sources` in place of `Processes`: one `{Type, Name, Count, PIDs, WarningPIDs, Commands}` per source, with `Ports` under `--listening`: a list of `{Port, Protocol, Addresses, OwnNetwork}` |
 | `witr all --summary --tree --json` | The same, with `Tree` in place of `Processes`: nested `{PID, Command, Source, Warnings, Ports, Children}`, with `Ports` as in `Sources`, `PPID` and `ParentExited` where the parent exited (and `SessionLeader`, as above), and `Context` on ancestors shown only to connect the processes that matched. On macOS, where launchd holds the ports of several jobs, its `Source.Name` has all their names: `com.openssh.sshd, com.apple.ftp-proxy` |
-| `witr down --json` | `{CapturedAt, Hostname, Version, BootedAt, Since, Down, Notes}`, with `Down` a list of the same entries as `NotRunning`, the last to end first. When witr can't use the command line, such as a bad `--since`, `Error` says why, with `Suggestions` as in a failed lookup, and `Down` is empty |
+| `witr down --json` | `{CapturedAt, Hostname, Version, BootedAt, Since, Down, Notes}`, with `Down` a list of the same entries as `NotRunning`, the last to end first. [With names](#with-a-name), what ended badly comes first, and there are `Names`, those asked for; `Running`, what runs under them, as `{PID, Command, Cmdline, MatchedBy}`; and `Errors`, the names that nothing goes by, as `{Target, Error, Suggestions}`. When witr can't use the command line, such as a bad `--since`, `Error` says why, with `Suggestions` as in a failed lookup, and `Down` is empty |
 | `witr mcp`, any tool | `{Outcome, Advice, Error, Ports, Report}`, where `Report` is one of these shapes. See [MCP server](#mcp-server) |
 
 An entry of `NotRunning` or `Down`, and the report's `LastExit`, is `{Type, Manager, Name, Description, File, State, Under, Chain, PID, Command, Cmdline, User, StartedAt, EndedAt, ExitCode, Signal, OutOfMemory, LastOutput, OutputMixed, Restarts, RestartPolicy, Starts, Disabled, Logs, Report, Notes}`, without what isn't known. `Type` is a `Source`'s, and `unknown` for a program that was no service. `Chain` is a list of `{Program, PID, What}`, from what came first; the wording of `What` isn't part of the contract, `State`, `ExitCode`, `Signal` and `OutOfMemory` are.
@@ -438,7 +459,7 @@ A schema has the fields that witr prints on any system, what each one means, and
 | `short` | `--short` | Each one's chain of parents |
 | `full` | no mode | Each one's full report, or with `warnings`, only its warnings and notes |
 
-**`down`** answers as `witr down --json` does. `since` is that flag.
+**`down`** answers as `witr down --json` does. `name` takes one name or a list, as `witr down <name>` does, and `exact` and `since` are those flags.
 
 Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that have nothing to say. `Outcome` stands for the command line's exit code, `Advice` says what to do next or how to read the answer, and `Error` replaces a `Report` that couldn't be made:
 
@@ -447,7 +468,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 | `found` | Found, no warnings (exit 0) |
 | `found_with_warnings` | Found, with warnings (exit 1) |
 | `found_cause_unknown` | Found, but what started it can't be traced (exit 6) |
-| `listed` | `list` ran, also when no process passed its filters, or `down` did, whether or not anything is down. A `name`, `pid`, `port`, `file` or `container` that finds nothing is `not_found` |
+| `listed` | `list` ran, also when no process passed its filters, or `down` did, whether or not anything is down. A `name`, `pid`, `port`, `file` or `container` that finds nothing is `not_found`, and so is a `name` of `down` that nothing goes by, running or not |
 | `not_found` | Nothing running matches; `NotRunning` in the report says why it isn't running, when the system has that on record, and `Error` or `Notes` when something may be hidden (exit 2) |
 | `no_access` | It exists, or may, but this user can't see it (exit 3). `Advice` has the command to run with more rights, since the server can't ask for a password |
 | `ambiguous` | Several separate programs match: `Matches` in the report lists them (exit 4) |
@@ -459,7 +480,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 - `Report` is what the command line prints, `$schema` included, which is the address of a [description of every field](#schemas). It is shortened: command lines end after 1,000 characters, as in the text report, `Capabilities` needs `verbose`, and `list` with `listening` leaves out the report's own `Ports` and `HiddenPorts`, which the answer's `Ports` has. In a report that would still pass 48 KB, such as a busy server's with a socket for every connection, lists end after 50 entries (or 20, or 8), listening sockets first, and `Advice` says so.
 - A `summary` over 48 KB, as on a Mac, which runs hundreds of system jobs, is shortened, and `Advice` says so: a source without `Count` is one process and comes without `Commands`, one without `WarningPIDs` has no warnings, and lists end after 50 entries. All sources of an ordinary Mac fit then, and `Advice` says that none is left out. When they don't, whole sources go, those that say least first: one process, no warnings, no open port, Apple's own. `Advice` counts them by type.
 - `Ports` comes with `list`'s `listening`: one `{Port, Protocol, Addresses, OwnNetwork, Command, Source, PIDs, User}` per program and port, in port order. `OwnNetwork` marks a port open only inside a network of its own, such as a container's. A process this user can't see has no `PIDs`, `Command` or `Source`, and `User` says who owns the socket. Those are left out when another filter is given, since nobody can say whether they match it. With hundreds of ports, `Ports` ends early, and `Advice` says how many there are.
-- A name is matched [as on the command line](#names). When nothing is called exactly that, `Advice` says so and what the answer is worth: the closest name, a program with it on its command line, or for `list`, programs that only mention it, as `nodev` does `node`. When a service or container of that name failed, `NotRunning` has it beside the program found, and `Advice` says that it's likely the one meant.
+- A name is matched [as on the command line](#names). When nothing is called exactly that, `Advice` says so and what the answer is worth: the closest name, a program with it on its command line, or for `list`, programs that only mention it, as `nodev` does `node`. When a service of that name failed, `NotRunning` has it beside the program found, and `Advice` says when it's likely the one meant.
 - What a lookup that finds nothing [may have meant](#when-nothing-matches) comes with the answer, as in the JSON: `Suggestions` in the report, or for `list` in each entry of its `Errors`. `Args` are arguments of the witr command: `["--port","3000"]` stands for `port: 3000`, and `["--","web"]` for `name: "web"`.
 - In `down`'s report, `LastOutput` has the 5 lines that say the most, where the command line has up to 20: `explain` has those. When the list would pass 48 KB, only what ended last is in it, and `Advice` says how many there are.
 - There is no way to ask for environment variables, or to stop, pause or change a process.

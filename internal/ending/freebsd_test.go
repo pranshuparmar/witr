@@ -77,3 +77,16 @@ func TestServiceUp(t *testing.T) {
 		}
 	}
 }
+
+// A lookup of a PID tells of the services that had it, not of all those whose
+// processes are hidden.
+func TestHiddenServicesOfAnotherPID(t *testing.T) {
+	old := othersHidden
+	t.Cleanup(func() { othersHidden = old })
+	othersHidden = func() string { return "security.bsd.see_other_uids" }
+	for _, n := range systemEndings(search{pid: 99999999}).notes {
+		if strings.HasPrefix(n, "Whether these run") {
+			t.Error(n)
+		}
+	}
+}

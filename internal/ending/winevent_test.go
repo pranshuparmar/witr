@@ -125,6 +125,12 @@ func TestParseEventsUTF16(t *testing.T) {
 	if es, all := parseEvents([]byte("<Event><System><EventID>70")); all || len(es) != 0 {
 		t.Errorf("cut off: %+v", es)
 	}
+	// Nothing matches: only UTF-16's mark, or nothing at all.
+	for _, none := range []string{"\xff\xfe", ""} {
+		if es, all := parseEvents([]byte(none)); !all || len(es) != 0 {
+			t.Errorf("no event in %q: %+v, all %v", none, es, all)
+		}
+	}
 }
 
 // Programs log what they like: a character that XML can't have costs its event

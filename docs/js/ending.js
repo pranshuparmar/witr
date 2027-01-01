@@ -6,7 +6,7 @@
 // witr's own, byte for byte; scripts/check-fixtures.mjs holds it to that.
 
 import { ESC } from './ansi.js';
-import { FIT, commandLine, documentJSON, formatStartedAt, nameFit, rfc3339 } from './engine.js';
+import { FIT, commandLine, documentJSON, errorObject, formatStartedAt, lookupCommand, nameFit, renderAllErrors, rfc3339, withNames } from './engine.js';
 
 const BAD = new Set(['failed', 'crashed', 'killed', 'restarting', 'ended']);
 const PLAIN = Object.fromEntries(Object.keys(ESC).map((k) => [k, '']));
@@ -47,6 +47,12 @@ function weight(engine, e) {
 // findEndings mirrors ending.Find on the world: the best match first. The
 // list's named is whether that one is called exactly what was asked for.
 export function findEndings(engine, t, exact) {
+  const found = ranked(engine, t, exact);
+  return Object.assign(found.map((f) => f.e), { named: found.length > 0 && found[0].match === 3 });
+}
+
+// ranked are the endings that t finds, each with how well it matches.
+function ranked(engine, t, exact) {
   const all = engine.world.endings || [];
   const value = String(t.value).trim();
   let found = [];
@@ -57,18 +63,40 @@ export function findEndings(engine, t, exact) {
       .map((e) => ({ e, match: Math.max(...names(e).map((n) => matchName(value, n, exact, !!e.container))) }))
       .filter((f) => f.match > 0);
   }
-  found.sort((a, b) => b.match - a.match || weight(engine, b.e) - weight(engine, a.e) ||
-    (a.e.endedAgo ?? Infinity) - (b.e.endedAgo ?? Infinity) || (a.e.name < b.e.name ? -1 : 1));
-  return Object.assign(found.map((f) => f.e), { named: found.length > 0 && found[0].match === 3 });
+  return found.sort((a, b) => byRank(engine, a, b));
 }
 
-// failedEndings mirrors ending.Failed: what is called exactly name and is down
-// without anyone having asked for it, with containers also those.
-export function failedEndings(engine, name, containers) {
-  const called = (e) => (e.container ? names(e).slice(0, 2) : names(e));
-  return findEndings(engine, { type: 'name', value: name }, true)
-    .filter((e) => (e.container ? containers : e.type !== 'unknown') && BAD.has(e.state) && called(e).some((n) => matchName(name, n, true) === 3));
+const byRank = (engine, a, b) => b.match - a.match || weight(engine, b.e) - weight(engine, a.e) ||
+  (a.e.endedAgo ?? Infinity) - (b.e.endedAgo ?? Infinity) || (a.e.name < b.e.name ? -1 : 1);
+
+// failedEndings mirrors ending.Failed: the services that go by name and are down
+// without anyone having asked for it, those called exactly that or else, without
+// exact, those that have it as a word, and with containers the ones called that.
+export function failedEndings(engine, name, exact, containers) {
+  const t = { type: 'name', value: name };
+  const services = ranked(engine, t, exact).filter((f) => !f.e.container && f.e.type !== 'unknown' && BAD.has(f.e.state) && f.match >= 2);
+  const called = containers ? ranked(engine, t, true).filter((f) => f.e.container && BAD.has(f.e.state) && names(f.e).slice(0, 2).some((n) => matchName(name, n, true) === 3)) : [];
+  const whole = services.filter((f) => f.match === 3);
+  return [...(whole.length > 0 ? whole : services), ...called].sort((a, b) => byRank(engine, a, b)).map((f) => f.e);
 }
+
+// downNamed mirrors ending.DownNamed: everything that one of the names fits and
+// that isn't running, what ended badly first, and which names have any.
+export function downNamed(engine, list, exact, sinceMs) {
+  const found = new Map();
+  const known = list.map((name) => {
+    const one = ranked(engine, { type: 'name', value: name }, exact);
+    for (const f of one) found.set(f.e, { ...f, match: Math.max(f.match, found.has(f.e) ? found.get(f.e).match : 0) });
+    return one.length > 0;
+  });
+  const bad = (f) => (BAD.has(f.e.state) ? 1 : 0);
+  const endings = [...found.values()].filter((f) => sinceMs == null || f.e.endedAgo != null && endedAt(engine, f.e) >= sinceMs)
+    .sort((a, b) => bad(b) - bad(a) || byRank(engine, a, b)).map((f) => f.e);
+  return { endings, known };
+}
+
+// anyBad is whether any of list ended without having been asked to.
+export const anyBad = (list) => list.some((e) => BAD.has(e.state));
 
 // downEndings mirrors ending.Down: what ended since a time without anyone
 // asking for it, the last to end first.
@@ -132,9 +160,10 @@ function steps(chain, c) {
 // chainText is output.EndChainText.
 export const chainText = (e) => steps(e.chain, PLAIN);
 
-// notRunningLines mirrors output.printNotRunning: what is called what was
-// looked up and failed, when the process shown isn't.
-export function notRunningLines(engine, list, color) {
+// notRunningLines mirrors output.printNotRunning: what goes by name, which was
+// looked up, and failed, beside what runs.
+export function notRunningLines(engine, name, list, color) {
+  if (list.length === 0) return '';
   const c = palette(color);
   let o = '';
   for (const e of list.slice(0, MAX_OTHERS)) {
@@ -144,7 +173,7 @@ export function notRunningLines(engine, list, color) {
     for (const l of keyOutput(e.lastOutput || [], 1)) o += `              ${c.magenta}│${c.reset} ${l.replaceAll('\t', '  ')}\n`;
   }
   if (list.length > MAX_OTHERS) o += `              and ${list.length - MAX_OTHERS} more\n`;
-  return o;
+  return `${o}              see ${withNames('witr down', [name])}\n`;
 }
 
 // managerOf is what manages it: "systemd", "docker"; '' for a plain program.
@@ -167,11 +196,28 @@ function spanText(d) {
 
 const FILE_LABEL = { systemd: 'Unit File', container: 'Compose File' };
 
-// renderEnding explains the first of list, and names the others.
-export function renderEnding(engine, target, list, color, verbose) {
+const endingLine = (c, col, label, value) => (value ? `${col}${label}${c.reset}${' '.repeat(Math.max(12 - label.length, 1))}: ${value}\n` : '');
+
+// renderEnding explains the first of list, which t finds, and names the others.
+export function renderEnding(engine, t, list, color, verbose) {
   const c = palette(color);
   const [e, ...others] = list;
-  const line = (col, label, value) => (value ? `${col}${label}${c.reset}${' '.repeat(Math.max(12 - label.length, 1))}: ${value}\n` : '');
+  let o = `${endingLine(c, c.blue, 'Target', String(t.value))}\n${oneEnding(engine, e, color, verbose)}`;
+  if (others.length) {
+    const shown = verbose ? others : others.slice(0, MAX_OTHERS);
+    o += `\n${c.blue}Also Not Running${c.reset} :\n`;
+    for (const x of shown) o += `  ${renderEndingShort(x, color)}`;
+    const more = others.length - shown.length;
+    if (more > 0) o += `  and ${more} more (--verbose lists them)\n`;
+    if (t.type === 'name') o += `  see ${withNames('witr down', [String(t.value)])}\n`;
+  }
+  return o;
+}
+
+// oneEnding mirrors output.renderEnding: why one thing isn't running, in full.
+function oneEnding(engine, e, color, verbose) {
+  const c = palette(color);
+  const line = (col, label, value) => endingLine(c, col, label, value);
   const when = (at) => {
     if (at == null) return '';
     const [rel, abs] = formatStartedAt(at, engine.now());
@@ -185,8 +231,7 @@ export function renderEnding(engine, target, list, color, verbose) {
   if (e.restartPolicy) restarts = `${e.restarts || 0} (policy: ${e.restartPolicy})`;
   else if (e.restarts) restarts = String(e.restarts);
 
-  let o = line(c.blue, 'Target', target) + '\n';
-  o += `${c.blue}Not Running${c.reset} : ${c.bold}${e.name} [${e.state}]${c.reset}\n`;
+  let o = `${c.blue}Not Running${c.reset} : ${c.bold}${e.name} [${e.state}]${c.reset}\n`;
   o += line(c.blue, 'Description', e.description === e.name ? '' : e.description);
   o += line(c.blue, 'User', e.user);
   o += line(c.blue, 'Command', commandLine(e.cmdline || (e.command !== e.name ? e.command : '')));
@@ -194,13 +239,14 @@ export function renderEnding(engine, target, list, color, verbose) {
   o += line(c.magenta, 'Started', when(started));
   o += line(c.magenta, 'Ended', endedText);
   o += line(c.magenta, 'Restarts', restarts);
-  o += `\n${c.magenta}Why It Isn't Running${c.reset} :\n  ${steps(e.chain, c)}\n\n`;
-  o += line(c.cyan, 'Source', e.type === 'unknown' ? '' : `${e.name} (${managerOf(e)})`);
-  o += line(c.cyan, FILE_LABEL[e.type] || 'File', e.file);
+  o += `\n${c.magenta}Why It Isn't Running${c.reset} :\n  ${steps(e.chain, c)}\n`;
+  let source = line(c.cyan, 'Source', e.type === 'unknown' ? '' : `${e.name} (${managerOf(e)})`);
+  source += line(c.cyan, FILE_LABEL[e.type] || 'File', e.file);
   const starts = (e.starts || []).join('; ');
-  o += line(c.cyan, 'Starts', e.disabled ? (starts ? `${starts} (disabled)` : 'disabled') : starts);
-  o += line(c.cyan, 'Logs', e.logs);
-  o += line(c.cyan, 'Crash Log', e.report);
+  source += line(c.cyan, 'Starts', e.disabled ? (starts ? `${starts} (disabled)` : 'disabled') : starts);
+  source += line(c.cyan, 'Logs', e.logs);
+  source += line(c.cyan, 'Crash Log', e.report);
+  if (source) o += `\n${source}`;
   const all = e.lastOutput || [];
   if (all.length) {
     const [lines, skipped] = verbose ? [all, false] : keyLines(all, LAST_OUTPUT_LINES);
@@ -211,13 +257,6 @@ export function renderEnding(engine, target, list, color, verbose) {
     });
   }
   if (e.notes && e.notes.length) o += '\n' + line(c.yellow, 'Notes', e.notes.join(', '));
-  if (others.length) {
-    const shown = verbose ? others : others.slice(0, MAX_OTHERS);
-    o += `\n${c.blue}Also Not Running${c.reset} :\n`;
-    for (const x of shown) o += `  ${renderEndingShort(x, color)}`;
-    const more = others.length - shown.length;
-    if (more > 0) o += `  and ${more} more (--verbose lists them)\n`;
-  }
   return o;
 }
 
@@ -230,9 +269,7 @@ export function renderEndingShort(e, color) {
 export function renderDown(engine, list, sinceMs, color, verbose) {
   const c = palette(color);
   const now = engine.now();
-  const boot = engine.bootedAt();
   const at = (t) => formatStartedAt(t, now)[1];
-  const since = sinceMs === boot ? 'since the system started' : `since ${at(sinceMs).replace(/ \+00:00$/, '')}`;
   let o = `${c.blue}Down${c.reset}        : ${engine.world.hostname} · ${at(now)}\n`;
   for (const e of list) {
     o += `\n${c.bold}${e.name} [${e.state}]${c.reset}`;
@@ -245,8 +282,57 @@ export function renderDown(engine, list, sinceMs, color, verbose) {
     for (const n of e.notes || []) o += `  ${c.yellow}note${c.reset} ${n}\n`;
   }
   o += '\n';
-  if (!list.length) return `${o}Nothing has failed, crashed or been killed ${since} and stayed down.\n`;
-  return `${o}${c.blue}Total${c.reset}       : ${list.length} down ${since}\n`;
+  if (!list.length) return o + renderNothingDown(engine, sinceMs);
+  return `${o}${c.blue}Total${c.reset}       : ${list.length} down ${downSince(engine, sinceMs)}\n`;
+}
+
+// renderDownNamed mirrors output.RenderDownNamed: everything of r.names that
+// isn't running, in full, and what runs under those names. No world has more of
+// them than are explained in full.
+export function renderDownNamed(engine, r, color, verbose) {
+  const c = palette(color);
+  let o = `${c.blue}Down${c.reset}        : ${engine.world.hostname} · ${formatStartedAt(engine.now(), engine.now())[1]}\n\n`;
+  if (!r.list.length) return o + renderNothingDown(engine, r.since, r, color) + renderNotKnown(r.errors, color);
+  for (const e of r.list) {
+    if (r.list.length > 1) o += `${c.cyan}----- [${e.name}] -----${c.reset}\n`;
+    o += `${oneEnding(engine, e, color, verbose)}\n`;
+  }
+  if (r.list.length > 1) {
+    const count = new Map();
+    for (const e of r.list) count.set(e.state, (count.get(e.state) || 0) + 1);
+    o += `${c.blue}Total${c.reset}       : ${r.list.length} not running (${[...count].map(([state, n]) => `${n} ${state}`).join(', ')})\n`;
+  }
+  return o + runningLine(r, c) + renderNotKnown(r.errors, color);
+}
+
+// runningLine mirrors output.printRunning.
+function runningLine(r, c) {
+  if (!r.running.length) return '';
+  const more = r.running.length - MAX_OTHERS;
+  const list = r.running.slice(0, MAX_OTHERS).map((m) => `${m.Command} (pid ${m.PID})`).join(', ');
+  return `${c.blue}Running${c.reset}     : ${list}${more > 0 ? ` and ${more} more` : ''}, see ${lookupCommand(r.runningNames)}\n`;
+}
+
+// renderNotKnown mirrors output.RenderNotKnown: the names that nothing goes by.
+export const renderNotKnown = (errors, color) => renderAllErrors({ errors }, color, 'Not found');
+
+// sinceBoot is whether sinceMs is when the machine started. Both are counted
+// back from the clock, which moves on between two looks at it.
+const sinceBoot = (engine, sinceMs) => sinceMs != null && Math.abs(sinceMs - engine.bootedAt()) < 1000;
+
+function downSince(engine, sinceMs) {
+  if (sinceBoot(engine, sinceMs)) return 'since the system started';
+  return `since ${formatStartedAt(sinceMs, engine.now())[1].replace(/ \+00:00$/, '')}`;
+}
+
+// renderNothingDown says that nothing is down, or nothing of r.names, and which
+// of them run.
+export function renderNothingDown(engine, sinceMs, r, color) {
+  if (r) {
+    const what = `Nothing called ${r.names.join(' or ')}`;
+    return `${what} ${sinceMs == null ? 'is down' : `has ended ${downSince(engine, sinceMs)} and stayed down`}.\n${runningLine(r, palette(color))}`;
+  }
+  return `Nothing has failed, crashed or been killed ${downSince(engine, sinceMs)} and stayed down.\n`;
 }
 
 // ---- JSON (model.Ending, model.DownReport) ----------------------------------
@@ -276,11 +362,15 @@ export function endingObject(engine, e) {
 }
 
 // downJSON is output.DownToJSON; failed, when witr couldn't look, is why, and
-// there is no Since then.
-export function downJSON(engine, list, sinceMs, version, failed) {
+// there is no Since then. named is what it says of the names asked for.
+export function downJSON(engine, list, sinceMs, version, failed, named = {}) {
   return documentJSON('down', {
     CapturedAt: rfc3339(engine.now()), Hostname: engine.world.hostname, Version: version || '',
-    ...(failed ? {} : { BootedAt: rfc3339(engine.bootedAt()), Since: rfc3339(sinceMs) }),
-    Down: list.map((e) => endingObject(engine, e)), ...failed,
+    ...(failed ? {} : { BootedAt: rfc3339(sinceBoot(engine, sinceMs) ? sinceMs : engine.bootedAt()), ...(sinceMs == null ? {} : { Since: rfc3339(sinceMs) }) }),
+    ...(named.names ? { Names: named.names } : {}),
+    Down: list.map((e) => endingObject(engine, e)),
+    ...(named.running && named.running.length ? { Running: named.running } : {}),
+    ...(named.errors && named.errors.length ? { Errors: named.errors.map(errorObject) } : {}),
+    ...failed,
   });
 }

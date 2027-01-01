@@ -60,8 +60,8 @@ func Units(manager int, name string) map[string]Unit {
 	return units
 }
 
-// LoadedUnits lists the units that manager has loaded and that may be called
-// name, in any case.
+// LoadedUnits lists the units that manager has loaded and that may have name in
+// theirs, in any case.
 func LoadedUnits(manager int, name string) map[string]Unit {
 	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
@@ -70,7 +70,7 @@ func LoadedUnits(manager int, name string) map[string]Unit {
 		return nil
 	}
 	defer release()
-	loaded, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{unitPattern(name)})
+	loaded, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{"*" + unitPattern(name) + "*"})
 	if err != nil {
 		loaded, _ = conn.ListUnitsContext(ctx) // systemd before 230
 	}

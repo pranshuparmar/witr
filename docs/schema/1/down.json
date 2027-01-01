@@ -27,15 +27,36 @@
       "format": "date-time"
     },
     "Since": {
-      "description": "The time that the report goes back to: --since, else BootedAt",
+      "description": "Since is the time that the report goes back to: --since, else BootedAt. Left out with Names and no --since, which has no such limit.",
       "type": "string",
       "format": "date-time"
     },
+    "Names": {
+      "description": "The names asked for",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "Down": {
-      "description": "What is down, the last to end first",
+      "description": "Down is what is down, the last to end first. With Names, what ended badly comes first; of more than ten, only the first ten have all their details unless --verbose is given.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/Ending"
+      }
+    },
+    "Running": {
+      "description": "Running are the processes called what Names asks for that do run.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NearMatch"
+      }
+    },
+    "Errors": {
+      "description": "Errors are the names that nothing goes by, running or not.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SnapshotError"
       }
     },
     "Error": {
@@ -235,6 +256,63 @@
         "Chain"
       ]
     },
+    "NearMatch": {
+      "description": "NearMatch is a process a name fits less closely than the one explained, in a failed lookup not closely enough to explain it, or in witr down one that runs under the name asked for.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name; \"unknown\" when witr can't read it",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line; \"(unknown)\" when witr can't read it",
+          "type": "string"
+        },
+        "MatchedBy": {
+          "description": "MatchedBy says how the name fits it, in the full report's words, or \"command-line\" when it is only somewhere on its command line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "PID",
+        "Command",
+        "Cmdline",
+        "MatchedBy"
+      ]
+    },
+    "SnapshotError": {
+      "description": "SnapshotError is a process a snapshot couldn't explain (PID and Command), or a filter that found nothing (Target).",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "type": "string"
+        },
+        "Target": {
+          "description": "The filter that found nothing, or couldn't be used",
+          "$ref": "#/$defs/Target"
+        },
+        "Error": {
+          "description": "What went wrong, in words",
+          "type": "string"
+        },
+        "Suggestions": {
+          "description": "Suggestions are the command lines that Target may have been meant as.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Suggestion"
+          }
+        }
+      },
+      "required": [
+        "Error"
+      ]
+    },
     "Suggestion": {
       "description": "Suggestion is a command line that may be what the user meant, given with a lookup that failed, or that found something else than was most likely meant.",
       "type": "object",
@@ -253,6 +331,31 @@
       },
       "required": [
         "Args"
+      ]
+    },
+    "Target": {
+      "description": "Target is what witr was asked about.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What it was looked up as",
+          "type": "string",
+          "examples": [
+            "name",
+            "pid",
+            "port",
+            "file",
+            "container"
+          ]
+        },
+        "Value": {
+          "description": "The name, PID, port, path or container that was looked up; in witr all, mostly the process's own PID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type",
+        "Value"
       ]
     }
   }
