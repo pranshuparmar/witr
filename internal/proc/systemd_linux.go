@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
@@ -36,7 +37,7 @@ func ResolveSystemdService(port int) (string, error) {
 		return "", fmt.Errorf("systemctl not found")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), SystemctlWait)
+	ctx, cancel := context.WithTimeout(batch.Context(), SystemctlWait)
 	defer cancel()
 	out, err := Systemctl(ctx, "list-sockets", "--no-legend", "--full")
 	if err != nil {

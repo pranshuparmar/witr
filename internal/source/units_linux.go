@@ -11,6 +11,8 @@ import (
 	"unicode"
 
 	sd "github.com/coreos/go-systemd/v22/dbus"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // SystemManager is the system's service manager, where a user's is their uid.
@@ -30,7 +32,7 @@ type Unit struct {
 // none when it doesn't answer. It isn't asked for every file: it would read
 // them all, which can take it seconds.
 func Units(manager int, name string) map[string]Unit {
-	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
 	conn, release := systemdConn(ctx, manager)
 	if conn == nil {
@@ -61,7 +63,7 @@ func Units(manager int, name string) map[string]Unit {
 // LoadedUnits lists the units that manager has loaded and that may be called
 // name, in any case.
 func LoadedUnits(manager int, name string) map[string]Unit {
-	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
 	conn, release := systemdConn(ctx, manager)
 	if conn == nil {
@@ -78,7 +80,7 @@ func LoadedUnits(manager int, name string) map[string]Unit {
 // UnitState is the state of the unit called name, which manager loads for it;
 // false when it doesn't answer, or name is another name of a unit.
 func UnitState(manager int, name string) (Unit, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
 	conn, release := systemdConn(ctx, manager)
 	if conn == nil {
@@ -122,7 +124,7 @@ func unitPattern(name string) string {
 // UnitProperties are a unit's properties, and those of its type (service,
 // timer, socket); nil when manager doesn't answer.
 func UnitProperties(name string, manager int) (unit, typed map[string]any) {
-	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
 	conn, release := systemdConn(ctx, manager)
 	if conn == nil {
@@ -154,7 +156,7 @@ func unitKind(name string) string {
 // StartedAt is when the system started, by the clock it had then, as systemd
 // noted it; zero when it doesn't answer.
 func StartedAt() time.Time {
-	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
 	conn, release := systemdConn(ctx, SystemManager)
 	if conn == nil {
@@ -176,7 +178,7 @@ func StartedAt() time.Time {
 // MainPIDs maps the PIDs of the services' last main processes, running or
 // not, to the units, of those named.
 func MainPIDs(names []string, manager int) map[int]string {
-	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
 	conn, release := systemdConn(ctx, manager)
 	if conn == nil {
@@ -198,7 +200,7 @@ func MainPIDs(names []string, manager int) map[int]string {
 
 // TimerSchedule is the schedule of the timers among triggeredBy, "" for none.
 func TimerSchedule(triggeredBy []string, manager int) string {
-	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
 	conn, release := systemdConn(ctx, manager)
 	if conn == nil {

@@ -329,7 +329,7 @@ var tmuxNames batch.Memo[string, string]
 // environment, which its user sets as they like: tmuxClient decides whether
 // and as whom to connect.
 var tmuxSessionName = func(socket, id string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(batch.Context(), time.Second)
 	defer cancel()
 	cmd := tmuxClient(ctx, socket, "display-message", "-p", "-t", "$"+id, "#{session_name}")
 	if cmd == nil {

@@ -11,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"golang.org/x/sys/unix"
@@ -83,11 +85,13 @@ func onlyOwnSockets(socks []model.OpenPort) bool {
 // self-signed certificate, and to witr started under a program that is only
 // ad-hoc signed (a Homebrew tool, a Go program); without root, witr then sees
 // only the sockets lsof shows for this user's own processes.
-func SocketTableHidden() bool { return socketTableHidden() }
+func SocketTableHidden() bool {
+	return socketTableHidden.Get(time.Minute, func() bool {
+		return socketTableHiddenFrom(socketCount(), len(SocketTable()))
+	})
+}
 
-var socketTableHidden = sync.OnceValue(func() bool {
-	return socketTableHiddenFrom(socketCount(), len(SocketTable()))
-})
+var socketTableHidden batch.Cached[bool]
 
 // RunsUnderRosetta reports whether witr is an Intel build that Rosetta
 // translates on an Apple silicon Mac. macOS hides the socket tables from it

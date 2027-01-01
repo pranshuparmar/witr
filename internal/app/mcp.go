@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,7 +111,9 @@ func mcpTools() []mcp.Tool {
 				"Give exactly one of port, pid, name, file or container. " +
 				"The answer has an Outcome (found, found_with_warnings, found_cause_unknown, not_found, no_access, ambiguous, invalid_input or failed), sometimes Advice on what to do next, and a Report: what witr --json prints, shortened.",
 			InputSchema: argsSchema(explainArgs),
-			Call:        func(raw json.RawMessage) mcp.Answer { return answerTool(raw, explainArgs, mcpExplain) },
+			Call: func(ctx context.Context, raw json.RawMessage) mcp.Answer {
+				return answerTool(ctx, raw, explainArgs, mcpExplain)
+			},
 		},
 		{
 			Name:  "list",
@@ -120,7 +123,9 @@ func mcpTools() []mcp.Tool {
 				"With listening, the answer also has Ports: each open port with its addresses, program and what manages it (OwnNetwork: open only inside a network of its own, such as a container's; no PIDs: the process is hidden from this user, and User owns it). " +
 				"The answer has an Outcome (listed, not_found, no_access, too_large, invalid_input or failed), sometimes Advice, and a Report: what witr all --json prints, shortened. Its Total counts every process on the machine, not the matches.",
 			InputSchema: argsSchema(listArgs),
-			Call:        func(raw json.RawMessage) mcp.Answer { return answerTool(raw, listArgs, mcpList) },
+			Call: func(ctx context.Context, raw json.RawMessage) mcp.Answer {
+				return answerTool(ctx, raw, listArgs, mcpList)
+			},
 		},
 		{
 			Name:  "down",
@@ -129,7 +134,9 @@ func mcpTools() []mcp.Tool {
 				"What somebody stopped on purpose, and a program that just exited, aren't in it: ask explain about one of those by name. " +
 				"The answer has an Outcome (listed, also when nothing is down, invalid_input or failed), sometimes Advice, and a Report: what witr down --json prints, with only the most telling lines of each LastOutput; explain has more of them.",
 			InputSchema: argsSchema(downArguments),
-			Call:        func(raw json.RawMessage) mcp.Answer { return answerTool(raw, downArguments, mcpDown) },
+			Call: func(ctx context.Context, raw json.RawMessage) mcp.Answer {
+				return answerTool(ctx, raw, downArguments, mcpDown)
+			},
 		},
 	}
 }
@@ -358,14 +365,15 @@ const (
 
 // answerTool runs one tool: it reads the arguments, answers from what the
 // system says now rather than what an earlier answer read, and writes the
-// answer without the JSON's indentation, which a model pays for.
-func answerTool(raw json.RawMessage, known []toolArg, run func(toolArgs) toolAnswer) mcp.Answer {
+// answer without the JSON's indentation, which a model pays for. ctx is done
+// when the app cancels the call: what the answer waits for then ends at once.
+func answerTool(ctx context.Context, raw json.RawMessage, known []toolArg, run func(toolArgs) toolAnswer) mcp.Answer {
 	args, err := readArgs(raw, known)
 	answer := toolAnswer{Outcome: outcomeInvalid}
 	if err != nil {
 		answer.Error = err.Error()
 	} else {
-		newQuestion()
+		defer newQuestion(ctx)()
 		answer = run(args)
 	}
 	text, err := output.MarshalJSON(answer)

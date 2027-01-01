@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -76,7 +77,7 @@ func listingContext(limit time.Duration) (context.Context, context.CancelFunc) {
 	if l := listingsBy.Load(); l != nil {
 		limit = min(limit, time.Until(l.by))
 	}
-	return context.WithTimeout(context.Background(), limit)
+	return context.WithTimeout(batch.Context(), limit)
 }
 
 // listingTimeout is the error of a runtime whose listing took too long.

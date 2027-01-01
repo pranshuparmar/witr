@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -51,7 +52,7 @@ func lxcListAll() ([]*model.ContainerMatch, error) {
 }
 
 func (lxcRuntime) HostPID(id string) int {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(sysbin.Tool(ctx, "lxc-info", "-n", id, "-p", "-H"))
 	if err != nil {

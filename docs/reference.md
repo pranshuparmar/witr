@@ -455,7 +455,7 @@ Every answer is `{Outcome, Advice, Error, Ports, Report}`, without the ones that
 - In `down`'s report, `LastOutput` has the 5 lines that say the most, where the command line has up to 20: `explain` has those. When the list would pass 48 KB, only what ended last is in it, and `Advice` says how many there are.
 - There is no way to ask for environment variables, or to stop, pause or change a process.
 - What can only mean one thing is taken: `"3000"` for `3000`, one value where a list goes, and a list of one where a value goes. An empty list counts as not given.
-- Each answer reads the system again, one at a time. The server keeps nothing, and stops when the app closes its input.
+- Each answer reads the system again, one at a time. The server keeps nothing, and stops when the app closes its input. A call that the app cancels stops too, also while it waits for a container runtime.
 - A server's name is up to you. Give each machine its own (`web1`, `db1`), so that the app can tell them apart. The server also tells the app its hostname and system, and every `list` carries `Hostname`.
 - On macOS 27, an app with only an ad-hoc signature, such as Homebrew's `node`, is shown no other user's sockets, and neither is a witr it starts ([macOS](#macos)). A free port then answers `no_access`, since witr can't tell it from a hidden one. The same question in a terminal works.
 - The arguments of one call can have up to 16 KB together.

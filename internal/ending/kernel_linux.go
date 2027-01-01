@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // killWords find the kernel's messages that tell of a process's end.
@@ -97,7 +99,7 @@ func systemJournal(since time.Time) []logFile {
 // where the files by themselves took 0.3. What it had found is lost when it is
 // stopped, so each file's answer also stands by itself.
 func searchKernel(files []logFile, limit time.Duration, recent []string) (found []entry, unread time.Time) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	ctx, cancel := context.WithTimeout(batch.Context(), limit)
 	defer cancel()
 	answers := make([][]entry, len(files))
 	missed := make([]bool, len(files))

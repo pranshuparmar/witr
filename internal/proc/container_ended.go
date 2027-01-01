@@ -307,7 +307,7 @@ func inspectEnded(list []EndedContainer) ([]EndedContainer, error) {
 			errs = append(errs, &RuntimeTimeoutError{Runtimes: []string{dockerLikeRuntimeLabels[s.bin]}, Within: limit})
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		ctx, cancel := context.WithTimeout(batch.Context(), limit)
 		args := append([]string{"inspect", "--type", "container", "--format", "{{json .}}"}, ids[s]...)
 		cmd := runtimeCommand(ctx, s.bin, args...)
 		if s.uid >= 0 {
@@ -450,7 +450,7 @@ func (e EndedContainer) logs(args ...string) []string {
 	if e.bin == "" || e.LogsCommand() == "" || inVain(e.bin, false) {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), cmp.Or(e.limit, runtimeQueryTimeout))
+	ctx, cancel := context.WithTimeout(batch.Context(), cmp.Or(e.limit, runtimeQueryTimeout))
 	defer cancel()
 	cmd := e.command(ctx, append(append([]string{"logs"}, args...), e.ID)...)
 	if cmd == nil {
@@ -524,7 +524,7 @@ func (e EndedContainer) eventsBetween(from, to time.Time) []ContainerEvent {
 	if e.bin != "docker" && e.bin != "podman" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(batch.Context(), 3*time.Second)
 	defer cancel()
 	at := func(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) }
 	cmd := e.command(ctx, "events", "--since", at(from), "--until", at(to), "--filter", "container="+e.ID, "--format", "{{json .}}")

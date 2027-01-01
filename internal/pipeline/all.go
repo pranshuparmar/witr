@@ -185,6 +185,9 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 	}
 	for _, p := range entries {
+		if batch.Context().Err() != nil {
+			break // nobody waits for the answer any more
+		}
 		res, err := analyze(AnalyzeConfig{
 			PID:     p.PID,
 			Verbose: cfg.Verbose,

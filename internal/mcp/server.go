@@ -10,13 +10,13 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"sync"
-	"sync/atomic"
 )
 
 // versions are the protocol versions served, newest first.
@@ -57,7 +57,8 @@ type Tool struct {
 	// InputSchema is the JSON Schema of the tool's arguments.
 	InputSchema any
 	// Call answers one use of the tool, given its arguments as a JSON object.
-	Call func(args json.RawMessage) Answer
+	// ctx is done once the app cancels it: nobody reads the answer then.
+	Call func(ctx context.Context, args json.RawMessage) Answer
 }
 
 // Answer is what a tool says. Failed marks a tool that couldn't do its work,
@@ -123,7 +124,10 @@ type conn struct {
 }
 
 // call is a tool call the app may cancel before it's answered.
-type call struct{ cancelled atomic.Bool }
+type call struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
 
 // message is one JSON-RPC message.
 type message struct {
@@ -251,7 +255,7 @@ func (c *conn) notified(m message) {
 	c.callsMu.Lock()
 	defer c.callsMu.Unlock()
 	if waiting := c.calls[string(p.RequestID)]; waiting != nil {
-		waiting.cancelled.Store(true)
+		waiting.cancel()
 	}
 }
 
@@ -392,6 +396,7 @@ func (c *conn) toolCall(id json.RawMessage, p params, current bool) *pending {
 		args = json.RawMessage("{}")
 	}
 	key, this := string(id), &call{}
+	this.ctx, this.cancel = context.WithCancel(context.Background())
 	c.callsMu.Lock()
 	c.calls[key] = this
 	c.callsMu.Unlock()
@@ -402,12 +407,13 @@ func (c *conn) toolCall(id json.RawMessage, p params, current bool) *pending {
 				delete(c.calls, key)
 			}
 			c.callsMu.Unlock()
+			this.cancel()
 		}()
-		if this.cancelled.Load() {
+		if this.ctx.Err() != nil {
 			return nil
 		}
-		answer := c.server.Tools[i].Call(args)
-		if this.cancelled.Load() {
+		answer := c.server.Tools[i].Call(this.ctx, args)
+		if this.ctx.Err() != nil {
 			return nil
 		}
 		return &response{ID: id, Result: c.server.finish(map[string]any{

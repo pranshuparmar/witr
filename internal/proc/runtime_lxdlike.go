@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -77,7 +78,7 @@ func lxdLikeHostPID(bin, id string) int {
 	if !isValidContainerID(id) {
 		return 0
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(sysbin.Tool(ctx, bin, "list", id, "--format", "json"))
 	if err != nil {
@@ -102,7 +103,7 @@ func lxdLikeEnrich(bin string, match *model.ContainerMatch) {
 	if match == nil || match.Name == "" || !isValidContainerID(match.Name) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(sysbin.Tool(ctx, bin, "list", match.Name, "--format", "json"))
 	if err != nil {

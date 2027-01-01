@@ -346,7 +346,7 @@ func resolveContainerName(id, runtime string) string {
 	var cmd *exec.Cmd
 	var prefix string
 
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	switch runtime {
 	case "docker", "podman", "nerdctl":

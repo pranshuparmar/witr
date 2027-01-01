@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/safefile"
 	"github.com/pranshuparmar/witr/internal/source"
@@ -46,7 +47,7 @@ var systemdSlow atomic.Bool
 
 // journalSays is journal with what journalctl said on its error output.
 func journalSays(args ...string) (entries []entry, said string) {
-	ctx, cancel := context.WithTimeout(context.Background(), journalTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), journalTimeout)
 	defer cancel()
 	entries, said, ok := journalWithin(ctx, args...)
 	if !ok {

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
@@ -167,7 +168,7 @@ var serviceStatusWait = 5 * time.Second
 // serviceStatus is what "service name status" prints. When its time is up, the
 // script is ended with all it started.
 func serviceStatus(name string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), serviceStatusWait)
+	ctx, cancel := context.WithTimeout(batch.Context(), serviceStatusWait)
 	defer cancel()
 	cmd := sysbin.CommandContext(ctx, "service", name, "status")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

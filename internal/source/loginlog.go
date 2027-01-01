@@ -90,7 +90,7 @@ const (
 // logOutput runs a system tool that prints from the system's log. A variable
 // for tests.
 var logOutput = func(name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), logQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), logQueryTimeout)
 	defer cancel()
 	var out limited
 	cmd := sysbin.CommandContext(ctx, name, args...)

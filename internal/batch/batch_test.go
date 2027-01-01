@@ -1,6 +1,7 @@
 package batch
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -156,5 +157,28 @@ func TestCachedReadsAgainWhenTooOld(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	if get(time.Millisecond) != 3 {
 		t.Error("during a run the value should stay")
+	}
+}
+
+// What waits goes by the question being answered, and by none once that is.
+func TestContextIsTheQuestions(t *testing.T) {
+	if Context().Done() != nil {
+		t.Error("outside a question nothing ends a wait but its time limit")
+	}
+	first, cancelFirst := context.WithCancel(t.Context())
+	doneFirst := Answering(first)
+	waiting, stop := context.WithTimeout(Context(), time.Hour)
+	defer stop()
+	cancelFirst()
+	if waiting.Err() == nil {
+		t.Error("a wait should end with the question")
+	}
+	doneNext := Answering(t.Context())
+	doneFirst() // late: the next one goes on
+	if Context().Err() != nil || Context().Done() == nil {
+		t.Error("the next question should have its own context")
+	}
+	if doneNext(); Context().Done() != nil {
+		t.Error("an answered question should be over")
 	}
 }

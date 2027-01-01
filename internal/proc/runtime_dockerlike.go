@@ -669,7 +669,7 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 	if stalled.Load() {
 		return containerInspect{}, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	c = cachedInspect{}
 	if out, err := runtimeOutputForID(ctx, bin, id, "inspect", "--format", "{{json .}}", id); err == nil {
@@ -821,7 +821,7 @@ func prefetchInspect(bin string) {
 // user uid (-1: the usual command's), and keeps their documents. It reports
 // false when the runtime didn't answer in time.
 func prefetchOwner(bin string, uid int, ids []string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), 2*runtimeQueryTimeout)
 	defer cancel()
 	args := append([]string{"inspect", "--format", "{{json .}}"}, ids...)
 	cmd := runtimeCommand(ctx, bin, args...)

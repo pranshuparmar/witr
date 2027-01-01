@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -123,7 +124,7 @@ func crictlInspect(id string) (crictlInspectPayload, bool) {
 	if stalled.Load() {
 		return p, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(listingCommand(ctx, "crictl", "inspect", id))
 	if err != nil {

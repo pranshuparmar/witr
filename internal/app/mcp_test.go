@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -133,7 +135,7 @@ func ask(t *testing.T, tool, args string) (toolAnswer, mcp.Answer) {
 	t.Helper()
 	tools := mcpTools()
 	i := slices.IndexFunc(tools, func(x mcp.Tool) bool { return x.Name == tool })
-	raw := tools[i].Call(json.RawMessage(args))
+	raw := tools[i].Call(t.Context(), json.RawMessage(args))
 	var a toolAnswer
 	if err := json.Unmarshal([]byte(raw.Text), &a); err != nil {
 		t.Fatalf("%s %s: not JSON: %v\n%s", tool, args, err, raw.Text)
@@ -424,14 +426,56 @@ func TestMCPDown(t *testing.T) {
 	}
 }
 
+// A question the app cancels stops what witr waits for, here a container
+// runtime that has ten seconds to answer, and the next one is answered as if
+// it had never been asked.
+func TestMCPCancelledQuestion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in runtime is a shell script")
+	}
+	dir := t.TempDir()
+	asked := filepath.Join(dir, "asked")
+	script := "#!/bin/sh\n: > '" + asked + "'\nexec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root runs no runtime from a folder that others can change")
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Cleanup(func() { newQuestion(context.Background())() })
+
+	tools := mcpTools()
+	explain := tools[slices.IndexFunc(tools, func(t mcp.Tool) bool { return t.Name == "explain" })].Call
+	ctx, cancel := context.WithCancel(t.Context())
+	var since time.Time
+	go func() {
+		for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if _, err := os.Stat(asked); err == nil {
+				break
+			}
+		}
+		since = time.Now()
+		cancel()
+	}()
+	explain(ctx, json.RawMessage(`{"container":"witr-no-such-container"}`))
+	<-ctx.Done()
+	if took := time.Since(since); took > 4*time.Second {
+		t.Errorf("a cancelled question ran for another %v", took)
+	}
+	if got := explain(t.Context(), json.RawMessage(`{"pid":`+strconv.Itoa(os.Getpid())+`}`)); got.Failed || !strings.Contains(got.Text, `"PID":`+strconv.Itoa(os.Getpid())) {
+		t.Errorf("the question after it: %s", got.Text)
+	}
+}
+
 // Every question starts over: what an earlier one read or waited for says
 // nothing about the next.
 func TestMCPQuestionsStartOver(t *testing.T) {
-	t.Cleanup(func() { newQuestion() })
+	t.Cleanup(func() { newQuestion(context.Background())() })
 	kept := func(name string) string {
 		return containersListed.Get(time.Hour, func() []hint.Container { return []hint.Container{{Name: name}} })[0].Name
 	}
-	newQuestion()
+	newQuestion(t.Context())()
 	if first, again := kept("a"), kept("b"); first != "a" || again != "a" {
 		t.Errorf("one question should list the containers once, got %s and %s", first, again)
 	}

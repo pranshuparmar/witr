@@ -11,6 +11,7 @@
 package batch
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -105,6 +106,26 @@ func (m *Memo[K, V]) Kept(k K) (v V, ok bool) {
 		return e.v, true
 	}
 	return v, false
+}
+
+// question is the context of the question being answered, nil when there is none.
+var question atomic.Pointer[context.Context]
+
+// Answering says that what follows answers a question which ctx ends, as an app
+// does that cancels one it asked witr mcp. done says that the answer is made.
+func Answering(ctx context.Context) (done func()) {
+	question.Store(&ctx)
+	return func() { question.CompareAndSwap(&ctx, nil) }
+}
+
+// Context is what every wait for another program or service is bound to, beside
+// its own time limit: once the question being answered is cancelled, each of
+// them ends at once, and nobody reads the answer.
+func Context() context.Context {
+	if ctx := question.Load(); ctx != nil {
+		return *ctx
+	}
+	return context.Background()
 }
 
 // expired is when Expire was last called, nil when it never was.

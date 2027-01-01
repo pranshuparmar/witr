@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
@@ -128,7 +129,7 @@ func resolveSystemdServiceMainPID(name string) (int, error) {
 	if !strings.HasSuffix(svcName, ".service") {
 		svcName += ".service"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), systemctlWait)
+	ctx, cancel := context.WithTimeout(batch.Context(), systemctlWait)
 	defer cancel()
 	pid, err := serviceMainPID(ctx, "--system", svcName)
 	if err != nil && os.Geteuid() != 0 {

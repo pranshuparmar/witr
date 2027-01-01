@@ -7,7 +7,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -186,23 +185,11 @@ func argvCommandLine(args []string) string {
 	return strings.TrimRight(strings.Join(args, " "), " ")
 }
 
-var (
-	totalMemOnce  sync.Once
-	totalMemBytes uint64
-)
-
-// totalMemoryBytes returns total physical RAM in bytes via sysctl hw.memsize,
-// or 0 if it can't be read. The value is constant for the machine, so it is
-// resolved once rather than spawning sysctl on every ancestry hop.
+// totalMemoryBytes returns total physical RAM in bytes, as the kernel says, or
+// 0 if it can't be read.
 func totalMemoryBytes() uint64 {
-	totalMemOnce.Do(func() {
-		out, err := sysbin.Command("sysctl", "-n", "hw.memsize").Output()
-		if err != nil {
-			return
-		}
-		totalMemBytes, _ = strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
-	})
-	return totalMemBytes
+	total, _ := unix.SysctlUint64("hw.memsize")
+	return total
 }
 
 // envHiddenReason says why macOS shows no environment for its own programs.

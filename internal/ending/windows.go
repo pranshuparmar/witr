@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -22,7 +23,7 @@ import (
 
 // events queries a log, newest first.
 func events(log, query string, count int) (list []event, ok bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(batch.Context(), 5*time.Second)
 	defer cancel()
 	cmd := sysbin.CommandContext(ctx, "wevtutil", "qe", log, "/q:"+query, "/f:xml", "/rd:true", "/uni:true", "/c:"+itoa(count))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}

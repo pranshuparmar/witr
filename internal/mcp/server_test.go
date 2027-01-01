@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,9 +18,9 @@ func testServer() *Server {
 		Name: "witr", Version: "1.2.3", Instructions: "how to",
 		Tools: []Tool{
 			{Name: "echo", Title: "Echo", Description: "d", InputSchema: map[string]any{"type": "object"},
-				Call: func(args json.RawMessage) Answer { return Answer{Text: string(args)} }},
+				Call: func(_ context.Context, args json.RawMessage) Answer { return Answer{Text: string(args)} }},
 			{Name: "fail", Title: "Fail", Description: "d", InputSchema: map[string]any{"type": "object"},
-				Call: func(json.RawMessage) Answer { return Answer{Text: "no", Failed: true} }},
+				Call: func(context.Context, json.RawMessage) Answer { return Answer{Text: "no", Failed: true} }},
 		},
 	}
 }
@@ -233,13 +234,17 @@ func TestListOfMessages(t *testing.T) {
 }
 
 // While a tool works, other requests are answered and calls can be cancelled:
-// one that waits never runs, and one that runs gets no answer.
+// one that waits never runs, and one that runs is told to stop and gets no
+// answer.
 func TestSlowCall(t *testing.T) {
 	started, release := make(chan string), make(chan bool)
 	s := testServer()
-	s.Tools[0].Call = func(args json.RawMessage) Answer {
+	s.Tools[0].Call = func(ctx context.Context, args json.RawMessage) Answer {
 		started <- string(args)
-		<-release
+		select {
+		case <-ctx.Done(): // cancelled, so it needn't be waited for
+		case <-release:
+		}
 		return Answer{Text: "done"}
 	}
 	inR, inW := io.Pipe()
@@ -285,11 +290,10 @@ func TestSlowCall(t *testing.T) {
 	if l := next("a ping during a call"); at(decode(t, l), "id") != 4.0 {
 		t.Errorf("want the ping's answer first, got %s", l)
 	}
-	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"x"}}`)
 	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}`)
+	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1,"reason":"x"}}`)
 	send(`{"jsonrpc":"2.0","id":5,"method":"ping"}`) // read after the two above
 	next("the second ping")
-	release <- true
 	if got := <-started; got != `{"n":3}` {
 		t.Errorf("a cancelled call that waited should not run, started %s", got)
 	}

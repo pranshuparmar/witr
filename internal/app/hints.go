@@ -270,10 +270,12 @@ func containers() []hint.Container {
 
 // newQuestion starts over for a witr that answers one question after another
 // (witr mcp): nothing that an earlier answer read is used again, and its hints
-// may wait as long as those of a run.
-func newQuestion() {
+// may wait as long as those of a run. ctx ends the question when the app cancels
+// it, done when it is answered.
+func newQuestion(ctx context.Context) (done func()) {
 	batch.Expire()
 	runtimesWaited = 0
+	return batch.Answering(ctx)
 }
 
 // hintWait is how long a hint is worth waiting for.

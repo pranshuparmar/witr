@@ -159,7 +159,7 @@ func readUnit(unitName string, manager int) unitInfo {
 	unit := model.Source{Details: map[string]string{}}
 	mainPID, logNamespace := 0, ""
 
-	ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 	defer cancel()
 
 	conn, release := systemdConn(ctx, manager)
@@ -348,7 +348,7 @@ func (b *bridge) Close() error {
 // Its context lives as long as the run, since the connection closes when it
 // is done; only connecting is bounded by the usual timeout.
 func sharedSystemdConn(manager int) *sd.Conn {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(batch.Context())
 	timer := time.AfterFunc(dbusTimeout, cancel)
 	conn, err := dialManager(ctx, manager)
 	if !timer.Stop() || err != nil {
@@ -624,7 +624,7 @@ func inRootCgroup(data string) bool {
 // or "". A variable for tests.
 var trackedUnit = func(pid int) string {
 	return trackedMemo.Get(pid, func() string {
-		ctx, cancel := context.WithTimeout(context.Background(), dbusTimeout)
+		ctx, cancel := context.WithTimeout(batch.Context(), dbusTimeout)
 		defer cancel()
 		conn, release := systemdConn(ctx, -1)
 		if conn == nil {

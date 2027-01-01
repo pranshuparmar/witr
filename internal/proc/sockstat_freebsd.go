@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
@@ -142,7 +143,7 @@ func parseVnetJails(out string) []string {
 // sockstatRows runs sockstat with args, within runtimeQueryTimeout. A variable
 // for tests.
 var sockstatRows = func(base []string) ([]SockstatRow, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	if out, err := sysbin.CommandContext(ctx, "sockstat", append([]string{"--libxo=json", "-s", "-i"}, base...)...).Output(); err == nil {
 		if rows, err := parseSockstatJSON(out); err == nil {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 )
 
@@ -28,7 +29,7 @@ func serviceNames() []string {
 // listUnits is what systemctl lists of the services that are up. A variable
 // for tests.
 var listUnits = func(scope string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(batch.Context(), time.Second)
 	defer cancel()
 	out, err := procpkg.Systemctl(ctx, scope, "list-units", "--type=service",
 		"--state=active,activating,reloading", "--plain", "--no-legend", "--no-pager")

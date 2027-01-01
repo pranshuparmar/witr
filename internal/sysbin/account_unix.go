@@ -31,7 +31,7 @@ const accountQueryTimeout = 5 * time.Second
 
 // accountOutput runs an account tool (getent, id). A variable for tests.
 var accountOutput = func(name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), accountQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), accountQueryTimeout)
 	defer cancel()
 	cmd := CommandContext(ctx, name, args...)
 	// A child of the tool (a wrapper's) can hold the output open after the

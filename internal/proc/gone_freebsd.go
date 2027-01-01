@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"golang.org/x/sys/unix"
 )
@@ -37,7 +38,7 @@ func Gone(pid int) bool { return processGone(pid) }
 // namedAsParent reports whether a process we can see has pid as its parent.
 // A hook for tests.
 var namedAsParent = func(pid int) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	cmd := sysbin.CommandContext(ctx, "ps", "-ax", "-o", "ppid=")
 	cmd.Env = buildEnvForPS()

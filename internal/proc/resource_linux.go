@@ -136,7 +136,7 @@ func listInhibitors() []inhibitor {
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(batch.Context(), 2*time.Second)
 	defer cancel()
 
 	// org.freedesktop.login1.Manager.ListInhibitors returns a(ssssuu):
@@ -207,7 +207,7 @@ func GetCPUPercent(pid int, usePs ...bool) (float64, error) {
 	}
 
 	if shouldUsePs {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(batch.Context(), 2*time.Second)
 		defer cancel()
 
 		out, err := sysbin.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "pcpu=").Output()
@@ -226,7 +226,7 @@ func GetCPUPercent(pid int, usePs ...bool) (float64, error) {
 		}
 	} else {
 		// Use top (default)
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(batch.Context(), 2*time.Second)
 		defer cancel()
 
 		out, err := sysbin.CommandContext(ctx, "top", "-b", "-n", "1", "-p", strconv.Itoa(pid)).Output()
