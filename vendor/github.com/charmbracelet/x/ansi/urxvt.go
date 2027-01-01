@@ -13,5 +13,5 @@ import (
 //
 // See: https://man.archlinux.org/man/extra/rxvt-unicode/urxvt.7.en#XTerm_Operating_System_Commands
 func URxvtExt(extension string, params ...string) string {
-	return fmt.Sprintf("\x1b]777;%s;%s\x07", extension, strings.Join(params, ";"))
+	return fmt.Sprintf("\x1b]777;%s;%s\x07", oscText(extension), oscText(strings.Join(params, ";")))
 }

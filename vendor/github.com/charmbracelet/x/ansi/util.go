@@ -14,14 +14,8 @@ func colorToHexString(c color.Color) string { //nolint:unused
 	if c == nil {
 		return ""
 	}
-	shift := func(v uint32) uint32 {
-		if v > 0xff {
-			return v >> 8
-		}
-		return v
-	}
 	r, g, b, _ := c.RGBA()
-	r, g, b = shift(r), shift(g), shift(b)
+	r, g, b = r>>8, g>>8, b>>8
 	return fmt.Sprintf("#%02x%02x%02x", r, g, b)
 }
 

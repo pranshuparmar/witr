@@ -4,8 +4,6 @@ import "strconv"
 
 // KeyModifierOptions (XTMODKEYS) sets/resets xterm key modifier options.
 //
-// Default is 0.
-//
 //	CSI > Pp m
 //	CSI > Pp ; Pv m
 //
@@ -13,22 +11,11 @@ import "strconv"
 //
 // See: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Functions-using-CSI-_-ordered-by-the-final-character_s_
 func KeyModifierOptions(p int, vs ...int) string {
-	var pp, pv string
-	if p > 0 {
-		pp = strconv.Itoa(p)
+	s := "\x1b[>" + strconv.Itoa(p)
+	if len(vs) > 0 && vs[0] >= 0 {
+		s += ";" + strconv.Itoa(vs[0])
 	}
-
-	if len(vs) == 0 {
-		return "\x1b[>" + strconv.Itoa(p) + "m"
-	}
-
-	v := vs[0]
-	if v > 0 {
-		pv = strconv.Itoa(v)
-		return "\x1b[>" + pp + ";" + pv + "m"
-	}
-
-	return "\x1b[>" + pp + "m"
+	return s + "m"
 }
 
 // XTMODKEYS is an alias for [KeyModifierOptions].
@@ -50,17 +37,11 @@ func ResetKeyModifierOptions(pp int) string {
 
 // QueryKeyModifierOptions (XTQMODKEYS) requests xterm key modifier options.
 //
-// Default is 0.
-//
 //	CSI ? Pp m
 //
 // See: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h3-Functions-using-CSI-_-ordered-by-the-final-character_s_
 func QueryKeyModifierOptions(pp int) string {
-	var p string
-	if pp > 0 {
-		p = strconv.Itoa(pp)
-	}
-	return "\x1b[?" + p + "m"
+	return "\x1b[?" + strconv.Itoa(pp) + "m"
 }
 
 // XTQMODKEYS is an alias for [QueryKeyModifierOptions].

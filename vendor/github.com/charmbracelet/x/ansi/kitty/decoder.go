@@ -2,13 +2,24 @@
 package kitty
 
 import (
+	"bytes"
 	"compress/zlib"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
 )
+
+// maxDimension is the largest width or height of an image to decode, which is
+// also the largest that Kitty accepts. The size comes from the sender, so it
+// cannot be trusted.
+const maxDimension = 10000
+
+// ErrImageTooLarge is returned when an image is too wide or too high to decode.
+var ErrImageTooLarge = errors.New("image too large")
 
 // Decoder is a decoder for the Kitty graphics protocol. It supports decoding
 // images in the 24-bit [RGB], 32-bit [RGBA], and [PNG] formats. It can also
@@ -51,33 +62,58 @@ func (d *Decoder) Decode(r io.Reader) (image.Image, error) {
 		return d.decodeRGBA(r, d.Format == RGBA)
 
 	case PNG:
-		return png.Decode(r) //nolint:wrapcheck
+		return decodePNG(r)
 
 	default:
 		return nil, fmt.Errorf("unsupported format: %d", d.Format)
 	}
 }
 
+// decodePNG checks the size of a PNG before decoding it, as [png.Decode]
+// allocates the whole image for it.
+func decodePNG(r io.Reader) (image.Image, error) {
+	// The size is at the end of the signature and the start of the header, which
+	// always comes first. Decode reports what is wrong if they are not there.
+	start := make([]byte, 24)
+	n, err := io.ReadFull(r, start)
+	if err == nil {
+		width, height := binary.BigEndian.Uint32(start[16:]), binary.BigEndian.Uint32(start[20:])
+		if width > maxDimension || height > maxDimension {
+			return nil, ErrImageTooLarge
+		}
+	}
+	return png.Decode(io.MultiReader(bytes.NewReader(start[:n]), r)) //nolint:wrapcheck
+}
+
 // decodeRGBA decodes the image data in 32-bit RGBA or 24-bit RGB formats.
 func (d *Decoder) decodeRGBA(r io.Reader, alpha bool) (image.Image, error) {
-	m := image.NewRGBA(image.Rect(0, 0, d.Width, d.Height))
-
-	var buf []byte
-	if alpha {
-		buf = make([]byte, 4)
-	} else {
-		buf = make([]byte, 3)
+	// An image with a negative size is empty.
+	width, height := max(0, d.Width), max(0, d.Height)
+	if width > maxDimension || height > maxDimension {
+		return nil, ErrImageTooLarge
 	}
 
-	for y := range d.Height {
-		for x := range d.Width {
-			if _, err := io.ReadFull(r, buf[:]); err != nil {
-				return nil, fmt.Errorf("failed to read pixel data: %w", err)
-			}
+	pixelSize := 3
+	if alpha {
+		pixelSize = 4
+	}
+
+	// Read the pixels before allocating the image, as there can be fewer of
+	// them than its size says.
+	var pixels bytes.Buffer
+	if _, err := io.CopyN(&pixels, r, int64(width)*int64(height)*int64(pixelSize)); err != nil {
+		return nil, fmt.Errorf("failed to read pixel data: %w", err)
+	}
+
+	m := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; pixels.Len() > 0; y++ {
+		for x := range width {
+			p := pixels.Next(pixelSize)
 			if alpha {
-				m.SetRGBA(x, y, color.RGBA{buf[0], buf[1], buf[2], buf[3]})
+				// The data is not premultiplied, unlike [image.RGBA].
+				m.Set(x, y, color.NRGBA{p[0], p[1], p[2], p[3]})
 			} else {
-				m.SetRGBA(x, y, color.RGBA{buf[0], buf[1], buf[2], 0xff})
+				m.SetRGBA(x, y, color.RGBA{p[0], p[1], p[2], 0xff})
 			}
 		}
 	}

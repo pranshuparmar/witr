@@ -578,7 +578,7 @@ func DECSCUSR(style int) string {
 //
 // See: https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Operating-System-Commands
 func SetPointerShape(shape string) string {
-	return "\x1b]22;" + shape + "\x07"
+	return "\x1b]22;" + oscText(shape) + "\x07"
 }
 
 // ReverseIndex (RI) is an escape sequence for moving the cursor up one line in

@@ -13,9 +13,10 @@ import "strings"
 func SetHyperlink(uri string, params ...string) string {
 	var p string
 	if len(params) > 0 {
-		p = strings.Join(params, ":")
+		// A semicolon would end the parameters and start the URI.
+		p = strings.ReplaceAll(strings.Join(params, ":"), ";", "")
 	}
-	return "\x1b]8;" + p + ";" + uri + "\x07"
+	return "\x1b]8;" + oscText(p) + ";" + oscText(uri) + "\x07"
 }
 
 // ResetHyperlink returns a sequence for resetting the hyperlink.
