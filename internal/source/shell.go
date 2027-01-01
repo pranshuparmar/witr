@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,19 +15,37 @@ import (
 
 // isShell reports whether name (a lowercased command basename) is an interactive
 // shell or desktop launcher — a signal that a process was started by a user or
-// script rather than a service manager. Shared by detectShell and detectInit so
-// both agree on the definition. Unix shells count with ".exe" too (Git Bash's
-// bash.exe, MSYS2, Cygwin); Windows' own only with it.
+// script rather than a service manager. Shells that run on Unix count with
+// ".exe" too (Git Bash's bash.exe, MSYS2, Cygwin, nu.exe); Windows' own only
+// with it.
 func isShell(name string) bool {
 	switch name {
-	case "cmd.exe", "powershell.exe", "pwsh.exe", "explorer.exe":
+	case "cmd.exe", "powershell.exe", "explorer.exe":
 		return true
 	}
 	switch strings.TrimSuffix(name, ".exe") {
-	case "bash", "zsh", "sh", "fish", "csh", "tcsh", "ksh", "dash", "ash":
+	case "bash", "zsh", "sh", "fish", "csh", "tcsh", "ksh", "mksh", "dash", "ash", "nu", "elvish", "xonsh", "pwsh":
 		return true
 	}
 	return false
+}
+
+// shellName is the name of the shell that p is, or "" when it isn't one,
+// whatever its case (Windows has "Explorer.EXE" and "PowerShell.exe"). Every
+// check for a shell in a chain goes through it. Xonsh is a Python script,
+// which only Linux names a process after: elsewhere it runs as Python, and its
+// command line tells it from other scripts. With the setproctitle module, as
+// Homebrew's has, that is "xonsh" and its options, and Linux names the process
+// after all of it ("xonsh --no-rc").
+func shellName(p model.Process) string {
+	base := filepath.Base(p.Command)
+	if isShell(strings.ToLower(base)) {
+		return base
+	}
+	if slices.Contains(managerNames(p), "xonsh") {
+		return "xonsh"
+	}
+	return ""
 }
 
 // runtimes run a program they're given, for a user or for a service alike.
@@ -95,19 +114,13 @@ func detectShell(ancestry []model.Process) *model.Source {
 	// Scan from the end (target) backwards to find the closest shell OR user tool
 	// This ensures we get the direct parent rather than an ancestor
 	for i := len(ancestry) - 2; i >= 0; i-- {
-		cmd := ancestry[i].Command
-		base := filepath.Base(cmd)
-
-		// Windows reports executables with inconsistent casing (e.g.
-		// "Explorer.EXE", "PowerShell.exe"), so match shell names
-		// case-insensitively.
-		if isShell(strings.ToLower(base)) {
+		if name := shellName(ancestry[i]); name != "" {
 			if serviceWrapper(ancestry, i) {
 				return nil
 			}
 			src := &model.Source{
 				Type: model.SourceShell,
-				Name: base,
+				Name: name,
 			}
 			enrichMultiplexer(src, ancestry)
 			return src
@@ -115,6 +128,7 @@ func detectShell(ancestry []model.Process) *model.Source {
 
 		// A command run directly in a tmux or screen window, with no shell in
 		// between, was started by the multiplexer.
+		base := filepath.Base(ancestry[i].Command)
 		if name := multiplexer(base); name != "" {
 			src := &model.Source{
 				Type: model.SourceShell,
@@ -168,11 +182,16 @@ func toolName(base string) string {
 // hosts). A chain whose starter exited stops there too: what's above only
 // adopted it, so it is the service's only when adoptedService says so. A
 // shell or runtime that another program of the service started is the
-// service's when serviceCommand says so.
+// service's when serviceCommand says so. A chain can also start below a
+// process witr can't read: PID 1, which counts as there (withInit), or a
+// user's systemd, whose services adoptedService knows.
 func serviceWrapper(ancestry []model.Process, i int) bool {
+	chain := withInit(ancestry)
+	i += len(chain) - len(ancestry)
+	ancestry = chain
 	top := i
 	for {
-		if ancestry[top].ParentExited {
+		if ancestry[top].Orphaned() {
 			return adoptedService(ancestry[top])
 		}
 		if top == 0 || !wrapperLink(ancestry[top-1]) {
@@ -181,13 +200,16 @@ func serviceWrapper(ancestry []model.Process, i int) bool {
 		// A shell in a session of its own was opened in a terminal, such as
 		// code-server's, whatever runs that terminal, unless it has none.
 		p, starter := ancestry[top], ancestry[top-1]
-		if isShell(strings.ToLower(filepath.Base(p.Command))) && !p.NoTerminal &&
+		if shellName(p) != "" && !p.NoTerminal &&
 			p.Session != 0 && starter.Session != 0 && p.Session != starter.Session {
 			return false
 		}
 		top--
 	}
-	return top > 0 && (ownService(ancestry, top) || serviceCommand(ancestry, top, i))
+	if top == 0 {
+		return hiddenParent(ancestry[0]) && adoptedService(ancestry[0])
+	}
+	return ownService(ancestry, top) || serviceCommand(ancestry, top, i)
 }
 
 // serviceCommand reports whether the shells and runtimes from ancestry[top]
@@ -209,7 +231,7 @@ func serviceCommand(ancestry []model.Process, top, i int) bool {
 		if !p.NoTerminal || multiplexer(base) != "" || userTools[toolName(base)] != "" {
 			return false
 		}
-		if p.ParentExited {
+		if p.Orphaned() {
 			return adoptedService(p) && sameService(p, ancestry[top])
 		}
 		if ownService(ancestry, j) {
@@ -229,7 +251,7 @@ func wrapperLink(p model.Process) bool {
 		return false
 	}
 	base := filepath.Base(p.Command)
-	if isShell(strings.ToLower(base)) || isRuntime(toolName(base)) {
+	if shellName(p) != "" || isRuntime(toolName(base)) {
 		return true
 	}
 	fields := procpkg.SplitCommandLine(p.Cmdline)
@@ -307,7 +329,7 @@ var tmuxNames batch.Memo[string, string]
 // environment, which its user sets as they like: tmuxClient decides whether
 // and as whom to connect.
 var tmuxSessionName = func(socket, id string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(batch.Context(), time.Second)
 	defer cancel()
 	cmd := tmuxClient(ctx, socket, "display-message", "-p", "-t", "$"+id, "#{session_name}")
 	if cmd == nil {

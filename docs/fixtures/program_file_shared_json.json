@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/report.json",
   "Target": {
     "Type": "file",
     "Value": "/usr/share/code/code"
@@ -12,6 +13,7 @@
     "Exe": "/usr/share/code/code",
     "StartedAt": "2026-12-22T12:52:49.13Z",
     "User": "pranshu",
+    "LoginUser": "pranshu",
     "CPUPercent": 1.8,
     "MemoryRSS": 199229440,
     "MemoryPercent": 1.15966796875,
@@ -20,7 +22,7 @@
     "GitBranch": "",
     "Container": "",
     "Service": "",
-    "Sockets": null,
+    "Sockets": [],
     "Health": "healthy",
     "Forked": "forked",
     "ExeDeleted": false
@@ -43,7 +45,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -56,6 +58,7 @@
       "Exe": "/usr/lib/systemd/systemd",
       "StartedAt": "2026-12-22T10:52:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 11534336,
       "MemoryPercent": 0.067138671875,
@@ -64,7 +67,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "user@1000.service",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -77,6 +80,7 @@
       "Exe": "/usr/share/code/code",
       "StartedAt": "2026-12-22T12:52:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 1.8,
       "MemoryRSS": 199229440,
       "MemoryPercent": 1.15966796875,
@@ -85,7 +89,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -101,7 +105,7 @@
       "Restart": "no"
     }
   },
-  "Warnings": null,
+  "Warnings": [],
   "AlsoMatched": [
     {
       "PID": 3410,

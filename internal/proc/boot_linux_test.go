@@ -3,6 +3,8 @@
 package proc
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -29,5 +31,23 @@ func TestStartTimeFromTicks(t *testing.T) {
 	}
 	if d, want := got.Sub(boot), time.Duration(bigTicks/100)*time.Second; d != want {
 		t.Errorf("startTimeFromTicks(big) = boot+%v, want boot+%v", d, want)
+	}
+}
+
+// Without /proc/stat's boot time it's worked out from the uptime, not taken for
+// the current time.
+func TestBootTimeWithoutProcStat(t *testing.T) {
+	want := bootTime()
+	old := procStat
+	t.Cleanup(func() { procStat = old })
+	empty := filepath.Join(t.TempDir(), "stat")
+	if err := os.WriteFile(empty, []byte("cpu 1 2 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{empty, empty + "-missing"} {
+		procStat = path
+		if got := bootTime(); got.Sub(want).Abs() > 5*time.Second {
+			t.Errorf("bootTime with %s = %v, want about %v", filepath.Base(path), got, want)
+		}
 	}
 }

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/short.json",
+  "Target": {
+    "Type": "name",
+    "Value": "apt-daily-upgrade"
+  },
+  "Ancestry": [
+    {
+      "PID": 1,
+      "Command": "systemd"
+    },
+    {
+      "PID": 33871,
+      "Command": "unattended-upgr"
+    }
+  ],
+  "MatchedBy": "name"
+}

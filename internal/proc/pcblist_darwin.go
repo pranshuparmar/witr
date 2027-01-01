@@ -239,26 +239,9 @@ func pcbSocket(inp, so, tp []byte, tcp bool, proto int, gen uint64) (s pcbEntry,
 	vflag := inp[inpVflag]
 	s.Protocol, s.State = "UDP", "OPEN"
 	if tcp {
-		s.Protocol = "TCP"
-		state := int(int32(le.Uint32(tp[tcpState:])))
-		if state >= 0 && state < len(tcpStates) {
-			s.State = tcpStates[state]
-		} else {
-			s.State = strconv.Itoa(state)
-		}
+		s.Protocol, s.State = "TCP", tcpStateName(int(int32(le.Uint32(tp[tcpState:]))))
 	}
-	// A wildcard bind keeps its family, as netstat's tcp4/tcp6/tcp46 do:
-	// IPv6 and dual-stack sockets are "::".
-	s.Address = pcbAddr(inp[inpLaddr:inpLaddr+16], vflag)
-	if s.Address == "" {
-		s.Address = "0.0.0.0"
-		if vflag&inpIPv6 != 0 {
-			s.Address = "::"
-		}
-	}
-	if fport := int(binary.BigEndian.Uint16(inp[inpFport:])); fport != 0 {
-		s.RemoteAddress, s.RemotePort = pcbAddr(inp[inpFaddr:inpFaddr+16], vflag), fport
-	}
+	s.OpenPort = withAddresses(s.OpenPort, inp[inpLaddr:inpLaddr+16], inp[inpFaddr:inpFaddr+16], vflag, int(binary.BigEndian.Uint16(inp[inpFport:])))
 	s.PID = int(int32(le.Uint32(so[soLastPID:])))
 	if s.PID < 0 {
 		s.PID = 0
@@ -266,6 +249,30 @@ func pcbSocket(inp, so, tp []byte, tcp bool, proto int, gen uint64) (s pcbEntry,
 	s.UID = int(le.Uint32(so[soUID:]))
 	s.Closed = closedState(s.State) && (s.State == "TIME_WAIT" || le.Uint16(so[soState:])&ssNoFDRef != 0)
 	return s, true, true
+}
+
+func tcpStateName(state int) string {
+	if state >= 0 && state < len(tcpStates) {
+		return tcpStates[state]
+	}
+	return strconv.Itoa(state)
+}
+
+// withAddresses is p with the addresses of its two ends, as the kernel holds
+// them. A wildcard bind keeps its family, as netstat's tcp4/tcp6/tcp46 do:
+// IPv6 and dual-stack sockets are "::".
+func withAddresses(p model.OpenPort, local, remote []byte, vflag byte, remotePort int) model.OpenPort {
+	p.Address = pcbAddr(local, vflag)
+	if p.Address == "" {
+		p.Address = "0.0.0.0"
+		if vflag&inpIPv6 != 0 {
+			p.Address = "::"
+		}
+	}
+	if remotePort != 0 {
+		p.RemoteAddress, p.RemotePort = pcbAddr(remote, vflag), remotePort
+	}
+	return p
 }
 
 // closedState reports whether a TCP state is one this side's close leads to.

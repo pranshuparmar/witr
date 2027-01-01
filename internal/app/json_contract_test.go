@@ -22,7 +22,7 @@ var updateContract = flag.Bool("update", false, "rewrite testdata/json_contract.
 
 var nestedChildren = regexp.MustCompile(`\.Children\[\](\.Children\[\])+\.`)
 
-// --json is a contract (README, "8.3 JSON Output"; docs/reference.md lists the
+// --json is a contract (README, "JSON"; docs/reference.md lists the
 // shapes): field names and types stay stable, and releases only add fields.
 // This pins every field of every JSON shape witr prints, built from fully
 // populated values, so a rename, removal or type change fails here. After
@@ -36,6 +36,8 @@ func TestJSONContract(t *testing.T) {
 	contractFill(reflect.ValueOf(&r).Elem())
 	var cm model.ContainerMatch
 	contractFill(reflect.ValueOf(&cm).Elem())
+	var down model.DownReport
+	contractFill(reflect.ValueOf(&down).Elem())
 	target := model.Target{Type: model.TargetName, Value: "x"}
 
 	// A snapshot whose --summary --tree has every kind of node: a root that
@@ -44,7 +46,12 @@ func TestJSONContract(t *testing.T) {
 	var snap model.Snapshot
 	contractFill(reflect.ValueOf(&snap).Elem())
 	base := snap.Results[0]
-	base.AlsoMatched = nil // witr all explains each match itself
+	base.AlsoMatched, base.MatchedBy, base.MatchedArgument, base.NearMatches = nil, "", "", nil // witr all explains each match itself
+	base.LastExit, base.NotRunning, base.Suggestions = nil, nil, nil                            // nor does it look for the runs before, or say what else was meant
+	// With --listening, a source and a process in the tree have their Ports.
+	listener := base.Process.Sockets[0]
+	listener.Protocol, listener.State, listener.RemoteAddress, listener.RemotePort = "TCP", "LISTEN", "", 0
+	base.Process.Sockets = append(base.Process.Sockets, listener)
 	result := func(chain ...int) model.Result {
 		r := base
 		r.Ancestry = nil
@@ -74,11 +81,25 @@ func TestJSONContract(t *testing.T) {
 			return output.ContainerFallbackToJSON("container x", &cm, []string{"w"}, []string{"n"}, "note")
 		}},
 		{"failed lookup", func() (string, error) { return jsonErrorEntry(target, "error"), nil }},
+		{"failed lookup of a name some processes mention", func() (string, error) {
+			return jsonMatchEntry(target, "error", nil, model.Result{NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}}), nil
+		}},
+		{"failed lookup, with why it isn't running", func() (string, error) {
+			return output.ToFailureJSON(output.Failure{Target: target, Error: "error", NotRunning: down.Down, NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, Suggestions: []model.Suggestion{{Args: []string{"x"}, Reason: "x"}}, Notes: down.Notes})
+		}},
+		{"witr down --json", func() (string, error) { return output.DownToJSON(down) }},
+		{"failed lookup with suggestions", func() (string, error) {
+			return jsonMatchEntry(target, "error", nil, model.Result{}, model.Suggestion{Args: []string{"x"}, Reason: "x"}), nil
+		}},
 		{"ambiguous process", func() (string, error) {
-			return jsonMatchEntry(target, "error", []processMatch{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}), nil
+			return jsonMatchEntry(target, "error", []output.Candidate{{ProcessMatch: model.ProcessMatch{PID: 1, Command: "x", Cmdline: "x"}, Under: 2}}, model.Result{NearMatches: []model.NearMatch{{PID: 3, Command: "x", Cmdline: "x", MatchedBy: "x"}}, NotRunning: r.NotRunning, Notes: []string{"x"}}), nil
 		}},
 		{"ambiguous container", func() (string, error) {
-			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}), nil
+			return jsonMatchEntry(target, "error", []*model.ContainerMatch{&cm}, model.Result{}), nil
+		}},
+		{"witr mcp (any tool)", func() (string, error) {
+			return output.MarshalJSON(toolAnswer{Outcome: "x", Advice: "x", Error: "x", Report: json.RawMessage(`{"*":"x"}`),
+				Ports: []mcpPort{{Port: 1, Protocol: "x", Addresses: []string{"x"}, OwnNetwork: true, Command: "x", Source: "x", PIDs: []int{1}, User: "x"}}})
 		}},
 		{"witr all --json", all(output.AllStandard)},
 		{"witr all --short --json", all(output.AllShort)},

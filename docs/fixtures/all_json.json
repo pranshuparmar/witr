@@ -1,7 +1,8 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/all.json",
   "CapturedAt": "2026-12-23T10:52:49.13Z",
   "Hostname": "webbox",
-  "Version": "v0.5.0",
+  "Version": "v0.6.0",
   "BootedAt": "2026-12-02T10:52:49.13Z",
   "Total": 26,
   "Filters": {
@@ -22,6 +23,7 @@
         "Exe": "/usr/bin/python3.12",
         "StartedAt": "2026-12-23T10:12:49.13Z",
         "User": "deploy",
+        "LoginUser": "deploy",
         "CPUPercent": 0.1,
         "MemoryRSS": 23068672,
         "MemoryPercent": 0.537109375,
@@ -61,7 +63,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "not-forked",
           "ExeDeleted": false
@@ -114,6 +116,7 @@
           "Exe": "",
           "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "root",
+          "LoginUser": "deploy",
           "CPUPercent": 0,
           "MemoryRSS": 10485760,
           "MemoryPercent": 0.244140625,
@@ -122,7 +125,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -135,6 +138,7 @@
           "Exe": "",
           "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "deploy",
+          "LoginUser": "deploy",
           "CPUPercent": 0.1,
           "MemoryRSS": 7340032,
           "MemoryPercent": 0.1708984375,
@@ -143,7 +147,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -156,6 +160,7 @@
           "Exe": "/usr/bin/bash",
           "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "deploy",
+          "LoginUser": "deploy",
           "CPUPercent": 0,
           "MemoryRSS": 5242880,
           "MemoryPercent": 0.1220703125,
@@ -164,7 +169,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -177,6 +182,7 @@
           "Exe": "/usr/bin/python3.12",
           "StartedAt": "2026-12-23T10:12:49.13Z",
           "User": "deploy",
+          "LoginUser": "deploy",
           "CPUPercent": 0.1,
           "MemoryRSS": 23068672,
           "MemoryPercent": 0.537109375,
@@ -205,12 +211,22 @@
         "Description": "SSH session from 203.0.113.24 (deploy@pts/0)",
         "UnitFile": "",
         "Logs": "",
-        "Details": null
+        "Details": {}
       },
-      "Warnings": null,
+      "Warnings": [],
       "Notes": [
         "listening on all interfaces"
       ],
+      "Login": {
+        "PID": 40122,
+        "User": "deploy",
+        "Address": "203.0.113.24",
+        "Port": 51514,
+        "LocalAddress": "10.0.0.12",
+        "LocalPort": 22,
+        "ConnectedAt": "2026-12-23T07:52:49.13Z",
+        "Evidence": "connection"
+      },
       "SocketInfo": null,
       "ResourceContext": null,
       "FileContext": null
@@ -229,6 +245,7 @@
         "Exe": "/usr/local/bin/ngrok",
         "StartedAt": "2026-12-23T10:02:49.13Z",
         "User": "deploy",
+        "LoginUser": "deploy",
         "CPUPercent": 0.6,
         "MemoryRSS": 37748736,
         "MemoryPercent": 0.87890625,
@@ -268,7 +285,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "not-forked",
           "ExeDeleted": false
@@ -321,6 +338,7 @@
           "Exe": "",
           "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "root",
+          "LoginUser": "deploy",
           "CPUPercent": 0,
           "MemoryRSS": 10485760,
           "MemoryPercent": 0.244140625,
@@ -329,7 +347,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -342,6 +360,7 @@
           "Exe": "",
           "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "deploy",
+          "LoginUser": "deploy",
           "CPUPercent": 0.1,
           "MemoryRSS": 7340032,
           "MemoryPercent": 0.1708984375,
@@ -350,7 +369,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -363,6 +382,7 @@
           "Exe": "/usr/bin/bash",
           "StartedAt": "2026-12-23T07:52:49.13Z",
           "User": "deploy",
+          "LoginUser": "deploy",
           "CPUPercent": 0,
           "MemoryRSS": 5242880,
           "MemoryPercent": 0.1220703125,
@@ -371,7 +391,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "forked",
           "ExeDeleted": false
@@ -384,6 +404,7 @@
           "Exe": "/usr/local/bin/ngrok",
           "StartedAt": "2026-12-23T10:02:49.13Z",
           "User": "deploy",
+          "LoginUser": "deploy",
           "CPUPercent": 0.6,
           "MemoryRSS": 37748736,
           "MemoryPercent": 0.87890625,
@@ -412,9 +433,19 @@
         "Description": "SSH session from 203.0.113.24 (deploy@pts/0)",
         "UnitFile": "",
         "Logs": "",
-        "Details": null
+        "Details": {}
       },
-      "Warnings": null,
+      "Warnings": [],
+      "Login": {
+        "PID": 40122,
+        "User": "deploy",
+        "Address": "203.0.113.24",
+        "Port": 51514,
+        "LocalAddress": "10.0.0.12",
+        "LocalPort": 22,
+        "ConnectedAt": "2026-12-23T07:52:49.13Z",
+        "Evidence": "connection"
+      },
       "SocketInfo": null,
       "ResourceContext": null,
       "FileContext": null
@@ -441,7 +472,7 @@
         "GitBranch": "",
         "Container": "",
         "Service": "",
-        "Sockets": null,
+        "Sockets": [],
         "Health": "healthy",
         "Forked": "not-forked",
         "ExeDeleted": false
@@ -464,7 +495,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "not-forked",
           "ExeDeleted": false
@@ -485,7 +516,7 @@
           "GitBranch": "",
           "Container": "",
           "Service": "",
-          "Sockets": null,
+          "Sockets": [],
           "Health": "healthy",
           "Forked": "not-forked",
           "ExeDeleted": false
@@ -501,7 +532,7 @@
           "Restart": "no"
         }
       },
-      "Warnings": null,
+      "Warnings": [],
       "Notes": [
         "running as root"
       ],

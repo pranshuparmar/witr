@@ -1,0 +1,431 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pranshuparmar.github.io/witr/schema/1/failure.json",
+  "title": "witr failure",
+  "description": "A lookup that didn't end in one process: nothing matched, several programs did, or the answer couldn't be read. Printed by: witr <target> --json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema.",
+      "type": "string",
+      "const": "https://pranshuparmar.github.io/witr/schema/1/failure.json"
+    },
+    "Target": {
+      "description": "What was looked up",
+      "$ref": "#/$defs/Target"
+    },
+    "Error": {
+      "description": "What went wrong, in words",
+      "type": "string"
+    },
+    "Matches": {
+      "description": "Matches are the processes, or the containers, that the target matched equally well. To look up one of them, use its PID or its container's name.",
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Candidate"
+          },
+          {
+            "$ref": "#/$defs/ContainerMatch"
+          }
+        ]
+      }
+    },
+    "NotRunning": {
+      "description": "NotRunning is what the system knows of services, containers and processes that were called this and aren't running, the best match first. Beside Matches, only those that are called exactly this and failed.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Ending"
+      }
+    },
+    "NearMatches": {
+      "description": "NearMatches are the programs that a name fits less closely than those in Matches, or when nothing has the name, those that only mention it.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NearMatch"
+      }
+    },
+    "Suggestions": {
+      "description": "The command lines that may have been meant",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Suggestion"
+      }
+    },
+    "Notes": {
+      "description": "Notes say what the answer may be missing, such as a container runtime that didn't answer. Their wording isn't part of the JSON contract.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "Target",
+    "Error"
+  ],
+  "$defs": {
+    "Candidate": {
+      "description": "Candidate is one program that a target matched as well as others.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name; \"unknown\" when witr can't read it",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line; \"(unknown)\" when witr can't read it",
+          "type": "string"
+        },
+        "SharesSocket": {
+          "description": "SharesSocket is set on a port's match that holds the same socket as the process it is listed with, instead of having been started by it: a server's workers whose master exited.",
+          "type": "boolean"
+        },
+        "Under": {
+          "description": "Under is the PID of the match that this one belongs to, left out for a match of its own.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "PID",
+        "Command",
+        "Cmdline"
+      ]
+    },
+    "ContainerMatch": {
+      "description": "ContainerMatch is a container, in its runtime's words. What the runtime doesn't say is empty.",
+      "type": "object",
+      "properties": {
+        "Runtime": {
+          "description": "The runtime: docker, podman, containerd (nerdctl), k8s, incus, lxd, lxc, jail or container (Apple's)",
+          "type": "string"
+        },
+        "ID": {
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "Image": {
+          "type": "string"
+        },
+        "Command": {
+          "description": "What the container runs",
+          "type": "string"
+        },
+        "State": {
+          "description": "The runtime's word for its state, such as running or exited",
+          "type": "string"
+        },
+        "Status": {
+          "description": "The runtime's longer text, such as \"Up 3 hours (healthy)\"",
+          "type": "string"
+        },
+        "Health": {
+          "description": "Its healthcheck's verdict, when it has one",
+          "type": "string"
+        },
+        "RestartCount": {
+          "description": "Restarts by the runtime (Kubernetes: the container's attempt number)",
+          "type": "integer"
+        },
+        "RestartPolicy": {
+          "description": "Its restart policy, such as always, unless-stopped or on-failure:5",
+          "type": "string"
+        },
+        "CreatedAt": {
+          "description": "When it was created, when the runtime says",
+          "type": "string",
+          "format": "date-time"
+        },
+        "StartedAt": {
+          "description": "When it last started, when the runtime says",
+          "type": "string",
+          "format": "date-time"
+        },
+        "Networks": {
+          "type": "string"
+        },
+        "Mounts": {
+          "type": "string"
+        },
+        "Ports": {
+          "description": "The published ports, such as \"0.0.0.0:8080->80/tcp\"",
+          "type": "string"
+        },
+        "ComposeProject": {
+          "type": "string"
+        },
+        "ComposeService": {
+          "type": "string"
+        },
+        "ComposeConfigFile": {
+          "type": "string"
+        },
+        "ComposeWorkingDir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Runtime",
+        "ID",
+        "Name",
+        "Image",
+        "Command",
+        "State",
+        "Status",
+        "Health",
+        "Networks",
+        "Mounts",
+        "Ports"
+      ]
+    },
+    "EndStep": {
+      "description": "EndStep is one link of an Ending's chain: a program (with its PID), what it did, or just what happened.",
+      "type": "object",
+      "properties": {
+        "Program": {
+          "description": "The program that did it; left out when no program did, or none is known",
+          "type": "string"
+        },
+        "PID": {
+          "type": "integer"
+        },
+        "What": {
+          "description": "What it did, or what happened. The wording isn't part of the JSON contract",
+          "type": "string"
+        }
+      }
+    },
+    "Ending": {
+      "description": "Ending is what the system still knows of a service, job, container or process that isn't running: how its last run ended, what led to that, and what would start it again.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "Type is what manages it, in a Source's words (systemd, launchd, container, …), or unknown for a process of which only the end is on record.",
+          "type": "string",
+          "examples": [
+            "container",
+            "systemd",
+            "launchd",
+            "bsdrc",
+            "supervisor",
+            "cron",
+            "ssh",
+            "shell",
+            "windows_service",
+            "init",
+            "unknown"
+          ]
+        },
+        "Manager": {
+          "description": "Manager names the manager where the type doesn't: a container's runtime, a supervisor.",
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "Description": {
+          "description": "What its manager says it is, or a container's image and Compose service",
+          "type": "string"
+        },
+        "File": {
+          "description": "Its unit file, plist or script",
+          "type": "string"
+        },
+        "State": {
+          "description": "How its last run ended, or why there was none",
+          "type": "string",
+          "examples": [
+            "failed",
+            "crashed",
+            "killed",
+            "stopped",
+            "exited",
+            "not started",
+            "disabled",
+            "restarting",
+            "ended"
+          ]
+        },
+        "Under": {
+          "description": "Under is what the last run belonged to, for a process that wasn't a service of its own: what started it, its session, its job or its container.",
+          "type": "string"
+        },
+        "Chain": {
+          "description": "Chain is why it isn't running, from what came first to the end itself.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EndStep"
+          }
+        },
+        "PID": {
+          "description": "The PID its last run had",
+          "type": "integer"
+        },
+        "Command": {
+          "description": "The name of the program that ran",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line",
+          "type": "string"
+        },
+        "User": {
+          "description": "The user it ran as",
+          "type": "string"
+        },
+        "StartedAt": {
+          "description": "When the last run started",
+          "type": "string",
+          "format": "date-time"
+        },
+        "EndedAt": {
+          "description": "When it ended",
+          "type": "string",
+          "format": "date-time"
+        },
+        "ExitCode": {
+          "description": "The code it exited with, 0 included; left out when witr doesn't know it",
+          "type": "integer"
+        },
+        "Signal": {
+          "description": "The signal that ended it, such as SIGKILL",
+          "type": "string"
+        },
+        "OutOfMemory": {
+          "description": "It was ended because memory ran out",
+          "type": "boolean"
+        },
+        "LastOutput": {
+          "description": "LastOutput holds the last lines it wrote, where the system keeps them. An earlier line that says what went wrong can come before them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "OutputMixed": {
+          "description": "OutputMixed says that earlier runs wrote to the same file, so that some of those lines may be theirs.",
+          "type": "boolean"
+        },
+        "Restarts": {
+          "description": "Restarts counts the automatic restarts before the end.",
+          "type": "integer"
+        },
+        "RestartPolicy": {
+          "description": "The setting that restarts it, in its manager's words, such as on-failure",
+          "type": "string"
+        },
+        "Starts": {
+          "description": "Starts says what starts it: \"at boot\", \"when something connects to port 80\", a schedule.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Disabled": {
+          "description": "What starts it is turned off",
+          "type": "boolean"
+        },
+        "Logs": {
+          "description": "Where to read its logs",
+          "type": "string"
+        },
+        "Report": {
+          "description": "The crash report: its file, or the command that shows it",
+          "type": "string"
+        },
+        "Notes": {
+          "description": "What is uncertain about this, or witr couldn't read. Their wording isn't part of the JSON contract",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "Type",
+        "Name",
+        "State",
+        "Chain"
+      ]
+    },
+    "NearMatch": {
+      "description": "NearMatch is a process a name fits less closely than the one explained, in a failed lookup not closely enough to explain it, or in witr down one that runs under the name asked for.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name; \"unknown\" when witr can't read it",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line; \"(unknown)\" when witr can't read it",
+          "type": "string"
+        },
+        "MatchedBy": {
+          "description": "MatchedBy says how the name fits it, in the full report's words, or \"command-line\" when it is only somewhere on its command line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "PID",
+        "Command",
+        "Cmdline",
+        "MatchedBy"
+      ]
+    },
+    "Suggestion": {
+      "description": "Suggestion is a command line that may be what the user meant, given with a lookup that failed, or that found something else than was most likely meant.",
+      "type": "object",
+      "properties": {
+        "Args": {
+          "description": "Args are the arguments to run witr with.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Reason": {
+          "description": "Reason is what witr checked that speaks for it (\"postgres (pid 813) uses port 5432\"). Its wording isn't part of the JSON contract.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Args"
+      ]
+    },
+    "Target": {
+      "description": "Target is what witr was asked about.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What it was looked up as",
+          "type": "string",
+          "examples": [
+            "name",
+            "pid",
+            "port",
+            "file",
+            "container"
+          ]
+        },
+        "Value": {
+          "description": "The name, PID, port, path or container that was looked up; in witr all, mostly the process's own PID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type",
+        "Value"
+      ]
+    }
+  }
+}

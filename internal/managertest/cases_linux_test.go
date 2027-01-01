@@ -53,6 +53,10 @@ var cases = map[string]testCase{
 		u := h.unit(t, true, "[Service]\nExecStart=/bin/sh %s", h.wrapper(t))
 		h.check(t, u.start(t), want{source: model.SourceSystemd, name: u.service, unitFile: u.file})
 	},
+	// #296 and #299: a service that isn't running is named beside a program
+	// that only has its name as an argument, and suggested for a misspelt one.
+	"systemd-failed-service":      func(t *testing.T, h *harness) { failedService(t, h, false) },
+	"systemd-user-failed-service": func(t *testing.T, h *harness) { failedService(t, h, true) },
 	"cron": func(t *testing.T, h *harness) {
 		cronJob(t, h, want{source: model.SourceCron, name: "cron", details: map[string]string{"service": "cron.service"}})
 	},
@@ -95,6 +99,42 @@ var cases = map[string]testCase{
 	},
 }
 
+func failedService(t *testing.T, h *harness, user bool) {
+	u := h.unit(t, user, "[Service]\nExecStart=/bin/false")
+	misspelt := strings.Replace(u.name, "failed", "faield", 1)
+	suggested := func(when string) {
+		for _, who := range h.askers() {
+			r, code, out := h.ask(t, who, misspelt)
+			if code != 2 || len(r.Suggestions) != 1 || r.Suggestions[0].Args[0] != u.name {
+				t.Errorf("%switr %s, for one that %s: exit code %d, want 2 and %s suggested\n%s", who.name, misspelt, when, code, u.name, out)
+			}
+		}
+	}
+	suggested("was never started")
+	_ = u.command("systemctl", "start", u.service).Run() // it fails, and says so or not
+	for i := 0; i < 50 && u.command("systemctl", "is-failed", "-q", u.service).Run() != nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	suggested("failed")
+
+	file := filepath.Join(t.TempDir(), u.name)
+	cmd := exec.Command(h.probe, "-pidfile", file)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	pidIn(t, file, 10*time.Second)
+	for _, who := range h.askers() {
+		r, _, out := h.ask(t, who, u.name)
+		if r.Process.PID != cmd.Process.Pid || len(r.NotRunning) != 1 || r.NotRunning[0].Name != u.service || r.NotRunning[0].State != model.EndFailed {
+			t.Errorf("%switr %s: want pid %d explained, and %s named as failed\n%s", who.name, u.name, cmd.Process.Pid, u.service, out)
+		}
+	}
+}
+
 // unit is a systemd unit of the test's own, in the folder systemd forgets at
 // the next boot.
 type unit struct {
@@ -122,6 +162,7 @@ func (h *harness) unit(t *testing.T, user bool, format string, args ...any) *uni
 		h.need(t, canRoot(), "root (sudo without a password)")
 	}
 	u.service = u.name + ".service"
+	t.Cleanup(func() { u.checkGone(t) }) // after all that add cleans up
 	u.file = u.add(t, "service", fmt.Sprintf(format, args...)+"\n")
 	return u
 }
@@ -134,9 +175,27 @@ func (u *unit) add(t *testing.T, kind, text string) string {
 	command(t, u.command("install", "-m", "644", from, file))
 	cleanUp(t, u.command, "systemctl", "daemon-reload")
 	cleanUp(t, u.command, "rm", "-f", file)
+	// systemd keeps a unit whose program ended with an error, as a shell that
+	// is told to stop does. For one that ended well this fails: it's gone.
+	t.Cleanup(func() { _ = u.command("systemctl", "reset-failed", u.name+"."+kind).Run() })
 	cleanUp(t, u.command, "systemctl", "stop", u.name+"."+kind)
 	u.ctl(t, "daemon-reload")
 	return file
+}
+
+// checkGone fails the test when systemd still lists one of the unit's files.
+func (u *unit) checkGone(t *testing.T) {
+	t.Helper()
+	var left []byte
+	var err error
+	for range 50 { // it forgets them a moment later
+		left, err = u.command("systemctl", "list-units", "--all", "--plain", "--no-legend", "--no-pager", u.name+".*").CombinedOutput()
+		if err == nil && len(bytes.TrimSpace(left)) == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Errorf("systemd still has %s: %v\n%s", u.name, err, left)
 }
 
 func (u *unit) command(args ...string) *exec.Cmd {
@@ -215,6 +274,8 @@ func (h *harness) imageFiles(t *testing.T) *bytes.Buffer {
 // process, its name and the port it publishes.
 func (h *harness) checkContainer(t *testing.T, c container, runtime string) {
 	t.Helper()
+	cmdline, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", c.pid))
+	h.need(t, bytes.HasPrefix(cmdline, []byte("/probe\x00")), "containers that run in this system, not in Docker Desktop's")
 	w := want{source: model.SourceContainer, name: runtime}
 	h.check(t, c.pid, w)
 	h.checkTarget(t, w, c.pid, "--container", c.name)

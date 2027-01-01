@@ -1,0 +1,36 @@
+name: Set up Go
+description: The Go that witr is built with, and what a job compiled before.
+
+inputs:
+  cache:
+    description: >-
+      What the job builds, such as "test" or "test-386": it then keeps what it
+      compiled, apart from every other job's. Empty for a job that compiles
+      next to nothing. setup-go's own cache is the same for all jobs of a
+      system, and has what the first of them to end compiled.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - id: go
+      uses: actions/setup-go@v6
+      with:
+        go-version: '1.26'
+        check-latest: true
+        cache: false
+
+    - id: dirs
+      if: inputs.cache
+      shell: bash
+      run: |
+        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+        echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+    - if: inputs.cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          ${{ steps.dirs.outputs.build }}
+          ${{ steps.dirs.outputs.modules }}
+        key: go-${{ inputs.cache }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}

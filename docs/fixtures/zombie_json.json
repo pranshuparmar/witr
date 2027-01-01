@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/report.json",
   "Target": {
     "Type": "pid",
     "Value": "6120"
@@ -12,6 +13,7 @@
     "Exe": "",
     "StartedAt": "2026-12-23T10:44:49.13Z",
     "User": "pranshu",
+    "LoginUser": "pranshu",
     "CPUPercent": 0,
     "MemoryRSS": 0,
     "MemoryPercent": 0,
@@ -20,7 +22,7 @@
     "GitBranch": "",
     "Container": "",
     "Service": "",
-    "Sockets": null,
+    "Sockets": [],
     "Health": "zombie",
     "Forked": "forked",
     "ExeDeleted": false
@@ -43,7 +45,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -56,6 +58,7 @@
       "Exe": "/usr/lib/systemd/systemd",
       "StartedAt": "2026-12-22T10:52:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 11534336,
       "MemoryPercent": 0.067138671875,
@@ -64,7 +67,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "user@1000.service",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -77,6 +80,7 @@
       "Exe": "/usr/libexec/gnome-terminal-server",
       "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0.5,
       "MemoryRSS": 71303168,
       "MemoryPercent": 0.4150390625,
@@ -85,7 +89,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -98,6 +102,7 @@
       "Exe": "/usr/bin/bash",
       "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 6291456,
       "MemoryPercent": 0.03662109375,
@@ -106,7 +111,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -119,6 +124,7 @@
       "Exe": "/usr/bin/bash",
       "StartedAt": "2026-12-23T10:42:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 4194304,
       "MemoryPercent": 0.0244140625,
@@ -127,7 +133,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -140,6 +146,7 @@
       "Exe": "",
       "StartedAt": "2026-12-23T10:44:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 0,
       "MemoryPercent": 0,
@@ -148,7 +155,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "zombie",
       "Forked": "forked",
       "ExeDeleted": false
@@ -160,7 +167,7 @@
     "Description": "Child of a shell script (pid 6100) that never called wait()",
     "UnitFile": "",
     "Logs": "",
-    "Details": null
+    "Details": {}
   },
   "Warnings": [
     "Process is a zombie (defunct)"

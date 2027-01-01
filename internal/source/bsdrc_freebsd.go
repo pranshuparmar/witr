@@ -6,15 +6,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 var (
-	shellCache     map[string]bool
-	shellCacheOnce sync.Once
+	etcShells batch.Cached[map[string]bool]
 	// rcPidfileDisowns and rcServiceOf are proc.RcPidfileDisowns and
 	// proc.RcServiceOf; variables for tests.
 	rcPidfileDisowns = proc.RcPidfileDisowns
@@ -49,10 +49,7 @@ func loadShellsFromEtc() map[string]bool {
 }
 
 func getShells() map[string]bool {
-	shellCacheOnce.Do(func() {
-		shellCache = loadShellsFromEtc()
-	})
-	return shellCache
+	return etcShells.Get(10*time.Second, loadShellsFromEtc)
 }
 
 // detectBsdRc credits the process to an rc.d service. Its source names no
@@ -87,7 +84,9 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 	// by hand under the service's name). What it started (nginx's workers,
 	// inetd's programs) is the service's too, as with a pidfile. Anything else
 	// adopted by init (a nohup'd job, a daemon whose starter exited) is left
-	// to detectInit: without a script there's no service to name.
+	// to detectInit: without a script there's no service to name. In a jail,
+	// which hides init, the chain starts at init's child.
+	ancestry = withInit(ancestry)
 	if len(ancestry) >= 2 {
 		shells := getShells()
 		for _, p := range ancestry[:len(ancestry)-1] {
@@ -120,7 +119,7 @@ func detectBsdRc(ancestry []model.Process) *model.Source {
 // a shell, a language's runtime.
 func startsAnything(command string) bool {
 	name := toolName(command)
-	return name == "daemon" || name == "env" || name == "su" || isRuntime(name) || getShells()[name]
+	return name == "daemon" || name == "env" || name == "su" || isRuntime(name) || isShell(name) || getShells()[name]
 }
 
 func readRcDescription(path string) string {

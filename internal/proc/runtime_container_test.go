@@ -135,24 +135,6 @@ func TestBuildPorts(t *testing.T) {
 	}
 }
 
-func TestParseRFC3339(t *testing.T) {
-	if !parseRFC3339("").IsZero() {
-		t.Error("empty input should yield the zero time")
-	}
-	if !parseRFC3339("garbage").IsZero() {
-		t.Error("garbage input should yield the zero time")
-	}
-	got := parseRFC3339("2024-06-15T10:30:00Z")
-	if got.IsZero() || got.Year() != 2024 || got.Month() != time.June || got.Day() != 15 {
-		t.Errorf("parseRFC3339(RFC3339) = %v, want 2024-06-15T10:30:00Z", got)
-	}
-	// Nano precision
-	gotNano := parseRFC3339("2024-06-15T10:30:00.123456789Z")
-	if gotNano.IsZero() || gotNano.Nanosecond() != 123456789 {
-		t.Errorf("parseRFC3339(nano) nanosecond = %d, want 123456789", gotNano.Nanosecond())
-	}
-}
-
 func TestAppleContainerRuntimeName(t *testing.T) {
 	r := appleContainerRuntime{}
 	if r.Name() != "container" {
@@ -296,7 +278,7 @@ func TestAppleContainerListingTimeout(t *testing.T) {
 	if !errors.As(err, &te) || len(got) != 0 || te.Runtimes[0] != "Apple's container" {
 		t.Errorf("hanging: %v, %v; want a container timeout", got, err)
 	}
-	runtimeQueryTimeout = 5 * time.Second
+	runtimeQueryTimeout = time.Minute
 	fakeRuntime(t, "container", "echo 'not running' >&2; exit 1\n")
 	if got, err := (appleContainerRuntime{}).listChecked(); err != nil || len(got) != 0 {
 		t.Errorf("failing at once: %v, %v; want no containers and no error", got, err)
@@ -308,10 +290,12 @@ func TestAppleContainerListingTimeout(t *testing.T) {
 // still up); a stopped one is what a lookup that found nothing running names,
 // with its state.
 func TestAppleContainerStoppedIsNotFound(t *testing.T) {
+	patient(t)
+	inIndia(t)
 	fakeRuntime(t, "container", `cat <<'JSON'
 [{"configuration":{"id":"witre2e-up"},"status":{"state":"running"}},
  {"configuration":{"id":"witre2e-stopping"},"status":{"state":"stopping"}},
- {"configuration":{"id":"witre2e-down"},"status":{"state":"stopped"}},
+ {"configuration":{"id":"witre2e-down","creationDate":"2026-12-24T18:06:14Z"},"status":{"state":"stopped","startedDate":"2026-12-24T18:06:15Z"}},
  {"configuration":{"id":"witre2e-old"},"status":"stopped"}]
 JSON
 `)
@@ -329,9 +313,16 @@ JSON
 	if ms, err := r.listChecked(); err != nil || ids(ms) != "witre2e-up witre2e-stopping" {
 		t.Errorf("listChecked = %q, %v; want the running ones", ids(ms), err)
 	}
-	if got, want := ids(r.listStopped()), "witre2e-down witre2e-old"; got != want {
-		t.Errorf("listStopped = %q, want %q", got, want)
+	if ms, err := r.listStopped(); err != nil || ids(ms) != "witre2e-down witre2e-old" {
+		t.Errorf("listStopped = %q, %v; want the others", ids(ms), err)
+	} else if at := ms[0].StartedAt.Format(time.RFC3339); at != "2026-12-24T23:36:15+05:30" || ms[0].CreatedAt.Format(time.RFC3339) != "2026-12-24T23:36:14+05:30" {
+		t.Errorf("times aren't local: created %v, started %s", ms[0].CreatedAt, at)
 	}
+	WithoutAsking(&RuntimeTimeoutError{Runtimes: []string{"Apple's container"}, Within: 10 * time.Second}, func() {
+		if _, err := r.listStopped(); err == nil || err.Error() != "Apple's container didn't answer within 10s" {
+			t.Errorf("listStopped of one that doesn't answer: %v", err)
+		}
+	})
 
 	origAll, origRuntimes := listAllRuntimeContainers, registeredRuntimes
 	t.Cleanup(func() { listAllRuntimeContainers, registeredRuntimes = origAll, origRuntimes })

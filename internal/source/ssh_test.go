@@ -1,6 +1,7 @@
 package source
 
 import (
+	"io/fs"
 	"testing"
 
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -71,6 +72,42 @@ func TestDetectSSH(t *testing.T) {
 			{PID: 4, Command: "services.exe"}, {PID: 900, Command: "sshd.exe"},
 			{PID: 950, Command: "pwsh.exe", User: `HOST\alice`, Env: []string{"SSH_CLIENT=10.0.0.9 50000 22"}},
 		}, `SSH session from 10.0.0.9 (HOST\alice)`},
+		{"SSH_TTY on ancestor when target has SSH_CLIENT only", []model.Process{
+			{PID: 1, Command: "systemd"}, sshd,
+			{PID: 920, Command: "bash", User: "alice", Env: []string{"SSH_CLIENT=10.0.0.1 50000 22", "SSH_TTY=/dev/pts/7"}},
+			{PID: 950, Command: "vim", User: "alice", Env: []string{"SSH_CLIENT=203.0.113.5 50000 22"}},
+		}, "SSH session from 203.0.113.5 (alice@pts/7)"},
+		{"no terminal, below an sshd started in another login", []model.Process{
+			{PID: 1, Command: "systemd"}, sshd,
+			{PID: 920, Command: "bash", User: "root", Env: []string{"SSH_CLIENT=10.0.0.1 50000 22", "SSH_TTY=/dev/pts/7"}},
+			{PID: 930, Command: "sshd", User: "root"},
+			{PID: 950, Command: "rsync", User: "alice", Env: []string{"SSH_CLIENT=203.0.113.5 50000 2222"}},
+		}, "SSH session from 203.0.113.5 (alice)"},
+		// alice started an sshd as root and bob logged in through it: to her,
+		// bob's environment and connection are out of sight, and her own
+		// login's aren't his.
+		{"out of sight, below an sshd started in another login", []model.Process{
+			{PID: 1, Command: "systemd"},
+			{PID: 900, Command: "sshd-session", Cmdline: "sshd-session: alice@pts/7", User: "alice", Sockets: []model.Socket{
+				{Protocol: "TCP", State: "ESTABLISHED", Port: 22, RemoteAddress: "10.0.0.1", RemotePort: 50000},
+			}},
+			{PID: 920, Command: "bash", User: "alice", Env: []string{"SSH_CLIENT=10.0.0.1 50000 22", "SSH_TTY=/dev/pts/7"}},
+			{PID: 930, Command: "sshd", User: "root"},
+			{PID: 940, Command: "sshd-session", Cmdline: "sshd-session: bob@pts/8", User: "bob"},
+			{PID: 950, Command: "vim", User: "bob"},
+		}, "SSH session"},
+		{"no terminal, below alice's own sshd, all variables hidden", []model.Process{
+			{PID: 1, Command: "launchd"},
+			{PID: 900, Command: "sshd-session", Cmdline: "sshd-session: alice@ttys004", User: "alice", Sockets: []model.Socket{
+				{Protocol: "TCP", State: "ESTABLISHED", Port: 22091, RemoteAddress: "203.0.113.5", RemotePort: 50000},
+			}},
+			{PID: 920, Command: "zsh", User: "alice"},
+			{PID: 930, Command: "sshd", Cmdline: "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", User: "alice"},
+			{PID: 940, Command: "sshd-session", Cmdline: "sshd-session: alice@notty", User: "alice", Sockets: []model.Socket{
+				{Protocol: "TCP", State: "ESTABLISHED", Port: 22092, RemoteAddress: "127.0.0.1", RemotePort: 50001},
+			}},
+			{PID: 950, Command: "zsh", User: "alice"},
+		}, "SSH session from 127.0.0.1 (alice)"},
 	}
 	for _, tt := range tests {
 		src := detectSSH(tt.ancestry)
@@ -88,6 +125,37 @@ func TestDetectSSH(t *testing.T) {
 // A session's sshd also holds its port forwards' connections; the client's is
 // the one on the server's port (another sshd's listener), else on the lowest
 // local port, whichever order the sockets come in.
+// The terminal comes from the connection's own sshd: a program the user calls
+// sshd, further down, can claim any.
+func TestSSHTerminalOfConnection(t *testing.T) {
+	client := []model.Socket{{Port: 22, Protocol: "TCP", State: "ESTABLISHED", RemoteAddress: "10.0.2.2", RemotePort: 5000}}
+	sshd := func(user, title string) model.Process {
+		return model.Process{Command: "sshd-session", User: user, Cmdline: "sshd-session: " + title, Sockets: client}
+	}
+	sh, fake := model.Process{Command: "sh", User: "alice"}, model.Process{Command: "sshd-session", User: "alice", Cmdline: "sshd-session: root@pts/0"}
+	oldMode, oldUser := programMode, systemUser
+	defer func() { programMode, systemUser = oldMode, oldUser }()
+	programMode = func(model.Process) (fs.FileMode, error) { return 0, fs.ErrPermission }
+	systemUser = func() string { return "root" }
+	for _, tc := range []struct {
+		name  string
+		chain []model.Process
+		want  string
+	}{
+		{"a login without one", []model.Process{sshd("root", "alice [priv]"), sshd("alice", "alice@notty"), sh, fake, sh}, "SSH session from 10.0.2.2 (alice)"},
+		{"a login with one", []model.Process{sshd("root", "alice [priv]"), sshd("alice", "alice@pts/3"), sh, fake, sh}, "SSH session from 10.0.2.2 (alice@pts/3)"},
+		{"a name with an @, without one", []model.Process{sshd("root", "w2.a@corp.com [priv]"), sshd("w2.a@corp.com", "w2.a@corp.com@notty"), sh, sh}, "SSH session from 10.0.2.2 (w2.a@corp.com)"},
+		{"a name with an @, with two", []model.Process{sshd("root", "w2.a@corp.com [priv]"), sshd("w2.a@corp.com", "w2.a@corp.com@pts/3,pts/4"), sh, sh}, "SSH session from 10.0.2.2 (w2.a@corp.com@pts/3,pts/4)"},
+		{"a name with an @, only forwarding", []model.Process{sshd("root", "w2.a@corp.com [priv]"), sshd("w2.a@corp.com", "w2.a@corp.com"), sh, sh}, "SSH session from 10.0.2.2 (w2.a@corp.com)"},
+		{"sftp, a login without one", []model.Process{sshd("root", "alice [priv]"), sshd("alice", "alice@internal-sftp"), sh, sh}, "SSH session from 10.0.2.2 (alice)"},
+		{"the user's own server", []model.Process{sshd("alice", "alice@ttys003"), sh, sh}, "SSH session from 10.0.2.2 (alice@ttys003)"},
+	} {
+		if got := detectSSH(tc.chain); got == nil || got.Description != tc.want {
+			t.Errorf("%s: %+v, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestSSHPeer(t *testing.T) {
 	client := model.Socket{Protocol: "TCP", State: "ESTABLISHED", Port: 22, RemoteAddress: "203.0.113.7", RemotePort: 51000}
 	forwardL := model.Socket{Protocol: "TCP", State: "ESTABLISHED", Port: 54012, RemoteAddress: "10.0.0.5", RemotePort: 5432}

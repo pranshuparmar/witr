@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -22,10 +23,20 @@ func (jailRuntime) Name() string { return "jail" }
 func (jailRuntime) Available() bool { return sysbin.Fixed("jls") || binAvailable("jls") }
 
 func (jailRuntime) List() []*model.ContainerMatch {
-	if matches, ok := jailListJSON(); ok {
-		return matches
+	matches, ok := jailListJSON()
+	if !ok {
+		matches = jailListText()
 	}
-	return jailListText()
+	fullListings.keep("jail", matches)
+	return matches
+}
+
+// listStopped lists none, as a jail that isn't running doesn't exist. It lists
+// the others, so that a lookup that finds nothing can suggest them though
+// another runtime hangs.
+func (r jailRuntime) listStopped() ([]*model.ContainerMatch, error) {
+	r.List()
+	return nil, nil
 }
 
 // jailListJSON uses libxo's JSON encoder (available on modern FreeBSD) so
@@ -33,7 +44,7 @@ func (jailRuntime) List() []*model.ContainerMatch {
 // or command: its hostname (a service jail keeps the host's) and its root
 // path aren't either, so they're left out.
 func jailListJSON() ([]*model.ContainerMatch, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := listingContext(runtimeQueryTimeout)
 	defer cancel()
 	out, err := sysbin.CommandContext(ctx, "jls", "--libxo=json", "jid", "name", "dying").Output()
 	if err != nil {
@@ -69,7 +80,7 @@ func jailListJSON() ([]*model.ContainerMatch, bool) {
 // jailListText is the legacy whitespace-parsing fallback for FreeBSD
 // releases without libxo support in jls.
 func jailListText() []*model.ContainerMatch {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := listingContext(runtimeQueryTimeout)
 	defer cancel()
 	out, err := sysbin.CommandContext(ctx, "jls", "-h", "jid", "name", "dying").Output()
 	if err != nil {
@@ -108,7 +119,7 @@ func jailDying(v string) bool {
 }
 
 func (jailRuntime) HostPID(id string) int {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := sysbin.CommandContext(ctx, "ps", "-J", id, "-o", "pid=").Output()
 	if err != nil {

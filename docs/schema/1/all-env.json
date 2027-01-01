@@ -1,0 +1,372 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pranshuparmar.github.io/witr/schema/1/all-env.json",
+  "title": "witr all env",
+  "description": "Every process that matches the filters, each with its environment variables. Printed by: witr all --env --json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema.",
+      "type": "string",
+      "const": "https://pranshuparmar.github.io/witr/schema/1/all-env.json"
+    },
+    "CapturedAt": {
+      "description": "When the run started",
+      "type": "string",
+      "format": "date-time"
+    },
+    "Hostname": {
+      "type": "string"
+    },
+    "Version": {
+      "description": "The version of witr",
+      "type": "string"
+    },
+    "BootedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Total": {
+      "description": "Total counts the processes running at CapturedAt that witr explains, before any filter.",
+      "type": "integer"
+    },
+    "Filters": {
+      "description": "The filters given; left out when there were none",
+      "$ref": "#/$defs/SnapshotFilters"
+    },
+    "Processes": {
+      "description": "Processes has one entry per process that matches, in PID order, or with names the closest matches first. On macOS, launchd has one for each port that was looked up and that it holds for a job.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EnvResult"
+      }
+    },
+    "HiddenPorts": {
+      "description": "HiddenPorts are, with --listening as the only filter, the ports that something listens on and whose process witr can't see.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ListeningPort"
+      }
+    },
+    "Errors": {
+      "description": "The processes that couldn't be read, the targets that found nothing, or why the run couldn't start",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SnapshotError"
+      }
+    },
+    "Notes": {
+      "description": "What the results may miss, such as processes whose owner couldn't be read",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "CapturedAt",
+    "Hostname",
+    "Version",
+    "Total",
+    "Processes",
+    "Errors"
+  ],
+  "$defs": {
+    "EnvResult": {
+      "description": "EnvResult is a process and its environment variables.",
+      "type": "object",
+      "properties": {
+        "Target": {
+          "description": "What was looked up",
+          "$ref": "#/$defs/Target"
+        },
+        "PID": {
+          "type": "integer"
+        },
+        "Process": {
+          "description": "Its name",
+          "type": "string"
+        },
+        "Command": {
+          "description": "Its command line",
+          "type": "string"
+        },
+        "Env": {
+          "description": "Its environment variables, each as \"NAME=value\"",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "AlsoMatched": {
+          "description": "The other processes that the target matched, which belong to the same program",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProcessMatch"
+          }
+        },
+        "MatchedBy": {
+          "description": "How a name that was looked up fits the process, in the full report's words",
+          "type": "string"
+        },
+        "MatchedArgument": {
+          "description": "The argument on its command line that the name fits",
+          "type": "string"
+        },
+        "NearMatches": {
+          "description": "The programs that the name fits less closely",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NearMatch"
+          }
+        }
+      },
+      "required": [
+        "PID",
+        "Process",
+        "Command",
+        "Env"
+      ]
+    },
+    "ListeningPort": {
+      "description": "ListeningPort is a port something listens on, whatever the number of sockets: a program often has one for IPv4 and one for IPv6.",
+      "type": "object",
+      "properties": {
+        "Port": {
+          "type": "integer"
+        },
+        "Protocol": {
+          "description": "TCP or UDP",
+          "type": "string"
+        },
+        "Addresses": {
+          "description": "The local addresses it is open on; 0.0.0.0 and :: are all addresses",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "OwnNetwork": {
+          "description": "It's in a network apart from this machine's, such as a container's",
+          "type": "boolean"
+        },
+        "User": {
+          "description": "The user who has it open, when the process can't be seen",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Port",
+        "Protocol",
+        "Addresses"
+      ]
+    },
+    "NearMatch": {
+      "description": "NearMatch is a process a name fits less closely than the one explained, in a failed lookup not closely enough to explain it, or in witr down one that runs under the name asked for.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name; \"unknown\" when witr can't read it",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line; \"(unknown)\" when witr can't read it",
+          "type": "string"
+        },
+        "MatchedBy": {
+          "description": "MatchedBy says how the name fits it, in the full report's words, or \"command-line\" when it is only somewhere on its command line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "PID",
+        "Command",
+        "Cmdline",
+        "MatchedBy"
+      ]
+    },
+    "ProcessMatch": {
+      "description": "ProcessMatch is a process a target matched.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name; \"unknown\" when witr can't read it",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line; \"(unknown)\" when witr can't read it",
+          "type": "string"
+        },
+        "SharesSocket": {
+          "description": "SharesSocket is set on a port's match that holds the same socket as the process it is listed with, instead of having been started by it: a server's workers whose master exited.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "PID",
+        "Command",
+        "Cmdline"
+      ]
+    },
+    "SnapshotError": {
+      "description": "SnapshotError is a process a snapshot couldn't explain (PID and Command), or a filter that found nothing (Target).",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "type": "string"
+        },
+        "Target": {
+          "description": "The filter that found nothing, or couldn't be used",
+          "$ref": "#/$defs/Target"
+        },
+        "Error": {
+          "description": "What went wrong, in words",
+          "type": "string"
+        },
+        "Suggestions": {
+          "description": "Suggestions are the command lines that Target may have been meant as.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Suggestion"
+          }
+        }
+      },
+      "required": [
+        "Error"
+      ]
+    },
+    "SnapshotFilters": {
+      "description": "SnapshotFilters records the filters a snapshot was taken with; only those given are set.",
+      "type": "object",
+      "properties": {
+        "Names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Exact": {
+          "description": "--exact: names match only what is called exactly that",
+          "type": "boolean"
+        },
+        "PIDs": {
+          "description": "--pid",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Ports": {
+          "description": "--port",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Files": {
+          "description": "--file",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Containers": {
+          "description": "--container",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Users": {
+          "description": "--user",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Sources": {
+          "description": "--source: types of source",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Since": {
+          "description": "--since, as the moment it meant",
+          "type": "string",
+          "format": "date-time"
+        },
+        "Listening": {
+          "description": "--listening",
+          "type": "boolean"
+        },
+        "Parents": {
+          "description": "--parent: the processes whose descendants were asked for",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Warnings": {
+          "description": "--warnings: only processes that have some",
+          "type": "boolean"
+        }
+      }
+    },
+    "Suggestion": {
+      "description": "Suggestion is a command line that may be what the user meant, given with a lookup that failed, or that found something else than was most likely meant.",
+      "type": "object",
+      "properties": {
+        "Args": {
+          "description": "Args are the arguments to run witr with.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Reason": {
+          "description": "Reason is what witr checked that speaks for it (\"postgres (pid 813) uses port 5432\"). Its wording isn't part of the JSON contract.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Args"
+      ]
+    },
+    "Target": {
+      "description": "Target is what witr was asked about.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What it was looked up as",
+          "type": "string",
+          "examples": [
+            "name",
+            "pid",
+            "port",
+            "file",
+            "container"
+          ]
+        },
+        "Value": {
+          "description": "The name, PID, port, path or container that was looked up; in witr all, mostly the process's own PID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type",
+        "Value"
+      ]
+    }
+  }
+}

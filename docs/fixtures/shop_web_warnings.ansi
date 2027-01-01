@@ -1,3 +1,3 @@
-[94mContainer[0m   : [92mshop-web-1[0m
-[91mWarnings[0m    : [92mNo warnings (workload process not visible).[0m
-[93mNotes[0m       : no container healthcheck
+[38;5;67mContainer[0m   : [1mshop-web-1[0m
+[38;5;196mWarnings[0m    : No warnings (workload process not visible).
+[38;5;136mNotes[0m       : no container healthcheck

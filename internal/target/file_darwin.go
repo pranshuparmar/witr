@@ -1,6 +1,7 @@
 package target
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -10,10 +11,16 @@ import (
 	"strings"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
+// lsof is procpkg.Lsof; a variable for tests.
+var lsof = procpkg.Lsof
+
 func ResolveFile(path string) ([]int, error) {
+	// Before filepath.Abs, which looks at the working folder for a relative path.
+	if !diskAnswers(path) {
+		return nil, silentDisk(path)
+	}
 	// Absolute path so a leading-dash path can't be parsed as an lsof option.
 	absPath, err := filepath.Abs(path)
 	if err != nil {
@@ -40,8 +47,10 @@ func ResolveFile(path string) ([]int, error) {
 		}
 	}
 
-	cmd := sysbin.Command("lsof", "-F", "p", absPath)
-	out, err := cmd.Output()
+	out, err := lsof("-F", "p", absPath)
+	if errors.Is(err, procpkg.ErrLsofSilent) {
+		return nil, fmt.Errorf("can't tell which process holds %s: %w", absPath, err)
+	}
 	if err != nil {
 		if exitError, ok := err.(*exec.ExitError); ok && exitError.ExitCode() == 1 {
 			return nil, noHolderError(absPath)

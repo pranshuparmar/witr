@@ -1,0 +1,44 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/down.json",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
+  "Hostname": "webbox",
+  "Version": "v0.6.0",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
+  "Names": [
+    "expense"
+  ],
+  "Down": [
+    {
+      "Type": "container",
+      "Manager": "docker",
+      "Name": "expense-manager-worker-1",
+      "Description": "expense-manager-worker:1.4.2",
+      "File": "/srv/expense-manager/docker-compose.yml",
+      "State": "killed",
+      "Chain": [
+        {
+          "What": "it went over its memory limit of 256 MB"
+        },
+        {
+          "Program": "the kernel",
+          "What": "killed celery"
+        }
+      ],
+      "Command": "celery",
+      "Cmdline": "celery -A app.tasks worker --concurrency 4",
+      "StartedAt": "2026-12-18T10:52:49.13Z",
+      "EndedAt": "2026-12-23T08:39:43.73Z",
+      "ExitCode": 137,
+      "Signal": "SIGKILL",
+      "OutOfMemory": true,
+      "LastOutput": [
+        "[INFO/MainProcess] Task app.tasks.export_year[5d0c] received",
+        "[INFO/ForkPoolWorker-2] export_year: loading 1841220 rows"
+      ],
+      "Starts": [
+        "by hand: docker start expense-manager-worker-1"
+      ],
+      "Logs": "docker logs expense-manager-worker-1"
+    }
+  ]
+}

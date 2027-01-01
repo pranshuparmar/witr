@@ -3,40 +3,26 @@
 package proc
 
 import (
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
-	"github.com/pranshuparmar/witr/internal/batch"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// GetResourceContext returns resource usage context for a process
-func GetResourceContext(pid int) *model.ResourceContext {
-	ctx := &model.ResourceContext{}
-
-	if held := checkPreventsSleep(pid); held != 0 {
+// GetResourceContext returns the resource usage context of p, a process that
+// ReadProcess read. MemoryUsage, shown as Private memory, stays unset: ps gives
+// only the resident size, already the Resident line.
+func GetResourceContext(p model.Process) *model.ResourceContext {
+	ctx := &model.ResourceContext{CPUUsage: p.CPUPercent}
+	var wg sync.WaitGroup
+	wg.Go(func() { ctx.ThermalState = getThermalState() })
+	if held := checkPreventsSleep(p.PID); held != 0 {
 		ctx.PreventsSleep, ctx.SleepHeld = true, held.String()
 	}
-
-	// Get thermal state
-	ctx.ThermalState = getThermalState()
-
-	// MemoryUsage, shown as Private memory, stays unset: ps gives only the
-	// resident size, already the Resident line.
-	cpu, _, err := getCPUAndMemoryUsage(pid)
-	if err == nil {
-		ctx.CPUUsage = cpu
-	}
-
-	// Only return if we have meaningful data
-	if ctx.PreventsSleep || ctx.ThermalState != "" || err == nil {
-		return ctx
-	}
-
-	return nil
+	wg.Wait()
+	return ctx
 }
 
 // checkPreventsSleep says what sleep pid holds off: the sleep assertions it
@@ -193,43 +179,4 @@ func getThermalState() string {
 	}
 
 	return ""
-}
-
-func getCPUAndMemoryUsage(pid int) (float64, uint64, error) {
-	var fields []string
-	if batch.Active() {
-		row, err := psRow(pid, "%cpu=,rss=")
-		if err != nil {
-			return 0, 0, err
-		}
-		fields = row
-	} else {
-		cmd := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=")
-		cmd.Env = buildEnvForPS()
-		out, err := cmd.Output()
-		if err != nil {
-			return 0, 0, err
-		}
-		fields = strings.Fields(string(out))
-	}
-	if len(fields) < 2 {
-		return 0, 0, fmt.Errorf("could not read CPU and memory usage")
-	}
-
-	// Parse CPU usage
-	cpuUsage, err := strconv.ParseFloat(fields[0], 64)
-	if err != nil {
-		return 0, 0, err
-	}
-
-	// Parse RSS (Resident Set Size) memory usage in kilobytes
-	rssKilobytes, err := strconv.ParseUint(fields[1], 10, 64)
-	if err != nil {
-		return 0, 0, err
-	}
-
-	// Convert kilobytes to bytes
-	memoryUsageBytes := rssKilobytes * 1024
-
-	return cpuUsage, memoryUsageBytes, nil
 }

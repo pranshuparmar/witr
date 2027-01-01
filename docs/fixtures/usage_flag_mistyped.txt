@@ -1,0 +1,4 @@
+Error: unknown flag: --prot
+
+Did you mean:
+  witr --port 80 --json

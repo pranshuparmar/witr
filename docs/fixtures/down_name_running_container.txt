@@ -1,0 +1,4 @@
+Error: no running process or service named "expense-manager-cache-1"; nothing on record of one that isn't running either
+
+Did you mean:
+  witr --container expense-manager-cache-1 --no-color    container expense-manager-cache-1 (docker, running)

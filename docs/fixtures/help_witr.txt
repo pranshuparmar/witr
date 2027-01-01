@@ -1,4 +1,4 @@
-witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
+witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it. When it isn't running, witr explains how it ended and what ended it.
 
 Usage:
   witr [process name...] [flags]
@@ -63,11 +63,18 @@ Examples:
   witr all --summary
   witr all nginx
 
+  # What failed, crashed or was killed, and why (see witr down --help)
+  witr down
+  witr down certbot
+
 
 Available Commands:
   all         Explain every running process, or every one that matches
   completion  Generate the autocompletion script for the specified shell
+  down        Explain what isn't running: what failed, crashed or was killed
   help        Help about any command
+  mcp         Let an AI app ask witr, over the Model Context Protocol (MCP)
+  skill       Print the guide that teaches an AI agent to use witr
 
 Flags:
   -c, --container strings   container(s) to look up (repeatable)

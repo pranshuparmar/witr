@@ -6,24 +6,27 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // listenerHolders tells which of pids hold a listening socket (TCP, UDP or
 // Unix) that p holds, and which can't be read. A variable for tests.
 var listenerHolders = func(p model.Process, pids []int) (holders, unknown []int) {
+	own := socketsForPID(p.PID)
+	if len(own) == 0 {
+		return nil, nil // nothing to share, as with most shells in a row
+	}
 	listening := make(map[string]bool)
 	for _, s := range p.Sockets {
 		if s.Inode != "" && s.Listening() {
 			listening[s.Inode] = true
 		}
 	}
-	if data, err := os.ReadFile("/proc/" + strconv.Itoa(p.PID) + "/net/unix"); err == nil {
-		unix := unixListeners(string(data))
-		for _, inode := range socketsForPID(p.PID) {
-			if unix[inode] {
-				listening[inode] = true
-			}
+	unix := unixListenersOf(p.PID)
+	for _, inode := range own {
+		if unix[inode] {
+			listening[inode] = true
 		}
 	}
 	if len(listening) == 0 {
@@ -66,6 +69,24 @@ var stackStart = func(pid int) string {
 	}
 	return f[startstack]
 }
+
+// unixListenersOf is unixListeners for the network pid is in, which a run reads
+// once for all of a server's workers.
+func unixListenersOf(pid int) map[string]bool {
+	read := func() map[string]bool {
+		data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/net/unix")
+		if err != nil {
+			return nil
+		}
+		return unixListeners(string(data))
+	}
+	if id := networkOf(pid); id != 0 {
+		return networkUnixListeners.Get(id, read)
+	}
+	return read()
+}
+
+var networkUnixListeners batch.Memo[uint64, map[string]bool]
 
 // unixListeners is the inodes of the listening sockets in /proc/net/unix:
 // "Num RefCount Protocol Flags Type St Inode Path", where the flag 00010000

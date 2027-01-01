@@ -8,25 +8,34 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// Group is the processes one source keeps running: a systemd unit, a
+// Group is the processes that one source started: a systemd unit, a
 // container, a shell, and so on.
 type Group struct {
-	Type        model.SourceType
-	Name        string
-	Count       int
-	PIDs        []int
-	WarningPIDs []int    // the ones with warnings
-	Commands    []string // distinct command names, in PID order
+	Type model.SourceType // what kind of source it is
+	Name string           // the unit, job, service, container or program
+	// Count is how many processes it started. A long summary from witr mcp
+	// leaves it out for a single one.
+	Count int   `schema:"optional"`
+	PIDs  []int // their PIDs
+	// WarningPIDs are the PIDs of those with warnings. A long summary from
+	// witr mcp leaves it out when there are none.
+	WarningPIDs []int `schema:"optional"`
+	// Commands are their distinct names, in PID order. A long summary from
+	// witr mcp leaves them out for a single process.
+	Commands []string `schema:"optional"`
+	// Ports are, with --listening, the ports they listen on.
+	Ports []model.ListeningPort `json:",omitempty"`
 }
 
 // Summarize groups results by source type and name. Types and the groups
 // within them come largest first; processes nothing explains come last, as
-// they are the ones to look at.
-func Summarize(results []model.Result) []Group {
+// they are the ones to look at. With ports, each has the ports it listens on.
+func Summarize(results []model.Result, ports bool) []Group {
 	index := map[[2]string]int{}
 	var groups []Group
+	members := map[int][]model.Process{} // by the index of their group
 	for _, r := range sortedByPID(results) {
-		key := [2]string{string(r.Source.Type), groupName(r)}
+		key := [2]string{string(r.Source.Type), GroupName(r)}
 		i, ok := index[key]
 		if !ok {
 			i = len(groups)
@@ -41,6 +50,12 @@ func Summarize(results []model.Result) []Group {
 		}
 		if cmd := r.Process.Command; cmd != "" && !slices.Contains(g.Commands, cmd) {
 			g.Commands = append(g.Commands, cmd)
+		}
+		members[i] = append(members[i], r.Process)
+	}
+	if ports {
+		for i := range groups {
+			groups[i].Ports = Ports(members[i]...)
 		}
 	}
 
@@ -69,9 +84,9 @@ func Summarize(results []model.Result) []Group {
 	return groups
 }
 
-// groupName names the source within its type. Containers are told apart by
+// GroupName names the source within its type. Containers are told apart by
 // the container, not by their shared runtime.
-func groupName(r model.Result) string {
+func GroupName(r model.Result) string {
 	if r.Source.Type == model.SourceContainer {
 		switch {
 		case r.Container != nil && r.Container.Name != "" && r.Container.Runtime != "":

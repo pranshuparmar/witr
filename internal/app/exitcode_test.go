@@ -3,44 +3,67 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
+	"github.com/pranshuparmar/witr/internal/schema"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// buildWitr compiles the real witr binary once so the process exit codes can be
-// characterized end to end (Execute -> runApp -> os.Exit). The exit-code
-// contract drives scripting and CI integrations, so it's asserted against the
-// actual binary rather than internal helpers.
+// noSuchName is a name that no process has. It differs from run to run: the
+// name is on the command line of the witr that looks for it, where a run of
+// these tests beside this one would find it.
+func noSuchName() string { return fmt.Sprintf("witr-no-such-%d-process", os.Getpid()) }
+
+// buildWitr compiles the real witr binary, once for all tests, so the process
+// exit codes can be characterized end to end (Execute -> runApp -> os.Exit).
+// The exit-code contract drives scripting and CI integrations, so it's asserted
+// against the actual binary rather than internal helpers. The tests share the
+// file: they only run it. TestMain removes it.
 func buildWitr(t *testing.T) string {
 	t.Helper()
+	bin, err := builtWitr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
 
+// builtWitrDir is the folder of the built witr, or empty while no test needed
+// it.
+var builtWitrDir string
+
+var builtWitr = sync.OnceValues(func() (string, error) {
 	gomod, err := exec.Command("go", "env", "GOMOD").Output()
 	if err != nil {
-		t.Fatalf("go env GOMOD: %v", err)
+		return "", fmt.Errorf("go env GOMOD: %w", err)
 	}
-	root := filepath.Dir(strings.TrimSpace(string(gomod)))
-
-	bin := filepath.Join(t.TempDir(), "witr")
+	if builtWitrDir, err = os.MkdirTemp("", "witr-test-"); err != nil {
+		return "", err
+	}
+	bin := filepath.Join(builtWitrDir, "witr")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
 	build := exec.Command("go", "build", "-o", bin, "./cmd/witr")
-	build.Dir = root
+	build.Dir = filepath.Dir(strings.TrimSpace(string(gomod)))
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build witr: %v\n%s", err, out)
+		return "", fmt.Errorf("build witr: %w\n%s", err, out)
 	}
-	return bin
-}
+	return bin, nil
+})
 
 func runExit(t *testing.T, bin string, args ...string) int {
 	t.Helper()
@@ -72,6 +95,45 @@ func TestJSONFailureIsJSON(t *testing.T) {
 	}
 	if err := json.Unmarshal(out, &entry); err != nil || entry.Error == "" || entry.Target.Value != "2147483646" {
 		t.Errorf("stdout should be a {Target, Error} JSON entry, got %q (%v)", out, err)
+	}
+}
+
+// Cobra knows --version only once it has found the command, so the word after
+// it is no command yet: witr --version all prints the version.
+func TestVersion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	bin := buildWitr(t)
+	const line = `^witr v\S+ \(commit .+, built .+\)\n$`
+	const noOutput = `^$`
+	for _, tc := range []struct {
+		args string
+		want string
+		code int
+	}{
+		{"--version", line, ExitOK},
+		{"-v", line, ExitOK},
+		{"-v --json", line, ExitOK},
+		{"-sv --pid 1", line, ExitOK},
+		{"-i --version", line, ExitOK},
+		{"--version all", line, ExitOK},
+		{"-v down", line, ExitOK},
+		{"-v --help", `^(?s:.+)\nUsage:\n`, ExitOK},
+		{"-v --no-such-flag", noOutput, ExitInvalidInput},
+		{"all --version", noOutput, ExitInvalidInput},
+		{"down -v", noOutput, ExitInvalidInput},
+	} {
+		out, err := exec.Command(bin, strings.Fields(tc.args)...).Output()
+		code := 0
+		if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if code != tc.code || !regexp.MustCompile(tc.want).Match(out) {
+			t.Errorf("witr %s: exit %d, want %d, output %.200q, want %s", tc.args, code, tc.code, out, tc.want)
+		}
 	}
 }
 
@@ -115,7 +177,7 @@ func TestAllJSON(t *testing.T) {
 		t.Errorf("expected every process explained, got total %d and %d processes", snap.Total, len(snap.Processes))
 	}
 
-	out, _ = exec.Command(bin, "all", "witr-no-such-process", "--json").Output()
+	out, _ = exec.Command(bin, "all", noSuchName(), "--json").Output()
 	if err := json.Unmarshal(out, &snap); err != nil || len(snap.Processes) != 0 || len(snap.Errors) != 1 {
 		t.Errorf("a name that matches nothing should still print the wrapper with its error, got %q (%v)", out, err)
 	}
@@ -153,6 +215,76 @@ func TestAllJSON(t *testing.T) {
 	}
 }
 
+// What witr prints with --json on this system follows the schemas on the
+// project's site, with every field in them. The test starts its own server and
+// child, so there is a port, a file and a chain to look up.
+func TestJSONFollowsSchema(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the witr binary; skipped under -short")
+	}
+	set, err := schema.Load("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := buildWitr(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() }) // after the parallel runs below, which a defer isn't
+	file, err := os.Create(filepath.Join(t.TempDir(), "held"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	pid, port := strconv.Itoa(os.Getpid()), strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+
+	for _, args := range [][]string{
+		{"--pid", pid},
+		{"--pid", pid, "--verbose"},
+		{"--pid", pid, "--short"},
+		{"--pid", pid, "--tree"},
+		{"--pid", pid, "--warnings"},
+		{"--pid", pid, "--env"},
+		{"--port", port, "--verbose"},
+		{"--file", file.Name()},
+		{"--pid", "1", "--verbose"},
+		{noSuchName()},
+		{"--port", "70000"},
+		{"--container", "witr-no-such-container"},
+		{"--pid", pid, "--port", port, noSuchName()},
+		{"--pid", pid, "--port", port, "--short"},
+		{"all", "--verbose"},
+		{"all", "--short"},
+		{"all", "--tree"},
+		{"all", "--warnings"},
+		{"all", "--env"},
+		{"all", "--summary"},
+		{"all", "--summary", "--tree"},
+		{"all", "--pid", pid, "--port", port, "--listening", "--since", "1d"},
+		{"all", noSuchName(), "--short"},
+		{"all", "--since", "yesterday"},
+		{"all", "--listening"},
+		{"all", "--listening", "--summary", "--tree"},
+		{"down"},
+		{"down", "--since", "30d"},
+	} {
+		name := strings.NewReplacer(pid, "self", port, "own", file.Name(), "own").Replace(strings.Join(args, " "))
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			out, err := exec.Command(bin, append(args, "--json")...).Output()
+			var exit *exec.ExitError
+			if err != nil && !errors.As(err, &exit) {
+				t.Fatal(err)
+			}
+			problems := set.Check(out)
+			for _, p := range problems[:min(len(problems), 10)] {
+				t.Error(p)
+			}
+		})
+	}
+}
+
 func TestExitCodes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the witr binary; skipped under -short")
@@ -181,9 +313,9 @@ func TestExitCodes(t *testing.T) {
 		{"no such container", []string{"--container", "witr-no-such-container"}, ExitNotFound},
 		{"no such container with --env", []string{"--container", "witr-no-such-container", "--env"}, ExitNotFound},
 		// A value that holds the words of another failure is still not found.
-		{"no such name, holding a permission error's words", []string{"witr-no-such permission denied"}, ExitNotFound},
+		{"no such name, holding a permission error's words", []string{noSuchName() + " permission denied"}, ExitNotFound},
 		{"no such container, holding a permission error's words", []string{"--container", "witr-no-such permission denied"}, ExitNotFound},
-		{"all: no such name, holding a permission error's words", []string{"all", "witr-no-such permission denied", "--short"}, ExitNotFound},
+		{"all: no such name, holding a permission error's words", []string{"all", noSuchName() + " permission denied", "--short"}, ExitNotFound},
 		{"combined short flags", []string{"-sp", ghostPID}, ExitNotFound},
 		{"attached short flag value", []string{"-p" + ghostPID}, ExitNotFound},
 		// Multi-target exit code is the highest severity among targets, not the
@@ -195,7 +327,7 @@ func TestExitCodes(t *testing.T) {
 		{"all: both color flags", []string{"all", "--no-color", "--force-color"}, ExitInvalidInput},
 		{"all: every process", []string{"all", "--summary", "--no-color"}, ExitOK},
 		{"all: filters that leave nothing", []string{"all", "--user", "witr-no-such-user", "--short"}, ExitOK},
-		{"all: name that matches nothing", []string{"all", "witr-no-such-process", "--short"}, ExitNotFound},
+		{"all: name that matches nothing", []string{"all", noSuchName(), "--short"}, ExitNotFound},
 		{"all: ghost pid", []string{"all", "--pid", ghostPID, "--json"}, ExitNotFound},
 		{"all: unknown source", []string{"all", "--source", "nope"}, ExitInvalidInput},
 		{"all: unreadable since", []string{"all", "--since", "yesterday"}, ExitInvalidInput},
@@ -309,14 +441,17 @@ func TestFileLookupErrors(t *testing.T) {
 		{missing, ExitNotFound, "file " + missing + " does not exist"},
 		{wordy, ExitNotFound, "file " + wordy + " does not exist"},
 	}
-	// Another user's file: root's /etc/passwd, unless a build sandbox gave it
-	// to the builder.
-	if uid, ok := fileUID("/etc/passwd"); ok && uid == 0 && os.Geteuid() != 0 {
-		cases = append(cases, struct {
-			path  string
-			code  int
-			error string
-		}{"/etc/passwd", ExitPermission, "no visible process holds file: /etc/passwd; it belongs to root (try sudo)"})
+	// Another user's file: one of root's that no program has open while the
+	// tests run, as any that looks up a user's name has /etc/passwd.
+	for _, path := range []string{"/etc/fstab", "/etc/ttys"} {
+		if uid, ok := fileUID(path); ok && uid == 0 && os.Geteuid() != 0 {
+			cases = append(cases, struct {
+				path  string
+				code  int
+				error string
+			}{path, ExitPermission, "no visible process holds file: " + path + "; it belongs to root (try sudo)"})
+			break
+		}
 	}
 	for _, tc := range cases {
 		// --env looks the file up as the main command does.
@@ -441,6 +576,36 @@ func TestAllJSONFlagErrors(t *testing.T) {
 			t.Errorf("%v: stderr = %q, want %q", tc.args, stderr.String(), tc.error)
 		}
 	}
+	// witr down's report has it in Error, with what may have been meant.
+	for _, tc := range []struct {
+		args  []string
+		error string
+		meant [][]string
+	}{
+		{[]string{"--json", "--since"}, "flag needs an argument: --since", nil},
+		{[]string{"--shrt", "--json"}, "unknown flag: --shrt", [][]string{{"down", "--short", "--json"}}},
+		{[]string{"--json", "--shrt"}, "unknown flag: --shrt", [][]string{{"down", "--json", "--short"}}}, // --json is parsed by then
+	} {
+		cmd := exec.Command(bin, append([]string{"down"}, tc.args...)...)
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != ExitInvalidInput || !strings.Contains(stderr.String(), tc.error) {
+			t.Errorf("down %v: %v, stderr %q; want exit %d and %q", tc.args, err, stderr.String(), ExitInvalidInput, tc.error)
+		}
+		var r model.DownReport
+		if err := json.Unmarshal(out, &r); err != nil || r.Error != tc.error || !strings.Contains(string(out), `"Down": []`) {
+			t.Errorf("down %v: stdout = %q (%v), want the report with %q", tc.args, out, err, tc.error)
+		}
+		var meant [][]string
+		for _, s := range r.Suggestions {
+			meant = append(meant, s.Args)
+		}
+		if !reflect.DeepEqual(meant, tc.meant) {
+			t.Errorf("down %v: suggestions %q, want %q", tc.args, meant, tc.meant)
+		}
+	}
 	// Without --json (off, or the value of another flag) nothing changes:
 	// stdout stays empty.
 	for _, args := range [][]string{{"--bogus"}, {"--json=false", "--bogus"}, {"--user", "--json", "--bogus"}} {
@@ -521,9 +686,9 @@ func TestFailureOutput(t *testing.T) {
 			t.Errorf("witr %q: stdout %q, stderr %q; want the message and hint on stderr", args, out, errOut)
 		}
 	}
-	out, errOut := run("--pid", ghost, "--pid", "x", "--no-color")
+	out, errOut := run("--pid", ghost, "--pid", "zz-none", "--no-color")
 	first := "----- [pid: " + ghost + "] -----\nError: process " + ghost + " does not exist\n\nNo matching process or service found."
-	if errOut != "" || !strings.HasPrefix(out, first) || !strings.Contains(out, "----- [pid: x] -----\nError: invalid pid\n\nFor usage and options, run: witr --help\n") {
+	if errOut != "" || !strings.HasPrefix(out, first) || !strings.Contains(out, "----- [pid: zz-none] -----\nError: invalid pid\n\nFor usage and options, run: witr --help\n") {
 		t.Errorf("several targets: stdout %q, stderr %q", out, errOut)
 	}
 }
@@ -546,8 +711,8 @@ func TestForceColor(t *testing.T) {
 		if out := run(args...); out == "" || strings.Contains(out, "\x1b[") {
 			t.Errorf("witr %v in a pipe: want plain output, got %q", args, out)
 		}
-		if out := run(append(args, "--force-color")...); !strings.Contains(out, "\x1b[9") {
-			t.Errorf("witr %v --force-color: want the bright colors, got %q", args, out)
+		if out := run(append(args, "--force-color")...); !strings.Contains(out, "\x1b[38;5;") {
+			t.Errorf("witr %v --force-color: want colors, got %q", args, out)
 		}
 		if out := run(append(args, "--force-color", "--json")...); !json.Valid([]byte(out)) {
 			t.Errorf("witr %v --force-color --json: want plain JSON, got %q", args, out)

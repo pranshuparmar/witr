@@ -4,6 +4,9 @@ package proc
 
 import (
 	"encoding/binary"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +59,59 @@ func TestServiceDisplayName(t *testing.T) {
 	}
 	if got := ServiceDisplayName("witr-no-such-service"); got != "" {
 		t.Errorf("ServiceDisplayName(missing) = %q, want empty", got)
+	}
+}
+
+// A running service is found by either of its names, in any case.
+func TestServicePIDs(t *testing.T) {
+	pids := ServicePIDs("EventLog")
+	if len(pids) != 1 {
+		t.Fatalf("the event log's service runs as %v, want one process", pids)
+	}
+	pid := pids[0]
+	services, err := serviceMapForPIDs()
+	if err != nil || !strings.Contains(services[pid], "EventLog") {
+		t.Errorf("pid %d runs %q, %v", pid, services[pid], err)
+	}
+	for _, name := range []string{"eventlog", ServiceDisplayName("EventLog")} {
+		if got := ServicePIDs(name); !slices.Equal(got, pids) {
+			t.Errorf("ServicePIDs(%q) = %v, want %v", name, got, pids)
+		}
+	}
+	names := RunningServiceNames()
+	if !slices.Contains(names, "EventLog") || !slices.Contains(names, ServiceDisplayName("EventLog")) {
+		t.Errorf("RunningServiceNames has not both of the event log's: %q", names)
+	}
+	for _, n := range names[:min(len(names), 40)] {
+		if !strings.EqualFold(n, strings.TrimSpace(n)) || n == "" {
+			t.Errorf("a service called %q", n)
+		}
+	}
+	if got := ServicePIDs("witr-no-such-service"); len(got) != 0 {
+		t.Errorf("ServicePIDs(missing) = %v", got)
+	}
+}
+
+// Windows lets several services have one display name, which then stands for
+// each that runs. A service's own name is that service's alone.
+func TestServiceTableNames(t *testing.T) {
+	running := newServiceTable([]installedService{
+		{"AgentTwo", "Backup Agent", 40},
+		{"AgentOne", "Backup Agent", 30},
+		{"AgentOff", "Backup Agent", 0},
+		{"HostedA", "Hosted Pair", 50},
+		{"HostedB", "Hosted Pair", 50},
+		{"Stopped", "Its Name", 0},
+		{"Other", "Stopped", 60},
+		{"NoDisplay", "", 70},
+	}).running
+	for name, want := range map[string][]int{
+		"backup agent": {30, 40}, "agentone": {30}, "agenttwo": {40}, "agentoff": nil,
+		"hosted pair": {50}, "stopped": nil, "its name": nil, "other": {60}, "nodisplay": {70}, "": nil,
+	} {
+		if got := running[name]; !slices.Equal(got, want) {
+			t.Errorf("%q runs as %v, want %v", name, got, want)
+		}
 	}
 }
 
@@ -180,4 +236,23 @@ func TestRegistryRecoveryActionsMatchManager(t *testing.T) {
 		t.Skip("no service's key could be read")
 	}
 	t.Logf("compared %d services", compared)
+}
+
+// A service installed between asking for the size and reading makes the list
+// longer than the buffer.
+func TestGrowing(t *testing.T) {
+	need := uint32(100)
+	list := func(buf []byte) (count, more uint32, err error) {
+		defer func() { need = min(need+40, 180) }()
+		if fits := uint32(len(buf)); fits < need {
+			return 0, need - fits, windows.ERROR_MORE_DATA
+		}
+		return 7, 0, nil
+	}
+	if buf, count, err := growing(list); err != nil || count != 7 || len(buf) != 180 {
+		t.Errorf("got %d bytes, %d services, %v; want 180, 7", len(buf), count, err)
+	}
+	if _, _, err := growing(func([]byte) (count, more uint32, err error) { return 0, 0, windows.ERROR_ACCESS_DENIED }); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		t.Errorf("a refusal should be the error, not an empty list: %v", err)
+	}
 }

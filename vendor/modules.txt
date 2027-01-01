@@ -60,10 +60,6 @@ github.com/mattn/go-runewidth
 # github.com/muesli/cancelreader v0.2.2
 ## explicit; go 1.17
 github.com/muesli/cancelreader
-# github.com/muesli/reflow v0.3.1-0.20230316100924-83f637991171
-## explicit; go 1.13
-github.com/muesli/reflow/ansi
-github.com/muesli/reflow/wrap
 # github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06
 ## explicit; go 1.23
 github.com/rivo/uniseg

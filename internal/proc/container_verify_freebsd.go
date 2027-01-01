@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
@@ -17,7 +18,7 @@ func PIDBelongsToContainer(pid int, containerID string) bool {
 	if pid <= 0 || containerID == "" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	cmd := sysbin.CommandContext(ctx, "ps", "-o", "jid=", "-o", "jail=", "-p", strconv.Itoa(pid))
 	cmd.Env = buildEnvForPS()

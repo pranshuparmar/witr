@@ -1,15 +1,15 @@
-[94mTarget[0m      : python3
+[38;5;67mTarget[0m      : python3
 
-[94mProcess[0m     : [92mpython3[0m ([90mpid 6120[0m) [91m[zombie][0m
-[94mUser[0m        : pranshu
-[94mCommand[0m     : <defunct>
-[95mStarted[0m     : 8 min ago (Wed 2026-12-23 10:44:49 +00:00)
+[38;5;67mProcess[0m     : [1mpython3[0m (pid 6120) [1m[zombie][0m
+[38;5;67mUser[0m        : pranshu
+[38;5;67mCommand[0m     : <defunct>
+[38;5;134mStarted[0m     : 8 min ago (Wed 2026-12-23 10:44:49 +00:00)
 
-[95mWhy It Exists[0m :
-  systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m gnome-terminal-[0m ([90mpid 2280[0m) [95m→[0m bash[0m ([90mpid 2281[0m) [95m→[0m build.sh[0m ([90mpid 6100[0m) [95m→[0m [92mpython3[0m ([90mpid 6120[0m)
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m systemd[0m (pid 2200) [38;5;134m→[0m gnome-terminal-[0m (pid 2280) [38;5;134m→[0m bash[0m (pid 2281) [38;5;134m→[0m build.sh[0m (pid 6100) [38;5;134m→[0m [1mpython3[0m (pid 6120)
 
-[96mSource[0m      : build.sh (shell)
-[96mDescription[0m : Child of a shell script (pid 6100) that never called wait()
+[38;5;31mSource[0m      : build.sh (shell)
+[38;5;31mDescription[0m : Child of a shell script (pid 6100) that never called wait()
 
-[91mWarnings[0m    :
+[38;5;196mWarnings[0m    :
   • Process is a zombie (defunct)

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -42,6 +44,9 @@ func pressArrow(t *testing.T, m MainModel, code rune, n int) MainModel {
 
 func step(t *testing.T, m MainModel, msg tea.Msg) (MainModel, tea.Cmd) {
 	t.Helper()
+	if ps, ok := msg.([]model.Process); ok { // the latest scan's list
+		msg = processListMsg{scan: m.scans[tabProcesses].started, processes: ps}
+	}
 	nm, cmd := m.Update(msg)
 	mm, ok := nm.(MainModel)
 	if !ok {
@@ -402,7 +407,7 @@ func TestListScanErrorKeepsDetail(t *testing.T) {
 	m := InitialModel("test")
 	res := model.Result{Process: model.Process{PID: 1, Command: "x"}, Ancestry: []model.Process{{PID: 1, Command: "x"}}}
 	m = openedWith(t, m, res)
-	for _, msg := range []tea.Msg{error(fmt.Errorf("ps failed")), portListMsg{scan: m.scans[tabPorts].started, err: fmt.Errorf("lsof failed")}} {
+	for _, msg := range []tea.Msg{processListMsg{err: fmt.Errorf("ps failed")}, portListMsg{scan: m.scans[tabPorts].started, err: fmt.Errorf("lsof failed")}} {
 		next, cmd := step(t, m, msg)
 		if next.state != stateDetail || next.selectedDetail == nil {
 			t.Errorf("%T: a failed list scan left the detail view (state %v)", msg, next.state)
@@ -436,11 +441,11 @@ func TestFailedRefreshDoesNotHoldOffTheNext(t *testing.T) {
 	m.lastRefresh = time.Now().Add(-time.Hour)
 	nm, _ := m.handleTick(tickMsg(time.Now()))
 	m = nm.(MainModel)
-	if m.refreshStartedAt.IsZero() {
+	if !m.scanRunning(tabProcesses) {
 		t.Fatal("a due tick should start a refresh")
 	}
 
-	m, _ = step(t, m, error(fmt.Errorf("ps failed")))
+	m, _ = step(t, m, processListMsg{scan: m.scans[tabProcesses].started, err: fmt.Errorf("ps failed")})
 	if m.statusMsg == "" {
 		t.Error("no status message for the failed refresh")
 	}
@@ -663,7 +668,7 @@ func manyProcesses(n int) []model.Process {
 func TestInitialPIDIsScrolledIntoView(t *testing.T) {
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 	m = m.withTargets([]model.Target{{Type: model.TargetPID, Value: "250"}}, false)
-	nm, _ := m.handleProcessList(manyProcesses(400))
+	nm, _ := m.handleProcessList(processListMsg{processes: manyProcesses(400)})
 	m = nm.(MainModel)
 
 	if row := m.table.SelectedRow(); len(row) == 0 || strings.TrimSpace(row[0]) != "250" {
@@ -690,14 +695,14 @@ func TestInitialPIDIsScrolledIntoView(t *testing.T) {
 func TestRefreshKeepsPIDZeroSelected(t *testing.T) {
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 	procs := manyProcesses(50)
-	nm, _ := m.handleProcessList(procs)
+	nm, _ := m.handleProcessList(processListMsg{processes: procs})
 	m = nm.(MainModel)
 	for i, p := range m.filtered {
 		if p.PID == 0 {
 			m.table.SetCursor(i)
 		}
 	}
-	nm, _ = m.handleProcessList(procs)
+	nm, _ = m.handleProcessList(processListMsg{processes: procs})
 	m = nm.(MainModel)
 	if row := m.table.SelectedRow(); len(row) == 0 || strings.TrimSpace(row[0]) != "0" {
 		t.Errorf("after a refresh the selection is %v, want PID 0", row)
@@ -1297,8 +1302,9 @@ func TestSortKeepsSelection(t *testing.T) {
 		m, _ = step(t, m, keyRunes(k))
 		check("sort key " + k)
 	}
-	// The Name header: the PID and User columns take 10 and 14 columns.
-	m, _ = step(t, m, tea.MouseClickMsg{X: 2 + 30, Y: 7, Button: tea.MouseLeft})
+	// The Name header, after the PID and User columns.
+	name := tableWidth(m.table.Columns()[:colName]) + 2
+	m, _ = step(t, m, tea.MouseClickMsg{X: 2 + name, Y: 7, Button: tea.MouseLeft})
 	if m.sortCol != "name" {
 		t.Fatalf("the header click sorted by %q, want name", m.sortCol)
 	}
@@ -1349,7 +1355,7 @@ func TestTreePaneWaitsForTheSelectedTree(t *testing.T) {
 		{PID: 102, PPID: 1, Command: "second", MemoryRSS: 2},
 	}
 	tree := func(p model.Process) treeMsg {
-		return treeMsg(model.Result{Process: p, Ancestry: []model.Process{{PID: 1, Command: "init"}, p}})
+		return treeMsg{Result: model.Result{Process: p, Ancestry: []model.Process{{PID: 1, Command: "init"}, p}}}
 	}
 	m, _ = step(t, m, procs)
 	m, _ = step(t, m, tree(procs[0]))
@@ -1444,8 +1450,9 @@ func TestInitialNameOpensOnANameMatch(t *testing.T) {
 	}{
 		{"witre2e-leaf", 12}, // named so exactly
 		{"Witre2e-Leaf", 12}, // case doesn't matter
-		{"leaf", 11},         // no exact name: the first name that contains it
-		{"300", 10},          // no name matches: the first row, as before
+		{"leaf", 12},         // a whole word of its name
+		{"lea", 11},          // both names have it: the first row
+		{"300", 12},          // its argument, which sh only mentions
 	} {
 		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 		m = m.withTargets([]model.Target{{Type: model.TargetName, Value: tc.name}}, false)
@@ -1673,6 +1680,7 @@ func TestTabScansDontOverlap(t *testing.T) {
 			m, _ = step(t, m, lockListMsg{scan: n})
 		}
 		due()
+		m.scans[tb].next = time.Time{} // on a busy machine this took a while
 		m, _ = step(t, m, tickMsg(time.Now()))
 		if got := m.scans[tb].started; got != n+1 {
 			t.Errorf("tab %d: once scan %d was back, the tick started scan %d", tb, n, got)
@@ -1781,7 +1789,7 @@ func TestPortSearchShowsTheFirstMatchsOwners(t *testing.T) {
 // The tables take new styles when the focus or the theme changes, so their
 // headers always show which pane has the keyboard.
 func TestTableStylesFollowFocusAndTheme(t *testing.T) {
-	t.Cleanup(func() { setTheme(true) })
+	t.Cleanup(func() { setTheme(assumedBackground) })
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
 	want := func(f focusState) tableStyles { return tableStyles{focus: f, theme: themeVersion} }
 	if m.stylesFor != want(focusMain) {
@@ -1800,9 +1808,11 @@ func TestTableStylesFollowFocusAndTheme(t *testing.T) {
 
 // The port list can arrive before the process list: its owner shows as ??? at
 // first and is named as soon as the process list comes in, not at the next
-// refresh.
+// refresh. Process lists that come while another tab shows are taken in on the
+// way back.
 func TestPortOwnerNamedWhenProcessListArrives(t *testing.T) {
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	m, _ = step(t, m, press("2"))
 	m, _ = step(t, m, portListMsg{ports: []model.OpenPort{{Port: 8080, Protocol: "TCP", Address: "127.0.0.1", State: "LISTEN", PID: 4406}}})
 	owner := func() []string {
 		rows := m.portDetailTable.Rows()
@@ -1817,6 +1827,41 @@ func TestPortOwnerNamedWhenProcessListArrives(t *testing.T) {
 	m, _ = step(t, m, []model.Process{{PID: 4406, User: "alice", Command: "web", Cmdline: "web --port 8080"}})
 	if got := owner(); got[1] != "alice" || got[2] != "web" {
 		t.Errorf("after the process list the owner should be alice's web, got %v", got)
+	}
+	m, _ = step(t, m, press("1"))
+	m, _ = step(t, m, []model.Process{{PID: 4406, User: "bob", Command: "a-much-longer-name", Cmdline: "a-much-longer-name"}})
+	m, _ = step(t, m, press("2"))
+	if got := owner(); got[1] != "bob" || got[2] != "a-much-longer-name" {
+		t.Errorf("back on the tab the owner should be bob's process, got %v", got)
+	}
+}
+
+// The list leaves witr itself out, but the tree of the shell it was started from
+// still has it.
+func TestTreeHasWitrItself(t *testing.T) {
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	_, cmd := step(t, m, []model.Process{{PID: os.Getppid(), Command: "shell"}})
+	if cmd == nil {
+		t.Fatal("the selected process's tree isn't read")
+	}
+	tree, ok := cmd().(treeMsg)
+	if !ok || !slices.ContainsFunc(tree.Children, func(p model.Process) bool { return p.PID == os.Getpid() }) {
+		t.Errorf("the tree of witr's parent doesn't have witr (%d): %+v", os.Getpid(), tree.Children)
+	}
+}
+
+// A tick that starts a refresh draws nothing new, except how long ago an
+// action's target started.
+func TestTickKeepsTheScreen(t *testing.T) {
+	m := listWith(t, model.Process{PID: 1, Command: "a", StartedAt: time.Now().Add(-10 * time.Minute)})
+	for _, menu := range []bool{false, true} {
+		if menu {
+			m.openActionMenu(m.filtered[0])
+		}
+		next, cmd := step(t, m, tickMsg(time.Now()))
+		if same := next.screen == m.screen; same == menu || cmd == nil {
+			t.Errorf("action menu open %v: same screen %v, another tick %v", menu, same, cmd != nil)
+		}
 	}
 }
 
@@ -1881,4 +1926,140 @@ func TestFailedPortScanKeepsLoading(t *testing.T) {
 	if got := m.listCount(tabPorts, 0); got != "Total: 0" {
 		t.Errorf("after an empty list: %q, want Total: 0", got)
 	}
+}
+
+// A list read before the one that is shown would bring back a process that was
+// killed since.
+func TestOlderProcessListIsDropped(t *testing.T) {
+	m := listWith(t, model.Process{PID: 1, Command: "init"}, model.Process{PID: 2, Command: "web"})
+	m.lastRefresh = time.Now().Add(-time.Hour)
+	nm, _ := m.handleTick(tickMsg(time.Now()))
+	m = nm.(MainModel)
+	before := m.scans[tabProcesses].started
+	_ = m.startScan(tabProcesses) // as a kill does
+	m, _ = step(t, m, processListMsg{scan: before + 1, processes: []model.Process{{PID: 1, Command: "init"}}})
+	if m.scanRunning(tabProcesses) {
+		t.Error("the latest scan is back, so none is running")
+	}
+	m, cmd := step(t, m, processListMsg{scan: before, processes: []model.Process{{PID: 1, Command: "init"}, {PID: 2, Command: "web"}}})
+	if len(m.processes) != 1 || len(m.table.Rows()) != 1 || cmd != nil {
+		t.Errorf("the older list is shown: %+v", m.processes)
+	}
+	// In order, both are shown, and the refresh isn't over before the latest.
+	_, _ = m.startScan(tabProcesses), m.startScan(tabProcesses)
+	m, _ = step(t, m, processListMsg{scan: before + 2, processes: []model.Process{{PID: 1, Command: "init"}, {PID: 3, Command: "db"}}})
+	if len(m.processes) != 2 || !m.scanRunning(tabProcesses) {
+		t.Errorf("got %+v, running %v", m.processes, m.scanRunning(tabProcesses))
+	}
+}
+
+// A list next to an error is shown, with a note of why it may lack some, until a
+// scan has them all.
+func TestPortListNextToAnError(t *testing.T) {
+	m := InitialModel("test")
+	m, _ = step(t, m, tea.WindowSizeMsg{Width: 60, Height: 30})
+	m.activeTab = tabPorts
+	full := m.portTable.Height()
+	ports := []model.OpenPort{{PID: 7, Port: 8080, Protocol: "TCP", State: "LISTEN", Address: "127.0.0.1"}}
+	why := errors.New("lsof didn't answer within 15s")
+	m, _ = step(t, m, portListMsg{scan: m.scans[tabPorts].started, ports: ports, err: why})
+	if len(m.ports) != 1 || !strings.Contains(m.portNote, why.Error()) || m.statusMsg != "" {
+		t.Fatalf("%d ports, note %q, status %q", len(m.ports), m.portNote, m.statusMsg)
+	}
+	if lines := m.noteLines(m.portNote); lines < 2 || m.portTable.Height() != full-lines+1 {
+		t.Errorf("a note of %d lines leaves the table %d of %d", lines, m.portTable.Height(), full)
+	}
+	if view := ansi.Strip(m.View().Content); !strings.Contains(view, "lsof didn't answer") || lipgloss.Height(view) > 30 {
+		t.Errorf("%d lines:\n%s", lipgloss.Height(view), view)
+	}
+	m, _ = step(t, m, portListMsg{scan: m.scans[tabPorts].started, ports: ports})
+	if m.portNote != "" || m.portTable.Height() != full {
+		t.Errorf("after a whole list: note %q, height %d of %d", m.portNote, m.portTable.Height(), full)
+	}
+}
+
+// A tab's list that takes long to read is read less often: for ten times as
+// long as the last scan took, no refresh starts another.
+func TestSlowListsAreReadLessOften(t *testing.T) {
+	for _, tc := range []struct {
+		took  time.Duration
+		later time.Duration // when the next refresh comes, after the scan started
+		scans bool
+	}{
+		{200 * time.Millisecond, refreshInterval, true},
+		{500 * time.Millisecond, refreshInterval, false},
+		{500 * time.Millisecond, 2 * refreshInterval, true},
+		{20 * time.Second, maxRefreshInterval + time.Second, true}, // never longer than that
+	} {
+		for tb, list := range map[tab]func(n int) tea.Msg{
+			tabPorts:      func(n int) tea.Msg { return portListMsg{scan: n} },
+			tabContainers: func(n int) tea.Msg { return containerListMsg{scan: n} },
+			tabLocks:      func(n int) tea.Msg { return lockListMsg{scan: n} },
+		} {
+			m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+			m.showTab(tb)
+			s := &m.scans[tb]
+			s.since = time.Now().Add(-tc.took)
+			m, _ = step(t, m, list(s.started))
+			s = &m.scans[tb]
+			if s.next.IsZero() {
+				t.Fatalf("tab %d: the time its list took isn't kept", tb)
+			}
+			s.next = s.next.Add(tc.took - tc.later) // as if it were later
+			m.lastRefresh = time.Now().Add(-time.Minute)
+			before := s.started
+			m, _ = step(t, m, tickMsg(time.Now()))
+			if scans := m.scans[tb].started > before; scans != tc.scans {
+				t.Errorf("tab %d: a list that took %v is read again after %v: %v, want %v", tb, tc.took, tc.later, scans, tc.scans)
+			}
+			if !m.scanRunning(tabProcesses) {
+				t.Errorf("tab %d: the process list waits too", tb)
+			}
+		}
+	}
+}
+
+// The rows of the process list that a search finds say what the list says now,
+// at the widths the columns have now.
+func TestSearchShowsCurrentRows(t *testing.T) {
+	procs := func(n int) []model.Process {
+		return []model.Process{
+			{PID: 1, Command: "web-server-with-a-long-name", User: "root", Cmdline: "web -p 80", MemoryRSS: uint64(n) << 20, CPUPercent: float64(n)},
+			{PID: 2, Command: "db", User: "db", Cmdline: "db --port 5432", MemoryRSS: 9 << 20},
+			{PID: 3, Command: "worker", User: "web", Cmdline: "worker", MemoryRSS: uint64(8-n) << 20},
+		}
+	}
+	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+	m, _ = step(t, m, procs(1))
+	check := func(after string) {
+		t.Helper()
+		fresh := m
+		fresh.rowLayout, fresh.processRows = processLayout{}, nil
+		fresh.filterProcesses()
+		if !reflect.DeepEqual(m.table.Rows(), fresh.table.Rows()) {
+			t.Errorf("after %s the list shows\n%q, want\n%q", after, m.table.Rows(), fresh.table.Rows())
+		}
+	}
+	m, _ = step(t, m, press("/"))
+	for _, k := range []string{"w", "e", "b"} {
+		m, _ = step(t, m, press(k))
+		check("typing " + k)
+	}
+	if len(m.filtered) != 2 {
+		t.Fatalf("%d processes match, want 2", len(m.filtered))
+	}
+	m, _ = step(t, m, procs(7))
+	check("a refresh")
+	if row := m.table.Rows()[0]; !strings.Contains(strings.Join(row, " "), "7.0 MB") {
+		t.Errorf("the refreshed row is %q", row)
+	}
+	for _, width := range []int{70, 220} {
+		m, _ = step(t, m, tea.WindowSizeMsg{Width: width, Height: 40})
+		check(fmt.Sprintf("a resize to %d", width))
+	}
+	m, _ = step(t, m, press("esc"))
+	m, _ = step(t, m, press("n"))
+	check("sorting by name")
+	m, _ = step(t, m, press("n"))
+	check("sorting the other way")
 }

@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/container.json",
   "Target": "container expense-manager-cache-1",
   "Runtime": "docker",
   "ContainerID": "3f9a1c2b7d4e8a5c1f0b2d3e4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b",
@@ -26,6 +27,6 @@
     "expense-manager (docker-compose)",
     "expense-manager-cache-1"
   ],
-  "Warnings": null,
+  "Warnings": [],
   "Note": "The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM)."
 }

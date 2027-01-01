@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +30,57 @@ func TestTruncate(t *testing.T) {
 	for _, tt := range tests {
 		if got := truncate(tt.s, tt.n); got != tt.want {
 			t.Errorf("truncate(%q, %d) = %q, want %q", tt.s, tt.n, got, tt.want)
+		}
+	}
+}
+
+// Plain ASCII is cut without a look at each character's width, and comes out as
+// it would with one.
+func TestPlainTextIsCutAsAnyOther(t *testing.T) {
+	var all strings.Builder
+	for c := ' '; c <= '~'; c++ {
+		all.WriteRune(c)
+	}
+	for _, s := range []string{"", "a", "/usr/local/bin/witr", "node server.js  ", all.String()} {
+		if got, want := textWidth(s), ansi.StringWidth(s); got != want {
+			t.Errorf("textWidth(%q) = %d, want %d", s, got, want)
+		}
+		for n := 2; n <= len(s)+1; n++ {
+			if got, want := truncate(s, n), ansi.Truncate(s, n, "…"); got != want {
+				t.Errorf("truncate(%q, %d) = %q, want %q", s, n, got, want)
+			}
+			want := ansi.Truncate(s, n, "…")
+			if head := (n - 1) / 2; n >= 8 && n < len(s) {
+				want = ansi.Truncate(s, head, "") + "…" + ansi.TruncateLeft(s, len(s)-(n-1-head), "")
+			}
+			if got := truncateMiddle(s, n); got != want {
+				t.Errorf("truncateMiddle(%q, %d) = %q, want %q", s, n, got, want)
+			}
+		}
+	}
+}
+
+// Lines break between any two characters, spaces at a break are dropped, and
+// colors and wide characters are counted as they show.
+func TestWrapText(t *testing.T) {
+	for _, tt := range []struct{ s, want string }{
+		{"short\n  indented", "short\n  indent\ned"},
+		{"/srv/app/bin", "/srv/app\n/bin"},
+		{"node app  --port 80", "node app\n--port 8\n0"},
+		{"\x1b[1mCommand:\x1b[0m\nx", "\x1b[1mCommand:\x1b[0m\nx"},
+		{"数据库服务", "数据库服\n务"},
+		{"a\tb", "a    b"},
+	} {
+		if got := wrapText(tt.s, 8); got != tt.want {
+			t.Errorf("wrapText(%q) = %q, want %q", tt.s, got, tt.want)
+		}
+	}
+}
+
+func TestNumbersAreAlignedRight(t *testing.T) {
+	for f, want := range map[float64]string{0: "     0.0%", 0.05: "     0.1%", 9.96: "    10.0%", 1234.56: "  1234.6%", 12345678: "12345678.0%"} {
+		if got := alignRight(percent(f), 9); got != want || got != fmt.Sprintf("%9s", fmt.Sprintf("%.1f%%", f)) {
+			t.Errorf("%v is written %q, want %q", f, got, want)
 		}
 	}
 }
@@ -174,7 +224,7 @@ func TestSortPortsBreaksTies(t *testing.T) {
 	}
 }
 
-func TestProcessSorter(t *testing.T) {
+func TestSortProcessesBreaksTies(t *testing.T) {
 	procs := []model.Process{
 		{PID: 30, CPUPercent: 5.0, MemoryRSS: 100},
 		{PID: 10, CPUPercent: 9.0, MemoryRSS: 300},
@@ -182,14 +232,9 @@ func TestProcessSorter(t *testing.T) {
 	}
 
 	pidsAfter := func(col string, desc bool) []int {
-		cp := make([]model.Process, len(procs))
-		copy(cp, procs)
-		sort.Stable(processSorter{procs: cp, col: col, desc: desc})
-		out := make([]int, len(cp))
-		for i, p := range cp {
-			out[i] = p.PID
-		}
-		return out
+		m := MainModel{processes: slices.Clone(procs), sortCol: col, sortDesc: desc}
+		m.sortProcesses()
+		return pids(m.processes)
 	}
 
 	if got := pidsAfter("pid", false); !equalInts(got, []int{10, 20, 30}) {

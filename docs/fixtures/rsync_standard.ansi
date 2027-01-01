@@ -1,15 +1,16 @@
-[94mTarget[0m      : rsync
+[38;5;67mTarget[0m      : rsync
 
-[94mProcess[0m     : [92mrsync[0m ([90mpid 27310[0m)
-[94mUser[0m        : deploy
-[94mCommand[0m     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
-[95mStarted[0m     : 1 hour ago (Wed 2026-12-23 09:22:49 +00:00)
+[38;5;67mProcess[0m     : [1mrsync[0m (pid 27310)
+[38;5;67mUser[0m        : deploy
+[38;5;67mCommand[0m     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
+[38;5;134mStarted[0m     : 1 hour ago (Wed 2026-12-23 09:22:49 +00:00)
 
-[95mWhy It Exists[0m :
-  systemd[0m ([90mpid 1[0m) [95m→[0m [93m? (original parent exited)[0m [95m→[0m [92mrsync[0m ([90mpid 27310[0m)
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m [1m? (original parent exited)[0m [38;5;134m→[0m [1mrsync[0m (pid 27310)
 
-[96mSource[0m      : session-3.scope (systemd)
-[96mDescription[0m : Session 3 of User deploy
-[96mLogs[0m        : journalctl -u session-3.scope
+[38;5;31mSource[0m      : session-3.scope (systemd)
+[38;5;31mDescription[0m : Session 3 of User deploy
+[38;5;31mLogs[0m        : journalctl -u session-3.scope
+[38;5;31mClues[0m       : ssh login from 203.0.113.24 (from its environment)
 
-[96mWorking Dir[0m : /home/deploy
+[38;5;31mWorking Dir[0m : /home/deploy

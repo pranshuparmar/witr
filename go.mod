@@ -14,7 +14,6 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/mattn/go-isatty v0.0.24
 	github.com/mattn/go-runewidth v0.0.31
-	github.com/muesli/reflow v0.3.1-0.20230316100924-83f637991171
 	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10

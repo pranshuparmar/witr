@@ -1,0 +1,4 @@
+Error: no running process or service named "5000"; nothing on record of one that isn't running either
+
+Did you mean:
+  witr --port 5000 --no-color    node (pid 14233) uses port 5000

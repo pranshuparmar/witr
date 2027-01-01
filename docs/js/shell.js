@@ -4,13 +4,14 @@
 // offers just enough coreutils flavour (ls, cat, ps, ...) to make the box feel
 // real to poke at. Everything routes through the world data.
 
-import { Engine, EXIT, targetValueError, withHint } from './engine.js';
+import { Engine, EXIT, targetValueError, withHint, withMeant } from './engine.js';
+import { badFlag, failed } from './hint.js';
 import { ESC } from './ansi.js';
 import { tokenize, parse, goQuote, colorConflict } from './parser.js';
 import { t, bidi } from './i18n.js';
 
 // Fallback until app.js fetches the real value from internal/version/VERSION.
-const WITR_VERSION_FALLBACK = 'v0.5.0';
+const WITR_VERSION_FALLBACK = 'v0.6.0';
 
 // helpText is the playground's own help (help, ?). The commands stay as they
 // are; what they do is said in the visitor's language (i18n.t).
@@ -34,13 +35,13 @@ function helpText() {
   ${d('clear')}                  ${bidi(t('clear the screen'))}
   ${d('scenario')}               ${bidi(t('show / switch the machine you’re on'))}
 
-${bidi(t('Everything here runs against a {start}simulated{end} machine — nothing touches your computer.', { start: ESC.dimYellow, end: ESC.reset }))}
+${bidi(t('Everything here runs against a {start}simulated{end} machine — nothing touches your computer.', { start: ESC.yellow, end: ESC.reset }))}
 ${bidi(t('Type {cmd} to start, or open the tutorial with the Tutorial button at the top.', { cmd: c('witr node') }))}`;
 }
 
-// witr --help and witr all --help, exactly as cobra prints them;
+// witr --help, witr all --help and witr down --help, exactly as cobra prints them;
 // scripts/check-fixtures.mjs compares them with docs/fixtures/help_*.txt.
-export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
+export const WITR_HELP = `witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it. When it isn't running, witr explains how it ended and what ended it.
 
 Usage:
   witr [process name...] [flags]
@@ -105,11 +106,18 @@ Examples:
   witr all --summary
   witr all nginx
 
+  # What failed, crashed or was killed, and why (see witr down --help)
+  witr down
+  witr down certbot
+
 
 Available Commands:
   all         Explain every running process, or every one that matches
   completion  Generate the autocompletion script for the specified shell
+  down        Explain what isn't running: what failed, crashed or was killed
   help        Help about any command
+  mcp         Let an AI app ask witr, over the Model Context Protocol (MCP)
+  skill       Print the guide that teaches an AI agent to use witr
 
 Flags:
   -c, --container strings   container(s) to look up (repeatable)
@@ -191,6 +199,89 @@ Flags:
   -u, --user strings        only processes owned by these users, by name or uid (repeatable)
       --verbose             show extended process information
       --warnings            show only processes with warnings
+`;
+
+// The help of the commands the playground doesn't run (see outside).
+const OUTSIDE_HELP = {
+  skill: `witr skill prints witr's agent skill, a guide for AI coding agents: which command answers which question, how to read the JSON and the exit codes, and how to stop a process through what manages it. It is built into witr, so it describes the version you have and needs no network. An agent can run it, or you can save it where your agent looks for skills.
+
+Usage:
+  witr skill [flags]
+
+Examples:
+
+  # Let an agent read it
+  witr skill
+
+  # Save it as a skill for Claude Code
+  mkdir -p ~/.claude/skills/witr && witr skill > ~/.claude/skills/witr/SKILL.md
+
+  # Explain a process named "skill"
+  witr -- skill
+
+
+Flags:
+  -h, --help   help for skill
+`,
+  mcp: `witr mcp is an MCP server: an AI app starts it and asks it why something is running, or isn't, and it answers with witr's JSON. You add it to the app's settings once, rather than run it yourself.
+
+It offers three tools. explain is witr for one port, PID, name, file or container, list is witr all with its filters, and down is witr down. All of them only read: nothing can be stopped or changed through it, and it never shows environment variables. The app sees processes' command lines, which can hold secrets, as witr --json shows them.
+
+It talks over its input and output, opens no port, and has the rights of the user who runs the app. To ask another machine that has witr, let the app start it there through ssh.
+
+Usage:
+  witr mcp [flags]
+
+Examples:
+
+  # Add it to Claude Code
+  claude mcp add witr -- witr mcp
+
+  # Add a server you reach over ssh, under its own name
+  claude mcp add web1 -- ssh web1 witr mcp
+
+  # Most other apps take the same thing as JSON in their settings
+  {"mcpServers": {"witr": {"command": "witr", "args": ["mcp"]}}}
+
+  # Explain a process named "mcp"
+  witr -- mcp
+
+
+Flags:
+  -h, --help   help for mcp
+`,
+};
+export const WITR_DOWN_HELP = `witr down lists what ended since the system started without anyone asking for it, and isn't running now: services that failed, programs that crashed or were killed, containers that exited with an error. For each it says why, from what the system has on record.
+
+With a name it explains in full everything of that name that isn't running, also when something else of that name runs, and also what was stopped on purpose or never started.
+
+Usage:
+  witr down [name...] [flags]
+
+Examples:
+
+  # What failed, crashed or was killed since the system started
+  witr down
+
+  # Only the last hour
+  witr down --since 1h
+
+  # One line each
+  witr down --short
+
+  # Everything called certbot that isn't running, in full
+  witr down certbot
+
+
+Flags:
+  -x, --exact          match whole names only
+      --force-color    colorize output even in a pipe or a file
+  -h, --help           help for down
+      --json           show result as JSON
+      --no-color       disable colorized output
+  -s, --short          show one line each
+      --since string   only what ended at or after a time (2026-11-29 10:00) or within a duration (90m, 1h, 2d)
+      --verbose        show more of each program's last output, and with a name every match in full
 `;
 
 // witr help completion (= witr completion --help), its shells' help, and witr
@@ -364,16 +455,16 @@ export class Shell {
       case 'uname': return this.uname(args);
       case 'ps': return this.ps(args);
       case 'top': return this.top();
-      case 'htop': return { output: `htop: command not found. Try ${ESC.cyan}top${ESC.reset}.\n`, exit: 127 };
+      case 'htop': return { output: `htop: command not found. ${bidi(t('Try {cmd}.', { cmd: `${ESC.cyan}top${ESC.reset}` }))}\n`, exit: 127 };
       case 'neofetch': case 'witr-info': return { output: this.neofetch(), exit: 0 };
       case 'echo': return { output: args.join(' ') + '\n', exit: 0 };
       case 'scenario': case 'scenarios': return { output: '', exit: 0, action: 'scenario' };
       case 'man': return this.man(args);
-      case 'exit': case 'logout': return { output: 'There is no escape from a simulation.\n', exit: 0 };
+      case 'exit': case 'logout': return { output: `${bidi(t('There is no escape from a simulation.'))}\n`, exit: 0 };
       case 'sudo': return { output: `${this.world.promptUser} is not in the sudoers file. This incident will (not) be reported.\n`, exit: 1 };
       case 'kill': case 'pkill': return this.kill(cmd, args);
       default:
-        return { output: `${cmd}: command not found. Type ${ESC.cyan}help${ESC.reset}.\n`, exit: 127 };
+        return { output: `${cmd}: command not found. ${bidi(t('Type {cmd}.', { cmd: `${ESC.cyan}help${ESC.reset}` }))}\n`, exit: 127 };
     }
   }
 
@@ -503,13 +594,24 @@ export class Shell {
     const errors = parsed.errors;
     if (parsed.command === 'help') return this.witrHelp(parsed.args, flags, errors);
     // pflag stops at the first bad flag, and cobra reports it before --help.
-    // witr all --json still prints its snapshot document (allFlagError).
+    // witr all --json still prints its snapshot document (allFlagError), and
+    // witr down --json its report (downFlagError).
     if (errors.length > 0) {
-      const doc = parsed.command === 'all' && flags.json ? this.engine.allFailedJSON(flags, this.version, errors[0]) : '';
-      return { output: `${doc}Error: ${errors[0]}\n`, exit: EXIT.INVALID_INPUT };
+      const hints = badFlag(this.engine.commandLine(parsed), errors[0]);
+      const document = {
+        all: () => this.engine.allFailedJSON(flags, this.version, errors[0], hints),
+        down: () => this.engine.failedDownJSON(this.version, errors[0], hints),
+      }[parsed.command];
+      const doc = flags.json && document ? document() : '';
+      return { output: `${doc}Error: ${withMeant(errors[0], hints)}\n`, exit: EXIT.INVALID_INPUT };
     }
     if (parsed.command === 'completion') return this.completion(parsed.args, flags, parsed.shell);
-    if (flags.help) return { output: parsed.command === 'all' ? WITR_ALL_HELP : WITR_HELP, exit: 0 };
+    if (OUTSIDE_HELP[parsed.command]) return this.outside(parsed.command, parsed.args, flags);
+    if (flags.help) return { output: { all: WITR_ALL_HELP, down: WITR_DOWN_HELP }[parsed.command] || WITR_HELP, exit: 0 };
+    if (parsed.command === 'down') {
+      const { text, exit } = this.engine.runDown(parsed, this.version);
+      return { output: text, exit };
+    }
     if (parsed.command === 'all') {
       const { text, exit, pids } = this.engine.runAll(parsed, this.version, this.cwd);
       return { output: text, exit, pids };
@@ -524,8 +626,11 @@ export class Shell {
     if (flags.interactive) {
       const mode = modes.find((m) => flags[m]);
       if (mode) return { output: `Error: --${mode} can't be used with --interactive\n`, exit: EXIT.INVALID_INPUT };
-      const bad = targets.map(targetValueError).find(Boolean);
-      if (bad) return { output: withHint(bad, EXIT.INVALID_INPUT) + '\n', exit: EXIT.INVALID_INPUT };
+      const bad = targets.find((x) => targetValueError(x));
+      if (bad) {
+        const hints = failed(this.engine.commandLine(parsed), bad, this.engine.hintSystem(this.cwd));
+        return { output: withHint(targetValueError(bad), EXIT.INVALID_INPUT, hints) + '\n', exit: EXIT.INVALID_INPUT };
+      }
       // The TUI opens on the targets, as tui.Start does.
       return { output: '', exit: 0, action: 'tui', tui: { targets, exact: flags.exact, cwd: this.cwd } };
     }
@@ -537,7 +642,7 @@ export class Shell {
       }
       return { output: '', exit: 0, action: 'tui', tui: { targets: [], exact: flags.exact } };
     }
-    const { text, exit } = this.engine.run({ targets, flags, cwd: this.cwd });
+    const { text, exit } = this.engine.run({ ...parsed, cwd: this.cwd });
     return { output: text, exit };
   }
 
@@ -558,6 +663,14 @@ export class Shell {
     return { output: `${bidi(t('Shell completion scripts aren\'t part of the playground. On your machine, run {cmd}.', { cmd: `${ESC.cyan}witr completion ${shell}${ESC.reset}` }))}\n`, exit: 0 };
   }
 
+  // outside answers for witr skill and witr mcp, which are for an AI agent on
+  // a real machine: their help and usage errors are witr's own.
+  outside(command, args, flags) {
+    if (flags.help) return { output: OUTSIDE_HELP[command], exit: 0 };
+    if (args.length > 0) return { output: `Error: unknown command ${goQuote(args[0])} for ${goQuote(`witr ${command}`)}\n`, exit: EXIT.INVALID_INPUT };
+    return { output: `${bidi(t('{cmd} is for AI agents and isn\'t part of the playground. Run it on your machine.', { cmd: `${ESC.cyan}witr ${command}${ESC.reset}` }))}\n`, exit: 0 };
+  }
+
   // witrHelp mirrors cobra's help command, witr help [command], with witr's
   // RunE: a topic it doesn't know is a usage error.
   witrHelp(args, flags, errors) {
@@ -567,8 +680,10 @@ export class Shell {
     const shells = ['bash', 'zsh', 'fish', 'powershell'];
     if (args.length === 0) return { output: WITR_HELP, exit: 0 };
     if (topic === 'all') return { output: WITR_ALL_HELP, exit: 0 };
+    if (topic === 'down') return { output: WITR_DOWN_HELP, exit: 0 };
     if (topic === 'help') return { output: HELP_HELP, exit: 0 };
     if (topic === 'completion') return { output: COMPLETION_HELP, exit: 0 };
+    if (Object.hasOwn(OUTSIDE_HELP, topic)) return { output: OUTSIDE_HELP[topic], exit: 0 };
     if (args.length === 2 && args[0] === 'completion' && shells.includes(args[1])) return { output: COMPLETION_SHELL_HELP[args[1]], exit: 0 };
     return { output: `Error: unknown help topic ${goQuote(topic)}; run witr --help for usage\n`, exit: EXIT.INVALID_INPUT };
   }
@@ -676,7 +791,7 @@ export class Shell {
       `${ESC.blue}Kernel${ESC.reset}: ${w.kernel}`,
       `${ESC.blue}Procs${ESC.reset}:  ${w.processes.length}`,
       `${ESC.blue}Shell${ESC.reset}:  witr-playground`,
-      `${ESC.dimYellow}note${ESC.reset}:   ${bidi(t('this machine is simulated'))}`,
+      `${ESC.yellow}note${ESC.reset}:   ${bidi(t('this machine is simulated'))}`,
     ];
     let o = '';
     const rows = Math.max(art.length, info.length);

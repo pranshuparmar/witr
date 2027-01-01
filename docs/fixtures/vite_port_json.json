@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/report.json",
   "Target": {
     "Type": "port",
     "Value": "5173"
@@ -12,6 +13,7 @@
     "Exe": "/usr/bin/node",
     "StartedAt": "2026-12-23T09:22:49.13Z",
     "User": "pranshu",
+    "LoginUser": "pranshu",
     "CPUPercent": 3.1,
     "MemoryRSS": 268435456,
     "MemoryPercent": 1.5625,
@@ -71,7 +73,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -84,6 +86,7 @@
       "Exe": "/usr/lib/systemd/systemd",
       "StartedAt": "2026-12-22T10:52:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 11534336,
       "MemoryPercent": 0.067138671875,
@@ -92,7 +95,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "user@1000.service",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "not-forked",
       "ExeDeleted": false
@@ -105,6 +108,7 @@
       "Exe": "/usr/libexec/gnome-terminal-server",
       "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0.5,
       "MemoryRSS": 71303168,
       "MemoryPercent": 0.4150390625,
@@ -113,7 +117,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -126,6 +130,7 @@
       "Exe": "/usr/bin/bash",
       "StartedAt": "2026-12-22T11:52:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 0,
       "MemoryRSS": 6291456,
       "MemoryPercent": 0.03662109375,
@@ -134,7 +139,7 @@
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
+      "Sockets": [],
       "Health": "healthy",
       "Forked": "forked",
       "ExeDeleted": false
@@ -147,6 +152,7 @@
       "Exe": "/usr/bin/node",
       "StartedAt": "2026-12-23T09:22:49.13Z",
       "User": "pranshu",
+      "LoginUser": "pranshu",
       "CPUPercent": 3.1,
       "MemoryRSS": 268435456,
       "MemoryPercent": 1.5625,
@@ -194,21 +200,20 @@
       "PID": 2455,
       "PPID": 2400,
       "Command": "esbuild",
-      "Cmdline": "/home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild --service=0.23.0 --ping",
-      "Exe": "/home/pranshu/projects/shop/node_modules/@esbuild/linux-x64/bin/esbuild",
-      "StartedAt": "2026-12-23T09:22:49.13Z",
-      "User": "pranshu",
-      "CPUPercent": 1.4,
-      "MemoryRSS": 35651584,
-      "MemoryPercent": 0.20751953125,
+      "Cmdline": "",
+      "Exe": "",
+      "User": "",
+      "CPUPercent": 0,
+      "MemoryRSS": 0,
+      "MemoryPercent": 0,
       "WorkingDir": "",
       "GitRepo": "",
       "GitBranch": "",
       "Container": "",
       "Service": "",
-      "Sockets": null,
-      "Health": "healthy",
-      "Forked": "forked",
+      "Sockets": [],
+      "Health": "",
+      "Forked": "",
       "ExeDeleted": false
     }
   ],
@@ -218,9 +223,9 @@
     "Description": "Started from an interactive shell (pid 2281) via npm run dev",
     "UnitFile": "",
     "Logs": "",
-    "Details": null
+    "Details": {}
   },
-  "Warnings": null,
+  "Warnings": [],
   "Notes": [
     "listening on all interfaces"
   ],

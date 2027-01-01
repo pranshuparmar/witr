@@ -3,8 +3,12 @@
 package proc
 
 import (
+	"maps"
+	"sync"
+	"time"
 	"unsafe"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"golang.org/x/sys/windows"
 )
 
@@ -21,10 +25,8 @@ func readTokenInfo(pid int) (user, integrity string) {
 	// administrator, but always runs as LocalSystem at System integrity.
 	unreadable := func() (string, string) {
 		if pid == systemPID {
-			if sid, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid); err == nil {
-				if name := accountName(sid); name != "" {
-					return name, "System"
-				}
+			if name := SystemUser(); name != "" {
+				return name, "System"
 			}
 		}
 		return "unknown", ""
@@ -57,9 +59,44 @@ func readTokenInfo(pid int) (user, integrity string) {
 // systemPID is the System process, the kernel's own, on every Windows NT.
 const systemPID = 4
 
+// accountNames are the accounts looked up lately, "" for one that has no name.
+// Most processes run as the same few, and for a domain's account a lookup asks
+// the domain, which can take seconds where it can't be reached.
+var accountNames struct {
+	sync.Mutex
+	bySID map[string]accountRead
+}
+
+type accountRead struct {
+	name string
+	at   time.Time
+}
+
+const accountNamesTTL = time.Minute
+
 // accountName is a SID's account as DOMAIN\name (localized, as Windows names
 // it), or "" when it can't be looked up.
 func accountName(sid *windows.SID) string {
+	id, a := sid.String(), &accountNames
+	a.Lock()
+	known, ok := a.bySID[id]
+	a.Unlock()
+	if ok && batch.Fresh(known.at, accountNamesTTL) {
+		return known.name
+	}
+	name := lookUpAccount(sid)
+	a.Lock()
+	defer a.Unlock()
+	if a.bySID == nil {
+		a.bySID = map[string]accountRead{}
+	}
+	maps.DeleteFunc(a.bySID, func(_ string, r accountRead) bool { return !batch.Fresh(r.at, accountNamesTTL) })
+	a.bySID[id] = accountRead{name, time.Now()}
+	return name
+}
+
+// lookUpAccount asks Windows for accountName. A variable for tests.
+var lookUpAccount = func(sid *windows.SID) string {
 	name, domain, _, err := sid.LookupAccount("")
 	if err != nil {
 		return ""

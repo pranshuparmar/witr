@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -158,19 +157,14 @@ func renderContainerView(w io.Writer, targetLabel string, match *model.Container
 
 	// Container line: name (id <short>) [state-or-health]
 	if colorEnabled {
-		out.Printf("%sContainer%s   : %s%s%s (%sid %s%s)",
-			ColorBlue, ColorReset, ColorGreen, ansiString(name), ColorReset,
-			ColorDim, id, ColorReset)
+		out.Printf("%sContainer%s   : %s%s%s (id %s)",
+			ColorBlue, ColorReset, ColorBold, ansiString(name), ColorReset, id)
 	} else {
 		out.Printf("Container   : %s (id %s)", name, id)
 	}
 	if stateTag != "" {
-		color := ColorRed
-		if stateTag == "healthy" {
-			color = ColorGreen
-		}
 		if colorEnabled {
-			out.Printf(" %s[%s]%s", color, stateTag, ColorReset)
+			out.Printf(" %s[%s]%s", ColorBold, stateTag, ColorReset)
 		} else {
 			out.Printf(" [%s]", stateTag)
 		}
@@ -274,7 +268,7 @@ func renderContainerView(w io.Writer, targetLabel string, match *model.Container
 	}
 
 	if colorEnabled {
-		out.Printf("\n%sNote%s        : %s\n", ColorDimYellow, ColorReset, note)
+		out.Printf("\n%sNote%s        : %s\n", ColorYellow, ColorReset, note)
 	} else {
 		out.Printf("\nNote        : %s\n", note)
 	}
@@ -345,11 +339,11 @@ func RenderContainerFallbackTree(w io.Writer, match *model.ContainerMatch, color
 		indent := strings.Repeat("  ", i)
 		switch {
 		case i == 0 && colorEnabled && len(segs) == 1:
-			out.Printf("%s%s%s\n", ColorGreen, s, ColorReset)
+			out.Printf("%s%s%s\n", ColorBold, s, ColorReset)
 		case i == 0:
 			out.Printf("%s\n", s)
 		case i == len(segs)-1 && colorEnabled:
-			out.Printf("%s%s└─ %s%s%s\n", indent, ColorMagenta, ColorGreen, s, ColorReset)
+			out.Printf("%s%s└─ %s%s%s\n", indent, ColorMagenta, ColorBold, s, ColorReset)
 		case colorEnabled:
 			out.Printf("%s%s└─ %s%s\n", indent, ColorMagenta, ColorReset, s)
 		default:
@@ -364,13 +358,13 @@ func RenderContainerFallbackWarnings(w io.Writer, match *model.ContainerMatch, w
 	out := NewPrinter(w)
 	name := SanitizeTerminalLine(match.Name)
 	if colorEnabled {
-		out.Printf("%sContainer%s   : %s%s%s\n", ColorBlue, ColorReset, ColorGreen, ansiString(name), ColorReset)
+		out.Printf("%sContainer%s   : %s%s%s\n", ColorBlue, ColorReset, ColorBold, ansiString(name), ColorReset)
 	} else {
 		out.Printf("Container   : %s\n", name)
 	}
 	switch {
 	case len(warnings) == 0 && colorEnabled:
-		out.Printf("%sWarnings%s    : %sNo warnings (workload process not visible).%s\n", ColorRed, ColorReset, ColorGreen, ColorReset)
+		out.Printf("%sWarnings%s    : No warnings (workload process not visible).\n", ColorRed, ColorReset)
 	case len(warnings) == 0:
 		out.Println("Warnings    : No warnings (workload process not visible).")
 	default:
@@ -397,7 +391,7 @@ func writeContainerChainInline(out Printer, segs []string, colorEnabled bool) {
 			}
 		}
 		if i == len(segs)-1 && colorEnabled {
-			out.Printf("%s%s%s", ColorGreen, s, ColorReset)
+			out.Printf("%s%s%s", ColorBold, s, ColorReset)
 		} else {
 			out.Print(s)
 		}
@@ -408,46 +402,8 @@ func writeContainerChainInline(out Printer, segs []string, colorEnabled bool) {
 // set, names the processes that publish the target port; it's the Note, which
 // says why the view is limited, and notes are facts about the container.
 func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, warnings, notes []string, note string) (string, error) {
-	type containerResult struct {
-		Target            string
-		Runtime           string
-		ContainerID       string
-		ContainerName     string
-		Image             string
-		Command           string `json:",omitempty"`
-		State             string `json:",omitempty"`
-		Status            string `json:",omitempty"`
-		Health            string `json:",omitempty"`
-		RestartCount      int    `json:",omitempty"`
-		RestartPolicy     string `json:",omitempty"`
-		CreatedAt         string `json:",omitempty"`
-		StartedAt         string `json:",omitempty"`
-		Networks          string `json:",omitempty"`
-		Mounts            string `json:",omitempty"`
-		Ports             string `json:",omitempty"`
-		ComposeProject    string `json:",omitempty"`
-		ComposeService    string `json:",omitempty"`
-		ComposeConfigFile string `json:",omitempty"`
-		ComposeWorkingDir string `json:",omitempty"`
-		Source            string
-		Logs              string
-		Chain             []string
-		Warnings          []string
-		Notes             []string `json:",omitempty"`
-		Note              string
-	}
-
-	// RFC 3339, as every other time in witr's JSON.
-	created := ""
-	if !match.CreatedAt.IsZero() {
-		created = match.CreatedAt.Local().Format(time.RFC3339Nano)
-	}
-	started := ""
-	if !match.StartedAt.IsZero() {
-		started = match.StartedAt.Local().Format(time.RFC3339Nano)
-	}
-
-	res := containerResult{
+	res := containerDocument{
+		Schema:            SchemaURL("container"),
 		Target:            targetLabel,
 		Runtime:           match.Runtime,
 		ContainerID:       match.ID,
@@ -459,8 +415,8 @@ func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, wa
 		Health:            match.Health,
 		RestartCount:      match.RestartCount,
 		RestartPolicy:     match.RestartPolicy,
-		CreatedAt:         created,
-		StartedAt:         started,
+		CreatedAt:         match.CreatedAt.Local(),
+		StartedAt:         match.StartedAt.Local(),
 		Networks:          match.Networks,
 		Mounts:            match.Mounts,
 		Ports:             match.Ports,
@@ -471,7 +427,7 @@ func ContainerFallbackToJSON(targetLabel string, match *model.ContainerMatch, wa
 		Source:            containerSourceLabel(match),
 		Logs:              match.LogsCommand(),
 		Chain:             containerChain(match),
-		Warnings:          warnings,
+		Warnings:          nonNil(warnings),
 		Notes:             notes,
 		Note:              "The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).",
 	}

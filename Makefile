@@ -1,4 +1,4 @@
-.PHONY: build test lint docs man clean
+.PHONY: build test lint docs man schema clean
 
 BINARY := witr
 CMD    := ./cmd/witr
@@ -23,6 +23,12 @@ man:
 
 markdown:
 	go run ./internal/tools/docgen -format markdown -out docs/cli
+
+# After a change to the --json output: the list of its fields that a test keeps,
+# and the schemas in docs/schema.
+schema:
+	go run ./internal/tools/schemagen
+	go test ./internal/app -run TestJSONContract -update
 
 clean:
 	rm -f $(BINARY)

@@ -3,9 +3,11 @@
 package target
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -108,5 +110,63 @@ func TestWitrLookups(t *testing.T) {
 	}
 	if witrLookups(self)(same) {
 		t.Errorf("for witr's own executable, a running witr (pid %d) is a holder", same)
+	}
+}
+
+// Windows looks for a DLL beside the program first, where anyone who can
+// write to a folder of downloads can put one.
+func TestRestartManagerIsWindowsOwn(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	if held := os.Getenv("WITR_TEST_HELD"); held != "" {
+		if _, err := ResolveFile(held); err != nil {
+			t.Error(err)
+		}
+		return
+	}
+	dir := t.TempDir()
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Skip(err)
+	}
+	copied, held := filepath.Join(dir, "witr.exe"), filepath.Join(dir, "held.dat")
+	for path, content := range map[string][]byte{copied: data, filepath.Join(dir, "rstrtmgr.dll"): []byte("not Windows' own"), held: nil} {
+		if err := os.WriteFile(path, content, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file, err := os.Open(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	cmd := exec.Command(copied, "-test.run=^TestRestartManagerIsWindowsOwn$")
+	cmd.Env = append(os.Environ(), "WITR_TEST_HELD="+held)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("the DLL beside the program was loaded: %v\n%.600s", err, out)
+	}
+}
+
+// A server or shared folder that can't be reached says nothing about the file,
+// so witr can't say that it doesn't exist, nor that nobody holds it.
+func TestUnreachableNetworkFile(t *testing.T) {
+	for _, path := range []string{`\\witr-no-such-server.invalid\share\a.txt`, `\\localhost\witr-no-such-share\a.txt`} {
+		if _, err := os.Stat(path); !outOfReach(err) {
+			t.Logf("%s: not tried, as Windows says: %v", path, err)
+			continue
+		}
+		_, err := ResolveFile(path)
+		if err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "can't reach") {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+	if _, err := ResolveFile(`C:\witr?.txt`); err == nil || !strings.HasPrefix(err.Error(), "invalid file: ") {
+		t.Errorf("a name that Windows doesn't allow: %v", err)
+	}
+	missing := filepath.Join(t.TempDir(), "a.txt")
+	if _, err := ResolveFile(missing); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a file that isn't there: %v", err)
 	}
 }

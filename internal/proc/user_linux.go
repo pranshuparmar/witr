@@ -6,14 +6,17 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
+	"time"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
-var (
-	userCache     map[uint32]string
-	userCacheOnce sync.Once
-)
+// userNames is /etc/passwd's names by uid, read again now and then: the TUI
+// and witr mcp stay up while users come and go.
+var userNames batch.Cached[map[uint32]string]
+
+const userNamesTTL = 10 * time.Second
 
 func loadUserCache() map[uint32]string {
 	cache := make(map[uint32]string)
@@ -61,10 +64,7 @@ func ParseUID(s string) (uint32, error) {
 // UserName returns the name of the user with uid, or the uid itself when
 // /etc/passwd doesn't list it.
 func UserName(uid uint32) string {
-	userCacheOnce.Do(func() {
-		userCache = loadUserCache()
-	})
-	if name, ok := userCache[uid]; ok {
+	if name, ok := userNames.Get(userNamesTTL, loadUserCache)[uid]; ok {
 		return name
 	}
 	return strconv.FormatUint(uint64(uid), 10)

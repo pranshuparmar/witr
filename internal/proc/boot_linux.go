@@ -8,12 +8,25 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
-func bootTime() time.Time {
-	f, err := os.Open("/proc/stat")
+// procStat is the file with the kernel's boot time. A variable for tests.
+var procStat = "/proc/stat"
+
+var bootMemo batch.Memo[string, time.Time]
+
+// bootTime is when the system started, by today's clock, so setting the clock
+// moves it: only a run keeps it, for the start times of all its processes.
+func bootTime() time.Time { return bootMemo.Get(procStat, readBootTime) }
+
+func readBootTime() time.Time {
+	f, err := os.Open(procStat)
 	if err != nil {
-		return time.Now()
+		return bootByUptime()
 	}
 	defer f.Close()
 
@@ -29,7 +42,17 @@ func bootTime() time.Time {
 			return time.Unix(sec, 0)
 		}
 	}
-	return time.Now()
+	return bootByUptime()
+}
+
+// bootByUptime is the boot time by how long the system runs, to the second. The
+// current time instead would make every process look as if it had just started.
+func bootByUptime() time.Time {
+	var info unix.Sysinfo_t
+	if err := unix.Sysinfo(&info); err != nil {
+		return time.Time{}
+	}
+	return time.Now().Add(-time.Duration(info.Uptime) * time.Second).Truncate(time.Second)
 }
 
 func ticksPerSecond() int {

@@ -4,12 +4,27 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title data-i18n>witr playground — why is this running?</title>
-  <meta name="description" content="An interactive, in-browser playground for witr. Trace a live incident on a simulated Linux box, try every feature, witr all included, as a side quest, and watch the causal chain light up." />
+  <meta name="description" content="An interactive, in-browser playground for witr. Trace a live incident on a simulated Linux box, try every feature, witr all and witr down included, as a side quest, and watch the causal chain light up." />
   <meta property="og:title" content="witr playground" />
   <meta property="og:description" content="Investigate a simulated Linux box with witr — a zero-install tutorial and sandbox for 'why is this running?'" />
   <meta property="og:type" content="website" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔎</text></svg>" />
   <link rel="stylesheet" href="css/styles.css" />
+  <!-- What js/app.js imports, directly or not, so that it's all asked for at
+       once: scripts/check-preload.mjs keeps the list. -->
+  <link rel="modulepreload" href="js/analytics.js" />
+  <link rel="modulepreload" href="js/ansi.js" />
+  <link rel="modulepreload" href="js/ending.js" />
+  <link rel="modulepreload" href="js/engine.js" />
+  <link rel="modulepreload" href="js/hint.js" />
+  <link rel="modulepreload" href="js/i18n.js" />
+  <link rel="modulepreload" href="js/parser.js" />
+  <link rel="modulepreload" href="js/shell.js" />
+  <link rel="modulepreload" href="js/terminal.js" />
+  <link rel="modulepreload" href="js/tree.js" />
+  <link rel="modulepreload" href="js/tui.js" />
+  <link rel="modulepreload" href="js/tui-help.js" />
+  <link rel="modulepreload" href="js/tutorial.js" />
 </head>
 <body>
   <header class="topbar">
@@ -113,7 +128,7 @@
           <div class="io-name">🐧 Linux</div>
           <button class="io-cmd" data-copy="curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash"><span class="io-label" data-i18n>Install script</span><code>curl -fsSL …/install.sh | bash</code><span class="io-copyicon">⧉</span></button>
           <button class="io-cmd" data-copy="brew install witr"><span class="io-label">Homebrew</span><code>brew install witr</code><span class="io-copyicon">⧉</span></button>
-          <button class="io-cmd" data-copy="sudo apt install witr"><span class="io-label">APT · Ubuntu 26.04+</span><code>sudo apt install witr</code><span class="io-copyicon">⧉</span></button>
+          <button class="io-cmd" data-copy="sudo mkdir -p /etc/apt/keyrings &amp;&amp; sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.asc -o /etc/apt/keyrings/witr.asc &amp;&amp; sudo curl -fsSL https://github.com/pranshuparmar/witr/releases/latest/download/witr.sources -o /etc/apt/sources.list.d/witr.sources &amp;&amp; sudo apt update &amp;&amp; sudo apt install witr"><span class="io-label">APT · Debian, Ubuntu</span><code>… &amp;&amp; sudo apt install witr</code><span class="io-copyicon">⧉</span></button>
         </div>
         <div class="install-os">
           <div class="io-name">🍎 macOS</div>
@@ -134,7 +149,7 @@
         </div>
       </div>
       <div class="install-foot">
-        <a class="install-more" data-i18n href="https://github.com/pranshuparmar/witr#2-installation" target="_blank" rel="noopener">More methods &amp; package managers on GitHub →</a>
+        <a class="install-more" data-i18n href="https://github.com/pranshuparmar/witr#install" target="_blank" rel="noopener">More methods &amp; package managers on GitHub →</a>
         <button class="modal-close" data-close-install data-i18n>Close</button>
       </div>
     </div>

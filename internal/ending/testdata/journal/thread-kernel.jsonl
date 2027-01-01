@@ -1,0 +1,1 @@
+{"MESSAGE": "tokio-runtime-w[3509]: segfault at 0 ip 000070234d78b75d sp 000070234d320818 error 4 in libc.so.6[70234d628000+188000] likely on CPU 0 (core 0, socket 0)", "PRIORITY": "6", "_BOOT_ID": "f6ffd55b6dba405a93494a27566ffe89", "_TRANSPORT": "kernel", "__MONOTONIC_TIMESTAMP": "94802296", "__REALTIME_TIMESTAMP": "1798698118435587"}

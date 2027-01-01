@@ -2,22 +2,24 @@ package model
 
 import "time"
 
+// ContainerMatch is a container, in its runtime's words. What the runtime
+// doesn't say is empty.
 type ContainerMatch struct {
-	Runtime           string
+	Runtime           string // the runtime: docker, podman, containerd (nerdctl), k8s, incus, lxd, lxc, jail or container (Apple's)
 	ID                string
 	Name              string
 	Image             string
-	Command           string
-	State             string
-	Status            string
-	Health            string
+	Command           string    // what the container runs
+	State             string    // the runtime's word for its state, such as running or exited
+	Status            string    // the runtime's longer text, such as "Up 3 hours (healthy)"
+	Health            string    // its healthcheck's verdict, when it has one
 	RestartCount      int       `json:",omitempty"` // restarts by the runtime (Kubernetes: the container's attempt number)
-	RestartPolicy     string    `json:",omitempty"` // e.g. always, unless-stopped, on-failure:5
-	CreatedAt         time.Time `json:",omitzero"`  // unknown for jails, and StartedAt for a container never started
-	StartedAt         time.Time `json:",omitzero"`
+	RestartPolicy     string    `json:",omitempty"` // its restart policy, such as always, unless-stopped or on-failure:5
+	CreatedAt         time.Time `json:",omitzero"`  // when it was created, when the runtime says
+	StartedAt         time.Time `json:",omitzero"`  // when it last started, when the runtime says
 	Networks          string
 	Mounts            string
-	Ports             string
+	Ports             string // the published ports, such as "0.0.0.0:8080->80/tcp"
 	ComposeProject    string `json:",omitempty"`
 	ComposeService    string `json:",omitempty"`
 	ComposeConfigFile string `json:",omitempty"`

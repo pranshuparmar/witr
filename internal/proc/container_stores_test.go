@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,15 @@ func fakeRuntime(t *testing.T, bin, script string) string {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return dir
+}
+
+// patient gives runtimes a minute, for tests whose stand-ins answer: on a busy
+// machine a program can stand still for seconds.
+func patient(t *testing.T) {
+	t.Helper()
+	timeout, delay := runtimeQueryTimeout, runtimeWaitDelay
+	t.Cleanup(func() { runtimeQueryTimeout, runtimeWaitDelay = timeout, delay })
+	runtimeQueryTimeout, runtimeWaitDelay = time.Minute, time.Minute
 }
 
 // asUser has runtimes run as they do for an ordinary user, so a test's
@@ -62,10 +72,36 @@ func listRow(id, name string) string {
 	return strings.Join([]string{id, name, "alpine", "sleep", "running", "Up", "", "", "", "", "null"}, listFieldSep)
 }
 
+// A paused container is up. Docker's ps lists it with those that run, and
+// Podman's and nerdctl's only when they're asked to.
+func TestPausedContainersListed(t *testing.T) {
+	patient(t)
+	paused := strings.ReplaceAll(strings.ReplaceAll(listRow(strings.Repeat("a", 64), "web"), "running", "paused"), "Up", "Paused")
+	for bin, row := range map[string]string{"podman": paused, "nerdctl": strings.Replace(paused, "paused", "", 1)} { // nerdctl has no State
+		fakeRuntime(t, bin, `case "$*" in
+*--all*status=*) ;;
+*--all*|*status=running*status=paused*) printf '%s\n' '`+row+`' ;;
+esac
+`)
+		for _, filters := range [][]string{nil, {"--filter", "id=aaaa"}, {"--all"}} {
+			got, err := dockerLikeList(bin, bin, filters...)
+			if err != nil || len(got) != 1 || got[0].State != "paused" {
+				t.Errorf("%s ps %v: %v, %v; want the paused container", bin, filters, got, err)
+			}
+		}
+	}
+	// Docker needs no filter, and one would drop those that restart.
+	fakeRuntime(t, "docker", `case "$*" in *status=*) ;; *) printf '%s\n' '`+paused+`' ;; esac`)
+	if got, err := dockerLikeList("docker", "docker"); err != nil || len(got) != 1 {
+		t.Errorf("docker ps: %v, %v; want no status filter", got, err)
+	}
+}
+
 // Under sudo, Podman runs as the sudo user, so root's own (rootful)
 // containers are listed by root too, and later commands about them run as
 // root.
 func TestRootStoreListedUnderSudo(t *testing.T) {
+	patient(t)
 	user, root := strings.Repeat("d", 64), strings.Repeat("e", 64)
 	fakeRuntime(t, "podman", "printf '%s\\n' '"+listRow(user, "mine")+"'\n")
 	rootDir := t.TempDir()
@@ -110,6 +146,7 @@ func TestRootStoreListedUnderSudo(t *testing.T) {
 // reads the process before it lists containers) is inspected in root's own
 // store once the sudo user's runtime doesn't know it, and is then root's.
 func TestRootStoreInspectedUnderSudo(t *testing.T) {
+	patient(t)
 	root := strings.Repeat("c7", 32)
 	fakeRuntime(t, "podman", "echo 'Error: no such container' >&2\nexit 125\n")
 	rootDir := t.TempDir()
@@ -254,8 +291,9 @@ func TestOtherRuntimesListingTimeout(t *testing.T) {
 		if took := time.Since(start); took > 10*time.Second {
 			t.Errorf("%s: the listing took %v, waiting for the runtime past its limit", c.bin, took)
 		}
-		// Long enough for a first run of a new script (macOS checks it).
-		runtimeQueryTimeout = 5 * time.Second
+		// Long enough for a first run of a new script (macOS checks it), on
+		// a busy machine too.
+		runtimeQueryTimeout = time.Minute
 		fakeRuntime(t, c.bin, "echo 'not running' >&2; exit 1\n")
 		if got, err := c.rt.listChecked(); err != nil || len(got) != 0 {
 			t.Errorf("%s failing at once: %v, %v; want no containers and no error", c.bin, got, err)
@@ -281,6 +319,7 @@ func TestListingTimeout(t *testing.T) {
 	}
 
 	// A runtime that fails at once (its daemon isn't running) isn't a timeout.
+	patient(t)
 	fakeRuntime(t, "podman", "echo 'Cannot connect to Podman' >&2; exit 125\n")
 	if _, err := dockerLikeList("podman", "podman"); err == nil || errors.As(err, &te) {
 		t.Errorf("failing runtime: %v, want a plain error", err)
@@ -322,6 +361,7 @@ func TestLXDNeedsItsDaemonSocket(t *testing.T) {
 // names. A frozen, starting or stopping instance is up, as a paused or
 // restarting container is: its processes still run.
 func TestInstanceRuntimesListStoppedApart(t *testing.T) {
+	patient(t)
 	fakeRuntime(t, "incus", `echo '[{"name":"web","status":"Running"},{"name":"cache","status":"Frozen"},{"name":"old","status":"Stopped"},{"name":"broken","status":"Error"}]'`+"\n")
 	fakeRuntime(t, "lxc-ls", `printf '%s\n' 'NAME  STATE   IPV4 IPV6 ' 'bb    RUNNING -    -    ' 'gone  STOPPED -    -    ' 'boot  STARTING -   -    ' 'halt  STOPPING -   -    '`+"\n")
 	names := func(ms []*model.ContainerMatch) string {
@@ -345,14 +385,15 @@ func TestInstanceRuntimesListStoppedApart(t *testing.T) {
 		if err != nil || names(up) != c.up {
 			t.Errorf("%T up: %s, %v; want %s", c.rt, names(up), err, c.up)
 		}
-		if got := names(c.rt.listStopped()); got != c.stopped {
-			t.Errorf("%T stopped: %s, want %s", c.rt, got, c.stopped)
+		if down, err := c.rt.listStopped(); err != nil || names(down) != c.stopped {
+			t.Errorf("%T stopped: %s, %v; want %s", c.rt, names(down), err, c.stopped)
 		}
 	}
 }
 
 // lxc-ls has no JSON output: witr asks for its table, which it accepts.
 func TestLXCListingRunsLxcLs(t *testing.T) {
+	patient(t)
 	fakeRuntime(t, "lxc-ls", `for a in "$@"; do
 case "$a" in
 -f|--fancy|-F|--fancy-format|NAME,*) ;;
@@ -367,12 +408,31 @@ printf '%s\n' 'NAME       STATE   IPV4       IPV6 ' 'witre2e-bb RUNNING 10.0.3.2
 	}
 }
 
+// crictl gives its times in UTC, the listing's and inspect's.
+func TestCrictlTimesAreLocal(t *testing.T) {
+	patient(t)
+	inIndia(t)
+	fakeRuntime(t, "crictl", `case "$1" in
+ps) echo '{"containers":[{"id":"ab12","metadata":{"name":"web"},"state":"CONTAINER_RUNNING","createdAt":"2026-12-24T18:06:15Z"}]}' ;;
+inspect) echo '{"status":{"startedAt":"2026-12-24T18:06:16Z"}}' ;;
+esac
+`)
+	list, err := crictlList()
+	if err != nil || len(list) != 1 || list[0].StartedAt.Format(time.RFC3339) != "2026-12-24T23:36:15+05:30" {
+		t.Fatalf("listed: %v, %v", list, err)
+	}
+	crictlRuntime{}.Enrich(list[0])
+	if got := list[0].StartedAt.Format(time.RFC3339); got != "2026-12-24T23:36:16+05:30" {
+		t.Errorf("inspected: started %s", got)
+	}
+}
+
 // crictl's name lookup has the time limit every runtime query has, and a
 // wrapper's child can't keep it waiting past it.
 func TestCrictlNameBounded(t *testing.T) {
 	defer func(d time.Duration) { runtimeQueryTimeout = d }(runtimeQueryTimeout)
 	id := strings.Repeat("ab", 32)
-	runtimeQueryTimeout = 5 * time.Second
+	runtimeQueryTimeout = time.Minute
 	fakeRuntime(t, "crictl", "echo web\n")
 	if got := resolveContainerName(id, "crictl"); got != "web" {
 		t.Errorf("name = %q, want web", got)
@@ -414,11 +474,254 @@ func TestCrictlStalledForTheRun(t *testing.T) {
 // A Docker-like runtime's name comes with its runtime's label already, so the
 // Container line uses it as it is: nerdctl's reads "containerd: web".
 func TestContainerNameCarriesRuntimeLabel(t *testing.T) {
+	patient(t)
 	id := strings.Repeat("cd", 32)
 	for bin, want := range map[string]string{"nerdctl": "containerd: web", "podman": "podman: web", "docker": "docker: web"} {
 		fakeRuntime(t, bin, `echo '{"Id":"`+id+`","Name":"/web"}'`+"\n")
 		if got := resolveContainerName(id, bin); got != want {
 			t.Errorf("%s name = %q, want %q", bin, got, want)
+		}
+	}
+}
+
+// A listing cut short for a hint isn't what the run keeps: a lookup after it
+// asks again, with the time it has, and one that was done in time is shared.
+func TestListingsWithinInARun(t *testing.T) {
+	dir := t.TempDir()
+	stuck, asked := filepath.Join(dir, "stuck"), filepath.Join(dir, "asked")
+	fakeRuntime(t, "podman", "[ -e "+stuck+" ] && exec sleep 5\necho x >> "+asked+"\n")
+	if err := os.WriteFile(stuck, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	end := batch.Begin()
+	defer end()
+	var short, inTime, full error
+	ListingsWithin(300*time.Millisecond, func() { _, short = listedContainers("podman") })
+	var timeout *RuntimeTimeoutError
+	if !errors.As(short, &timeout) {
+		t.Fatalf("a listing within 0.3s = %v, want a timeout", short)
+	}
+	if runtimeStalled("podman").Load() {
+		t.Error("a listing cut short marks the runtime as stalled")
+	}
+	if err := os.Remove(stuck); err != nil {
+		t.Fatal(err)
+	}
+	ListingsWithin(5*time.Second, func() { _, inTime = listedContainers("podman") })
+	_, full = listedContainers("podman")
+	if inTime != nil || full != nil {
+		t.Errorf("the listings after it: %v, %v", inTime, full)
+	}
+	if b, err := os.ReadFile(asked); err != nil || strings.Count(string(b), "x") != 1 {
+		t.Errorf("podman answered %d times, want once for both: %v", strings.Count(string(b), "x"), err)
+	}
+}
+
+// Listings that have a time together are stopped when it's over, each
+// runtime's as one that didn't answer.
+func TestListingsWithin(t *testing.T) {
+	fakeRuntime(t, "podman", "exec sleep 5\n")
+	start := time.Now()
+	var errs [2]error
+	ListingsWithin(300*time.Millisecond, func() {
+		for i := range errs {
+			_, errs[i] = dockerLikeList("podman", "podman")
+		}
+	})
+	var timeout *RuntimeTimeoutError
+	if took := time.Since(start); !errors.As(errs[0], &timeout) || !errors.As(errs[1], &timeout) || took > 3*time.Second {
+		t.Errorf("listings within 0.3s: %v, after %v", errs, took)
+	}
+	ctx, cancel := listingContext(time.Minute)
+	defer cancel()
+	if by, _ := ctx.Deadline(); time.Until(by) < 50*time.Second {
+		t.Errorf("a later listing still has only %v", time.Until(by))
+	}
+}
+
+// A runtime that a listing just waited for in vain isn't asked again by what
+// follows, which still says that its containers are missing.
+func TestWithoutAsking(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	fakeRuntime(t, "podman", "echo podman >> '"+calls+"'\nexit 1\n")
+	oldRuntimes := registeredRuntimes
+	t.Cleanup(func() { registeredRuntimes = oldRuntimes })
+	registeredRuntimes = nil
+	asked := func() int {
+		data, _ := os.ReadFile(calls)
+		return strings.Count(string(data), "podman")
+	}
+
+	slow := &RuntimeTimeoutError{Runtimes: []string{"lxd", "podman"}}
+	WithoutAsking(slow, func() {
+		if StoppedContainers("web", false); asked() != 0 {
+			t.Error("podman was asked for its stopped containers")
+		}
+		_, err := EndedContainers("web", false)
+		if err == nil || err.Error() != "podman and lxd didn't answer within 10s" || asked() != 0 {
+			t.Errorf("EndedContainers: %v, podman asked %d times", err, asked())
+		}
+		if _, err := toolListing("lxd", "podman", "list"); timeoutOf(err) == nil || asked() != 0 {
+			t.Errorf("lxd: %v, asked %d times", err, asked())
+		}
+	})
+	// One that refused, or failed, is asked, and so is any once f is done.
+	for i, err := range []error{&RuntimeDeniedError{Runtimes: []string{"podman"}}, nil} {
+		WithoutAsking(err, func() { StoppedContainers("web", false) })
+		if asked() != i+1 {
+			t.Errorf("after %v: podman asked %d times, want %d", err, asked(), i+1)
+		}
+	}
+}
+
+// Of a runtime that lists its containers but takes too long to tell more, the
+// listing says how they ended, and it's named; it isn't asked again right after.
+func TestEndedContainersNotInspected(t *testing.T) {
+	old, oldRuntimes, oldTimeout, oldDelay := listWithStopped, registeredRuntimes, runtimeQueryTimeout, runtimeWaitDelay
+	forget := func() { askedInVain.Lock(); askedInVain.at = nil; askedInVain.Unlock(); batch.Expire() }
+	t.Cleanup(func() {
+		listWithStopped, registeredRuntimes, runtimeQueryTimeout, runtimeWaitDelay = old, oldRuntimes, oldTimeout, oldDelay
+		forget()
+	})
+	forget()
+	dir := fakeRuntime(t, "docker", `echo "$1" >> "$0.asked"; exec sleep 60`)
+	registeredRuntimes, runtimeQueryTimeout, runtimeWaitDelay = nil, 2*time.Second, 100*time.Millisecond
+	id := strings.Repeat("ab", 32)
+	listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+		if bin != "docker" {
+			return nil, nil
+		}
+		return []*model.ContainerMatch{{ID: id, Runtime: "docker", Name: "web", State: "exited", Status: "Exited (3) 5 minutes ago"}}, nil
+	}
+	for range 2 {
+		list, err := EndedContainers("web", false)
+		if len(list) != 1 || list[0].Inspected || !list[0].Exited || list[0].ExitCode != 3 || time.Since(list[0].EndedAbout).Round(time.Minute) != 5*time.Minute {
+			t.Fatalf("%+v", list)
+		}
+		if _, slow := errors.AsType[*RuntimeTimeoutError](err); !slow || !strings.HasPrefix(err.Error(), "docker didn't answer within ") {
+			t.Errorf("error: %v", err)
+		}
+	}
+	if asked, _ := os.ReadFile(filepath.Join(dir, "docker.asked")); string(asked) != "inspect\n" {
+		t.Errorf("asked for %q, want one inspect", asked)
+	}
+}
+
+// A container that was removed since it was listed isn't one that ended.
+func TestEndedContainersRemoved(t *testing.T) {
+	patient(t)
+	old, oldRuntimes := listWithStopped, registeredRuntimes
+	t.Cleanup(func() { listWithStopped, registeredRuntimes = old, oldRuntimes; batch.Expire() })
+	batch.Expire()
+	gone, there := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	fakeRuntime(t, "docker", `echo '{"Id":"`+there+`","State":{"ExitCode":3}}'; echo "Error response from daemon: No such container: `+gone+`" >&2; exit 1`)
+	registeredRuntimes = nil
+	listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+		if bin != "docker" {
+			return nil, nil
+		}
+		return []*model.ContainerMatch{{ID: gone, Runtime: "docker", Name: "old", State: "exited", Status: "Exited (1) 5 minutes ago"},
+			{ID: there, Runtime: "docker", Name: "web", State: "exited", Status: "Exited (3) 5 minutes ago"}}, nil
+	}
+	if list, err := EndedContainers("", false); err != nil || len(list) != 1 || list[0].Name != "web" || !list[0].Inspected {
+		t.Errorf("%+v, %v", list, err)
+	}
+}
+
+// A container's last output is that of its last run: its runtime keeps what the
+// runs before wrote in the same log.
+func TestLastOutputOfTheLastRun(t *testing.T) {
+	patient(t)
+	batch.Expire()
+	dir := fakeRuntime(t, "docker", `echo "$*" >> "$0.asked"
+case "$*" in
+*--timestamps*) printf '%s\n' "2026-12-24T09:00:00Z before" "2026-12-24T10:00:01.5Z one" "2026-12-24T10:00:02Z two" "2026-12-24T10:00:03Z three" "2026-12-24T11:00:00Z after" ;;
+*) echo all ;;
+esac`)
+	c := EndedContainer{bin: "docker", ContainerMatch: &model.ContainerMatch{LogDriver: "json-file", ID: strings.Repeat("ab", 32), Name: "web", Runtime: "docker",
+		StartedAt: time.Date(2026, 12, 24, 10, 0, 1, 0, time.UTC)}, FinishedAt: time.Date(2026, 12, 24, 10, 0, 3, 0, time.UTC)}
+	if got := strings.Join(c.LastOutput(2), "|"); got != "two|three" {
+		asked, _ := os.ReadFile(filepath.Join(dir, "docker.asked"))
+		t.Errorf("last output %q; asked for %s", got, asked)
+	}
+	c.StartedAt = time.Time{} // its runtime doesn't say when it ran
+	if got := c.LastOutput(2); len(got) == 0 || got[0] != "all" {
+		t.Errorf("without times: %q", got)
+	}
+}
+
+// What a container wrote counts though something its runtime's command started
+// still holds the output open.
+func TestLogsOfAWrapper(t *testing.T) {
+	fakeRuntime(t, "docker", "sleep 5 &\necho out of memory\n")
+	c := EndedContainer{bin: "docker", limit: time.Minute, ContainerMatch: &model.ContainerMatch{LogDriver: "json-file", ID: strings.Repeat("ab", 32), Name: "web", Runtime: "docker"}}
+	if got := c.logs("--tail", "5"); !slices.Contains(got, "out of memory") {
+		t.Errorf("the container's last lines are %q", got)
+	}
+}
+
+// Owners of containers no listing has any more don't pile up in a witr mcp
+// that runs for days.
+func TestOldOwnersAreDropped(t *testing.T) {
+	ownersMu.Lock()
+	old := containerOwners
+	containerOwners = map[string]storeOwner{
+		"podman|gone": {uid: 1000, at: time.Now().Add(-ownersTTL - time.Minute)},
+		"podman|here": {uid: 1000, at: time.Now().Add(-ownersTTL / 2)},
+	}
+	ownersMu.Unlock()
+	t.Cleanup(func() { ownersMu.Lock(); containerOwners = old; ownersMu.Unlock() })
+	rememberOwner("podman", "new", 0)
+	if _, ok := ownerOf("podman", "gone"); ok || len(containerOwners) != 2 {
+		t.Errorf("got %v", containerOwners)
+	}
+	if uid, ok := ownerOf("podman", "here"); !ok || uid != 1000 {
+		t.Errorf("a recent owner is lost: %d, %v", uid, ok)
+	}
+}
+
+// For one question a runtime that refuses witr or isn't running is asked once,
+// however many listings the answer takes. Any other failure may have passed, and
+// so may each by the next question.
+func TestQuestionAsksUnreachableRuntimeOnce(t *testing.T) {
+	patient(t)
+	for _, tt := range []struct {
+		name, says string
+		calls      int // of six listings
+		denied     bool
+	}{
+		{"not running", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", 1, false},
+		{"refuses", "permission denied while trying to connect to the Docker daemon socket", 1, true},
+		{"nerdctl's words", `level=fatal msg="cannot access containerd socket \"/run/containerd/containerd.sock\": no such file or directory"`, 1, false},
+		{"another failure", "Error response from daemon: No such container: 123", 6, false},
+	} {
+		log := filepath.Join(t.TempDir(), "calls")
+		fakeRuntime(t, "docker", "echo x >> "+log+"\ncat >&2 <<'EOF'\n"+tt.says+"\nEOF\nexit 1\n")
+		calls := func() int { b, _ := os.ReadFile(log); return strings.Count(string(b), "x") }
+		ask := func() {
+			t.Helper()
+			for _, filters := range [][]string{nil, {"--all"}} {
+				if got, err := dockerLikeList("docker", "docker", filters...); len(got) != 0 || err == nil || (deniedOf(err) != nil) != tt.denied || timeoutOf(err) != nil {
+					t.Errorf("%s: %v, %v", tt.name, got, err)
+				}
+			}
+			if _, err := toolListing("docker", "docker", "ps"); err == nil || (deniedOf(err) != nil) != tt.denied {
+				t.Errorf("%s: toolListing: %v", tt.name, err)
+			}
+		}
+		for i := range 2 {
+			end := Question()
+			ask()
+			Question()() // a part of the same one
+			ask()
+			end()
+			if calls() != (i+1)*tt.calls {
+				t.Errorf("%s: docker ran %d times after question %d", tt.name, calls(), i+1)
+			}
+		}
+		before := calls()
+		if ask(); calls() != before+3 {
+			t.Errorf("%s: outside a question docker ran %d times, want 3", tt.name, calls()-before)
 		}
 	}
 }

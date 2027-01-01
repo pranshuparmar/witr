@@ -43,7 +43,7 @@ func lookPath(name string) (string, error) {
 	lookupsMu.Lock()
 	e, ok := lookups[key]
 	lookupsMu.Unlock()
-	if ok && batch.Fresh(time.Since(e.at), lookupTTL) {
+	if ok && batch.Fresh(e.at, lookupTTL) {
 		return e.path, e.err
 	}
 

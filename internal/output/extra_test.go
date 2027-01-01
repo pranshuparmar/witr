@@ -105,7 +105,7 @@ func TestRenderNotes(t *testing.T) {
 		t.Errorf("--warnings with a warning:\n%s", only.String())
 	}
 	RenderWarnings(&colored, r, true)
-	if !strings.Contains(colored.String(), string(ColorDimYellow)+"Notes"+string(ColorReset)+"       : running") {
+	if !strings.Contains(colored.String(), string(ColorYellow)+"Notes"+string(ColorReset)+"       : running") {
 		t.Errorf("colored notes:\n%q", colored.String())
 	}
 }

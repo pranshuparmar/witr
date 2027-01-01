@@ -16,12 +16,14 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-type treeMsg model.Result
-
-type debounceMsg struct {
-	id  int
-	pid int
+// treeMsg is the tree of a process that was selected, read for selection id.
+type treeMsg struct {
+	id   int
+	read time.Time // when the read started; zero when it failed
+	model.Result
 }
+
+type debounceMsg struct{ id int }
 
 type tickMsg time.Time
 
@@ -128,7 +130,7 @@ func (m MainModel) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleBackground(msg)
 	case tea.WindowSizeMsg:
 		return m.handleResize(msg)
-	case []model.Process:
+	case processListMsg:
 		return m.handleProcessList(msg)
 	case debounceMsg:
 		return m.handleDebounce(msg)
@@ -138,14 +140,14 @@ func (m MainModel) dispatch(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleContainerList(msg)
 	case lockListMsg:
 		return m.handleLockList(msg)
+	case downListMsg:
+		return m.handleDownList(msg)
 	case treeMsg:
 		return m.handleTree(msg)
 	case detailReply:
 		return m.handleDetailReply(msg)
 	case exitCheck:
 		return m.handleExitCheck(msg)
-	case error: // the process list's scan
-		return m.handleProcessListError(msg)
 	}
 	return m, nil
 }
@@ -154,14 +156,16 @@ func (m MainModel) handleTick(msg tickMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if m.state == stateList && !m.quitting && !m.actionActive() && !m.searchFocused() && m.refreshDue() {
 		m.lastRefresh = time.Now()
-		m.refreshStartedAt = m.lastRefresh
-		cmd = m.refreshProcesses()
+		cmd = m.startScan(tabProcesses)
 		// The process list is quick; the tab's own scan may not be, so it
 		// isn't started again while one is running.
-		if t := m.activeTab; t != tabProcesses && !m.scanRunning(t) {
+		if t := m.activeTab; t != tabProcesses && m.scanDue(t) {
 			cmd = tea.Batch(cmd, m.startScan(t))
 		}
 	}
+	// A tick only starts scans, so there is nothing new to draw, unless the
+	// footer says how long ago an action's target started.
+	m.sameScreen = !m.actionActive()
 	return m, tea.Batch(cmd, waitTick())
 }
 
@@ -173,7 +177,7 @@ func (m MainModel) handleTick(msg tickMsg) (tea.Model, tea.Cmd) {
 // refresh can't overlap the next tick. A pathologically old in-flight marker is
 // ignored so a lost result can't wedge refreshing permanently.
 func (m MainModel) refreshDue() bool {
-	if !m.refreshStartedAt.IsZero() && time.Since(m.refreshStartedAt) < maxRefreshInterval {
+	if m.scanRunning(tabProcesses) {
 		return false
 	}
 	every := m.refreshEvery
@@ -224,6 +228,9 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if wheel, ok := event.(tea.MouseWheelMsg); ok {
 		return m.handleWheel(wheel.Mouse())
 	}
+	if m.helpOpen { // it covers what a click would be on
+		return m, nil
+	}
 	// A new click clears a transient error. The release or drag that ends a
 	// click doesn't: the error may be that click's own answer, which can come
 	// before the button is let go.
@@ -258,8 +265,8 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Y == 1 && isClick && msg.X >= 1 && msg.X <= 6 {
 		m.blurSearch()
 		m.closeDetail()
-		m.showTab(tabProcesses)
-		return m, m.refreshProcesses()
+		cmd := tea.Batch(m.showTab(tabProcesses), m.startScan(tabProcesses))
+		return m, cmd
 	}
 
 	// Handle Detail View Clicks
@@ -273,7 +280,8 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Tabs. X ranges are inactiveTabStyle widths: "1. Processes"=14,
-	// "2. Ports"=10, "3. Containers"=15, "4. Locks"=10 (inc. 1ch padding).
+	// "2. Ports"=10, "3. Containers"=15, "4. Locks"=10,
+	// "5. Down"=9 (inc. 1ch padding).
 	if msg.Y == 1 && isClick {
 		if msg.X >= 8 && msg.X < 22 { // "1. Processes"
 			if m.activeTab != tabProcesses {
@@ -295,6 +303,11 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 				cmd := m.showTab(tabLocks)
 				return m, cmd
 			}
+		} else if x := 47 + locksTabWidth; msg.X >= x && msg.X < x+9 { // "5. Down"
+			if m.activeTab != tabDown {
+				cmd := m.showTab(tabDown)
+				return m, cmd
+			}
 		}
 	}
 
@@ -309,6 +322,8 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 			m.containerInput.Focus()
 		case tabLocks:
 			m.lockInput.Focus()
+		case tabDown:
+			m.downInput.Focus()
 		}
 		return m, nil
 	}
@@ -332,6 +347,8 @@ func (m MainModel) handleMouse(event tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m.handleContainerAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
 		case tabLocks:
 			return m.handleLockAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
+		case tabDown:
+			return m.handleDownAreaMouse(msg, contentX, isClick, 0, isDoubleClick)
 		}
 	}
 	return m, nil
@@ -422,6 +439,10 @@ func (m MainModel) handleArrowFlush() (tea.Model, tea.Cmd) {
 // pressArrows does what steps presses of the down arrow (up when negative)
 // do in the list or the detail view.
 func (m MainModel) pressArrows(steps int) (MainModel, tea.Cmd) {
+	if m.helpOpen {
+		m.scrollHelp(steps)
+		return m, nil
+	}
 	switch m.state {
 	case stateList:
 		if in := m.searchInput(); in.Focused() {
@@ -489,6 +510,13 @@ func (m MainModel) settleFrames(msg tea.Msg) (MainModel, tea.Cmd) {
 // scrollWheel scrolls what's under the pointer rows times the way msg's
 // wheel turned.
 func (m MainModel) scrollWheel(msg tea.Mouse, rows int) (tea.Model, tea.Cmd) {
+	if m.helpOpen {
+		if msg.Button == tea.MouseWheelUp {
+			rows = -rows
+		}
+		m.scrollHelp(rows)
+		return m, nil
+	}
 	if m.state == stateDetail {
 		return m.handleDetailMouse(msg, false, rows)
 	}
@@ -505,6 +533,8 @@ func (m MainModel) scrollWheel(msg tea.Mouse, rows int) (tea.Model, tea.Cmd) {
 		return m.handleContainerAreaMouse(msg, contentX, false, rows, false)
 	case tabLocks:
 		return m.handleLockAreaMouse(msg, contentX, false, rows, false)
+	case tabDown:
+		return m.handleDownAreaMouse(msg, contentX, false, rows, false)
 	}
 	return m, nil
 }
@@ -532,6 +562,9 @@ func moveByWheel(t *table.Model, button tea.MouseButton, rows int) {
 }
 
 func (m MainModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.helpOpen && msg.String() != "ctrl+c" {
+		return m.handleHelpKey(msg)
+	}
 	cleared := m.statusMsg != ""
 	m.statusMsg = "" // clear any transient error on interaction
 	if msg.String() == "ctrl+c" {
@@ -562,6 +595,14 @@ func (m MainModel) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if locksTabEnabled && !m.searchFocused() {
 			return m.switchTab(tabLocks)
 		}
+	case "?":
+		if m.state == stateDetail || !m.searchFocused() {
+			m.helpOpen, m.helpTop = true, 0
+			return m, nil
+		}
+	}
+	if msg.String() == downKey && !m.searchFocused() {
+		return m.switchTab(tabDown)
 	}
 
 	if m.state == stateList {
@@ -582,7 +623,7 @@ func (m MainModel) switchTab(t tab) (tea.Model, tea.Cmd) {
 	m.closeDetail()
 	cmd := m.showTab(t)
 	if t == tabProcesses {
-		cmd = m.refreshProcesses()
+		cmd = tea.Batch(cmd, m.startScan(t))
 	}
 	return m, cmd
 }
@@ -593,7 +634,7 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 
 	// The search boxes span the window: the box's border and padding, the
 	// status line's indent, the prompt and the cursor take 8 columns.
-	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput} {
+	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput, &m.downInput} {
 		in.SetWidth(max(10, msg.Width-8))
 	}
 
@@ -618,26 +659,13 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 		processListWidth = 10
 	}
 
-	// A Command column joins the others when there's room for 15 columns
-	// of it. Without that room, the columns give way so the table fits.
-	m.showCmdCol = false
-	columns := m.getColumns()
-	if cmdWidth := processListWidth - tableWidth(columns) - cellPadding; cmdWidth >= 15 {
-		m.showCmdCol = true
-		columns = m.getColumns()
-		columns[6].Width = cmdWidth
-	} else {
-		fitColumns(columns, processListWidth, -1,
-			[]colMin{{2, 10}, {1, 8}, {5, 15}}, // Name, User, Started
-			[]int{5, 1, 3})                     // Started, User, Avg CPU
-	}
 	// Emptying the rows resets the cursor, so put it back on the selected
 	// process afterwards, as a refresh does.
 	selectedPID, hasSelected := m.selectedPID()
 	m.table.SetWidth(processListWidth)
 	m.table.SetHeight(processListHeight)
 	m.table.SetRows(nil)
-	m.table.SetColumns(columns)
+	m.fitProcesses()
 	m.filterProcesses()
 	if hasSelected {
 		m.selectPID(selectedPID)
@@ -662,51 +690,31 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 		portTableWidth = 0
 	}
 
-	// Address takes the room the other columns leave.
-	portColumns := m.getPortColumns()
-	portColumns[2].Width = 10
-	fitColumns(portColumns, portTableWidth, 2,
-		[]colMin{{3, 11}, {1, 8}, {2, 8}}, // State, Protocol, Address
-		[]int{3})                          // State
-	m.portTable.SetColumns(portColumns)
 	m.portTable.SetWidth(portTableWidth)
-	m.portTable.SetHeight(portListHeight)
+	m.portRows = portListHeight
 
 	portDetailWidth := availableWidth - portPaneWidth - 5
 	if portDetailWidth < 10 {
 		portDetailWidth = 10
 	}
 
-	// Command takes the room the other columns leave.
-	pdCols := portDetailColumns()
-	pdCols[3].Width = 10
-	fitColumns(pdCols, portDetailWidth, 3,
-		[]colMin{{2, 8}, {1, 6}}, // Name, User
-		[]int{1})                 // User
-	m.portDetailTable.SetColumns(pdCols)
 	m.portDetailTable.SetWidth(portDetailWidth)
-	m.portDetailTable.SetHeight(portListHeight - 2)
+	m.portHeight = 0 // the tables' widths may have changed
+	m.fitPortTables()
+	m.fitPorts()
 
 	m.containerTable.SetWidth(availableWidth)
 	m.containerTable.SetHeight(processListHeight)
-	// Command takes the room the other columns leave. The columns must add
-	// up to the table width: bubbles draws the header underline across the
-	// columns, so a column past the edge wraps it.
-	containerCols := m.getContainerColumns()
-	containerCols[6].Width = 10
-	fitColumns(containerCols, availableWidth, 6,
-		[]colMin{{3, 16}, {1, 14}, {4, 12}, {5, 14}, {0, 12}, {2, 7}}, // Image, Name, Status, Ports, ID, Runtime
-		[]int{5, 6, 2}) // Ports, Command, Runtime
-	m.containerTable.SetColumns(containerCols)
+	m.updateContainerTable() // with its cells cut to the new widths
 
 	m.lockTable.SetWidth(availableWidth)
 	m.lockRows = processListHeight
 	m.fitLockTable()
-	// Path takes the room the other columns leave.
-	lockCols := m.getLockColumns()
-	lockCols[4].Width = 10
-	fitColumns(lockCols, availableWidth, 4, []colMin{{1, 10}}, nil) // Process
-	m.lockTable.SetColumns(lockCols)
+	m.updateLockTable()
+
+	m.downTable.SetWidth(availableWidth)
+	m.fitDownTable()
+	m.updateDownTable()
 
 	vpHeight := msg.Height - 9
 	if vpHeight < 0 {
@@ -727,14 +735,21 @@ func (m MainModel) handleResize(msg tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	m.updateDetailViewport()
 	m.updateEnvViewport()
 	m.rerenderTree()
+	m.scrollHelp(0) // back into what there is to scroll
 	return m, nil
 }
 
-func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
-	// Feed this background refresh's measured duration into the adaptive cadence.
-	if !m.refreshStartedAt.IsZero() {
-		took := time.Since(m.refreshStartedAt)
-		m.refreshStartedAt = time.Time{}
+func (m MainModel) handleProcessList(msg processListMsg) (tea.Model, tea.Cmd) {
+	since := m.scans[tabProcesses].since
+	if !m.scanDone(tabProcesses, msg.scan, msg.err == nil) {
+		return m, nil // a newer list is shown
+	}
+	if msg.err != nil {
+		return m.handleListError(msg.err)
+	}
+	// Feed the latest scan's measured duration into the adaptive cadence.
+	if msg.scan == m.scans[tabProcesses].started && !since.IsZero() {
+		took := time.Since(since)
 		m.refreshEvery, m.slowStreak, m.fastStreak = adjustRefreshInterval(m.refreshEvery, took, m.slowStreak, m.fastStreak)
 	}
 
@@ -753,9 +768,12 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 		m.initialPID = 0
 	}
 
-	m.processes = msg
-	if !slices.ContainsFunc(msg, func(p model.Process) bool { return p.PID == m.namedPID }) {
+	m.processes = msg.processes
+	if !slices.ContainsFunc(m.processes, func(p model.Process) bool { return p.PID == m.namedPID }) {
 		m.namedPID = 0 // exited: another process may get its PID
+	}
+	if m.needProcesses() {
+		m.fitProcesses()
 	}
 	m.sortProcesses()
 	m.filterProcesses()
@@ -769,7 +787,7 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 	}
 	// The ports can arrive first; their owners are named from this list.
 	if len(m.ports) > 0 {
-		m.updatePortDetails()
+		m.updatePortOwners()
 	}
 
 	// `witr -i <name>` opens on a process of that name, as `witr <name>`
@@ -811,9 +829,8 @@ func (m MainModel) handleProcessList(msg []model.Process) (tea.Model, tea.Cmd) {
 			m.table.SetCursor(newIdx)
 		}
 
-		m.selectionID++
-		p := m.filtered[newIdx]
-		return m, m.fetchTree(p)
+		cmd := m.readTree(true)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -843,45 +860,25 @@ func (m MainModel) handleDebounce(msg debounceMsg) (tea.Model, tea.Cmd) {
 		m.sameScreen = true
 		return m, nil
 	}
-	var targetProc model.Process
-	found := false
-	row := m.table.SelectedRow()
-	if len(row) > 0 {
-		var pID int
-		fmt.Sscanf(row[0], "%d", &pID)
-		if pID == msg.pid {
-			idx := m.table.Cursor()
-			if idx >= 0 && idx < len(m.filtered) {
-				targetProc = m.filtered[idx]
-				found = true
-			}
-		}
-	}
-	if !found {
-		for _, p := range m.processes {
-			if p.PID == msg.pid {
-				targetProc = p
-				found = true
-				break
-			}
-		}
-	}
-	if found {
-		return m, m.fetchTree(targetProc)
-	}
-	return m, nil
+	cmd := m.readTree(false)
+	return m, cmd
 }
 
 func (m MainModel) handlePortList(msg portListMsg) (tea.Model, tea.Cmd) {
-	if !m.scanDone(tabPorts, msg.scan, msg.err == nil) {
+	listed := msg.err == nil || len(msg.ports) > 0
+	if !m.scanDone(tabPorts, msg.scan, listed) {
 		return m, nil // a newer list is shown
 	}
-	if msg.err != nil {
+	if !listed {
 		return m.handleListError(msg.err)
 	}
 	m.ports = msg.ports
+	m.portNote = ""
+	if msg.err != nil {
+		m.portNote = fmt.Sprintf("%v, so some of a port's processes may be missing.", msg.err)
+	}
+	m.fitPortTables()
 	m.updatePortTable()
-	m.updatePortDetails()
 	return m, nil
 }
 
@@ -905,6 +902,7 @@ func (m MainModel) handleLockList(msg lockListMsg) (tea.Model, tea.Cmd) {
 	}
 	m.fileLocks = msg.holders
 	m.lockNote = msg.note
+	m.needLocks()
 	m.fitLockTable()
 	m.updateLockTable()
 	return m, nil
@@ -914,9 +912,26 @@ func (m MainModel) handleLockList(msg lockListMsg) (tea.Model, tea.Cmd) {
 // leaves, so the frame never cuts a row of it. Resizing a table renders its
 // rows, so it's done only when the height changes.
 func (m *MainModel) fitLockTable() {
-	if h := max(1, m.lockRows-(m.noteLines()-1)); h != m.lockHeight {
+	if h := max(1, m.lockRows-(m.noteLines(m.lockNote)-1)); h != m.lockHeight {
 		m.lockTable.SetHeight(h)
 		m.lockHeight = h
+	}
+}
+
+// fitPortTables does the same for the Ports tab's tables.
+func (m *MainModel) fitPortTables() {
+	if h := max(3, m.portRows-(m.noteLines(m.portNote)-1)); h != m.portHeight {
+		m.portTable.SetHeight(h)
+		m.portDetailTable.SetHeight(h - 2)
+		m.portHeight = h
+	}
+}
+
+// fitDownTable does the same for the Down table.
+func (m *MainModel) fitDownTable() {
+	if h := max(1, m.lockRows-(m.noteLines(m.downNote())-1)); h != m.downHeight {
+		m.downTable.SetHeight(h)
+		m.downHeight = h
 	}
 }
 
@@ -931,12 +946,19 @@ func (m *MainModel) dropLocks() {
 }
 
 func (m MainModel) handleTree(msg treeMsg) (tea.Model, tea.Cmd) {
+	if msg.id == m.tree.id {
+		m.tree.since = time.Time{}
+	}
+	if msg.id < m.treeShown {
+		return m, nil // read before the tree that is shown
+	}
 	selected := m.table.SelectedRow()
 	if len(selected) > 0 {
 		var currentPID int
 		fmt.Sscanf(selected[0], "%d", &currentPID)
-		if model.Result(msg).Process.PID == currentPID {
-			m.updateTreeViewport(model.Result(msg))
+		if msg.Process.PID == currentPID {
+			m.treeShown, m.tree.shown = msg.id, msg.read
+			m.updateTreeViewport(msg.Result)
 		}
 	}
 	return m, nil
@@ -963,7 +985,7 @@ func (m MainModel) handleDetailReply(msg detailReply) (tea.Model, tea.Cmd) {
 
 func (m MainModel) handleResult(msg model.Result) (tea.Model, tea.Cmd) {
 	m.selectedDetail = &msg
-	m.selectedContainer = nil
+	m.selectedContainer, m.selectedEnding = nil, nil
 	m.updateDetailViewport()
 	m.updateEnvViewport()
 	return m, nil
@@ -984,13 +1006,8 @@ func (m MainModel) handleListError(err error) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleProcessListError ends the refresh that failed, so the next due tick
-// starts another; left in flight, it would hold refreshes (and the active
-// tab's scans) off for maxRefreshInterval.
-func (m MainModel) handleProcessListError(err error) (tea.Model, tea.Cmd) {
-	m.refreshStartedAt = time.Time{}
-	return m.handleListError(err)
-}
+// done says in the status line what an action did.
+func (m *MainModel) done(msg string) { m.statusMsg, m.doneMsg = msg, msg }
 
 // handleError shows a failed read for the detail view, and goes back to the
 // list it was opened from.
@@ -1000,15 +1017,16 @@ func (m MainModel) handleError(msg error) (tea.Model, tea.Cmd) {
 	m.statusMsg = fmt.Sprintf("Error: %v", msg)
 	var exited exitedError
 	if errors.As(msg, &exited) {
-		m.statusMsg = exited.Error()
+		m.done(exited.Error())
 	}
-	return m, m.refreshProcesses()
+	cmd := m.startScan(tabProcesses)
+	return m, cmd
 }
 
 func (m MainModel) handleDetailMouse(msg tea.Mouse, isClick bool, wheel int) (tea.Model, tea.Cmd) {
-	// Container detail has a single full-width viewport — no env pane,
-	// so the wheel goes straight to m.viewport.
-	if m.selectedContainer != nil {
+	// A container's detail, or an ending's, has a single full-width viewport —
+	// no env pane, so the wheel goes straight to m.viewport.
+	if m.onePane() {
 		var cmd tea.Cmd
 		detailMsg := msg
 		detailMsg.Y -= 3
@@ -1083,16 +1101,8 @@ func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick b
 				moveByWheel(&m.table, msg.Button, wheel)
 			}
 			if m.table.Cursor() != prevCursor {
-				selected := m.table.SelectedRow()
-				if len(selected) > 0 {
-					pid := 0
-					fmt.Sscanf(selected[0], "%d", &pid)
-					m.selectionID++
-					id := m.selectionID
-					return m, tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-						return debounceMsg{id: id, pid: pid}
-					})
-				}
+				cmd := m.treeSoon()
+				return m, cmd
 			}
 			return m, nil
 		}
@@ -1120,11 +1130,8 @@ func (m MainModel) handleProcessAreaMouse(msg tea.Mouse, contentX int, isClick b
 			return m, detailCmd
 		}
 
-		m.selectionID++
-		id := m.selectionID
-		return m, tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-			return debounceMsg{id: id, pid: pid}
-		})
+		cmd := m.treeSoon()
+		return m, cmd
 
 	} else {
 		if isClick {
@@ -1337,6 +1344,9 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
+		if m.activeTab == tabDown {
+			return m.openDown()
+		}
 		if m.activeTab == tabContainers {
 			cursor := m.containerTable.Cursor()
 			if cursor >= 0 && cursor < len(m.filteredContainers) {
@@ -1381,7 +1391,7 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		// Tabs without a side panel — these keys are no-ops there.
-		if m.activeTab == tabContainers || m.activeTab == tabLocks {
+		if m.activeTab == tabContainers || m.activeTab == tabLocks || m.activeTab == tabDown {
 			return m, nil
 		}
 		if msg.String() == "tab" || msg.String() == "right" || msg.String() == "l" || msg.String() == "L" {
@@ -1425,6 +1435,7 @@ func (m MainModel) handleListKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if m.activeTab == tabPorts {
 			m.showAllPorts = !m.showAllPorts
+			m.need[tabPorts] = widths{} // "ESTABLISHED" takes more than "LISTEN"
 			m.updatePortTable()
 			return m, nil
 		}
@@ -1472,6 +1483,8 @@ func (m MainModel) moveSelection(steps int) (MainModel, tea.Cmd) {
 			move(&m.containerTable)
 		case tabLocks:
 			move(&m.lockTable)
+		case tabDown:
+			move(&m.downTable)
 		default:
 			prev := m.portTable.Cursor()
 			move(&m.portTable)
@@ -1504,11 +1517,15 @@ func (m *MainModel) selectionMoved(prev int) tea.Cmd {
 	if idx == prev || idx < 0 || idx >= len(m.filtered) || len(m.table.SelectedRow()) == 0 {
 		return nil
 	}
+	return m.treeSoon()
+}
+
+// treeSoon reads the selected process's tree once the selection has stayed on
+// it for selectionDebounce.
+func (m *MainModel) treeSoon() tea.Cmd {
 	m.selectionID++
-	id, pid := m.selectionID, m.filtered[idx].PID
-	return tea.Tick(selectionDebounce, func(time.Time) tea.Msg {
-		return debounceMsg{id: id, pid: pid}
-	})
+	id := m.selectionID
+	return tea.Tick(selectionDebounce, func(time.Time) tea.Msg { return debounceMsg{id: id} })
 }
 
 // actionActive reports whether the action menu, a confirmation prompt or the
@@ -1519,7 +1536,7 @@ func (m MainModel) actionActive() bool {
 
 // searchFocused reports whether one of the search boxes has the keyboard.
 func (m MainModel) searchFocused() bool {
-	return m.input.Focused() || m.portInput.Focused() || m.containerInput.Focused() || m.lockInput.Focused()
+	return m.input.Focused() || m.portInput.Focused() || m.containerInput.Focused() || m.lockInput.Focused() || m.downInput.Focused()
 }
 
 // blurSearch takes the keyboard away from every search box.
@@ -1528,6 +1545,7 @@ func (m *MainModel) blurSearch() {
 	m.portInput.Blur()
 	m.containerInput.Blur()
 	m.lockInput.Blur()
+	m.downInput.Blur()
 }
 
 // openActionMenu opens the action menu for a snapshot of p. witr's own
@@ -1645,7 +1663,7 @@ func (m MainModel) handleActionKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				if err := setNice(t.PID, val); err != nil {
 					m.statusMsg = fmt.Sprintf("Renice failed: %v", err)
 				} else {
-					m.statusMsg = reniceDone(actionTargetLabel(t), val)
+					m.done(reniceDone(actionTargetLabel(t), val))
 					m.closeAction()
 					cmd := m.refreshDetailAfterAction(t.PID)
 					return m, cmd
@@ -1779,18 +1797,20 @@ func (m MainModel) executeAction(t model.Process) (tea.Model, tea.Cmd) {
 		m.statusMsg = fmt.Sprintf("Error: %v", err)
 		return m, nil
 	}
-	m.statusMsg = actionDone(action, actionTargetLabel(t))
+	m.done(actionDone(action, actionTargetLabel(t)))
 	if action == actionKill || action == actionTerm {
 		// The process is gone, so leave its detail view for the list.
 		m.closeDetail()
-		return m, m.refreshProcesses()
+		cmd := m.startScan(tabProcesses)
+		return m, cmd
 	}
 	cmd := m.refreshDetailAfterAction(t.PID)
 	if action == actionHangup || action == actionInterrupt {
 		// Many programs exit on either signal: the list shows whether this
 		// one did, and its detail view closes once it has.
 		if cmd == nil {
-			return m, m.refreshProcesses()
+			cmd = m.startScan(tabProcesses)
+			return m, cmd
 		}
 		m.exitWatch++
 		cmd = tea.Batch(cmd, m.watchExit(t))
@@ -1806,7 +1826,8 @@ func (m MainModel) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			cmd := m.startScan(tabContainers)
 			return m, cmd
 		}
-		return m, m.refreshProcesses()
+		cmd := m.startScan(tabProcesses)
+		return m, cmd
 	case "a", "A":
 		if actionsSupported && m.selectedDetail != nil {
 			m.openActionMenu(m.selectedDetail.Process)
@@ -1816,12 +1837,12 @@ func (m MainModel) handleDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.detailFocus = focusDetail
 		return m, nil
 	case "right", "l", "L":
-		if m.selectedContainer == nil {
+		if !m.onePane() {
 			m.detailFocus = focusEnv
 		}
 		return m, nil
 	case "tab", "shift+tab":
-		if m.detailFocus == focusDetail && m.selectedContainer == nil {
+		if m.detailFocus == focusDetail && !m.onePane() {
 			m.detailFocus = focusEnv
 		} else {
 			m.detailFocus = focusDetail
@@ -1865,6 +1886,8 @@ func (m *MainModel) searchInput() *textInput {
 	switch m.activeTab {
 	case tabLocks:
 		return &m.lockInput
+	case tabDown:
+		return &m.downInput
 	case tabContainers:
 		return &m.containerInput
 	case tabPorts:
@@ -1899,6 +1922,9 @@ func (m MainModel) editSearch(msg tea.Msg) (MainModel, tea.Cmd) {
 	case tabContainers:
 		m.containerTable.SetRows(nil)
 		m.updateContainerTable()
+	case tabDown:
+		m.downTable.SetRows(nil)
+		m.updateDownTable()
 	case tabPorts:
 		m.exactPort = false
 		m.portTable.SetRows(nil)
@@ -1910,16 +1936,7 @@ func (m MainModel) editSearch(msg tea.Msg) (MainModel, tea.Cmd) {
 
 		var treeCmd tea.Cmd
 		if len(m.filtered) > 0 {
-			selected := m.table.SelectedRow()
-			if len(selected) > 0 {
-				pid := 0
-				fmt.Sscanf(selected[0], "%d", &pid)
-				m.selectionID++
-				id := m.selectionID
-				treeCmd = tea.Tick(selectionDebounce, func(_ time.Time) tea.Msg {
-					return debounceMsg{id: id, pid: pid}
-				})
-			}
+			treeCmd = m.treeSoon()
 		}
 		return m, tea.Batch(inputCmd, treeCmd)
 	}
@@ -1941,16 +1958,20 @@ func (m MainModel) handlePaste(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// handleBackground switches the palette to the terminal's background, light
-// or dark, and redraws what was drawn with the other one.
+// handleBackground fits the palette to the terminal's background and redraws
+// what was drawn with the one before.
 func (m MainModel) handleBackground(msg tea.BackgroundColorMsg) (tea.Model, tea.Cmd) {
-	setTheme(msg.IsDark())
-	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput} {
+	if msg.Color == nil {
+		return m, nil
+	}
+	setTheme(msg.Color)
+	for _, in := range []*textInput{&m.input, &m.portInput, &m.containerInput, &m.lockInput, &m.downInput} {
 		in.PromptStyle = promptStyle
 		in.PlaceholderStyle = placeholderStyle
 	}
 	m.reniceInput.PlaceholderStyle = placeholderStyle
 	m.rerenderTree()
+	m.updateDetailViewport()
 	m.updateEnvViewport()
 	return m, nil
 }
@@ -2005,6 +2026,13 @@ func (m MainModel) handleSortKey(msg tea.KeyPressMsg) (MainModel, tea.Cmd, bool)
 				m.sortPortDesc = false
 			}
 			m.updatePortTable()
+			return m, nil, true
+		}
+
+	case tabDown:
+		col := map[string]string{"t": "ended", "n": "name", "s": "state", "r": "source"}[strings.ToLower(msg.String())]
+		if col != "" {
+			m.sortDownBy(col)
 			return m, nil, true
 		}
 
@@ -2074,6 +2102,9 @@ func (m MainModel) handleListNavKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		} else if m.activeTab == tabLocks {
 			m.lockTable, cmd = m.lockTable.Update(msg)
+			return m, cmd
+		} else if m.activeTab == tabDown {
+			m.downTable, cmd = m.downTable.Update(msg)
 			return m, cmd
 		} else {
 			prevSelected := m.portTable.Cursor()

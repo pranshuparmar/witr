@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -32,9 +31,9 @@ func (appleContainerRuntime) listChecked() ([]*model.ContainerMatch, error) {
 
 // listStopped lists the containers that exist but aren't running, which a
 // lookup that found nothing running names (StoppedContainers).
-func (appleContainerRuntime) listStopped() []*model.ContainerMatch {
-	ms, _ := appleContainerList()
-	return slices.DeleteFunc(ms, func(m *model.ContainerMatch) bool { return appleRunning(m.State) })
+func (appleContainerRuntime) listStopped() ([]*model.ContainerMatch, error) {
+	ms, err := appleContainerList()
+	return slices.DeleteFunc(ms, func(m *model.ContainerMatch) bool { return appleRunning(m.State) }), err
 }
 
 // appleContainerRunning lists the running containers; the error is
@@ -183,14 +182,15 @@ func appleContainerList() ([]*model.ContainerMatch, error) {
 			Command:   buildCommand(cfg.InitProcess),
 			State:     status.State,
 			Status:    status.State,
-			CreatedAt: parseRFC3339(cfg.CreationDate),
-			StartedAt: parseRFC3339(started),
+			CreatedAt: runtimeTime(cfg.CreationDate),
+			StartedAt: runtimeTime(started),
 			Networks:  buildNetworks(networks),
 			Mounts:    buildMounts(cfg.Mounts),
 			Ports:     buildPorts(cfg.PublishedPorts),
 		}
 		matches = append(matches, m)
 	}
+	fullListings.keep("container", matches)
 	return matches, nil
 }
 
@@ -285,17 +285,6 @@ func jsonString(raw json.RawMessage) string {
 		return ""
 	}
 	return s
-}
-
-func parseRFC3339(s string) time.Time {
-	if s == "" {
-		return time.Time{}
-	}
-	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil {
-		return time.Time{}
-	}
-	return t
 }
 
 func itoaU16(n uint16) string {

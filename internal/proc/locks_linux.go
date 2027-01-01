@@ -7,23 +7,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/pranshuparmar/witr/pkg/model"
 )
-
-// statKey returns the file's inode as a decimal string. /proc/locks emits
-// device:inode but the device-numbering format the kernel uses there doesn't
-// always match what userspace stat returns, so we match on inode alone.
-// Inode collisions across filesystems are theoretically possible but
-// vanishingly rare in practice.
-func statKey(info os.FileInfo) string {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return ""
-	}
-	return fmt.Sprintf("%d", st.Ino)
-}
 
 // ListLockedFiles returns every file lock currently held on the system,
 // parsed from /proc/locks. Inodes are resolved to paths by scanning the
@@ -73,7 +59,9 @@ func ListLockedFiles() []*model.LockedFile {
 
 // resolveLockPath walks /proc/<pid>/fd to map a /proc/locks device:inode
 // entry back to a file path. Cached per-PID across all locks in this scan.
-// Matches on inode (last segment of the device:inode key) for portability.
+// Matches on inode alone (last segment of the device:inode key): the device
+// /proc/locks gives isn't always the one stat does, and two of a process's
+// files hardly ever share an inode.
 func resolveLockPath(pid int, devInode string, cache map[int]map[string]string) string {
 	inodeKey := devInode
 	if i := strings.LastIndex(inodeKey, ":"); i >= 0 {
@@ -93,16 +81,13 @@ func resolveLockPath(pid int, devInode string, cache map[int]map[string]string) 
 		return ""
 	}
 	for _, entry := range entries {
-		target, err := os.Readlink(fdDir + "/" + entry.Name())
-		if err != nil {
+		fdPath := fdDir + "/" + entry.Name()
+		target, err := os.Readlink(fdPath)
+		if err != nil || !strings.HasPrefix(target, "/") || strings.HasSuffix(target, " (deleted)") {
 			continue
 		}
-		info, err := os.Stat(target)
-		if err != nil {
-			continue
-		}
-		if key := statKey(info); key != "" {
-			m[key] = target
+		if id, ok := statID(fdPath); ok {
+			m[strconv.FormatUint(id.ino, 10)] = target
 		}
 	}
 	return m[inodeKey]

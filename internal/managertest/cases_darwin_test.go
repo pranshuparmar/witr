@@ -46,6 +46,7 @@ func (h *harness) launchd(t *testing.T, domain string, as func(...string) *exec.
 	if domain == "system" {
 		h.need(t, canRoot(), "root (sudo without a password)")
 	}
+	h.need(t, domain != "user/0", "a login session: launchd takes no jobs into root's own domain without one")
 	label := "org.witr.test." + h.suffix + "." + filepath.Base(t.Name())
 	plist := h.write(t, label+".plist", 0o644, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -60,11 +61,16 @@ func (h *harness) launchd(t *testing.T, domain string, as func(...string) *exec.
 		// launchd takes a system job only from a file of root's.
 		h.root(t, "chown", "root:wheel", plist)
 	}
+	// launchd follows symlinks: root's home, /var/root, is in /private/var.
+	file, err := filepath.EvalSymlinks(plist)
+	if err != nil {
+		t.Fatal(err)
+	}
 	command(t, as("launchctl", "bootstrap", domain, plist))
 	// 36 is a job still on its way out.
 	cleanUp(t, as, "/bin/sh", "-c", "launchctl bootout "+domain+"/"+label+"; case $? in 0|36) ;; *) exit 1 ;; esac")
 	h.check(t, pidIn(t, h.path(t, "pid"), 30*time.Second), want{
-		source: model.SourceLaunchd, name: label, unitFile: plist,
+		source: model.SourceLaunchd, name: label, unitFile: file,
 		details: map[string]string{"triggers": "RunAtLoad", "keepalive": "true"},
 	})
 }

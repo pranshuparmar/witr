@@ -7,12 +7,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
-	"time"
 
 	"github.com/pranshuparmar/witr/internal/launchd"
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"golang.org/x/sys/unix"
 )
@@ -21,14 +18,51 @@ func ReadProcess(pid int) (model.Process, error) {
 	if pid <= 0 {
 		return model.Process{}, fmt.Errorf("invalid pid %d", pid)
 	}
-	// Format: pid(0) ppid(1) uid(2) lstart(3-7) state(8) pcpu(9) rss(10) time(11) args(12+)
-	// ucomm is excluded because it can contain spaces (e.g. "Microsoft Teams"),
-	// which breaks strings.Fields parsing. The display name is derived from args instead.
 	line, err := processRow(pid)
 	if err != nil {
 		return model.Process{}, err
 	}
+	return readProcessRow(pid, line)
+}
 
+// readProcessRow is ReadProcess with pid's psProcessFormat row.
+func readProcessRow(pid int, line string) (model.Process, error) {
+	p, err := readBriefRow(pid, line)
+	if err != nil {
+		return p, err
+	}
+	p.LoginUser = loginUser(pid, p.User)
+	p.Container = detectContainerFromCmdline(p.Exe, p.Cmdline)
+	if p.Command == "docker-proxy" && p.Container == "" {
+		p.Container = resolveDockerProxyContainer(p.Cmdline)
+	}
+	p.Service = detectLaunchdService(pid)
+	p.GitRepo, p.GitBranch, p.GitCommit = detectGitInfo(p.WorkingDir)
+	p.Sockets = socketsForPID(pid)
+	p.Session = SessionID(pid)
+	p.NoTerminal = noTerminal(pid)
+	p.SecurityLabel = codeSigningLabel(pid)
+	return p, nil
+}
+
+// ReadBrief is ReadProcess without what takes other programs or a search to
+// find out: the service, container, login, Git repository and sockets.
+func ReadBrief(pid int) (model.Process, error) {
+	if pid <= 0 {
+		return model.Process{}, fmt.Errorf("invalid pid %d", pid)
+	}
+	line, err := processRow(pid)
+	if err != nil {
+		return model.Process{}, err
+	}
+	return readBriefRow(pid, line)
+}
+
+// readBriefRow is ReadBrief with pid's psProcessFormat row.
+func readBriefRow(pid int, line string) (model.Process, error) {
+	// Format: pid(0) ppid(1) uid(2) lstart(3-7) state(8) pcpu(9) rss(10) time(11) args(12+)
+	// ucomm is excluded because it can contain spaces (e.g. "Microsoft Teams"),
+	// which breaks strings.Fields parsing. The display name is derived from args instead.
 	fields := strings.Fields(line)
 	if len(fields) < 12 {
 		return model.Process{}, fmt.Errorf("unexpected ps output format for pid %d", pid)
@@ -38,7 +72,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	uid, _ := strconv.Atoi(fields[2])
 
 	lstartStr := strings.Join(fields[3:8], " ")
-	startedAt, _ := time.Parse("Mon Jan 2 15:04:05 2006", lstartStr)
+	startedAt := parseLstart(lstartStr)
 
 	state := fields[8]
 
@@ -59,10 +93,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	// root, a process the kernel gives no environment for (a zombie, a
 	// protected system process) has none to show.
 	envUnreadable := (envErr != nil || len(env) == 0) && uid != os.Geteuid() && os.Geteuid() != 0
-	// The kernel names the working directory and the executable as they are;
-	// lsof escapes what it can't print ("\xe2\x80\xae" for U+202E), so it's
-	// only the fallback for a deleted executable, which proc_pidpath no
-	// longer names.
+	// The kernel names the working directory and the executable as they are,
+	// where lsof escapes what it can't print ("\xe2\x80\xae" for U+202E).
 	cwd, cwdID, cwdKnown := workingDirFile(pid)
 	if cwd == "" {
 		cwd = "unknown"
@@ -70,9 +102,9 @@ func ReadProcess(pid int) (model.Process, error) {
 	binPath := executablePath(pid, make([]byte, procPIDPathInfoMaxSize))
 	exeDeleted := false
 	if binPath == "" {
-		lsofBin := lsofExecutable(pid)
-		binPath = unescapeLsof(lsofBin)
-		exeDeleted = executableDeleted(lsofBin)
+		var id fileKey
+		binPath, id = mappedExecutable(pid)
+		exeDeleted = binPath != "" && fileGone(binPath, id, true)
 	} else if id, ok := executableFile(pid, binPath); ok {
 		exeDeleted = fileGone(binPath, id, true)
 	}
@@ -109,70 +141,54 @@ func ReadProcess(pid int) (model.Process, error) {
 		memPercent = float64(memBytes) / float64(total) * 100.0
 	}
 
-	// Display name resolution order:
-	//   1. filepath.Base(binPath) — the executable's path (proc_pidpath, else
-	//      lsof's txt line), so spaces in .app bundle paths are preserved.
-	//   2. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
-	//   3. extractExecutableName(cmdline) — last resort. The command line joins
-	//      argv with single spaces and does not quote paths, so this can
-	//      truncate names when the executable path contains spaces (issue #201).
-	displayName := binaryBasename(binPath)
-	if displayName == "" {
-		displayName = binaryBasename(processComm(pid))
-	}
-	if displayName == "" {
-		displayName = extractExecutableName(cmdline)
-	}
-	displayName = undefunct(pid, displayName)
+	name := displayName(pid, binPath, cmdline)
 	if cmdline == "" || cmdline == defunctName {
-		cmdline = displayName
+		cmdline = name
 	}
 
-	if ppid != 1 && displayName != "launchd" {
+	if ppid != 1 && name != "launchd" {
 		forked = "forked"
 	} else {
 		forked = "not-forked"
 	}
 
-	user := readUserByUID(uid)
-	container := detectContainerFromCmdline(binPath, cmdline)
-
-	if displayName == "docker-proxy" && container == "" {
-		container = resolveDockerProxyContainer(cmdline)
-	}
-
-	service := detectLaunchdService(pid)
-	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
-	procSockets := socketsForPID(pid)
-
 	return model.Process{
 		PID:           pid,
 		PPID:          ppid,
-		Command:       displayName,
+		Command:       name,
 		Cmdline:       cmdline,
 		StartedAt:     startedAt,
-		User:          user,
+		User:          readUserByUID(uid),
 		CPUPercent:    cpuPct,
 		MemoryRSS:     memBytes,
 		MemoryPercent: memPercent,
 		WorkingDir:    cwd,
-		GitRepo:       gitRepo,
-		GitBranch:     gitBranch,
-		GitCommit:     gitCommit,
-		Container:     container,
-		Service:       service,
-		Sockets:       procSockets,
 		Health:        health,
 		Forked:        forked,
-		Session:       sessionID(pid),
-		NoTerminal:    noTerminal(pid),
 		Env:           env,
 		EnvUnreadable: envUnreadable,
 		EnvHidden:     envHidden,
 		Exe:           binPath,
 		ExeDeleted:    exeDeleted,
-		SecurityLabel: codeSigningLabel(pid),
 	}, nil
+}
+
+// displayName is what pid is called, in this order:
+//  1. filepath.Base(exe) — the executable's path, so spaces in .app bundle
+//     paths are preserved.
+//  2. `ps -p <pid> -o comm=` on its own line — also preserves spaces.
+//  3. extractExecutableName(cmdline) — last resort. The command line joins
+//     argv with single spaces and does not quote paths, so this can truncate
+//     names when the executable path contains spaces (issue #201).
+func displayName(pid int, exe, cmdline string) string {
+	name := binaryBasename(exe)
+	if name == "" {
+		name = binaryBasename(processComm(pid))
+	}
+	if name == "" {
+		name = extractExecutableName(cmdline)
+	}
+	return undefunct(pid, name)
 }
 
 // argvCommandLine joins a process's argv from the kernel (KERN_PROCARGS2)
@@ -185,23 +201,11 @@ func argvCommandLine(args []string) string {
 	return strings.TrimRight(strings.Join(args, " "), " ")
 }
 
-var (
-	totalMemOnce  sync.Once
-	totalMemBytes uint64
-)
-
-// totalMemoryBytes returns total physical RAM in bytes via sysctl hw.memsize,
-// or 0 if it can't be read. The value is constant for the machine, so it is
-// resolved once rather than spawning sysctl on every ancestry hop.
+// totalMemoryBytes returns total physical RAM in bytes, as the kernel says, or
+// 0 if it can't be read.
 func totalMemoryBytes() uint64 {
-	totalMemOnce.Do(func() {
-		out, err := sysbin.Command("sysctl", "-n", "hw.memsize").Output()
-		if err != nil {
-			return
-		}
-		totalMemBytes, _ = strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
-	})
-	return totalMemBytes
+	total, _ := unix.SysctlUint64("hw.memsize")
+	return total
 }
 
 // envHiddenReason says why macOS shows no environment for its own programs.
@@ -258,54 +262,6 @@ func fileGone(path string, id fileKey, known bool) bool {
 	return known && id.ino != 0 && ok && (fileKey{uint64(uint32(st.Dev)), st.Ino}) != id
 }
 
-// executableDeleted reports whether the executable lsof names for a process
-// no longer exists. A path lsof had to escape ("\t", "^[", "\xNN" for
-// characters it can't print) isn't the file's real name, so only a path
-// printed as is can be reported deleted: a false "deleted binary" warning
-// reads like an attack.
-func executableDeleted(printed string) bool {
-	return printed != "" && unescapeLsof(printed) == printed && !pathExists(printed)
-}
-
-func pathExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil || !os.IsNotExist(err)
-}
-
-// unescapeLsof undoes lsof's escapes for unprintable characters in a name:
-// \b \f \n \r \t, \xNN, and ^X for other control characters (^? for DEL).
-func unescapeLsof(s string) string {
-	if !strings.ContainsAny(s, "\\^") {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == '\\' && i+1 < len(s) && strings.IndexByte("bfnrt", s[i+1]) >= 0:
-			b.WriteByte("\b\f\n\r\t"[strings.IndexByte("bfnrt", s[i+1])])
-			i++
-		case c == '\\' && i+3 < len(s) && s[i+1] == 'x' && isHex(s[i+2]) && isHex(s[i+3]):
-			v, _ := strconv.ParseUint(s[i+2:i+4], 16, 8)
-			b.WriteByte(byte(v))
-			i += 3
-		case c == '^' && i+1 < len(s) && s[i+1] >= '@' && s[i+1] <= '_':
-			b.WriteByte(s[i+1] - '@')
-			i++
-		case c == '^' && i+1 < len(s) && s[i+1] == '?':
-			b.WriteByte(0x7f)
-			i++
-		default:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
-}
-
-func isHex(c byte) bool {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-}
-
 // processRow returns pid's psProcessFormat row: from the run's table, or from
 // its own ps call.
 func processRow(pid int) (string, error) {
@@ -313,10 +269,11 @@ func processRow(pid int) (string, error) {
 		if row, ok := t.ps[pid]; ok {
 			return row, nil
 		}
+		if processGone(pid) { // most that the table misses: parents that exited
+			return "", fmt.Errorf("process %d does not exist", pid)
+		}
 	}
-	cmd := sysbin.Command("ps", "-p", strconv.Itoa(pid), "-o", psProcessFormat)
-	cmd.Env = buildEnvForPS()
-	out, err := cmd.Output()
+	out, err := psRowsCommand("-p", strconv.Itoa(pid)).Output()
 	line := strings.TrimSpace(string(out))
 	if (err != nil || line == "") && processGone(pid) {
 		// as the ancestry walk says it, not as "not found: exit status 1"
@@ -377,21 +334,6 @@ func processComm(pid int) string {
 		return ""
 	}
 	return string(out)
-}
-
-// lsofExecutable returns the executable lsof names for a process, its first
-// txt mapping, as lsof prints it, or "".
-func lsofExecutable(pid int) string {
-	if t := prefetched(); t != nil && t.bins != nil && t.asked[pid] {
-		return t.bins[pid]
-	}
-	// lsof may exit non-zero when it can't read a descriptor, but still print
-	// the rest: salvage stdout when there is some.
-	out, err := toolCommand("lsof", "-a", "-p", strconv.Itoa(pid), "-d", "txt", "-F", "n").Output()
-	if err != nil && len(out) == 0 {
-		return ""
-	}
-	return parseLsofTxt(string(out))[pid]
 }
 
 // detectLaunchdService returns the label of the launchd job pid runs as, as

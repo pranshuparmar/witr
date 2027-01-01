@@ -1,16 +1,16 @@
-[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
+[38;5;67mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
 
-[95m[0m[90msystemd (pid 1)[0m
-[95m├─ [0msshd [90m(pid 711)[0m  [96msystemd: ssh.service[0m
-[95m│  └─ [0m[90msshd (pid 40122)[0m
-[95m│     └─ [0m[90msshd (pid 40140)[0m
-[95m│        └─ [0m[90mbash (pid 40141)[0m
-[95m│           ├─ [0mpython3 [90m(pid 8123)[0m  [96mssh: sshd[0m
-[95m│           └─ [0mngrok [90m(pid 14290)[0m  [96mssh: sshd[0m
-[95m├─ [0mnginx [90m(pid 1201)[0m  [96msystemd: nginx.service[0m
-[95m├─ [0mdockerd [90m(pid 1480)[0m  [96msystemd: docker.service[0m
-[95m├─ [0mpostgres [90m(pid 2010)[0m  [96msystemd: postgresql@16-main.service[0m
-[95m└─ [0m[90mPM2 v5.3.1: God (pid 5034)[0m
-[95m   └─ [0mnode [90m(pid 14233)[0m  [96msupervisor: pm2[0m
+[38;5;134m[0msystemd (pid 1)
+[38;5;134m├─ [0m[1msshd[0m (pid 711)  :22  systemd: ssh.service
+[38;5;134m│  └─ [0msshd (pid 40122)
+[38;5;134m│     └─ [0msshd (pid 40140)
+[38;5;134m│        └─ [0mbash (pid 40141)
+[38;5;134m│           ├─ [0m[1mpython3[0m (pid 8123)  :8000  ssh: sshd
+[38;5;134m│           └─ [0m[1mngrok[0m (pid 14290)  localhost:4040  ssh: sshd
+[38;5;134m├─ [0m[1mnginx[0m (pid 1201)  :80, :443  systemd: nginx.service
+[38;5;134m├─ [0m[1mdockerd[0m (pid 1480)  :2375  systemd: docker.service
+[38;5;134m├─ [0m[1mpostgres[0m (pid 2010)  localhost:5432  systemd: postgresql@16-main.service
+[38;5;134m└─ [0mPM2 v5.3.1: God (pid 5034)
+[38;5;134m   └─ [0m[1mnode[0m (pid 14233)  localhost:5000  supervisor: pm2
 
-[94mProcesses[0m   : 7 of 26 match
+[38;5;67mProcesses[0m   : 7 of 26 match

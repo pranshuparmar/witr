@@ -7,45 +7,33 @@ on:
 
 permissions: read-all
 
+# A new push to a pull request cancels the checks of the push before. Each other
+# run has a group of its own, so nothing cancels it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  build-and-test:
-    name: "Build & Test"
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        include:
-          - os: linux
-            arch: amd64
-            runner: ubuntu-latest
-          - os: darwin
-            arch: amd64
-            runner: macos-latest
-          - os: windows
-            arch: amd64
-            runner: windows-latest
+  # Linux's and Windows' builds start in PR Check's service manager tests, and
+  # the Mac there has an Apple CPU, which runs an Intel build too.
+  build-intel-mac:
+    name: "Build: darwin/amd64 (Intel Mac)"
+    runs-on: macos-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26'
-          check-latest: true
+        uses: ./.github/actions/go
 
-      - name: Build ${{ matrix.os }}/${{ matrix.arch }}
-        shell: bash
-        run: |
-          GOOS=${{ matrix.os }} GOARCH=${{ matrix.arch }} go build -o witr-${{ matrix.os }}-${{ matrix.arch }} ./cmd/witr
-          chmod +x witr-${{ matrix.os }}-${{ matrix.arch }}
+      - name: Build
+        run: GOOS=darwin GOARCH=amd64 go build -o witr-darwin-amd64 ./cmd/witr
 
       - name: Verify Version
-        shell: bash
-        run: ./witr-${{ matrix.os }}-${{ matrix.arch }} --version
+        run: ./witr-darwin-amd64 --version
 
       - name: Verify Help
-        shell: bash
-        run: ./witr-${{ matrix.os }}-${{ matrix.arch }} --help
+        run: ./witr-darwin-amd64 --help
 
   # apt itself, on the oldest and newest systems the README names, from a
   # repository made as the release workflow makes it.
@@ -70,10 +58,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26'
-          check-latest: true
+        uses: ./.github/actions/go
 
       # GitHub-hosted runners are x86_64/arm64, so a loong64 binary cannot be
       # executed directly. Cross-compile and verify the artifact instead.
@@ -119,7 +104,11 @@ jobs:
         uses: vmactions/freebsd-vm@v1
         with:
           usesh: true
-          prepare: pkg install -y go
+          # Each pull request kept its own copy of the system's image, 1 GB of
+          # the 10 that GitHub keeps for the repository.
+          disable-cache: true
+          # The Go that the releases are built with; pkg's own go moves on by itself.
+          prepare: pkg install -y go126 && ln -sf go126 /usr/local/bin/go
           run: |
             go build -o witr-freebsd-amd64 ./cmd/witr
             chmod +x witr-freebsd-amd64

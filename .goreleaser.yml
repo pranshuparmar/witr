@@ -75,7 +75,7 @@ nfpms:
       - deb
       - rpm
     maintainer: Pranshu Parmar <pranshu.parmar@gmail.com>
-    description: witr explains why a process or port is running by tracing its ancestry.
+    description: witr explains why a process or port is running, or why it isn't.
     homepage: https://github.com/pranshuparmar/witr
     license: Apache-2.0
     contents:

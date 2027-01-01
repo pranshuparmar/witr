@@ -3,6 +3,8 @@
 package target
 
 import (
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -252,5 +254,17 @@ func TestDropPassers(t *testing.T) {
 	}
 	if got := holders["tcp *:9001"]; len(got) != 1 || got[0] != 10 {
 		t.Errorf("manager's own socket holders = %v, want [10]", got)
+	}
+
+	// Each process that shares a socket is asked about once, any other not at
+	// all: that takes a while.
+	asked := map[int]int{}
+	holders = map[string][]int{"a": {10, 11}, "b": {10, 11}, "c": {12}, "d": {10, 10}}
+	dropPassers(holders, func(pid int) bool { asked[pid]++; return pid == 10 })
+	if want := map[int]int{10: 1, 11: 1}; !maps.Equal(asked, want) {
+		t.Errorf("asked about %v, want %v", asked, want)
+	}
+	if want := map[string][]int{"a": {11}, "b": {11}, "c": {12}, "d": {10, 10}}; !reflect.DeepEqual(holders, want) {
+		t.Errorf("holders = %v, want %v", holders, want)
 	}
 }

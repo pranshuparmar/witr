@@ -3,7 +3,7 @@
 // An HTML/CSS alternative to the 3D constellation: every process is a labelled
 // row, indented by ancestry, the active chain highlighted, click to inspect.
 // It shares the SystemMap surface (setWorld / highlightPids / clearHighlight /
-// removeProcess / onSelect) so the app can treat the two views interchangeably.
+// onSelect) so the app can treat the two views interchangeably.
 
 import { t } from './i18n.js';
 
@@ -20,7 +20,6 @@ export class Tree {
   }
 
   setWorld(world) { this.world = world; this.render(); }
-  removeProcess() { this.render(); }   // world already mutated by the caller
   resize() {}                          // no-op; kept for interface parity
 
   highlightPids(pids) { this.highlightSet = new Set(pids); this._applyHighlight(true); }

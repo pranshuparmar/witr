@@ -1,0 +1,8 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/failure.json",
+  "Target": {
+    "Type": "name",
+    "Value": "1000"
+  },
+  "Error": "no running process or service named \"1000\""
+}

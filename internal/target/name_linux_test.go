@@ -61,3 +61,85 @@ func TestResolveNameExactCutName(t *testing.T) {
 		t.Errorf("ResolveName(%q, exact) found pid %d, which only begins with it", name[:14], pid)
 	}
 }
+
+// systemctl takes some names for patterns, which name no service.
+func TestServiceNameIsNoPattern(t *testing.T) {
+	if _, err := resolveSystemdServiceMainPID("systemd-journald"); err != nil {
+		t.Skip(err)
+	}
+	for _, name := range []string{"systemd-journal[d]", "systemd-journal*", "systemd-journal?"} {
+		if pid, err := resolveSystemdServiceMainPID(name); err == nil {
+			t.Errorf("%s: found pid %d", name, pid)
+		}
+	}
+}
+
+// A program with a service's other name as an argument isn't the service.
+func TestResolveExactAlias(t *testing.T) {
+	const alias = "syslog" // rsyslog's, or another's
+	service, err := resolveSystemdServiceMainPID(alias)
+	if err != nil {
+		t.Skip(err)
+	}
+	startMention(t, alias)
+	time.Sleep(50 * time.Millisecond) // a process just forked has its parent's arguments
+	if pids, err := resolveExact(alias); err != nil || !slices.Equal(pids, []int{service}) {
+		t.Errorf("found %v, %v, want the service's process %d", pids, err, service)
+	}
+}
+
+// A systemd that hangs doesn't hold a lookup up for good, and an answer counts
+// though something still holds the output open.
+func TestSystemctlThatHangs(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root runs only a systemctl that is root's")
+	}
+	defer func(f func() bool) { systemdRuns = f }(systemdRuns)
+	systemdRuns = func() bool { return true }
+	dir := t.TempDir()
+	fake := func(script string) {
+		if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fake("sleep 3 &\necho 42")
+	if pid, err := resolveSystemdServiceMainPID("web"); pid != 42 {
+		t.Errorf("found %d, %v; want 42", pid, err)
+	}
+	fake("exec sleep 30")
+	defer func(d time.Duration) { systemctlWait = d }(systemctlWait)
+	systemctlWait = 200 * time.Millisecond
+	at := time.Now()
+	if pid, err := resolveSystemdServiceMainPID("web"); err == nil {
+		t.Errorf("found pid %d", pid)
+	}
+	if list := listUnits("--system"); list != "" {
+		t.Errorf("listed %q", list)
+	}
+	if took := time.Since(at); took > 10*time.Second {
+		t.Errorf("took %v", took)
+	}
+}
+
+// Where systemd doesn't run, as in most containers, its systemctl isn't started
+// only to say so.
+func TestSystemctlWithoutSystemd(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root runs only a systemctl that is root's")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\necho >>"+dir+"/asked\necho 42\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	defer func(f func() bool) { systemdRuns = f }(systemdRuns)
+	for _, runs := range []bool{false, true} {
+		systemdRuns = func() bool { return runs }
+		pid, err := resolveSystemdServiceMainPID("web")
+		serviceNames()
+		if _, asked := os.Stat(filepath.Join(dir, "asked")); (asked == nil) != runs || (err == nil && pid == 42) != runs {
+			t.Errorf("systemd runs %v: pid %d, %v, asked %v", runs, pid, err, asked == nil)
+		}
+	}
+}

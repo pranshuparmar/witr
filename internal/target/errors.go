@@ -61,11 +61,11 @@ func (e *notFoundError) Unwrap() error { return ErrNotFound }
 // (and always as root). A variable for tests.
 var othersHidden = procpkg.OthersHiddenSetting
 
-// nameNotFound is the error for a name no process witr can see has. Where
+// NameNotFound is the error for a name no process witr can see has. Where
 // the system hides other users' processes, or those in jails, from this
 // user, the process may only look absent: the message says so, and that
 // sudo can check.
-func nameNotFound(name string) error {
+func NameNotFound(name string) error {
 	switch setting := othersHidden(); setting {
 	case "":
 		return NotFound("no running process or service named %q", name)

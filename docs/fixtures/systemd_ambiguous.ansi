@@ -1,0 +1,11 @@
+Multiple matching processes found:
+
+[1] [1msystemd[0m (pid 1)[38;5;134m → [0m[1msystemd[0m (pid 2200)
+    pid 1: /sbin/init
+    pid 2200: /lib/systemd/systemd --user
+
+Re-run with:
+  witr --pid <pid>
+
+Or explain every match:
+  witr all systemd

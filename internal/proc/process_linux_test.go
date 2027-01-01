@@ -250,11 +250,13 @@ func TestExtractLXCBasedContainerName(t *testing.T) {
 // The kernel marks a removed executable with " (deleted)"; a file that is
 // itself named that way, and still there, isn't removed.
 func TestReadExeDeleted(t *testing.T) {
-	sleepBin, err := exec.LookPath("sleep")
+	// A copy of the shell, since one of sleep ends at once under another name
+	// where it's part of a single coreutils program (Ubuntu 26.04, Nix).
+	shell, err := exec.LookPath("sh")
 	if err != nil {
-		t.Skip("no sleep")
+		t.Skip("no sh")
 	}
-	data, err := os.ReadFile(sleepBin)
+	data, err := os.ReadFile(shell)
 	if err != nil {
 		t.Skip(err)
 	}
@@ -264,7 +266,10 @@ func TestReadExeDeleted(t *testing.T) {
 		if err := os.WriteFile(path, data, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(path, "30")
+		cmd := exec.Command(path, "-c", "read line")
+		if _, err := cmd.StdinPipe(); err != nil {
+			t.Fatal(err)
+		}
 		if err := cmd.Start(); err != nil {
 			t.Skip(err)
 		}

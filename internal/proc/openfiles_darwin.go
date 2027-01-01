@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 
@@ -12,7 +13,8 @@ import (
 // ListAllOpenFiles uses `lsof` to enumerate open files across all processes.
 // Kernel-internal entries (sockets, pipes, kqueue, etc.) are filtered out so
 // the result roughly resembles "files a user would recognize on disk". This
-// can take a noticeable beat on busy systems.
+// can take a noticeable beat on busy systems. When lsof doesn't answer, LockNote
+// says so too.
 func ListAllOpenFiles() []*model.LockedFile {
 	// lsof may exit non-zero when it can't read one of the processes it
 	// scans (permission denied, process exiting mid-scan, etc.) while still
@@ -21,7 +23,10 @@ func ListAllOpenFiles() []*model.LockedFile {
 	// under cron's or ssh's C locale. Field output (-F) with +c 0 gives the
 	// whole process name: lsof's columns cut it to 9 characters and escape
 	// its spaces.
-	out, err := toolCommand("lsof", "-l", "-n", "-P", "+c", "0", "-F", "pcfatn").Output()
+	out, err := Lsof("-l", "-n", "-P", "+c", "0", "-F", "pcfatn")
+	if errors.Is(err, ErrLsofSilent) {
+		setLockNote(strings.TrimSpace(err.Error() + ", so files that are open but not locked are missing. " + LockNote()))
+	}
 	if err != nil && len(out) == 0 {
 		return nil
 	}

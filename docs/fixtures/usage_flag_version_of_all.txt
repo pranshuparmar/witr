@@ -1,0 +1,4 @@
+Error: unknown flag: --version
+
+Did you mean:
+  witr --version

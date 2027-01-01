@@ -15,8 +15,10 @@ from the [tabserver](https://github.com/pranshuparmar/tabserver) project. The
 playground links to it from the scenario picker and the welcome text.
 
 > This directory also holds `cli/`, the generated witr man pages and markdown
-> reference (produced by `make docs`), and [`reference.md`](reference.md), the
-> README's fine print. Neither is part of the playground.
+> reference (produced by `make docs`), `schema/`, the JSON schemas of witr's
+> `--json` output (`make schema`), [`reference.md`](reference.md), the README's
+> fine print, [`install.md`](install.md), every way to install witr, and
+> `images/`, the README's pictures. None of them is part of the playground.
 
 ---
 
@@ -40,8 +42,9 @@ playground links to it from the scenario picker and the welcome text.
   Clearing all three is the finale, with the install command. Feature coverage
   (`--port`, `witr all --summary --tree`, `--file`, `--pid`, the causal chain)
   falls out of the investigation; `--tree`, `--short`, `--json`, `--verbose`,
-  `--env`, `--container`, `witr all --warnings` (webbox) or `witr all --summary`
-  (devbox) and the TUI are optional side quests that tick off as they're tried.
+  `--env`, `--container`, `witr all --warnings` and `witr down` (webbox) or
+  `witr all --summary` (devbox) and the TUI are optional side quests that tick
+  off as they're tried.
 - **Reactive world.** The loaded world is a mutable clone: `kill`/`pkill` make a
   process exit as on Linux, closing its files and dropping its locks. Its
   zombie children are reaped and the others are adopted by the nearest
@@ -56,8 +59,8 @@ playground links to it from the scenario picker and the welcome text.
   else dims — the text says the chain, the map shows it. Nodes and the legend
   (pid 1 / listener / process / warning) are both clickable.
 - **Interactive TUI.** `witr` with no arguments opens a live dashboard
-  (Processes / Ports / Containers / Locks, where `a` adds open files) with an
-  ancestry side-panel — the same shape as witr's real bubbletea TUI.
+  (Processes / Ports / Containers / Locks, where `a` adds open files, and Down)
+  with an ancestry side-panel — the same shape as witr's real bubbletea TUI.
 - **In 17 languages.** The playground's own text (the page, the tutorial, the
   help list and its notes) follows the browser's language, with a picker in
   the top bar. What a real machine prints stays in English. See
@@ -73,6 +76,9 @@ The whole point is that the playground never lies about what witr prints.
   Linux for a user who isn't root, with one deliberate exception: every
   process's ports and open files are visible, as root would see them, so each
   story can be traced to its owner.
+- `js/ending.js` is the same for what isn't running: `witr down`, and a lookup
+  of something that has ended. A world's `endings` are what the system would
+  have on record of it.
 - `fixtures/gen/` is a small Go program that renders **golden fixtures with
   witr's own code** for both worlds: text, colour and `--json` for every view,
   `witr all`, and exit codes. Help texts and usage errors come from running
@@ -104,10 +110,13 @@ docs/
     engine.js           faithful witr output engine  ← fidelity-critical
     parser.js           witr command-line parser
     shell.js            command routing + flavour commands
+    ending.js           what isn't running: `witr down`, and a lookup of it
+    hint.js             suggested commands after a lookup that finds nothing
     terminal.js         dependency-free terminal widget
-    map.js              three.js process constellation
+    map.js              three.js process constellation, loaded when its view opens
     tree.js             the same view as an indented process tree
     tui.js              interactive TUI dashboard
+    tui-help.js         the keys that `?` shows in it
     tutorial.js         mission definitions + progression
     app.js              wires it all together
   locales/              translations, one <code>.json per language
@@ -119,9 +128,14 @@ docs/
   scripts/
     check-fixtures.mjs  playground ⇄ golden fixture diff
     check-i18n.mjs      translations ⇄ the English in the source
+    check-preload.mjs   the modules index.html preloads ⇄ those js/app.js imports
+    readme-images/      draws the pictures of witr's README into images/
   vendor/
     three.module.min.js three.js r160 (vendored, MIT)
   cli/                  generated witr man pages + markdown (from `make docs`)
+  schema/               generated JSON schemas of the `--json` output (from `make schema`); their addresses are in that output, so don't move them
+  install.md            every way to install witr, and how to check, complete and remove it
+  images/               the README's pictures, light and dark
   reference.md          the README's details: matching rules, JSON shapes, permissions
   llms.txt              copy of the root llms.txt, made on push to main by update-docs.yml (edit the root one)
   .nojekyll             serve files as-is (no Jekyll processing)
@@ -159,7 +173,12 @@ visitors.
 
 1. Add `worlds/<id>.json` (see the schema the existing worlds follow).
 2. Add the id to `WORLD_IDS` in `js/app.js` and a card in `index.html`.
-3. Optionally add fixtures for it in `fixtures/gen/main.go`.
+3. Optionally add its tutorial to `js/tutorial.js`, and fixtures for it in
+   `fixtures/gen/main.go`.
+
+A new module in `js/` needs a `modulepreload` line in `index.html` too, unless
+it's loaded only when needed, as `map.js` is:
+`node docs/scripts/check-preload.mjs` says when one is missing.
 
 ## Translations
 
@@ -206,6 +225,18 @@ English with no translation is a warning, so an English edit never blocks CI.
 To translate new text, give a translator the `--missing` list and merge the
 result into the language's file, keyed by the exact English.
 
+## The README's pictures
+
+`images/` has the pictures of the repository's README, not of the playground.
+They show what witr really prints for `webbox`, so draw them again after a
+change to the report, the dashboard or that world. It needs Go and Node.js:
+
+```bash
+node docs/scripts/readme-images/draw.mjs
+```
+
+The name at the top, `images/witr.svg`, comes from `wordmark.py` beside it.
+
 ## Deployment
 
 The playground is served straight from this folder by GitHub Pages. Enable it
@@ -216,8 +247,8 @@ Branch: `main` / `/docs`.**
 
 Every push to `main` then publishes automatically — no build step, no workflow.
 `.nojekyll` is present so files (including `fixtures/_meta.json`) are served
-verbatim. CI (`.github/workflows/playground.yml`) only runs the fidelity and
-translation checks.
+verbatim. CI (`.github/workflows/playground.yml`) only runs the fidelity,
+translation and preload checks.
 
 ## Credits
 

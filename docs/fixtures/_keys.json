@@ -1,0 +1,494 @@
+{
+ "Containers": [
+  {
+   "title": "Containers",
+   "keys": [
+    {
+     "keys": "Enter",
+     "does": "open the container's details"
+    },
+    {
+     "keys": "/",
+     "does": "search: rows with every word typed; Esc ends typing"
+    }
+   ],
+   "sorts": [
+    {
+     "keys": "i",
+     "does": "ID"
+    },
+    {
+     "keys": "n",
+     "does": "name"
+    },
+    {
+     "keys": "r",
+     "does": "runtime"
+    },
+    {
+     "keys": "g",
+     "does": "image"
+    },
+    {
+     "keys": "s",
+     "does": "status"
+    }
+   ]
+  },
+  {
+   "title": "Everywhere",
+   "keys": [
+    {
+     "keys": "1–5",
+     "does": "go to Processes, Ports, Containers, Locks or Down"
+    },
+    {
+     "keys": "↑/↓, j/k",
+     "does": "move, or scroll"
+    },
+    {
+     "keys": "PgUp/PgDn",
+     "does": "move or scroll by a page"
+    },
+    {
+     "keys": "Home/End",
+     "does": "go to the first or the last row"
+    },
+    {
+     "keys": "?",
+     "does": "open or close this help"
+    },
+    {
+     "keys": "Esc, q",
+     "does": "go back; in a list, quit"
+    },
+    {
+     "keys": "Ctrl+C",
+     "does": "quit"
+    },
+    {
+     "keys": "Mouse",
+     "does": "click selects, double-click opens, a column's header sorts"
+    }
+   ]
+  }
+ ],
+ "Down": [
+  {
+   "title": "Down",
+   "keys": [
+    {
+     "keys": "Enter",
+     "does": "show why it isn't running, and what would start it"
+    },
+    {
+     "keys": "/",
+     "does": "search: rows with every word typed; Esc ends typing"
+    }
+   ],
+   "sorts": [
+    {
+     "keys": "t",
+     "does": "time"
+    },
+    {
+     "keys": "n",
+     "does": "name"
+    },
+    {
+     "keys": "s",
+     "does": "state"
+    },
+    {
+     "keys": "r",
+     "does": "source"
+    }
+   ]
+  },
+  {
+   "title": "Everywhere",
+   "keys": [
+    {
+     "keys": "1–5",
+     "does": "go to Processes, Ports, Containers, Locks or Down"
+    },
+    {
+     "keys": "↑/↓, j/k",
+     "does": "move, or scroll"
+    },
+    {
+     "keys": "PgUp/PgDn",
+     "does": "move or scroll by a page"
+    },
+    {
+     "keys": "Home/End",
+     "does": "go to the first or the last row"
+    },
+    {
+     "keys": "?",
+     "does": "open or close this help"
+    },
+    {
+     "keys": "Esc, q",
+     "does": "go back; in a list, quit"
+    },
+    {
+     "keys": "Ctrl+C",
+     "does": "quit"
+    },
+    {
+     "keys": "Mouse",
+     "does": "click selects, double-click opens, a column's header sorts"
+    }
+   ]
+  }
+ ],
+ "Locks": [
+  {
+   "title": "Locks",
+   "keys": [
+    {
+     "keys": "Enter",
+     "does": "open the report on the process that has the file"
+    },
+    {
+     "keys": "a",
+     "does": "show every open file, or only the locked ones"
+    },
+    {
+     "keys": "/",
+     "does": "search: rows with every word typed; Esc ends typing"
+    }
+   ],
+   "sorts": [
+    {
+     "keys": "p",
+     "does": "PID"
+    },
+    {
+     "keys": "n",
+     "does": "process"
+    },
+    {
+     "keys": "t",
+     "does": "type"
+    },
+    {
+     "keys": "m",
+     "does": "mode"
+    },
+    {
+     "keys": "f",
+     "does": "path"
+    }
+   ]
+  },
+  {
+   "title": "Everywhere",
+   "keys": [
+    {
+     "keys": "1–5",
+     "does": "go to Processes, Ports, Containers, Locks or Down"
+    },
+    {
+     "keys": "↑/↓, j/k",
+     "does": "move, or scroll"
+    },
+    {
+     "keys": "PgUp/PgDn",
+     "does": "move or scroll by a page"
+    },
+    {
+     "keys": "Home/End",
+     "does": "go to the first or the last row"
+    },
+    {
+     "keys": "?",
+     "does": "open or close this help"
+    },
+    {
+     "keys": "Esc, q",
+     "does": "go back; in a list, quit"
+    },
+    {
+     "keys": "Ctrl+C",
+     "does": "quit"
+    },
+    {
+     "keys": "Mouse",
+     "does": "click selects, double-click opens, a column's header sorts"
+    }
+   ]
+  }
+ ],
+ "Ports": [
+  {
+   "title": "Ports",
+   "keys": [
+    {
+     "keys": "Enter",
+     "does": "open the report on the process, or container, that has it"
+    },
+    {
+     "keys": "a",
+     "does": "show every socket, or only the listening ones"
+    },
+    {
+     "keys": "Tab, ←/→, h/l",
+     "does": "go to the processes beside the list, and back"
+    },
+    {
+     "keys": "/",
+     "does": "search: rows with every word typed; Esc ends typing"
+    }
+   ],
+   "sorts": [
+    {
+     "keys": "p",
+     "does": "port"
+    },
+    {
+     "keys": "t",
+     "does": "protocol"
+    },
+    {
+     "keys": "n",
+     "does": "address"
+    },
+    {
+     "keys": "s",
+     "does": "state"
+    }
+   ]
+  },
+  {
+   "title": "Everywhere",
+   "keys": [
+    {
+     "keys": "1–5",
+     "does": "go to Processes, Ports, Containers, Locks or Down"
+    },
+    {
+     "keys": "↑/↓, j/k",
+     "does": "move, or scroll"
+    },
+    {
+     "keys": "PgUp/PgDn",
+     "does": "move or scroll by a page"
+    },
+    {
+     "keys": "Home/End",
+     "does": "go to the first or the last row"
+    },
+    {
+     "keys": "?",
+     "does": "open or close this help"
+    },
+    {
+     "keys": "Esc, q",
+     "does": "go back; in a list, quit"
+    },
+    {
+     "keys": "Ctrl+C",
+     "does": "quit"
+    },
+    {
+     "keys": "Mouse",
+     "does": "click selects, double-click opens, a column's header sorts"
+    }
+   ]
+  }
+ ],
+ "Processes": [
+  {
+   "title": "Processes",
+   "keys": [
+    {
+     "keys": "Enter",
+     "does": "open the report on the process"
+    },
+    {
+     "keys": "a",
+     "does": "kill, terminate, pause, renice and more; asks first"
+    },
+    {
+     "keys": "Tab, ←/→, h/l",
+     "does": "go to its ancestry beside the list, and back"
+    },
+    {
+     "keys": "/",
+     "does": "search: rows with every word typed; Esc ends typing"
+    }
+   ],
+   "sorts": [
+    {
+     "keys": "p",
+     "does": "PID"
+    },
+    {
+     "keys": "n",
+     "does": "name"
+    },
+    {
+     "keys": "u",
+     "does": "user"
+    },
+    {
+     "keys": "c",
+     "does": "CPU"
+    },
+    {
+     "keys": "m",
+     "does": "memory"
+    },
+    {
+     "keys": "t",
+     "does": "start time"
+    }
+   ]
+  },
+  {
+   "title": "Everywhere",
+   "keys": [
+    {
+     "keys": "1–5",
+     "does": "go to Processes, Ports, Containers, Locks or Down"
+    },
+    {
+     "keys": "↑/↓, j/k",
+     "does": "move, or scroll"
+    },
+    {
+     "keys": "PgUp/PgDn",
+     "does": "move or scroll by a page"
+    },
+    {
+     "keys": "Home/End",
+     "does": "go to the first or the last row"
+    },
+    {
+     "keys": "?",
+     "does": "open or close this help"
+    },
+    {
+     "keys": "Esc, q",
+     "does": "go back; in a list, quit"
+    },
+    {
+     "keys": "Ctrl+C",
+     "does": "quit"
+    },
+    {
+     "keys": "Mouse",
+     "does": "click selects, double-click opens, a column's header sorts"
+    }
+   ]
+  }
+ ],
+ "container": [
+  {
+   "title": "Everywhere",
+   "keys": [
+    {
+     "keys": "1–5",
+     "does": "go to Processes, Ports, Containers, Locks or Down"
+    },
+    {
+     "keys": "↑/↓, j/k",
+     "does": "move, or scroll"
+    },
+    {
+     "keys": "PgUp/PgDn",
+     "does": "move or scroll by a page"
+    },
+    {
+     "keys": "?",
+     "does": "open or close this help"
+    },
+    {
+     "keys": "Esc, q",
+     "does": "go back; in a list, quit"
+    },
+    {
+     "keys": "Ctrl+C",
+     "does": "quit"
+    }
+   ]
+  }
+ ],
+ "ending": [
+  {
+   "title": "Everywhere",
+   "keys": [
+    {
+     "keys": "1–5",
+     "does": "go to Processes, Ports, Containers, Locks or Down"
+    },
+    {
+     "keys": "↑/↓, j/k",
+     "does": "move, or scroll"
+    },
+    {
+     "keys": "PgUp/PgDn",
+     "does": "move or scroll by a page"
+    },
+    {
+     "keys": "?",
+     "does": "open or close this help"
+    },
+    {
+     "keys": "Esc, q",
+     "does": "go back; in a list, quit"
+    },
+    {
+     "keys": "Ctrl+C",
+     "does": "quit"
+    }
+   ]
+  }
+ ],
+ "process": [
+  {
+   "title": "Process report",
+   "keys": [
+    {
+     "keys": "Tab, ←/→, h/l",
+     "does": "go to the environment variables, and back"
+    },
+    {
+     "keys": "a",
+     "does": "kill, terminate, pause, renice and more; asks first"
+    }
+   ]
+  },
+  {
+   "title": "Everywhere",
+   "keys": [
+    {
+     "keys": "1–5",
+     "does": "go to Processes, Ports, Containers, Locks or Down"
+    },
+    {
+     "keys": "↑/↓, j/k",
+     "does": "move, or scroll"
+    },
+    {
+     "keys": "PgUp/PgDn",
+     "does": "move or scroll by a page"
+    },
+    {
+     "keys": "?",
+     "does": "open or close this help"
+    },
+    {
+     "keys": "Esc, q",
+     "does": "go back; in a list, quit"
+    },
+    {
+     "keys": "Ctrl+C",
+     "does": "quit"
+    }
+   ]
+  }
+ ]
+}

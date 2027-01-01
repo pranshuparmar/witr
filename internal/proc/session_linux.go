@@ -8,3 +8,12 @@ func initSession() (int, bool) {
 	sid, err := unix.Getsid(1)
 	return sid, err == nil
 }
+
+// SessionID returns pid's session ID, or 0 when it can't be read.
+func SessionID(pid int) int {
+	sid, err := unix.Getsid(pid)
+	if err != nil {
+		return 0
+	}
+	return sid
+}

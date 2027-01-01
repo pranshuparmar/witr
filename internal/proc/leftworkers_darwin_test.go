@@ -7,18 +7,19 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-func TestAddListeners(t *testing.T) {
-	sockets := make(map[string][]int)
-	addListeners(sockets, "-iTCP", "p11\nf3\nd0x1a\nn127.0.0.1:8080\nf4\nd0x1b\nn*:8081\np12\nf3\nd0x1a\nn127.0.0.1:8080\np13\nf3\nd0x1c\nn127.0.0.1:8080\n")
-	addListeners(sockets, "-iUDP", "p11\nf5\nd0x2a\nn10.0.0.1:53->10.0.0.2:53\nf6\nn*:5353\np12\nf6\nd0x1a\nn*:5353\n")
-	want := map[string][]int{"-iTCP 0x1a": {11, 12}, "-iTCP 0x1b": {11}, "-iTCP 0x1c": {13}, "-iUDP 0x1a": {12}}
-	if !reflect.DeepEqual(sockets, want) {
-		t.Errorf("sockets = %v, want %v", sockets, want)
+func TestGroupListeners(t *testing.T) {
+	socks := parseLsofSockets("p11\nf3\nd0x1a\nPTCP\nn127.0.0.1:8080\nTST=LISTEN\nf4\nd0x1b\nPTCP\nn*:8081\nTST=LISTEN\n" +
+		"f5\nd0x2a\nPUDP\nn10.0.0.1:53->10.0.0.2:53\nf6\nPUDP\nn*:5353\nf7\nd0x3a\nPTCP\nn127.0.0.1:8080->127.0.0.1:9\nTST=ESTABLISHED\n" +
+		"p12\nf3\nd0x1a\nPTCP\nn127.0.0.1:8080\nTST=LISTEN\nf5\nd0x1a\nPTCP\nn127.0.0.1:8080\nTST=LISTEN\nf6\nd0x2b\nPUDP\nn*:5353\n" +
+		"p13\nf3\nd0x1c\nPTCP\nn127.0.0.1:8080\nTST=LISTEN\n")
+	want := map[string][]int{"0x1a": {11, 12}, "0x1b": {11}, "0x1c": {13}, "0x2b": {12}}
+	if got := groupListeners(socks); !reflect.DeepEqual(got, want) {
+		t.Errorf("sockets = %v, want %v", got, want)
 	}
 }
 
 // Many of launchd's own programs have the same name (distnoted runs once per
-// user and session), and lsof takes too long to ask about each of them.
+// user and session), and none of them is another's worker.
 func TestMarkLeftWorkersSkipsLaunchdsOwn(t *testing.T) {
 	defer func(l func() ([]model.Process, error), h func(model.Process, []int) ([]int, []int), f func(p, parent model.Process, siblings []int) bool) {
 		allProcesses, listenerHolders, forkedApart = l, h, f

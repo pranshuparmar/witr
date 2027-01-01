@@ -5,7 +5,11 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // mariadbScript is the shape of the MariaDB port's rc.d script (10.11 to
@@ -44,6 +48,12 @@ mysql_prestart()
 	mysql_pidfile=/var/run/other.pid
 }
 `
+
+// scriptPidfile is the pidfile that a script declares.
+func scriptPidfile(script string) string {
+	pidfile, _, _ := readScript(script).service()
+	return pidfile
+}
 
 func TestScriptPidfile(t *testing.T) {
 	old := hostname
@@ -85,9 +95,26 @@ func TestScriptServiceProgram(t *testing.T) {
 		{"name=x\ncommand=${x_program}\n", "", ""}, // from rc.conf, no default
 		{"name=x\n", "", ""},
 	} {
-		_, program, interp := scriptService(c.script)
+		_, program, interp := readScript(c.script).service()
 		if program != c.program || interp != c.interp {
-			t.Errorf("scriptService(%q) = %q, %q; want %q, %q", c.script, program, interp, c.program, c.interp)
+			t.Errorf("service of %q = %q, %q; want %q, %q", c.script, program, interp, c.program, c.interp)
+		}
+	}
+}
+
+func TestScriptVar(t *testing.T) {
+	for _, c := range []struct{ script, want string }{
+		{"name=nginx\nrcvar=nginx_enable\n", "nginx_enable"},
+		{"name=\"php-fpm\"\n", "php_fpm_enable"},
+		{"name=web\nrcvar=\"${name}_on\"\n", "web_on"},
+		{"name=web\nrcvar=\n", ""},
+		{"# no name\n", ""},
+		// OpenVPN's: a link to it with another name is another service.
+		{"case \"$0\" in\n/etc/rc*)\n\tname=\"$_file\"\n\t;;\n*)\n\tname=\"$0\"\n\t;;\nesac\n\nname=\"${name##*/}\"\nrcvar=\"${name}_enable\"\n", "open_vpn_enable"},
+		{"name=${0##*/}\n", "open_vpn_enable"},
+	} {
+		if got := scriptVar(c.script, "open-vpn"); got != c.want {
+			t.Errorf("scriptVar(%q) = %q, want %q", c.script, got, c.want)
 		}
 	}
 }
@@ -117,14 +144,25 @@ func TestRunsService(t *testing.T) {
 		14: {"perl", []string{"other: idle"}},
 		15: {"sh", []string{"amavisd (master)"}},
 		16: {"perl", []string{"perl"}},
+		// daemon(8) names what it started, and as which PID.
+		20: {"daemon", []string{"daemon: /usr/local/sbin/shopsrv[21]"}},
+		21: {"sleep", []string{"/bin/sleep", "5000"}}, // the script ended in exec
+		22: {"sh", []string{"/bin/sh", "/usr/local/sbin/shopsrv"}},
+		23: {"daemon", []string{"daemon: /usr/local/bin/node[24]"}},
+		24: {"other", []string{"other"}},
+		25: {"fake", []string{"daemon: /usr/local/sbin/shopsrv[26]"}},
+		26: {"sleep", []string{"sleep", "5"}},
 	}
-	old, oldJail := processNames, processJail
-	t.Cleanup(func() { processNames, processJail = old, oldJail })
+	parents := map[int]int{21: 20, 22: 20, 24: 23, 26: 25}
+	old, oldJail, oldParent := processNames, processJail, processParent
+	t.Cleanup(func() { processNames, processJail, processParent = old, oldJail, oldParent })
+	processParent = func(pid int) int { return parents[pid] }
 	processNames = func(pid int) (string, []string) { return procs[pid].comm, procs[pid].argv }
 	processJail = func(int) (int, bool) { return 0, true }
 
 	nginx := rcService{name: "nginx", program: "/usr/local/sbin/nginx"}
 	svd := rcService{name: "sv", program: "/usr/local/bin/svd", interp: "/usr/local/bin/python3.11"}
+	shop := rcService{name: "shop", program: "/usr/local/sbin/shopsrv", viaDaemon: true}
 	amavisd := rcService{name: "amavisd", program: "/usr/local/sbin/amavisd", interp: "/usr/local/bin/perl"}
 	for _, c := range []struct {
 		pid  int
@@ -152,6 +190,12 @@ func TestRunsService(t *testing.T) {
 		{14, amavisd, false},
 		{15, amavisd, false},
 		{16, amavisd, false},
+		{21, shop, true},
+		{22, shop, false}, // another child of that daemon's
+		{26, shop, false}, // only daemon(8) counts
+		{21, rcService{name: "shop", program: "/usr/local/sbin/shopsrv"}, false}, // its script doesn't use daemon
+		{21, rcService{name: "bill", program: "/usr/local/sbin/billsrv", viaDaemon: true}, false},
+		{24, rcService{name: "app", program: "/usr/local/bin/node", viaDaemon: true}, false}, // node could run anything
 	} {
 		if got := runsService(c.pid, c.svc); got != c.want {
 			t.Errorf("runsService(%d %q, %+v) = %v, want %v", c.pid, procs[c.pid].argv, c.svc, got, c.want)
@@ -254,6 +298,10 @@ func TestRcServicePID(t *testing.T) {
 		if got := RcServicePID(c.name); got != c.want {
 			t.Errorf("RcServicePID(%q) with %q = %d, want %d", c.name, c.content, got, c.want)
 		}
+		batch.Expire()
+		if got := slices.Contains(RcServiceNames(), c.name); got != (c.want > 0) {
+			t.Errorf("RcServiceNames with %q has %q: %v", c.content, c.name, got)
+		}
 	}
 }
 
@@ -353,5 +401,96 @@ func TestServiceJailName(t *testing.T) {
 	computed := rcService{name: "zope", rcName: scriptName("name=${0##*/}\n")}
 	if got := computed.jailName(); got != "svcj-zope" {
 		t.Errorf("a computed name= gives %q, want svcj-zope", got)
+	}
+}
+
+func TestRcScripts(t *testing.T) {
+	old := loadRcScripts
+	t.Cleanup(func() { loadRcScripts = old })
+	daemon := func(user, args string) rcService {
+		vars := readScript("name=ghost\npidfile=/var/run/ghost.pid\ncommand=/usr/sbin/daemon\n" + user + "command_args=\"" + args + "\"\n")
+		pidfile, program, _ := vars.service()
+		return rcService{name: "ghost", program: program, pidfile: pidfile, user: vars.user(), daemon: vars.daemon(pidfile), viaDaemon: true}
+	}
+	for _, tt := range []struct {
+		name          string
+		svc           rcService
+		program, user string
+		args          string
+	}{
+		{"its own program", rcService{name: "webd", program: "/usr/local/sbin/webd"}, "/usr/local/sbin/webd", "", ""},
+		{"daemon's", daemon("", "-f -p ${pidfile} /usr/local/bin/node /srv/a.js --x"), "/usr/local/bin/node", "root", "/srv/a.js --x"},
+		{"daemon's, as a user", daemon("", "-u www -P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "www", ""},
+		{"daemon's, as a user of rc.conf's", daemon("", "-u ${ghost_runas} -P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, that rc.subr runs as a user", daemon("ghost_user=web\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "web", ""},
+		{"daemon's, as rc.conf's user or its own", daemon(": ${ghost_user:=\"web\"}\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "web", ""},
+		{"daemon's, as a user that the shell works out", daemon("ghost_user=$(id -un)\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, as a user of a branch", daemon("if x; then\n\tghost_user=web\nfi\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, as one of two users", daemon("ghost_user=web\nghost_user=www\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "", ""},
+		{"daemon's, with a user in a comment", daemon("# ghost_user=web\n", "-P ${pidfile} /usr/local/bin/ghostd"), "/usr/local/bin/ghostd", "root", ""},
+		{"its own program, as a user", rcService{name: "webd", program: "/usr/local/sbin/webd", user: "web"}, "/usr/local/sbin/webd", "web", ""},
+		{"its own program, which root may change", rcService{name: "webd", program: "/usr/local/sbin/webd", user: "root"}, "/usr/local/sbin/webd", "", ""},
+		{"daemon's, unknown", daemon("", "-p ${pidfile} ${ghost_program}"), "/usr/sbin/daemon", "", ""},
+	} {
+		loadRcScripts = func() rcScripts { return rcScripts{byName: map[string]rcService{"x": tt.svc}} }
+		got := RcScripts()[0]
+		if got.Program != tt.program || got.User != tt.user || strings.Join(got.Args, " ") != tt.args {
+			t.Errorf("%s: %q as %q with %q", tt.name, got.Program, got.User, got.Args)
+		}
+	}
+}
+
+func TestInJail(t *testing.T) {
+	oldJail, oldName := processJail, jailName
+	t.Cleanup(func() { processJail, jailName = oldJail, oldName })
+	processJail = func(pid int) (int, bool) { return pid, pid < 9 } // PID 9's can't be read
+	jailName = func(jid int) string { return map[int]string{3: "www", 4: "db"}[jid] }
+	for _, c := range []struct {
+		pid, jid int
+		want     bool
+	}{
+		{0, 0, true}, {3, 3, true}, {3, 0, false}, {0, 3, false}, {3, 4, false},
+		{3, 2, true}, // jail 2 is no more, and may be 3 now
+		{0, 2, false}, {9, 0, true},
+	} {
+		if got := InJail(c.pid, c.jid); got != c.want {
+			t.Errorf("InJail(%d, %d) = %v", c.pid, c.jid, got)
+		}
+	}
+}
+
+func TestCallsDaemon(t *testing.T) {
+	for script, want := range map[string]bool{
+		"command=\"/usr/sbin/daemon\"\nprocname=/usr/local/bin/x\n":               true,
+		"start_cmd=go\ngo() { /usr/sbin/daemon -p $pidfile $command; }\n":         true,
+		"command=/usr/local/sbin/nginx\n# not run by /usr/sbin/daemon\n":          false,
+		"command=\"/usr/local/libexec/git-core/git-daemon\"\ncommand_args=\"\"\n": false,
+	} {
+		if got := callsDaemon(script); got != want {
+			t.Errorf("%q: %v", script, got)
+		}
+	}
+}
+
+// service(8) is only asked about a name that a script may have.
+func TestHasRcScript(t *testing.T) {
+	oldDirs, oldConf := rcScriptDirs, rcConfFiles
+	t.Cleanup(func() { rcScriptDirs, rcConfFiles = oldDirs, oldConf })
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "rc.conf")
+	rcScriptDirs, rcConfFiles = []string{filepath.Join(dir, "none"), dir}, []string{filepath.Join(dir, "none"), conf}
+	for name, text := range map[string]string{"web": "#!/bin/sh\n", "rc.conf": "web_enable=\"YES\"\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !HasRcScript("web") || HasRcScript("db") {
+		t.Errorf("web %v, db %v; want true, false", HasRcScript("web"), HasRcScript("db"))
+	}
+	if err := os.WriteFile(conf, []byte("local_startup=\"/opt/rc.d\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasRcScript("db") {
+		t.Error("rc.conf has scripts in other folders, of which db may be one")
 	}
 }

@@ -1,0 +1,22 @@
+[38;5;67mTarget[0m      : gunicorn
+
+[38;5;67mProcess[0m     : [1mgunicorn[0m (pid 3141)
+[38;5;67mUser[0m        : root
+[38;5;67mContainer[0m   : docker: expense-manager-api-1 (id 7c41e0b9a2d3)
+[38;5;67mImage[0m       : expense-manager-api:1.4.2
+[38;5;67mPublished[0m   : 0.0.0.0:8081->8080/tcp
+[38;5;67mCompose File[0m: /srv/expense-manager/docker-compose.yml
+[38;5;67mCompose Dir[0m : /srv/expense-manager
+[38;5;67mCommand[0m     : /usr/local/bin/python /usr/local/bin/gunicorn app:app --bind 0.0.0.0:8080 --workers 2
+[38;5;134mStarted[0m     : 5 days ago (Fri 2026-12-18 10:52:49 +00:00)
+[38;5;134mRestarts[0m    : 1 (policy: unless-stopped)
+
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m containerd-shim[0m (pid 3120) [38;5;134m→[0m [1mgunicorn[0m (pid 3141)
+
+[38;5;31mSource[0m      : docker (container)
+[38;5;31mLogs[0m        : docker logs expense-manager-api-1
+
+[38;5;31mWorking Dir[0m : /app
+
+[38;5;136mNotes[0m       : running as root, no container healthcheck

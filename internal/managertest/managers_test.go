@@ -36,11 +36,22 @@ func TestManagers(t *testing.T) {
 		t.Skip("starts real services and containers; set WITR_TEST_MANAGERS=1")
 	}
 	h := newHarness(t, mode == "all")
+	t.Run("version and help", h.starts)
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			run(t, h)
 		})
+	}
+}
+
+// starts checks that the program built starts and answers, whatever this
+// system's managers are.
+func (h *harness) starts(t *testing.T) {
+	for flag, want := range map[string]string{"--version": "witr v", "--help": "Usage:"} {
+		if out, err := exec.Command(h.witr, flag).CombinedOutput(); err != nil || !strings.Contains(string(out), want) {
+			t.Errorf("witr %s: %v\n%s", flag, err, out)
+		}
 	}
 }
 
@@ -208,7 +219,12 @@ func (h *harness) check(t *testing.T, pid int, w want) {
 // should find, or 0 when any will do.
 func (h *harness) checkTarget(t *testing.T, w want, pid int, target ...string) {
 	t.Helper()
-	for _, who := range h.askers() {
+	h.checkAs(t, h.askers(), w, pid, target...)
+}
+
+func (h *harness) checkAs(t *testing.T, askers []asker, w want, pid int, target ...string) {
+	t.Helper()
+	for _, who := range askers {
 		r, exit, out := h.ask(t, who, target...)
 		as := fmt.Sprintf("%switr %s", who.name, strings.Join(target, " "))
 		var wrong []string

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -45,10 +46,17 @@ func TestMarkLeftWorkers(t *testing.T) {
 		{"a program started on its own", "sh /entrypoint.sh", 11, false, []int{12}, nil, false, 0},
 		// 12 leads the session: it can be what started 11.
 		{"what started it may be running", "/sbin/init", 12, true, []int{12}, nil, true, 0},
+		// The chain goes up through the leader of their session, 9, and not
+		// the PID 1 that adopted them.
+		{"traced to their session's leader", "", 9, true, []int{12}, nil, true, 1},
 	} {
 		chain := []model.Process{
 			{PID: 1, Command: "pid1", Cmdline: tt.pid1, Session: 1},
 			{PID: 11, PPID: 1, Command: "nginx", Session: tt.session, ParentExited: tt.orphaned},
+		}
+		if tt.pid1 == "" {
+			chain[0] = model.Process{PID: 9, Command: "bash", Cmdline: "-bash", Session: 9}
+			chain[1].SessionLeader = 9
 		}
 		allProcesses = func() ([]model.Process, error) {
 			return []model.Process{
@@ -95,5 +103,39 @@ func TestMarkLeftWorkersBelowHiddenInit(t *testing.T) {
 		if p := chain[0]; p.ParentExited != tt.orphaned || p.LeftWorkers != tt.left {
 			t.Errorf("parent %d, orphaned %v: ParentExited %v, LeftWorkers %d, want %d", tt.ppid, tt.orphaned, p.ParentExited, p.LeftWorkers, tt.left)
 		}
+	}
+}
+
+// In a run, the sockets of one killed server's workers are asked for once,
+// however many of the processes explained are below it.
+func TestLeftWorkersAskOnceInARun(t *testing.T) {
+	defer func(l func() ([]model.Process, error), h func(model.Process, []int) ([]int, []int)) {
+		allProcesses, listenerHolders = l, h
+	}(allProcesses, listenerHolders)
+	allProcesses = func() ([]model.Process, error) {
+		return []model.Process{{PID: 11, PPID: 1, Command: "nginx"}, {PID: 12, PPID: 1, Command: "nginx"}, {PID: 13, PPID: 1, Command: "nginx"}}, nil
+	}
+	asked := 0
+	listenerHolders = func(model.Process, []int) (holders, unknown []int) {
+		asked++
+		return []int{1, 12, 13}, nil
+	}
+	mark := func() {
+		t.Helper()
+		for _, below := range []int{21, 22, 23} {
+			chain := []model.Process{{PID: 11, PPID: 1, Command: "nginx", Session: 9, ParentExited: true}, {PID: below, PPID: 11, Command: "helper", Session: 9}}
+			if markLeftWorkers(chain); chain[0].LeftWorkers != 2 {
+				t.Errorf("LeftWorkers above %d = %d, want 2", below, chain[0].LeftWorkers)
+			}
+		}
+	}
+	end := batch.Begin()
+	mark()
+	end()
+	if asked != 1 {
+		t.Errorf("a run asked %d times, want once", asked)
+	}
+	if mark(); asked != 4 {
+		t.Errorf("lookups of their own asked %d times, want 3", asked-1)
 	}
 }

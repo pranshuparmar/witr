@@ -12,7 +12,7 @@ import (
 )
 
 func ResolveAncestry(pid int) ([]model.Process, error) {
-	chain, err := resolveAncestry(pid, readProcessShared, processGone)
+	chain, err := resolveAncestry(pid, chainReader(pid), processGone)
 	markLeftWorkers(chain)
 	return chain, err
 }
@@ -34,16 +34,22 @@ func readProcessShared(pid int) (model.Process, error) {
 	return r.p, r.err
 }
 
-// deepChain is how many processes up a chain prefetchChain takes over.
-const deepChain = 8
-
-// prefetchChain, where set (macOS), reads the rest of a deep chain from pid
-// up ahead of the walk and returns the function that ends what it began.
-var prefetchChain func(pid int) (end func())
+// chainReader is what a walk up from pid reads each process with. macOS has one
+// that reads them ahead.
+var chainReader = func(pid int) func(int) (model.Process, error) { return readProcessShared }
 
 // resolveAncestry walks from pid up through its parents. gone reports whether
-// a PID that couldn't be read no longer exists at all.
+// a PID that couldn't be read no longer exists at all. Where the process that
+// started one of them has exited, the walk goes on from that one's session
+// leader if it still runs (see sessionLeader), and else ends above whatever
+// adopted it.
 func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone func(int) bool) ([]model.Process, error) {
+	return walkAncestry(pid, readProcess, gone, adopted)
+}
+
+// walkAncestry is resolveAncestry with its way to tell an orphan from a child of
+// the process above it.
+func walkAncestry(pid int, readProcess func(int) (model.Process, error), gone func(int) bool, adopted func(child, parent model.Process) bool) ([]model.Process, error) {
 	var chain []model.Process
 	var readErr error
 	seen := make(map[int]bool)
@@ -55,31 +61,40 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			break // loop protection
 		}
 		seen[current] = true
-		// A chain this deep is read ahead in one go where every read is
-		// costly (macOS), rather than one process at a time.
-		if len(chain) == deepChain && prefetchChain != nil {
-			defer prefetchChain(current)()
-		}
 
 		p, err := readProcess(current)
+		// traced takes the walk past whatever adopted child, or holds its
+		// parent's PID now, to its session's leader.
+		traced := func(child *model.Process) bool {
+			leader, ok := sessionLeader(*child, readProcess)
+			if !ok || leader.PID == current || seen[leader.PID] {
+				return false
+			}
+			delete(seen, current) // it may still come, above the leader
+			seen[leader.PID] = true
+			child.SessionLeader = leader.PID
+			p = leader
+			return true
+		}
 		if err != nil {
 			if len(chain) == 0 {
 				readErr = err
+				break
 			}
-			// The walk ends here either way, but only a parent that no longer
-			// exists means the one that started the child has exited. One that
-			// exists but can't be read (hidden /proc, another jail) does not.
-			// PID 1 never exits, and hidden or not it adopts orphans.
-			if len(chain) > 0 {
-				child := &chain[len(chain)-1]
-				if gone(current) || current == 1 && adoptedByHiddenInit(*child) {
-					markParentExited(child)
-				}
+			// The walk ends here unless a session leader takes it on, but
+			// only a parent that no longer exists means the one that started
+			// the child has exited. One that exists but can't be read (hidden
+			// /proc, another jail) does not. PID 1 never exits, and hidden or
+			// not it adopts orphans.
+			child := &chain[len(chain)-1]
+			if !gone(current) && (current != 1 || !adoptedByHiddenInit(*child)) {
+				break
 			}
-			break
-		}
-
-		if len(chain) > 0 {
+			markParentExited(child)
+			if !traced(child) {
+				break
+			}
+		} else if len(chain) > 0 {
 			child := &chain[len(chain)-1]
 			// A real parent must have started no later than its child. If the
 			// process currently occupying the PPID is newer, the original
@@ -89,10 +104,12 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 			// unavailable, so only enforce the invariant when both are known.
 			if ReusedParent(*child, p) {
 				markParentExited(child)
-				break
-			}
-			if adopted(*child, p) {
+				if !traced(child) {
+					break
+				}
+			} else if adopted(*child, p) {
 				markParentExited(child)
+				traced(child)
 			}
 		}
 
@@ -118,6 +135,28 @@ func resolveAncestry(pid int, readProcess func(int) (model.Process, error), gone
 
 	markConmonContainers(chain)
 	return chain, nil
+}
+
+// sessionLeader finds the leader of the session child is in, for a child whose
+// parent has exited. A process is only ever in another's session by having
+// been forked there, by the leader or by one it started, so a leader that
+// still runs started child too, through others that have exited. Its PID is
+// the session's ID, which the kernel gives to no other process while the
+// session has any; what holds it must still lead that session and be no newer
+// than child.
+//
+// FreeBSD's rc.d scripts start a service in the session of whoever runs them,
+// so one that its pidfile names is left to rc.d. A launchd job is no orphan.
+func sessionLeader(child model.Process, readProcess func(int) (model.Process, error)) (model.Process, bool) {
+	if !child.ParentExited || child.Session <= 0 || child.Session == child.PID ||
+		runtime.GOOS != "linux" && child.Service != "" {
+		return model.Process{}, false
+	}
+	leader, err := readProcess(child.Session)
+	if err != nil || leader.PID != child.Session || leader.Session != leader.PID || startedAfter(leader, child) {
+		return model.Process{}, false
+	}
+	return leader, true
 }
 
 // ReusedParent reports whether parent, the process now holding child's parent
@@ -155,7 +194,19 @@ func windowsKernel(p model.Process) bool {
 // PID 1 that never started its own (a small init in a VM or a container). It
 // can't be the session of a child that has another. A child in session 0 is
 // left alone, since PID 1 can have started it before its own session.
+//
+// On macOS what a launchd job starts stays in launchd's session, so launchd's
+// own list of jobs tells its children from the orphans it adopted.
 func adopted(child, parent model.Process) bool {
+	if parent.PID == 1 && child.Service == "" && launchdAdopted(child.PID) {
+		return true
+	}
+	return fromOtherSession(child, parent)
+}
+
+// fromOtherSession is adopted without launchd's list, as far as the sessions
+// tell.
+func fromOtherSession(child, parent model.Process) bool {
 	known := parent.Session > 0 || runtime.GOOS == "linux"
 	return child.Session > 0 && child.Session != child.PID &&
 		known && parent.Session != child.Session && adopts(parent)

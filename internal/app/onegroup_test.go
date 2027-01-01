@@ -18,14 +18,17 @@ import (
 // started the rest, in every view, with the report's own exit code; separate
 // programs are still listed, each once.
 func TestOneProgramIsOneAnswer(t *testing.T) {
-	origResolve, origGroup := resolveTarget, groupMatches
-	defer func() { resolveTarget, groupMatches = origResolve, origGroup }()
+	origFind, origGroup, origExited := findName, groupNamed, exited
+	defer func() { findName, groupNamed, exited = origFind, origGroup, origExited }()
+	exited = func(int) bool { return false } // the PIDs from 900001 are made up
 	self := os.Getpid()
 	under := []model.Process{{PID: 900001, Command: "helper"}, {PID: 900002, Command: "helper"}}
-	resolveTarget = func(model.Target, bool) ([]int, error) { return []int{self, 900001, 900002}, nil }
+	findName = func(string) ([]target.Found, error) {
+		return []target.Found{{PID: self, Fit: target.IsName}, {PID: 900001, Fit: target.IsName}, {PID: 900002, Fit: target.IsName}}, nil
+	}
 	tgt := model.Target{Type: model.TargetName, Value: "x"}
 
-	groupMatches = func(model.Target, []int) []target.Match {
+	groupNamed = func(string, []target.Found) []target.Match {
 		return []target.Match{{Process: model.Process{PID: self}, Under: under}}
 	}
 	line := "Also matched: 2 helper processes under it (pid 900001, 900002)\n"
@@ -37,16 +40,8 @@ func TestOneProgramIsOneAnswer(t *testing.T) {
 	for name, flags := range map[string]appFlags{"--json": {}, "--short": {short: true}, "--tree": {tree: true}, "--warnings": {warn: true}, "--env": {env: true}} {
 		flags.json = true
 		code, out, _ := runTarget(tgt, flags)
-		type entry struct{ AlsoMatched []model.ProcessMatch }
-		var e entry
-		if flags.short {
-			var chain []entry
-			if err := json.Unmarshal([]byte(out), &chain); err != nil || len(chain) == 0 {
-				t.Errorf("--short --json: %v:\n%s", err, out)
-				continue
-			}
-			e = chain[len(chain)-1]
-		} else if err := json.Unmarshal([]byte(out), &e); err != nil {
+		var e struct{ AlsoMatched []model.ProcessMatch }
+		if err := json.Unmarshal([]byte(out), &e); err != nil {
 			t.Errorf("%s: %v:\n%s", name, err, out)
 			continue
 		}
@@ -55,7 +50,7 @@ func TestOneProgramIsOneAnswer(t *testing.T) {
 		}
 	}
 
-	groupMatches = func(model.Target, []int) []target.Match {
+	groupNamed = func(string, []target.Found) []target.Match {
 		return []target.Match{{Process: model.Process{PID: self}, Under: under[:1]}, {Process: under[1]}}
 	}
 	code, out, _ := runTarget(tgt, appFlags{})
@@ -78,7 +73,7 @@ func TestWorkersAreOneAnswerLive(t *testing.T) {
 	if runtime.GOOS == "windows" || testing.Short() {
 		t.Skip("needs a Unix shell")
 	}
-	name := "witr-onegroup.sh"
+	name := "witr-onegroup-" + strconv.Itoa(os.Getpid()) + ".sh" // not that of another run of the tests
 	script := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(script, []byte("echo up; (sleep 30; :) & (sleep 30; :) & wait\n"), 0o755); err != nil {
 		t.Fatal(err)

@@ -1,4 +1,5 @@
 # --json (full report)
+$schema string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
@@ -27,6 +28,7 @@ Ancestry[].IO.ReadOps number
 Ancestry[].IO.WriteBytes number
 Ancestry[].IO.WriteOps number
 Ancestry[].IntegrityLevel string
+Ancestry[].LoginUser string
 Ancestry[].Memory.Data number
 Ancestry[].Memory.Dirty number
 Ancestry[].Memory.Lib number
@@ -44,6 +46,7 @@ Ancestry[].ParentExited bool
 Ancestry[].SecurityLabel string
 Ancestry[].SecurityModule string
 Ancestry[].Service string
+Ancestry[].SessionLeader number
 Ancestry[].Sockets[].Address string
 Ancestry[].Sockets[].Inode string
 Ancestry[].Sockets[].OwnNetwork bool
@@ -80,6 +83,7 @@ Children[].IO.ReadOps number
 Children[].IO.WriteBytes number
 Children[].IO.WriteOps number
 Children[].IntegrityLevel string
+Children[].LoginUser string
 Children[].Memory.Data number
 Children[].Memory.Dirty number
 Children[].Memory.Lib number
@@ -97,6 +101,7 @@ Children[].ParentExited bool
 Children[].SecurityLabel string
 Children[].SecurityModule string
 Children[].Service string
+Children[].SessionLeader number
 Children[].Sockets[].Address string
 Children[].Sockets[].Inode string
 Children[].Sockets[].OwnNetwork bool
@@ -109,6 +114,10 @@ Children[].StartedAt string
 Children[].ThreadCount number
 Children[].User string
 Children[].WorkingDir string
+Clues[].Name string
+Clues[].PID number
+Clues[].Type string
+Clues[].Variable string
 Container.Command string
 Container.ComposeConfigFile string
 Container.ComposeProject string
@@ -132,6 +141,82 @@ FileContext.FileLimit number
 FileContext.LockNote string
 FileContext.LockedFiles[] string
 FileContext.OpenFiles number
+LastExit.Chain[].PID number
+LastExit.Chain[].Program string
+LastExit.Chain[].What string
+LastExit.Cmdline string
+LastExit.Command string
+LastExit.Description string
+LastExit.Disabled bool
+LastExit.EndedAt string
+LastExit.ExitCode number
+LastExit.File string
+LastExit.LastOutput[] string
+LastExit.Logs string
+LastExit.Manager string
+LastExit.Name string
+LastExit.Notes[] string
+LastExit.OutOfMemory bool
+LastExit.OutputMixed bool
+LastExit.PID number
+LastExit.Report string
+LastExit.RestartPolicy string
+LastExit.Restarts number
+LastExit.Signal string
+LastExit.StartedAt string
+LastExit.Starts[] string
+LastExit.State string
+LastExit.Type string
+LastExit.Under string
+LastExit.User string
+Login.Address string
+Login.Authority string
+Login.CertificateID string
+Login.ConnectedAt string
+Login.Evidence string
+Login.Fingerprint string
+Login.KeyComment string
+Login.KeyType string
+Login.LocalAddress string
+Login.LocalPort number
+Login.Method string
+Login.PID number
+Login.Port number
+Login.User string
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
+NotRunning[].Chain[].PID number
+NotRunning[].Chain[].Program string
+NotRunning[].Chain[].What string
+NotRunning[].Cmdline string
+NotRunning[].Command string
+NotRunning[].Description string
+NotRunning[].Disabled bool
+NotRunning[].EndedAt string
+NotRunning[].ExitCode number
+NotRunning[].File string
+NotRunning[].LastOutput[] string
+NotRunning[].Logs string
+NotRunning[].Manager string
+NotRunning[].Name string
+NotRunning[].Notes[] string
+NotRunning[].OutOfMemory bool
+NotRunning[].OutputMixed bool
+NotRunning[].PID number
+NotRunning[].Report string
+NotRunning[].RestartPolicy string
+NotRunning[].Restarts number
+NotRunning[].Signal string
+NotRunning[].StartedAt string
+NotRunning[].Starts[] string
+NotRunning[].State string
+NotRunning[].Type string
+NotRunning[].Under string
+NotRunning[].User string
 Notes[] string
 Process.CPUPercent number
 Process.Capabilities[] string
@@ -157,6 +242,7 @@ Process.IO.ReadOps number
 Process.IO.WriteBytes number
 Process.IO.WriteOps number
 Process.IntegrityLevel string
+Process.LoginUser string
 Process.Memory.Data number
 Process.Memory.Dirty number
 Process.Memory.Lib number
@@ -174,6 +260,7 @@ Process.ParentExited bool
 Process.SecurityLabel string
 Process.SecurityModule string
 Process.Service string
+Process.SessionLeader number
 Process.Sockets[].Address string
 Process.Sockets[].Inode string
 Process.Sockets[].OwnNetwork bool
@@ -206,23 +293,14 @@ Source.Logs string
 Source.Name string
 Source.Type string
 Source.UnitFile string
+Suggestions[].Args[] string
+Suggestions[].Reason string
 Target.Type string
 Target.Value string
 Warnings[] string
 
 # --short --json
-[].AlsoMatched[].Cmdline string
-[].AlsoMatched[].Command string
-[].AlsoMatched[].PID number
-[].AlsoMatched[].SharesSocket bool
-[].Command string
-[].PID number
-[].PPID number
-[].ParentExited bool
-[].Target.Type string
-[].Target.Value string
-
-# --tree --json
+$schema string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
@@ -231,19 +309,54 @@ Ancestry[].Command string
 Ancestry[].PID number
 Ancestry[].PPID number
 Ancestry[].ParentExited bool
+Ancestry[].SessionLeader number
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
+Target.Type string
+Target.Value string
+
+# --tree --json
+$schema string
+AlsoMatched[].Cmdline string
+AlsoMatched[].Command string
+AlsoMatched[].PID number
+AlsoMatched[].SharesSocket bool
+Ancestry[].Command string
+Ancestry[].PID number
+Ancestry[].PPID number
+Ancestry[].ParentExited bool
+Ancestry[].SessionLeader number
 Children[].Command string
 Children[].PID number
 Children[].PPID number
 Children[].ParentExited bool
+Children[].SessionLeader number
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
 Target.Type string
 Target.Value string
 
 # --warnings --json
+$schema string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
 AlsoMatched[].SharesSocket bool
 Command string
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
 Notes[] string
 PID number
 Process string
@@ -252,18 +365,26 @@ Target.Value string
 Warnings[] string
 
 # --env --json
+$schema string
 AlsoMatched[].Cmdline string
 AlsoMatched[].Command string
 AlsoMatched[].PID number
 AlsoMatched[].SharesSocket bool
 Command string
 Env[] string
+MatchedArgument string
+MatchedBy string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
 PID number
 Process string
 Target.Type string
 Target.Value string
 
 # container view
+$schema string
 Chain[] string
 Command string
 ComposeConfigFile string
@@ -292,20 +413,167 @@ Target string
 Warnings[] string
 
 # failed lookup
+$schema string
 Error string
 Target.Type string
 Target.Value string
 
+# failed lookup of a name some processes mention
+$schema string
+Error string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
+Target.Type string
+Target.Value string
+
+# failed lookup, with why it isn't running
+$schema string
+Error string
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
+NotRunning[].Chain[].PID number
+NotRunning[].Chain[].Program string
+NotRunning[].Chain[].What string
+NotRunning[].Cmdline string
+NotRunning[].Command string
+NotRunning[].Description string
+NotRunning[].Disabled bool
+NotRunning[].EndedAt string
+NotRunning[].ExitCode number
+NotRunning[].File string
+NotRunning[].LastOutput[] string
+NotRunning[].Logs string
+NotRunning[].Manager string
+NotRunning[].Name string
+NotRunning[].Notes[] string
+NotRunning[].OutOfMemory bool
+NotRunning[].OutputMixed bool
+NotRunning[].PID number
+NotRunning[].Report string
+NotRunning[].RestartPolicy string
+NotRunning[].Restarts number
+NotRunning[].Signal string
+NotRunning[].StartedAt string
+NotRunning[].Starts[] string
+NotRunning[].State string
+NotRunning[].Type string
+NotRunning[].Under string
+NotRunning[].User string
+Notes[] string
+Suggestions[].Args[] string
+Suggestions[].Reason string
+Target.Type string
+Target.Value string
+
+# witr down --json
+$schema string
+BootedAt string
+CapturedAt string
+Down[].Chain[].PID number
+Down[].Chain[].Program string
+Down[].Chain[].What string
+Down[].Cmdline string
+Down[].Command string
+Down[].Description string
+Down[].Disabled bool
+Down[].EndedAt string
+Down[].ExitCode number
+Down[].File string
+Down[].LastOutput[] string
+Down[].Logs string
+Down[].Manager string
+Down[].Name string
+Down[].Notes[] string
+Down[].OutOfMemory bool
+Down[].OutputMixed bool
+Down[].PID number
+Down[].Report string
+Down[].RestartPolicy string
+Down[].Restarts number
+Down[].Signal string
+Down[].StartedAt string
+Down[].Starts[] string
+Down[].State string
+Down[].Type string
+Down[].Under string
+Down[].User string
+Error string
+Errors[].Command string
+Errors[].Error string
+Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
+Errors[].Target.Type string
+Errors[].Target.Value string
+Hostname string
+Names[] string
+Notes[] string
+Running[].Cmdline string
+Running[].Command string
+Running[].MatchedBy string
+Running[].PID number
+Since string
+Suggestions[].Args[] string
+Suggestions[].Reason string
+Version string
+
+# failed lookup with suggestions
+$schema string
+Error string
+Suggestions[].Args[] string
+Suggestions[].Reason string
+Target.Type string
+Target.Value string
+
 # ambiguous process
+$schema string
 Error string
 Matches[].Cmdline string
 Matches[].Command string
 Matches[].PID number
 Matches[].Under number
+NearMatches[].Cmdline string
+NearMatches[].Command string
+NearMatches[].MatchedBy string
+NearMatches[].PID number
+NotRunning[].Chain[].PID number
+NotRunning[].Chain[].Program string
+NotRunning[].Chain[].What string
+NotRunning[].Cmdline string
+NotRunning[].Command string
+NotRunning[].Description string
+NotRunning[].Disabled bool
+NotRunning[].EndedAt string
+NotRunning[].ExitCode number
+NotRunning[].File string
+NotRunning[].LastOutput[] string
+NotRunning[].Logs string
+NotRunning[].Manager string
+NotRunning[].Name string
+NotRunning[].Notes[] string
+NotRunning[].OutOfMemory bool
+NotRunning[].OutputMixed bool
+NotRunning[].PID number
+NotRunning[].Report string
+NotRunning[].RestartPolicy string
+NotRunning[].Restarts number
+NotRunning[].Signal string
+NotRunning[].StartedAt string
+NotRunning[].Starts[] string
+NotRunning[].State string
+NotRunning[].Type string
+NotRunning[].Under string
+NotRunning[].User string
+Notes[] string
 Target.Type string
 Target.Value string
 
 # ambiguous container
+$schema string
 Error string
 Matches[].Command string
 Matches[].ComposeConfigFile string
@@ -329,12 +597,29 @@ Matches[].Status string
 Target.Type string
 Target.Value string
 
+# witr mcp (any tool)
+Advice string
+Error string
+Outcome string
+Ports[].Addresses[] string
+Ports[].Command string
+Ports[].OwnNetwork bool
+Ports[].PIDs[] number
+Ports[].Port number
+Ports[].Protocol string
+Ports[].Source string
+Ports[].User string
+Report.* string
+
 # witr all --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -349,6 +634,11 @@ Filters.Since string
 Filters.Sources[] string
 Filters.Users[] string
 Filters.Warnings bool
+HiddenPorts[].Addresses[] string
+HiddenPorts[].OwnNetwork bool
+HiddenPorts[].Port number
+HiddenPorts[].Protocol string
+HiddenPorts[].User string
 Hostname string
 Notes[] string
 Processes[].Ancestry[].CPUPercent number
@@ -375,6 +665,7 @@ Processes[].Ancestry[].IO.ReadOps number
 Processes[].Ancestry[].IO.WriteBytes number
 Processes[].Ancestry[].IO.WriteOps number
 Processes[].Ancestry[].IntegrityLevel string
+Processes[].Ancestry[].LoginUser string
 Processes[].Ancestry[].Memory.Data number
 Processes[].Ancestry[].Memory.Dirty number
 Processes[].Ancestry[].Memory.Lib number
@@ -392,6 +683,7 @@ Processes[].Ancestry[].ParentExited bool
 Processes[].Ancestry[].SecurityLabel string
 Processes[].Ancestry[].SecurityModule string
 Processes[].Ancestry[].Service string
+Processes[].Ancestry[].SessionLeader number
 Processes[].Ancestry[].Sockets[].Address string
 Processes[].Ancestry[].Sockets[].Inode string
 Processes[].Ancestry[].Sockets[].OwnNetwork bool
@@ -428,6 +720,7 @@ Processes[].Children[].IO.ReadOps number
 Processes[].Children[].IO.WriteBytes number
 Processes[].Children[].IO.WriteOps number
 Processes[].Children[].IntegrityLevel string
+Processes[].Children[].LoginUser string
 Processes[].Children[].Memory.Data number
 Processes[].Children[].Memory.Dirty number
 Processes[].Children[].Memory.Lib number
@@ -445,6 +738,7 @@ Processes[].Children[].ParentExited bool
 Processes[].Children[].SecurityLabel string
 Processes[].Children[].SecurityModule string
 Processes[].Children[].Service string
+Processes[].Children[].SessionLeader number
 Processes[].Children[].Sockets[].Address string
 Processes[].Children[].Sockets[].Inode string
 Processes[].Children[].Sockets[].OwnNetwork bool
@@ -457,6 +751,10 @@ Processes[].Children[].StartedAt string
 Processes[].Children[].ThreadCount number
 Processes[].Children[].User string
 Processes[].Children[].WorkingDir string
+Processes[].Clues[].Name string
+Processes[].Clues[].PID number
+Processes[].Clues[].Type string
+Processes[].Clues[].Variable string
 Processes[].Container.Command string
 Processes[].Container.ComposeConfigFile string
 Processes[].Container.ComposeProject string
@@ -480,6 +778,20 @@ Processes[].FileContext.FileLimit number
 Processes[].FileContext.LockNote string
 Processes[].FileContext.LockedFiles[] string
 Processes[].FileContext.OpenFiles number
+Processes[].Login.Address string
+Processes[].Login.Authority string
+Processes[].Login.CertificateID string
+Processes[].Login.ConnectedAt string
+Processes[].Login.Evidence string
+Processes[].Login.Fingerprint string
+Processes[].Login.KeyComment string
+Processes[].Login.KeyType string
+Processes[].Login.LocalAddress string
+Processes[].Login.LocalPort number
+Processes[].Login.Method string
+Processes[].Login.PID number
+Processes[].Login.Port number
+Processes[].Login.User string
 Processes[].Notes[] string
 Processes[].Process.CPUPercent number
 Processes[].Process.Capabilities[] string
@@ -505,6 +817,7 @@ Processes[].Process.IO.ReadOps number
 Processes[].Process.IO.WriteBytes number
 Processes[].Process.IO.WriteOps number
 Processes[].Process.IntegrityLevel string
+Processes[].Process.LoginUser string
 Processes[].Process.Memory.Data number
 Processes[].Process.Memory.Dirty number
 Processes[].Process.Memory.Lib number
@@ -522,6 +835,7 @@ Processes[].Process.ParentExited bool
 Processes[].Process.SecurityLabel string
 Processes[].Process.SecurityModule string
 Processes[].Process.Service string
+Processes[].Process.SessionLeader number
 Processes[].Process.Sockets[].Address string
 Processes[].Process.Sockets[].Inode string
 Processes[].Process.Sockets[].OwnNetwork bool
@@ -561,11 +875,14 @@ Total number
 Version string
 
 # witr all --short --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -580,21 +897,30 @@ Filters.Since string
 Filters.Sources[] string
 Filters.Users[] string
 Filters.Warnings bool
+HiddenPorts[].Addresses[] string
+HiddenPorts[].OwnNetwork bool
+HiddenPorts[].Port number
+HiddenPorts[].Protocol string
+HiddenPorts[].User string
 Hostname string
 Notes[] string
 Processes[][].Command string
 Processes[][].PID number
 Processes[][].PPID number
 Processes[][].ParentExited bool
+Processes[][].SessionLeader number
 Total number
 Version string
 
 # witr all --tree --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -609,25 +935,35 @@ Filters.Since string
 Filters.Sources[] string
 Filters.Users[] string
 Filters.Warnings bool
+HiddenPorts[].Addresses[] string
+HiddenPorts[].OwnNetwork bool
+HiddenPorts[].Port number
+HiddenPorts[].Protocol string
+HiddenPorts[].User string
 Hostname string
 Notes[] string
 Processes[].Ancestry[].Command string
 Processes[].Ancestry[].PID number
 Processes[].Ancestry[].PPID number
 Processes[].Ancestry[].ParentExited bool
+Processes[].Ancestry[].SessionLeader number
 Processes[].Children[].Command string
 Processes[].Children[].PID number
 Processes[].Children[].PPID number
 Processes[].Children[].ParentExited bool
+Processes[].Children[].SessionLeader number
 Total number
 Version string
 
 # witr all --warnings --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -642,6 +978,11 @@ Filters.Since string
 Filters.Sources[] string
 Filters.Users[] string
 Filters.Warnings bool
+HiddenPorts[].Addresses[] string
+HiddenPorts[].OwnNetwork bool
+HiddenPorts[].Port number
+HiddenPorts[].Protocol string
+HiddenPorts[].User string
 Hostname string
 Notes[] string
 Processes[].Command string
@@ -653,11 +994,14 @@ Total number
 Version string
 
 # witr all --env --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -672,6 +1016,11 @@ Filters.Since string
 Filters.Sources[] string
 Filters.Users[] string
 Filters.Warnings bool
+HiddenPorts[].Addresses[] string
+HiddenPorts[].OwnNetwork bool
+HiddenPorts[].Port number
+HiddenPorts[].Protocol string
+HiddenPorts[].User string
 Hostname string
 Notes[] string
 Processes[].Command string
@@ -682,11 +1031,14 @@ Total number
 Version string
 
 # witr all --summary --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -701,23 +1053,35 @@ Filters.Since string
 Filters.Sources[] string
 Filters.Users[] string
 Filters.Warnings bool
+HiddenPorts[].Addresses[] string
+HiddenPorts[].OwnNetwork bool
+HiddenPorts[].Port number
+HiddenPorts[].Protocol string
+HiddenPorts[].User string
 Hostname string
 Notes[] string
 Sources[].Commands[] string
 Sources[].Count number
 Sources[].Name string
 Sources[].PIDs[] number
+Sources[].Ports[].Addresses[] string
+Sources[].Ports[].OwnNetwork bool
+Sources[].Ports[].Port number
+Sources[].Ports[].Protocol string
 Sources[].Type string
 Sources[].WarningPIDs[] number
 Total number
 Version string
 
 # witr all --summary --tree --json
+$schema string
 BootedAt string
 CapturedAt string
 Errors[].Command string
 Errors[].Error string
 Errors[].PID number
+Errors[].Suggestions[].Args[] string
+Errors[].Suggestions[].Reason string
 Errors[].Target.Type string
 Errors[].Target.Value string
 Filters.Containers[] string
@@ -732,6 +1096,11 @@ Filters.Since string
 Filters.Sources[] string
 Filters.Users[] string
 Filters.Warnings bool
+HiddenPorts[].Addresses[] string
+HiddenPorts[].OwnNetwork bool
+HiddenPorts[].Port number
+HiddenPorts[].Protocol string
+HiddenPorts[].User string
 Hostname string
 Notes[] string
 Total number
@@ -740,6 +1109,11 @@ Tree[].Children[].Context bool
 Tree[].Children[].PID number
 Tree[].Children[].PPID number
 Tree[].Children[].ParentExited bool
+Tree[].Children[].Ports[].Addresses[] string
+Tree[].Children[].Ports[].OwnNetwork bool
+Tree[].Children[].Ports[].Port number
+Tree[].Children[].Ports[].Protocol string
+Tree[].Children[].SessionLeader number
 Tree[].Children[].Source.Name string
 Tree[].Children[].Source.Type string
 Tree[].Children[].Warnings[] string
@@ -748,6 +1122,11 @@ Tree[].Context bool
 Tree[].PID number
 Tree[].PPID number
 Tree[].ParentExited bool
+Tree[].Ports[].Addresses[] string
+Tree[].Ports[].OwnNetwork bool
+Tree[].Ports[].Port number
+Tree[].Ports[].Protocol string
+Tree[].SessionLeader number
 Tree[].Source.Name string
 Tree[].Source.Type string
 Tree[].Warnings[] string

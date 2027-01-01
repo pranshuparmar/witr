@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 
@@ -26,7 +27,8 @@ func setUpColor(cmd *cobra.Command) error {
 // useColor reports whether CLI output should be colorized for the given writer.
 // Color is enabled only when the user hasn't disabled it (--no-color or the
 // NO_COLOR convention) AND the destination is an interactive terminal — so
-// piping or redirecting to a file yields clean text with no escape codes. When
+// piping or redirecting to a file yields clean text with no escape codes — AND
+// that terminal has colors, which TERM=dumb or no TERM at all denies. When
 // color is enabled it also ensures the terminal will interpret the sequences (a
 // no-op outside Windows), and leaves color off for a console that won't. The
 // terminal setup is idempotent, so calling this on each render path is
@@ -37,7 +39,7 @@ func useColor(flags appFlags, w io.Writer) bool {
 		enableVirtualTerminal(w)
 		return true
 	}
-	if flags.noColor || os.Getenv("NO_COLOR") != "" || !isTerminal(w) {
+	if flags.noColor || os.Getenv("NO_COLOR") != "" || !isTerminal(w) || !output.TerminalHasColors() {
 		return false
 	}
 	return enableVirtualTerminal(w)
@@ -64,15 +66,30 @@ func fileOf(w io.Writer) (*os.File, bool) {
 
 // stdoutWriter remembers the first write to stdout that failed, so a run whose
 // output went nowhere (stdout closed, or a full disk) doesn't report success.
+// It also puts witr's version line in the place of cobra's.
 type stdoutWriter struct {
 	w   io.Writer
 	err error
 }
 
 func (s *stdoutWriter) Write(p []byte) (int, error) {
-	n, err := s.w.Write(p)
+	out := p
+	if string(p) == cobraVersionLine() {
+		out = []byte(versionLine())
+	}
+	n, err := s.w.Write(out)
 	if err != nil && s.err == nil {
 		s.err = err
 	}
-	return n, err
+	return min(n, len(p)), err
 }
+
+// versionLine is what --version prints.
+func versionLine() string {
+	return fmt.Sprintf("witr %s (commit %s, built %s)\n", version, commit, buildDate)
+}
+
+// cobraVersionLine is what cobra prints for it. Its SetVersionTemplate would
+// take witr's line, but it brings in text/template, which calls methods by
+// name: the linker then keeps every method in the binary, called or not.
+func cobraVersionLine() string { return "witr version " + version + "\n" }

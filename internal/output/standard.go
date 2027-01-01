@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ const MaxDisplayItems = 10
 
 var detailLabels = map[string]string{
 	"type":      "              Type",
+	"for":       "              For",
 	"plist":     "              Plist",
 	"triggers":  "              Trigger",
 	"keepalive": "              KeepAlive",
@@ -43,7 +45,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 	proc.Cmdline = CommandLine(proc.Cmdline)
 
 	if colorEnabled {
-		out.Printf("%sProcess%s     : %s%s%s (%spid %d%s)\n", ColorBlue, ColorReset, ColorGreen, proc.Command, ColorReset, ColorDim, proc.PID, ColorReset)
+		out.Printf("%sProcess%s     : %s%s%s (pid %d)\n", ColorBlue, ColorReset, ColorBold, proc.Command, ColorReset, proc.PID)
 		printAlsoMatched(out, r, colorEnabled)
 		if proc.Cmdline != "" {
 			out.Printf("%sCommand%s     : %s\n", ColorBlue, ColorReset, proc.Cmdline)
@@ -62,7 +64,7 @@ func RenderWarnings(w io.Writer, r model.Result, colorEnabled bool) {
 
 	if len(r.Warnings) == 0 {
 		if colorEnabled {
-			out.Printf("%sWarnings%s    : %sNo warnings.%s\n", ColorRed, ColorReset, ColorGreen, ColorReset)
+			out.Printf("%sWarnings%s    : No warnings.\n", ColorRed, ColorReset)
 		} else {
 			out.Println("Warnings    : No warnings.")
 		}
@@ -91,9 +93,35 @@ func printNotes(p Printer, notes []string, colorEnabled bool) {
 	}
 	line := SanitizeTerminalLine(strings.Join(notes, ", "))
 	if colorEnabled {
-		p.Printf("%sNotes%s       : %s\n", ColorDimYellow, ColorReset, line)
+		p.Printf("%sNotes%s       : %s\n", ColorYellow, ColorReset, line)
 	} else {
 		p.Printf("Notes       : %s\n", line)
+	}
+}
+
+// printClues prints what the environment says about where the process was
+// started on one line, when it says anything, with whose environment it is:
+// the process's own, or that of the one above it whose starter exited.
+func printClues(p Printer, r model.Result, colorEnabled bool) {
+	if len(r.Clues) == 0 {
+		return
+	}
+	names := make([]string, len(r.Clues))
+	for i, c := range r.Clues {
+		names[i] = c.Name
+	}
+	from := "from its environment"
+	if pid := r.Clues[0].PID; pid != r.Process.PID {
+		from = fmt.Sprintf("from the environment of pid %d", pid)
+		if i := slices.IndexFunc(r.Ancestry, func(a model.Process) bool { return a.PID == pid }); i >= 0 {
+			from = fmt.Sprintf("from the environment of %s, pid %d", ChainName(r.Ancestry[i]), pid)
+		}
+	}
+	line := SanitizeTerminalLine(fmt.Sprintf("%s (%s)", strings.Join(names, ", "), from))
+	if colorEnabled {
+		p.Printf("%sClues%s       : %s\n", ColorCyan, ColorReset, line)
+	} else {
+		p.Printf("Clues       : %s\n", line)
 	}
 }
 
@@ -140,16 +168,15 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	proc.GitRepo = SanitizeTerminal(proc.GitRepo)
 	proc.GitBranch = SanitizeTerminal(proc.GitBranch)
 	if colorEnabled {
-		out.Printf("%sProcess%s     : %s%s%s (%spid %d%s)", ColorBlue, ColorReset, ColorGreen, proc.Command, ColorReset, ColorDim, proc.PID, ColorReset)
+		out.Printf("%sProcess%s     : %s%s%s (pid %d)", ColorBlue, ColorReset, ColorBold, proc.Command, ColorReset, proc.PID)
 	} else {
 		out.Printf("Process     : %s (pid %d)", proc.Command, proc.PID)
 	}
 	// Health status
 	if proc.Health != "" && proc.Health != "healthy" {
 		health := SanitizeTerminal(proc.Health)
-		healthColor := ColorRed
 		if colorEnabled {
-			out.Printf(" %s[%s]%s", healthColor, health, ColorReset)
+			out.Printf(" %s[%s]%s", ColorBold, health, ColorReset)
 		} else {
 			out.Printf(" [%s]", health)
 		}
@@ -158,8 +185,10 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	// ancestry already shows (JSON keeps it).
 	out.Println("")
 	printAlsoMatched(out, r, colorEnabled)
+	printMatched(out, r, colorEnabled)
+	printNotRunning(out, r.Target.Value, r.NotRunning, colorEnabled)
 	if proc.User != "" && proc.User != "unknown" {
-		user := proc.User + integrityNote(proc.IntegrityLevel)
+		user := proc.User + integrityNote(proc.IntegrityLevel) + loginNote(proc)
 		if colorEnabled {
 			out.Printf("%sUser%s        : %s\n", ColorBlue, ColorReset, user)
 		} else {
@@ -249,6 +278,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
+	renderLastExit(out, r.LastExit, colorEnabled)
+
 	if schedule, ok := r.Source.Details["schedule"]; ok {
 		if colorEnabled {
 			out.Printf("%sSchedule%s    : %s\n", ColorMagenta, ColorReset, schedule)
@@ -263,14 +294,14 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		for i, p := range r.Ancestry {
 			name := SanitizeTerminal(ChainName(p))
 			if gap := ParentGap(r.Ancestry, i); gap != "" {
-				out.Printf("%s%s%s %s→%s ", ColorDimYellow, gap, ColorReset, ColorMagenta, ColorReset)
+				out.Printf("%s%s%s %s→%s ", ColorBold, gap, ColorReset, ColorMagenta, ColorReset)
 			}
 
-			nameColor := ansiString("")
+			bold := ansiString("")
 			if i == len(r.Ancestry)-1 {
-				nameColor = ColorGreen
+				bold = ColorBold
 			}
-			out.Printf("%s%s%s (%spid %d%s)", nameColor, name, ColorReset, ColorDim, p.PID, ColorReset)
+			out.Printf("%s%s%s (pid %d)", bold, name, ColorReset, p.PID)
 			if i < len(r.Ancestry)-1 {
 				out.Printf(" %s\u2192%s ", ColorMagenta, ColorReset)
 			}
@@ -334,12 +365,12 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		}
 	}
 
-	// Source details (a launchd job's type, triggers and KeepAlive) belong to
-	// the Source group, before Logs, which ends it as for every source. The
-	// plist is the Plist File line already.
+	// Source details (a launchd job's type, the process it runs for, its
+	// triggers and KeepAlive) belong to the Source group, before Logs, which
+	// ends it as for every source. The plist is the Plist File line already.
 	if len(r.Source.Details) > 0 {
 		// Display in consistent order
-		detailKeys := []string{"type", "plist", "triggers", "keepalive"}
+		detailKeys := []string{"type", "for", "plist", "triggers", "keepalive"}
 		for _, key := range detailKeys {
 			val, ok := r.Source.Details[key]
 			if !ok || (key == "plist" && val == r.Source.UnitFile) {
@@ -347,7 +378,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			}
 			label := formatDetailLabel(key)
 			if colorEnabled {
-				out.Printf("%s%s%s : %s\n", ColorDim, label, ColorReset, SanitizeTerminal(val))
+				out.Printf("%s%s%s : %s\n", ColorCyan, label, ColorReset, SanitizeTerminal(val))
 			} else {
 				out.Printf("%s : %s\n", label, SanitizeTerminal(val))
 			}
@@ -364,6 +395,8 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 	}
 
 	printLogs(out, r.Source.Logs, colorEnabled)
+	printLogin(out, r.Login, colorEnabled)
+	printClues(out, r, colorEnabled)
 
 	// Context group
 	if colorEnabled {
@@ -437,7 +470,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 		if r.ResourceContext != nil {
 			if colorEnabled {
 				if r.ResourceContext.CPUUsage > 70 {
-					out.Printf("%sCPU (avg)%s   : %s%.1f%%%s\n", ColorRed, ColorReset, ColorDimYellow, r.ResourceContext.CPUUsage, ColorReset)
+					out.Printf("%sCPU (avg)%s   : %s%.1f%%%s\n", ColorRed, ColorReset, ColorBold, r.ResourceContext.CPUUsage, ColorReset)
 				} else {
 					out.Printf("%sCPU (avg)%s   : %.1f%%\n", ColorGreen, ColorReset, r.ResourceContext.CPUUsage)
 				}
@@ -451,7 +484,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 					held = "sleep"
 				}
 				if colorEnabled {
-					out.Printf("%sEnergy%s      : %sPreventing %s%s\n", ColorRed, ColorReset, ColorDimYellow, held, ColorReset)
+					out.Printf("%sEnergy%s      : %sPreventing %s%s\n", ColorRed, ColorReset, ColorBold, held, ColorReset)
 				} else {
 					out.Printf("Energy      : Preventing %s\n", held)
 				}
@@ -460,7 +493,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 			if r.ResourceContext.ThermalState != "" {
 				thermalState := SanitizeTerminal(r.ResourceContext.ThermalState)
 				if colorEnabled {
-					out.Printf("%sThermal%s     : %s%s%s\n", ColorRed, ColorReset, ColorDimYellow, thermalState, ColorReset)
+					out.Printf("%sThermal%s     : %s%s%s\n", ColorRed, ColorReset, ColorBold, thermalState, ColorReset)
 				} else {
 					out.Printf("Thermal     : %s\n", thermalState)
 				}
@@ -537,7 +570,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 				usagePercent := float64(r.FileContext.OpenFiles) / float64(r.FileContext.FileLimit) * 100
 				if colorEnabled {
 					if usagePercent > 80 {
-						out.Printf("\n%sOpen Files%s  : %s%d of %d (%.0f%%)%s\n", ColorRed, ColorReset, ColorDimYellow, r.FileContext.OpenFiles, r.FileContext.FileLimit, usagePercent, ColorReset)
+						out.Printf("\n%sOpen Files%s  : %s%d of %d (%.0f%%)%s\n", ColorRed, ColorReset, ColorBold, r.FileContext.OpenFiles, r.FileContext.FileLimit, usagePercent, ColorReset)
 					} else {
 						out.Printf("\n%sOpen Files%s  : %d of %d (%.0f%%)\n", ColorGreen, ColorReset, r.FileContext.OpenFiles, r.FileContext.FileLimit, usagePercent)
 					}
@@ -643,7 +676,7 @@ func RenderStandard(w io.Writer, r model.Result, colorEnabled bool, verbose bool
 					out.Printf("              %s\n", explanation)
 				}
 				if workaround != "" {
-					out.Printf("              %s%s%s\n", ColorDimYellow, workaround, ColorReset)
+					out.Printf("              %s%s%s\n", ColorBold, workaround, ColorReset)
 				}
 			} else {
 				out.Printf("Socket      : %s\n", state)
@@ -713,6 +746,17 @@ func integrityNote(level string) string {
 		return " (elevated)"
 	}
 	return " (" + strings.ToLower(SanitizeTerminalLine(level)) + " integrity)"
+}
+
+// loginNote names the user whose login a process comes from, for the User
+// line, when it runs as another: " (login: alice)" for what alice started with
+// sudo. Not root, whose name daemons keep as they switch to a user of their
+// own.
+func loginNote(p model.Process) string {
+	if p.LoginUser == "" || p.LoginUser == "root" || p.LoginUser == p.User {
+		return ""
+	}
+	return " (login: " + SanitizeTerminalLine(p.LoginUser) + ")"
 }
 
 // securityLabel renders what confines a process: the Linux security module

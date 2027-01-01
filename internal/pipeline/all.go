@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,9 +14,12 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/hint"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
+	"github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/internal/sysbin"
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -26,9 +30,15 @@ type AllConfig struct {
 	// Env sends a process whose environment can't be read to the errors
 	// instead of the results, for --env.
 	Env bool
+	// Logins is whether the results name the SSH login each process comes
+	// from.
+	Logins bool
 	// Only, when set, limits the run to these PIDs: what the name, PID, port
 	// and file filters found.
 	Only map[int]bool
+	// Rank orders the processes of Only, the lowest first and by PID among
+	// equals: those a name fits closest come first.
+	Rank map[int]int
 	// JobPorts are the target ports whose socket launchd (PID 1) holds for a
 	// job: each is explained by its job, as witr --port explains it.
 	JobPorts []int
@@ -38,8 +48,8 @@ type AllConfig struct {
 	// OnStart, when set, receives the snapshot's header (when and where it was
 	// taken) once the processes are listed, before any result.
 	OnStart func(model.Snapshot)
-	// OnResult, when set, receives each matching result in PID order as soon
-	// as it is known, so output can stream.
+	// OnResult, when set, receives each matching result in that order as
+	// soon as it is known, so output can stream.
 	OnResult func(model.Result)
 	// Discard leaves the results out of the snapshot, for a caller that has
 	// all it needs from OnResult; a long run then holds none of them.
@@ -58,12 +68,17 @@ type ContainerTarget struct {
 var (
 	listAll            = procpkg.ListAll
 	startedAt          = processStart
+	ownPID             = os.Getpid
 	analyze            = AnalyzePID
 	containerProcesses = procpkg.ContainerProcesses
 	gone               = procpkg.Gone
 	elevated           = procpkg.Elevated
-	prefetch           = procpkg.Prefetch
-	lookupUser         = func(name string) error { _, err := sysbin.LookupUser(name); return err }
+	sessionOf          = procpkg.SessionID
+	prefetch           = func(pids []int, verbose bool) {
+		procpkg.Prefetch(pids, verbose)
+		source.PrefetchUnits(pids)
+	}
+	lookupUser = func(name string) error { _, err := sysbin.LookupUser(name); return err }
 	// orphansKeepParentPID is whether an orphan keeps its exited parent's
 	// PID, as on Windows. Elsewhere it is re-parented, so a listed
 	// descendant of witr is always witr's own.
@@ -74,15 +89,16 @@ var (
 // what it started, and the kernel's own processes: the same analysis AnalyzePID gives one
 // process, with lookups shared across the run. Processes that exit before
 // their turn are left out; ones that can't be read are listed in Errors.
-// targeted counts the processes the target filters (Only, Containers) found,
-// before the other filters; without target filters it is every process.
-func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
+// targeted are the processes the target filters (Only, Containers) found that
+// were still there, before the other filters; without target filters it is
+// every process.
+func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted map[int]bool, err error) {
 	end := batch.Begin()
 	defer end()
 
 	list, err := listAll()
 	if err != nil {
-		return model.Snapshot{}, 0, fmt.Errorf("can't list processes: %w", err)
+		return model.Snapshot{}, nil, fmt.Errorf("can't list processes: %w", err)
 	}
 	snap = model.Snapshot{CapturedAt: time.Now(), BootedAt: procpkg.BootTime()}
 	snap.Hostname, _ = os.Hostname()
@@ -101,13 +117,15 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 	}
 	allowed := cfg.Only
+	inside := make([][]int, len(cfg.Containers)) // each container's processes
 	if len(cfg.Containers) > 0 || len(cfg.JobPorts) > 0 {
 		allowed = maps.Clone(cfg.Only)
 		if allowed == nil {
 			allowed = map[int]bool{}
 		}
-		for _, c := range cfg.Containers {
+		for i, c := range cfg.Containers {
 			in := containerProcesses(c.Match, pids)
+			inside[i] = in
 			if len(in) == 0 {
 				snap.Errors = append(snap.Errors, hiddenContainer(c))
 			}
@@ -137,6 +155,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 	if cfg.OnStart != nil {
 		cfg.OnStart(snap)
 	}
+	targeted = map[int]bool{}
 	var todo []model.Process
 	for _, p := range list {
 		if ours[p.PID] {
@@ -145,17 +164,21 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		if allowed != nil && !allowed[p.PID] && (p.PID != 1 || len(cfg.JobPorts) == 0) {
 			continue
 		}
-		targeted++
+		targeted[p.PID] = true
 		if len(cfg.Filter.Parents) > 0 && !descends(parents, p.PID, cfg.Filter.Parents) {
 			continue
 		}
 		todo = append(todo, p)
 	}
+	slices.SortStableFunc(todo, func(a, b model.Process) int { return cmp.Compare(cfg.Rank[a.PID], cfg.Rank[b.PID]) })
 	todoPIDs := make([]int, len(todo))
 	for i, p := range todo {
 		todoPIDs[i] = p.PID
 	}
 	prefetch(todoPIDs, cfg.Verbose)
+	if cfg.Logins {
+		source.PrefetchLogins(withParents(list, parents, todoPIDs), startedAt)
+	}
 
 	unknownOwners := 0
 	var owners []string // the users the analysed processes run as
@@ -170,16 +193,23 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 	}
 	for _, p := range entries {
+		if batch.Context().Err() != nil {
+			break // nobody waits for the answer any more
+		}
 		res, err := analyze(AnalyzeConfig{
 			PID:     p.PID,
 			Verbose: cfg.Verbose,
 			Tree:    cfg.Tree,
 			Target:  p.target,
+
+			SkipLogin: true,
 		})
 		if err != nil {
-			if !gone(p.PID) {
-				snap.Errors = append(snap.Errors, model.SnapshotError{PID: p.PID, Command: p.Command, Error: err.Error()})
+			if gone(p.PID) {
+				delete(targeted, p.PID)
+				continue
 			}
+			snap.Errors = append(snap.Errors, model.SnapshotError{PID: p.PID, Command: p.Command, Error: err.Error()})
 			continue
 		}
 		if len(cfg.Filter.Users) > 0 && (res.Process.User == "" || res.Process.User == snapshot.UnknownUser) {
@@ -191,6 +221,7 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 		}
 		if cfg.Env && (res.Process.EnvUnreadable || res.Process.EnvHidden != "") {
 			if gone(p.PID) {
+				delete(targeted, p.PID)
 				continue
 			}
 			reason := "insufficient permissions"
@@ -204,6 +235,9 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			})
 			continue
 		}
+		if cfg.Logins {
+			res.Login = source.Login(res.Ancestry, source.LoginLogFast)
+		}
 		if !cfg.Discard {
 			snap.Results = append(snap.Results, res)
 		}
@@ -211,11 +245,33 @@ func AnalyzeAll(cfg AllConfig) (snap model.Snapshot, targeted int, err error) {
 			cfg.OnResult(res)
 		}
 	}
+	for i, c := range cfg.Containers {
+		if len(inside[i]) > 0 && !AnyOf(inside[i], targeted) {
+			snap.Errors = append(snap.Errors, model.SnapshotError{Target: &c.Target, Error: Ended(len(inside[i]))})
+		}
+	}
 	snap.Notes = append(snap.Notes, unmatchableNotes(cfg.Filter, list, owners)...)
+	if err := socketsUnread(0); err != nil {
+		snap.Notes = append(snap.Notes, fmt.Sprintf("the processes' sockets couldn't all be read (%v), so --listening may miss some", err))
+	}
 	if unknownOwners > 0 {
 		snap.Notes = append(snap.Notes, unknownOwnersNote(unknownOwners))
 	}
 	return snap, targeted, nil
+}
+
+// AnyOf reports whether one of pids is among those AnalyzeAll targeted.
+func AnyOf(pids []int, targeted map[int]bool) bool {
+	return slices.ContainsFunc(pids, func(pid int) bool { return targeted[pid] })
+}
+
+// Ended says that the n processes a target filter found ended before they could
+// be read.
+func Ended(n int) string {
+	if n == 1 {
+		return "the process that matched has ended since"
+	}
+	return fmt.Sprintf("the %d processes that matched have ended since", n)
 }
 
 // unmatchableNotes names the filter values that can match nothing, which
@@ -241,7 +297,11 @@ func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) 
 		var unasked *sysbin.NameServicesError
 		switch err := lookupUser(u); {
 		case noSuchUser(err):
-			notes = append(notes, fmt.Sprintf("--user %q: no such user on this system", u))
+			note := fmt.Sprintf("--user %q: no such user on this system", u)
+			if meant := hint.Value(u, slices.Concat(owners, usersOf(list)), target.Misspelt); meant != "" {
+				note += fmt.Sprintf("; did you mean %q?", meant)
+			}
+			notes = append(notes, note)
 		case errors.As(err, &unasked):
 			notes = append(notes, fmt.Sprintf("--user %q: can't ask the system's name services (%v), so processes shown by its uid don't match", u, unasked.Err))
 		}
@@ -252,6 +312,14 @@ func unmatchableNotes(f snapshot.Filter, list []model.Process, owners []string) 
 		}
 	}
 	return notes
+}
+
+func usersOf(list []model.Process) []string {
+	users := make([]string, len(list))
+	for i, p := range list {
+		users[i] = p.User
+	}
+	return users
 }
 
 // noSuchUser reports whether a user lookup failed because no account has the
@@ -342,7 +410,7 @@ func hiddenContainer(c ContainerTarget) model.SnapshotError {
 // witr can read what it started, but not a protected process without
 // elevation.
 func ownProcesses(list []model.Process, parents map[int]int) map[int]bool {
-	self := os.Getpid()
+	self := ownPID()
 	var selfStart time.Time
 	ours := map[int]bool{self: true}
 	var mine func(pid int) bool
@@ -380,22 +448,41 @@ func processStart(pid int) time.Time {
 	return p.StartedAt
 }
 
-// descends reports whether pid's parent chain, as listed, passes through one
-// of parents. The listing's parent PIDs aren't checked against reuse, so this
+// descends reports whether going up from pid, through the listed parents and
+// through the leaders of the sessions the processes are in, which
+// ResolveAncestry follows where a parent has exited, arrives at one of
+// parents. The listing's parent PIDs aren't checked against reuse, so this
 // only narrows the run; Filter.Match decides on the checked ancestry.
 func descends(parents map[int]int, pid int, of []int) bool {
-	seen := map[int]bool{pid: true}
-	for {
-		ppid, ok := parents[pid]
-		if !ok || ppid <= 0 || seen[ppid] {
-			return false
+	seen := map[int]bool{}
+	for next := []int{pid}; len(next) > 0; next = next[1:] {
+		p := next[0]
+		ppid, listed := parents[p]
+		if seen[p] || !listed {
+			continue
 		}
-		for _, p := range of {
-			if ppid == p {
+		seen[p] = true
+		for _, up := range []int{ppid, sessionOf(p)} {
+			if up <= 0 || up == p {
+				continue
+			}
+			if slices.Contains(of, up) {
 				return true
 			}
+			next = append(next, up)
 		}
-		seen[ppid] = true
-		pid = ppid
 	}
+	return false
+}
+
+// withParents are the processes of list that pids are or come from.
+func withParents(list []model.Process, parents map[int]int, pids []int) []model.Process {
+	above := map[int]bool{}
+	for _, pid := range pids {
+		for !above[pid] && pid != 0 {
+			above[pid] = true
+			pid = parents[pid]
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(p model.Process) bool { return !above[p.PID] })
 }

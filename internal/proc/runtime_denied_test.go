@@ -11,6 +11,7 @@ import (
 
 // A runtime that refuses witr isn't one without containers.
 func TestRuntimeDenied(t *testing.T) {
+	patient(t)
 	tests := []struct {
 		name, stderr string
 		denied       bool

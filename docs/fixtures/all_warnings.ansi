@@ -1,9 +1,9 @@
-[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
+[38;5;67mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
 
-[96m----- [pid: 5034] -----[0m
-[94mProcess[0m     : [92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
-[94mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
-[91mWarnings[0m    :
+[38;5;31m----- [pid: 5034] -----[0m
+[38;5;67mProcess[0m     : [1mPM2 v5.3.1: God[0m (pid 5034)
+[38;5;67mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+[38;5;196mWarnings[0m    :
   • Process is running from a deleted binary (potential library injection or pending update)
 
-[94mProcesses[0m   : 1 of 26 match
+[38;5;67mProcesses[0m   : 1 of 26 match

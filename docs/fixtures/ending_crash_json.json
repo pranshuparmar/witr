@@ -1,0 +1,30 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/failure.json",
+  "Target": {
+    "Type": "pid",
+    "Value": "19344"
+  },
+  "Error": "process 19344 does not exist",
+  "NotRunning": [
+    {
+      "Type": "unknown",
+      "Name": "convert-im6.q16",
+      "State": "crashed",
+      "Under": "session-198.scope",
+      "Chain": [
+        {
+          "Program": "convert-im6.q16",
+          "PID": 19344,
+          "What": "crashed with SIGSEGV"
+        }
+      ],
+      "PID": 19344,
+      "Command": "convert-im6.q16",
+      "Cmdline": "convert scan-0412.tiff -resize 1600x scan-0412.webp",
+      "User": "deploy",
+      "EndedAt": "2026-12-22T08:50:49.11Z",
+      "Signal": "SIGSEGV",
+      "Report": "/var/crash/_usr_bin_convert-im6.q16.1000.crash"
+    }
+  ]
+}

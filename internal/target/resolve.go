@@ -50,7 +50,7 @@ func startedByHolder(pid int, group []int, parentOf func(int) int) bool {
 var socketPassers = map[string]bool{"inetd": true, "xinetd": true, "supervisord": true, "circusd": true, "einhorn": true}
 
 // passesSocket reports whether pid runs one of socketPassers, as its command
-// line names it. A variable for tests.
+// line names it, which takes a while to read. A variable for tests.
 var passesSocket = func(pid int) bool {
 	return socketPassers[procpkg.CommandProgram(procpkg.GetCmdline(pid))]
 }
@@ -58,9 +58,21 @@ var passesSocket = func(pid int) bool {
 // dropPassers leaves out of each socket's holders the ones passes reports,
 // when another holder of the socket remains: the program they handed it to.
 func dropPassers(holders map[string][]int, passes func(int) bool) {
+	asked := map[int]bool{}
 	for key, group := range holders {
-		if slices.ContainsFunc(group, func(pid int) bool { return !passes(pid) }) {
-			holders[key] = slices.DeleteFunc(group, passes)
+		if len(group) < 2 {
+			continue // nobody else has it
+		}
+		rest := slices.DeleteFunc(slices.Clone(group), func(pid int) bool {
+			passed, ok := asked[pid]
+			if !ok {
+				passed = passes(pid)
+				asked[pid] = passed
+			}
+			return passed
+		})
+		if len(rest) > 0 {
+			holders[key] = rest
 		}
 	}
 }

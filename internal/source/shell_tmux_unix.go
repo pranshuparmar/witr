@@ -28,6 +28,9 @@ import (
 // socket: witr resolves it once and connects by the result, and only when no
 // one but root and the socket's owner can change a folder on that path.
 func tmuxClient(ctx context.Context, socket string, args ...string) *exec.Cmd {
+	if !mayLook(socket) {
+		return nil
+	}
 	resolved, err := filepath.EvalSymlinks(socket)
 	if err != nil || !filepath.IsAbs(resolved) {
 		return nil
@@ -109,6 +112,9 @@ func openFolder(path string, owner int) (dir string, held bool) {
 // than root and the socket's owner can change, which is why tmuxClient won't
 // connect; "" when there's none, or socket isn't a socket witr can read.
 func tmuxOpenFolder(socket string) string {
+	if !mayLook(socket) {
+		return ""
+	}
 	resolved, err := filepath.EvalSymlinks(socket)
 	if err != nil || !filepath.IsAbs(resolved) {
 		return ""

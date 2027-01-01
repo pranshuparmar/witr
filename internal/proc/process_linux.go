@@ -65,9 +65,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	// Container detection
 	container := ""
 	var containerID, containerRuntime string
-	cgroupFile := fmt.Sprintf("/proc/%d/cgroup", pid)
-	if cgroupData, err := os.ReadFile(cgroupFile); err == nil {
-		cgroupStr := string(cgroupData)
+	cgroupStr, err := ReadCgroup(pid)
+	if err == nil {
 		// A runtime's own service (docker.service, podman.service,
 		// containerd.service) names the runtime too, but holds its daemons and
 		// helpers (dockerd, docker-proxy, containerd-shim), not containers. Only
@@ -159,7 +158,7 @@ func ReadProcess(pid int) (model.Process, error) {
 	// Resolve the owning systemd .service from the process cgroup — a cheap file
 	// read with no subprocess. (This replaced a per-ancestor `systemctl status`
 	// probe whose parser never matched, so the field used to be empty.)
-	service := serviceFromCgroup(pid)
+	service := serviceUnitFromCgroup(cgroupStr)
 
 	gitRepo, gitBranch, gitCommit := detectGitInfo(cwd)
 
@@ -184,9 +183,9 @@ func ReadProcess(pid int) (model.Process, error) {
 	state := processState(fields)
 	startTicks, _ := strconv.ParseInt(fields[19], 10, 64)
 
-	// Fork detection: if ppid != 1 and not systemd, likely forked; also check for vfork/fork/clone flags if possible
+	// PID 1 is the init system, whatever it's called.
 	var forked string
-	if ppid != 1 && comm != "systemd" {
+	if ppid != 1 && pid != 1 && comm != "systemd" {
 		forked = "forked"
 	} else {
 		forked = "not-forked"
@@ -247,7 +246,8 @@ func ReadProcess(pid int) (model.Process, error) {
 	// SNAP_NAME or FLATPAK_ID only names it, since every program it starts
 	// inherits them, inside the sandbox or not (a terminal in a classic snap).
 	if container == "" {
-		if name, ok := snapOf(pid, cmdline); ok {
+		mounts, _ := os.ReadFile(fmt.Sprintf("/proc/%d/mountinfo", pid))
+		if name, ok := snapOf(string(mounts), cmdline); ok {
 			if name == "" {
 				name = envValue(env, "SNAP_NAME")
 			}
@@ -255,7 +255,7 @@ func ReadProcess(pid int) (model.Process, error) {
 			if name != "" {
 				container = "snap: " + name
 			}
-		} else if app, ok := flatpakOf(pid, env); ok {
+		} else if app, ok := flatpakOf(pid, cgroupStr, string(mounts), env); ok {
 			container = "flatpak"
 			if app != "" {
 				container = "flatpak: " + app
@@ -283,6 +283,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Cmdline:          cmdline,
 		StartedAt:        startedAt,
 		User:             user,
+		LoginUser:        loginUser(pid, user),
 		CPUPercent:       cpuPercent,
 		MemoryRSS:        uint64(memBytes),
 		MemoryPercent:    memPercent,
@@ -353,10 +354,8 @@ func readExe(pid int) (path string, deleted bool) {
 	}
 	// A file can itself be named "… (deleted)": it's the one running when
 	// that path is the executable's own file.
-	if named, err := os.Stat(link); err == nil {
-		if running, err := os.Stat(exe); err == nil && os.SameFile(named, running) {
-			return link, false
-		}
+	if running, ok := statID(exe); ok && namesFile(pid, link, running) {
+		return link, false
 	}
 	return trimmed, true
 }
@@ -445,26 +444,4 @@ func fullContainerID(cgroup, dashPrefix, slashPrefix string) string {
 		return ""
 	}
 	return id
-}
-
-func extractLXCBasedContainerName(cgroup string) string {
-	idx := strings.Index(cgroup, "lxc.payload.")
-	if idx == -1 {
-		return ""
-	}
-	rest := cgroup[idx+len("lxc.payload."):]
-
-	// Only strip "user-<uid>_" prefix, not arbitrary underscores
-	if strings.HasPrefix(rest, "user-") {
-		if u := strings.Index(rest, "_"); u != -1 {
-			rest = rest[u+1:]
-		}
-	}
-
-	// The name ends at the next path element, or with the cgroup file's
-	// line for a process in the container's own root.
-	if end := strings.IndexAny(rest, "/\n"); end != -1 {
-		rest = rest[:end]
-	}
-	return strings.TrimSpace(rest)
 }

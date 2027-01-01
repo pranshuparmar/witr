@@ -1,0 +1,17 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/failure.json",
+  "Target": {
+    "Type": "name",
+    "Value": "postgresql@16-mian"
+  },
+  "Error": "no running process or service named \"postgresql@16-mian\"",
+  "Suggestions": [
+    {
+      "Args": [
+        "postgresql@16-main",
+        "--json"
+      ],
+      "Reason": "postgres (pid 2010) runs as that service"
+    }
+  ]
+}

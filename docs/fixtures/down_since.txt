@@ -1,0 +1,7 @@
+Down        : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+expense-manager-worker-1 [killed] docker · 2 hours ago
+  it went over its memory limit of 256 MB → the kernel killed celery
+  │ [INFO/ForkPoolWorker-2] export_year: loading 1841220 rows
+
+Total       : 1 down since Wed 2026-12-23 07:52:49

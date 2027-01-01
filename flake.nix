@@ -54,11 +54,14 @@
             vendorHash = null;
             # Static, as the release binaries are built.
             env.CGO_ENABLED = 0;
-            # Build tools, not something to install: the man page generator and
-            # the playground's fixture generator (built only with -tags fixtures).
+            # Build tools, not something to install: the generators of the man
+            # page, the JSON schemas, the playground's fixtures and the README's
+            # pictures (the last two are built only with a tag of their own).
             excludedPackages = [
               "internal/tools/docgen"
+              "internal/tools/schemagen"
               "docs/fixtures/gen"
+              "docs/scripts/readme-images"
             ];
             ldflags = [
               "-X github.com/pranshuparmar/witr/internal/version.Version=v${version}"

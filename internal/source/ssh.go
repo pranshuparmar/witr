@@ -43,9 +43,13 @@ func detectSSH(ancestry []model.Process) *model.Source {
 	// Extract SSH connection details from environment variables.
 	// Check all processes in the chain (target first, then ancestors) because
 	// su/sudo create clean login shells that don't inherit SSH_* vars.
-	var remoteIP, tty string
+	var remoteIP, envIP, tty string
 
-	for i := len(ancestry) - 1; i >= 0 && remoteIP == ""; i-- {
+	for i := len(ancestry) - 1; i >= 0 && (envIP == "" || tty == ""); i-- {
+		if i < len(ancestry)-1 && isSSHDaemon(ancestry[i].Command) {
+			break // what is above belongs to the login that started this sshd
+		}
+		needIP := envIP == ""
 		for _, entry := range ancestry[i].Env {
 			key, val, ok := strings.Cut(entry, "=")
 			if !ok {
@@ -53,13 +57,15 @@ func detectSSH(ancestry []model.Process) *model.Source {
 			}
 			switch key {
 			case "SSH_CLIENT":
-				if fields := strings.Fields(val); len(fields) >= 1 {
-					remoteIP = fields[0]
+				if needIP {
+					if fields := strings.Fields(val); len(fields) >= 1 {
+						envIP = fields[0]
+					}
 				}
 			case "SSH_CONNECTION":
-				if remoteIP == "" {
+				if envIP == "" {
 					if fields := strings.Fields(val); len(fields) >= 1 {
-						remoteIP = fields[0]
+						envIP = fields[0]
 					}
 				}
 			case "SSH_TTY":
@@ -68,6 +74,17 @@ func detectSSH(ancestry []model.Process) *model.Source {
 				}
 			}
 		}
+	}
+
+	// Anybody can set these, so the connection that the system's sshd holds
+	// comes first, unless it may be a port forward's.
+	if c, ok := nearestSSHConnection(ancestry[:len(ancestry)-1]); ok {
+		if s := readSession(ancestry, c, false); !s.guess {
+			remoteIP = s.login.Address
+		}
+	}
+	if remoteIP == "" {
+		remoteIP = envIP
 	}
 
 	// The environment isn't always readable: macOS hides that of its own
@@ -100,11 +117,15 @@ func detectSSH(ancestry []model.Process) *model.Source {
 	}
 }
 
-// sshLoginUser is the user who logged in: the owner of the first process the
-// session started below sshd (the login shell), not the target's, which su
-// or sudo may have changed. The target's user when that one is unknown.
+// sshLoginUser is the user who logged in: the one the title of the system's
+// sshd names, or else the owner of the first process the session started below
+// sshd (the login shell, or the sudo of "ssh host sudo ..."), not the target's,
+// which su or sudo may have changed. The target's user when that one is unknown.
 func sshLoginUser(ancestry []model.Process) string {
 	last := len(ancestry) - 1
+	if u := titledSSHUser(ancestry[:last]); u != "" {
+		return u
+	}
 	for i := last - 1; i >= 0; i-- {
 		if isSSHDaemon(ancestry[i].Command) {
 			if u := ancestry[i+1].User; u != "" {
@@ -116,6 +137,21 @@ func sshLoginUser(ancestry []model.Process) string {
 	return ancestry[last].User
 }
 
+// nearestSSHDs returns the sshd processes of the session that the end of chain
+// belongs to: the last ones in a row. An sshd further up, with other processes
+// between, is the one of the login that started these.
+func nearestSSHDs(chain []model.Process) []model.Process {
+	end := len(chain)
+	for end > 0 && !isSSHDaemon(chain[end-1].Command) {
+		end--
+	}
+	first := end
+	for first > 0 && isSSHDaemon(chain[first-1].Command) {
+		first--
+	}
+	return chain[first:end]
+}
+
 // sshPeer returns the client's address from the connection an sshd process
 // in chain holds, the nearest one first: an established TCP socket with a
 // remote end. A session's sshd also holds the connections its port forwards
@@ -125,13 +161,11 @@ func sshLoginUser(ancestry []model.Process) string {
 // on the forwarded one. "" when none is visible (another user's sshd without
 // root).
 func sshPeer(chain []model.Process) string {
+	chain = nearestSSHDs(chain)
 	for i := len(chain) - 1; i >= 0; i-- {
-		if !isSSHDaemon(chain[i].Command) {
-			continue
-		}
 		served := map[int]bool{}
 		for j, p := range chain {
-			if j == i || !isSSHDaemon(p.Command) {
+			if j == i {
 				continue
 			}
 			for _, s := range p.Sockets {
@@ -164,19 +198,19 @@ func isTCP(s model.Socket) bool { return strings.HasPrefix(s.Protocol, "TCP") }
 
 // sshTitleTTY returns the terminal an sshd process in chain names in its
 // title ("sshd: alice@pts/3", "sshd-session: alice@ttys003"), or "" for a
-// session without one ("@notty").
+// session without one ("@notty"). Any program can call itself sshd, so where
+// the system's serves the connection, only its own title counts.
 func sshTitleTTY(chain []model.Process) string {
+	if c, ok := nearestSSHConnection(chain); ok {
+		chain = chain[c.first : c.last+1]
+	}
+	chain = nearestSSHDs(chain)
 	for i := len(chain) - 1; i >= 0; i-- {
-		if !isSSHDaemon(chain[i].Command) {
+		if chain[i].Cmdline == "" {
 			continue
 		}
-		_, title, _ := strings.Cut(chain[i].Cmdline, ": ")
-		fields := strings.Fields(title)
-		if len(fields) == 0 {
-			continue
-		}
-		if _, tty, ok := strings.Cut(fields[0], "@"); ok && tty != "" && tty != "notty" {
-			return tty
+		if m := titleTerminal.FindStringSubmatch(sshTitle(chain[i])); m != nil && m[2] != "" {
+			return m[1]
 		}
 	}
 	return ""

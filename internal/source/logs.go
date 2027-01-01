@@ -108,6 +108,9 @@ var ownPM2Home = func() string {
 // it.
 func pm2AppID(home string, pid int) string {
 	dir := filepath.Join(home, "pids")
+	if !mayLook(dir) {
+		return ""
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return ""

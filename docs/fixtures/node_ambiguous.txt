@@ -1,0 +1,12 @@
+Multiple matching processes found:
+
+[1] systemd (pid 1) → systemd (pid 2200) → gnome-terminal- (pid 2280) → bash (pid 2281) → node (pid 2400)
+    node /home/pranshu/projects/shop/node_modules/.bin/vite
+[2] systemd (pid 1) → systemd (pid 2200) → code (pid 3400) → code (pid 3520) → node (pid 3560)
+    node /home/pranshu/.vscode/extensions/typescript/tsserver.js
+
+Re-run with:
+  witr --pid <pid>
+
+Or explain every match:
+  witr all node

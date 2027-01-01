@@ -1,0 +1,20 @@
+name: PR New Base
+
+# PR Check once more when a pull request gets another base branch, as it now
+# merges into other code. An edited title or description sends the same event,
+# and leaves nothing to check again.
+#
+# This isn't a condition in PR Check, because GitHub goes by a workflow's latest
+# run: one that skips its jobs would turn a required check that failed into a
+# passed one, and leave out those of a matrix, which blocks the merge.
+on:
+  pull_request:
+    types: [edited]
+
+permissions: read-all
+
+jobs:
+  check:
+    name: "New base"
+    if: github.event.changes.base
+    uses: ./.github/workflows/pr-check.yml

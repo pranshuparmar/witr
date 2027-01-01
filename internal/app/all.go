@@ -3,6 +3,7 @@
 package app
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"maps"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/batch"
+	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/output"
 	"github.com/pranshuparmar/witr/internal/pipeline"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
@@ -127,7 +129,22 @@ func (s allSpec) hasTargets() bool {
 	return len(s.names)+len(s.pids)+len(s.ports)+len(s.files)+len(s.containers) > 0
 }
 
+// onlyListening reports whether everything that listens was asked for, with no
+// other filter.
+func (s allSpec) onlyListening() bool {
+	f := s.filter
+	return f.Listening && !s.hasTargets() && !f.Warnings && f.Since.IsZero() && len(f.Users)+len(f.Sources)+len(f.Parents) == 0
+}
+
 func runAll(cmd *cobra.Command, args []string) error {
+	return runAllSeen(cmd, args, func(model.Result) {})
+}
+
+// analyzeAll is pipeline.AnalyzeAll; a variable for tests.
+var analyzeAll = pipeline.AnalyzeAll
+
+// runAllSeen is runAll, giving seen each process that matches as well.
+func runAllSeen(cmd *cobra.Command, args []string, seen func(model.Result)) error {
 	flags := appFlags{
 		short:      boolFlag(cmd, "short"),
 		tree:       boolFlag(cmd, "tree"),
@@ -145,17 +162,18 @@ func runAll(cmd *cobra.Command, args []string) error {
 	}
 	spec, err := parseAllSpec(cmd, args, flags, time.Now())
 	if err != nil {
-		return allFailed(cmd, flags, view, ExitInvalidInput, err)
+		return allFailed(cmd, flags, view, ExitInvalidInput, hintFilter(cmd, err))
 	}
 
 	outw := cmd.OutOrStdout()
-	opts := output.AllOptions{View: view, Verbose: flags.verbose, Color: useColor(flags, outw)}
+	opts := output.AllOptions{View: view, Verbose: flags.verbose, Color: useColor(flags, outw), Access: hiddenAccess()}
 
 	// The targets are looked up in the run's batch, so the run reuses what
 	// finding them listed, such as each container runtime's containers.
 	end := batch.Begin()
 	defer end()
-	only, jobPorts, matches, targetErrs, targetCode, err := resolveAllTargets(spec, flags.exact)
+	defer procpkg.Question()()
+	found, err := resolveAllTargets(cmd, spec, flags.exact)
 	if err != nil {
 		return allFailed(cmd, flags, view, ExitInvalidInput, err)
 	}
@@ -164,12 +182,21 @@ func runAll(cmd *cobra.Command, args []string) error {
 		Verbose:    flags.verbose && view == output.AllStandard,
 		Tree:       view == output.AllTree,
 		Env:        view == output.AllEnv,
-		Only:       only,
-		JobPorts:   jobPorts,
-		Containers: matches,
+		Logins:     view == output.AllStandard,
+		Only:       found.only,
+		JobPorts:   found.jobPorts,
+		Containers: found.containers,
 		Filter:     spec.filter,
+		OnResult:   seen,
 	}
-	// Per-process views print each process as it is explained and keep none.
+	if view != output.AllSummary && view != output.AllSummaryTree {
+		cfg.Rank = found.rank // the summaries order what they group themselves
+	}
+	// Per-process views print each process as it is explained and keep none:
+	// each in one write, as a renderer alone would make one per label and value.
+	// A write that fails is outw's to remember.
+	buf := bufio.NewWriterSize(outw, 64<<10)
+	flush := func() { _ = buf.Flush() }
 	streaming := view.PerProcess()
 	var jw *output.AllJSONWriter
 	shown := 0
@@ -179,22 +206,25 @@ func runAll(cmd *cobra.Command, args []string) error {
 			s.Version, s.Filters = version, spec.record
 			switch {
 			case flags.json:
-				jw = output.NewAllJSONWriter(outw, s, view)
+				jw = output.NewAllJSONWriter(buf, s, view)
 			case view != output.AllShort:
-				output.RenderAllHeader(outw, s, opts.Color)
+				output.RenderAllHeader(buf, s, opts.Color)
 			}
+			flush()
 		}
 		cfg.OnResult = func(r model.Result) {
+			seen(r)
 			if jw != nil {
 				jw.Add(r)
 			} else {
-				output.RenderAllEntry(outw, r, shown, opts)
+				output.RenderAllEntry(buf, r, shown, opts)
 			}
+			flush()
 			shown++
 		}
 	}
 
-	snap, targeted, err := pipeline.AnalyzeAll(cfg)
+	snap, targeted, err := analyzeAll(cfg)
 	if err != nil {
 		code := classifyError(err)
 		if code != ExitPermission {
@@ -208,19 +238,39 @@ func runAll(cmd *cobra.Command, args []string) error {
 	}
 	snap.Version = version
 	snap.Filters = spec.record
-	snap.Errors = append(targetErrs, snap.Errors...)
+	for _, f := range found.found {
+		if !pipeline.AnyOf(f.pids, targeted) {
+			msg, c := unseen(f.pids)
+			found.fail(f.target, msg, c)
+		}
+	}
+	snap.Errors = append(found.errs, snap.Errors...)
 	if spec.filter.Listening {
-		if n, users := hiddenListeners(); n > 0 {
-			snap.Notes = append(snap.Notes, hiddenListenersNote(n, users))
+		if ports := hiddenPorts(); len(ports) > 0 {
+			// Another filter may leave their processes out: only a process that
+			// is seen can be checked against it. Text says it all in one place.
+			if spec.onlyListening() {
+				snap.HiddenPorts = ports
+			}
+			if flags.json || !spec.onlyListening() {
+				snap.Notes = append(snap.Notes, hiddenPortsNote(ports))
+			}
 		}
 		if ownersHidden() && socketTableHidden() {
 			snap.Notes = append(snap.Notes, socketTableHiddenNote())
+		}
+		if setting := othersHidden(); runtime.GOOS == "freebsd" && setting != "" {
+			snap.Notes = append(snap.Notes, socketsHiddenNote(setting))
+		} else if vnetSocketsHidden() {
+			snap.Notes = append(snap.Notes, vnetHiddenNote)
 		}
 	}
 
 	switch {
 	case jw != nil:
-		if err := jw.Close(snap); err != nil {
+		err := jw.Close(snap)
+		flush()
+		if err != nil {
 			if w, ok := outw.(*stdoutWriter); ok && w.err != nil {
 				return nil // Execute reports output that can't be written, as for text
 			}
@@ -231,18 +281,24 @@ func runAll(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return withExitCode(ExitInternalError, fmt.Errorf("failed to generate json output: %w", err))
 		}
-		fmt.Fprintln(outw, jsonStr)
+		_, _ = fmt.Fprintln(buf, jsonStr)
 	case view == output.AllShort:
-		output.RenderAllErrors(cmd.ErrOrStderr(), snap, useColor(flags, cmd.ErrOrStderr()))
+		opts.Color = useColor(flags, cmd.ErrOrStderr())
+		if shown == 0 { // no lines at all would read as if witr hadn't run
+			output.RenderAllFooter(cmd.ErrOrStderr(), snap, 0, opts)
+		} else {
+			output.RenderAllErrors(cmd.ErrOrStderr(), snap, opts)
+		}
 	case streaming:
-		output.RenderAllFooter(outw, snap, shown, opts)
+		output.RenderAllFooter(buf, snap, shown, opts)
 	default:
-		output.RenderAll(outw, snap, opts)
+		output.RenderAll(buf, snap, opts)
 	}
+	flush()
 
-	if spec.hasTargets() && targeted == 0 {
+	if spec.hasTargets() && len(targeted) == 0 {
 		cmd.SilenceErrors = true
-		return withExitCode(targetCode, errors.New("no process matched"))
+		return withExitCode(found.code, errors.New("no process matched"))
 	}
 	return nil
 }
@@ -263,6 +319,10 @@ func allFailed(cmd *cobra.Command, flags appFlags, view output.AllView, code int
 // start, with err in Errors.
 func printFailedSnapshot(cmd *cobra.Command, view output.AllView, err error) {
 	e := model.SnapshotError{Error: err.Error()}
+	var hinted *hintedError
+	if errors.As(err, &hinted) {
+		e.Error, e.Suggestions = hinted.err.Error(), hinted.hints
+	}
 	var bad *filterError
 	if errors.As(err, &bad) {
 		e.Target = bad.target
@@ -282,6 +342,7 @@ func allFlagError(cmd *cobra.Command, err error) error {
 	if errors.Is(err, pflag.ErrHelp) {
 		return err
 	}
+	err = hintFlag(cmd, err)
 	if typed := typedBools(cmd, os.Args[1:]); typed["json"] {
 		flags := appFlags{json: true, short: typed["short"], tree: typed["tree"], warn: typed["warnings"], env: typed["env"]}
 		printFailedSnapshot(cmd, allView(flags, typed["summary"]), err)
@@ -341,28 +402,40 @@ func badFilter(t model.TargetType, value, msg string) error {
 	return e
 }
 
-// hiddenListeners counts the listening sockets whose process witr can't see
-// without root, and their owners. A variable for tests.
-var hiddenListeners = func() (int, []string) {
-	if !ownersHidden() {
-		return 0, nil
+// listOpenPorts is procpkg.ListOpenPorts; a variable for tests.
+var listOpenPorts = procpkg.ListOpenPorts
+
+// hiddenPorts are the listening ports whose process witr can't see without
+// root. A variable for tests.
+var hiddenPorts = func() []model.ListeningPort {
+	// FreeBSD leaves the sockets it hides out of its list, and never has one
+	// without a process: socketsHiddenNote tells of them.
+	if runtime.GOOS == "freebsd" || !ownersHidden() {
+		return nil
 	}
-	ports, err := procpkg.ListOpenPorts()
-	if err != nil {
-		return 0, nil
-	}
+	sockets, _ := listOpenPorts() // next to an error, those that could be read
 	// --listening explains listeners in networks of their own too.
-	ports = append(ports, procpkg.ListOwnNetworkPorts()...)
-	n, users := 0, map[string]bool{}
-	for _, p := range ports {
-		if p.PID == 0 && p.Port > 0 && (p.State == "LISTEN" || (p.State == "OPEN" && p.RemotePort == 0)) {
-			n++
-			if p.User != "" {
-				users[p.User] = true
-			}
+	return portsWithoutProcess(append(slices.Clone(sockets), procpkg.ListOwnNetworkPorts()...))
+}
+
+// portsWithoutProcess are the ports of the listening sockets that have no
+// process. In a network of its own, such as a container's, a socket's owner is
+// left out: the name would be this machine's for a number that may be another
+// user there.
+func portsWithoutProcess(sockets []model.OpenPort) []model.ListeningPort {
+	var ports []model.ListeningPort
+	for _, s := range sockets {
+		if s.PID != 0 || !s.Listening() {
+			continue
 		}
+		p := model.ListeningPort{Port: s.Port, Protocol: s.Protocol, Addresses: []string{s.Address}, OwnNetwork: s.OwnNetwork}
+		if !s.OwnNetwork {
+			p.User = s.User
+		}
+		ports = snapshot.AddPort(ports, p)
 	}
-	return n, slices.Sorted(maps.Keys(users))
+	snapshot.SortPorts(ports)
+	return ports
 }
 
 // socketTableHidden reports whether the kernel hides every socket but this
@@ -380,6 +453,27 @@ func socketTableHiddenNote() string {
 	return "macOS hides other users' sockets from this copy of witr (" + socketsHiddenCause(runsUnderRosetta()) + "), so only your own processes' listeners are included; run witr with sudo to include everyone's"
 }
 
+// othersHidden names the setting that hides other users' processes. A variable
+// for tests.
+var othersHidden = procpkg.OthersHiddenSetting
+
+// vnetSocketsHidden is procpkg.VnetSocketsHidden; a variable for tests.
+var vnetSocketsHidden = procpkg.VnetSocketsHidden
+
+// socketsHiddenNote says what --listening misses where FreeBSD's setting hides
+// sockets whole, so that no port of theirs can be listed or counted.
+func socketsHiddenNote(setting string) string {
+	whose := "other users' sockets"
+	if setting == "security.bsd.see_jail_proc" {
+		whose = "sockets in jails"
+	}
+	return setting + "=0 hides " + whose + ", so what listens on them is missing here; run witr with sudo to include it"
+}
+
+// vnetHiddenNote is for FreeBSD's jails with a network stack of their own
+// (VNET), whose sockets only root can list.
+const vnetHiddenNote = "Jails with their own network (VNET) are running, and what listens in them is missing here; run witr with sudo to include it"
+
 // socketsHiddenCause names why macOS hides the socket tables from witr. The
 // Intel build under Rosetta is restricted however it's signed; otherwise it's
 // the signature, of witr or of the program that started it.
@@ -390,21 +484,31 @@ func socketsHiddenCause(rosetta bool) string {
 	return "re-signed, or started by a program that is only ad-hoc signed"
 }
 
-func hiddenListenersNote(n int, users []string) string {
-	owners := ""
-	if len(users) > 0 {
-		owners = " (owned by " + strings.Join(users, ", ") + ")"
+// hiddenAccess is what may show the processes witr can't see.
+func hiddenAccess() string {
+	if rootLacksPtrace() {
+		return "CAP_SYS_PTRACE"
 	}
-	what := fmt.Sprintf("%d listening sockets belong to processes", n)
-	if n == 1 {
-		what = "1 listening socket belongs to a process"
+	return "sudo"
+}
+
+func hiddenPortsNote(ports []model.ListeningPort) string {
+	users, owners := map[string]bool{}, ""
+	for _, p := range ports {
+		if p.User != "" {
+			users[p.User] = true
+		}
+	}
+	if len(users) > 0 {
+		owners = " (owned by " + strings.Join(slices.Sorted(maps.Keys(users)), ", ") + ")"
+	}
+	what := fmt.Sprintf("%d listening ports belong to processes", len(ports))
+	if len(ports) == 1 {
+		what = "1 listening port belongs to a process"
 	}
 	// May, not will: a socket held from outside this system (another WSL
 	// distro, a VM, the kernel) has no owner here even for root.
-	if rootLacksPtrace() {
-		return what + " witr can't see" + owners + "; running witr with CAP_SYS_PTRACE may include them"
-	}
-	return what + " witr can't see" + owners + "; running witr with sudo may include them"
+	return what + " witr can't see" + owners + "; running witr with " + hiddenAccess() + " may include them"
 }
 
 // allView picks the view with the main command's precedence: --env first,
@@ -495,7 +599,11 @@ func parseAllSpec(cmd *cobra.Command, args []string, flags appFlags, now time.Ti
 	for _, s := range stringsFlag(cmd, "source") {
 		st := model.SourceType(strings.ToLower(s))
 		if !slices.Contains(sourceTypes(), string(st)) {
-			return spec, fmt.Errorf("invalid source %q: use one of %s", s, strings.Join(sourceTypes(), ", "))
+			meant := ""
+			if near := hint.Value(s, sourceTypes(), target.Near); near != "" {
+				meant = " (did you mean " + near + "?)"
+			}
+			return spec, fmt.Errorf("invalid source %q%s: use one of %s", s, meant, strings.Join(sourceTypes(), ", "))
 		}
 		spec.filter.Sources = append(spec.filter.Sources, st)
 		rec.Sources = append(rec.Sources, string(st))
@@ -569,14 +677,6 @@ func (v *pathsValue) String() string     { return "[" + strings.Join(*v, ",") + 
 func addPathsFlag(f *pflag.FlagSet, name, short, usage string) {
 	f.VarP(new(pathsValue), name, short, usage)
 	f.Lookup(name).DefValue = ""
-}
-
-// pathsFlag returns the paths given to the flag name.
-func pathsFlag(cmd *cobra.Command, name string) []string {
-	if p, ok := cmd.Flags().Lookup(name).Value.(*pathsValue); ok {
-		return slices.Clone(*p)
-	}
-	return nil
 }
 
 // emptyAware wraps a repeatable flag's value to remember being given an empty
@@ -676,36 +776,68 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("invalid --since %q: use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)", s)
 }
 
+// allTargets are the processes witr all's target filters found, and what they
+// didn't find.
+type allTargets struct {
+	only       map[int]bool
+	found      []foundPIDs // the same, by target
+	rank       map[int]int // how closely a name fits each, the closest lowest
+	jobPorts   []int
+	containers []pipeline.ContainerTarget
+	errs       []model.SnapshotError
+	code       int // when nothing was found
+}
+
+// foundPIDs are the processes one target filter found.
+type foundPIDs struct {
+	target model.Target
+	pids   []int
+}
+
+// fail records that t found nothing, and why.
+func (a *allTargets) fail(t model.Target, msg string, code int, hints ...model.Suggestion) {
+	a.errs = append(a.errs, model.SnapshotError{Target: &t, Error: msg, Suggestions: hints})
+	if exitSeverity[code] > exitSeverity[a.code] {
+		a.code = code
+	}
+}
+
+func (a *allTargets) add(t model.Target, pids ...int) {
+	if len(pids) > 0 {
+		a.found = append(a.found, foundPIDs{t, pids})
+	}
+	for _, pid := range pids {
+		a.only[pid] = true
+	}
+}
+
 // resolveAllTargets finds the processes the name, PID, port and file filters
 // match, the ports launchd holds for jobs, and the containers the container
 // filter names. A filter that finds nothing becomes an error entry; code is
 // the exit code for when none of them finds anything. err is a usage error,
 // such as a filter this OS can't do.
-func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []int, containers []pipeline.ContainerTarget, errs []model.SnapshotError, code int, err error) {
+func resolveAllTargets(cmd *cobra.Command, spec allSpec, exact bool) (found allTargets, err error) {
+	found.code = ExitNotFound
 	if !spec.hasTargets() {
-		return nil, nil, nil, nil, ExitNotFound, nil
+		return found, nil
 	}
-	only = map[int]bool{}
-	code = ExitNotFound
-	fail := func(t model.Target, msg string, c int) {
-		errs = append(errs, model.SnapshotError{Target: &t, Error: msg})
-		if exitSeverity[c] > exitSeverity[code] {
-			code = c
-		}
-	}
+	found.only, found.rank = map[int]bool{}, map[int]int{}
+	fail := found.fail
 	record := func(t model.Target, pids []int, err error) error {
 		switch {
 		case errors.Is(err, target.ErrUnsupported):
 			return badFilter(t.Type, t.Value, err.Error())
 		case err != nil:
 			brief, _, code := resolveFailure(t, err)
-			fail(t, brief, code)
+			var hints []model.Suggestion
+			if hintable(err) {
+				hints = suggestions(cmd, t, code, false)
+			}
+			fail(t, brief, code, hints...)
 		case len(pids) == 0:
 			fail(t, "no matching process found", ExitNotFound)
 		}
-		for _, pid := range pids {
-			only[pid] = true
-		}
+		found.add(t, pids...)
 		return nil
 	}
 	resolve := func(t model.Target) error {
@@ -714,15 +846,29 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 	}
 
 	for _, name := range spec.names {
-		if err := resolve(model.Target{Type: model.TargetName, Value: name}); err != nil {
-			return nil, nil, nil, nil, 0, err
+		t := model.Target{Type: model.TargetName, Value: name}
+		if exact {
+			if err := resolve(t); err != nil {
+				return found, err
+			}
+			continue
+		}
+		var pids []int
+		matches, err := target.FindName(strings.TrimSpace(name))
+		for _, m := range target.Matching(matches) {
+			if pids = append(pids, m.PID); !found.only[m.PID] || int(m.Fit) < found.rank[m.PID] {
+				found.rank[m.PID] = int(m.Fit)
+			}
+		}
+		if err := record(t, pids, err); err != nil {
+			return found, err
 		}
 	}
 	var listed map[int]bool
 	for _, pid := range spec.pids {
 		t := model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}
 		if gonePID(pid) {
-			fail(t, procpkg.NoSuchProcess(pid), ExitNotFound)
+			fail(t, procpkg.NoSuchProcess(pid), ExitNotFound, suggestions(cmd, t, ExitNotFound, false)...)
 			continue
 		}
 		// A process the run leaves out (a kernel thread), or can't list, would
@@ -735,7 +881,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 			fail(t, msg, c)
 			continue
 		}
-		only[pid] = true
+		found.add(t, pid)
 	}
 	for _, port := range spec.ports {
 		t := model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)}
@@ -746,7 +892,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 		if rerr == nil && len(pids) > 0 {
 			match, names, perr := procpkg.PublishedContainer(port, pids)
 			if match != nil {
-				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
+				found.containers = append(found.containers, pipeline.ContainerTarget{Match: match, Target: t})
 				continue
 			}
 			if perr != nil {
@@ -757,7 +903,7 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 		if rerr != nil && portUnheld(rerr, t) {
 			match, cerr := containerByPort(port, "")
 			if match != nil {
-				containers = append(containers, pipeline.ContainerTarget{Match: match, Target: t})
+				found.containers = append(found.containers, pipeline.ContainerTarget{Match: match, Target: t})
 				continue
 			}
 			if cerr != nil && !runtimeDenied(cerr) {
@@ -767,32 +913,34 @@ func resolveAllTargets(spec allSpec, exact bool) (only map[int]bool, jobPorts []
 			rerr = maybePublished(rerr, cerr)
 		}
 		if slices.Contains(pids, 1) && heldForJob(port) {
-			jobPorts = append(jobPorts, port)
+			found.jobPorts = append(found.jobPorts, port)
 			if pids = slices.DeleteFunc(pids, func(pid int) bool { return pid == 1 }); len(pids) == 0 {
 				continue
 			}
 		}
 		if err := record(t, pids, rerr); err != nil {
-			return nil, nil, nil, nil, 0, err
+			return found, err
 		}
 	}
 	for _, file := range spec.files {
 		if err := resolve(model.Target{Type: model.TargetFile, Value: file}); err != nil {
-			return nil, nil, nil, nil, 0, err
+			return found, err
 		}
 	}
 	for _, name := range spec.containers {
-		found, rerr := procpkg.ResolveContainer(name, exact)
-		if len(found) == 0 {
+		matches, rerr := procpkg.ResolveContainer(name, exact)
+		if len(matches) == 0 {
 			t := model.Target{Type: model.TargetContainer, Value: name}
-			brief, _, code := resolveFailure(t, noContainerError(name, exact, rerr))
-			fail(t, brief, code)
+			procpkg.WithoutAsking(rerr, func() {
+				brief, _, code := resolveFailure(t, noContainerError(name, exact, rerr))
+				fail(t, brief, code, suggestions(cmd, t, code, false)...)
+			})
 		}
-		for _, m := range found {
-			containers = append(containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})
+		for _, m := range matches {
+			found.containers = append(found.containers, pipeline.ContainerTarget{Match: m, Target: model.Target{Type: model.TargetContainer, Value: name}})
 		}
 	}
-	return only, jobPorts, containers, errs, code, nil
+	return found, nil
 }
 
 // unlistedPID explains a --pid that exists but isn't among the processes the
@@ -812,6 +960,24 @@ func unlistedPID(pid int) (string, int) {
 		return procpkg.NoSuchProcess(pid), ExitNotFound
 	}
 	return fmt.Sprintf("process %d exists but can't be read (insufficient permissions)", pid), ExitPermission
+}
+
+// unseen explains a target none of whose processes the run explained: they are
+// the kernel's own or witr's, which it leaves out, or have ended since they
+// were found.
+func unseen(pids []int) (string, int) {
+	kernels := slices.DeleteFunc(slices.Clone(pids), func(pid int) bool { return !kernelPID(pid) })
+	switch {
+	case len(kernels) == 1:
+		return unlistedPID(kernels[0])
+	case slices.Contains(pids, os.Getpid()):
+		return fmt.Sprintf("process %d is witr itself, which witr all leaves out", os.Getpid()), ExitNotFound
+	case len(kernels) == 0 && slices.ContainsFunc(pids, gonePID):
+		return pipeline.Ended(len(pids)), ExitNotFound
+	case len(kernels) == 0:
+		return unlistedPID(pids[0])
+	}
+	return fmt.Sprintf("the %d processes that matched belong to the kernel, which witr all leaves out", len(kernels)), ExitNotFound
 }
 
 // gonePID, listedPIDs, kernelPID, threadGroup, portHolders and heldForJob
@@ -854,13 +1020,13 @@ func allHint(t model.Target, exact, env bool) string {
 			if env {
 				cmd += " --env"
 			}
-			return cmd + " -- " + shellQuote(t.Value)
+			return cmd + " -- " + output.ShellQuote(t.Value)
 		}
-		cmd = "witr all " + shellQuote(t.Value)
+		cmd = "witr all " + output.ShellQuote(t.Value)
 	case model.TargetPort:
-		cmd = "witr all --port " + shellQuote(t.Value)
+		cmd = "witr all --port " + output.ShellQuote(t.Value)
 	case model.TargetFile:
-		cmd = "witr all --file " + shellQuote(t.Value)
+		cmd = "witr all --file " + output.ShellQuote(t.Value)
 	default:
 		return ""
 	}
@@ -871,16 +1037,4 @@ func allHint(t model.Target, exact, env bool) string {
 		cmd += " --env"
 	}
 	return cmd
-}
-
-var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._/:@%+=,-]+$`)
-
-// shellQuote quotes s for a POSIX shell when it needs it. In zsh, macOS's
-// default shell, a word that starts with "=" is a command's path (=ls is
-// /bin/ls), so such a word is quoted too.
-func shellQuote(s string) string {
-	if shellSafe.MatchString(s) && !strings.HasPrefix(s, "=") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

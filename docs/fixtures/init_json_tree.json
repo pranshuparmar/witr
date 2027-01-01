@@ -1,0 +1,63 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/tree.json",
+  "Target": {
+    "Type": "pid",
+    "Value": "1"
+  },
+  "Ancestry": [
+    {
+      "PID": 1,
+      "Command": "systemd"
+    }
+  ],
+  "Children": [
+    {
+      "PID": 402,
+      "Command": "systemd-journald"
+    },
+    {
+      "PID": 455,
+      "Command": "systemd-logind"
+    },
+    {
+      "PID": 690,
+      "Command": "cron"
+    },
+    {
+      "PID": 711,
+      "Command": "sshd"
+    },
+    {
+      "PID": 1201,
+      "Command": "nginx"
+    },
+    {
+      "PID": 1450,
+      "Command": "containerd"
+    },
+    {
+      "PID": 1480,
+      "Command": "dockerd"
+    },
+    {
+      "PID": 2010,
+      "Command": "postgres"
+    },
+    {
+      "PID": 3120,
+      "Command": "containerd-shim"
+    },
+    {
+      "PID": 5034,
+      "Command": "PM2 v5.3.1: God"
+    },
+    {
+      "PID": 27310,
+      "Command": "rsync"
+    },
+    {
+      "PID": 33871,
+      "Command": "unattended-upgr"
+    }
+  ]
+}

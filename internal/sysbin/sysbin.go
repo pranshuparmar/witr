@@ -11,19 +11,22 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // ErrUntrusted is why witr, running as root, doesn't run a program: someone
 // other than root could have changed it.
 var ErrUntrusted = errors.New("not run as root: a user other than root can change it")
 
-// Command is exec.Command for the system tool name.
+// Command is exec.Command for the system tool name. Like every wait, it ends
+// when the question it is for is cancelled (batch.Context).
 func Command(name string, args ...string) *exec.Cmd {
 	p, err := resolve(name)
 	if err != nil {
 		return failed(name, args, err)
 	}
-	return exec.Command(p, args...)
+	return exec.CommandContext(batch.Context(), p, args...)
 }
 
 // CommandContext is exec.CommandContext for the system tool name.

@@ -6,7 +6,8 @@
 // lists (pflag StringSlice) and are repeatable.
 //
 // Like cobra, the first word that isn't a flag (or a flag's value) picks a
-// subcommand: `all`, `help` or `completion`; anything else is a process name.
+// subcommand: `all`, `down`, `skill`, `mcp`, `help` or `completion`; anything
+// else is a process name.
 
 const BOOL_FLAGS = {
   '--short': 'short', '-s': 'short',
@@ -54,8 +55,31 @@ const ALL_VALUE_FLAGS = {
   '--parent': 'parent',
 };
 
-// help and completion: cobra's own commands.
+// witr down: names only.
+const DOWN_BOOL_FLAGS = {
+  '--exact': 'exact', '-x': 'exact',
+  '--short': 'short', '-s': 'short',
+  '--json': 'json',
+  '--verbose': 'verbose',
+  '--no-color': 'noColor',
+  '--force-color': 'forceColor',
+  '--help': 'help', '-h': 'help',
+};
+
+const DOWN_VALUE_FLAGS = { '--since': 'since' };
+
+// help and completion (cobra's own commands), skill and mcp.
 const HELP_BOOL_FLAGS = { '--help': 'help', '-h': 'help' };
+
+// COMMAND_FLAGS are the flags of witr itself (named "") and its commands, in
+// cobra's order; noNames are those that take nothing but options.
+export const COMMAND_FLAGS = [
+  { name: '', bools: BOOL_FLAGS, values: VALUE_FLAGS },
+  { name: 'all', bools: ALL_BOOL_FLAGS, values: ALL_VALUE_FLAGS },
+  { name: 'down', bools: DOWN_BOOL_FLAGS, values: DOWN_VALUE_FLAGS },
+  { name: 'mcp', bools: HELP_BOOL_FLAGS, values: {}, noNames: true },
+  { name: 'skill', bools: HELP_BOOL_FLAGS, values: {}, noNames: true },
+];
 
 // Targets of the main command; the other value flags of witr all are filters.
 const TARGET_TYPES = new Set(['pid', 'port', 'file', 'container']);
@@ -75,7 +99,7 @@ function flagName(long) {
 function longKey(name) { return { 'no-color': 'noColor', 'force-color': 'forceColor' }[name] || name; }
 
 // parseBool mirrors strconv.ParseBool, which pflag uses for --flag=value.
-function parseBool(v) {
+export function parseBool(v) {
   if (['1', 't', 'T', 'TRUE', 'true', 'True'].includes(v)) return true;
   if (['0', 'f', 'F', 'FALSE', 'false', 'False'].includes(v)) return false;
   return null;
@@ -139,7 +163,7 @@ function readCSV(val) {
   }
 }
 
-const SUBCOMMANDS = new Set(['all', 'help', 'completion']);
+export const SUBCOMMANDS = new Set(['all', 'down', 'skill', 'mcp', 'help', 'completion']);
 
 // tokenize splits a command line into words as a shell does, with quotes.
 // Given home, a word's unquoted leading ~ (alone or before /) becomes home,
@@ -201,11 +225,17 @@ function subcommandAt(tokens, names = SUBCOMMANDS, bools = BOOL_FLAGS) {
 const SHELLS = new Set(['bash', 'zsh', 'fish', 'powershell']);
 const SHELL_BOOL_FLAGS = { ...HELP_BOOL_FLAGS, '--no-descriptions': 'noDescriptions' };
 
+// parse reads the words after "witr"; the result has them as words too.
 export function parse(tokens) {
+  return { ...parseCommand(tokens), words: tokens };
+}
+
+function parseCommand(tokens) {
   const at = subcommandAt(tokens);
   const command = at >= 0 ? tokens[at] : 'witr';
   const rest = at >= 0 ? [...tokens.slice(0, at), ...tokens.slice(at + 1)] : tokens;
   if (command === 'all') return parseWith(rest, ALL_BOOL_FLAGS, ALL_VALUE_FLAGS, 'all');
+  if (command === 'down') return parseWith(rest, DOWN_BOOL_FLAGS, DOWN_VALUE_FLAGS, 'down');
   // completion finds its shell as cobra finds a subcommand, where it knows no
   // flags yet: witr completion -h bash is completion's help. A shell found so
   // is parsed.shell, and its script takes --no-descriptions.
@@ -218,15 +248,18 @@ export function parse(tokens) {
     parsed.args = [...(shell ? [shell] : []), ...parsed.targets.map((t) => t.value)];
     return parsed;
   }
-  // witr's flags are its commands' own, none persistent: help knows only
-  // --help.
-  const own = command === 'help';
+  // witr's flags are its commands' own, none persistent: help, skill and mcp
+  // know only --help.
+  const own = command !== 'witr';
   const parsed = parseWith(rest, own ? HELP_BOOL_FLAGS : BOOL_FLAGS, own ? {} : VALUE_FLAGS, command);
   if (command !== 'witr') parsed.args = parsed.targets.map((t) => t.value);
   return parsed;
 }
 
-function parseWith(tokens, boolFlags, valueFlags, command) {
+function parseWith(tokens, bools, values, command) {
+  // Without what every object inherits: a process can be called "constructor".
+  const boolFlags = Object.assign(Object.create(null), bools);
+  const valueFlags = Object.assign(Object.create(null), values);
   const flags = {
     short: false, tree: false, json: false, env: false, warnings: false,
     verbose: false, exact: false, noColor: false, forceColor: false, interactive: false,
@@ -322,7 +355,7 @@ function parseWith(tokens, boolFlags, valueFlags, command) {
         }
         if (boolFlags[c] !== undefined) { flags[boolFlags[c]] = true; continue; }
         stop = true;
-        if (valueFlags[c] === undefined) { errors.push(`unknown shorthand flag: '${tok[j]}' in ${c}`); break; }
+        if (valueFlags[c] === undefined) { errors.push(`unknown shorthand flag: '${tok[j]}' in -${tok.slice(j)}`); break; }
         let val = tok.slice(j + 1);
         if (val.startsWith('=')) val = val.slice(1);
         else if (val === '') {

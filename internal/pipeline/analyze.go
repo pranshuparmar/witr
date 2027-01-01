@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strconv"
@@ -11,17 +12,28 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
+// socketsUnread is procpkg.SocketsUnread; a variable for tests.
+var socketsUnread = procpkg.SocketsUnread
+
 type AnalyzeConfig struct {
 	PID     int
 	Verbose bool
 	Tree    bool
 	Target  model.Target
+	// Children are PID's DirectChildren where the caller has just listed every
+	// process, sparing a second listing; nil has them looked for.
+	Children []model.Process
 	// Container, when already known, is the container the process runs in,
 	// sparing the runtime a second query.
 	Container *model.ContainerMatch
 	// SkipContainerDetails leaves out the container query for callers that
 	// don't show it, such as the TUI's frequently refreshed ancestry pane.
 	SkipContainerDetails bool
+	// SkipLogin leaves out the SSH login for such callers.
+	SkipLogin bool
+	// LoginLog reads how the user logged in from sshd's log even where that
+	// takes a noticeable time, as on macOS.
+	LoginLog bool
 }
 
 func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
@@ -91,12 +103,14 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	var childPIDs []int
 	var childProcesses []model.Process
 	if (cfg.Verbose || cfg.Tree) && proc.PID > 0 {
-		snapshot, err := procpkg.SharedProcessSnapshot()
-		if err == nil {
-			childProcesses = directChildren(snapshot, proc)
-			for _, p := range childProcesses {
-				childPIDs = append(childPIDs, p.PID)
+		childProcesses = cfg.Children
+		if childProcesses == nil {
+			if snapshot, err := procpkg.SharedProcessSnapshot(); err == nil {
+				childProcesses = DirectChildren(snapshot, proc)
 			}
+		}
+		for _, p := range childProcesses {
+			childPIDs = append(childPIDs, p.PID)
 		}
 	}
 
@@ -118,7 +132,7 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	var resCtx *model.ResourceContext
 	var fileCtx *model.FileContext
 	if cfg.Verbose {
-		resCtx = procpkg.GetResourceContext(cfg.PID)
+		resCtx = procpkg.GetResourceContext(proc)
 		fileCtx = procpkg.GetFileContext(cfg.PID)
 	}
 
@@ -143,8 +157,16 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	}
 
 	warnings, notes := source.Warnings(ancestry, restartCount, src.Type), source.Notes(ancestry, src.Type)
+	clues := source.Clues(ancestry, src)
 	if heldForJob {
-		warnings, notes = nil, socketNotes(notes)
+		warnings, notes, clues = nil, socketNotes(notes), nil
+	}
+	if err := socketsUnread(cfg.PID); err != nil {
+		notes = append(notes, fmt.Sprintf("sockets may be missing (%v)", err))
+	}
+	var login *model.SSHLogin
+	if !cfg.SkipLogin {
+		login = source.Login(ancestry, source.LoginLogFast || cfg.LoginLog)
 	}
 
 	res := model.Result{
@@ -156,6 +178,8 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 		Source:          src,
 		Warnings:        warnings,
 		Notes:           notes,
+		Clues:           clues,
+		Login:           login,
 		Container:       container,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
@@ -165,11 +189,12 @@ func AnalyzePID(cfg AnalyzeConfig) (model.Result, error) {
 	return res, nil
 }
 
-// directChildren lists, by PID, the processes in snapshot that proc started.
+// DirectChildren lists, by PID, the processes in snapshot that proc started,
+// never nil.
 // One older than proc that names its PID as parent was started by an earlier
 // process with that PID: Windows keeps an exited parent's PID.
-func directChildren(snapshot []model.Process, proc model.Process) []model.Process {
-	var out []model.Process
+func DirectChildren(snapshot []model.Process, proc model.Process) []model.Process {
+	out := []model.Process{}
 	for _, p := range snapshot {
 		if p.PPID == proc.PID && !procpkg.ReusedParent(p, proc) {
 			out = append(out, p)

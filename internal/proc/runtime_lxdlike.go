@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -57,10 +57,10 @@ func lxdLikeListChecked(bin, runtime string) ([]*model.ContainerMatch, error) {
 }
 
 // lxdLikeListStopped is bin's instances that aren't up.
-func lxdLikeListStopped(bin, runtime string) []*model.ContainerMatch {
-	all, _ := lxdLikeListAll(bin, runtime)
+func lxdLikeListStopped(bin, runtime string) ([]*model.ContainerMatch, error) {
+	all, err := lxdLikeListAll(bin, runtime)
 	_, stopped := instancesByState(all)
-	return stopped
+	return stopped, err
 }
 
 // lxdLikeListAll is every instance bin lists, whatever its state.
@@ -69,14 +69,16 @@ func lxdLikeListAll(bin, runtime string) ([]*model.ContainerMatch, error) {
 	if err != nil {
 		return nil, unanswered(err)
 	}
-	return parseLXDLikeList(out, runtime), nil
+	all := parseLXDLikeList(out, runtime)
+	fullListings.keep(runtime, all)
+	return all, nil
 }
 
 func lxdLikeHostPID(bin, id string) int {
 	if !isValidContainerID(id) {
 		return 0
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(sysbin.Tool(ctx, bin, "list", id, "--format", "json"))
 	if err != nil {
@@ -101,7 +103,7 @@ func lxdLikeEnrich(bin string, match *model.ContainerMatch) {
 	if match == nil || match.Name == "" || !isValidContainerID(match.Name) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(sysbin.Tool(ctx, bin, "list", match.Name, "--format", "json"))
 	if err != nil {
@@ -160,7 +162,6 @@ func parseLXDLikeList(out []byte, runtime string) []*model.ContainerMatch {
 		}
 		rememberLXDProject(in.Name, in.Project)
 		state := strings.ToLower(in.Status)
-		created, _ := time.Parse(time.RFC3339Nano, in.CreatedAt)
 		matches = append(matches, &model.ContainerMatch{
 			Runtime:   runtime,
 			ID:        in.Name,
@@ -168,7 +169,7 @@ func parseLXDLikeList(out []byte, runtime string) []*model.ContainerMatch {
 			Image:     image,
 			State:     state,
 			Status:    in.Status,
-			CreatedAt: created,
+			CreatedAt: runtimeTime(in.CreatedAt),
 		})
 	}
 	return matches

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/pranshuparmar/witr/pkg/model"
 )
 
 // These tests anchor on the test process itself (its PID, an fd it holds, a
@@ -57,7 +59,7 @@ func TestGetFileContextSelf(t *testing.T) {
 func TestGetResourceContextSelf(t *testing.T) {
 	// We can't assert specific resource numbers (they depend on the host), but
 	// the call must always return a non-nil context and exercise every reader.
-	if GetResourceContext(os.Getpid()) == nil {
+	if GetResourceContext(model.Process{PID: os.Getpid()}) == nil {
 		t.Error("GetResourceContext(self) should never be nil")
 	}
 }
@@ -147,7 +149,10 @@ func TestListLockedFilesFindsHeldLock(t *testing.T) {
 	self := os.Getpid()
 	for _, l := range ListLockedFiles() {
 		if l.PID == self {
-			return // our lock surfaced — resolveLockPath/lockProcessName/statKey exercised
+			if l.Path != f.Name() {
+				t.Errorf("our lock is on %q, want %q", l.Path, f.Name())
+			}
+			return
 		}
 	}
 	t.Errorf("ListLockedFiles did not include a lock held by self (PID %d)", self)

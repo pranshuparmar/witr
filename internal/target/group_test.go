@@ -262,6 +262,8 @@ func TestShellScript(t *testing.T) {
 		{"bash", "bash -o pipefail run.sh", "run.sh"},
 		{"bash", "bash --norc run.sh", "run.sh"},
 		{"sh", "sh -c run.sh", ""},
+		{"bash", "bash -s -- run.sh", ""}, // curl … | bash -s
+		{"bash", "bash -es run.sh", ""},
 		{"zsh", "zsh -lc run.sh", ""},
 		{"powershell", "powershell -NoProfile -File run.ps1", "run.ps1"},
 		{"powershell", "powershell -Command run.ps1", ""},
@@ -272,6 +274,52 @@ func TestShellScript(t *testing.T) {
 	for _, tt := range tests {
 		if got := shellScript(tt.shell, tt.cmdline); got != tt.want {
 			t.Errorf("shellScript(%q, %q) = %q, want %q", tt.shell, tt.cmdline, got, tt.want)
+		}
+	}
+}
+
+// A name's matches are sorted with the closest first, and a match goes under
+// one that started it only when the name fits that one as closely.
+func TestGroupFound(t *testing.T) {
+	list := []model.Process{
+		{PID: 1, Command: "launchd"},
+		{PID: 10, PPID: 1, Command: "GitHub Desktop"},
+		{PID: 11, PPID: 10, Command: "GitHub Desktop Helper"},
+		{PID: 12, PPID: 10, Command: "git"},
+		{PID: 13, PPID: 12, Command: "git-remote-https"},
+		{PID: 20, PPID: 1, Command: "Code"},
+		{PID: 21, PPID: 20, Command: "Code Helper"},
+		{PID: 30, PPID: 1, Command: "conmon"},
+		{PID: 31, PPID: 30, Command: "sleep"},
+		{PID: 40, PPID: 1, Command: "conmon"},
+		{PID: 41, PPID: 40, Command: "java"},
+		{PID: 50, PPID: 1, Command: "conmon"}, // podman exec
+		{PID: 51, PPID: 50, Command: "vim"},
+		{PID: 60, PPID: 1, Command: "tail"},
+	}
+	cmdlines := map[int]string{30: "conmon -c 2095 -u 2095 -n web", 31: "sleep 45", 40: "conmon -c 3f1a -u 3f1a -n shop", 41: "java -jar /shop.jar",
+		50: "conmon -c 3f1a -u 77aa -n shop --exec-attach", 51: "vim /shop.conf", 60: "tail -f /var/log/shop.log"}
+	cmdline := func(pid int) string { return cmdlines[pid] }
+	for _, tc := range []struct {
+		query        string
+		found        []Found
+		best, others string
+	}{
+		{"git", []Found{{12, IsName}, {10, NameWord}, {11, NameWord}, {13, NameWord}}, "12[13]", "10[11]"},
+		{"code", []Found{{20, IsName}, {21, NameWord}}, "20[21]", ""},
+		{"git", []Found{{10, NameWord}, {11, NameWord}, {13, NameWord}}, "10[11] 13", ""},
+		{"web", []Found{{30, Container}}, "31", ""},
+		// A container's program stays the closest though an argument fits too.
+		{"shop", []Found{{40, Container}, {50, Container}, {41, Argument}, {51, Argument}, {60, Argument}}, "41", "51 60"},
+		// With nothing but a program that carries the name, that one is it.
+		{"shop", []Found{{50, Container}}, "50", ""},
+	} {
+		best, others := Closest(GroupFound(tc.found, tc.query, list, cmdline))
+		if got := groupsText(best); got != tc.best {
+			t.Errorf("%s: best %s, want %s", tc.query, got, tc.best)
+		}
+		if got := groupsText(others); got != tc.others {
+			t.Errorf("%s: others %s, want %s", tc.query, got, tc.others)
 		}
 	}
 }

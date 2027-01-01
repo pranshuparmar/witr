@@ -6,33 +6,39 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"golang.org/x/sys/unix"
 )
 
+// ListOpenPorts returns every TCP and UDP socket with its owner. When HeldSockets
+// had to ask lsof, which didn't answer, the error is ErrLsofSilent, beside what
+// the kernel's socket tables have: of the processes that share a socket, those
+// name only one or two.
 func ListOpenPorts() ([]model.OpenPort, error) {
-	// lsof exits 1 when it has nothing to list (e.g. a user with no sockets);
-	// its output is still valid.
-	out, err := toolCommand("lsof", "-i", "-P", "-n").Output()
-	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
+	held, err := HeldSockets()
+	silent := errors.Is(err, ErrLsofSilent)
+	if err != nil && !silent {
 		return nil, err
 	}
-	ports := parseLsofPorts(string(out))
+	ports := make([]model.OpenPort, 0, len(held))
+	for _, s := range held {
+		ports = append(ports, s.OpenPort)
+	}
 
-	// Without root, lsof only sees this user's processes; the kernel's socket
+	// Without root, those are of this user's processes only; the kernel's socket
 	// tables have every socket, and usually its owner too.
-	if os.Geteuid() != 0 {
+	if silent || os.Geteuid() != 0 {
 		ports = append(ports, missingPorts(SocketTable(), ports)...)
 	}
-	return ports, nil
+	return ports, err
 }
 
 // SocketTable lists every TCP and UDP socket on the system, with its owner
@@ -83,11 +89,13 @@ func onlyOwnSockets(socks []model.OpenPort) bool {
 // self-signed certificate, and to witr started under a program that is only
 // ad-hoc signed (a Homebrew tool, a Go program); without root, witr then sees
 // only the sockets lsof shows for this user's own processes.
-func SocketTableHidden() bool { return socketTableHidden() }
+func SocketTableHidden() bool {
+	return socketTableHidden.Get(time.Minute, func() bool {
+		return socketTableHiddenFrom(socketCount(), len(SocketTable()))
+	})
+}
 
-var socketTableHidden = sync.OnceValue(func() bool {
-	return socketTableHiddenFrom(socketCount(), len(SocketTable()))
-})
+var socketTableHidden batch.Cached[bool]
 
 // RunsUnderRosetta reports whether witr is an Intel build that Rosetta
 // translates on an Apple silicon Mac. macOS hides the socket tables from it
@@ -130,86 +138,7 @@ func netstatProtocol(proto string) []model.OpenPort {
 	return nil
 }
 
-// parseLsofPorts parses `lsof -i -P -n` output.
-func parseLsofPorts(out string) []model.OpenPort {
-	var ports []model.OpenPort
-	lines := strings.Split(out, "\n")
-
-	startIdx := 0
-	if len(lines) > 0 && strings.HasPrefix(lines[0], "COMMAND") {
-		startIdx = 1
-	}
-
-	for _, line := range lines[startIdx:] {
-		fields := strings.Fields(line)
-		if len(fields) < 9 {
-			continue
-		}
-
-		pidStr := fields[1]
-		pid, err := strconv.Atoi(pidStr)
-		if err != nil {
-			continue
-		}
-
-		protocol := fields[7]
-		if protocol != "TCP" && protocol != "UDP" {
-			if strings.Contains(line, "TCP") {
-				protocol = "TCP"
-			} else if strings.Contains(line, "UDP") {
-				protocol = "UDP"
-			} else {
-				protocol = "UNKNOWN"
-			}
-		}
-
-		// Address:Port, or local->remote for a connected socket.
-		nameField, remoteField, _ := strings.Cut(fields[8], "->")
-		state := "UNKNOWN"
-		if len(fields) > 9 {
-			state = strings.Trim(fields[9], "()")
-		} else if protocol == "UDP" {
-			state = "OPEN"
-		}
-
-		addr, port := parseNetstatAddr(nameField)
-		// lsof prints every wildcard bind as "*"; its TYPE column says
-		// whether it's IPv6 (or dual-stack, which is an IPv6 socket too).
-		if strings.HasPrefix(nameField, "*") && fields[4] == "IPv6" {
-			addr = "::"
-		}
-		if port == 0 {
-			lastColon := strings.LastIndex(nameField, ":")
-			if lastColon != -1 {
-				portStr := nameField[lastColon+1:]
-				if p, err := strconv.Atoi(portStr); err == nil {
-					port = p
-					addr = nameField[:lastColon]
-					if addr == "*" {
-						addr = "0.0.0.0"
-					}
-				}
-			}
-		}
-
-		if port > 0 {
-			remoteAddr, remotePort := parseNetstatAddr(remoteField)
-			ports = append(ports, model.OpenPort{
-				PID:           pid,
-				Port:          port,
-				Address:       lsofAddr(addr),
-				Protocol:      protocol,
-				State:         state,
-				RemoteAddress: lsofAddr(remoteAddr),
-				RemotePort:    remotePort,
-			})
-		}
-	}
-
-	return ports
-}
-
-// missingPorts returns the socket table's sockets that no lsof port accounts
+// missingPorts returns the socket table's sockets that none of owned accounts
 // for, once each, and once more for the process that opened one when the
 // table names another, so a server's master has its listener as its worker
 // does. Sockets no process holds any more are left out, as on Linux.

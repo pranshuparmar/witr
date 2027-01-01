@@ -170,7 +170,7 @@ func TestListActionSignalsCapturedTarget(t *testing.T) {
 	m, _ = step(t, m, keyRunes("a"))
 
 	// The rows change under the open menu, leaving the decoy under the cursor.
-	m.processes[0], m.processes[1] = m.processes[1], m.processes[0]
+	m.processes = []model.Process{m.processes[1], m.processes[0]}
 	m.filterProcesses()
 
 	m, _ = step(t, m, keyRunes("k"))

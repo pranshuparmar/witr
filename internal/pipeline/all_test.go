@@ -3,7 +3,6 @@ package pipeline
 import (
 	"errors"
 	"fmt"
-	"os"
 	"os/user"
 	"reflect"
 	"runtime"
@@ -31,11 +30,12 @@ type fakeSystem struct {
 
 func (f fakeSystem) install(t *testing.T) {
 	t.Helper()
-	oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans := listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID
+	oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans, oldOwn := listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID, ownPID
 	t.Cleanup(func() {
-		listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID = oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans
+		listAll, analyze, containerProcesses, gone, prefetch, lookupUser, startedAt, orphansKeepParentPID, ownPID = oldList, oldAnalyze, oldContainers, oldGone, oldPrefetch, oldLookup, oldStarted, oldOrphans, oldOwn
 	})
 	startedAt = func(pid int) time.Time { return f.started[pid] }
+	ownPID = func() int { return witrPID }
 	// As on Windows, where a reused parent PID can make a process look like
 	// witr's; TestAnalyzeAllLeavesOutWitrsDescendantsByPPID covers the rest.
 	orphansKeepParentPID = true
@@ -72,6 +72,9 @@ func (f fakeSystem) install(t *testing.T) {
 	gone = func(pid int) bool { return f.exited[pid] }
 }
 
+// witrPID is witr's own in a fakeSystem: this test's could be one of the others.
+const witrPID = 900
+
 func newFake() fakeSystem {
 	f := fakeSystem{results: map[int]model.Result{}, unreadable: map[int]bool{}, exited: map[int]bool{}, inside: map[string][]int{}, prefetched: &[][]int{}, started: map[int]time.Time{}}
 	add := func(pid, ppid int, cmd, user string, src model.SourceType, chain ...int) {
@@ -88,10 +91,10 @@ func newFake() fakeSystem {
 	add(101, 100, "nginx", "www-data", model.SourceSystemd, 1, 100)
 	add(200, 1, "sshd", "root", model.SourceSystemd, 1)
 	add(300, 200, "bash", "dev", model.SourceShell, 1, 200)
-	add(os.Getpid(), 300, "witr", "dev", model.SourceShell, 1, 200, 300)
-	add(999999, os.Getpid(), "conhost", "dev", model.SourceShell, 1, 200, 300, os.Getpid())
+	add(witrPID, 300, "witr", "dev", model.SourceShell, 1, 200, 300)
+	add(999999, witrPID, "conhost", "dev", model.SourceShell, 1, 200, 300, witrPID)
 	now := time.Now()
-	f.started[os.Getpid()] = now
+	f.started[witrPID] = now
 	f.started[999999] = now.Add(time.Millisecond)
 	return f
 }
@@ -128,8 +131,8 @@ func TestAnalyzeAllExplainsEveryProcessButItself(t *testing.T) {
 	if !reflect.DeepEqual(streamed, pids(snap)) || !started {
 		t.Errorf("OnStart should come first and OnResult stream each result in order: %v", streamed)
 	}
-	if snap.Total != 5 || targeted != 5 {
-		t.Errorf("total = %d, targeted = %d, want 5 and 5", snap.Total, targeted)
+	if snap.Total != 5 || len(targeted) != 4 {
+		t.Errorf("total = %d, targeted = %v, want 5 and all but the one that exited", snap.Total, targeted)
 	}
 	want := []model.SnapshotError{{PID: 200, Command: "sshd", Error: "process 200 exists but can't be read (insufficient permissions)"}}
 	if !reflect.DeepEqual(snap.Errors, want) {
@@ -148,7 +151,7 @@ func TestAnalyzeAllExplainsEveryProcessButItself(t *testing.T) {
 // and no start time is read to tell.
 func TestAnalyzeAllLeavesOutWitrsDescendantsByPPID(t *testing.T) {
 	f := newFake()
-	for _, p := range []model.Process{{PID: 5000, PPID: os.Getpid(), Command: "ps"}, {PID: 5001, PPID: 5000, Command: "sh"}} {
+	for _, p := range []model.Process{{PID: 5000, PPID: witrPID, Command: "ps"}, {PID: 5001, PPID: 5000, Command: "sh"}} {
 		f.list = append(f.list, p)
 		f.results[p.PID] = model.Result{Process: p}
 	}
@@ -176,11 +179,11 @@ func TestAnalyzeAllKeepsAnOlderProcessOnWitrsPID(t *testing.T) {
 		f.list = append(f.list, p)
 		f.results[pid] = model.Result{Process: p}
 	}
-	add(5000, os.Getpid(), "explorer.exe")
+	add(5000, witrPID, "explorer.exe")
 	add(5001, 5000, "chrome.exe")
 	add(999998, 999999, "conhost-child")
 	now := time.Now()
-	f.started[os.Getpid()] = now
+	f.started[witrPID] = now
 	f.started[5000] = now.Add(-48 * time.Hour)
 	f.started[5001] = now.Add(time.Second) // started during the run, still explorer's
 	f.started[999999] = now.Add(time.Millisecond)
@@ -223,8 +226,8 @@ func TestAnalyzeAllKeepsSessionProcessesOnAReusedLauncherPID(t *testing.T) {
 		f.list = append(f.list, p)
 		f.results[pid] = model.Result{Process: p}
 	}
-	add(600, os.Getpid(), "csrss.exe")
-	add(604, os.Getpid(), "wininit.exe")
+	add(600, witrPID, "csrss.exe")
+	add(604, witrPID, "wininit.exe")
 	add(700, 604, "services.exe")
 	add(800, 700, "svchost.exe")
 	f.install(t)
@@ -252,7 +255,7 @@ func TestAnalyzeAllKeepsAProcessOnTheReusedPIDOfWitrsChild(t *testing.T) {
 	add(5000, 999999, "explorer.exe")
 	add(5001, 5000, "chrome.exe")
 	add(5002, 5001, "chrome.exe")
-	now := f.started[os.Getpid()]
+	now := f.started[witrPID]
 	f.started[5000] = now.Add(-48 * time.Hour)
 	f.started[5001] = now.Add(-47 * time.Hour)
 	f.started[5002] = now.Add(time.Second)
@@ -291,8 +294,8 @@ func TestAnalyzeAllFilters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(pids(snap), tc.want) || targeted != tc.wantTargeted {
-			t.Errorf("%s: got %v (targeted %d), want %v (targeted %d)", tc.name, pids(snap), targeted, tc.want, tc.wantTargeted)
+		if !reflect.DeepEqual(pids(snap), tc.want) || len(targeted) != tc.wantTargeted {
+			t.Errorf("%s: got %v (targeted %v), want %v (targeted %d)", tc.name, pids(snap), targeted, tc.want, tc.wantTargeted)
 		}
 	}
 }
@@ -304,7 +307,7 @@ func TestAnalyzeAllContainerWithNothingVisible(t *testing.T) {
 	snap, targeted, _ := AnalyzeAll(AllConfig{Containers: inContainer(&model.ContainerMatch{ID: "gone", Name: "db"})})
 	db := model.Target{Type: model.TargetContainer, Value: "db"}
 	want := model.SnapshotError{Target: &db, Error: "container db has no process visible from here; witr --container db shows the container"}
-	if targeted != 0 || len(snap.Results) != 0 || len(snap.Errors) != 1 || !reflect.DeepEqual(snap.Errors[0], want) {
+	if len(targeted) != 0 || len(snap.Results) != 0 || len(snap.Errors) != 1 || !reflect.DeepEqual(snap.Errors[0], want) {
 		t.Errorf("a container with no visible process should be an error entry pointing to witr --container: %+v", snap.Errors)
 	}
 
@@ -321,6 +324,46 @@ func TestAnalyzeAllContainerWithNothingVisible(t *testing.T) {
 	snap, _, _ = AnalyzeAll(AllConfig{Containers: inContainer(&model.ContainerMatch{ID: id})})
 	if len(snap.Errors) != 1 || snap.Errors[0].Error != "container abababababab has no process visible from here; witr --container abababababab shows the container" {
 		t.Errorf("unnamed container: %+v", snap.Errors)
+	}
+}
+
+// A target filter's processes that end before they are read count as not found,
+// and a container says so when that goes for all of its own.
+func TestAnalyzeAllTargetsThatEnded(t *testing.T) {
+	db := model.Target{Type: model.TargetContainer, Value: "db"}
+	for _, tt := range []struct {
+		name     string
+		exited   []int
+		env      bool
+		cfg      AllConfig
+		targeted map[int]bool
+		errs     []model.SnapshotError
+	}{
+		{"one of two", []int{100}, false, AllConfig{Only: map[int]bool{100: true, 300: true}}, map[int]bool{300: true}, nil},
+		{"both", []int{100, 300}, false, AllConfig{Only: map[int]bool{100: true, 300: true}}, map[int]bool{}, nil},
+		{"before the list was read", nil, false, AllConfig{Only: map[int]bool{5555: true}}, map[int]bool{}, nil},
+		{"left out by another filter", nil, false, AllConfig{Only: map[int]bool{100: true}, Filter: snapshot.Filter{Users: []string{"dev"}}}, map[int]bool{100: true}, nil},
+		{"a container's", []int{100, 101}, false, AllConfig{Containers: []ContainerTarget{{Match: &model.ContainerMatch{ID: "c1"}, Target: db}}}, map[int]bool{},
+			[]model.SnapshotError{{Target: &db, Error: "the 2 processes that matched have ended since"}}},
+		{"one of a container's", []int{101}, false, AllConfig{Containers: []ContainerTarget{{Match: &model.ContainerMatch{ID: "c1"}, Target: db}}}, map[int]bool{100: true}, nil},
+		{"before its environment was read", nil, true, AllConfig{Env: true, Only: map[int]bool{300: true}}, map[int]bool{}, nil},
+	} {
+		f := newFake()
+		f.inside["c1"] = []int{100, 101}
+		for _, pid := range tt.exited {
+			f.exited[pid] = true
+		}
+		f.install(t)
+		if tt.env {
+			r := f.results[300]
+			r.Process.EnvUnreadable = true
+			f.results[300] = r
+			gone = func(pid int) bool { return pid == 300 }
+		}
+		snap, targeted, err := AnalyzeAll(tt.cfg)
+		if err != nil || !reflect.DeepEqual(targeted, tt.targeted) || !reflect.DeepEqual(snap.Errors, tt.errs) {
+			t.Errorf("%s: targeted %v, errors %+v, %v; want %v, %+v", tt.name, targeted, snap.Errors, err, tt.targeted, tt.errs)
+		}
 	}
 }
 
@@ -409,7 +452,10 @@ func TestAnalyzeAllListFailure(t *testing.T) {
 }
 
 func TestDescends(t *testing.T) {
-	parents := map[int]int{1: 0, 10: 1, 20: 10, 30: 20, 40: 1}
+	defer func(f func(int) int) { sessionOf = f }(sessionOf)
+	// 60 is in 20's session, and 61, which it started, too.
+	sessionOf = func(pid int) int { return map[int]int{20: 20, 60: 20, 61: 20, 70: 77}[pid] }
+	parents := map[int]int{1: 0, 10: 1, 20: 10, 30: 20, 40: 1, 60: 1, 61: 60, 70: 1}
 	cases := []struct {
 		pid  int
 		of   []int
@@ -420,6 +466,10 @@ func TestDescends(t *testing.T) {
 		{30, []int{30}, false},
 		{40, []int{10}, false},
 		{99, []int{1}, false},
+		{60, []int{20}, true},
+		{61, []int{10}, true},
+		{61, []int{40}, false},
+		{70, []int{10}, false}, // its session's leader has exited
 	}
 	for _, tc := range cases {
 		if got := descends(parents, tc.pid, tc.of); got != tc.want {
@@ -594,5 +644,23 @@ func TestAnalyzeAllJobPorts(t *testing.T) {
 	}
 	if got, want := run(AllConfig{Only: map[int]bool{1: true}, JobPorts: []int{22}}), []model.Target{pid("1"), ssh}; !slices.Equal(got, want) {
 		t.Errorf("--pid 1 --port 22: %v, want %v", got, want)
+	}
+}
+
+// The processes a name fits closest come first, the rest by PID.
+func TestAnalyzeAllRank(t *testing.T) {
+	f := newFake()
+	f.install(t)
+	var streamed []int
+	snap, _, err := AnalyzeAll(AllConfig{
+		Only:     map[int]bool{1: true, 100: true, 101: true, 300: true},
+		Rank:     map[int]int{1: 3, 100: 2, 101: 2, 300: 1},
+		OnResult: func(r model.Result) { streamed = append(streamed, r.Process.PID) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{300, 100, 101, 1}; !reflect.DeepEqual(streamed, want) || !reflect.DeepEqual(pids(snap), want) {
+		t.Errorf("streamed %v, listed %v, want %v", streamed, pids(snap), want)
 	}
 }

@@ -65,7 +65,7 @@ var keptLogs = func(daemon model.Process, url, name string) (logs programLogs, o
 func supervisordPrograms(path string) map[string]programLogs {
 	supervisordMu.Lock()
 	defer supervisordMu.Unlock()
-	if a, ok := supervisordAnswers[path]; ok && batch.Fresh(time.Since(a.at), supervisordTTL) {
+	if a, ok := supervisordAnswers[path]; ok && batch.Fresh(a.at, supervisordTTL) {
 		return a.programs
 	}
 	var a supervisordAnswer
@@ -80,6 +80,9 @@ func supervisordPrograms(path string) map[string]programLogs {
 // ownedBy reports whether path is a socket, not a link to one, that user
 // owns.
 func ownedBy(path, user string) bool {
+	if !mayLook(path) {
+		return false
+	}
 	st, err := os.Lstat(path)
 	if err != nil || st.Mode().Type() != os.ModeSocket {
 		return false

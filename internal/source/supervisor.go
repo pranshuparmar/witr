@@ -45,7 +45,7 @@ func detectSupervisor(ancestry []model.Process) *model.Source {
 	// Check if there's a shell in the ancestry
 	hasShell := false
 	for _, p := range ancestry {
-		if isShell(strings.ToLower(filepath.Base(p.Command))) {
+		if shellName(p) != "" {
 			hasShell = true
 			break
 		}

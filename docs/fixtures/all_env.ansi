@@ -1,19 +1,19 @@
-[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
+[38;5;67mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
 
-[96m----- [pid: 5034] -----[0m
-[94mProcess[0m     : [92mPM2 v5.3.1: God[0m ([90mpid 5034[0m)
-[94mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
-[94mEnvironment[0m : [91mNo environment variables found.[0m
+[38;5;31m----- [pid: 5034] -----[0m
+[38;5;67mProcess[0m     : [1mPM2 v5.3.1: God[0m (pid 5034)
+[38;5;67mCommand[0m     : PM2 v5.3.1: God Daemon (/home/deploy/.pm2)
+[38;5;67mEnvironment[0m : No environment variables found.
 
-[96m----- [pid: 8123] -----[0m
-[94mProcess[0m     : [92mpython3[0m ([90mpid 8123[0m)
-[94mCommand[0m     : python3 -m http.server 8000
-[94mEnvironment[0m : [91mNo environment variables found.[0m
+[38;5;31m----- [pid: 8123] -----[0m
+[38;5;67mProcess[0m     : [1mpython3[0m (pid 8123)
+[38;5;67mCommand[0m     : python3 -m http.server 8000
+[38;5;67mEnvironment[0m : No environment variables found.
 
-[96m----- [pid: 14233] -----[0m
-[94mProcess[0m     : [92mnode[0m ([90mpid 14233[0m)
-[94mCommand[0m     : node /srv/expense-manager/index.js
-[94mEnvironment[0m :
+[38;5;31m----- [pid: 14233] -----[0m
+[38;5;67mProcess[0m     : [1mnode[0m (pid 14233)
+[38;5;67mCommand[0m     : node /srv/expense-manager/index.js
+[38;5;67mEnvironment[0m :
   NODE_ENV=production
   PORT=5000
   PM2_HOME=/home/deploy/.pm2
@@ -23,30 +23,34 @@
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   PWD=/srv/expense-manager
 
-[96m----- [pid: 14290] -----[0m
-[94mProcess[0m     : [92mngrok[0m ([90mpid 14290[0m)
-[94mCommand[0m     : ngrok http 5000
-[94mEnvironment[0m : [91mNo environment variables found.[0m
+[38;5;31m----- [pid: 14290] -----[0m
+[38;5;67mProcess[0m     : [1mngrok[0m (pid 14290)
+[38;5;67mCommand[0m     : ngrok http 5000
+[38;5;67mEnvironment[0m : No environment variables found.
 
-[96m----- [pid: 27310] -----[0m
-[94mProcess[0m     : [92mrsync[0m ([90mpid 27310[0m)
-[94mCommand[0m     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
-[94mEnvironment[0m : [91mNo environment variables found.[0m
+[38;5;31m----- [pid: 27310] -----[0m
+[38;5;67mProcess[0m     : [1mrsync[0m (pid 27310)
+[38;5;67mCommand[0m     : rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
+[38;5;67mEnvironment[0m :
+  USER=deploy
+  HOME=/home/deploy
+  SHELL=/bin/bash
+  SSH_CONNECTION=203.0.113.24 50214 10.0.0.12 22
 
-[96m----- [pid: 27311] -----[0m
-[94mProcess[0m     : [92mssh[0m ([90mpid 27311[0m)
-[94mCommand[0m     : ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
-[94mEnvironment[0m : [91mNo environment variables found.[0m
+[38;5;31m----- [pid: 27311] -----[0m
+[38;5;67mProcess[0m     : [1mssh[0m (pid 27311)
+[38;5;67mCommand[0m     : ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
+[38;5;67mEnvironment[0m : No environment variables found.
 
-[96m----- [pid: 40140] -----[0m
-[94mProcess[0m     : [92msshd[0m ([90mpid 40140[0m)
-[94mCommand[0m     : sshd: deploy@pts/0
-[94mEnvironment[0m : [91mNo environment variables found.[0m
+[38;5;31m----- [pid: 40140] -----[0m
+[38;5;67mProcess[0m     : [1msshd[0m (pid 40140)
+[38;5;67mCommand[0m     : sshd: deploy@pts/0
+[38;5;67mEnvironment[0m : No environment variables found.
 
-[96m----- [pid: 40141] -----[0m
-[94mProcess[0m     : [92mbash[0m ([90mpid 40141[0m)
-[94mCommand[0m     : -bash
-[94mEnvironment[0m :
+[38;5;31m----- [pid: 40141] -----[0m
+[38;5;67mProcess[0m     : [1mbash[0m (pid 40141)
+[38;5;67mCommand[0m     : -bash
+[38;5;67mEnvironment[0m :
   USER=deploy
   HOME=/home/deploy
   SHELL=/bin/bash
@@ -54,8 +58,8 @@
   SSH_CONNECTION=203.0.113.24 51514 10.0.0.12 22
   SSH_TTY=/dev/pts/0
 
-[94mProcesses[0m   : 8
-[91mNot read[0m    : 18
+[38;5;67mProcesses[0m   : 8
+[38;5;196mNot read[0m    : 18
   systemd (pid 1): can't read its environment (insufficient permissions)
   systemd-journald (pid 402): can't read its environment (insufficient permissions)
   systemd-logind (pid 455): can't read its environment (insufficient permissions)

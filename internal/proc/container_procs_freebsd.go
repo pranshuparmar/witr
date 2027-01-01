@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -17,7 +18,7 @@ import (
 // container's ID; ps takes either. A container that runs elsewhere, as one of
 // a remote Docker does, has no jail here.
 func ContainerProcesses(m *model.ContainerMatch, pids []int) []int {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := sysbin.CommandContext(ctx, "ps", "-J", m.ID, "-o", "pid=").Output()
 	if err != nil {

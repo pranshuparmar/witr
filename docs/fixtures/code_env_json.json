@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/env.json",
   "Target": {
     "Type": "name",
     "Value": "code"
@@ -6,7 +7,7 @@
   "PID": 3400,
   "Process": "code",
   "Command": "/usr/share/code/code --unity-launch",
-  "Env": null,
+  "Env": [],
   "AlsoMatched": [
     {
       "PID": 3410,
@@ -28,5 +29,6 @@
       "Command": "code",
       "Cmdline": "/usr/share/code/code --type=extensionHost"
     }
-  ]
+  ],
+  "MatchedBy": "name"
 }

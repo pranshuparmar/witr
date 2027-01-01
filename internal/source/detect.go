@@ -212,11 +212,12 @@ func procName(p model.Process) string {
 	return fmt.Sprintf("%s (pid %d)", p.Command, p.PID)
 }
 
-// parentExitedAt returns the index of the last process in the chain whose
-// parent has exited, or -1 when the chain is intact.
+// parentExitedAt returns the index of the last process in the chain that what
+// is above it only adopted, its parent having exited, or -1 when everything
+// above the target led to it.
 func parentExitedAt(ancestry []model.Process) int {
 	for i := len(ancestry) - 1; i >= 0; i-- {
-		if ancestry[i].ParentExited {
+		if ancestry[i].Orphaned() {
 			return i
 		}
 	}

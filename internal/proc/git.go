@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/safefile"
 )
 
@@ -18,10 +19,26 @@ const maxGitFile = 4096
 // detectGitInfo finds the git repository holding cwd: its name, and the branch
 // checked out, or the commit when HEAD is detached.
 func detectGitInfo(cwd string) (repo, branch, commit string) {
+	c := checkouts.Get(cwd, func() checkout {
+		repo, branch, commit := readGitInfo(cwd)
+		return checkout{repo, branch, commit}
+	})
+	return c.repo, c.branch, c.commit
+}
+
+type checkout struct{ repo, branch, commit string }
+
+// checkouts are the repositories by working folder, which many processes share.
+var checkouts batch.Memo[string, checkout]
+
+func readGitInfo(cwd string) (repo, branch, commit string) {
 	// Only a path can hold a repository. What stands in for a folder witr
 	// can't name ("", "unknown", Linux's "invalid", FreeBSD's "(deleted)") is
 	// relative, and would be looked up in witr's own working folder.
 	if !filepath.IsAbs(cwd) {
+		return "", "", ""
+	}
+	if !MayLook(cwd) {
 		return "", "", ""
 	}
 	// A working folder that was deleted may have been a repository of its
@@ -33,6 +50,9 @@ func detectGitInfo(cwd string) (repo, branch, commit string) {
 	searchDir := cwd
 	for depth := 0; depth < 10; depth++ {
 		gitPath := filepath.Join(searchDir, ".git")
+		if !MayLook(gitPath) {
+			return "", "", "" // it may be one, so the one above it isn't its
+		}
 		if fi, err := os.Stat(gitPath); err == nil {
 			gitDir := gitPath
 			if !fi.IsDir() {
@@ -84,7 +104,11 @@ func gitDirFromFile(gitFile, baseDir string) string {
 // gitHEAD reads <gitDir>/HEAD: the checked-out branch, or the commit when HEAD
 // is detached; both "" when it's unreadable.
 func gitHEAD(gitDir string) (branch, commit string) {
-	head, err := safefile.Read(filepath.Join(gitDir, "HEAD"), maxGitFile)
+	path := filepath.Join(gitDir, "HEAD")
+	if !MayLook(path) {
+		return "", ""
+	}
+	head, err := safefile.Read(path, maxGitFile)
 	if err != nil {
 		return "", ""
 	}

@@ -31,7 +31,7 @@ func readSocketsCached() (map[string]model.Socket, error) {
 	socketCacheMu.Lock()
 	defer socketCacheMu.Unlock()
 
-	if socketCache != nil && batch.Fresh(time.Since(socketCacheTime), socketCacheTTL) {
+	if socketCache != nil && batch.Fresh(socketCacheTime, socketCacheTTL) {
 		return socketCache, nil
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,8 +97,9 @@ var listRuntimeContainers = func(bin string) ([]*model.ContainerMatch, error) {
 
 // StoppedContainers returns the containers matching query, as ResolveContainer
 // matches them, that exist but aren't running: from Podman, Docker and
-// nerdctl, and from the other runtimes that can list them (stoppedLister).
-// That's what a lookup that found nothing running can point to.
+// nerdctl, and from the other runtimes that can list them (stoppedLister). When
+// query is the whole name of some, only those are meant. That's what a lookup
+// that found nothing running can point to.
 func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 	q := strings.ToLower(query)
 	bins := []string{"podman", "docker", "nerdctl"}
@@ -119,18 +121,27 @@ func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 	for _, list := range found {
 		out = append(out, list...)
 	}
-	for _, rt := range registeredRuntimes {
-		sl, ok := rt.(stoppedLister)
-		if !ok || !rt.Available() {
-			continue
-		}
-		for _, c := range sl.listStopped() {
-			if matchContainer(c, q, exact) {
-				out = append(out, c)
-			}
-		}
+	others, _ := stoppedInstances(q, exact)
+	out = append(out, others...)
+	if named := called(out, q); len(named) > 0 {
+		out = named
 	}
 	return dedupeContainers(out)
+}
+
+// stoppedInstances lists what q matches (everything for "") among the
+// instances that aren't running of the runtimes that aren't
+// docker-compatible, with the errors of their listings.
+func stoppedInstances(q string, exact bool) ([]*model.ContainerMatch, []error) {
+	found, errs := eachRuntime(func(rt ContainerRuntime) ([]*model.ContainerMatch, error) {
+		if sl, ok := rt.(stoppedLister); ok && rt.Available() {
+			return sl.listStopped()
+		}
+		return nil, nil
+	})
+	return slices.DeleteFunc(slices.Concat(found...), func(c *model.ContainerMatch) bool {
+		return q != "" && !matchContainer(c, q, exact)
+	}), errs
 }
 
 // instancesByState splits LXC, LXD or Incus instances into those that are up,
@@ -140,14 +151,34 @@ func StoppedContainers(query string, exact bool) []*model.ContainerMatch {
 // frozen still has its processes.
 func instancesByState(all []*model.ContainerMatch) (up, stopped []*model.ContainerMatch) {
 	for _, c := range all {
-		switch strings.ToLower(c.State) {
-		case "stopped", "aborting", "error":
-			stopped = append(stopped, c)
-		default:
+		if instanceUp(c.State) {
 			up = append(up, c)
+		} else {
+			stopped = append(stopped, c)
 		}
 	}
 	return up, stopped
+}
+
+func instanceUp(state string) bool {
+	switch strings.ToLower(state) {
+	case "stopped", "aborting", "error":
+		return false
+	}
+	return true
+}
+
+// isUp reports whether a listed container is up, by its runtime's words.
+func isUp(c *model.ContainerMatch) bool {
+	switch c.Runtime {
+	case "lxc", "lxd", "incus":
+		return instanceUp(c.State)
+	case "jail":
+		return true // jls lists no others
+	case "container": // Apple's: one being stopped is still up
+		return runningState(c.State) || strings.EqualFold(c.State, "stopping")
+	}
+	return runningState(c.State)
 }
 
 // runningState reports whether a container in state is still up: running,
@@ -164,11 +195,20 @@ func runningState(state string) bool {
 // runtime, stopped ones included, or nothing when witr can't ask it
 // (runtimeAvailable). A variable for tests.
 var listAllRuntimeContainers = func(bin string) []*model.ContainerMatch {
-	if !runtimeAvailable(bin) {
-		return nil
-	}
-	ms, _ := dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
+	ms, _ := keptListing(bin)
 	return ms
+}
+
+// listWithStopped is listAllRuntimeContainers with dockerLikeList's error, for
+// a runtime that refused or didn't answer. A variable for tests.
+var listWithStopped = func(bin string) ([]*model.ContainerMatch, error) {
+	if !runtimeAvailable(bin) {
+		if needsRoot(bin) {
+			return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
+		}
+		return nil, nil
+	}
+	return dockerLikeList(bin, dockerLikeRuntimeLabels[bin], "--all")
 }
 
 // publishesPort reports whether a container's published ports, as `ps` lists
@@ -306,7 +346,7 @@ func resolveContainerName(id, runtime string) string {
 	var cmd *exec.Cmd
 	var prefix string
 
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	switch runtime {
 	case "docker", "podman", "nerdctl":

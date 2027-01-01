@@ -1,0 +1,4 @@
+Error: unknown flag: --all
+
+Did you mean:
+  witr all --tree    explain every running process, or every one that matches

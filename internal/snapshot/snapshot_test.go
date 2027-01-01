@@ -111,7 +111,7 @@ func TestSummarize(t *testing.T) {
 		other,
 		result(shell, nil, initP, sshd, bash),
 	}
-	got := Summarize(results)
+	got := Summarize(results, false)
 	want := []Group{
 		{Type: model.SourceSystemd, Name: "nginx.service", Count: 2, PIDs: []int{800, 801}, WarningPIDs: []int{800}, Commands: []string{"nginx"}},
 		{Type: model.SourceSystemd, Name: "ssh.service", Count: 1, PIDs: []int{900}, WarningPIDs: []int{}, Commands: []string{"sshd"}},
@@ -123,7 +123,7 @@ func TestSummarize(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Summarize:\ngot  %+v\nwant %+v", got, want)
 	}
-	if Summarize(nil) != nil {
+	if Summarize(nil, false) != nil {
 		t.Error("no results should give no groups")
 	}
 }
@@ -136,7 +136,7 @@ func TestTreeMergesAncestries(t *testing.T) {
 		result(systemd("ssh.service"), nil, initP, sshd),
 		result(shell, nil, initP, sshd, bash),
 	}
-	roots := Tree(results)
+	roots := Tree(results, false)
 	if len(roots) != 1 || roots[0].PID != 1 || roots[0].Context {
 		t.Fatalf("want one root, PID 1, matched; got %+v", roots)
 	}
@@ -152,9 +152,45 @@ func TestTreeMergesAncestries(t *testing.T) {
 	}
 }
 
+// A program's sockets on one port are one entry; what it only connects to and
+// closed sockets are none.
+func TestPorts(t *testing.T) {
+	sock := func(port int, protocol, address, state string) model.Socket {
+		return model.Socket{Port: port, Protocol: protocol, Address: address, State: state}
+	}
+	own := sock(80, "TCP", "0.0.0.0", "LISTEN")
+	own.OwnNetwork = true
+	client := sock(40000, "UDP", "10.0.0.1", "OPEN")
+	client.RemotePort = 53
+	a := model.Process{PID: 10, Sockets: []model.Socket{
+		own, sock(443, "TCP6", "::", "LISTEN"), sock(443, "TCP", "0.0.0.0", "LISTEN"), sock(443, "TCP", "10.0.0.1", "ESTABLISHED"), client,
+	}}
+	b := model.Process{PID: 11, Sockets: []model.Socket{sock(443, "TCP", "0.0.0.0", "LISTEN"), sock(53, "UDP", "0.0.0.0", "OPEN"), sock(53, "TCP", "127.0.0.1", "LISTEN")}}
+	want := []model.ListeningPort{
+		{Port: 53, Protocol: "TCP", Addresses: []string{"127.0.0.1"}},
+		{Port: 53, Protocol: "UDP", Addresses: []string{"0.0.0.0"}},
+		{Port: 443, Protocol: "TCP", Addresses: []string{"0.0.0.0", "::"}},
+		{Port: 80, Protocol: "TCP", Addresses: []string{"0.0.0.0"}, OwnNetwork: true},
+	}
+	if got := Ports(a, b); !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+
+	results := []model.Result{result(shell, nil, initP, a), result(shell, nil, initP, b)}
+	if got := Summarize(results, true); len(got) != 1 || !reflect.DeepEqual(got[0].Ports, want) {
+		t.Errorf("the source's ports: %+v", got)
+	}
+	if got := Tree(results, true)[0].Children; !reflect.DeepEqual(got[0].Ports, Ports(a)) || !reflect.DeepEqual(got[1].Ports, Ports(b)) {
+		t.Errorf("each process's ports: %+v, %+v", got[0].Ports, got[1].Ports)
+	}
+	if Summarize(results, false)[0].Ports != nil || Tree(results, false)[0].Children[0].Ports != nil {
+		t.Error("ports only when asked for")
+	}
+}
+
 func TestTreeKeepsAncestorsForContext(t *testing.T) {
 	// Only bash matched: init and sshd are there to connect it.
-	roots := Tree([]model.Result{result(shell, nil, initP, sshd, bash)})
+	roots := Tree([]model.Result{result(shell, nil, initP, sshd, bash)}, false)
 	if len(roots) != 1 || !roots[0].Context || roots[0].Source != nil {
 		t.Fatalf("init should be a context node, got %+v", roots)
 	}
@@ -170,7 +206,7 @@ func TestTreePlacesProcessByItsOwnAnalysis(t *testing.T) {
 	orphan := proc(600, "daemon")
 	orphan.ParentExited, orphan.PPID = true, 450
 	other := result(shell, nil, initP, proc(450, "newcomer"), proc(460, "child"))
-	roots := Tree([]model.Result{result(unknown, nil, orphan), other})
+	roots := Tree([]model.Result{result(unknown, nil, orphan), other}, false)
 
 	var daemon *Node
 	for _, r := range roots {
@@ -189,7 +225,7 @@ func TestTreeNeverLoops(t *testing.T) {
 	roots := Tree([]model.Result{
 		result(shell, nil, a, b),
 		{Process: a, Ancestry: []model.Process{b, a}, Source: shell},
-	})
+	}, false)
 	count := 0
 	var walk func([]*Node)
 	walk = func(ns []*Node) {
@@ -201,5 +237,34 @@ func TestTreeNeverLoops(t *testing.T) {
 	walk(roots)
 	if count != 2 {
 		t.Errorf("each process should appear once, got %d nodes: %+v", count, roots)
+	}
+}
+
+// A process traced through its session's leader hangs under it, past what
+// adopted it.
+func TestTreeSessionLeader(t *testing.T) {
+	sh := model.Process{PID: 50, PPID: 1, Command: "bash"}
+	app := model.Process{PID: 60, PPID: 1, Command: "node", ParentExited: true, SessionLeader: 50}
+	top := model.Process{PID: 1, Command: "init"}
+	roots := Tree([]model.Result{
+		{Process: app, Ancestry: []model.Process{top, sh, app}, Source: model.Source{Type: model.SourceShell, Name: "bash"}},
+	}, false)
+	if len(roots) != 1 || len(roots[0].Children) != 1 || len(roots[0].Children[0].Children) != 1 {
+		t.Fatalf("roots = %+v, want init, bash and node in one line", roots)
+	}
+	if n := roots[0].Children[0].Children[0]; n.PID != 60 || !n.ParentExited || n.PPID != 1 || n.SessionLeader != 50 {
+		t.Errorf("node = %+v, want it orphaned, with PPID 1 and session leader 50", n)
+	}
+}
+
+// launchd has a result for each job whose port it holds.
+func TestTreeOfJobPorts(t *testing.T) {
+	job := func(label string, port int) model.Result {
+		launchd := model.Process{PID: 1, Command: "launchd", Sockets: []model.Socket{{Port: port, Protocol: "TCP", Address: "127.0.0.1", State: "LISTEN"}}}
+		return result(model.Source{Type: model.SourceLaunchd, Name: label}, nil, launchd)
+	}
+	roots := Tree([]model.Result{job("com.openssh.sshd", 22), job("com.apple.ftp-proxy", 8021), job("com.apple.ftp-proxy", 8022)}, true)
+	if len(roots) != 1 || roots[0].Source.Name != "com.openssh.sshd, com.apple.ftp-proxy" || len(roots[0].Ports) != 3 {
+		t.Errorf("got %+v of %+v", roots[0], roots[0].Source)
 	}
 }

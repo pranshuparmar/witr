@@ -11,7 +11,7 @@
   --line-2: #cdd7e3;
   --text: #1c2530;
   --text-dim: #566473;
-  --text-faint: #8996a6;
+  --text-faint: #5f6c7b;
   --accent: #1f7a3f;
   --accent-2: #0a8f9c;
   --accent-3: #8250df;
@@ -28,18 +28,18 @@
   --a-cyan: #0a8f9c;
   --a-magenta: #8250df;
   --a-dim: #6a7683;
-  --a-dimyellow: #9a6b00;
+  --a-yellow: #9a6b00;
 }
 
 /* Dark palette — applied only when the user picks it with the theme toggle. */
 :root[data-theme="dark"] {
   --bg: #0a0e14; --bg-2: #0e131b; --panel: #0f151d; --panel-2: #131b25;
   --line: #1e2a38; --line-2: #26364a;
-  --text: #c9d4e0; --text-dim: #8b98a8; --text-faint: #5c6b7d;
+  --text: #c9d4e0; --text-dim: #8b98a8; --text-faint: #7a8a9d;
   --accent: #7ee787; --accent-2: #56d4dd; --accent-3: #d2a8ff;
   --warn: #e3b341; --danger: #ff7b72;
   --a-red: #ff7b72; --a-green: #7ee787; --a-blue: #79c0ff; --a-cyan: #56d4dd;
-  --a-magenta: #d2a8ff; --a-dim: #7d8b9c; --a-dimyellow: #e3b341;
+  --a-magenta: #d2a8ff; --a-dim: #7d8b9c; --a-yellow: #e3b341;
 }
 
 * { box-sizing: border-box; }
@@ -250,13 +250,14 @@ a.brand-mark:hover { text-decoration: underline; }
 .typing-row { white-space: pre-wrap; }
 
 /* ANSI colour classes. */
+.a-bold { font-weight: 700; }
 .a-red { color: var(--a-red); }
 .a-green { color: var(--a-green); }
 .a-blue { color: var(--a-blue); }
 .a-cyan { color: var(--a-cyan); }
 .a-magenta { color: var(--a-magenta); }
 .a-dim { color: var(--a-dim); }
-.a-dimyellow { color: var(--a-dimyellow); }
+.a-yellow { color: var(--a-yellow); }
 
 /* welcome + learned blocks */
 .welcome { border-left: 2px solid var(--accent); padding: 2px 0 8px 14px; margin-bottom: 6px; white-space: normal; }
@@ -275,7 +276,7 @@ a.brand-mark:hover { text-decoration: underline; }
 .learned code { font-family: var(--mono); color: var(--accent-2); }
 .learned b { color: var(--text); }
 .learned-badge { color: var(--accent); font-weight: 600; margin-right: 4px; }
-.learned-badge.a-dimyellow { color: var(--warn); }
+.learned-badge.a-yellow { color: var(--warn); }
 .learned.finale { border-left-color: var(--accent); }
 
 /* ---- cold open ---- */
@@ -541,7 +542,7 @@ a.brand-mark:hover { text-decoration: underline; }
   --t-fg: #1c2530; --t-dim: #6e6e6e; --t-accent: #4338ca; --t-border: #c2c2c2;
   --t-headerdim: #5b616e; --t-conn: #9333ea; --t-target: #15803d; --t-section: #7c3aed;
   --t-error: #c0271d; --t-amber: #9a6700; --t-confirm: #b45309;
-  --t-brandfg: #fafafa; --t-brandbg: #7d56f4; --t-green: #22aa22;
+  --t-brandfg: #fafafa; --t-brandbg: #7d56f4; --t-green: #008700;
   --t-selfg: #ffffaf; --t-selbg: #5f00d7; --t-idle: #767676;
   --t-surface: #ffffff; --t-surface-2: #f4f7fa;
   width: min(1140px, 100%); height: min(650px, 87vh); display: flex; flex-direction: column;
@@ -550,7 +551,7 @@ a.brand-mark:hover { text-decoration: underline; }
   font-size: 12.5px; line-height: 1.5; color: var(--t-fg); padding: 8px 10px;
 }
 :root[data-theme="dark"] .tui-window {
-  --t-fg: #cdd3de; --t-dim: #767676; --t-accent: #8b8bea; --t-border: #585858;
+  --t-fg: #cdd3de; --t-dim: #808080; --t-accent: #8b8bea; --t-border: #585858;
   --t-headerdim: #bcbcbc; --t-conn: #d787ff; --t-target: #4be24b; --t-section: #af87ff;
   --t-error: #ff6b6b; --t-amber: #ffdf87; --t-confirm: #ffaf5f;
   --t-surface: #14161d; --t-surface-2: #171a22;
@@ -568,6 +569,7 @@ a.brand-mark:hover { text-decoration: underline; }
 /* status + input lines */
 .tui-status { flex: 0 0 auto; padding-left: 1px; color: var(--t-fg); }
 .tui-status.err { color: var(--t-error); font-weight: 700; }
+.tui-status.done, .tui-foot.done { color: var(--t-target); font-weight: 700; }
 .tui-status.tui-action-target { margin-top: 6px; padding: 0 2px; background: var(--t-selbg); color: var(--t-selfg);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tui-input { flex: 0 0 auto; padding-left: 1px; margin-bottom: 8px; color: var(--t-fg); min-height: 1.5em; }
@@ -603,6 +605,7 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui-r.t-attached { grid-template-columns: 72px 110px 96px minmax(120px, 1fr); }
 .tui-r.t-containers { grid-template-columns: 112px 168px 78px 200px 150px 150px minmax(150px, 1fr); }
 .tui-r.t-locks { grid-template-columns: 66px 150px 90px 84px 1fr; }
+.tui-r.t-down { grid-template-columns: 100px 210px 90px 90px minmax(240px, 1fr); }
 .tui-num { text-align: right; }
 .tui-empty { color: var(--t-dim); padding: 12px 2px; }
 /* side pane (ancestry tree) */
@@ -620,6 +623,10 @@ a.brand-mark:hover { text-decoration: underline; }
 /* detail panes: witr output + env */
 .tui-body-scroll { flex: 1 1 auto; overflow: auto; padding-right: 6px; }
 .tui-body-scroll pre { margin: 0; font: inherit; white-space: pre-wrap; word-break: break-all; }
+/* the help: keys, and what they do */
+.tui-help-group + .tui-help-group { margin-top: 1lh; }
+.tui-help-row { display: grid; grid-template-columns: 16ch 1fr; gap: 1ch; padding-left: 2ch; }
+.tui-key { color: var(--t-accent); }
 /* footer */
 .tui-note { flex: 0 0 auto; margin-top: 6px; padding: 0 2px; color: var(--t-dim); }
 .tui-foot { flex: 0 0 auto; border-top: 1px solid var(--t-border); margin-top: 8px; padding: 6px 2px 0;
@@ -636,15 +643,13 @@ a.brand-mark:hover { text-decoration: underline; }
 .tui .a-blue { color: #1f6feb; }
 .tui .a-cyan { color: #0a8f9c; }
 .tui .a-magenta { color: #8250df; }
-.tui .a-dim { color: #6a7683; }
-.tui .a-dimyellow { color: #9a6b00; }
+.tui .a-yellow { color: #9a6b00; }
 :root[data-theme="dark"] .tui .a-red { color: #ff7b72; }
 :root[data-theme="dark"] .tui .a-green { color: #7ee787; }
 :root[data-theme="dark"] .tui .a-blue { color: #79c0ff; }
 :root[data-theme="dark"] .tui .a-cyan { color: #56d4dd; }
 :root[data-theme="dark"] .tui .a-magenta { color: #d2a8ff; }
-:root[data-theme="dark"] .tui .a-dim { color: #8b98a8; }
-:root[data-theme="dark"] .tui .a-dimyellow { color: #e3b341; }
+:root[data-theme="dark"] .tui .a-yellow { color: #e3b341; }
 
 /* ---- responsive ---- */
 /* Medium and below: single column. Incident on top, terminal below; the process
@@ -695,9 +700,11 @@ a.brand-mark:hover { text-decoration: underline; }
 }
 
 /* ---- language picker ----
-   A button showing the current language's code, with the native list laid
+   A button showing the current language's code, with a real <select> laid
    invisibly over it: clicking anywhere on it opens the list, and keyboards
-   and screen readers get a real <select>. On phones the menu shows the name. */
+   and screen readers get what they know. On phones the menu shows the name.
+   Browsers that let a page style the list (base-select) draw it as the page's
+   other popups; the rest show their own list in the page's colors. */
 .lang-pick { position: relative; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .lang-pick .lang-name { display: none; }
 .lang-pick select {
@@ -705,6 +712,20 @@ a.brand-mark:hover { text-decoration: underline; }
   cursor: pointer; border: 0; font-size: 16px; appearance: none;
 }
 .lang-pick:focus-within { border-color: var(--accent); }
+.lang-pick option { background-color: var(--panel); color: var(--text); font-size: 14px; }
+@supports (appearance: base-select) {
+  .lang-pick select, .lang-pick ::picker(select) { appearance: base-select; }
+  .lang-pick ::picker(select) {
+    position-area: block-end span-inline-start; position-try-fallbacks: block-start span-inline-start;
+    margin-block: 6px; padding: 6px; scrollbar-width: thin;
+    background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px;
+    box-shadow: 0 18px 50px -12px rgba(0,0,0,0.35); font-family: var(--sans);
+  }
+  .lang-pick option { display: flex; align-items: center; gap: 8px; min-height: 0; padding-block: 6px; padding-inline: 8px 12px; border-radius: 7px; background: none; font-size: 13px; line-height: 20px; }
+  .lang-pick option::checkmark { width: 1em; color: var(--accent); }
+  .lang-pick option:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--accent) 14%, transparent); outline: none; }
+  .lang-pick option:checked { font-weight: 600; }
+}
 @media (max-width: 720px) {
   .lang-pick .lang-code { display: none; }
   .lang-pick .lang-name { display: inline; }

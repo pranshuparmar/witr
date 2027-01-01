@@ -1,0 +1,46 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/all-summary.json",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
+  "Hostname": "webbox",
+  "Version": "v0.6.0",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
+  "Total": 26,
+  "Filters": {
+    "Names": [
+      "ngnix"
+    ],
+    "Ports": [
+      40141
+    ]
+  },
+  "Sources": [],
+  "Errors": [
+    {
+      "Target": {
+        "Type": "name",
+        "Value": "ngnix"
+      },
+      "Error": "no running process or service named \"ngnix\"",
+      "Suggestions": [
+        {
+          "Args": [
+            "all",
+            "nginx",
+            "--port",
+            "40141",
+            "--summary",
+            "--json"
+          ],
+          "Reason": "3 processes have that name"
+        }
+      ]
+    },
+    {
+      "Target": {
+        "Type": "port",
+        "Value": "40141"
+      },
+      "Error": "no process listening on port 40141"
+    }
+  ]
+}

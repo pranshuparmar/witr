@@ -55,6 +55,121 @@ type serviceTable struct {
 	byPID   map[int]string    // running service PID → its serviceLabel
 	display map[string]string // lower-cased service name → display name
 	shared  map[int]bool      // PIDs that run more than one service
+	running map[string][]int  // lower-cased service or display name → PIDs of the running services with it
+	names   []string          // the names in running, as Windows writes them
+	stopped []StoppedService
+}
+
+// installedService is a service as the Service Control Manager lists it, with
+// PID 0 when it isn't running.
+type installedService struct {
+	name, display string
+	pid           int
+}
+
+func newServiceTable(services []installedService) *serviceTable {
+	t := &serviceTable{
+		byPID: make(map[int]string, len(services)), display: make(map[string]string, len(services)),
+		shared: map[int]bool{}, running: make(map[string][]int, len(services)),
+	}
+	hosted, shown := make(map[int][]string), make(map[string][]int)
+	for _, s := range services {
+		t.display[strings.ToLower(s.name)] = s.display
+		if s.pid == 0 {
+			continue
+		}
+		hosted[s.pid] = append(hosted[s.pid], s.name)
+		t.running[strings.ToLower(s.name)] = []int{s.pid}
+		t.names = append(t.names, s.name)
+		if s.display != "" && !strings.EqualFold(s.display, s.name) {
+			t.names = append(t.names, s.display)
+		}
+		// Windows lets several services have one display name.
+		if display := strings.ToLower(s.display); display != "" && !slices.Contains(shown[display], s.pid) {
+			shown[display] = append(shown[display], s.pid)
+		}
+	}
+	for display, pids := range shown {
+		if _, own := t.display[display]; !own { // a service's own name comes first, running or not
+			slices.Sort(pids)
+			t.running[display] = pids
+		}
+	}
+	for pid, names := range hosted {
+		t.byPID[pid] = serviceLabel(names)
+		t.shared[pid] = len(names) > 1
+	}
+	return t
+}
+
+// StoppedService is an installed service that isn't running, with how its
+// last run ended: ExitCode is a Windows error, or for 1066 the service's own
+// code in ServiceCode.
+type StoppedService struct {
+	Name, Display         string
+	ExitCode, ServiceCode uint32
+
+	// From its configuration in the registry.
+	Start       int // 2 automatic, 3 on demand, 4 disabled
+	Delayed     bool
+	Triggered   bool // something else than the system's start starts it
+	ImagePath   string
+	Account     string
+	Description string
+}
+
+// IdleServices lists the installed services that aren't running, without
+// their configuration.
+func IdleServices() []StoppedService {
+	t, err := scanServices()
+	if err != nil {
+		return nil
+	}
+	return slices.Clone(t.stopped)
+}
+
+// StoppedServices is IdleServices with their configuration.
+func StoppedServices() []StoppedService {
+	out := IdleServices()
+	for i := range out {
+		out[i].configure()
+	}
+	return out
+}
+
+// ConfiguredService is the configuration of the service called name, which may
+// be running.
+func ConfiguredService(name string) StoppedService {
+	s := StoppedService{Name: name}
+	s.configure()
+	return s
+}
+
+func (s *StoppedService) configure() {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\`+s.Name, registry.QUERY_VALUE|registry.ENUMERATE_SUB_KEYS)
+	if err != nil {
+		return
+	}
+	defer func() { _ = k.Close() }()
+	if v, _, err := k.GetIntegerValue("Start"); err == nil {
+		s.Start = int(v)
+	}
+	if v, _, err := k.GetIntegerValue("DelayedAutostart"); err == nil {
+		s.Delayed = v != 0
+	}
+	if v, _, err := k.GetStringValue("ImagePath"); err == nil {
+		if s.ImagePath, err = registry.ExpandString(v); err != nil {
+			s.ImagePath = v
+		}
+	}
+	s.Account, _, _ = k.GetStringValue("ObjectName")
+	if v, _, err := k.GetStringValue("Description"); err == nil && !strings.HasPrefix(v, "@") {
+		s.Description = v
+	}
+	if t, err := registry.OpenKey(k, "TriggerInfo", registry.QUERY_VALUE); err == nil {
+		s.Triggered = true
+		_ = t.Close()
+	}
 }
 
 var (
@@ -84,13 +199,32 @@ func ServiceDisplayName(name string) string {
 	return t.display[strings.ToLower(name)]
 }
 
+// ServicePIDs returns the process of the running service of that name, or
+// those of the services with that name in the Services console, in any case.
+func ServicePIDs(name string) []int {
+	t, err := scanServices()
+	if err != nil {
+		return nil
+	}
+	return t.running[strings.ToLower(name)]
+}
+
+// RunningServiceNames are the names that ServicePIDs knows.
+func RunningServiceNames() []string {
+	t, err := scanServices()
+	if err != nil {
+		return nil
+	}
+	return t.names
+}
+
 // scanServices lists the installed Windows services. Cached so an ancestry
 // walk pays one SCM scan, not N.
 func scanServices() (*serviceTable, error) {
 	serviceMapCacheMu.Lock()
 	defer serviceMapCacheMu.Unlock()
 
-	if serviceMapCache != nil && batch.Fresh(time.Since(serviceMapCacheTime), serviceMapCacheTTL) {
+	if serviceMapCache != nil && batch.Fresh(serviceMapCacheTime, serviceMapCacheTTL) {
 		return serviceMapCache, nil
 	}
 
@@ -100,70 +234,75 @@ func scanServices() (*serviceTable, error) {
 	}
 	defer procCloseServiceHandle.Call(scm)
 
-	// First call with a zero buffer probes for the required size.
-	var bytesNeeded, count, resume uint32
-	procEnumServicesStatusExW.Call(
-		scm,
-		uintptr(scEnumProcessInfo),
-		uintptr(serviceWin32),
-		uintptr(serviceStateAll),
-		0, 0,
-		uintptr(unsafe.Pointer(&bytesNeeded)),
-		uintptr(unsafe.Pointer(&count)),
-		uintptr(unsafe.Pointer(&resume)),
-		0,
-	)
-	if bytesNeeded == 0 {
-		serviceMapCache = &serviceTable{byPID: map[int]string{}, display: map[string]string{}, shared: map[int]bool{}}
+	buf, count, err := growing(func(buf []byte) (count, more uint32, err error) {
+		var at *byte
+		if len(buf) > 0 {
+			at = &buf[0]
+		}
+		var resume uint32
+		ret, _, callErr := procEnumServicesStatusExW.Call(
+			scm,
+			uintptr(scEnumProcessInfo),
+			uintptr(serviceWin32),
+			uintptr(serviceStateAll),
+			uintptr(unsafe.Pointer(at)),
+			uintptr(len(buf)),
+			uintptr(unsafe.Pointer(&more)),
+			uintptr(unsafe.Pointer(&count)),
+			uintptr(unsafe.Pointer(&resume)),
+			0,
+		)
+		if ret != 0 {
+			return count, 0, nil
+		}
+		return 0, more, callErr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("EnumServicesStatusEx: %w", err)
+	}
+	if count == 0 {
+		serviceMapCache = newServiceTable(nil)
 		serviceMapCacheTime = time.Now()
 		return serviceMapCache, nil
 	}
 
-	buf := make([]byte, bytesNeeded)
-	count = 0
-	resume = 0
-	ret, _, callErr := procEnumServicesStatusExW.Call(
-		scm,
-		uintptr(scEnumProcessInfo),
-		uintptr(serviceWin32),
-		uintptr(serviceStateAll),
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(bytesNeeded),
-		uintptr(unsafe.Pointer(&bytesNeeded)),
-		uintptr(unsafe.Pointer(&count)),
-		uintptr(unsafe.Pointer(&resume)),
-		0,
-	)
-	if ret == 0 {
-		return nil, fmt.Errorf("EnumServicesStatusEx: %w", callErr)
-	}
-
-	t := &serviceTable{byPID: make(map[int]string, count), display: make(map[string]string, count), shared: map[int]bool{}}
-	hosted := make(map[int][]string)
+	services := make([]installedService, 0, count)
+	var stopped []StoppedService
 	entrySize := unsafe.Sizeof(enumServiceStatusProcessW{})
 	base := unsafe.Pointer(&buf[0])
 	for i := uintptr(0); i < uintptr(count); i++ {
 		entry := (*enumServiceStatusProcessW)(unsafe.Pointer(uintptr(base) + i*entrySize))
-		name := utf16PtrToString(entry.ServiceName)
-		if name == "" {
-			continue
+		if name := utf16PtrToString(entry.ServiceName); name != "" {
+			services = append(services, installedService{name, utf16PtrToString(entry.DisplayName), int(entry.ServiceStatusProcess.ProcessId)})
+			if st := entry.ServiceStatusProcess; st.CurrentState == uint32(windows.SERVICE_STOPPED) {
+				stopped = append(stopped, StoppedService{Name: name, Display: utf16PtrToString(entry.DisplayName),
+					ExitCode: st.Win32ExitCode, ServiceCode: st.ServiceSpecificExitCode})
+			}
 		}
-		t.display[strings.ToLower(name)] = utf16PtrToString(entry.DisplayName)
-		pid := int(entry.ServiceStatusProcess.ProcessId)
-		if pid == 0 {
-			// Service registered but not currently running.
-			continue
-		}
-		hosted[pid] = append(hosted[pid], name)
-	}
-	for pid, names := range hosted {
-		t.byPID[pid] = serviceLabel(names)
-		t.shared[pid] = len(names) > 1
 	}
 
+	t := newServiceTable(services)
+	t.stopped = stopped
 	serviceMapCache = t
 	serviceMapCacheTime = time.Now()
 	return t, nil
+}
+
+// growing calls list with no buffer, and then with one large enough for what
+// list says it has more of, until everything fits: services can be installed
+// between two calls.
+func growing(list func(buf []byte) (count, more uint32, err error)) (buf []byte, count uint32, err error) {
+	for range 5 {
+		var more uint32
+		if count, more, err = list(buf); err == nil {
+			return buf, count, nil
+		}
+		if more == 0 || !errors.Is(err, windows.ERROR_MORE_DATA) {
+			return nil, 0, err
+		}
+		buf = make([]byte, len(buf)+int(more))
+	}
+	return nil, 0, err
 }
 
 // serviceLabel names the services a host process runs: its only one, or for

@@ -1,0 +1,8 @@
+no running process or service named "download"
+
+1 process mentions it on its command line:
+  systemd (pid 1) → unattended-upgr (pid 33871)
+    …n/python3 /usr/bin/unattended-upgrade --download-only
+
+If that's what you mean, run:
+  witr --pid 33871

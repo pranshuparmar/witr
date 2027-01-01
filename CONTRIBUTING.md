@@ -34,7 +34,7 @@ go build -o witr ./cmd/witr
 ./witr --help  # quick smoke test
 ```
 
-- `witr --version` reports the version in `internal/version/VERSION`; release builds add the commit and build date through `-ldflags`.
+- `witr --version` reports the version in `internal/version/VERSION`, with the commit you built and its time, which Go takes from the git checkout. Release builds set them through `-ldflags`.
 - The resulting `witr` binary lands in the repo root.
 
 ## Code of Conduct
@@ -43,7 +43,7 @@ This project and everyone participating in it is governed by the [witr Code of C
 
 ## I Have a Question
 
-> If you want to ask a question, we assume that you have read the available [documentation](README.md) and its [details](docs/reference.md).
+> If you want to ask a question, we assume that you have read the available [documentation](README.md) and its details ([installing](docs/install.md), [everything else](docs/reference.md)).
 
 Before you ask a question, it is best to search for existing [Issues](https://github.com/pranshuparmar/witr/issues) that might help you. In case you have found a suitable issue and still need clarification, you can write your question in this issue. It is also advisable to search the internet for answers first.
 
@@ -87,7 +87,14 @@ Enhancement suggestions are tracked as [GitHub issues](https://github.com/pransh
 
 1. Fork the repository.
 2. Clone your fork: `git clone https://github.com/YOUR_USERNAME/witr.git`
-3. Create a feature branch: `git checkout -b feature/your-feature-name`
+3. Create a feature branch from `staging`, which pull requests go to. A fork usually has only `main`, so take it from this repository:
+
+   ```bash
+   cd witr
+   git remote add upstream https://github.com/pranshuparmar/witr.git
+   git fetch upstream
+   git checkout -b feature/your-feature-name upstream/staging
+   ```
 
 Dependencies are vendored in `vendor/`, so there is nothing to download.
 
@@ -101,15 +108,17 @@ Dependencies are vendored in `vendor/`, so there is nothing to download.
 - Fixing or adding something in a platform file (`_linux.go`)? Check its `_darwin.go`, `_freebsd.go` and `_windows.go` counterparts for the same gap. Each platform reads processes differently, but features should match.
 - Many features exist twice: once for the CLI (`internal/target`, `internal/output`) and once for the TUI (`internal/tui`, `internal/proc`). Update both.
 - Don't add symlinks: Git for Windows checks them out as plain text files, and CI rejects them.
-- Changing flags, JSON fields or exit codes? Update the README, its details in `docs/reference.md` and the agent skill (`plugins/witr/skills/witr/SKILL.md`) too, and regenerate the man pages and CLI reference in `docs/cli` with `make docs`. The exit-code tables in those pages are kept by hand in `internal/tools/docgen/main.go`: update them with the README's. On every push to main, CI regenerates `docs/cli` and copies `llms.txt` to `docs/llms.txt`.
-- A version bump edits four files: `internal/version/VERSION`, the root `VERSION`, the plugin's `version` in `plugins/witr/.claude-plugin/plugin.json` (tests fail until these three match) and the playground's `WITR_VERSION_FALLBACK` in `docs/js/shell.js`, which no test checks.
+- Changing flags, JSON fields or exit codes? Update the README, its details in `docs/reference.md` and the agent skill (`plugins/witr/skills/witr/SKILL.md`, copied to `internal/skill/SKILL.md`, which `witr skill` prints; a test fails until they match) too, and regenerate the man pages and CLI reference in `docs/cli` with `make docs`. The exit-code tables in those pages are kept by hand in `internal/tools/docgen/main.go`: update them with the README's. On every push to main, CI regenerates `docs/cli` and copies `llms.txt` to `docs/llms.txt`.
+- A version bump edits `internal/version/VERSION`, the root `VERSION`, the plugin's `version` in `plugins/witr/.claude-plugin/plugin.json`, the version that the agent skill says it describes, in both copies (tests fail until these match). No test checks the other two: the playground's `WITR_VERSION_FALLBACK` in `docs/js/shell.js` and, for a new minor version, the supported versions in `SECURITY.md`.
 - Changing what witr prints (`internal/output`)? Mirror it in the playground engine (`docs/js/engine.js`), regenerate its fixtures with `go run -tags fixtures ./docs/fixtures/gen` and check them with `node docs/scripts/check-fixtures.mjs`; CI does the same.
-- Adding a `--json` field? Record it with `go test ./internal/app -run TestJSONContract -update` and commit the updated golden file. Renaming, removing or retyping a field breaks the JSON contract.
+- Changing how the report or the dashboard looks? The README's pictures are witr's real output: draw them again with `node docs/scripts/readme-images/draw.mjs`. CI doesn't check them.
+- Adding a `--json` field? Give it a comment that says what it means to someone reading the output, run `make schema` and commit what it changes: the comment becomes the field's description in the published schemas (`docs/schema`), and a test's list of all fields is updated. Renaming, removing or retyping a field, or renaming a `Type` value, breaks the JSON contract: `make schema` refuses it, and CI compares the schemas with the last release's.
+- A new filter of `witr all`, or a new kind of target? Offer it in `witr mcp` too (`internal/app/mcp.go`). Its tools' names, arguments and outcomes are a contract, like the JSON.
 - Changing dependencies? Run `go mod tidy && go mod vendor`; CI checks that `vendor/` is in sync.
 
 #### Pull Request Process
 
-1. **Rebase on `staging`**: Ensure your branch is up to date with the `staging` branch.
+1. **Rebase on `staging`**: Ensure your branch is up to date with this repository's `staging` branch (`git fetch upstream && git rebase upstream/staging`).
 2. **Open a PR**: Open a PR against the `staging` branch, not `main`. Its title must follow [Conventional Commits](#commit-messages) (CI checks it), since it becomes the commit message.
 3. **Use the Template**: Fill out the PR template completely.
 4. **Review**: Wait for a maintainer to review your PR. Address any feedback promptly.

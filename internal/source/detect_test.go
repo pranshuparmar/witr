@@ -369,16 +369,65 @@ func TestInheritedSandboxVariables(t *testing.T) {
 	}
 }
 
-// Unix shells count with or without ".exe" (Git Bash's bash.exe), Windows'
-// own only with it, so a program named cmd or explorer elsewhere isn't one.
+// Shells that run on Unix count with or without ".exe" (Git Bash's bash.exe),
+// Windows' own only with it, so a program named cmd or explorer elsewhere
+// isn't one.
 func TestIsShellExe(t *testing.T) {
 	for name, want := range map[string]bool{
 		"bash": true, "bash.exe": true, "zsh.exe": true, "sh.exe": true,
+		"mksh": true, "nu": true, "nu.exe": true, "elvish": true, "xonsh": true, "pwsh": true, "pwsh.exe": true,
 		"cmd.exe": true, "powershell.exe": true, "explorer.exe": true,
 		"cmd": false, "explorer": false, "python.exe": false, "bashful.exe": false,
 	} {
 		if got := isShell(name); got != want {
 			t.Errorf("isShell(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// What a user starts from any of the shells is that shell's, not the
+// terminal's or the desktop's above it.
+func TestDetectShellNearest(t *testing.T) {
+	for _, shell := range []string{"bash", "mksh", "nu", "nu.exe", "elvish", "xonsh", "pwsh"} {
+		chain := []model.Process{
+			{PID: 100, Command: "explorer.exe"},
+			{PID: 200, PPID: 100, Command: "alacritty.exe"},
+			{PID: 300, PPID: 200, Command: shell},
+			{PID: 400, PPID: 300, Command: "caddy"},
+		}
+		if src := detectShell(chain); src == nil || src.Name != shell || src.Label != "" {
+			t.Errorf("started from %s: got %+v, want the shell %s", shell, src, shell)
+		}
+	}
+}
+
+// Xonsh runs as Python where a script's process isn't named after the script,
+// and is the shell there too. Another Python script stays a script, though it
+// has a file of that name as an argument.
+func TestDetectXonshRunByPython(t *testing.T) {
+	for _, tc := range []struct{ command, cmdline, name, label string }{
+		{"python3.12", "/usr/local/bin/python3.12 /usr/local/bin/xonsh", "xonsh", ""},
+		{"python3.12", "/usr/local/bin/python3.12 -u /usr/local/bin/xonsh --no-rc", "xonsh", ""},
+		{"Python", "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python /Users/me/venv/bin/xonsh --no-rc", "xonsh", ""},
+		{"python.exe", "python.exe xonsh.exe", "xonsh", ""},
+		{"python3", "python3 -m xonsh", "xonsh", ""},
+		{"Python", "xonsh --no-rc", "xonsh", ""},                           // Homebrew's, which renames itself
+		{"xonsh --no-rc -", "xonsh --no-rc -c caddy", "xonsh", ""},         // the same on Linux
+		{"python3.12", "python3: xonsh --no-rc (python3.12)", "xonsh", ""}, // and on FreeBSD
+		{"vim", "vim xonsh", "vim", "editor"},
+		{"python3", "python3 /srv/app.py /usr/bin/xonsh", "python3", "script"},
+		{"python3", "python3", "python3", "script"},
+	} {
+		chain := []model.Process{
+			{PID: 200, Command: "alacritty"},
+			{PID: 300, PPID: 200, Command: tc.command, Cmdline: tc.cmdline},
+			{PID: 400, PPID: 300, Command: "caddy"},
+		}
+		if src := detectShell(chain); src == nil || src.Name != tc.name || src.Label != tc.label {
+			t.Errorf("started from %s: got %+v, want %s %q", tc.cmdline, src, tc.name, tc.label)
+		}
+		if got := shellName(chain[1]); (got != "") != (tc.label == "") {
+			t.Errorf("shellName(%s) = %q", tc.cmdline, got)
 		}
 	}
 }

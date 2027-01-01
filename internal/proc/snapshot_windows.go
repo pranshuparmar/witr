@@ -19,6 +19,10 @@ type processSnapshot struct {
 	// Started is the process's start time, which the system lists whatever
 	// witr's rights to the process.
 	Started time.Time
+	// Memory is its working set and CPU the CPU time it has used, listed for
+	// every process too.
+	Memory uint64
+	CPU    time.Duration
 	// Session is the session the process runs in: 0 for services and what
 	// they start, where nobody can log in, then one for each login.
 	Session int
@@ -56,7 +60,7 @@ func enumerateProcesses() ([]processSnapshot, error) {
 func cachedSystemProcesses() (*systemProcesses, error) {
 	snapshotCacheMu.Lock()
 	defer snapshotCacheMu.Unlock()
-	if snapshotCache != nil && batch.Fresh(time.Since(snapshotCacheTime), snapshotCacheTTL) {
+	if snapshotCache != nil && batch.Fresh(snapshotCacheTime, snapshotCacheTTL) {
 		return snapshotCache, nil
 	}
 	s, err := readSystemProcesses()
@@ -91,6 +95,8 @@ func readSystemProcesses() (*systemProcesses, error) {
 			Exe:     name,
 			Threads: int(p.NumberOfThreads),
 			Started: filetimeToTime(p.CreateTime),
+			Memory:  uint64(p.WorkingSetSize),
+			CPU:     time.Duration(p.UserTime+p.KernelTime) * 100, // in units of 100 ns
 			Session: int(p.SessionID),
 		})
 		if n := suspendedThreads(buf[off:], p.NumberOfThreads); n > 0 {

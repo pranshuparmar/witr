@@ -3,13 +3,10 @@
 package proc
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
 
-	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -58,7 +55,7 @@ func TestParseSockstatAddr(t *testing.T) {
 
 // Connections accepted on one port stay separate and keep their remote end;
 // a listener has none.
-func TestParseSockstatOutputRemote(t *testing.T) {
+func TestSockstatRowsRemote(t *testing.T) {
 	out := `USER     COMMAND    PID   FD PROTO  LOCAL ADDRESS         FOREIGN ADDRESS
 www      nginx      812   6  tcp4   *:80                  *:*
 www      nginx      812   7  tcp4   10.0.0.5:80           10.0.0.9:51000
@@ -66,7 +63,9 @@ www      nginx      812   8  tcp4   10.0.0.5:80           10.0.0.9:51002
 www      nginx      812   9  tcp4   10.0.0.5:41000        10.0.0.20:5432
 `
 	sockets := map[string]model.Socket{}
-	parseSockstatOutput(out, sockets)
+	for _, r := range parseSockstatText(out) {
+		addSockstatRow(r, sockets)
+	}
 	if len(sockets) != 4 {
 		t.Fatalf("parsed %d sockets, want 4: %+v", len(sockets), sockets)
 	}
@@ -111,19 +110,7 @@ done
 // The open ports are TCP and UDP sockets, as on every platform: an SCTP
 // socket isn't listed as UNKNOWN, nor a UDP-Lite one as UDP.
 func TestListOpenPortsTCPAndUDPOnly(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sockstat")
-	if err := os.WriteFile(path, []byte(fakeSockstat), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	old, had := sysbin.Locations["sockstat"]
-	sysbin.Locations["sockstat"] = path
-	t.Cleanup(func() {
-		if had {
-			sysbin.Locations["sockstat"] = old
-		} else {
-			delete(sysbin.Locations, "sockstat")
-		}
-	})
+	fakeTool(t, "sockstat", fakeSockstat)
 
 	ports, err := ListOpenPorts()
 	if err != nil {

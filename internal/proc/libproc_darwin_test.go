@@ -3,13 +3,20 @@
 package proc
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 func TestReadDarwinIO(t *testing.T) {
@@ -284,4 +291,163 @@ func TestListProcessSnapshotNamesExecutable(t *testing.T) {
 		}
 	}
 	t.Errorf("pid %d not in the snapshot", cmd.Process.Pid)
+}
+
+// The mode is that of the file the process runs, whatever became of its path: a
+// session of an sshd that an update has replaced is still one.
+func TestExeMode(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		mode   fs.FileMode
+		change func(bin string) error
+	}{
+		{"as it was", 0o755, func(string) error { return nil }},
+		{"setuid", 0o755 | fs.ModeSetuid, func(string) error { return nil }},
+		{"replaced", 0o711, func(bin string) error {
+			copyExecutable(t, os.Args[0], bin+".new")
+			return os.Rename(bin+".new", bin)
+		}},
+		{"deleted", 0o711 | fs.ModeSetuid, os.Remove},
+		{"its folder gone", 0o711, func(bin string) error { return os.RemoveAll(filepath.Dir(bin)) }},
+	} {
+		bin := filepath.Join(t.TempDir(), "v1", "prog")
+		if err := os.Mkdir(filepath.Dir(bin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		copyExecutable(t, os.Args[0], bin)
+		if err := os.Chmod(bin, tt.mode); err != nil {
+			t.Fatal(err)
+		}
+		pid, end := startCopy(t, bin)
+		if err := tt.change(bin); err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+		if mode, err := ExeMode(pid); err != nil || mode != tt.mode {
+			t.Errorf("%s: ExeMode = %v, %v; want %v", tt.name, mode, err, tt.mode)
+		}
+		end()
+		if _, err := ExeMode(pid); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: ExeMode once it exited: %v", tt.name, err)
+		}
+	}
+	if os.Geteuid() != 0 {
+		if _, err := ExeMode(1); !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("launchd's, without root: %v", err)
+		}
+	} else if mode, err := ExeMode(1); err != nil || mode&0o111 == 0 {
+		t.Errorf("launchd's, as root: %v, %v", mode, err)
+	}
+}
+
+// startCopy runs bin, a copy of the test binary, until end is called.
+func startCopy(t *testing.T, bin string) (pid int, end func()) {
+	t.Helper()
+	cmd := exec.Command(bin, "-test.run=^TestCopyHelper$")
+	cmd.Env = append(os.Environ(), "WITR_COPY_HELPER=1")
+	cmd.Dir = "/"
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	end = func() {
+		_ = stdin.Close()
+		_ = cmd.Wait()
+	}
+	if line, _ := bufio.NewReader(stdout).ReadString('\n'); line != "ready\n" {
+		end()
+		t.Fatalf("%s didn't start: %q", bin, line)
+	}
+	return cmd.Process.Pid, end
+}
+
+func TestCopyHelper(*testing.T) {
+	if os.Getenv("WITR_COPY_HELPER") == "" {
+		return
+	}
+	fmt.Println("ready")
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// A program whose file was deleted keeps its name, whatever is in it, and is
+// marked, alone as in a run over many processes.
+func TestReadProcessDeletedExecutable(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	want := map[int]string{}
+	for i, name := range []string{"plain", "made again", "folder gone", "tab\tbed", "esc\x1b[31m", `back\bslash`, `hex\x41`, "caret^A", "日本 é"} {
+		dir := filepath.Join(base, strconv.Itoa(i))
+		bin := filepath.Join(dir, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		copyExecutable(t, os.Args[0], bin)
+		pid, end := startCopy(t, bin)
+		t.Cleanup(end)
+		if p, err := ReadProcess(pid); err != nil || p.Exe != bin || p.ExeDeleted {
+			t.Errorf("%q, still there: Exe = %q, ExeDeleted = %v, %v", name, p.Exe, p.ExeDeleted, err)
+		}
+		remove := os.Remove
+		if name == "folder gone" {
+			remove = func(string) error { return os.RemoveAll(dir) }
+		}
+		if err := remove(bin); err != nil {
+			t.Fatal(err)
+		}
+		if name == "made again" {
+			copyExecutable(t, os.Args[0], bin)
+		}
+		pids, want[pid] = append(pids, pid), bin
+	}
+	check := func(how string) {
+		for _, pid := range pids {
+			if p, err := ReadProcess(pid); err != nil || p.Exe != want[pid] || !p.ExeDeleted || p.Command != filepath.Base(want[pid]) {
+				t.Errorf("%s: %q: Exe = %q, ExeDeleted = %v, Command = %q, %v", how, want[pid], p.Exe, p.ExeDeleted, p.Command, err)
+			}
+		}
+	}
+	check("alone")
+	defer batch.Begin()()
+	Prefetch(pids, false)
+	check("in a run")
+}
+
+// Once the disk that a program is on was ejected by force, the kernel has no
+// name for it. The first one it has is dyld's, which isn't the program.
+func TestReadProcessOnEjectedDisk(t *testing.T) {
+	dir := t.TempDir()
+	image, disk := filepath.Join(dir, "disk.dmg"), filepath.Join(dir, "disk")
+	if err := os.Mkdir(disk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"create", "-quiet", "-size", "40m", "-fs", "HFS+", "-volname", "witr-test", image},
+		{"attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", disk, image},
+	} {
+		if out, err := exec.Command("/usr/bin/hdiutil", args...).CombinedOutput(); err != nil {
+			t.Skipf("no disk image here: %v: %s", err, out)
+		}
+	}
+	eject := func() error { return exec.Command("/usr/bin/hdiutil", "detach", "-quiet", "-force", disk).Run() }
+	t.Cleanup(func() { _ = eject() })
+	bin := filepath.Join(disk, "prog")
+	copyExecutable(t, os.Args[0], bin)
+	pid, end := startCopy(t, bin)
+	_ = syscall.Kill(pid, syscall.SIGSTOP) // or it would look for its own code there, over and over
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL); end() })
+	if err := eject(); err != nil {
+		t.Skip("the disk can't be ejected: ", err)
+	}
+	if p, err := ReadProcess(pid); err != nil || p.Exe != "" || p.ExeDeleted || p.Command != "prog" {
+		t.Errorf("Exe = %q, ExeDeleted = %v, Command = %q, %v; want prog, of no known path", p.Exe, p.ExeDeleted, p.Command, err)
+	}
 }

@@ -31,7 +31,7 @@ const accountQueryTimeout = 5 * time.Second
 
 // accountOutput runs an account tool (getent, id). A variable for tests.
 var accountOutput = func(name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), accountQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), accountQueryTimeout)
 	defer cancel()
 	cmd := CommandContext(ctx, name, args...)
 	// A child of the tool (a wrapper's) can hold the output open after the
@@ -139,7 +139,7 @@ func getentPasswd(key string) (*user.User, error) {
 	passwdMu.Lock()
 	a, ok := passwdAnswers[key]
 	passwdMu.Unlock()
-	if ok && batch.Fresh(time.Since(a.at), accountTTL) {
+	if ok && batch.Fresh(a.at, accountTTL) {
 		return a.u, a.err
 	}
 	u, err := askPasswd(key)

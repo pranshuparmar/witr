@@ -1,0 +1,18 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/short.json",
+  "Target": {
+    "Type": "name",
+    "Value": "postgresql@16"
+  },
+  "Ancestry": [
+    {
+      "PID": 1,
+      "Command": "systemd"
+    },
+    {
+      "PID": 2010,
+      "Command": "postgres"
+    }
+  ],
+  "MatchedBy": "name-word"
+}

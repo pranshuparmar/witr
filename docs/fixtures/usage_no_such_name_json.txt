@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/failure.json",
   "Target": {
     "Type": "name",
     "Value": "zz-witr-fixture-none"

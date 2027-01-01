@@ -1,0 +1,19 @@
+{
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/down.json",
+  "CapturedAt": "2026-12-23T10:52:49.13Z",
+  "Hostname": "webbox",
+  "Version": "v0.6.0",
+  "BootedAt": "2026-12-02T10:52:49.13Z",
+  "Names": [
+    "nginx"
+  ],
+  "Down": [],
+  "Running": [
+    {
+      "PID": 1201,
+      "Command": "nginx",
+      "Cmdline": "nginx: master process /usr/sbin/nginx -g daemon off;",
+      "MatchedBy": "name"
+    }
+  ]
+}

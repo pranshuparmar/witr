@@ -195,7 +195,11 @@ func TestStackStart(t *testing.T) {
 	if own == "" || !strings.Contains(string(stat), " "+own+" ") {
 		t.Errorf("own stack %q isn't in %s", own, stat)
 	}
-	if child := stackStart(c.Process.Pid); child == "" || child == own {
+	child := stackStart(c.Process.Pid)
+	for end := time.Now().Add(5 * time.Second); child == "" && time.Now().Before(end); child = stackStart(c.Process.Pid) {
+		time.Sleep(time.Millisecond) // the kernel is still loading the program
+	}
+	if child == "" || child == own {
 		t.Errorf("a program just run has the stack address %q, its parent %q", child, own)
 	}
 }
@@ -209,5 +213,19 @@ func TestUnixListeners(t *testing.T) {
 `
 	if got := slices.Sorted(maps.Keys(unixListeners(table))); !slices.Equal(got, []string{"23510", "23511"}) {
 		t.Errorf("unixListeners = %v, want the two that accept connections", got)
+	}
+}
+
+// A program without a socket shares none with the others of its name, so
+// nobody is asked for theirs: a hundred shells each ask about the other 99.
+func TestListenerHoldersWithoutSocket(t *testing.T) {
+	c := exec.Command("sleep", "60")
+	if err := c.Start(); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+	gone := 1 << 22 // above the highest PID, so its sockets can't be read
+	if holders, unknown := listenerHolders(model.Process{PID: c.Process.Pid}, []int{gone}); holders != nil || unknown != nil {
+		t.Errorf("holders %v, unknown %v; want none asked", holders, unknown)
 	}
 }

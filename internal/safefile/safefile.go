@@ -7,6 +7,7 @@
 package safefile
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +44,37 @@ func Read(path string, max int64) ([]byte, error) {
 	}
 	if int64(len(data)) > max {
 		return nil, fmt.Errorf("%s: %w", path, ErrTooLarge)
+	}
+	return data, nil
+}
+
+// Tail returns the last max bytes of the regular file at path, from the first
+// whole line on when the file is longer, with the same checks as Read.
+func Tail(path string, max int64) ([]byte, error) {
+	f, err := open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", path, ErrNotRegular)
+	}
+	start := fi.Size() - max
+	if start <= 0 {
+		return io.ReadAll(io.LimitReader(f, max))
+	}
+	data := make([]byte, max)
+	n, err := f.ReadAt(data, start)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	data = data[:n]
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		data = data[i+1:]
 	}
 	return data, nil
 }

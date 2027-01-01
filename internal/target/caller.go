@@ -20,16 +20,19 @@ var launchers = map[string]bool{
 	"xargs": true, "go": true,
 }
 
-// callerChain says which processes a name lookup treats differently. skip
+// CallerChain says which processes a name lookup treats differently. skip
 // holds witr and the launchers directly above it, so `witr bash` run from bash
 // doesn't list that bash. nameOnly holds the rest of witr's ancestry: those
 // match by their own name, but never through a command line that carries
 // witr's arguments (`sudo witr nginx`, `tmux new 'witr nginx'`). So a
 // terminal, tmux, a desktop or PID 1 above them is found like any other
 // process: `witr launchd` finds launchd.
+func CallerChain() (skip, nameOnly map[int]bool) { return callerChain() }
+
+// callerChain is CallerChain.
 func callerChain() (skip, nameOnly map[int]bool) {
 	self := os.Getpid()
-	chain, err := procpkg.ResolveAncestry(self)
+	chain, err := procpkg.CallerAncestry(self)
 	if err != nil {
 		return map[int]bool{self: true}, map[int]bool{}
 	}
@@ -51,16 +54,30 @@ func splitCallerChain(chain []model.Process, self int) (skip, nameOnly map[int]b
 	for i := len(chain) - 1; i >= 0; i-- {
 		p := chain[i]
 		if p.PID == self {
+			launching = !p.ParentExited // what's above it isn't directly above
 			continue
 		}
-		if launching && p.PID != 1 && launchers[programName(p.Command)] {
+		if launching && p.PID != 1 && launches(p) {
 			skip[p.PID] = true
+			launching = !p.ParentExited
 			continue
 		}
 		launching = false
 		nameOnly[p.PID] = true
 	}
 	return skip, nameOnly
+}
+
+// launches reports whether p is one of the launchers. Xonsh is a Python
+// script, which only Linux names a process after, so its command line tells:
+// "python3 /usr/local/bin/xonsh", or "xonsh" alone where it has the
+// setproctitle module, as Homebrew's does.
+func launches(p model.Process) bool {
+	if launchers[programName(p.Command)] {
+		return true
+	}
+	words := splitCmdlineTokens(p.Cmdline)
+	return scriptOf(words) == "xonsh" || firstProgram(words) == "xonsh"
 }
 
 // programName is a command's program, as launchers names it: the base name,

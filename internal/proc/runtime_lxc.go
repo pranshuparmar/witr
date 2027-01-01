@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
@@ -33,10 +34,10 @@ func (lxcRuntime) listChecked() ([]*model.ContainerMatch, error) {
 }
 
 // listStopped is lxc-ls's containers that aren't up.
-func (lxcRuntime) listStopped() []*model.ContainerMatch {
-	all, _ := lxcListAll()
+func (lxcRuntime) listStopped() ([]*model.ContainerMatch, error) {
+	all, err := lxcListAll()
 	_, stopped := instancesByState(all)
-	return stopped
+	return stopped, err
 }
 
 // lxcListAll is every container lxc-ls lists, whatever its state.
@@ -45,11 +46,13 @@ func lxcListAll() ([]*model.ContainerMatch, error) {
 	if err != nil {
 		return nil, unanswered(err)
 	}
-	return parseLXCList(out), nil
+	all := parseLXCList(out)
+	fullListings.keep("lxc", all)
+	return all, nil
 }
 
 func (lxcRuntime) HostPID(id string) int {
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	out, err := runtimeOutput(sysbin.Tool(ctx, "lxc-info", "-n", id, "-p", "-H"))
 	if err != nil {

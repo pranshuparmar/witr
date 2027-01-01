@@ -492,3 +492,60 @@ func TestRenderStandardSourceLabel(t *testing.T) {
 		t.Errorf("a shell:\n%s", got)
 	}
 }
+
+// Clues come after the Source group, on one line that says whose environment
+// they are from.
+func TestRenderStandardClues(t *testing.T) {
+	sh := model.Process{PID: 20, PPID: 1, Command: "sh", ParentExited: true}
+	node := model.Process{PID: 21, PPID: 20, Command: "node"}
+	r := model.Result{
+		Process:  node,
+		Ancestry: []model.Process{{PID: 1, Command: "init"}, sh, node},
+		Source:   model.Source{Type: model.SourceUnknown},
+		Clues: []model.Clue{
+			{Type: model.ClueScript, Name: "npm script \"dev\" of my-app", Variable: "npm_lifecycle_event", PID: 21},
+			{Type: model.ClueTerminal, Name: "ghostty\x1b[31m\nterminal", Variable: "TERM_PROGRAM", PID: 21},
+		},
+	}
+	render := func(color bool) string {
+		var b bytes.Buffer
+		RenderStandard(&b, r, color, false)
+		return b.String()
+	}
+	out := render(false)
+	if want := "Clues       : npm script \"dev\" of my-app, ghostty"; !strings.Contains(out, want) || strings.Contains(out, "\x1b") {
+		t.Errorf("no line %q, or an escape sequence, in:\n%s", want, out)
+	}
+	if !strings.Contains(out, "(from its environment)\n") || strings.Index(out, "Source ") > strings.Index(out, "Clues ") {
+		t.Errorf("the clues don't say whose they are, or come before the source:\n%s", out)
+	}
+	for i := range r.Clues {
+		r.Clues[i].PID = 20
+	}
+	if out := render(false); !strings.Contains(out, "(from the environment of sh, pid 20)\n") {
+		t.Errorf("the clues don't name the process above:\n%s", out)
+	}
+	if out := render(true); !strings.Contains(out, "Clues") {
+		t.Errorf("no clues in color:\n%s", out)
+	}
+	r.Clues = nil
+	if out := render(false); strings.Contains(out, "Clues") {
+		t.Errorf("a line for no clues:\n%s", out)
+	}
+}
+
+func TestLoginNote(t *testing.T) {
+	for _, tt := range []struct{ user, login, want string }{
+		{"root", "alice", " (login: alice)"},
+		{"www", "alice", " (login: alice)"},
+		{"alice", "alice", ""},
+		{"_dhcp", "root", ""},
+		{"root", "", ""},
+		{"root", "a\x1b[31mb", " (login: ab)"},
+	} {
+		got := loginNote(model.Process{User: tt.user, LoginUser: tt.login})
+		if got != tt.want && (!strings.Contains(tt.login, "\x1b") || strings.Contains(got, "\x1b")) {
+			t.Errorf("loginNote(%s, login %q) = %q, want %q", tt.user, tt.login, got, tt.want)
+		}
+	}
+}

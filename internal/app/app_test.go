@@ -39,6 +39,7 @@ func TestClassifyError(t *testing.T) {
 		{"must specify → 4", "must specify --pid, --port, --file, or a process name", ExitInvalidInput},
 
 		{"unknown error → internal", "something exploded", ExitInternalError},
+		{"a network folder out of reach → internal", `can't tell which process holds \\nas\a.txt: Windows can't reach that network folder`, ExitInternalError},
 		{"empty message → internal", "", ExitInternalError},
 
 		{"case-insensitive (uppercase)", "PERMISSION DENIED", ExitPermission},
@@ -70,13 +71,24 @@ func TestClassifyErrorRuntimeTimeout(t *testing.T) {
 }
 
 // Only a lookup that found nothing gets the not-found hint.
-func TestErrorWithHint(t *testing.T) {
+func TestWithSuggestions(t *testing.T) {
 	t.Parallel()
-	if got := errorWithHint(errors.New("invalid pid")); strings.Contains(got, "No matching") {
+	if got := withSuggestions("invalid pid", ExitInvalidInput, nil); strings.Contains(got, "No matching") {
 		t.Errorf("invalid input got the not-found hint:\n%s", got)
 	}
-	if got := errorWithHint(errors.New(`no running process or service named "x"`)); !strings.Contains(got, "No matching") {
+	if got := withSuggestions(`no running process or service named "x"`, ExitNotFound, nil); !strings.Contains(got, "No matching") {
 		t.Errorf("a lookup that found nothing lost its hint:\n%s", got)
+	}
+	hints := []model.Suggestion{{Args: []string{"nginx"}, Reason: "nginx (pid 812) is running"}, {Args: []string{"--port", "80"}}}
+	want := `no running process or service named "ngnix"
+
+Did you mean:
+  witr nginx        nginx (pid 812) is running
+  witr --port 80
+
+For usage and options, run: witr --help`
+	if got := withSuggestions(`no running process or service named "ngnix"`, ExitNotFound, hints); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
 

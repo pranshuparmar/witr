@@ -9,8 +9,19 @@ import (
 
 func RenderShort(w io.Writer, r model.Result, colorEnabled bool) {
 	p := NewPrinter(w)
+	var pids []int
+	if n := len(r.Ancestry); n > 0 {
+		pids = []int{r.Ancestry[n-1].PID}
+	}
+	printChain(p, r.Ancestry, nil, pids, colorEnabled)
+	p.Println()
+}
 
-	for i, proc := range r.Ancestry {
+// printChain prints what started a process on one line, down to the process
+// itself, or to several alike with the given PIDs. The end stands out, and so
+// do the processes above it that are in matched.
+func printChain(p Printer, chain []model.Process, matched map[int]bool, pids []int, colorEnabled bool) {
+	for i, proc := range chain {
 		if i > 0 {
 			if colorEnabled {
 				p.Printf("%s → %s", ColorMagenta, ColorReset)
@@ -18,25 +29,28 @@ func RenderShort(w io.Writer, r model.Result, colorEnabled bool) {
 				p.Print(" → ")
 			}
 		}
-		if gap := ParentGap(r.Ancestry, i); gap != "" {
+		if gap := ParentGap(chain, i); gap != "" {
 			if colorEnabled {
-				p.Printf("%s%s%s%s → %s", ColorDimYellow, gap, ColorReset, ColorMagenta, ColorReset)
+				p.Printf("%s%s%s%s → %s", ColorBold, gap, ColorReset, ColorMagenta, ColorReset)
 			} else {
 				p.Printf("%s → ", gap)
 			}
 		}
 
+		pid, last := fmt.Sprint(proc.PID), i == len(chain)-1
+		if last {
+			pid = joinPIDs(pids)
+		}
 		if colorEnabled {
-			nameColor := ansiString("")
-			if i == len(r.Ancestry)-1 {
-				nameColor = ColorGreen
+			bold := ansiString("")
+			if last || matched[proc.PID] {
+				bold = ColorBold
 			}
-			p.Printf("%s%s%s (%spid %d%s)", nameColor, ChainName(proc), ColorReset, ColorDim, proc.PID, ColorReset)
+			p.Printf("%s%s%s (pid %s)", bold, ChainName(proc), ColorReset, pid)
 		} else {
-			p.Printf("%s (pid %d)", ChainName(proc), proc.PID)
+			p.Printf("%s (pid %s)", ChainName(proc), pid)
 		}
 	}
-	p.Println()
 }
 
 // ParentGap returns the placeholder shown just above chain[i] when the process

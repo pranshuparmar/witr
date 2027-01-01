@@ -1,0 +1,4 @@
+Error: no running process or service named "certbto"; nothing on record of one that isn't running either
+
+Did you mean:
+  witr down certbot    that service isn't running

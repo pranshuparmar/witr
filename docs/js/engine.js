@@ -5,14 +5,16 @@
 // including ANSI colour escapes. The port mirrors, function for function:
 //   internal/output/standard.go, short.go, tree.go, children.go, docker.go,
 //   json.go, envonly.go, started.go, all.go; internal/app/app.go and all.go
-//   (routing); and internal/target's lookups as they answer on Linux, for a
+//   (routing); ending.js has what isn't running; and internal/target's lookups as they answer on Linux, for a
 //   user who isn't root.
 //
 // Fidelity is verified by fixtures/gen (Go, rendering with witr's own code
 // over both worlds) against scripts/check-fixtures.mjs.
 
 import { ESC } from './ansi.js';
-import { goQuote, colorConflict } from './parser.js';
+import { goQuote, colorConflict, COMMAND_FLAGS, SUBCOMMANDS } from './parser.js';
+import { anyBad, downEndings, downJSON, downNamed, endingObject, failedEndings, findEndings, notRunningLines, renderDown, renderDownNamed, renderEnding, renderEndingShort, renderNotKnown, renderNothingDown } from './ending.js';
+import { closestValue, commandsOf, didYouMean, failed, misspelt, near, saysType, shellQuote, suggestionsJSON, unclear } from './hint.js';
 
 const MAX_DISPLAY_ITEMS = 10;
 
@@ -30,6 +32,12 @@ export const EXIT = {
 // Severity across several targets (app.go exitSeverity): cause unknown is a
 // finding, ranked below every failure.
 const SEVERITY = { 0: 0, 1: 1, 6: 2, 2: 3, 3: 4, 4: 5, 5: 6 };
+
+// The commands that explain processes and their flags, for hints.
+const COMMANDS = commandsOf(COMMAND_FLAGS);
+
+// Ports the system knows by name (/etc/services).
+const SERVICE_PORTS = { ftp: 21, ssh: 22, telnet: 23, smtp: 25, domain: 53, http: 80, https: 443, mysql: 3306, postgresql: 5432, postgres: 5432 };
 
 export class Engine {
   constructor(world) {
@@ -87,32 +95,75 @@ export class Engine {
     return { skip, nameOnly };
   }
 
-  // resolveName mirrors target.ResolveName: processes by name, and by command
-  // line only when none has the name; --exact matches the whole name (or the
-  // 15 characters ps shows of a longer one), or a whole command-line argument
-  // or path segment of one. witr's own shell
-  // isn't matched, nor the rest of its ancestry by command line. With no
-  // process, a systemd unit of that name gives its main process.
+  // findName mirrors target.FindName: every process the name fits in any
+  // way as {pid, fit}, the closest first. witr's own shell isn't matched, nor
+  // the rest of its ancestry by command line. When no process is called that,
+  // a systemd unit of that name gives its main process, and when none has it in
+  // its name, so does one whose name it fits (target.WithServices).
+  findName(name) {
+    const { skip, nameOnly } = this.callerChain();
+    const fits = new Map();
+    for (const p of this.world.processes) {
+      if (skip.has(p.pid) || name === String(p.pid)) continue;
+      const fit = fitOf(name, { names: [p.command || ''], cmdline: p.cmdline || '' });
+      if (fit !== FIT.NONE && !(nameOnly.has(p.pid) && !byName(fit))) fits.set(p.pid, fit);
+    }
+    if (![...fits.values()].includes(FIT.IS_NAME)) {
+      const unit = name.endsWith('.service') ? name : `${name}.service`;
+      const svc = this.world.processes.find((p) => p.source && p.source.type === 'systemd' && p.source.name === unit);
+      if (svc) fits.set(svc.pid, FIT.IS_NAME);
+    }
+    if (![...fits.values()].some((f) => byName(f) && explains(f))) {
+      for (const s of this.runningServices((n) => serviceFit(n, name) !== FIT.NONE)) {
+        for (const pid of s.pids) fits.set(pid, closer(fits.get(pid) ?? FIT.NONE, serviceFit(s.name, name)));
+      }
+    }
+    return [...fits].map(([pid, fit]) => ({ pid, fit })).sort((x, y) => x.fit - y.fit || x.pid - y.pid);
+  }
+
+  // runningServices mirrors target.Services: the services running whose name
+  // alike accepts, each with its main process, the first the world has of it.
+  runningServices(alike) {
+    const found = new Map();
+    for (const p of this.world.processes) {
+      if (!p.source || p.source.type !== 'systemd' || !p.source.name.endsWith('.service')) continue;
+      const name = p.source.name.slice(0, -'.service'.length);
+      if (!found.has(name) && alike(name)) found.set(name, { name, pids: [p.pid] });
+    }
+    return [...found.values()];
+  }
+
+  // resolveName mirrors target.ResolveName, the processes a list of a name's
+  // matches has, the closest first. --exact matches the whole name (or the 15
+  // characters ps shows of a longer one), or when no process has it, a running
+  // service's, or else a whole command-line argument or path segment of one.
   resolveName(name, exact) {
+    if (!exact) return matching(this.findName(name)).map((f) => f.pid);
     const lower = name.toLowerCase();
     const { skip, nameOnly } = this.callerChain();
-    const byName = [];
+    const named = [];
     const byCmdline = [];
     for (const p of this.world.processes) {
       if (lower === String(p.pid) || skip.has(p.pid)) continue;
       const comm = (p.command || '').toLowerCase();
-      if (exact ? comm === lower || cutName(comm) === lower : ownName(comm).includes(lower)) { byName.push(p.pid); continue; }
-      if (byName.length > 0 || nameOnly.has(p.pid)) continue;
-      const cmd = (p.cmdline || '').toLowerCase();
-      if (exact ? matchesExactToken(cmd, lower) : cmd.includes(lower)) byCmdline.push(p.pid);
+      if (comm === lower || cutName(comm) === lower) named.push(p.pid);
+      else if (!nameOnly.has(p.pid) && matchesExactToken((p.cmdline || '').toLowerCase(), lower)) byCmdline.push(p.pid);
     }
-    let out = byName.length ? byName : byCmdline;
-    if (out.length === 0) {
-      const unit = name.endsWith('.service') ? name : `${name}.service`;
-      const svc = this.world.processes.find((p) => p.source && p.source.type === 'systemd' && p.source.name === unit);
-      if (svc) out = [svc.pid];
-    }
-    return [...out].sort((a, b) => a - b);
+    let out = named;
+    if (out.length === 0) out = this.runningServices((n) => serviceFit(n, name) === FIT.IS_NAME).flatMap((s) => s.pids);
+    if (out.length === 0) out = byCmdline;
+    return [...out].sort((x, y) => x - y);
+  }
+
+  // nameAnswers is what app.processName makes of a name: the programs it fits
+  // closest and the others it fits, as groupFound gives them, or none and the
+  // processes that only mention it.
+  nameAnswers(name) {
+    const found = this.findName(name);
+    const answers = answersOf(found);
+    if (answers.length === 0) return { best: [], others: [], mentions: matching(found) };
+    const groups = this.groupFound(answers, name);
+    return { best: groups.filter((g) => g.fit === groups[0].fit), others: groups.filter((g) => g.fit !== groups[0].fit), mentions: [] };
   }
 
   // portHolders mirrors target.portHolders on Linux: the sockets listening
@@ -208,11 +259,22 @@ export class Engine {
     return null;
   }
 
-  // resolveContainer mirrors proc.ResolveContainer's matching: an ID prefix
-  // of 4 or more hex digits (with --exact the whole ID, or its short 12), or
-  // the name, image, command, Compose project or service, whole with --exact.
+  // resolveContainer mirrors proc.ResolveContainer: the containers matchContainer
+  // finds, or the one that query is the whole name of. When that one isn't
+  // running, none is.
   resolveContainer(query, exact) {
     const q = query.toLowerCase();
+    const called = (c) => q !== '' && (c.name || '').toLowerCase() === q;
+    const found = this.matchContainers(q, exact);
+    const named = found.filter(called);
+    if (named.length > 0) return named;
+    return (this.world.endings || []).some((e) => e.container && called(e)) ? [] : found;
+  }
+
+  // matchContainers mirrors proc.matchContainer: an ID prefix of 4 or more hex
+  // digits (with --exact the whole ID, or its short 12), or the name, image,
+  // command, Compose project or service, whole with --exact.
+  matchContainers(q, exact) {
     return (this.world.containers || []).filter((c) => {
       const id = (c.id || '').toLowerCase();
       if (q.length >= 4 && /^[0-9a-f]+$/.test(q)) {
@@ -274,6 +336,9 @@ export class Engine {
       restartCount,
       warnings: proc.warnings || [],
       notes: proc.notes || [],
+      clues: proc.clues || [],
+      // The SSH login the process comes from: that of what sshd started.
+      login: (ancestry.findLast((p) => p.login) || {}).login || null,
       container,
       verbose,
       socketInfo: null,
@@ -286,7 +351,7 @@ export class Engine {
       const cpu = proc.cpuPercent || 0;
       r.resourceContext = { energyImpact: energyImpact(cpu), cpuUsage: cpu };
       if ((proc.lockedFiles || []).length > 0 || proc.lockNote) {
-        r.fileContext = { lockedFiles: proc.lockedFiles || null, lockNote: proc.lockNote || '' };
+        r.fileContext = { lockedFiles: proc.lockedFiles || [], lockNote: proc.lockNote || '' };
       }
     }
     return r;
@@ -332,7 +397,7 @@ export class Engine {
 
   run(parsed) {
     const { targets, flags } = parsed;
-    const ctx = { flags, cwd: parsed.cwd, multiMode: targets.length > 1, jsonResults: [] };
+    const ctx = { flags, cwd: parsed.cwd, multiMode: targets.length > 1, jsonResults: [], line: this.commandLine(parsed), given: new Set() };
     let out = '';
     let highest = EXIT.OK;
 
@@ -353,6 +418,67 @@ export class Engine {
     return { text: out, exit: highest };
   }
 
+  // commandLine mirrors app.commandLine, for what a line that names nothing
+  // may have been meant as.
+  commandLine(parsed) {
+    return { args: parsed.words, several: parsed.targets.length > 1 && parsed.command === 'witr' && !parsed.flags.interactive, command: parsed.command === 'witr' ? '' : parsed.command, commands: COMMANDS };
+  }
+
+  // hintSystem mirrors app.hintSystem: what hints check on the machine.
+  hintSystem(cwd) {
+    const abs = (path) => cleanPath(path.startsWith('/') ? path : `${cwd || `/home/${this.world.promptUser}`}/${path}`);
+    const ended = this.world.endings || [];
+    return {
+      processes: () => ({
+        candidates: this.world.processes.map((p) => ({ pid: p.pid, names: [p.command || ''], cmdline: p.cmdline || '' })),
+        skip: this.callerChain().skip,
+      }),
+      services: (alike) => this.runningServices(alike),
+      portUse: (port) => {
+        const [pid] = this.resolvePorts(port);
+        if (pid !== undefined) return `${this.procByPid.get(pid).command} (pid ${pid}) uses port ${port}`;
+        const c = this.resolveContainerByPort(port);
+        return c ? `container ${c.name} (${c.runtime}) publishes port ${port}` : '';
+      },
+      idle: (alike) => ended.filter((e) => e.type === 'systemd').map((e) => e.name.replace(/\.service$/, '')).filter(alike),
+      containers: () => [
+        ...(this.world.containers || []).map((c) => ({ name: c.name, runtime: c.runtime, state: c.state || '', down: false })),
+        ...ended.filter((e) => e.container).map((e) => ({ name: e.name, runtime: e.container.runtime, state: e.container.status.split(' ')[0], down: true })),
+      ],
+      pathKind: (path) => {
+        const full = abs(path);
+        const fs = this.world.fs || {};
+        if (fs[full] || fs[`${full}/`] || full === '/') return 'folder';
+        const listed = Object.entries(fs).some(([dir, entries]) => entries.some((e) => e.endsWith('/') && `${dir.replace(/\/$/, '')}/${e}` === `${full}/`));
+        if (listed) return 'folder';
+        return this.fileExists(full) || this.resolveFile(full).pids.length > 0 ? 'file' : '';
+      },
+      portOf: (service) => SERVICE_PORTS[service] || 0,
+      isHere: (host) => {
+        const h = host.toLowerCase().replace(/\.$/, '');
+        const own = this.world.hostname.toLowerCase();
+        return h === 'localhost' || h.endsWith('.localhost') || /^127(\.[0-9]{1,3}){3}$/.test(h) || ['::1', '0.0.0.0', '::'].includes(h)
+          || (h !== '' && (h === own || h === own.split('.')[0]));
+      },
+    };
+  }
+
+  // suggestions mirrors app.suggestions, for a target of the main command.
+  suggestions(t, ctx, exit) {
+    if (exit !== EXIT.NOT_FOUND && exit !== EXIT.INVALID_INPUT) return [];
+    return this.once(failed(ctx.line, t, this.hintSystem(ctx.cwd)), ctx);
+  }
+
+  // unclear mirrors app.unclear, or app.notAName with asFlag.
+  unclear(t, ctx, asFlag = false) {
+    return this.once(unclear(ctx.line, t, this.hintSystem(ctx.cwd), asFlag), ctx);
+  }
+
+  // once mirrors app.once: in text, a suggestion is given once.
+  once(hints, ctx) {
+    return ctx.flags.json ? hints : newHints(hints, ctx.given);
+  }
+
   // emit is app.emitJSON: an entry of several targets' list, or the whole
   // output of one.
   emit(ctx, js) {
@@ -360,13 +486,93 @@ export class Engine {
     return js + '\n';
   }
 
-  // report is app.reportCode/reportFailure: JSON gets the {Target, Error}
-  // entry with brief; text gets full, the message with its next step, in the
-  // target's section when there are several (one target's goes to stderr,
-  // which the playground shows in the same place).
-  report(t, ctx, brief, exit, full = withHint(brief, exit)) {
-    if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, brief)), exit };
+  // report is app.reportHinted/reportFailure: JSON gets the {Target, Error}
+  // entry with brief and the hints; text gets full, the message with its next
+  // step, in the target's section when there are several (one target's goes
+  // to stderr, which the playground shows in the same place).
+  report(t, ctx, brief, exit, hints = this.suggestions(t, ctx, exit), full = withHint(brief, exit, hints)) {
+    const why = exit === EXIT.NOT_FOUND && this.explainEnding(t, ctx, brief);
+    if (why) return { text: why, exit };
+    if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, brief, null, [], hints)), exit };
     return { text: (ctx.multiMode ? 'Error: ' : '') + full + '\n', exit };
+  }
+
+  // explainEnding mirrors app.explainEnding: why what the target names isn't
+  // running, when the world has something on that; '' otherwise. brief is
+  // the lookup's message, near the processes that only mention the name.
+  explainEnding(t, ctx, brief, near = []) {
+    const { flags } = ctx;
+    if (flags.env || flags.tree || flags.warnings) return '';
+    const list = findEndings(this, t, flags.exact);
+    if (list.length === 0 || !list.named && saysType(ctx.line, t, this.hintSystem(ctx.cwd))) return '';
+    if (flags.short && !flags.json) return renderEndingShort(list[0], flags.color);
+    let hints = [];
+    if (!flags.short) hints = list.named ? this.unclear(t, ctx) : this.suggestions(t, ctx, EXIT.NOT_FOUND);
+    if (flags.json) return this.emit(ctx, jsonErrorEntry(t, brief, null, near, hints, list.map((e) => endingObject(this, e))));
+    const meant = hints.length > 0 ? `\n${didYouMean(hints)}\n` : '';
+    return renderEnding(this, t, list, flags.color, flags.verbose) + meant;
+  }
+
+  // runDown is `witr down` (internal/app/down.go).
+  runDown(parsed, version) {
+    const { targets, flags, filters } = parsed;
+    const bad = (msg) => ({ text: flags.json ? this.failedDownJSON(version, msg) : `Error: ${msg}\n`, exit: EXIT.INVALID_INPUT });
+    if (colorConflict(flags)) return bad(colorConflict(flags));
+    const invalid = targets.map(targetValueError).find((why) => why);
+    if (invalid) return bad(invalid);
+    let since = targets.length ? null : this.bootedAt();
+    if (filters.sinceGiven) {
+      try { since = parseSince(filters.since.trim(), this.now()); } catch (e) { return bad(e.message); }
+    }
+    if (targets.length) return this.explainDown(parsed, version, since);
+    const list = downEndings(this, since);
+    const exit = list.length ? EXIT.WARNINGS : EXIT.OK;
+    if (flags.json) return { text: downJSON(this, list, since, version) + '\n', exit };
+    // The binary says on stderr that nothing is down.
+    if (flags.short) return { text: list.map((e) => renderEndingShort(e, flags.color)).join('') || renderNothingDown(this, since), exit };
+    return { text: renderDown(this, list, since, flags.color, flags.verbose), exit };
+  }
+
+  // explainDown mirrors app.explainDown: everything of the names asked for that
+  // isn't running.
+  explainDown(parsed, version, since) {
+    const { flags } = parsed;
+    const names = parsed.targets.map((x) => String(x.value).trim());
+    const { endings: list, known } = downNamed(this, names, flags.exact, since);
+    const line = { ...this.commandLine(parsed), several: names.length > 1 };
+    const running = [];
+    const runningNames = [];
+    const errors = [];
+    names.forEach((name, i) => {
+      const runs = this.runningCalled(name, flags.exact);
+      if (runs.length) runningNames.push(name);
+      running.push(...runs.filter((m) => !running.some((x) => x.PID === m.PID)));
+      if (known[i] || runs.length) return;
+      const t = { type: 'name', value: String(parsed.targets[i].value) };
+      errors.push({ target: t, error: `no running process or service named ${goQuote(name)}; nothing on record of one that isn't running either`, hints: failed(line, t, this.hintSystem()) });
+    });
+    const r = { list, names, running, runningNames, errors, since };
+    const exit = errors.length ? EXIT.NOT_FOUND : anyBad(list) ? EXIT.WARNINGS : EXIT.OK;
+    if (names.length === 1 && errors.length && !flags.json) return { text: `Error: ${withMeant(errors[0].error, errors[0].hints)}\n`, exit };
+    if (flags.json) return { text: downJSON(this, list, since, version, null, r) + '\n', exit };
+    if (!flags.short) return { text: renderDownNamed(this, r, flags.color, flags.verbose), exit };
+    const lines = list.map((e) => renderEndingShort(e, flags.color)).join('') || renderNothingDown(this, since, r, flags.color);
+    return { text: lines + renderNotKnown(errors, flags.color), exit };
+  }
+
+  // runningCalled mirrors app.runningCalled: the programs that name fits by what
+  // they, or their containers, are called, the closest only.
+  runningCalled(name, exact) {
+    const found = answersOf(this.findName(name)).filter((f) => f.fit !== FIT.ARGUMENT && (!exact || f.fit === FIT.IS_NAME));
+    if (!found.length) return [];
+    const groups = this.groupFound(found, name);
+    return groups.filter((g) => g.fit === groups[0].fit).map((g) => this.nearMatch(g));
+  }
+
+  // failedDownJSON mirrors printFailedDown: a command line witr down can't
+  // use, with the reason in Error.
+  failedDownJSON(version, msg, hints = []) {
+    return downJSON(this, [], null, version, { Error: msg, ...suggested({ hints }) }) + '\n';
   }
 
   // processTarget mirrors app.processTarget.
@@ -375,6 +581,7 @@ export class Engine {
     const bad = targetValueError(t);
     if (bad) return this.report(t, ctx, bad, EXIT.INVALID_INPUT);
     if (t.type === 'container') return this.processContainerTarget(t, ctx);
+    if (t.type === 'name' && !flags.exact) return this.processName(t, ctx);
 
     const value = String(t.value).trim();
     let pids;
@@ -408,26 +615,98 @@ export class Engine {
     // first of them; only separate programs are listed to pick from.
     let pid = pids[0];
     let under = [];
+    const notRunning = t.type === 'name' ? this.failedByName(t, ctx, () => this.exactFit(value)) : [];
     if (this.needsGroup(t, pids)) {
       const groups = this.group(t, pids);
-      if (groups.length > 1) {
-        if (flags.json) {
-          const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u, g.sharesSocket), Under: g.pid }))]);
-          return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches)), exit: EXIT.INVALID_INPUT };
-        }
-        const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
-        return { text: this.printMultiMatch(groups, flags.color, hint, allHint(t, flags.exact, flags.env)), exit: EXIT.INVALID_INPUT };
-      }
+      if (groups.length > 1) return this.reportChoices(t, ctx, groups, { nearMatches: [], notRunning });
       pid = groups[0].pid;
       under = groups[0].under.map((u) => this.processMatch(u, groups[0].sharesSocket));
     }
 
     if (!this.procByPid.has(pid)) return this.report(t, ctx, `process ${pid} does not exist`, EXIT.NOT_FOUND);
-    if (flags.env) return this.renderEnv(t, pid, ctx, under);
-    const r = this.buildResult(pid, { verbose: flags.verbose, tree: flags.tree, target: t });
-    r.alsoMatched = under;
-    if (t.type === 'port') r.socketInfo = this.socketState(parseInt(value, 10));
+    return this.explainProcess(t, ctx, pid, { alsoMatched: under, notRunning });
+  }
+
+  // failedByName mirrors app.failedByName: the services that go by t, a name,
+  // and failed, beside what the lookup found.
+  failedByName(t, ctx, fit) {
+    const { env, short, tree, warnings } = ctx.flags;
+    if (env || short || tree || warnings) return [];
+    if (saysType(ctx.line, t, this.hintSystem(ctx.cwd))) return [];
+    const name = String(t.value).trim();
+    return failedEndings(this, name, ctx.flags.exact, !/^[+-]?[0-9]+$/.test(name) && fit() === FIT.ARGUMENT);
+  }
+
+  // exactFit mirrors app.exactFit: --exact takes a whole name first, and else
+  // a whole argument.
+  exactFit(name) {
+    const { skip } = this.callerChain();
+    const called = (n) => (n || '').toLowerCase() === name.toLowerCase();
+    const named = this.world.processes.some((p) => !skip.has(p.pid) && (called(p.command) || (p.source && p.source.type === 'systemd' && called(p.source.name.replace(/\.service$/, '')))));
+    return named ? FIT.IS_NAME : FIT.ARGUMENT;
+  }
+
+  // processName mirrors app.processName: the process a name fits closest is
+  // explained, programs it fits less closely are named beside it, and ones
+  // that only mention it answer nothing.
+  processName(t, ctx) {
+    const name = String(t.value).trim();
+    const { best, others, mentions } = this.nameAnswers(name);
+    if (best.length === 0) {
+      const msg = `no running process or service named ${goQuote(name)}`;
+      if (mentions.length === 0) return this.report(t, ctx, msg, EXIT.NOT_FOUND);
+      const near = ctx.flags.json ? mentions.map((f) => this.nearMatch(f)) : [];
+      const why = this.explainEnding(t, ctx, msg, near);
+      if (why) return { text: why, exit: EXIT.NOT_FOUND };
+      const hints = this.suggestions(t, ctx, EXIT.NOT_FOUND);
+      if (ctx.flags.json) return { text: this.emit(ctx, jsonErrorEntry(t, msg, null, near, hints)), exit: EXIT.NOT_FOUND };
+      const inName = byName(mentions[0].fit);
+      const list = mentions.map(({ pid }) => {
+        const p = this.procByPid.get(pid);
+        return listedMention(this.ancestryOf(p), name, inName ? '' : mentionIn(name, p.cmdline || ''));
+      });
+      const meant = hints.length > 0 ? `${didYouMean(hints)}\n\n` : '';
+      return this.report(t, ctx, msg, EXIT.NOT_FOUND, hints, `${msg}\n\n${meant}${mentionsText(list, inName, ctx.flags.env, allHint(t, false, ctx.flags.env), ctx.flags.color)}`);
+    }
+    const nearMatches = others.map((g) => this.nearMatch(g));
+    const notRunning = this.failedByName(t, ctx, () => best[0].fit);
+    if (best.length > 1) return this.reportChoices(t, ctx, best, { nearMatches, notRunning });
+    const { pid, under, fit } = best[0];
+    const how = { alsoMatched: under.map((u) => this.processMatch(u)), matchedBy: FIT_NAMES[fit], nearMatches, notRunning };
+    if (fit === FIT.ARGUMENT) {
+      how.matchedArgument = matchedArgument(argumentsOf(this.procByPid.get(pid).cmdline || ''), name.toLowerCase());
+      const { env, short, tree, warnings } = ctx.flags;
+      if (!env && !short && !tree && !warnings) how.hints = this.unclear(t, ctx, true);
+    }
+    return this.explainProcess(t, ctx, pid, how);
+  }
+
+  // explainProcess mirrors app.explainProcess; how says how t matched pid.
+  explainProcess(t, ctx, pid, how) {
+    const { flags } = ctx;
+    if (flags.env) return this.renderEnv(t, pid, ctx, how);
+    const r = Object.assign(this.buildResult(pid, { verbose: flags.verbose, tree: flags.tree, target: t }), how);
+    if (t.type === 'port') r.socketInfo = this.socketState(parseInt(String(t.value).trim(), 10));
     return this.renderResult(r, ctx);
+  }
+
+  // reportChoices mirrors app.reportChoices: the programs that answer t
+  // equally well, to pick from.
+  reportChoices(t, ctx, groups, how) {
+    const { flags } = ctx;
+    const hints = this.unclear(t, ctx);
+    if (flags.json) {
+      const matches = groups.flatMap((g) => [this.processMatch(g.pid), ...g.under.map((u) => ({ ...this.processMatch(u, g.sharesSocket), Under: g.pid }))]);
+      return { text: this.emit(ctx, jsonErrorEntry(t, `multiple processes matched (${matches.length} results)`, matches, how.nearMatches, hints, how.notRunning.map((e) => endingObject(this, e)))), exit: EXIT.INVALID_INPUT };
+    }
+    const hint = flags.env ? 'witr --pid <pid> --env' : 'witr --pid <pid>';
+    const meant = hints.length > 0 ? `\n${didYouMean(hints)}\n` : '';
+    return { text: this.printMultiMatch(String(t.value), groups, how, flags.color, hint, allHint(t, flags.exact, flags.env)) + meant, exit: EXIT.INVALID_INPUT };
+  }
+
+  // nearMatch mirrors app.nearMatches, for one found process or group.
+  nearMatch({ pid, fit }) {
+    return { ...this.processMatch(pid), MatchedBy: FIT_NAMES[fit] };
   }
 
   // processMatch is app.processMatch, one candidate of an ambiguous target.
@@ -474,7 +753,10 @@ export class Engine {
   // name looked up; one that only carries the name for the match it started
   // (sh -c "devserver", flock /tmp/lock python3 app.py, conmon -n app) is left
   // out.
-  groupMatches(pids, query) {
+  //
+  // fitFor, unless it's left out, is how closely the name fits each match: one
+  // goes only under one it fits as closely.
+  groupMatches(pids, query, fitFor = null) {
     const lower = query.toLowerCase();
     const carrier = new Set();
     if (lower !== '') pids = this.containerPrograms(pids, lower, carrier);
@@ -500,7 +782,7 @@ export class Engine {
       const seen = new Set([pid]);
       for (let pp = parent(pid); pp !== null && !seen.has(pp) && !separate.has(pp); pp = parent(pp)) {
         seen.add(pp);
-        if (!carrier.has(pp)) pid = pp;
+        if (!carrier.has(pp) && (!fitFor || fitFor(pp) <= fitFor(pid))) pid = pp;
       }
       return pid;
     };
@@ -514,6 +796,23 @@ export class Engine {
     return [...groups.values()];
   }
 
+  // groupFound mirrors target.GroupFound: what findName found, sorted into
+  // separate programs, the closest first.
+  groupFound(found, query) {
+    const fits = new Map(found.map((f) => [f.pid, f.fit]));
+    // The program of a container of that name, whose conmon gives way to it.
+    const contained = (pid) => {
+      const conmon = (this.procByPid.get(pid) || {}).ppid;
+      return fits.get(conmon) === FIT.CONTAINER && !conmonContainer(this.procByPid.get(conmon).cmdline || '').exec;
+    };
+    const fitFor = (pid) => {
+      const f = fits.get(pid);
+      return f && (f < FIT.CONTAINER || !contained(pid)) ? f : FIT.CONTAINER;
+    };
+    return this.groupMatches(found.map((f) => f.pid), query, fitFor)
+      .map((g) => ({ ...g, fit: fitFor(g.pid) })).sort((x, y) => x.fit - y.fit);
+  }
+
   // containerPrograms mirrors target.containerPrograms: pids with the main
   // program of each container whose name holds lower and whose conmon matched.
   // The conmons of programs `podman exec` started there become carriers.
@@ -525,18 +824,9 @@ export class Engine {
       out.push(pid);
       const p = this.procByPid.get(pid);
       if (!p || programName(p.command) !== 'conmon') continue;
-      const words = splitWords(p.cmdline || '');
-      const flag = (short, long) => {
-        for (let i = 0; i < words.length; i++) {
-          if ((words[i] === short || words[i] === long) && i + 1 < words.length) return words[i + 1];
-          for (const f of [short, long]) if (words[i].startsWith(`${f}=`)) return words[i].slice(f.length + 1);
-        }
-        return '';
-      };
-      const id = flag('-c', '--cid');
-      const session = flag('-u', '--cuuid');
-      if (!flag('-n', '--name').toLowerCase().includes(lower)) continue;
-      if (session !== '' && session !== id) { execs.push({ pid, id }); continue; }
+      const { id, name, exec } = conmonContainer(p.cmdline || '');
+      if (!name.toLowerCase().includes(lower)) continue;
+      if (exec) { execs.push({ pid, id }); continue; }
       const started = this.world.processes.filter((c) => c.ppid === pid && c.pid !== pid);
       if (started.length === 0) continue;
       const main = started.reduce((a, b) => {
@@ -550,15 +840,15 @@ export class Engine {
     return out;
   }
 
-  // renderEnv mirrors app.renderEnv: the environment of pid, for --env, with
-  // the target's other matches that belong to it.
-  renderEnv(t, pid, ctx, under = []) {
+  // renderEnv mirrors app.renderEnv: the environment of pid, for --env; how
+  // says how the target matched it.
+  renderEnv(t, pid, ctx, how = {}) {
     const proc = this.procByPid.get(pid);
     // An environment witr isn't allowed to read is not an empty one.
     if (!this.envReadable(proc)) {
       return this.report(t, ctx, `can't read the environment of process ${pid} (insufficient permissions)`, EXIT.PERMISSION);
     }
-    const r = { target: t, process: proc, ancestry: [proc], alsoMatched: under };
+    const r = { target: t, process: proc, ancestry: [proc], ...how };
     if (ctx.flags.json) return { text: this.emit(ctx, toEnvJSON(r, t)), exit: EXIT.OK };
     return { text: renderEnvOnly(r, ctx.flags.color), exit: EXIT.OK };
   }
@@ -568,7 +858,13 @@ export class Engine {
     const { flags } = ctx;
     const matches = this.resolveContainer(t.value, flags.exact);
     if (matches.length === 0) {
-      return this.report(t, ctx, `no container found matching ${goQuote(t.value)}`, EXIT.NOT_FOUND);
+      // app.findContainer: the stopped ones that match, by name.
+      const stopped = findEndings(this, t, flags.exact).filter((e) => e.container);
+      const named = stopped.map((e) => `${e.name} (${e.container.runtime}, ${e.container.status})`);
+      let msg = `no container found matching ${goQuote(t.value)}`;
+      if (stopped.length === 1) msg = `container ${stopped[0].name} (${stopped[0].container.runtime}) is not running: ${stopped[0].container.status}`;
+      else if (stopped.length) msg = `no running container matches ${goQuote(t.value)}; stopped: ${named.join(', ')}`;
+      return this.report(t, ctx, msg, EXIT.NOT_FOUND);
     }
     if (matches.length > 1) {
       if (flags.json) {
@@ -587,7 +883,7 @@ export class Engine {
     const { flags } = ctx;
     const pid = this.containerMainPID(match);
     if (flags.env) {
-      if (pid === 0) return this.report(t, ctx, `container ${match.name} has no process visible from here`, EXIT.NOT_FOUND);
+      if (pid === 0) return this.report(t, ctx, `container ${match.name} has no process visible from here`, EXIT.NOT_FOUND, []);
       return this.renderEnv(t, pid, ctx);
     }
     if (pid === 0) return this.renderContainerMatch(t, label, match, ctx);
@@ -616,7 +912,10 @@ export class Engine {
     if (flags.warnings) text = renderWarnings(r, flags.color);
     else if (flags.tree) text = renderTree(r, flags.color) + ((r.alsoMatched || []).some((m) => m.SharesSocket) ? alsoMatchedLine(r, flags.color) : '');
     else if (flags.short) text = renderShort(r, flags.color);
-    else text = this.renderStandard(r, flags.color, flags.verbose);
+    else {
+      text = this.renderStandard(r, flags.color, flags.verbose);
+      if (r.hints && r.hints.length > 0) text += `\n${didYouMean(r.hints)}\n`;
+    }
     return { text, exit: exitFor(r) };
   }
 
@@ -633,20 +932,13 @@ export class Engine {
     return { text: renderContainerFallback(label, match, flags.color, flags.verbose, this), exit };
   }
 
-  printMultiMatch(groups, color, hint, everyHint) {
-    let s = 'Multiple matching processes found:\n\n';
-    groups.forEach(({ pid, under, sharesSocket }, i) => {
-      const m = this.processMatch(pid);
-      const cmdline = commandLine(m.Cmdline);
-      const more = under.length > 0 ? `, and ${under.length} ${sharesSocket ? 'more sharing its socket' : 'under it'} (${pidList(under)})` : '';
-      if (color) {
-        s += `[${i + 1}] ${ESC.green}${m.Command}${ESC.reset} (${ESC.dim}pid ${pid}${ESC.reset})${more}\n    ${cmdline}\n`;
-      } else {
-        s += `[${i + 1}] ${m.Command} (pid ${pid})${more}\n    ${cmdline}\n`;
-      }
-    });
-    s += '\nRe-run with:\n';
-    s += `  ${hint}\n`;
+  // printMultiMatch mirrors output.PrintChoices.
+  printMultiMatch(name, groups, { nearMatches: near, notRunning }, color, hint, everyHint) {
+    const list = groups.map(({ pid, under, sharesSocket }) => listedChoice(this.ancestryOf(this.procByPid.get(pid)), under, sharesSocket));
+    let s = `Multiple matching processes found:\n\n${entriesText(list, true, color)}`;
+    if (near.length > 0) s += `\nNear matches: ${nearMatchesText(near)}\n`;
+    if (notRunning.length > 0) s += `\n${notRunningLines(this, name, notRunning, color)}`;
+    s += `\nRe-run with:\n  ${hint}\n`;
     if (everyHint) s += `\nOr explain every match:\n  ${everyHint}\n`;
     return s;
   }
@@ -667,16 +959,18 @@ export class Engine {
 
     // Process line + health tag (Forked is JSON only).
     o += color
-      ? `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})`
+      ? `${ESC.blue}Process${ESC.reset}     : ${ESC.bold}${proc.command}${ESC.reset} (pid ${proc.pid})`
       : `Process     : ${proc.command} (pid ${proc.pid})`;
     if (proc.health && proc.health !== 'healthy') {
-      o += color ? ` ${ESC.red}[${proc.health}]${ESC.reset}` : ` [${proc.health}]`;
+      o += color ? ` ${ESC.bold}[${proc.health}]${ESC.reset}` : ` [${proc.health}]`;
     }
     o += '\n';
     o += alsoMatchedLine(r, color);
+    o += matchedLines(r, color);
+    o += notRunningLines(this, String(r.target.value), r.notRunning || [], color);
 
     if (proc.user && proc.user !== 'unknown') {
-      const user = proc.user + integrityNote(proc.integrityLevel);
+      const user = proc.user + integrityNote(proc.integrityLevel) + loginNote(proc);
       o += color ? `${ESC.blue}User${ESC.reset}        : ${user}\n` : `User        : ${user}\n`;
     }
     const security = securityLabel(proc);
@@ -721,9 +1015,9 @@ export class Engine {
       const name = chainName(p);
       const gap = parentGap(r.ancestry, i);
       if (color) {
-        if (gap) o += `${ESC.dimYellow}${gap}${ESC.reset} ${ESC.magenta}→${ESC.reset} `;
-        const nameColor = i === r.ancestry.length - 1 ? ESC.green : '';
-        o += `${nameColor}${name}${ESC.reset} (${ESC.dim}pid ${p.pid}${ESC.reset})`;
+        if (gap) o += `${ESC.bold}${gap}${ESC.reset} ${ESC.magenta}→${ESC.reset} `;
+        const bold = i === r.ancestry.length - 1 ? ESC.bold : '';
+        o += `${bold}${name}${ESC.reset} (pid ${p.pid})`;
         if (i < r.ancestry.length - 1) o += ` ${ESC.magenta}→${ESC.reset} `;
       } else {
         if (gap) o += `${gap} → `;
@@ -747,20 +1041,23 @@ export class Engine {
       const pad = ul.length < 12 ? ' '.repeat(12 - ul.length) : ' ';
       o += color ? `${ESC.cyan}${ul}${ESC.reset}${pad}: ${r.source.unitFile}\n` : `${ul}${pad}: ${r.source.unitFile}\n`;
     }
-    // Source details (a launchd job's type, triggers and KeepAlive), before
-    // Logs; the plist is the Plist File line already.
+    // Source details (a launchd job's type, the process it runs for, its
+    // triggers and KeepAlive), before Logs; the plist is the Plist File line
+    // already.
     const details = r.source.details || {};
-    for (const [key, dl] of [['type', 'Type'], ['plist', 'Plist'], ['triggers', 'Trigger'], ['keepalive', 'KeepAlive']]) {
+    for (const [key, dl] of [['type', 'Type'], ['for', 'For'], ['plist', 'Plist'], ['triggers', 'Trigger'], ['keepalive', 'KeepAlive']]) {
       const val = details[key];
       if (val === undefined || (key === 'plist' && val === r.source.unitFile)) continue;
       const lbl = ' '.repeat(14) + dl;
-      o += color ? `${ESC.dim}${lbl}${ESC.reset} : ${val}\n` : `${lbl} : ${val}\n`;
+      o += color ? `${ESC.cyan}${lbl}${ESC.reset} : ${val}\n` : `${lbl} : ${val}\n`;
     }
     // A Windows service's stored recovery actions, one for each failure.
     if (details.recovery) {
       o += color ? `${ESC.cyan}Recovery${ESC.reset}    : ${details.recovery}\n` : `Recovery    : ${details.recovery}\n`;
     }
     o += logsLine(sourceLogs(r), color);
+    o += loginLine(r.login, color);
+    o += cluesLine(r, color);
 
     // Context group.
     if (proc.workingDir && proc.workingDir !== 'unknown') {
@@ -808,7 +1105,7 @@ export class Engine {
     if (r.resourceContext) {
       const cpu = goFixed(r.resourceContext.cpuUsage, 1);
       if (!color) o += `CPU (avg)   : ${cpu}%\n`;
-      else if (r.resourceContext.cpuUsage > 70) o += `${ESC.red}CPU (avg)${ESC.reset}   : ${ESC.dimYellow}${cpu}%${ESC.reset}\n`;
+      else if (r.resourceContext.cpuUsage > 70) o += `${ESC.red}CPU (avg)${ESC.reset}   : ${ESC.bold}${cpu}%${ESC.reset}\n`;
       else o += `${ESC.green}CPU (avg)${ESC.reset}   : ${cpu}%\n`;
     }
 
@@ -841,7 +1138,7 @@ export class Engine {
     } else if (proc.openFiles > 0 && proc.fileLimit > 0) {
       const pct = (proc.openFiles / proc.fileLimit) * 100;
       if (color && pct > 80) {
-        o += `\n${ESC.red}Open Files${ESC.reset}  : ${ESC.dimYellow}${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)${ESC.reset}\n`;
+        o += `\n${ESC.red}Open Files${ESC.reset}  : ${ESC.bold}${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)${ESC.reset}\n`;
       } else {
         o += color
           ? `\n${ESC.green}Open Files${ESC.reset}  : ${proc.openFiles} of ${proc.fileLimit} (${goFixed(pct, 0)}%)\n`
@@ -873,7 +1170,7 @@ export class Engine {
     if (info) {
       o += color ? `${ESC.green}Socket${ESC.reset}      : ${info.state}\n` : `Socket      : ${info.state}\n`;
       if (info.explanation) o += `              ${info.explanation}\n`;
-      if (info.workaround) o += color ? `              ${ESC.dimYellow}${info.workaround}${ESC.reset}\n` : `              ${info.workaround}\n`;
+      if (info.workaround) o += color ? `              ${ESC.bold}${info.workaround}${ESC.reset}\n` : `              ${info.workaround}\n`;
     }
 
     if (proc.threadCount > 1) {
@@ -895,6 +1192,7 @@ export class Engine {
   runAll(parsed, version, cwd) {
     const { targets, flags, filters } = parsed;
     const view = allView(flags);
+    const line = this.commandLine(parsed);
     let spec;
     try {
       if (colorConflict(flags)) throw new Error(colorConflict(flags));
@@ -902,10 +1200,11 @@ export class Engine {
     } catch (e) {
       // As allFailed: with --json, the snapshot document with the reason in
       // Errors, and nothing on stderr.
-      if (!flags.json) return { text: `Error: ${e.message}\n`, exit: EXIT.INVALID_INPUT };
-      return { text: this.failedSnapshotJSON(view, version, e.message, e.target) + '\n', exit: EXIT.INVALID_INPUT };
+      const hints = e.target ? failed(line, e.target, this.hintSystem(cwd)) : [];
+      if (!flags.json) return { text: `Error: ${withMeant(e.message, hints)}\n`, exit: EXIT.INVALID_INPUT };
+      return { text: this.failedSnapshotJSON(view, version, e.message, hints, e.target) + '\n', exit: EXIT.INVALID_INPUT };
     }
-    const snap = this.analyzeAll(spec, view, cwd || `/home/${this.world.promptUser}`);
+    const snap = this.analyzeAll(spec, view, cwd || `/home/${this.world.promptUser}`, line);
     snap.version = version || '';
 
     let text;
@@ -920,16 +1219,16 @@ export class Engine {
   // allFailedJSON is the snapshot document witr all --json prints when its
   // command line can't be parsed (allFlagError); the message itself goes to
   // stderr.
-  allFailedJSON(flags, version, msg) {
-    return this.failedSnapshotJSON(allView(flags), version, msg) + '\n';
+  allFailedJSON(flags, version, msg, hints) {
+    return this.failedSnapshotJSON(allView(flags), version, msg, hints) + '\n';
   }
 
   // failedSnapshotJSON mirrors printFailedSnapshot: a run that couldn't
   // start, with the reason in Errors.
-  failedSnapshotJSON(view, version, msg, target) {
+  failedSnapshotJSON(view, version, msg, hints, target) {
     const failed = {
       capturedAt: this.now(), hostname: this.world.hostname, version: version || '', bootedAt: null, total: 0,
-      filters: null, results: [], errors: [target ? { target, error: msg } : { error: msg }],
+      filters: null, results: [], errors: [{ target, error: msg, hints }],
     };
     return allToJSON(failed, view, this);
   }
@@ -941,25 +1240,31 @@ export class Engine {
   }
 
   // analyzeAll mirrors resolveAllTargets and pipeline.AnalyzeAll on the world.
-  analyzeAll(spec, view, cwd) {
+  analyzeAll(spec, view, cwd, line) {
     const procs = [...this.world.processes].sort((a, b) => a.pid - b.pid);
     const snap = {
       capturedAt: this.now(), hostname: this.world.hostname, bootedAt: this.bootedAt(), total: procs.length,
       filters: spec.record, results: [], errors: [], targeted: 0,
     };
     const fail = (type, value, error) => ({ target: { type, value }, error });
+    // missing is fail for a target that nothing answers, with what it may
+    // have been meant as.
+    const missing = (type, value, error) => ({ ...fail(type, value, error), hints: failed(line, { type, value }, this.hintSystem(cwd)) });
 
     let allowed = null;
+    const rank = new Map(); // how closely a name fits each process
     const hidden = [];
     if (spec.hasTargets) {
       allowed = new Set();
       for (const name of spec.names) {
-        const hits = this.resolveName(name.trim(), spec.exact);
-        if (hits.length === 0) snap.errors.push(fail('name', name, notFoundMessage({ type: 'name', value: name.trim() })));
+        const found = spec.exact ? [] : matching(this.findName(name.trim()));
+        found.forEach(({ pid, fit }) => { if (!allowed.has(pid) || fit < rank.get(pid)) rank.set(pid, fit); });
+        const hits = spec.exact ? this.resolveName(name.trim(), true) : found.map((f) => f.pid);
+        if (hits.length === 0) snap.errors.push(missing('name', name, notFoundMessage({ type: 'name', value: name.trim() })));
         hits.forEach((pid) => allowed.add(pid));
       }
       for (const pid of spec.pids) {
-        if (!this.procByPid.has(pid)) snap.errors.push(fail('pid', String(pid), `process ${pid} does not exist`));
+        if (!this.procByPid.has(pid)) snap.errors.push(missing('pid', String(pid), `process ${pid} does not exist`));
         else allowed.add(pid);
       }
       const containerTargets = [];
@@ -970,18 +1275,18 @@ export class Engine {
           // for that container.
           const c = this.resolveContainerByPort(port);
           if (c) containerTargets.push({ match: c, target: { type: 'port', value: String(port) } });
-          else snap.errors.push(fail('port', String(port), notFoundMessage({ type: 'port', value: port })));
+          else snap.errors.push(missing('port', String(port), notFoundMessage({ type: 'port', value: port })));
         }
         hits.forEach((pid) => allowed.add(pid));
       }
       for (const file of spec.files) {
         const f = this.resolveFile(file, cwd);
-        if (f.pids.length === 0) snap.errors.push(fail('file', file, f.error));
+        if (f.pids.length === 0) snap.errors.push(missing('file', file, f.error));
         f.pids.forEach((pid) => allowed.add(pid));
       }
       for (const q of spec.containers) {
         const matches = this.resolveContainer(q, spec.exact);
-        if (matches.length === 0) snap.errors.push(fail('container', q, notFoundMessage({ type: 'container', value: q })));
+        if (matches.length === 0) snap.errors.push(missing('container', q, notFoundMessage({ type: 'container', value: q })));
         for (const m of matches) containerTargets.push({ match: m, target: { type: 'container', value: q } });
       }
       for (const { match: m, target } of containerTargets) {
@@ -1000,7 +1305,9 @@ export class Engine {
     const opts = { verbose: spec.verbose && view === VIEW.STANDARD, tree: view === VIEW.TREE };
     // Each result answers its PID, as AnalyzeAll's AnalyzeConfig.Target.
     let unknownOwners = 0;
-    for (const p of procs) {
+    const flat = view !== VIEW.SUMMARY && view !== VIEW.SUMMARY_TREE;
+    const ordered = flat ? [...procs].sort((a, b) => (rank.get(a.pid) || 0) - (rank.get(b.pid) || 0)) : procs;
+    for (const p of ordered) {
       if (allowed && !allowed.has(p.pid)) continue;
       snap.targeted++;
       const r = this.buildResult(p.pid, { ...opts, target: { type: 'pid', value: String(p.pid) } });
@@ -1019,7 +1326,8 @@ export class Engine {
     snap.notes = [];
     for (const u of spec.filter.users) {
       if (/^[+-]?\d+$/.test(u) || procs.some((p) => matchUser([u], p.user || '')) || Object.hasOwn(this.world.uids || {}, u)) continue;
-      snap.notes.push(`--user ${goQuote(u)}: no such user on this system`);
+      const meant = closestValue(u, procs.map((p) => p.user || ''), misspelt);
+      snap.notes.push(`--user ${goQuote(u)}: no such user on this system${meant ? `; did you mean ${goQuote(meant)}?` : ''}`);
     }
     for (const pid of spec.filter.parents) {
       if (!this.procByPid.has(pid)) snap.notes.push(`--parent ${pid}: no such process is running`);
@@ -1057,19 +1365,23 @@ function chainName(p) {
 }
 
 function renderShort(r, color) {
+  return `${chainText(r.ancestry, color, new Set(), r.ancestry.slice(-1).map((p) => p.pid))}\n`;
+}
+
+// chainText mirrors output.printChain: what started a process on one line, down
+// to the process itself or several alike.
+function chainText(chain, color, matched, pids) {
   let o = '';
-  r.ancestry.forEach((proc, i) => {
+  chain.forEach((proc, i) => {
     if (i > 0) o += color ? `${ESC.magenta} → ${ESC.reset}` : ` → `;
-    const gap = parentGap(r.ancestry, i);
-    if (gap) o += color ? `${ESC.dimYellow}${gap}${ESC.reset}${ESC.magenta} → ${ESC.reset}` : `${gap} → `;
-    if (color) {
-      const nameColor = i === r.ancestry.length - 1 ? ESC.green : '';
-      o += `${nameColor}${chainName(proc)}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})`;
-    } else {
-      o += `${chainName(proc)} (pid ${proc.pid})`;
-    }
+    const gap = parentGap(chain, i);
+    if (gap) o += color ? `${ESC.bold}${gap}${ESC.reset}${ESC.magenta} → ${ESC.reset}` : `${gap} → `;
+    const last = i === chain.length - 1;
+    const pid = last ? pids.join(', ') : proc.pid;
+    if (color) o += `${last || matched.has(proc.pid) ? ESC.bold : ''}${chainName(proc)}${ESC.reset} (pid ${pid})`;
+    else o += `${chainName(proc)} (pid ${pid})`;
   });
-  return o + '\n';
+  return o;
 }
 
 function renderTree(r, color) {
@@ -1087,12 +1399,12 @@ function renderTree(r, color) {
     const gap = parentGap(chain, i);
     if (gap) {
       branch();
-      o += color ? `${ESC.dimYellow}${gap}${ESC.reset}\n` : `${gap}\n`;
+      o += color ? `${ESC.bold}${gap}${ESC.reset}\n` : `${gap}\n`;
     }
     branch();
     if (color) {
-      const cmdColor = i === chain.length - 1 ? ESC.green : '';
-      o += `${cmdColor}${chainName(proc)}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})\n`;
+      const bold = i === chain.length - 1 ? ESC.bold : '';
+      o += `${bold}${chainName(proc)}${ESC.reset} (pid ${proc.pid})\n`;
     } else {
       o += `${chainName(proc)} (pid ${proc.pid})\n`;
     }
@@ -1113,7 +1425,7 @@ function renderTree(r, color) {
     const connector = isLast ? '└─ ' : '├─ ';
     const child = children[i];
     if (color) {
-      o += `${baseIndent}${ESC.magenta}${connector}${ESC.reset}${chainName(child)} (${ESC.dim}pid ${child.pid}${ESC.reset})\n`;
+      o += `${baseIndent}${ESC.magenta}${connector}${ESC.reset}${chainName(child)} (pid ${child.pid})\n`;
     } else {
       o += `${baseIndent}${connector}${chainName(child)} (pid ${child.pid})\n`;
     }
@@ -1125,10 +1437,10 @@ function printChildren(root, children, color) {
   let o = '';
   const rootName = root.command || root.cmdline || 'unknown';
   o += color
-    ? `${ESC.green}Children${ESC.reset} of ${rootName} (${ESC.dim}pid ${root.pid}${ESC.reset}):\n`
+    ? `${ESC.green}Children${ESC.reset} of ${rootName} (pid ${root.pid}):\n`
     : `Children of ${rootName} (pid ${root.pid}):\n`;
   if (children.length === 0) {
-    return o + (color ? `${ESC.green}No child processes found.${ESC.reset}\n` : `No child processes found.\n`);
+    return o + (color ? `No child processes found.\n` : `No child processes found.\n`);
   }
   const limit = 10;
   const count = children.length;
@@ -1143,16 +1455,16 @@ function printChildren(root, children, color) {
     const child = children[i];
     const childName = child.command || child.cmdline || 'unknown';
     o += color
-      ? `  ${ESC.magenta}${connector}${ESC.reset}${childName} (${ESC.dim}pid ${child.pid}${ESC.reset})\n`
+      ? `  ${ESC.magenta}${connector}${ESC.reset}${childName} (pid ${child.pid})\n`
       : `  ${connector}${childName} (pid ${child.pid})\n`;
   }
   return o;
 }
 
-// pidList mirrors output.pidList: the first 10 PIDs and how many more.
-function pidList(pids) {
-  const more = pids.length - 10;
-  return `pid ${pids.slice(0, 10).join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+// pidList mirrors output.pidList: the first of the PIDs and how many more.
+function pidList(pids, limit = 10) {
+  const more = pids.length - limit;
+  return `pid ${pids.slice(0, limit).join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
 }
 
 // alsoMatchedLine mirrors output.printAlsoMatched: the target's other matches
@@ -1170,11 +1482,123 @@ function alsoMatchedLine(r, color) {
   return color ? `${ESC.blue}Also matched${ESC.reset}: ${line}\n` : `Also matched: ${line}\n`;
 }
 
+// nearMatchesText mirrors output.NearMatches.
+function nearMatchesText(near) {
+  const more = near.length - 5;
+  return near.slice(0, 5).map((m) => `${m.Command} (pid ${m.PID})`).join(', ') + (more > 0 ? `, and ${more} more` : '');
+}
+
+// matchedLines mirrors output.printMatched: how the name fits the process
+// when its own name doesn't have it, and the programs it fits less closely.
+function matchedLines(r, color) {
+  const line = (label, value) => `${color ? `${ESC.blue}${label}${ESC.reset}` : label}${' '.repeat(12 - label.length)}: ${value}\n`;
+  let o = '';
+  if (r.matchedBy === 'argument') {
+    const arg = r.matchedArgument.length > 200 ? excerpt(r.matchedArgument, String(r.target.value).trim()) : r.matchedArgument;
+    o += line('Matched', `by ${arg} on its command line`);
+  }
+  else if (r.matchedBy === 'container') o += line('Matched', "by its container's name");
+  if (r.nearMatches && r.nearMatches.length > 0) o += line('Near matches', nearMatchesText(r.nearMatches));
+  return o;
+}
+
+// excerpt mirrors output.Excerpt: cmdline around the first place it holds
+// word.
+function excerpt(cmdline, word) {
+  const line = [...cmdline];
+  const i = cmdline.toLowerCase().indexOf(word.toLowerCase());
+  const at = i > 0 ? [...cmdline.slice(0, i)].length : 0;
+  const from = Math.max(at - 40, 0);
+  const to = Math.min(at + [...word].length + 60, line.length);
+  return (from > 0 ? '…' : '') + line.slice(from, to).join('') + (to < line.length ? '…' : '');
+}
+
+// listedChoice, listedMention, entriesOf, linesBelow and entriesText mirror
+// output's listed.go: the processes of a list to pick from, or that only
+// mention a name, on one line where nothing shown would tell them apart.
+function listedChoice(chain, under, sharesSocket) {
+  const { cmdline = '' } = chain[chain.length - 1];
+  return { chain, under, sharesSocket, key: cmdline, shared: commandLine(cmdline), own: commandLine(cmdline) };
+}
+
+function listedMention(chain, word, argument) {
+  const own = argument ? excerpt(chain[chain.length - 1].cmdline || '', word) : '';
+  return { chain, under: [], key: argument, shared: [...argument].length > 100 ? excerpt(argument, word) : argument, own };
+}
+
+const lastPID = (l) => l.chain[l.chain.length - 1].pid;
+
+function entriesOf(list) {
+  const byPID = new Map(list.map((l) => [lastPID(l), l]));
+  const linked = new Set(); // the matches in the chain of one they started
+  for (const l of list) {
+    for (const { pid } of l.chain.slice(0, -1)) {
+      const m = byPID.get(pid);
+      if (m && m.under.length === 0 && m.chain.length < l.chain.length) linked.add(pid);
+    }
+  }
+  const alike = new Map();
+  for (const l of list) {
+    if (linked.has(lastPID(l))) continue;
+    const last = l.chain[l.chain.length - 1];
+    const k = JSON.stringify([l.chain.slice(0, -1).map((p) => p.pid), !!last.parentExited, last.ppid, chainName(last), l.key, l.under.length > 0 ? last.pid : 0]);
+    alike.set(k, [...(alike.get(k) || []), l]);
+  }
+  const said = new Set();
+  return [...alike.values()].map((group) => {
+    const { chain, under, sharesSocket } = group[0];
+    const matched = new Set(chain.slice(0, -1).map((p) => p.pid).filter((pid) => linked.has(pid)));
+    const about = [...matched].filter((pid) => !said.has(pid)).map((pid) => byPID.get(pid));
+    for (const pid of matched) said.add(pid);
+    return { chain, under, sharesSocket, matched, pids: group.map(lastPID), lines: linesBelow([...about, ...group], matched.size + group.length) };
+  });
+}
+
+function linesBelow(about, matched) {
+  const by = new Map();
+  for (const l of about) by.set(l.key, [...(by.get(l.key) || []), l]);
+  const out = [];
+  for (const ls of by.values()) {
+    const line = ls.length === 1 ? ls[0].own : ls[0].shared;
+    if (line) out.push(ls.length < matched ? `pid ${ls.map(lastPID).join(', ')}: ${line}` : line);
+  }
+  return out;
+}
+
+function entriesText(list, numbered, color) {
+  let o = '';
+  entriesOf(list).forEach((e, i) => {
+    const more = e.under.length > 0 ? `, and ${e.under.length} ${e.sharesSocket ? 'more sharing its socket' : 'under it'} (${pidList(e.under, e.under.length)})` : '';
+    o += `${numbered ? `[${i + 1}] ` : '  '}${chainText(e.chain, color, e.matched, e.pids)}${more}\n`;
+    for (const line of e.lines) o += `    ${line}\n`;
+  });
+  return o;
+}
+
+// mentionIn mirrors target.MentionIn: the word of a command line that has name
+// in it, or all of it when no single one does.
+function mentionIn(name, cmdline) {
+  const query = pathQuery(name.trim().toLowerCase());
+  return splitWords(cmdline).find((w) => slashes(w.toLowerCase()).includes(query)) || cmdline;
+}
+
+// mentionsText mirrors output.PrintMentions: the processes that only mention
+// a name nothing running has, and how to explain them.
+function mentionsText(list, inName, env, every, color) {
+  const n = list.length;
+  let o;
+  if (n === 1) o = inName ? '1 process has it only as part of a word in its name:\n' : '1 process mentions it on its command line:\n';
+  else o = inName ? `${n} processes have it only as part of a word in their names:\n` : `${n} processes mention it on their command lines:\n`;
+  o += entriesText(list, false, color);
+  o += `\nIf that's what you mean, run:\n  witr --pid ${n === 1 ? lastPID(list[0]) : '<pid>'}${env ? ' --env' : ''}`;
+  return n > 1 ? `${o}\n\nOr explain every one:\n  ${every}` : o;
+}
+
 function renderWarnings(r, color) {
   let o = '';
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   if (color) {
-    o += `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${proc.command}${ESC.reset} (${ESC.dim}pid ${proc.pid}${ESC.reset})\n`;
+    o += `${ESC.blue}Process${ESC.reset}     : ${ESC.bold}${proc.command}${ESC.reset} (pid ${proc.pid})\n`;
     o += alsoMatchedLine(r, color);
     o += `${ESC.blue}Command${ESC.reset}     : ${commandLine(proc.cmdline || proc.command)}\n`;
   } else {
@@ -1183,7 +1607,7 @@ function renderWarnings(r, color) {
     o += `Command     : ${commandLine(proc.cmdline || proc.command)}\n`;
   }
   if (r.warnings.length === 0) {
-    o += color ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings.${ESC.reset}\n` : `Warnings    : No warnings.\n`;
+    o += color ? `${ESC.red}Warnings${ESC.reset}    : No warnings.\n` : `Warnings    : No warnings.\n`;
     return o + notesLine(r.notes, color);
   }
   o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
@@ -1191,11 +1615,33 @@ function renderWarnings(r, color) {
   return o + notesLine(r.notes, color);
 }
 
+// loginLine mirrors output.printLogin: the SSH login the process comes from.
+// The machines' user can't read sshd's log, which says how they got in.
+function loginLine(l, color) {
+  if (!l) return '';
+  const line = `${l.user} from ${l.address} port ${l.port}`;
+  return color ? `${ESC.cyan}Login${ESC.reset}       : ${line}\n` : `Login       : ${line}\n`;
+}
+
+// cluesLine mirrors output.printClues: what the environment says about where
+// the process was started, and whose environment it is.
+function cluesLine(r, color) {
+  if (!r.clues || r.clues.length === 0) return '';
+  const pid = r.clues[0].pid;
+  let from = 'from its environment';
+  if (pid !== r.process.pid) {
+    const p = r.ancestry.find((a) => a.pid === pid);
+    from = p ? `from the environment of ${chainName(p)}, pid ${pid}` : `from the environment of pid ${pid}`;
+  }
+  const line = `${r.clues.map((c) => c.name).join(', ')} (${from})`;
+  return color ? `${ESC.cyan}Clues${ESC.reset}       : ${line}\n` : `Clues       : ${line}\n`;
+}
+
 // notesLine mirrors output.printNotes: a result's notes on one line, or "".
 function notesLine(notes, color) {
   if (!notes || notes.length === 0) return '';
   const line = notes.join(', ');
-  return color ? `${ESC.dimYellow}Notes${ESC.reset}       : ${line}\n` : `Notes       : ${line}\n`;
+  return color ? `${ESC.yellow}Notes${ESC.reset}       : ${line}\n` : `Notes       : ${line}\n`;
 }
 
 function renderEnvOnly(r, color) {
@@ -1203,7 +1649,7 @@ function renderEnvOnly(r, color) {
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
   const name = proc.command;
   if (color) {
-    o += `${ESC.blue}Process${ESC.reset}     : ${ESC.green}${name}${ESC.reset} (${ESC.dim}pid ${r.process.pid}${ESC.reset})\n`;
+    o += `${ESC.blue}Process${ESC.reset}     : ${ESC.bold}${name}${ESC.reset} (pid ${r.process.pid})\n`;
   } else {
     o += `Process     : ${name} (pid ${r.process.pid})\n`;
   }
@@ -1215,7 +1661,7 @@ function renderEnvOnly(r, color) {
     for (const e of env) o += `  ${e}\n`;
   } else {
     o += color
-      ? `${ESC.blue}Environment${ESC.reset} : ${ESC.red}No environment variables found.${ESC.reset}\n`
+      ? `${ESC.blue}Environment${ESC.reset} : No environment variables found.\n`
       : `Environment : No environment variables found.\n`;
   }
   return o;
@@ -1286,7 +1732,7 @@ function containerStateTag(m) {
 
 // commandLine mirrors output.CommandLine: a command line cut after 1000
 // characters, saying how many more there are.
-function commandLine(s) {
+export function commandLine(s) {
   const chars = [...(s || '')];
   if (chars.length <= 1000) return s || '';
   return `${chars.slice(0, 1000).join('')} … (${chars.length - 1000} more characters)`;
@@ -1303,12 +1749,11 @@ function renderContainerFallback(label, m, color, verbose, engine) {
   o += color ? `${ESC.blue}Target${ESC.reset}      : ${label}\n\n` : `Target      : ${label}\n\n`;
   const id = shortContainerID(m.id);
   o += color
-    ? `${ESC.blue}Container${ESC.reset}   : ${ESC.green}${m.name}${ESC.reset} (${ESC.dim}id ${id}${ESC.reset})`
+    ? `${ESC.blue}Container${ESC.reset}   : ${ESC.bold}${m.name}${ESC.reset} (id ${id})`
     : `Container   : ${m.name} (id ${id})`;
   const tag = containerStateTag(m);
   if (tag) {
-    const c = tag === 'healthy' ? ESC.green : ESC.red;
-    o += color ? ` ${c}[${tag}]${ESC.reset}` : ` [${tag}]`;
+    o += color ? ` ${ESC.bold}[${tag}]${ESC.reset}` : ` [${tag}]`;
   }
   o += '\n';
   if (m.image) o += color ? `${ESC.blue}Image${ESC.reset}       : ${m.image}\n` : `Image       : ${m.image}\n`;
@@ -1347,7 +1792,7 @@ function renderContainerFallback(label, m, color, verbose, engine) {
   }
 
   o += color
-    ? `\n${ESC.dimYellow}Note${ESC.reset}        : The owning process is not visible in this environment.\n`
+    ? `\n${ESC.yellow}Note${ESC.reset}        : The owning process is not visible in this environment.\n`
     : `\nNote        : The owning process is not visible in this environment.\n`;
   return o;
 }
@@ -1365,7 +1810,13 @@ function containerNotes(m) {
   return (m.runtime === 'docker' || m.runtime === 'podman') && !m.health ? ['no container healthcheck'] : [];
 }
 
-// integrityNote and securityLabel mirror the output helpers of the same name.
+// loginNote, integrityNote and securityLabel mirror the output helpers of the
+// same name.
+function loginNote(p) {
+  if (!p.loginUser || p.loginUser === 'root' || p.loginUser === p.user) return '';
+  return ` (login: ${p.loginUser})`;
+}
+
 function integrityNote(level) {
   if (!level || level === 'Medium') return '';
   if (level === 'High') return ' (elevated)';
@@ -1419,8 +1870,13 @@ function containerLine(p) {
 // brief; text gets full, the message with its next step, in the target's
 // section when there are several (one target's goes to stderr, which the
 // playground shows in the same place).
-// withHint mirrors app.withHint: the next step for a failure, by exit code.
-export function withHint(msg, exit) {
+// withMeant is a message with what may have been meant, if anything.
+export const withMeant = (msg, hints) => (hints.length > 0 ? `${msg}\n\n${didYouMean(hints)}` : msg);
+
+// withHint mirrors app.withSuggestions and app.withHint: the next step for a
+// failure, what it may have been meant as or by its exit code.
+export function withHint(msg, exit, hints = []) {
+  if (hints.length > 0) return `${withMeant(msg, hints)}\n\nFor usage and options, run: witr --help`;
   if (exit === EXIT.NOT_FOUND) {
     return `${msg}\n\nNo matching process or service found. Please check your query or try a different name/port/PID.\nFor usage and options, run: witr --help`;
   }
@@ -1474,7 +1930,7 @@ function chainInline(segs, color) {
   let o = '';
   segs.forEach((s, i) => {
     if (i > 0) o += color ? ` ${ESC.magenta}→${ESC.reset} ` : ` → `;
-    if (i === segs.length - 1 && color) o += `${ESC.green}${s}${ESC.reset}`;
+    if (i === segs.length - 1 && color) o += `${ESC.bold}${s}${ESC.reset}`;
     else o += s;
   });
   return o;
@@ -1489,9 +1945,9 @@ function renderContainerTree(m, color) {
   const segs = containerChain(m);
   segs.forEach((s, i) => {
     const indent = '  '.repeat(i);
-    if (i === 0 && color && segs.length === 1) o += `${ESC.green}${s}${ESC.reset}\n`;
+    if (i === 0 && color && segs.length === 1) o += `${ESC.bold}${s}${ESC.reset}\n`;
     else if (i === 0) o += `${s}\n`;
-    else if (i === segs.length - 1 && color) o += `${indent}${ESC.magenta}└─ ${ESC.green}${s}${ESC.reset}\n`;
+    else if (i === segs.length - 1 && color) o += `${indent}${ESC.magenta}└─ ${ESC.bold}${s}${ESC.reset}\n`;
     else if (color) o += `${indent}${ESC.magenta}└─ ${ESC.reset}${s}\n`;
     else o += `${indent}└─ ${s}\n`;
   });
@@ -1499,11 +1955,11 @@ function renderContainerTree(m, color) {
 }
 
 function renderContainerWarnings(m, color) {
-  let o = color ? `${ESC.blue}Container${ESC.reset}   : ${ESC.green}${m.name}${ESC.reset}\n` : `Container   : ${m.name}\n`;
+  let o = color ? `${ESC.blue}Container${ESC.reset}   : ${ESC.bold}${m.name}${ESC.reset}\n` : `Container   : ${m.name}\n`;
   const warnings = containerWarnings(m);
   if (!warnings.length) {
     return o + (color
-      ? `${ESC.red}Warnings${ESC.reset}    : ${ESC.green}No warnings (workload process not visible).${ESC.reset}\n`
+      ? `${ESC.red}Warnings${ESC.reset}    : No warnings (workload process not visible).\n`
       : `Warnings    : No warnings (workload process not visible).\n`) + notesLine(containerNotes(m), color);
   }
   o += color ? `${ESC.red}Warnings${ESC.reset}    :\n` : `Warnings    :\n`;
@@ -1548,11 +2004,16 @@ export function goJSON(v) {
   return out;
 }
 
-// sortedMap is a Go map as encoding/json writes it: keys in order, or null.
+// documentJSON mirrors output's document types: goJSON of an object that
+// starts with $schema, the address of the schema of its form.
+export function documentJSON(form, o) {
+  return goJSON({ $schema: `https://pranshuparmar.github.io/witr/schema/1/${form}.json`, ...o });
+}
+
+// sortedMap is a Go map as encoding/json writes it: keys in order.
 function sortedMap(m) {
-  if (!m) return null;
   const o = {};
-  for (const k of Object.keys(m).sort(cmpStr)) o[k] = String(m[k]);
+  for (const k of Object.keys(m || {}).sort(cmpStr)) o[k] = String(m[k]);
   return o;
 }
 
@@ -1574,6 +2035,7 @@ function processJSON(p, engine, extended = null) {
   if (p.startedAgo) o.StartedAt = rfc3339(engine.now() - p.startedAgo * 1000);
   Object.assign(o, {
     User: p.user || '',
+    ...(p.loginUser ? { LoginUser: p.loginUser } : {}),
     CPUPercent: p.cpuPercent || 0,
     MemoryRSS: mem.rss || 0,
     MemoryPercent: memTotal > 0 && mem.rss ? (mem.rss / memTotal) * 100 : 0,
@@ -1585,7 +2047,7 @@ function processJSON(p, engine, extended = null) {
   o.Container = p.container || '';
   o.Service = p.service || '';
   if (p.containerId) o.ContainerID = p.containerId;
-  o.Sockets = (p.sockets || []).length ? p.sockets.map(socketJSON) : null;
+  o.Sockets = (p.sockets || []).map(socketJSON);
   o.Health = p.health || 'healthy';
   o.Forked = p.forked || (p.ppid !== 1 && p.command !== 'systemd' ? 'forked' : 'not-forked');
   if (p.parentExited) o.ParentExited = true;
@@ -1647,14 +2109,27 @@ function resultObject(r, engine) {
     RestartCount: r.restartCount || 0,
     Ancestry: ancestry,
   };
-  if (r.children.length) o.Children = r.children.map((c) => processJSON(c, engine));
+  // witr lists the children without reading each of them.
+  if (r.children.length) {
+    o.Children = r.children.map((c) => ({
+      ...processJSON({ pid: c.pid, ppid: c.ppid, command: c.command }, engine), Health: '', Forked: '',
+    }));
+  }
   o.Source = {
     Type: r.source.type, Name: r.source.name || '', Description: r.source.description || '',
     UnitFile: r.source.unitFile || '', Logs: sourceLogs(r), Details: sortedMap(r.source.details),
   };
-  o.Warnings = r.warnings.length ? r.warnings : null;
+  o.Warnings = r.warnings;
   if (r.notes.length) o.Notes = r.notes;
-  Object.assign(o, alsoEntry(r));
+  if (r.clues.length) o.Clues = r.clues.map((c) => ({ Type: c.type, Name: c.name, Variable: c.variable, PID: c.pid }));
+  if (r.login) {
+    const l = r.login;
+    o.Login = {
+      PID: l.pid, User: l.user, Address: l.address, Port: l.port, LocalAddress: l.localAddress, LocalPort: l.localPort,
+      ConnectedAt: rfc3339(engine.startedAtMs(engine.procByPid.get(l.pid))), Evidence: l.evidence,
+    };
+  }
+  Object.assign(o, matchedEntry(r), r.notRunning && r.notRunning.length > 0 ? { NotRunning: r.notRunning.map((e) => endingObject(engine, e)) } : {}, suggested(r));
   if (r.container) o.Container = containerMatchJSON(r.container, engine);
   const si = r.socketInfo;
   o.SocketInfo = si ? { Port: si.port, State: si.state, LocalAddr: si.localAddr || '', RemoteAddr: si.remoteAddr || '', Explanation: si.explanation || '', Workaround: si.workaround || '' } : null;
@@ -1671,7 +2146,7 @@ function resultObject(r, engine) {
 }
 
 function resultToJSON(r, engine) {
-  return goJSON(resultObject(r, engine));
+  return documentJSON('report', resultObject(r, engine));
 }
 
 // shortEntry mirrors the short/tree JSON process, which keeps the PPID where
@@ -1685,32 +2160,45 @@ function shortEntry(p) {
   return e;
 }
 
+// withNames mirrors output.withNames: names as they are typed after command, so
+// that none is taken for an option, and lookupCommand output.LookupCommand, nor
+// for a command of witr's.
+export function withNames(command, names, dashes = false) {
+  return [command, ...(dashes || names.some((n) => n.startsWith('-')) ? ['--'] : []), ...names.map(shellQuote)].join(' ');
+}
+
+export const lookupCommand = (names) => withNames('witr', names, SUBCOMMANDS.has(names[0]));
+
 // targetEntry mirrors output.targetOf: the target a main-command result
 // answers, for its JSON; witr all passes none.
 function targetEntry(t) {
   return t ? { Target: { Type: t.type, Value: String(t.value) } } : {};
 }
 
-// alsoEntry is the AlsoMatched field of a main-command result's JSON, left
-// out when the target matched nothing else.
-function alsoEntry(r) {
-  return r.alsoMatched && r.alsoMatched.length > 0 ? { AlsoMatched: r.alsoMatched } : {};
+// matchedEntry mirrors output.matched, the fields of a main-command result's
+// JSON that say how the target matched it, each left out when it's empty.
+function matchedEntry(r) {
+  const o = {};
+  if (r.alsoMatched && r.alsoMatched.length > 0) o.AlsoMatched = r.alsoMatched;
+  if (r.matchedBy) o.MatchedBy = r.matchedBy;
+  if (r.matchedArgument) o.MatchedArgument = r.matchedArgument;
+  if (r.nearMatches && r.nearMatches.length > 0) o.NearMatches = r.nearMatches;
+  return o;
 }
 
 function toShortJSON(r, t) {
-  const list = r.ancestry.map(shortEntry);
-  if (t && list.length > 0) Object.assign(list[list.length - 1], targetEntry(t), alsoEntry(r));
-  return goJSON(list);
+  return documentJSON('short', { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry), ...matchedEntry(r) });
 }
 
 function treeObject(r, t) {
   const obj = { ...targetEntry(t), Ancestry: r.ancestry.map(shortEntry) };
-  if (r.children.length > 0) obj.Children = r.children.map(shortEntry);
-  return Object.assign(obj, alsoEntry(r));
+  // witr lists the children without reading how each came to be one.
+  if (r.children.length > 0) obj.Children = r.children.map((c) => ({ PID: c.pid, Command: c.command }));
+  return Object.assign(obj, matchedEntry(r));
 }
 
 function toTreeJSON(r, t) {
-  return goJSON(treeObject(r, t));
+  return documentJSON('tree', treeObject(r, t));
 }
 
 function warningsObject(r, t) {
@@ -1718,27 +2206,26 @@ function warningsObject(r, t) {
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
     Command: r.process.cmdline || r.process.command, Warnings: r.warnings || [],
-    ...(r.notes.length ? { Notes: r.notes } : {}), ...alsoEntry(r),
+    ...(r.notes.length ? { Notes: r.notes } : {}), ...matchedEntry(r),
   };
 }
 
 function toWarningsJSON(r, t) {
-  return goJSON(warningsObject(r, t));
+  return documentJSON('warnings', warningsObject(r, t));
 }
 
-// envObject mirrors output.envValue: Env is null when the process has none.
+// envObject mirrors output.envValue.
 function envObject(r, t) {
   const proc = r.ancestry.length > 0 ? r.ancestry[r.ancestry.length - 1] : r.process;
-  const env = r.process.env || [];
   return {
     ...targetEntry(t), PID: r.process.pid, Process: proc.command,
-    Command: r.process.cmdline || '', Env: env.length ? env : null,
-    ...alsoEntry(r),
+    Command: r.process.cmdline || '', Env: r.process.env || [],
+    ...matchedEntry(r),
   };
 }
 
 function toEnvJSON(r, t) {
-  return goJSON(envObject(r, t));
+  return documentJSON('env', envObject(r, t));
 }
 
 function containerToJSON(label, m, engine) {
@@ -1752,7 +2239,7 @@ function containerToJSON(label, m, engine) {
     ComposeProject: m.composeProject, ComposeService: m.composeService,
     ComposeConfigFile: m.composeConfigFile, ComposeWorkingDir: m.composeWorkingDir,
     Source: containerSourceLabel(m), Logs: containerLogs(m), Chain: containerChain(m),
-    Warnings: containerWarnings(m).length ? containerWarnings(m) : null,
+    Warnings: containerWarnings(m),
     Notes: containerNotes(m).length ? containerNotes(m) : null,
     Note: 'The owning process is not visible in this environment. This is common when the runtime runs in a separate namespace (e.g., Docker Desktop, WSL2 distro, macOS VM).',
   };
@@ -1760,21 +2247,27 @@ function containerToJSON(label, m, engine) {
   for (const k of ['Command', 'State', 'Status', 'Health', 'RestartCount', 'RestartPolicy', 'CreatedAt', 'StartedAt', 'Networks', 'Mounts', 'Ports', 'ComposeProject', 'ComposeService', 'ComposeConfigFile', 'ComposeWorkingDir', 'Notes']) {
     if (!obj[k]) delete obj[k];
   }
-  return goJSON(obj);
+  return documentJSON('container', obj);
 }
 
 // rfc3339 formats a time as Go's time.RFC3339Nano does in UTC, the
 // playground's zone: no fraction when it is zero.
-function rfc3339(ms) {
+export function rfc3339(ms) {
   return new Date(ms).toISOString().replace(/\.000Z$/, 'Z').replace(/(\.\d*?)0+Z$/, '$1Z');
 }
 
-// jsonErrorEntry mirrors app.jsonMatchEntry: a failed lookup, with the
-// candidates of an ambiguous one.
-function jsonErrorEntry(t, msg, matches = null) {
+const suggested = (e) => (e.hints && e.hints.length > 0 ? { Suggestions: suggestionsJSON(e.hints) } : {});
+
+// jsonErrorEntry mirrors output.ToFailureJSON: a failed lookup, with the
+// candidates of an ambiguous one, why what was asked for isn't running, and
+// the programs a name fits less closely.
+function jsonErrorEntry(t, msg, matches = null, near = [], hints = [], notRunning = []) {
   const o = { Target: { Type: t.type, Value: String(t.value) }, Error: msg };
   if (matches && matches.length) o.Matches = matches;
-  return goJSON(o);
+  if (notRunning.length) o.NotRunning = notRunning;
+  if (near.length) o.NearMatches = near;
+  if (hints.length) o.Suggestions = suggestionsJSON(hints);
+  return documentJSON('failure', o);
 }
 
 // ---- dividers / multi-match containers (app.go) ----------------------
@@ -1800,7 +2293,7 @@ function printDivider(t, color, needsNewline) {
 function printContainerMultiMatch(matches, color) {
   let o = 'Multiple matching containers found:\n\n';
   matches.forEach((m, i) => {
-    if (color) o += `[${i + 1}] ${ESC.green}${m.name}${ESC.reset} (${ESC.dim}${m.runtime}${ESC.reset})\n`;
+    if (color) o += `[${i + 1}] ${ESC.bold}${m.name}${ESC.reset} (${m.runtime})\n`;
     else o += `[${i + 1}] ${m.name} (${m.runtime})\n`;
     let detail = `image: ${m.image}`;
     if (m.status) detail += `, status: ${m.status}`;
@@ -2098,7 +2591,10 @@ function allSpec(targets, flags, filters, nowMs, uids = {}) {
   if (filters.user.includes('')) throw new Error('invalid user: must not be empty');
   const sources = filters.source.map((s) => {
     const st = s.toLowerCase();
-    if (!SOURCE_TYPES.includes(st)) throw new Error(`invalid source ${goQuote(s)}: use one of ${SOURCE_TYPES.join(', ')}`);
+    if (!SOURCE_TYPES.includes(st)) {
+      const meant = closestValue(s, SOURCE_TYPES, near);
+      throw new Error(`invalid source ${goQuote(s)}${meant ? ` (did you mean ${meant}?)` : ''}: use one of ${SOURCE_TYPES.join(', ')}`);
+    }
     return st;
   });
   const since = filters.since || filters.sinceGiven ? parseSince(filters.since, nowMs) : null;
@@ -2244,6 +2740,21 @@ function carriesName(name, cmdline) {
 
 const splitWords = (cmdline) => cmdline.split(/\s+/).filter(Boolean);
 
+// conmonContainer mirrors proc.ConmonContainer.
+function conmonContainer(cmdline) {
+  const words = splitWords(cmdline);
+  const flag = (short, long) => {
+    for (let i = 0; i < words.length; i++) {
+      if ((words[i] === short || words[i] === long) && i + 1 < words.length) return words[i + 1];
+      for (const f of [short, long]) if (words[i].startsWith(`${f}=`)) return words[i].slice(f.length + 1);
+    }
+    return '';
+  };
+  const id = flag('-c', '--cid');
+  const session = flag('-u', '--cuuid');
+  return { id, name: flag('-n', '--name'), exec: session !== '' && session !== id };
+}
+
 // runsCommand mirrors target.runsCommand: whether the program with the
 // command line parent, another one than child's, was told to run child.
 function runsCommand(parent, child) {
@@ -2265,14 +2776,27 @@ function firstProgram(words) {
 // scriptOf mirrors target.scriptOf: the script or module an interpreter's
 // command line runs, or "".
 function scriptOf(words) {
-  const options = VALUE_OPTIONS[firstProgram(words)];
-  if (!options) return '';
+  return programName(scriptWord(words));
+}
+
+// scriptArg mirrors proc.ScriptArg: the script that words, an interpreter's
+// command line, run, or the module after Python's -m, in the same word or the
+// next; null for neither.
+function scriptArg(interp, words) {
+  const options = VALUE_OPTIONS[interp];
+  if (!options) return null;
   for (let i = 1; i < words.length; i++) {
-    if (words[i] === '-m' && firstProgram(words) === 'python') return programName(words[i + 1] || '');
-    if (!words[i].startsWith('-')) return programName(words[i]);
-    if (options.includes(words[i])) i++;
+    const w = words[i];
+    if (!w.startsWith('-')) return { script: w, module: false };
+    if (w === '-') return null; // it comes from standard input
+    const at = interp === 'python' && !w.startsWith('--') ? w.search(/[mcWXQ]/) : -1;
+    if (at >= 0 && 'mc'.includes(w[at])) {
+      const script = w[at] === 'c' ? '' : w.slice(at + 1) || words[i + 1] || '';
+      return script && { script, module: true };
+    }
+    if (options.includes(w)) i++;
   }
-  return '';
+  return null;
 }
 
 // managesOthers mirrors target.managesOthers: a process manager's command
@@ -2296,7 +2820,7 @@ function shellScript(shell, cmdline) {
     if (['-o', '+o', '-O', '+O', '--rcfile', '--init-file'].includes(w)) i++;
     else if (w.startsWith('--') || w.startsWith('+')) continue;
     else if (w.startsWith('-')) {
-      if (w.includes('c')) return '';
+      if (/[cs]/.test(w)) return ''; // -c: a command; -s: from standard input
       if (w.endsWith('o')) i++;
     } else return w;
   }
@@ -2321,14 +2845,330 @@ function commandProgram(cmdline) {
   const name = base(words[0]);
   const interp = (/^(python|ruby|perl)/i.exec(name) || [''])[0].toLowerCase();
   if (interp === '') return name;
-  for (let i = 1; i < words.length; i++) {
-    if (words[i] === '-m' && interp === 'python') {
-      return i + 1 < words.length ? words[i + 1].slice(words[i + 1].lastIndexOf('.') + 1) : name;
-    }
-    if (!words[i].startsWith('-')) return base(words[i]);
-    if (VALUE_OPTIONS[interp].includes(words[i])) i++;
+  const run = scriptArg(interp, words);
+  if (!run) return name;
+  return run.module ? run.script.slice(run.script.lastIndexOf('.') + 1) : base(run.script);
+}
+
+// ---- how closely a name fits a process (target/fit.go) ----------------
+
+// FIT mirrors target.Fit, the closest first, and FIT_NAMES its String.
+export const FIT = { NONE: 0, IS_NAME: 1, NAME_WORD: 2, NAME_START: 3, NAME_PART: 4, IN_APP: 5, CONTAINER: 6, ARGUMENT: 7, INSIDE_NAME: 8, IN_COMMAND_LINE: 9 };
+export const FIT_NAMES = ['', 'name', 'name-word', 'name-start', 'name-part', 'app', 'container', 'argument', 'name-part', 'command-line'];
+
+const byName = (fit) => (fit >= FIT.IS_NAME && fit <= FIT.IN_APP) || fit === FIT.INSIDE_NAME;
+const explains = (fit) => fit >= FIT.IS_NAME && fit <= FIT.ARGUMENT;
+const closer = (a, b) => (a === FIT.NONE || (b !== FIT.NONE && b < a) ? b : a);
+
+// matching and answersOf mirror target.Matching and target.Answers.
+export function matching(found) {
+  const named = found.filter((f) => byName(f.fit));
+  return named.length > 0 ? named : found;
+}
+export function answersOf(found) {
+  const named = found.filter((f) => explains(f.fit) && byName(f.fit));
+  return named.length > 0 ? named : found.filter((f) => explains(f.fit));
+}
+
+// fitOf mirrors target.FitOf, without the path macOS tells apart.
+export function fitOf(query, { names, cmdline }) {
+  const name = query.trim().toLowerCase();
+  if (name === '') return FIT.NONE;
+  let best = FIT.NONE;
+  for (const n of names) best = closer(best, nameFit(n, name));
+  if (best === FIT.IS_NAME) return best;
+  best = closer(best, scriptFit(cmdline, name));
+  if (best !== FIT.NONE && best !== FIT.INSIDE_NAME) return best;
+  return closer(best, cmdlineFit(cmdline, name));
+}
+
+// serviceFit mirrors target.serviceFit: a running service is found by its whole
+// name, a word of it or the start of one, by a number only whole.
+function serviceFit(service, name) {
+  const q = name.trim().toLowerCase();
+  const unit = q.replace(/\.service$/, '');
+  if (unit !== '' && [q, unit].includes(service.toLowerCase())) return FIT.IS_NAME;
+  const fit = q === '' || /^[0-9]+$/.test(q) ? FIT.NONE : nameFit(service, q);
+  return [FIT.IS_NAME, FIT.NAME_WORD, FIT.NAME_START].includes(fit) ? fit : FIT.NONE;
+}
+
+// nameFit mirrors target.nameFit: how closely query, in lower case, fits a
+// process's name.
+export function nameFit(full, query) {
+  const name = ownName(full);
+  const lower = name.toLowerCase();
+  if (nameForms(lower).includes(query)) return FIT.IS_NAME;
+  let best = FIT.NONE;
+  for (let i = lower.indexOf(query); i >= 0; i = lower.indexOf(query, i + 1)) {
+    const end = i + query.length;
+    if (wordEdge(name, i) && (wordEdge(name, end) || lower.slice(end) === 'd')) return FIT.NAME_WORD;
+    if (shortQuery(query)) best = FIT.INSIDE_NAME;
+    else if (wordEdge(name, i)) best = FIT.NAME_START;
+    else best = closer(best, FIT.NAME_PART);
   }
-  return name;
+  return best;
+}
+
+// shortQuery mirrors target.short: one or two letters or digits, which names
+// hold by chance; two Chinese letters are a word.
+const shortQuery = (query) => [...query].length <= 2 && !/[\p{Lo}\p{Lm}]/u.test(query);
+
+// nameForms mirrors target.nameForms: the names a process goes by.
+export function nameForms(lower) {
+  const forms = [lower];
+  const add = (s) => { const f = s.trim(); if (f) forms.push(f); return f; };
+  let n = add(lower.replace(/^-/, '').replace(/\.exe$/, ''));
+  const i = n.search(/[:(]/);
+  if (i > 0 && (n[i] === '(' ? n[i - 1] === ' ' : i + 1 === n.length || n[i + 1] === ' ')) n = add(n.slice(0, i));
+  add(withoutVersion(n));
+  return forms;
+}
+
+export function withoutVersion(name) {
+  let bare = name.replace(/[0-9.]+$/, '');
+  if (bare === name) return name;
+  bare = bare.replace(/[-_ ]+$/, '');
+  return bare.length < 2 ? name : bare;
+}
+
+// wordEdge mirrors target.wordEdge: whether a word begins or ends at i.
+export function wordEdge(s, i) {
+  if (i <= 0 || i >= s.length) return true;
+  const [a, b] = [s[i - 1], s[i]];
+  const word = /[\p{L}\p{Nd}]/u;
+  if (!word.test(a) || !word.test(b)) return true;
+  if (/\p{Nd}/u.test(a)) return false;
+  if (/\p{Nd}/u.test(b)) return true;
+  if (/\p{Ll}/u.test(a) && /\p{Lu}/u.test(b)) return true;
+  return /\p{Lu}/u.test(a) && /\p{Lu}/u.test(b) && /\p{Ll}/u.test(s[i + 1] || '');
+}
+
+// scriptFit and what follows, down to pathFit, mirror their namesakes in
+// target, without what only Windows has (cmd).
+function scriptFit(cmdline, query) {
+  const script = scriptRun(cmdline);
+  if (script === '') return FIT.NONE;
+  if (fileForms(script.toLowerCase()).includes(query)) return FIT.IS_NAME;
+  const fit = nameFit(script, query);
+  return fit === FIT.INSIDE_NAME ? FIT.NONE : fit;
+}
+
+export function scriptRun(cmdline) {
+  const words = splitWords(cmdline);
+  if (words.length < 2 || codeOf(words)) return '';
+  const script = shellScript(firstProgram(words), cmdline) || powershellFile(words) || scriptWord(words);
+  return script.slice(Math.max(script.lastIndexOf('/'), script.lastIndexOf('\\')) + 1);
+}
+
+// scriptWord is the word an interpreter's command line gives as its script or
+// module, or "".
+function scriptWord(words) {
+  return scriptArg(firstProgram(words), words)?.script || '';
+}
+
+// powershellFile is target.shellScript for PowerShell.
+function powershellFile(words) {
+  if (!['powershell', 'pwsh'].includes(firstProgram(words))) return '';
+  const i = words.findIndex((w, i) => i > 0 && i < words.length - 1 && /^-f(?:ile)?$/i.test(w));
+  return i < 0 ? '' : words[i + 1];
+}
+
+// codeIn finds the code a command line gives a shell or an interpreter, as
+// { at, text, shell }: the word it starts in, and that word without the option
+// it may follow; also behind a program that starts the shell. null for none.
+function codeIn(words) {
+  for (let i = 0; i < Math.min(words.length, 200); i++) {
+    if (i > 0 && !startsCommand(words, i)) continue;
+    const c = codeOf(words.slice(i));
+    if (c) return { ...c, at: c.at + i };
+  }
+  return null;
+}
+
+function startsCommand(words, i) {
+  const [before, w] = [words[i - 1], words[i]];
+  if (w.startsWith('-')) return false;
+  if (LAUNCHERS.has(firstProgram(words))) return true;
+  if (before.startsWith('-') && before !== '--' && !before.startsWith('-exec')) return false;
+  if (!w.startsWith('/') && w.includes('/')) return false;
+  return SCRIPT_SHELLS.has(firstProgram(words.slice(i)));
+}
+
+const codeFrom = (words, at, shell) => (at < words.length ? { at, text: words[at], shell } : null);
+
+function codeOf(words) {
+  if (words.length < 2) return null;
+  const program = firstProgram(words);
+  if (SCRIPT_SHELLS.has(program)) return shellCode(words);
+  if (program === 'powershell' || program === 'pwsh') return powershellCode(words);
+  return VALUE_LETTERS[program] ? interpreterCode(program, words) : null;
+}
+
+function shellCode(words) {
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (w.startsWith('--command=')) return { at: i, text: w.slice('--command='.length), shell: true };
+    if (w === '--command') return codeFrom(words, i + 1, true);
+    if (w === '--rcfile' || w === '--init-file') i++;
+    else if (w.startsWith('--')) continue;
+    else if (w.startsWith('-') && w.includes('c')) return codeFrom(words, i + (/o/i.test(w) ? 2 : 1), true);
+    else if (/^[-+]/.test(w)) { if (/o$/i.test(w)) i++; }
+    else return null;
+  }
+  return null;
+}
+
+function powershellCode(words) {
+  for (const [i, w] of words.entries()) {
+    if (/^-f(?:ile)?$/i.test(w)) return null;
+    if (/^-(?:command|c|encodedcommand|enc|e|ec)$/i.test(w)) return codeFrom(words, i + 1, true);
+  }
+  return null;
+}
+
+const VALUE_LETTERS = {
+  python: { code: 'c', value: 'mWXQ', nextWord: 'WXQ' },
+  node: { code: 'ep', value: 'rC', nextWord: 'rC' },
+  ruby: { code: 'e', value: 'rICEFKTWxiX', nextWord: 'rICE' },
+  perl: { code: 'eE', value: 'ImMFiCDxV', nextWord: 'I' },
+};
+
+function interpreterCode(program, words) {
+  const letters = VALUE_LETTERS[program];
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if (!w.startsWith('-') || (program === 'python' && w === '-m')) return null;
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const option = eq < 0 ? w : w.slice(0, eq);
+      if (program === 'node' && (option === '--eval' || option === '--print')) {
+        return eq < 0 ? codeFrom(words, i + 1, false) : { at: i, text: w.slice(eq + 1), shell: false };
+      }
+      if (eq < 0 && VALUE_OPTIONS[program].includes(option)) i++;
+      continue;
+    }
+    const flags = [...w.slice(1)];
+    for (const [j, l] of flags.entries()) {
+      const rest = flags.slice(j + 1);
+      if (letters.code.includes(l)) {
+        return rest.some((x) => !letters.code.includes(x)) ? { at: i, text: rest.join(''), shell: false } : codeFrom(words, i + 1, false);
+      }
+      if (program === 'python' && l === 'm') return null;
+      if (letters.value.includes(l)) {
+        if (rest.length === 0 && letters.nextWord.includes(l)) i++;
+        break;
+      }
+    }
+  }
+  return null;
+}
+
+function argumentsOf(cmdline) {
+  const words = splitWords(cmdline);
+  const c = codeIn(words);
+  if (!c) return words;
+  const args = words.slice(0, c.at);
+  if (c.shell && c.text !== '') args.push(c.text);
+  return args;
+}
+
+function fileForms(lower) {
+  const forms = [lower];
+  for (let i = lower.lastIndexOf('.'); i > 0 && forms.length <= 10; i = lower.lastIndexOf('.')) {
+    lower = lower.slice(0, i);
+    forms.push(lower);
+  }
+  return forms;
+}
+
+function cmdlineFit(cmdline, query) {
+  if (!slashes(cmdline.toLowerCase()).includes(pathQuery(query))) return FIT.NONE;
+  const args = argumentsOf(cmdline);
+  if (firstProgram(args) === 'conmon') {
+    if (nameFit(conmonContainer(cmdline).name, query) !== FIT.NONE) return FIT.CONTAINER;
+  }
+  if (matchedArgument(args, query)) return FIT.ARGUMENT;
+  return /[\p{L}\p{Nd}]/u.test(query) ? FIT.IN_COMMAND_LINE : FIT.NONE; // every path has a slash
+}
+
+function matchedArgument(args, query) {
+  const n = splitWords(query).length;
+  for (let i = 0; i + n <= args.length; i++) {
+    const arg = args.slice(i, i + n).join(' ');
+    if (argumentFit(arg, query) === FIT.ARGUMENT) return arg;
+  }
+  return '';
+}
+
+function argumentFit(arg, query) {
+  const lower = arg.toLowerCase();
+  if (!slashes(lower).includes(pathQuery(query))) return FIT.NONE;
+  const option = arg.startsWith('-');
+  const eq = arg.indexOf('=');
+  const isValue = eq >= 0 && (option || !/[/\\]/.test(arg.slice(0, eq)));
+  const value = isValue ? arg.slice(eq + 1) : arg;
+  if (lower === query || value.toLowerCase() === query) return FIT.ARGUMENT;
+  if (option && arg.length > 2 && /[a-z]/i.test(arg[1]) && lower.slice(2) === query && /[0-9]/.test(query)) return FIT.ARGUMENT; // -p8080, not -zsh or -stop
+  if (arg.includes('://')) return FIT.IN_COMMAND_LINE;
+  const parts = /[:;]/.test(query) ? [value] : listed(value);
+  const fits = parts.some((part) => partFit(part, query, option, isValue, parts.length <= 2) === FIT.ARGUMENT);
+  return fits ? FIT.ARGUMENT : FIT.IN_COMMAND_LINE;
+}
+
+function listed(value) {
+  const parts = [];
+  let start = 0;
+  const add = (end) => { if (end > start) parts.push(value.slice(start, end)); start = end + 1; };
+  for (let i = 0; i < value.length; i++) {
+    const drive = i - start === 1 && /[/\\]/.test(value[i + 1] || '') && /[a-z]/i.test(value[start]);
+    if (value[i] === ';' || (value[i] === ':' && !drive)) add(i);
+  }
+  add(value.length);
+  return parts.length < 2 ? [value] : parts;
+}
+
+function partFit(value, query, option, isValue, words) {
+  if (/[/\\]/.test(query)) return pathFit(value.toLowerCase(), query);
+  const parts = value.split(/[/\\]/).filter(Boolean);
+  if (parts.length === 1 && (option || isValue)) return valueFit(value.toLowerCase(), query, isValue);
+  for (const [i, part] of parts.entries()) {
+    const p = part.toLowerCase();
+    const last = i === parts.length - 1;
+    if (p === query || withoutVersion(p) === query || p.replace(/\.app$/, '') === query) return FIT.ARGUMENT;
+    if (last && fileForms(p).includes(query)) return FIT.ARGUMENT;
+    if (((last && words) || withoutVersion(p) !== p) && [FIT.IS_NAME, FIT.NAME_WORD].includes(nameFit(part, query))) return FIT.ARGUMENT;
+  }
+  return FIT.IN_COMMAND_LINE;
+}
+
+function valueFit(value, query, isValue) {
+  if (!isValue) return FIT.IN_COMMAND_LINE;
+  let stem = withoutVersion(value);
+  if (stem === query) return FIT.ARGUMENT;
+  const dot = stem.lastIndexOf('.');
+  if (dot > 0 && stem.length - dot <= 6) stem = stem.slice(0, dot);
+  if (stem === query) return FIT.ARGUMENT;
+  return !/[., ]/.test(stem) && !shortQuery(query) && nameFit(stem, query) === FIT.NAME_WORD ? FIT.ARGUMENT : FIT.IN_COMMAND_LINE;
+}
+
+const slashes = (path) => path.replaceAll('\\', '/');
+
+function pathQuery(query) {
+  const q = slashes(query).replace(/^\.\//, '');
+  return q.length > 1 ? q.replace(/\/$/, '') : q;
+}
+
+function pathFit(value, query) {
+  value = slashes(value);
+  query = pathQuery(query);
+  if (query === '') return FIT.IN_COMMAND_LINE;
+  const file = value.slice(value.lastIndexOf('/') + 1);
+  const folder = value.slice(0, value.length - file.length);
+  const fits = fileForms(file).some((form) => {
+    const whole = `${folder}${form}/`;
+    return whole.startsWith(`${query}/`) || (!query.startsWith('/') && whole.includes(`/${query}/`));
+  });
+  return fits ? FIT.ARGUMENT : FIT.IN_COMMAND_LINE;
 }
 
 // listeningSocket mirrors model.Socket.Listening (snapshot.Listening for one
@@ -2383,15 +3223,37 @@ function shortIDs(s) { return s.replace(/[0-9a-f]{64}/g, (id) => id.slice(0, 12)
 
 const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+// listeningPorts mirrors snapshot.Ports: what the processes listen on, a port
+// open on several addresses once.
+function listeningPorts(processes) {
+  const ports = [];
+  for (const p of processes) {
+    for (const s of p.sockets || []) {
+      if (!listeningSocket(s)) continue;
+      const protocol = s.protocol.replace(/6$/, '');
+      const own = !!s.ownNetwork;
+      const known = ports.find((q) => q.port === s.port && q.protocol === protocol && q.ownNetwork === own);
+      if (!known) ports.push({ port: s.port, protocol, addresses: [s.address], ownNetwork: own });
+      else if (!known.addresses.includes(s.address)) known.addresses.push(s.address);
+    }
+  }
+  ports.sort((a, b) => a.ownNetwork - b.ownNetwork || a.port - b.port || cmpStr(a.protocol, b.protocol));
+  ports.forEach((p) => p.addresses.sort(cmpStr));
+  return ports;
+}
+
+// listsPorts mirrors output.listsPorts: whether the snapshot is of what listens.
+const listsPorts = (snap) => !!(snap.filters && snap.filters.Listening);
+
 // summarize mirrors snapshot.Summarize.
-function summarize(results) {
+function summarize(results, ports) {
   const index = new Map();
   const groups = [];
   for (const r of [...results].sort((a, b) => a.process.pid - b.process.pid)) {
     const key = `${r.source.type}\x00${groupName(r)}`;
     if (!index.has(key)) {
       index.set(key, groups.length);
-      groups.push({ type: r.source.type, name: groupName(r), count: 0, pids: [], warningPids: [], commands: [] });
+      groups.push({ type: r.source.type, name: groupName(r), count: 0, pids: [], warningPids: [], commands: [], members: [], ports: [] });
     }
     const g = groups[index.get(key)];
     g.count++;
@@ -2399,7 +3261,9 @@ function summarize(results) {
     if ((r.warnings || []).length > 0) g.warningPids.push(r.process.pid);
     const cmd = r.process.command;
     if (cmd && !g.commands.includes(cmd)) g.commands.push(cmd);
+    g.members.push(r.process);
   }
+  if (ports) for (const g of groups) g.ports = listeningPorts(g.members);
   const typeCount = {};
   for (const g of groups) typeCount[g.type] = (typeCount[g.type] || 0) + g.count;
   groups.sort((a, b) => {
@@ -2417,7 +3281,7 @@ function summarize(results) {
 
 // snapshotTree mirrors snapshot.Tree: each result's ancestry merged into one
 // tree, a process placed by its own analysis.
-function snapshotTree(results) {
+function snapshotTree(results, ports) {
   const nodes = new Map();
   const parent = new Map();
   const fromOwn = new Map();
@@ -2425,7 +3289,7 @@ function snapshotTree(results) {
     const p = chain[i];
     let n = nodes.get(p.pid);
     if (!n) {
-      n = { pid: p.pid, command: p.command || '', ppid: 0, parentExited: false, source: null, warnings: [], context: true, children: [] };
+      n = { pid: p.pid, command: p.command || '', ppid: 0, parentExited: false, source: null, warnings: [], ports: [], context: true, children: [] };
       nodes.set(p.pid, n);
     }
     if (fromOwn.get(p.pid) || (parent.has(p.pid) && !own)) return;
@@ -2442,6 +3306,7 @@ function snapshotTree(results) {
     n.command = r.process.command || '';
     n.source = { type: r.source.type, name: groupName(r) };
     n.warnings = r.warnings || [];
+    if (ports) n.ports = listeningPorts([r.process]);
   }
   const reaches = (pid, target) => {
     const seen = new Set();
@@ -2476,11 +3341,12 @@ function renderAll(snap, opts, engine) {
     snap.results.forEach((r, i) => { o += renderAllEntry(r, i, opts, engine); });
     // The binary prints these on stderr, which the terminal shows after;
     // witr's stderr writer isn't a terminal file, so they are never coloured.
+    if (!snap.results.length) return renderAllFooter(snap, 0, { view, color: false });
     return o + renderAllErrors(snap, false);
   }
   o += renderAllHeader(snap, color);
   if (view === VIEW.SUMMARY) o += renderSummary(snap, color);
-  else if (view === VIEW.SUMMARY_TREE) o += renderSnapshotTree(snapshotTree(snap.results), color);
+  else if (view === VIEW.SUMMARY_TREE) o += renderSnapshotTree(snapshotTree(snap.results, listsPorts(snap)), color);
   else snap.results.forEach((r, i) => { o += renderAllEntry(r, i, opts, engine); });
   return o + renderAllFooter(snap, snap.results.length, opts);
 }
@@ -2514,17 +3380,40 @@ function renderAllFooter(snap, shown, opts) {
   return o + renderAllErrors(snap, opts.color);
 }
 
+// errorObject is model.SnapshotError as JSON has it.
+export function errorObject(e) {
+  return e.target
+    ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error, ...suggested(e) }
+    : { PID: e.pid, Command: e.command, Error: e.error, ...suggested(e) };
+}
+
 // renderAllErrors mirrors output.RenderAllErrors: what couldn't be read, then
 // the notes.
-function renderAllErrors(snap, color) {
-  const [red, yellow, reset] = color ? [ESC.red, ESC.dimYellow, ESC.reset] : ['', '', ''];
+export function renderAllErrors(snap, color, label = 'Not read') {
+  const [red, yellow, reset] = color ? [ESC.red, ESC.yellow, ESC.reset] : ['', '', ''];
   let o = '';
   if (snap.errors.length > 0) {
-    o += `${red}Not read${reset}    : ${snap.errors.length}\n`;
-    for (const e of snap.errors) o += `  ${errorSubject(e)}: ${e.error}\n`;
+    o += `${red}${label}${reset}${' '.repeat(12 - label.length)}: ${snap.errors.length}\n`;
+    const given = new Set();
+    for (const e of snap.errors) {
+      o += `  ${errorSubject(e)}: ${e.error}\n`;
+      const hints = newHints(e.hints || [], given);
+      if (hints.length > 0) o += `${didYouMean(hints, '    ')}\n`;
+    }
   }
   for (const n of snap.notes || []) o += `${yellow}Note${reset}        : ${n}\n`;
   return o;
+}
+
+// newHints are the hints that aren't in given, which gets them: "port 80" is
+// two names that were meant as one.
+function newHints(hints, given) {
+  return hints.filter((h) => {
+    const line = h.args.join('\0');
+    const first = !given.has(line);
+    given.add(line);
+    return first;
+  });
 }
 
 function errorSubject(e) {
@@ -2539,15 +3428,16 @@ const SUMMARY_SHOWN = 4;
 const SUMMARY_LABEL_WIDTH = 40;
 
 function renderSummary(snap, color) {
-  const groups = summarize(snap.results);
+  const groups = summarize(snap.results, listsPorts(snap));
   const commands = new Map(snap.results.map((r) => [r.process.pid, chainName(r.process)]));
+  const ports = new Map(listsPorts(snap) ? snap.results.map((r) => [r.process.pid, portList(listeningPorts([r.process]), PORTS_SHOWN)]) : []);
   let labelWidth = 1, countWidth = 1;
   for (const g of groups) {
     labelWidth = Math.max(labelWidth, [...summaryLabel(g.name)].length);
     countWidth = Math.max(countWidth, String(g.count).length);
   }
   labelWidth = Math.min(labelWidth, SUMMARY_LABEL_WIDTH);
-  const [cyan, dim, red, reset] = color ? [ESC.cyan, ESC.dim, ESC.red, ESC.reset] : ['', '', '', ''];
+  const [cyan, red, bold, reset] = color ? [ESC.cyan, ESC.red, ESC.bold, ESC.reset] : ['', '', '', ''];
   const typeCount = {};
   for (const g of groups) typeCount[g.type] = (typeCount[g.type] || 0) + g.count;
 
@@ -2556,11 +3446,12 @@ function renderSummary(snap, color) {
   groups.forEach((g, i) => {
     if (i === 0 || g.type !== current) {
       current = g.type;
-      o += `${cyan}${g.type}${reset} ${dim}· ${plural(typeCount[g.type], 'process', 'processes')}${reset}\n`;
+      o += `${cyan}${g.type}${reset} · ${plural(typeCount[g.type], 'process', 'processes')}\n`;
     }
     const label = truncateRunes(summaryLabel(g.name), labelWidth);
-    o += `  ${padRunes(label, labelWidth)}  ${String(g.count).padStart(countWidth)}  ${summaryCommands(g, commands)}`;
-    if (g.warningPids.length > 0) o += `  ${red}⚠ ${g.warningPids.length}${reset}`;
+    o += `  ${padRunes(label, labelWidth)}  ${String(g.count).padStart(countWidth)}  ${summaryCommands(g, commands, ports)}`;
+    if (g.ports.length > 0 && g.type !== 'unknown') o += `  ${portList(g.ports, PORTS_SHOWN)}`;
+    if (g.warningPids.length > 0) o += `  ${red}⚠${reset} ${bold}${g.warningPids.length}${reset}`;
     o += '\n';
   });
   return o;
@@ -2568,8 +3459,9 @@ function renderSummary(snap, color) {
 
 function summaryLabel(name) { return name === '' ? '-' : shortIDs(name); }
 
-function summaryCommands(g, commands) {
-  const items = g.type === 'unknown' ? g.pids.map((pid) => `${commands.get(pid)} (pid ${pid})`) : g.commands;
+function summaryCommands(g, commands, ports) {
+  const one = (pid) => `${commands.get(pid)} (pid ${pid}${ports.get(pid) ? ` on ${ports.get(pid)}` : ''})`;
+  const items = g.type === 'unknown' ? g.pids.map(one) : g.commands;
   if (items.length > SUMMARY_SHOWN) return items.slice(0, SUMMARY_SHOWN).join(', ') + `, +${items.length - SUMMARY_SHOWN} more`;
   return items.join(', ');
 }
@@ -2581,10 +3473,43 @@ function truncateRunes(s, n) {
 
 function padRunes(s, n) { return s + ' '.repeat(Math.max(0, n - [...s].length)); }
 
+// portList mirrors output.portList: ":80, :443, localhost:9000, :53/udp",
+// those in networks of their own after these words.
+const PORTS_SHOWN = 10;
+function portList(ports, limit) {
+  let own = false;
+  const items = ports.map((p) => {
+    if (!p.ownNetwork || own) return portText(p);
+    own = true;
+    return `own network ${portText(p)}`;
+  });
+  if (limit > 0 && items.length > limit) items.splice(limit, items.length, `+${items.length - limit} more`);
+  return items.join(', ');
+}
+
+// portText mirrors output.portText. The addresses in the playground's worlds
+// are plain ones.
+function portText(p) {
+  const port = `:${p.port}${p.protocol.toLowerCase() === 'udp' ? '/udp' : ''}`;
+  if (p.addresses.some((a) => ['0.0.0.0', '::', '*', ''].includes(a))) return port;
+  const hosts = new Set(p.addresses.map((a) => {
+    if (a === '::1' || /^127\.\d+\.\d+\.\d+$/.test(a)) return 'localhost';
+    return a.includes(':') ? `[${a}]` : a;
+  }));
+  return hosts.size === 1 ? `${[...hosts][0]}${port}` : `${port} on ${p.addresses.length} addresses`;
+}
+
+// traced mirrors snapshot.Node.Traced: what started the process is known,
+// though its parent may have exited.
+function traced(n) {
+  if (!n.context) return n.source.type !== 'unknown';
+  return n.children.every(traced);
+}
+
 function renderSnapshotTree(roots, color) {
   const c = color
-    ? { branch: ESC.magenta, dim: ESC.dim, label: ESC.cyan, warn: ESC.red, gap: ESC.dimYellow, reset: ESC.reset }
-    : { branch: '', dim: '', label: '', warn: '', gap: '', reset: '' };
+    ? { branch: ESC.magenta, warn: ESC.red, bold: ESC.bold, reset: ESC.reset }
+    : { branch: '', warn: '', bold: '', reset: '' };
   // Processes whose shared parent has exited stand together under one marker.
   const orphans = new Map();
   for (const n of roots) {
@@ -2599,52 +3524,79 @@ function renderSnapshotTree(roots, color) {
       const group = orphans.get(n.ppid);
       if (!group) continue;
       orphans.delete(n.ppid);
-      o += `${c.gap}? (parent pid ${n.ppid} exited)${c.reset}\n`;
-      group.forEach((m, i) => {
-        const last = i === group.length - 1;
-        o += treeLine(m, last ? '└─ ' : '├─ ', '', c);
-        o += treeChildren(m, last ? '   ' : '│  ', c);
-      });
-    } else if (n.parentExited) {
-      o += `${c.gap}? (original parent exited)${c.reset}\n`;
-      o += treeLine(n, '└─ ', '', c);
-      o += treeChildren(n, '   ', c);
+      if (group.length === 1 && traced(n)) {
+        o += treeLine([n], '', null, false, c) + treeChildren(n, '', c);
+        continue;
+      }
+      o += `${c.bold}? (parent pid ${n.ppid} exited)${c.reset}\n`;
+      o += treeSiblings(group, '', null, true, c);
+    } else if (n.parentExited && !traced(n)) {
+      o += `${c.bold}? (original parent exited)${c.reset}\n`;
+      o += treeSiblings([n], '', null, true, c);
     } else {
-      o += treeLine(n, '', '', c);
-      o += treeChildren(n, '', c);
+      o += treeLine([n], '', null, false, c) + treeChildren(n, '', c);
     }
   }
   return o;
 }
 
-function treeNode(n, prefix, last, parentLabel, c) {
-  let connector = last ? '└─ ' : '├─ ';
-  let next = prefix + (last ? '   ' : '│  ');
+const treeChildren = (n, prefix, c) => treeSiblings(n.children, prefix, n, false, c);
+
+// treeSiblings mirrors output.renderSiblings: the processes parent started,
+// those alike on one line. marked: a marker above says their parent exited.
+function treeSiblings(siblings, prefix, parent, marked, c) {
+  const groups = alikeSiblings(siblings);
   let o = '';
-  if (n.parentExited) {
-    o += `${c.branch}${prefix}${connector}${c.reset}${c.gap}? (original parent exited)${c.reset}\n`;
-    prefix = next;
-    connector = '└─ ';
-    next += '   ';
-    parentLabel = '';
+  groups.forEach((group, i) => {
+    const n = group[0];
+    const last = i === groups.length - 1;
+    const connector = last ? '└─ ' : '├─ ';
+    const next = prefix + (last ? '   ' : '│  ');
+    if (n.parentExited && !marked && !traced(n)) {
+      o += `${c.branch}${prefix}${connector}${c.reset}${c.bold}? (original parent exited)${c.reset}\n`;
+      o += treeSiblings(group, next, null, true, c);
+      return;
+    }
+    o += treeLine(group, prefix + connector, parent, marked, c) + treeChildren(n, next, c);
+  });
+  return o;
+}
+
+// alikeSiblings mirrors output.alikeSiblings: processes the tree would say the
+// same of, such as a server's workers, go together.
+function alikeSiblings(siblings) {
+  const groups = [];
+  const index = new Map();
+  for (const n of siblings) {
+    if (n.context || n.parentExited || n.children.length + n.warnings.length > 0) {
+      groups.push([n]);
+      continue;
+    }
+    const key = JSON.stringify([n.command, nodeLabel(n), portList(n.ports, 0)]);
+    if (index.has(key)) {
+      groups[index.get(key)].push(n);
+      continue;
+    }
+    index.set(key, groups.length);
+    groups.push([n]);
   }
-  o += treeLine(n, prefix + connector, parentLabel, c);
-  return o + treeChildren(n, next, c);
+  return groups;
 }
 
-function treeChildren(n, prefix, c) {
+// treeLine mirrors output.renderTreeLine.
+function treeLine(alike, lead, parent, marked, c) {
+  const n = alike[0];
+  const [bold, reset] = n.context ? ['', ''] : [c.bold, c.reset];
+  let o = `${c.branch}${lead}${c.reset}${bold}${n.command || '(unknown)'}${reset} (pid ${alike.map((a) => a.pid).join(', ')})`;
+  if (n.parentExited && !marked) {
+    parent = null; // it isn't what started n
+    o += lead === '' && n.ppid > 1 ? `  (parent pid ${n.ppid} exited)` : '  (parent exited)';
+  }
   const label = nodeLabel(n);
-  return n.children.map((child, i) => treeNode(child, prefix, i === n.children.length - 1, label, c)).join('');
-}
-
-function treeLine(n, lead, parentLabel, c) {
-  const name = n.command || '(unknown)';
-  let o = `${c.branch}${lead}${c.reset}`;
-  if (n.context) return o + `${c.dim}${name} (pid ${n.pid})${c.reset}\n`;
-  o += `${name} ${c.dim}(pid ${n.pid})${c.reset}`;
-  const label = nodeLabel(n);
-  if (label !== '' && label !== parentLabel) o += `  ${c.label}${label}${c.reset}`;
-  if (n.warnings.length > 0) o += `  ${c.warn}⚠ ${n.warnings.length}${c.reset}`;
+  const sameSource = !!parent && label === nodeLabel(parent);
+  if (n.ports.length > 0 && !(sameSource && portList(n.ports, 0) === portList(parent.ports, 0))) o += `  ${portList(n.ports, PORTS_SHOWN)}`;
+  if (label !== '' && !sameSource) o += `  ${label}`;
+  if (n.warnings.length > 0) o += `  ${c.warn}⚠${c.reset} ${c.bold}${n.warnings.length}${c.reset}`;
   return o + '\n';
 }
 
@@ -2654,6 +3606,13 @@ function nodeLabel(n) {
   // no label) is named once: "launchd", not "launchd: launchd".
   if (n.source.name === '' || n.source.name === n.source.type) return n.source.type;
   return `${n.source.type}: ${shortIDs(n.source.name)}`;
+}
+
+// portsJSON is the Ports of a source or a process in the tree, left out when
+// there are none.
+function portsJSON(ports) {
+  if (ports.length === 0) return {};
+  return { Ports: ports.map((p) => ({ Port: p.port, Protocol: p.protocol, Addresses: p.addresses, ...(p.ownNetwork ? { OwnNetwork: true } : {}) })) };
 }
 
 // allToJSON mirrors output.AllToJSON: the snapshot's header, then
@@ -2668,8 +3627,8 @@ function allToJSON(snap, view, engine) {
   doc.Total = snap.total;
   if (snap.filters) doc.Filters = snap.filters;
   if (view === VIEW.SUMMARY) {
-    doc.Sources = summarize(snap.results).map((g) => ({
-      Type: g.type, Name: g.name, Count: g.count, PIDs: g.pids, WarningPIDs: g.warningPids, Commands: g.commands,
+    doc.Sources = summarize(snap.results, listsPorts(snap)).map((g) => ({
+      Type: g.type, Name: g.name, Count: g.count, PIDs: g.pids, WarningPIDs: g.warningPids, Commands: g.commands, ...portsJSON(g.ports),
     }));
   } else if (view === VIEW.SUMMARY_TREE) {
     const node = (n) => {
@@ -2677,11 +3636,12 @@ function allToJSON(snap, view, engine) {
       if (n.parentExited) { o.PPID = n.ppid; o.ParentExited = true; }
       if (n.source) o.Source = { Type: n.source.type, Name: n.source.name };
       if (n.warnings.length > 0) o.Warnings = n.warnings;
+      Object.assign(o, portsJSON(n.ports));
       if (n.context) o.Context = true;
       if (n.children.length > 0) o.Children = n.children.map(node);
       return o;
     };
-    doc.Tree = snapshotTree(snap.results).map(node);
+    doc.Tree = snapshotTree(snap.results, listsPorts(snap)).map(node);
   } else {
     const one = {
       [VIEW.SHORT]: (r) => r.ancestry.map(shortEntry),
@@ -2691,11 +3651,13 @@ function allToJSON(snap, view, engine) {
     }[view] || ((r) => resultObject(r, engine));
     doc.Processes = snap.results.map(one);
   }
-  doc.Errors = snap.errors.map((e) => (e.target
-    ? { Target: { Type: e.target.type, Value: e.target.value }, Error: e.error }
-    : { PID: e.pid, Command: e.command, Error: e.error }));
+  doc.Errors = snap.errors.map(errorObject);
   if ((snap.notes || []).length > 0) doc.Notes = snap.notes;
-  return goJSON(doc);
+  const form = {
+    [VIEW.SHORT]: 'all-short', [VIEW.TREE]: 'all-tree', [VIEW.WARNINGS]: 'all-warnings', [VIEW.ENV]: 'all-env',
+    [VIEW.SUMMARY]: 'all-summary', [VIEW.SUMMARY_TREE]: 'all-summary-tree',
+  }[view] || 'all';
+  return documentJSON(form, doc);
 }
 
 // allHint mirrors app.allHint: the witr all command that explains every
@@ -2713,13 +3675,6 @@ function allHint(t, exact, env) {
   if (exact && t.type === 'name') cmd += ' --exact';
   if (env) cmd += ' --env';
   return cmd;
-}
-
-// shellQuote mirrors app.shellQuote. In zsh, a word that starts with "=" is a
-// command's path, so it is quoted.
-function shellQuote(s) {
-  if (/^[A-Za-z0-9._/:@%+=,-]+$/.test(s) && !s.startsWith('=')) return s;
-  return "'" + s.replace(/'/g, "'\\''") + "'";
 }
 
 // sourceName mirrors output.SourceName: a source's name and kind,

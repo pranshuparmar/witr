@@ -7,11 +7,14 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -192,5 +195,42 @@ func TestSockstatJailFails(t *testing.T) {
 	geteuid = func() int { return 1001 }
 	if rows, err := Sockstat("-l"); len(rows) != 1 || err != nil {
 		t.Errorf("without root: %+v, %v, want the host's alone", rows, err)
+	}
+}
+
+// A sockstat without JSON (FreeBSD 13 and 14) is asked for it once; one that
+// changes, or no longer takes what it took, still gets an answer.
+func TestSockstatFormRemembered(t *testing.T) {
+	old := sockstatTook.Load()
+	t.Cleanup(func() { sockstatTook.Store(old) })
+	sockstatTook.Store(nil)
+	asked := filepath.Join(t.TempDir(), "asked")
+	text := func(refused string) string {
+		return "#!/bin/sh\necho \"$1\" >>'" + asked + "'\ncase \"$1\" in " + refused + ") exit 1;; esac\n" +
+			"echo 'USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS ID STATE'\necho 'root sshd 42 3 tcp4 *:22 *:* ff LISTEN'\n"
+	}
+	launches := func() string {
+		rows, err := sockstatRows([]string{"-46"})
+		if err != nil || len(rows) != 1 || rows[0].PID != 42 {
+			t.Fatalf("%+v, %v", rows, err)
+		}
+		data, _ := os.ReadFile(asked)
+		_ = os.Remove(asked)
+		return strings.Join(strings.Fields(string(data)), " ")
+	}
+	fakeTool(t, "sockstat", text("--libxo=json"))
+	if got := launches(); got != "--libxo=json -w" {
+		t.Errorf("first asked with %s", got)
+	}
+	if got := launches(); got != "-w" {
+		t.Errorf("then asked with %s", got)
+	}
+	batch.Expire() // another question to witr mcp
+	if got := launches(); got != "--libxo=json -w" {
+		t.Errorf("for a new question asked with %s", got)
+	}
+	fakeTool(t, "sockstat", text("--libxo=json|-w"))
+	if got := launches(); got != "-w -s" {
+		t.Errorf("one that refuses -w asked with %s", got)
 	}
 }

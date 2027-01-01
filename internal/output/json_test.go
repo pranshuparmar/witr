@@ -70,18 +70,17 @@ func TestToShortJSON(t *testing.T) {
 		t.Fatalf("ToShortJSON: %v", err)
 	}
 
-	var got []struct {
-		PID     int
-		Command string
+	var got struct {
+		Ancestry []struct {
+			PID     int
+			Command string
+		}
 	}
 	if err := json.Unmarshal([]byte(s), &got); err != nil {
-		t.Fatalf("ToShortJSON not parseable as []shortProcess: %v\n%s", err, s)
+		t.Fatalf("%v\n%s", err, s)
 	}
-	if len(got) != 2 {
-		t.Fatalf("ToShortJSON length = %d, want 2", len(got))
-	}
-	if got[0].Command != "systemd" || got[1].Command != "nginx" {
-		t.Errorf("ToShortJSON unexpected ancestry: %+v", got)
+	if a := got.Ancestry; len(a) != 2 || a[0].Command != "systemd" || a[1].Command != "nginx" {
+		t.Errorf("unexpected ancestry: %+v", got)
 	}
 }
 
@@ -193,9 +192,10 @@ func TestToEnvJSON(t *testing.T) {
 	}
 }
 
-// Each view of the main command names the target it answers (on --short,
-// the process itself), so one entry of several targets' list stands on its
-// own. witr all's entries don't: their PID says which process each is.
+// Each view of the main command names its schema and the target it answers (on
+// --short only the target, on the process itself), so one entry of several
+// targets' list stands on its own. witr all's entries don't: their PID says
+// which process each is.
 func TestViewJSONNamesTarget(t *testing.T) {
 	t.Parallel()
 	r := jsonFixture()
@@ -204,24 +204,12 @@ func TestViewJSONNamesTarget(t *testing.T) {
     "Value": "nginx"
   }`
 	for name, render := range map[string]func(model.Result) (string, error){
-		"tree": ToTreeJSON, "warnings": ToWarningsJSON, "env": ToEnvJSON,
+		"short": ToShortJSON, "tree": ToTreeJSON, "warnings": ToWarningsJSON, "env": ToEnvJSON,
 	} {
 		s, err := render(r)
-		if err != nil || !strings.HasPrefix(s, "{\n  "+want) {
-			t.Errorf("%s: Target should come first:\n%s", name, s)
+		if err != nil || !strings.HasPrefix(s, "{\n  \"$schema\": \""+SchemaURL(name)+"\",\n  "+want) {
+			t.Errorf("%s: $schema and Target should come first:\n%s", name, s)
 		}
-	}
-
-	s, err := ToShortJSON(r)
-	var short []struct {
-		PID    int
-		Target *model.Target
-	}
-	if err != nil || json.Unmarshal([]byte(s), &short) != nil || len(short) != 2 {
-		t.Fatalf("short: %v\n%s", err, s)
-	}
-	if short[0].Target != nil || short[1].Target == nil || *short[1].Target != r.Target {
-		t.Errorf("short: only the process itself should name the target: %+v", short)
 	}
 
 	for _, view := range []AllView{AllShort, AllTree, AllWarnings, AllEnv} {

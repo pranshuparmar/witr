@@ -4,7 +4,7 @@ Why is this running?
 
 ### Synopsis
 
-witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it.
+witr explains why a process is running, found by name, PID, port, container or open file, by tracing what started it and what manages it. When it isn't running, witr explains how it ended and what ended it.
 
 ```
 witr [process name...] [flags]
@@ -71,6 +71,10 @@ witr [process name...] [flags]
   witr all --summary
   witr all nginx
 
+  # What failed, crashed or was killed, and why (see witr down --help)
+  witr down
+  witr down certbot
+
 ```
 
 ### Options
@@ -98,6 +102,9 @@ witr [process name...] [flags]
 
 * [witr all](witr_all.md)	 - Explain every running process, or every one that matches
 * [witr completion](witr_completion.md)	 - Generate the autocompletion script for the specified shell
+* [witr down](witr_down.md)	 - Explain what isn't running: what failed, crashed or was killed
+* [witr mcp](witr_mcp.md)	 - Let an AI app ask witr, over the Model Context Protocol (MCP)
+* [witr skill](witr_skill.md)	 - Print the guide that teaches an AI agent to use witr
 
 
 ### Exit codes
@@ -109,7 +116,7 @@ witr [process name...] [flags]
 | 2 | Not found: no matching process, service or container, or none you may see (the message then says so) |
 | 3 | Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo) |
 | 4 | Invalid input: bad arguments, or several separate programs match |
-| 5 | Internal error: an unexpected failure occurred, or a container runtime didn't answer in time |
+| 5 | Internal error: an unexpected failure occurred, or a container runtime, a network disk, or macOS's lsof, didn't answer in time |
 | 6 | Cause unknown: process found, but what started it can't be traced (its warnings say why) |
 
 With several targets, the most severe result wins. Cause unknown ranks above warnings but below every failure (2 to 5).

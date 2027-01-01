@@ -1,0 +1,12 @@
+no running process or service named "sy"
+
+4 processes have it only as part of a word in their names:
+  [1msystemd[0m (pid 1)[38;5;134m → [0m[1msystemd-journald[0m (pid 402)
+  [1msystemd[0m (pid 1)[38;5;134m → [0m[1msystemd-logind[0m (pid 455)
+  [1msystemd[0m (pid 1)[38;5;134m → [0m[1m? (original parent exited)[0m[38;5;134m → [0m[1mrsync[0m (pid 27310)
+
+If that's what you mean, run:
+  witr --pid <pid>
+
+Or explain every one:
+  witr all sy

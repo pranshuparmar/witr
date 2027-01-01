@@ -8,6 +8,19 @@ const (
 	// container/lock tabs. 3s mirrors top's default.
 	refreshInterval = 3 * time.Second
 
+	// downEvery is how often the Down tab looks again: what it shows comes
+	// from the system's logs, which cost more to read than a list of
+	// processes and change less.
+	downEvery = 15 * time.Second
+
+	// scanRest is how many times as long as a scan of a tab's list took the
+	// next one waits, so that refreshes take a tenth of the time at most.
+	scanRest = 10
+
+	// treeEvery is how often the tree beside the process list is read again
+	// when nothing in the list says that it changed.
+	treeEvery = 30 * time.Second
+
 	// selectionDebounce delays the detail/tree fetch after the selection
 	// moves, so holding a cursor key down doesn't spawn a fetch per row.
 	selectionDebounce = 500 * time.Millisecond

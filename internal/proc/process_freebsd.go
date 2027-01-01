@@ -8,8 +8,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 	"github.com/pranshuparmar/witr/pkg/model"
@@ -171,6 +169,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Cmdline:          cmdline,
 		StartedAt:        startedAt,
 		User:             user,
+		LoginUser:        loginUser(pid, user),
 		CPUPercent:       cpuPct,
 		MemoryRSS:        memBytes,
 		MemoryPercent:    memPercent,
@@ -185,7 +184,7 @@ func ReadProcess(pid int) (model.Process, error) {
 		Sockets:          procSockets,
 		Health:           health,
 		Forked:           forked,
-		Session:          sessionID(pid),
+		Session:          SessionID(pid),
 		NoTerminal:       noTerminal(kernelRecord(pid)),
 		Kernel:           kernel,
 		Env:              env,
@@ -196,23 +195,11 @@ func ReadProcess(pid int) (model.Process, error) {
 	}, nil
 }
 
-var (
-	totalMemOnce  sync.Once
-	totalMemBytes uint64
-)
-
-// totalMemoryBytes returns total physical RAM in bytes via sysctl hw.physmem,
-// or 0 if it can't be read. The value is constant for the machine, so it is
-// resolved once rather than spawning sysctl on every ancestry hop.
+// totalMemoryBytes returns total physical RAM in bytes, as the kernel says, or
+// 0 if it can't be read.
 func totalMemoryBytes() uint64 {
-	totalMemOnce.Do(func() {
-		out, err := sysbin.Command("sysctl", "-n", "hw.physmem").Output()
-		if err != nil {
-			return
-		}
-		totalMemBytes, _ = strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
-	})
-	return totalMemBytes
+	total, _ := unix.SysctlUint64("hw.physmem")
+	return total
 }
 
 // getCwdAndBinaryPath returns the working directory and executable path for
@@ -227,25 +214,6 @@ func getCwdAndBinaryPath(pid int) (cwd, binPath string, exeErr error) {
 	}
 	binPath, exeErr = kernelExe(pid)
 	return cwd, binPath, exeErr
-}
-
-func parseLstart(lstartStr string) time.Time {
-	if lstartStr == "" {
-		return time.Time{}
-	}
-	// FreeBSD lstart format with LC_ALL=C: "Thu Jan  2 10:26:00 2025"
-	// strings.Fields collapses double spaces, so try the standard format.
-	formats := []string{
-		"Mon Jan 2 15:04:05 2006",
-		"Mon Jan  2 15:04:05 2006",
-		"Mon Jan 02 15:04:05 2006",
-	}
-	for _, format := range formats {
-		if t, err := time.Parse(format, lstartStr); err == nil {
-			return t
-		}
-	}
-	return time.Time{}
 }
 
 // getEnvironment reads a process's environment from the kernel

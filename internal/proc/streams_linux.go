@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -41,8 +42,8 @@ func readStream(pid, fd int, journal string) Stream {
 	case err != nil:
 		return Stream{}
 	}
-	var stx unix.Statx_t
-	if unix.Statx(unix.AT_FDCWD, fdPath, unix.AT_STATX_DONT_SYNC, unix.STATX_TYPE|unix.STATX_INO, &stx) != nil {
+	stx, err := statCached(fdPath, unix.STATX_TYPE|unix.STATX_INO)
+	if err != nil {
 		return Stream{}
 	}
 	dev := unix.Mkdev(stx.Dev_major, stx.Dev_minor)
@@ -56,7 +57,7 @@ func readStream(pid, fd int, journal string) Stream {
 		s.Kind = StreamTerminal
 	case stx.Mode&unix.S_IFMT == unix.S_IFREG && openForWriting(pid, fd):
 		s.Kind = StreamFile
-		if namesFile(link, dev, stx.Ino) { // even one named "x (deleted)"
+		if namesFile(pid, link, fileID{dev, stx.Ino}) { // even one named "x (deleted)"
 			s.Path = link
 			break
 		}
@@ -82,14 +83,70 @@ func openForWriting(pid, fd int) bool {
 	return false
 }
 
-// namesFile reports whether path names the file with device dev and inode
-// ino here: a path in another mount namespace may name another file, or none.
-func namesFile(path string, dev, ino uint64) bool {
-	var stx unix.Statx_t
-	if unix.Statx(unix.AT_FDCWD, path, unix.AT_STATX_DONT_SYNC, unix.STATX_INO, &stx) != nil {
-		return false
+// namesFile reports whether path, the kernel's name for a file pid has open,
+// names that file here too: a path in another mount namespace may name another
+// file, or none. Where witr may not look, the kernel's word is taken: the name
+// is right in witr's own namespace, unless it's marked as deleted.
+func namesFile(pid int, path string, file fileID) bool {
+	if !MayLook(path) {
+		own, err := os.Readlink("/proc/self/ns/mnt")
+		theirs, err2 := os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", pid))
+		return err == nil && err2 == nil && own == theirs && !strings.HasSuffix(path, " (deleted)")
 	}
-	return unix.Mkdev(stx.Dev_major, stx.Dev_minor) == dev && stx.Ino == ino
+	id, ok := statID(path)
+	return ok && id == file
+}
+
+// fileID is a file's device and inode.
+type fileID struct{ dev, ino uint64 }
+
+// statID is the file at path, from what the kernel holds (statCached).
+func statID(path string) (fileID, bool) {
+	stx, err := statCached(path, unix.STATX_INO)
+	if err != nil {
+		return fileID{}, false
+	}
+	return fileID{unix.Mkdev(stx.Dev_major, stx.Dev_minor), stx.Ino}, true
+}
+
+// statx is unix.Statx, a variable for tests.
+var statx = unix.Statx
+
+// statCached reads what mask says about the file at path from what the kernel
+// holds (AT_STATX_DONT_SYNC): asked about a process's descriptor or executable
+// under /proc, it never waits for a file system that doesn't answer. Without
+// statx (Linux before 4.11, some sandboxes) it takes a plain look, unless the
+// file is where witr may not look.
+func statCached(path string, mask int) (stx unix.Statx_t, err error) {
+	err = statx(unix.AT_FDCWD, path, unix.AT_STATX_DONT_SYNC, mask, &stx)
+	if !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EPERM) {
+		return stx, err
+	}
+	if link, _ := os.Readlink(path); filepath.IsAbs(link) && !MayLook(link) {
+		return stx, err
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(path, &st); err != nil {
+		return stx, err
+	}
+	dev, rdev := uint64(st.Dev), uint64(st.Rdev)
+	return unix.Statx_t{Mode: uint16(st.Mode), Ino: uint64(st.Ino), Dev_major: unix.Major(dev), Dev_minor: unix.Minor(dev),
+		Rdev_major: unix.Major(rdev), Rdev_minor: unix.Minor(rdev)}, nil
+}
+
+// ExeMode is the mode of the file pid runs, from what the kernel holds, as
+// statID has it: the file can be on a disk that only pid's own mounts have, so
+// its path doesn't say whether a look at it could hang (MayLook).
+func ExeMode(pid int) (fs.FileMode, error) {
+	stx, err := statCached(fmt.Sprintf("/proc/%d/exe", pid), unix.STATX_MODE)
+	if err != nil { // no such process, or not one's own
+		return 0, err
+	}
+	mode := fs.FileMode(stx.Mode) & fs.ModePerm
+	if stx.Mode&unix.S_ISUID != 0 {
+		mode |= fs.ModeSetuid
+	}
+	return mode, nil
 }
 
 // processRuns reports whether pid's descriptor folder can still be read, so

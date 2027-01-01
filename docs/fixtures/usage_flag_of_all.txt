@@ -1,0 +1,4 @@
+Error: unknown flag: --summary
+
+Did you mean:
+  witr all node --summary

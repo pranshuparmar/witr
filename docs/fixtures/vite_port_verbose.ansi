@@ -1,35 +1,35 @@
-[94mTarget[0m      : node
+[38;5;67mTarget[0m      : node
 
-[94mProcess[0m     : [92mnode[0m ([90mpid 2400[0m)
-[94mUser[0m        : pranshu
-[94mCommand[0m     : node /home/pranshu/projects/shop/node_modules/.bin/vite
-[95mStarted[0m     : 1 hour ago (Wed 2026-12-23 09:22:49 +00:00)
+[38;5;67mProcess[0m     : [1mnode[0m (pid 2400)
+[38;5;67mUser[0m        : pranshu
+[38;5;67mCommand[0m     : node /home/pranshu/projects/shop/node_modules/.bin/vite
+[38;5;134mStarted[0m     : 1 hour ago (Wed 2026-12-23 09:22:49 +00:00)
 
-[95mWhy It Exists[0m :
-  systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m gnome-terminal-[0m ([90mpid 2280[0m) [95m→[0m bash[0m ([90mpid 2281[0m) [95m→[0m [92mnode[0m ([90mpid 2400[0m)
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m systemd[0m (pid 2200) [38;5;134m→[0m gnome-terminal-[0m (pid 2280) [38;5;134m→[0m bash[0m (pid 2281) [38;5;134m→[0m [1mnode[0m (pid 2400)
 
-[96mSource[0m      : bash (shell)
-[96mDescription[0m : Started from an interactive shell (pid 2281) via npm run dev
+[38;5;31mSource[0m      : bash (shell)
+[38;5;31mDescription[0m : Started from an interactive shell (pid 2281) via npm run dev
 
-[96mWorking Dir[0m : /home/pranshu/projects/shop
-[96mGit Repo[0m    : shop (feat/checkout)
-[92mSockets[0m     : 127.0.0.1:5173 (TCP | LISTENING)
+[38;5;31mWorking Dir[0m : /home/pranshu/projects/shop
+[38;5;31mGit Repo[0m    : shop (feat/checkout)
+[38;5;28mSockets[0m     : 127.0.0.1:5173 (TCP | LISTENING)
               [::]:5173 (TCP | LISTENING)
 
-[93mNotes[0m       : listening on all interfaces
+[38;5;136mNotes[0m       : listening on all interfaces
 
-[92mCPU (avg)[0m   : 3.1%
+[38;5;28mCPU (avg)[0m   : 3.1%
 
-[92mMemory[0m:
+[38;5;28mMemory[0m:
   Virtual  : 941.9 MB
   Resident : 256.0 MB
   Shared   : 32.0 MB
 
-[92mFile Descriptors[0m: 61/1024
-[92mSocket[0m      : LISTEN
+[38;5;28mFile Descriptors[0m: 61/1024
+[38;5;28mSocket[0m      : LISTEN
               Listening for connections
 
-[92mThreads[0m: 7
+[38;5;28mThreads[0m: 7
 
-[92mChildren[0m of node ([90mpid 2400[0m):
-  [95m└─ [0mesbuild ([90mpid 2455[0m)
+[38;5;28mChildren[0m of node (pid 2400):
+  [38;5;134m└─ [0mesbuild (pid 2455)

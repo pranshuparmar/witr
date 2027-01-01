@@ -1,0 +1,10 @@
+[38;5;67mSnapshot[0m    : devbox · Wed 2026-12-23 10:52:49 +00:00
+
+[38;5;134m[0msystemd (pid 1)
+[38;5;134m├─ [0m[1msshd[0m (pid 700)  :22  systemd: sshd.service
+[38;5;134m└─ [0msystemd (pid 2200)
+[38;5;134m   └─ [0mgnome-terminal- (pid 2280)
+[38;5;134m      └─ [0mbash (pid 2281)
+[38;5;134m         └─ [0m[1mnode[0m (pid 2400)  :5173  shell: bash
+
+[38;5;67mProcesses[0m   : 2 of 20 match

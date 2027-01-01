@@ -1,0 +1,4 @@
+Error: unknown flag: --summry
+
+Did you mean:
+  witr all 'my app' --summary

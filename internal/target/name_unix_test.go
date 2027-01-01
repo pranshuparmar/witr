@@ -25,6 +25,13 @@ func TestHelperSleeper(t *testing.T) {
 // copy of the system's sleep won't do: macOS kills copies of its own programs.
 func startNamed(t *testing.T, dir, name string) *exec.Cmd {
 	t.Helper()
+	return copyNamed(t, dir, name)()
+}
+
+// copyNamed is startNamed in two steps: it makes the copy, and what it returns
+// starts it.
+func copyNamed(t *testing.T, dir, name string) (start func() *exec.Cmd) {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Skip(err)
@@ -37,19 +44,25 @@ func startNamed(t *testing.T, dir, name string) *exec.Cmd {
 	if err := os.WriteFile(path, data, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(path, "-test.run=^TestHelperSleeper$")
-	cmd.Env = append(os.Environ(), "WITR_TEST_SLEEPER=1")
-	if err := cmd.Start(); err != nil {
-		t.Skip(err)
+	return func() *exec.Cmd {
+		t.Helper()
+		cmd := exec.Command(path, "-test.run=^TestHelperSleeper$")
+		cmd.Env = append(os.Environ(), "WITR_TEST_SLEEPER=1")
+		if err := cmd.Start(); err != nil {
+			t.Skip(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+		return cmd
 	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
-	return cmd
 }
 
 // startHolding runs a shell whose command line holds name.
 func startHolding(t *testing.T, name string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c", "sleep 60; : "+name)
+	cmd := exec.Command("/bin/sh", "-c", "read wait; : "+name)
+	if _, err := cmd.StdinPipe(); err != nil { // open until the test is over
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}
@@ -101,4 +114,16 @@ func TestResolveNameLongName(t *testing.T) {
 	if !slices.Equal(pids, []int{named.Process.Pid}) {
 		t.Errorf("ResolveName(%q, exact) = %v, want %d", name, pids, named.Process.Pid)
 	}
+}
+
+// startMention starts a program with word as an argument.
+func startMention(t *testing.T, word string) (pid int) {
+	t.Helper()
+	// Not one with a pipe from the test, which would count as reading its output.
+	cmd := exec.Command("/usr/bin/tail", "-f", "/dev/null", word)
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
 }

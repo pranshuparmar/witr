@@ -26,7 +26,7 @@ func (lxdRuntime) List() []*model.ContainerMatch { return lxdLikeList("lxc", "lx
 func (lxdRuntime) listChecked() ([]*model.ContainerMatch, error) {
 	return lxdLikeListChecked("lxc", "lxd")
 }
-func (lxdRuntime) listStopped() []*model.ContainerMatch {
+func (lxdRuntime) listStopped() ([]*model.ContainerMatch, error) {
 	return lxdLikeListStopped("lxc", "lxd")
 }
 func (lxdRuntime) HostPID(id string) int              { return lxdLikeHostPID("lxc", id) }

@@ -1,0 +1,9 @@
+[38;5;67mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
+
+[38;5;31msystemd[0m · 4 processes
+  ssh.service      3  sshd
+  session-3.scope  1  ssh
+[38;5;31msupervisor[0m · 1 process
+  pm2              1  node
+
+[38;5;67mProcesses[0m   : 5 of 26 match

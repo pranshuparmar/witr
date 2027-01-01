@@ -1,15 +1,22 @@
 package app
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
+	"os"
 	"reflect"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/pipeline"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
 )
@@ -191,6 +198,12 @@ func TestAllHint(t *testing.T) {
 		{model.Target{Type: model.TargetFile, Value: "=data/a=b"}, false, false, "witr all --file '=data/a=b'"},
 		{model.Target{Type: model.TargetName, Value: "a=b"}, false, false, "witr all a=b"},
 	}
+	if runtime.GOOS == "windows" { // cmd.exe and PowerShell agree on double quotes alone
+		cases[1].want = `witr all "my app" --exact`
+		cases[3].want = `witr all --file "/var/lib/it's"`
+		cases[6].want = `witr all -- "--x y"`
+		cases[7].want, cases[8].want = "witr all =foo", "witr all --file =data/a=b"
+	}
 	for _, tc := range cases {
 		if got := allHint(tc.t, tc.exact, tc.env); got != tc.want {
 			t.Errorf("allHint(%+v) = %q, want %q", tc.t, got, tc.want)
@@ -211,22 +224,160 @@ func TestSourceTypesCoverDetection(t *testing.T) {
 	}
 }
 
-func TestHiddenListenersNote(t *testing.T) {
-	got := hiddenListenersNote(3, []string{"postgres", "root"})
-	want := "3 listening sockets belong to processes witr can't see (owned by postgres, root); running witr with sudo may include them"
-	if got != want {
+func TestHiddenPortsNote(t *testing.T) {
+	orig := rootLacksPtrace
+	defer func() { rootLacksPtrace = orig }()
+	rootLacksPtrace = func() bool { return false }
+	owned := func(users ...string) (ports []model.ListeningPort) {
+		for i, u := range users {
+			ports = append(ports, model.ListeningPort{Port: i + 1, User: u})
+		}
+		return ports
+	}
+	if got := hiddenPortsNote(owned("root", "postgres", "root")); got != "3 listening ports belong to processes witr can't see (owned by postgres, root); running witr with sudo may include them" {
 		t.Errorf("got %q", got)
 	}
-	if got := hiddenListenersNote(1, nil); got != "1 listening socket belongs to a process witr can't see; running witr with sudo may include them" {
-		t.Errorf("one socket, no owners known: %q", got)
+	if got := hiddenPortsNote(owned("")); got != "1 listening port belongs to a process witr can't see; running witr with sudo may include them" {
+		t.Errorf("one port, no owners known: %q", got)
 	}
 	// Root without CAP_SYS_PTRACE (a container's, by default): sudo can't
 	// help, the capability does.
-	orig := rootLacksPtrace
-	defer func() { rootLacksPtrace = orig }()
 	rootLacksPtrace = func() bool { return true }
-	if got := hiddenListenersNote(1, []string{"postgres"}); got != "1 listening socket belongs to a process witr can't see (owned by postgres); running witr with CAP_SYS_PTRACE may include them" {
+	if got := hiddenPortsNote(owned("postgres")); got != "1 listening port belongs to a process witr can't see (owned by postgres); running witr with CAP_SYS_PTRACE may include them" {
 		t.Errorf("root without CAP_SYS_PTRACE: %q", got)
+	}
+}
+
+func TestSocketsHiddenNote(t *testing.T) {
+	for setting, want := range map[string]string{
+		"security.bsd.see_other_uids": "security.bsd.see_other_uids=0 hides other users' sockets, so what listens on them is missing here; run witr with sudo to include it",
+		"security.bsd.see_jail_proc":  "security.bsd.see_jail_proc=0 hides sockets in jails, so what listens on them is missing here; run witr with sudo to include it",
+	} {
+		if got := socketsHiddenNote(setting); got != want {
+			t.Errorf("got %q", got)
+		}
+	}
+
+	old, oldTable := othersHidden, socketTableHidden
+	defer func() { othersHidden, socketTableHidden = old, oldTable }()
+	socketTableHidden = func() bool { return false } // macOS hides it from an ad-hoc signed go's tests
+	othersHidden = func() string { return "security.bsd.see_other_uids" }
+	cmd := &cobra.Command{Use: "all", RunE: runAll}
+	addAllFlags(cmd)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--listening", "--summary"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	// Elsewhere such a setting (Linux's hidepid) hides processes, not sockets.
+	if got := strings.Contains(out.String(), "hides other users' sockets"); got != (runtime.GOOS == "freebsd") {
+		t.Errorf("the note is FreeBSD's:\n%s", out.String())
+	}
+}
+
+// FreeBSD's jails with a network of their own keep their sockets out of the
+// list that a user gets.
+func TestVnetHiddenNote(t *testing.T) {
+	old, oldVnet, oldTable := othersHidden, vnetSocketsHidden, socketTableHidden
+	defer func() { othersHidden, vnetSocketsHidden, socketTableHidden = old, oldVnet, oldTable }()
+	socketTableHidden = func() bool { return false }
+	othersHidden = func() string { return "" }
+	for _, hidden := range []bool{true, false} {
+		vnetSocketsHidden = func() bool { return hidden }
+		for _, args := range [][]string{{"--listening", "--summary"}, {"--summary", "--pid", strconv.Itoa(os.Getpid())}} {
+			cmd := &cobra.Command{Use: "all", RunE: runAll}
+			addAllFlags(cmd)
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs(args)
+			_ = cmd.Execute()
+			if got := strings.Contains(out.String(), "Jails with their own network"); got != (hidden && args[0] == "--listening") {
+				t.Errorf("%v, sockets hidden %v: the note is there: %v", args, hidden, got)
+			}
+		}
+	}
+}
+
+// A port is one entry whatever its sockets, and in a network of its own the
+// owner, whose name would be this machine's, is left out.
+func TestPortsWithoutProcess(t *testing.T) {
+	got := portsWithoutProcess([]model.OpenPort{
+		{Port: 3306, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN", User: "dnsmasq", OwnNetwork: true},
+		{Port: 8080, Protocol: "TCP6", Address: "::", State: "LISTEN", User: "root"},
+		{Port: 8080, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN", User: "root"},
+		{Port: 22, Protocol: "TCP", Address: "0.0.0.0", State: "LISTEN", PID: 7},
+		{Port: 22, Protocol: "TCP", Address: "10.0.0.1", State: "ESTABLISHED", RemotePort: 5000, User: "root"},
+		{Port: 68, Protocol: "UDP", Address: "0.0.0.0", State: "OPEN", User: "root"},
+		{Port: 40000, Protocol: "UDP", Address: "0.0.0.0", State: "OPEN", RemotePort: 53, User: "root"},
+	})
+	want := []model.ListeningPort{
+		{Port: 68, Protocol: "UDP", Addresses: []string{"0.0.0.0"}, User: "root"},
+		{Port: 8080, Protocol: "TCP", Addresses: []string{"0.0.0.0", "::"}, User: "root"},
+		{Port: 3306, Protocol: "TCP", Addresses: []string{"0.0.0.0"}, OwnNetwork: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// Hidden ports are listed when everything that listens was asked for. With
+// another filter nobody can say whether theirs match, so a note has to do.
+func TestAllListeningHiddenPorts(t *testing.T) {
+	old, oldPtrace, oldTable := hiddenPorts, rootLacksPtrace, socketTableHidden
+	defer func() { hiddenPorts, rootLacksPtrace, socketTableHidden = old, oldPtrace, oldTable }()
+	socketTableHidden = func() bool { return false } // macOS hides it from an ad-hoc signed go's tests
+	rootLacksPtrace = func() bool { return false }
+	hiddenPorts = func() []model.ListeningPort {
+		return []model.ListeningPort{{Port: 70001, Protocol: "TCP", Addresses: []string{"127.0.0.1"}, User: "postgres"}}
+	}
+	run := func(args ...string) (string, string) {
+		cmd := &cobra.Command{Use: "all", RunE: runAll}
+		addAllFlags(cmd)
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Errorf("%v: %v", args, err)
+		}
+		return out.String(), errOut.String()
+	}
+	const block = "Not visible : 1 listening port; running witr with sudo may show its process\n  postgres  localhost:70001\n"
+	const note = "1 listening port belongs to a process witr can't see (owned by postgres); running witr with sudo may include them"
+	if out, _ := run("--listening", "--summary"); !strings.Contains(out, block+"\nProcesses   : ") || strings.Contains(out, note) || !strings.Contains(out, ", as far as witr can see\n") {
+		t.Errorf("text should list the port once:\n%s", out)
+	}
+	out, errOut := run("--listening", "--short")
+	want := block
+	if out == "" { // nothing else listens here
+		want += "\nProcesses   : 0 of "
+	}
+	if strings.Contains(out, "70001") || !strings.HasPrefix(errOut, want) || out != "" && errOut != want {
+		t.Errorf("--short should give it on stderr: %q", errOut)
+	}
+	// Without a line, --short says on stderr that nothing matches.
+	if out, errOut := run("--short", "--user", "witr-nobody"); out != "" || !strings.HasPrefix(errOut, "Processes   : 0 of ") || !strings.Contains(errOut, "witr-nobody") {
+		t.Errorf("--short that matches nothing: %q, stderr %q", out, errOut)
+	}
+	if out, _ := run("--listening", "--summary", "--user", "witr-nobody"); strings.Contains(out, "70001") || !strings.Contains(out, note) || strings.Contains(out, "as far as") {
+		t.Errorf("with another filter a note has to do:\n%s", out)
+	}
+	for _, view := range [][]string{{"--summary"}, {"--summary", "--tree"}, {"--short"}} {
+		out, _ := run(append(view, "--listening", "--json")...)
+		var doc struct {
+			HiddenPorts []model.ListeningPort
+			Notes       []string
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || !reflect.DeepEqual(doc.HiddenPorts, hiddenPorts()) || !slices.Contains(doc.Notes, note) {
+			t.Errorf("%v: HiddenPorts %+v, Notes %q (%v)", view, doc.HiddenPorts, doc.Notes, err)
+		}
+	}
+	if out, _ := run("--listening", "--summary", "--since", "1m", "--json"); strings.Contains(out, "HiddenPorts") || !strings.Contains(out, "witr can't see") {
+		t.Errorf("filtered JSON should have only the note:\n%s", out)
+	}
+	if out, _ := run("--summary"); strings.Contains(out, "Not visible") {
+		t.Error("without --listening nobody asked for ports")
 	}
 }
 
@@ -257,7 +408,8 @@ func TestResolveAllTargetsLeftOutPID(t *testing.T) {
 		return 0
 	}
 
-	only, _, _, errs, code, err := resolveAllTargets(allSpec{pids: []int{1, 2, 99, 301, 5, 7}}, false)
+	found, err := resolveAllTargets(allCmd, allSpec{pids: []int{1, 2, 99, 301, 5, 7}}, false)
+	only, errs, code := found.only, found.errs, found.code
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,8 +431,120 @@ func TestResolveAllTargetsLeftOutPID(t *testing.T) {
 	}
 
 	// Without the hidden one, nothing matched is "not found".
-	if _, _, _, _, code, _ := resolveAllTargets(allSpec{pids: []int{2, 301}}, false); code != ExitNotFound {
+	if found, _ := resolveAllTargets(allCmd, allSpec{pids: []int{2, 301}}, false); found.code != ExitNotFound {
+		code := found.code
 		t.Errorf("kernel process and thread: code %d, want %d", code, ExitNotFound)
+	}
+}
+
+// A target whose processes all ended before they were read, or are the
+// kernel's own, says so, and counts as not found; one that was still there has
+// no such entry, whatever the other filters make of it.
+func TestAllTargetsThatEnded(t *testing.T) {
+	oldResolve, oldHeld, oldGone, oldKernel, oldAnalyze := portHolders, heldForJob, gonePID, kernelPID, analyzeAll
+	t.Cleanup(func() {
+		portHolders, heldForJob, gonePID, kernelPID, analyzeAll = oldResolve, oldHeld, oldGone, oldKernel, oldAnalyze
+	})
+	const there, other, ended, ended2, kernel, kernel2, hidden = 1<<30 + 1, 1<<30 + 2, 1<<30 + 3, 1<<30 + 4, 1<<30 + 5, 1<<30 + 6, 1<<30 + 7
+	holders := map[string][]int{"1": {there, ended}, "2": {ended}, "3": {ended, ended2}, "4": {kernel}, "5": {kernel, kernel2}, "6": {kernel, ended}, "7": {hidden}, "8": {os.Getpid()}}
+	portHolders = func(t model.Target, _ bool) ([]int, error) { return slices.Clone(holders[t.Value]), nil }
+	heldForJob = func(int) bool { return false }
+	gonePID = func(pid int) bool { return pid == ended || pid == ended2 }
+	kernelPID = func(pid int) bool { return pid == kernel || pid == kernel2 }
+	analyzeAll = func(cfg pipeline.AllConfig) (model.Snapshot, map[int]bool, error) {
+		targeted := map[int]bool{}
+		if cfg.Only[there] {
+			targeted[there] = true
+		}
+		cfg.OnStart(model.Snapshot{})
+		return model.Snapshot{}, targeted, nil
+	}
+	for _, tt := range []struct {
+		ports []string
+		code  int
+		errs  []string
+	}{
+		{[]string{"1"}, ExitOK, nil},
+		{[]string{"2"}, ExitNotFound, []string{"2: the process that matched has ended since"}},
+		{[]string{"1", "2"}, ExitOK, []string{"2: the process that matched has ended since"}},
+		{[]string{"3"}, ExitNotFound, []string{"3: the 2 processes that matched have ended since"}},
+		{[]string{"4"}, ExitNotFound, []string{fmt.Sprintf("4: process %d belongs to the kernel, which witr all leaves out", kernel)}},
+		{[]string{"5"}, ExitNotFound, []string{"5: the 2 processes that matched belong to the kernel, which witr all leaves out"}},
+		{[]string{"6"}, ExitNotFound, []string{fmt.Sprintf("6: process %d belongs to the kernel, which witr all leaves out", kernel)}},
+		{[]string{"8"}, ExitNotFound, []string{fmt.Sprintf("8: process %d is witr itself, which witr all leaves out", os.Getpid())}},
+		{[]string{"7"}, ExitPermission, []string{fmt.Sprintf("7: process %d exists but can't be read (insufficient permissions)", hidden)}},
+	} {
+		cmd := &cobra.Command{Use: "all", RunE: runAll, SilenceUsage: true}
+		addAllFlags(cmd)
+		var out strings.Builder
+		cmd.SetOut(&out)
+		args := []string{"--json"}
+		for _, p := range tt.ports {
+			args = append(args, "--port", p)
+		}
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		code := ExitOK
+		if e := (*exitCodeError)(nil); errors.As(err, &e) {
+			code = e.code
+		}
+		var doc struct{ Errors []model.SnapshotError }
+		if jerr := json.Unmarshal([]byte(out.String()), &doc); jerr != nil {
+			t.Fatalf("%v: %v: %s", tt.ports, jerr, out.String())
+		}
+		var errs []string
+		for _, e := range doc.Errors {
+			errs = append(errs, e.Target.Value+": "+e.Error)
+		}
+		if code != tt.code || !slices.Equal(errs, tt.errs) {
+			t.Errorf("%v: exit %d, %q; want %d, %q", tt.ports, code, errs, tt.code, tt.errs)
+		}
+	}
+}
+
+// writeCounter counts the writes it gets.
+type writeCounter struct {
+	strings.Builder
+	n int
+}
+
+func (w *writeCounter) Write(p []byte) (int, error) {
+	w.n++
+	return w.Builder.Write(p)
+}
+
+// Each process is printed when it is known, and whole: one write, whatever is
+// said about it.
+func TestAllWritesEachProcessOnce(t *testing.T) {
+	old := analyzeAll
+	t.Cleanup(func() { analyzeAll = old })
+	process := func(pid int) model.Result {
+		p := model.Process{PID: pid, Command: "web", Cmdline: "web --port 80", User: "www", WorkingDir: "/srv", StartedAt: time.Now()}
+		return model.Result{Target: model.Target{Type: model.TargetPID, Value: strconv.Itoa(pid)}, Process: p, Ancestry: []model.Process{{PID: 1, Command: "init"}, p}}
+	}
+	for _, view := range [][]string{{}, {"--json"}, {"--short"}, {"--tree"}, {"--warnings", "--json"}} {
+		var out writeCounter
+		analyzeAll = func(cfg pipeline.AllConfig) (model.Snapshot, map[int]bool, error) {
+			cfg.OnStart(model.Snapshot{})
+			for i := range 5 {
+				before := out.n
+				cfg.OnResult(process(100 + i))
+				if out.n != before+1 || len(view) == 0 && !strings.Contains(out.String(), fmt.Sprintf("pid %d", 100+i)) {
+					t.Errorf("%v: %d writes for a process", view, out.n-before)
+				}
+			}
+			return model.Snapshot{}, nil, nil
+		}
+		cmd := &cobra.Command{Use: "all", RunE: runAll, SilenceUsage: true}
+		addAllFlags(cmd)
+		cmd.SetOut(&out)
+		cmd.SetArgs(view)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(view, "--json") && !json.Valid([]byte(out.String())) {
+			t.Errorf("%v: %s", view, out.String())
+		}
 	}
 }
 
@@ -293,12 +557,32 @@ func TestResolveAllTargetsJobPort(t *testing.T) {
 	portHolders = func(t model.Target, _ bool) ([]int, error) { return holders[t.Value], nil }
 	heldForJob = func(port int) bool { return port != 111 }
 
-	only, jobPorts, _, errs, _, err := resolveAllTargets(allSpec{ports: []int{22, 80}}, false)
+	found, err := resolveAllTargets(allCmd, allSpec{ports: []int{22, 80}}, false)
+	only, jobPorts, errs := found.only, found.jobPorts, found.errs
 	if err != nil || len(errs) != 0 || !slices.Equal(jobPorts, []int{22, 80}) || !reflect.DeepEqual(only, map[int]bool{math.MaxInt32: true}) {
 		t.Errorf("ports 22 and 80: only %v, job ports %v, errors %v, %v; want the other holder of 80 and both ports", only, jobPorts, errs, err)
 	}
-	only, jobPorts, _, _, _, _ = resolveAllTargets(allSpec{ports: []int{111}}, false)
+	found, _ = resolveAllTargets(allCmd, allSpec{ports: []int{111}}, false)
+	only, jobPorts = found.only, found.jobPorts
 	if len(jobPorts) != 0 || !reflect.DeepEqual(only, map[int]bool{1: true}) {
 		t.Errorf("a port of PID 1's own: only %v, job ports %v; want just pid 1", only, jobPorts)
+	}
+}
+
+// FreeBSD's sockstat lists no socket without its process, so it isn't asked for
+// them.
+func TestHiddenPortsAskFreeBSDNothing(t *testing.T) {
+	if runtime.GOOS != "freebsd" {
+		t.Skip("elsewhere there are such sockets")
+	}
+	oldHidden, oldList := ownersHidden, listOpenPorts
+	t.Cleanup(func() { ownersHidden, listOpenPorts = oldHidden, oldList })
+	ownersHidden = func() bool { return true }
+	listOpenPorts = func() ([]model.OpenPort, error) {
+		t.Error("sockstat is run for nothing")
+		return nil, nil
+	}
+	if ports := hiddenPorts(); ports != nil {
+		t.Errorf("hidden ports: %v", ports)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -113,30 +112,11 @@ func socketHolders(port int) (map[string][]int, map[string]uint32, error) {
 	}
 
 	holders := map[string][]int{}
-	procEntries, _ := os.ReadDir("/proc")
-	for _, entry := range procEntries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil {
-			continue
-		}
-
-		fdDir := filepath.Join("/proc", entry.Name(), "fd")
-		fds, err := os.ReadDir(fdDir)
-		if err != nil {
-			continue
-		}
-
-		for _, fd := range fds {
-			link, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
-			if err != nil {
-				continue
-			}
-
-			if rest, ok := strings.CutPrefix(link, "socket:["); ok {
-				inode, ok := strings.CutSuffix(rest, "]")
-				if _, hit := inodes[inode]; ok && hit && !slices.Contains(holders[inode], pid) {
-					holders[inode] = append(holders[inode], pid)
-				}
+	all, _ := ofEachProcess(procpkg.SocketInodes)
+	for _, p := range all {
+		for _, inode := range p.answer {
+			if _, hit := inodes[inode]; hit {
+				holders[inode] = append(holders[inode], p.pid)
 			}
 		}
 	}

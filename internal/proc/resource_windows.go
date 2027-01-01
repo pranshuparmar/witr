@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -57,15 +58,14 @@ func windowsMemoryPercent(rss uint64) float64 {
 
 // windowsProcMetrics opens a process once and returns its resident set size
 // (WorkingSetSize, in bytes), lifetime-average CPU%, total CPU time, and start
-// time. All are zero values when the handle can't be opened, which is expected
-// for protected/system processes without elevation — callers keep the identity
-// fields and report zeros rather than failing. It reads only fixed-size kernel
-// structures (no remote process-memory access), so it's safe to call across the
-// full process list.
+// time. A process witr may not open, a protected or another account's without
+// elevation, has them in the system's process list (listedMetrics). It reads
+// only fixed-size kernel structures (no remote process-memory access), so it's
+// safe to call across the full process list.
 func windowsProcMetrics(pid int) (rss uint64, cpu float64, cpuTime time.Duration, started time.Time) {
 	handle, err := syscall.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return 0, 0, 0, time.Time{}
+		return listedMetrics(pid)
 	}
 	defer syscall.CloseHandle(handle)
 
@@ -89,23 +89,46 @@ func windowsProcMetrics(pid int) (rss uint64, cpu float64, cpuTime time.Duration
 	); ret != 0 {
 		started = time.Unix(0, creation.Nanoseconds())
 		cpuTime = filetimeTicksToDuration(kernel) + filetimeTicksToDuration(user)
-		wall := time.Since(started)
-		if wall > 0 {
-			cpu = float64(cpuTime) / float64(wall) * 100.0
-		}
+		cpu = averageCPU(cpuTime, started)
 	}
 
 	return rss, cpu, cpuTime, started
 }
 
+// listedMetrics is windowsProcMetrics for a process witr may not open, from
+// the system's process list, which has them for every process.
+func listedMetrics(pid int) (rss uint64, cpu float64, cpuTime time.Duration, started time.Time) {
+	procs, err := enumerateProcesses()
+	if err != nil {
+		return 0, 0, 0, time.Time{}
+	}
+	for _, p := range procs {
+		if p.PID == pid {
+			if !p.Started.IsZero() {
+				cpu = averageCPU(p.CPU, p.Started)
+			}
+			return p.Memory, cpu, p.CPU, p.Started
+		}
+	}
+	return 0, 0, 0, time.Time{}
+}
+
+// averageCPU is a process's CPU use since it started, in percent of one CPU.
+func averageCPU(used time.Duration, started time.Time) float64 {
+	if wall := time.Since(started); wall > 0 {
+		return float64(used) / float64(wall) * 100
+	}
+	return 0
+}
+
 // windowsHealth derives a health status from a process's resident memory and
 // total CPU time. Windows has no zombie/stopped equivalent, so it reports the
 // resource conditions, matching the Unix >2h CPU and >1GiB RSS thresholds.
-func windowsHealth(rss uint64, cpuTime time.Duration, suspended bool) string {
+func windowsHealth(rss uint64, cpuTime time.Duration, suspended, kernel bool) string {
 	switch {
 	case suspended:
 		return "stopped"
-	case cpuTime > 2*time.Hour:
+	case cpuTime > 2*time.Hour && !kernel:
 		return "high-cpu"
 	case rss > 1<<30: // 1 GiB
 		return "high-mem"
@@ -114,12 +137,20 @@ func windowsHealth(rss uint64, cpuTime time.Duration, suspended bool) string {
 	}
 }
 
+// kernelsOwn reports whether a process is Windows' kernel: System, or one of
+// those System runs without a program file (Registry, Memory Compression,
+// Secure System). Its CPU time is no program's, as a kernel thread's on Linux.
+func kernelsOwn(pid, ppid int, name string) bool {
+	return pid == 4 || ppid == 4 && filepath.Ext(name) == ""
+}
+
 // GetResourceContext returns CPU and memory usage for a process.
 //
 // CPU usage is the lifetime average — total kernel + user CPU time divided
 // by wall-clock time since the process started — not an instantaneous %.
 // Memory is the private commit (PrivateUsage).
-func GetResourceContext(pid int) *model.ResourceContext {
+func GetResourceContext(p model.Process) *model.ResourceContext {
+	pid := p.PID
 	handle, err := syscall.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return nil

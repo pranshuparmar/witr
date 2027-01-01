@@ -1,32 +1,28 @@
-[94mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
+[38;5;67mSnapshot[0m    : webbox · Wed 2026-12-23 10:52:49 +00:00
 
-[95m[0msystemd [90m(pid 1)[0m  [96minit: systemd[0m
-[95m├─ [0msystemd-journald [90m(pid 402)[0m  [96msystemd: systemd-journald.service[0m
-[95m├─ [0msystemd-logind [90m(pid 455)[0m  [96msystemd: systemd-logind.service[0m
-[95m├─ [0mcron [90m(pid 690)[0m  [96msystemd: cron.service[0m
-[95m├─ [0msshd [90m(pid 711)[0m  [96msystemd: ssh.service[0m
-[95m│  └─ [0msshd [90m(pid 40122)[0m
-[95m│     └─ [0msshd [90m(pid 40140)[0m
-[95m│        └─ [0mbash [90m(pid 40141)[0m  [96mssh: sshd[0m
-[95m│           ├─ [0mpython3 [90m(pid 8123)[0m
-[95m│           └─ [0mngrok [90m(pid 14290)[0m
-[95m├─ [0mnginx [90m(pid 1201)[0m  [96msystemd: nginx.service[0m
-[95m│  ├─ [0mnginx [90m(pid 1202)[0m
-[95m│  └─ [0mnginx [90m(pid 1203)[0m
-[95m├─ [0mcontainerd [90m(pid 1450)[0m  [96msystemd: containerd.service[0m
-[95m├─ [0mdockerd [90m(pid 1480)[0m  [96msystemd: docker.service[0m
-[95m├─ [0mpostgres [90m(pid 2010)[0m  [96msystemd: postgresql@16-main.service[0m
-[95m│  ├─ [0mpostgres [90m(pid 2011)[0m
-[95m│  ├─ [0mpostgres [90m(pid 2012)[0m
-[95m│  └─ [0mpostgres [90m(pid 2013)[0m
-[95m├─ [0mcontainerd-shim [90m(pid 3120)[0m  [96msystemd: containerd.service[0m
-[95m│  └─ [0mgunicorn [90m(pid 3141)[0m  [96mcontainer: expense-manager-api-1 (docker)[0m
-[95m├─ [0mPM2 v5.3.1: God [90m(pid 5034)[0m  [96msystemd: pm2-deploy.service[0m  [91m⚠ 1[0m
-[95m│  └─ [0mnode [90m(pid 14233)[0m  [96msupervisor: pm2[0m
-[95m├─ [0m[93m? (original parent exited)[0m
-[95m│  └─ [0mrsync [90m(pid 27310)[0m  [96msystemd: session-3.scope[0m
-[95m│     └─ [0mssh [90m(pid 27311)[0m
-[95m└─ [0munattended-upgr [90m(pid 33871)[0m  [96msystemd: apt-daily-upgrade.service[0m
+[38;5;134m[0m[1msystemd[0m (pid 1)  init: systemd
+[38;5;134m├─ [0m[1msystemd-journald[0m (pid 402)  systemd: systemd-journald.service
+[38;5;134m├─ [0m[1msystemd-logind[0m (pid 455)  systemd: systemd-logind.service
+[38;5;134m├─ [0m[1mcron[0m (pid 690)  systemd: cron.service
+[38;5;134m├─ [0m[1msshd[0m (pid 711)  systemd: ssh.service
+[38;5;134m│  └─ [0m[1msshd[0m (pid 40122)
+[38;5;134m│     └─ [0m[1msshd[0m (pid 40140)
+[38;5;134m│        └─ [0m[1mbash[0m (pid 40141)  ssh: sshd
+[38;5;134m│           ├─ [0m[1mpython3[0m (pid 8123)
+[38;5;134m│           └─ [0m[1mngrok[0m (pid 14290)
+[38;5;134m├─ [0m[1mnginx[0m (pid 1201)  systemd: nginx.service
+[38;5;134m│  └─ [0m[1mnginx[0m (pid 1202, 1203)
+[38;5;134m├─ [0m[1mcontainerd[0m (pid 1450)  systemd: containerd.service
+[38;5;134m├─ [0m[1mdockerd[0m (pid 1480)  systemd: docker.service
+[38;5;134m├─ [0m[1mpostgres[0m (pid 2010)  systemd: postgresql@16-main.service
+[38;5;134m│  └─ [0m[1mpostgres[0m (pid 2011, 2012, 2013)
+[38;5;134m├─ [0m[1mcontainerd-shim[0m (pid 3120)  systemd: containerd.service
+[38;5;134m│  └─ [0m[1mgunicorn[0m (pid 3141)  container: expense-manager-api-1 (docker)
+[38;5;134m├─ [0m[1mPM2 v5.3.1: God[0m (pid 5034)  systemd: pm2-deploy.service  [38;5;196m⚠[0m [1m1[0m
+[38;5;134m│  └─ [0m[1mnode[0m (pid 14233)  supervisor: pm2
+[38;5;134m├─ [0m[1mrsync[0m (pid 27310)  (parent exited)  systemd: session-3.scope
+[38;5;134m│  └─ [0m[1mssh[0m (pid 27311)
+[38;5;134m└─ [0m[1munattended-upgr[0m (pid 33871)  systemd: apt-daily-upgrade.service
 
-[94mProcesses[0m   : 26
-[91mWarnings[0m    : 1 process with warnings (witr all --warnings)
+[38;5;67mProcesses[0m   : 26
+[38;5;196mWarnings[0m    : 1 process with warnings (witr all --warnings)

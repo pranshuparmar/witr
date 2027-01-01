@@ -1,0 +1,12 @@
+Multiple matching processes found:
+
+[1] systemd[0m (pid 1)[38;5;134m → [0msystemd[0m (pid 2200)[38;5;134m → [0mgnome-terminal-[0m (pid 2280)[38;5;134m → [0mbash[0m (pid 2281)[38;5;134m → [0m[1mnode[0m (pid 2400)
+    node /home/pranshu/projects/shop/node_modules/.bin/vite
+[2] systemd[0m (pid 1)[38;5;134m → [0msystemd[0m (pid 2200)[38;5;134m → [0mcode[0m (pid 3400)[38;5;134m → [0mcode[0m (pid 3520)[38;5;134m → [0m[1mnode[0m (pid 3560)
+    node /home/pranshu/.vscode/extensions/typescript/tsserver.js
+
+Re-run with:
+  witr --pid <pid>
+
+Or explain every match:
+  witr all node

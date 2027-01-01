@@ -18,10 +18,20 @@ import (
 // SCTP, divert and UDP-Lite sockets, which no other platform lists and
 // which would read as UNKNOWN or as UDP.
 func ListOpenPorts() ([]model.OpenPort, error) {
-	rows, err := Sockstat("-P", "tcp,udp")
+	openPorts, err := listOpenPorts()
 	// A jail whose sockets can't be listed takes nothing from the rest.
-	if jails := (*JailSocketsError)(nil); err != nil && !errors.As(err, &jails) {
-		return nil, err
+	if jails := (*JailSocketsError)(nil); errors.As(err, &jails) {
+		err = nil
+	}
+	return openPorts, err
+}
+
+// listOpenPorts is ListOpenPorts, with a *JailSocketsError beside the list for
+// the jails it lacks.
+func listOpenPorts() ([]model.OpenPort, error) {
+	rows, failed := Sockstat("-P", "tcp,udp")
+	if jails := (*JailSocketsError)(nil); failed != nil && !errors.As(failed, &jails) {
+		return nil, failed
 	}
 	sockets := make(map[string]model.Socket)
 	for _, r := range rows {
@@ -46,7 +56,7 @@ func ListOpenPorts() ([]model.OpenPort, error) {
 			cmp.Compare(a.Port, b.Port), cmp.Compare(a.RemoteAddress, b.RemoteAddress), cmp.Compare(a.RemotePort, b.RemotePort),
 			cmp.Compare(a.State, b.State))
 	})
-	return openPorts, nil
+	return openPorts, failed
 }
 
 func extractPID(inode string) int {
@@ -56,13 +66,6 @@ func extractPID(inode string) int {
 		return pid
 	}
 	return 0
-}
-
-// parseSockstatOutput adds the sockets in sockstat's text to sockets.
-func parseSockstatOutput(output string, sockets map[string]model.Socket) {
-	for _, r := range parseSockstatText(output) {
-		addSockstatRow(r, sockets)
-	}
 }
 
 // addSockstatRow adds one sockstat row to sockets. A TCP socket's state is

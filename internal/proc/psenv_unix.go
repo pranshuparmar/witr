@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
@@ -27,11 +28,14 @@ func imageName(pid int) string {
 // UTC, so dates and numbers parse the same whatever the user's settings, but
 // UTF-8 characters. In the C locale both tools escape every byte outside
 // ASCII (ps prints "é" as "M-CM-)"), which mangles names and paths and makes
-// an executable's path look missing.
+// an executable's path look missing. And without COLUMNS, at which FreeBSD's ps
+// cuts its lines.
 func buildEnvForPS() []string {
 	var env []string
 	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "LC_") && !strings.HasPrefix(e, "LANG=") && !strings.HasPrefix(e, "TZ=") {
+		switch name, _, _ := strings.Cut(e, "="); {
+		case strings.HasPrefix(name, "LC_"), name == "LANG", name == "TZ", name == "COLUMNS":
+		default:
 			env = append(env, e)
 		}
 	}
@@ -61,6 +65,17 @@ func cpuTimeSeconds(s string) float64 {
 		total = total*60 + v
 	}
 	return days*86400 + total
+}
+
+// parseLstart reads the start time ps prints ("Thu Jan 2 10:26:00 2025", its
+// blanks joined), which is in UTC, as buildEnvForPS has it. It is given in
+// local time, as every other time witr shows.
+func parseLstart(s string) time.Time {
+	t, err := time.Parse("Mon Jan 2 15:04:05 2006", s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t.Local()
 }
 
 // toolCommand is exec.Command for ps or lsof, in buildEnvForPS's environment.

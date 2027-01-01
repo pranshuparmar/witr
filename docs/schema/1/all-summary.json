@@ -1,0 +1,327 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pranshuparmar.github.io/witr/schema/1/all-summary.json",
+  "title": "witr all summary",
+  "description": "What started the processes that match the filters, and how many each started. Printed by: witr all --summary --json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema.",
+      "type": "string",
+      "const": "https://pranshuparmar.github.io/witr/schema/1/all-summary.json"
+    },
+    "CapturedAt": {
+      "description": "When the run started",
+      "type": "string",
+      "format": "date-time"
+    },
+    "Hostname": {
+      "type": "string"
+    },
+    "Version": {
+      "description": "The version of witr",
+      "type": "string"
+    },
+    "BootedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Total": {
+      "description": "Total counts the processes running at CapturedAt that witr explains, before any filter.",
+      "type": "integer"
+    },
+    "Filters": {
+      "description": "The filters given; left out when there were none",
+      "$ref": "#/$defs/SnapshotFilters"
+    },
+    "Sources": {
+      "description": "By type, the type with the most processes first and what nothing explains last",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Group"
+      }
+    },
+    "HiddenPorts": {
+      "description": "HiddenPorts are, with --listening as the only filter, the ports that something listens on and whose process witr can't see.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ListeningPort"
+      }
+    },
+    "Errors": {
+      "description": "The processes that couldn't be read, the targets that found nothing, or why the run couldn't start",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SnapshotError"
+      }
+    },
+    "Notes": {
+      "description": "What the results may miss, such as processes whose owner couldn't be read",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "CapturedAt",
+    "Hostname",
+    "Version",
+    "Total",
+    "Sources",
+    "Errors"
+  ],
+  "$defs": {
+    "Group": {
+      "description": "Group is the processes that one source started: a systemd unit, a container, a shell, and so on.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What kind of source it is",
+          "type": "string",
+          "examples": [
+            "container",
+            "systemd",
+            "launchd",
+            "bsdrc",
+            "supervisor",
+            "cron",
+            "ssh",
+            "shell",
+            "windows_service",
+            "init",
+            "unknown"
+          ]
+        },
+        "Name": {
+          "description": "The unit, job, service, container or program",
+          "type": "string"
+        },
+        "Count": {
+          "description": "Count is how many processes it started. A long summary from witr mcp leaves it out for a single one.",
+          "type": "integer"
+        },
+        "PIDs": {
+          "description": "Their PIDs",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "WarningPIDs": {
+          "description": "WarningPIDs are the PIDs of those with warnings. A long summary from witr mcp leaves it out when there are none.",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Commands": {
+          "description": "Commands are their distinct names, in PID order. A long summary from witr mcp leaves them out for a single process.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Ports": {
+          "description": "Ports are, with --listening, the ports they listen on.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ListeningPort"
+          }
+        }
+      },
+      "required": [
+        "Type",
+        "Name",
+        "PIDs"
+      ]
+    },
+    "ListeningPort": {
+      "description": "ListeningPort is a port something listens on, whatever the number of sockets: a program often has one for IPv4 and one for IPv6.",
+      "type": "object",
+      "properties": {
+        "Port": {
+          "type": "integer"
+        },
+        "Protocol": {
+          "description": "TCP or UDP",
+          "type": "string"
+        },
+        "Addresses": {
+          "description": "The local addresses it is open on; 0.0.0.0 and :: are all addresses",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "OwnNetwork": {
+          "description": "It's in a network apart from this machine's, such as a container's",
+          "type": "boolean"
+        },
+        "User": {
+          "description": "The user who has it open, when the process can't be seen",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Port",
+        "Protocol",
+        "Addresses"
+      ]
+    },
+    "SnapshotError": {
+      "description": "SnapshotError is a process a snapshot couldn't explain (PID and Command), or a filter that found nothing (Target).",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "type": "string"
+        },
+        "Target": {
+          "description": "The filter that found nothing, or couldn't be used",
+          "$ref": "#/$defs/Target"
+        },
+        "Error": {
+          "description": "What went wrong, in words",
+          "type": "string"
+        },
+        "Suggestions": {
+          "description": "Suggestions are the command lines that Target may have been meant as.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Suggestion"
+          }
+        }
+      },
+      "required": [
+        "Error"
+      ]
+    },
+    "SnapshotFilters": {
+      "description": "SnapshotFilters records the filters a snapshot was taken with; only those given are set.",
+      "type": "object",
+      "properties": {
+        "Names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Exact": {
+          "description": "--exact: names match only what is called exactly that",
+          "type": "boolean"
+        },
+        "PIDs": {
+          "description": "--pid",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Ports": {
+          "description": "--port",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Files": {
+          "description": "--file",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Containers": {
+          "description": "--container",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Users": {
+          "description": "--user",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Sources": {
+          "description": "--source: types of source",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Since": {
+          "description": "--since, as the moment it meant",
+          "type": "string",
+          "format": "date-time"
+        },
+        "Listening": {
+          "description": "--listening",
+          "type": "boolean"
+        },
+        "Parents": {
+          "description": "--parent: the processes whose descendants were asked for",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "Warnings": {
+          "description": "--warnings: only processes that have some",
+          "type": "boolean"
+        }
+      }
+    },
+    "Suggestion": {
+      "description": "Suggestion is a command line that may be what the user meant, given with a lookup that failed, or that found something else than was most likely meant.",
+      "type": "object",
+      "properties": {
+        "Args": {
+          "description": "Args are the arguments to run witr with.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Reason": {
+          "description": "Reason is what witr checked that speaks for it (\"postgres (pid 813) uses port 5432\"). Its wording isn't part of the JSON contract.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Args"
+      ]
+    },
+    "Target": {
+      "description": "Target is what witr was asked about.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What it was looked up as",
+          "type": "string",
+          "examples": [
+            "name",
+            "pid",
+            "port",
+            "file",
+            "container"
+          ]
+        },
+        "Value": {
+          "description": "The name, PID, port, path or container that was looked up; in witr all, mostly the process's own PID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type",
+        "Value"
+      ]
+    }
+  }
+}

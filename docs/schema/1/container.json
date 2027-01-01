@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pranshuparmar.github.io/witr/schema/1/container.json",
+  "title": "witr container",
+  "description": "A container whose processes witr can't see, such as Docker Desktop's, which run in a virtual machine. Printed by: witr <target> --json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema.",
+      "type": "string",
+      "const": "https://pranshuparmar.github.io/witr/schema/1/container.json"
+    },
+    "Target": {
+      "description": "The container by its full name, or the port that was looked up: \"container web\", \"port 8080\"",
+      "type": "string"
+    },
+    "Runtime": {
+      "description": "The runtime: docker, podman, containerd (nerdctl), k8s, incus, lxd, lxc, jail or container (Apple's)",
+      "type": "string"
+    },
+    "ContainerID": {
+      "type": "string"
+    },
+    "ContainerName": {
+      "type": "string"
+    },
+    "Image": {
+      "description": "Empty for jails and other runtimes without images",
+      "type": "string"
+    },
+    "Command": {
+      "description": "What the container runs, as the runtime shows it",
+      "type": "string"
+    },
+    "State": {
+      "description": "The runtime's word for its state, such as running or exited",
+      "type": "string"
+    },
+    "Status": {
+      "description": "The runtime's longer text, such as \"Up 3 hours (healthy)\"",
+      "type": "string"
+    },
+    "Health": {
+      "description": "Its healthcheck's verdict, when it has one",
+      "type": "string"
+    },
+    "RestartCount": {
+      "description": "How often the runtime restarted it",
+      "type": "integer"
+    },
+    "RestartPolicy": {
+      "description": "Its restart policy, such as always, unless-stopped or on-failure:5",
+      "type": "string"
+    },
+    "CreatedAt": {
+      "description": "When it was created, when the runtime says",
+      "type": "string",
+      "format": "date-time"
+    },
+    "StartedAt": {
+      "description": "When it last started, when the runtime says",
+      "type": "string",
+      "format": "date-time"
+    },
+    "Networks": {
+      "type": "string"
+    },
+    "Mounts": {
+      "type": "string"
+    },
+    "Ports": {
+      "description": "The published ports, as the runtime shows them",
+      "type": "string"
+    },
+    "ComposeProject": {
+      "type": "string"
+    },
+    "ComposeService": {
+      "type": "string"
+    },
+    "ComposeConfigFile": {
+      "type": "string"
+    },
+    "ComposeWorkingDir": {
+      "type": "string"
+    },
+    "Source": {
+      "description": "The runtime, or for Docker Compose \"docker-compose: <project>/<service>\"",
+      "type": "string"
+    },
+    "Logs": {
+      "description": "The command that shows its logs; empty when the runtime keeps none",
+      "type": "string"
+    },
+    "Chain": {
+      "description": "From the runtime to the container, with its Compose project",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "Warnings": {
+      "description": "What stands out about the container",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "Notes": {
+      "description": "Facts worth knowing that are normal for many containers",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "Note": {
+      "description": "Why only the container is shown, not its processes",
+      "type": "string"
+    }
+  },
+  "required": [
+    "$schema",
+    "Target",
+    "Runtime",
+    "ContainerID",
+    "ContainerName",
+    "Image",
+    "Source",
+    "Logs",
+    "Chain",
+    "Warnings",
+    "Note"
+  ]
+}

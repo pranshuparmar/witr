@@ -1,8 +1,8 @@
 // tui.js — a DOM rendition of witr's interactive TUI (`witr -i`, internal/tui).
 //
-// It mirrors the bubbletea dashboard of witr 0.5.0: the purple "witr" badge
-// and the four tabs (Processes / Ports / Containers / Locks), each with its
-// own search box, sort keys and header clicks; the side panes (the ancestry
+// It mirrors the bubbletea dashboard of witr 0.6.0: the purple "witr" badge
+// and the five tabs (Processes / Ports / Containers / Locks / Down), each with
+// its own search box, sort keys and header clicks; the side panes (the ancestry
 // tree beside the process list, a port's owners beside the port list) that
 // Tab, ←/→ and h/l move the focus to; the detail view (witr's verbose output
 // beside the environment, or a container's runtime view); and the action
@@ -11,13 +11,16 @@
 
 import { t } from './i18n.js';
 import { ansiToHtml } from './ansi.js';
-import { cutName, formatBytes, goFixed, listeningSocket, matchesExactToken, ownName, sourceName } from './engine.js';
+import { chainText, downEndings, endedAt, managerOf, renderEnding } from './ending.js';
+import { helpHtml, helpSections } from './tui-help.js';
+import { answersOf, cutName, formatBytes, formatStartedAt, goFixed, listeningSocket, matchesExactToken, matching, sourceName } from './engine.js';
 
-const TABS = ['Processes', 'Ports', 'Containers', 'Locks'];
+const TABS = ['Processes', 'Ports', 'Containers', 'Locks', 'Down'];
 const PROCS = 0;
 const PORTS = 1;
 const CONTAINERS = 2;
 const LOCKS = 3;
+const DOWN = 4;
 // The playground's note under the TUI, in the visitor's language (i18n.t).
 const disclaimer = () => `<div class="tui-disclaimer">${t('A simulated recreation for the playground — the real witr TUI may look and behave slightly differently.')}</div>`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -28,12 +31,13 @@ const PLACEHOLDERS = [
   'Search Port, Protocol, Address, State...',
   'Search ID, Name, Runtime, Image, Status, Ports, Command...',
   'Search PID, Process, Type, Mode, Path...',
+  'Search Name, State, Source, Command, Reason...',
 ];
 const NICE_PLACEHOLDER = '−20…19';
 const SEARCH_LIMIT = 156;
 const NICE_LIMIT = 4;
 
-const STATUS_NAV = 'Mode: Navigation (Press / to search)';
+const STATUS_NAV = 'Mode: Navigation (Press / to search, ? for the keys)';
 const STATUS_SEARCH = 'Mode: Searching (↑↓ to navigate, Esc/Enter to stop)';
 // update.go selfRefusal.
 const SELF_REFUSAL = "witr can't act on itself or what it runs under";
@@ -50,6 +54,7 @@ const SORT_KEYS = [
   { p: 'port', t: 'proto', n: 'addr', s: 'state' },
   { i: 'id', n: 'name', r: 'runtime', g: 'image', s: 'status' },
   { p: 'pid', n: 'process', t: 'type', m: 'mode', f: 'path' },
+  { t: 'ended', n: 'name', s: 'state', r: 'source' },
 ];
 // handle*HeaderClick: the column a click on each header sorts by.
 const HEAD_COLS = [
@@ -57,12 +62,14 @@ const HEAD_COLS = [
   ['port', 'proto', 'addr', 'state'],
   ['id', 'name', 'runtime', 'image', 'status', '', ''],
   ['pid', 'process', 'type', 'mode', 'path'],
+  ['ended', 'name', 'state', 'source', ''],
 ];
 const DEFAULT_SORT = [
   { col: 'mem', desc: true },
   { col: 'port', desc: false },
   { col: 'name', desc: false },
   { col: 'pid', desc: false },
+  { col: 'ended', desc: true },
 ];
 
 // sendSignal's error names the signal as Go's syscall.Signal prints it on Linux.
@@ -112,8 +119,8 @@ export class TUI {
     this.inputs = TABS.map(() => newInput(SEARCH_LIMIT));
     this.sort = DEFAULT_SORT.map((s) => ({ ...s }));
     this.selPid = null;           // the process list's selection
-    this.cursor = [0, 0, 0, 0];   // the other tables' cursors
-    this.selKey = [null, null, null, null];
+    this.cursor = TABS.map(() => 0);   // the other tables' cursors
+    this.selKey = TABS.map(() => null);
     this.ownerKey = '';
     this.ownerCursor = 0;
     this.ownerPid = null;
@@ -129,6 +136,8 @@ export class TUI {
     this.fileArg = '';            // the file exactFile means, as given
     this.procIdx = 0;             // the process list's cursor row, kept when its process goes
     this.statusMsg = '';
+    this.doneMsg = '';            // the last status that says what was done
+    this.helpOpen = false;
     this.detail = null;
     this.actionMenuOpen = false;
     this.pendingAction = null;    // 'kill' | 'term' | 'pause' | 'resume' | 'nice'
@@ -177,18 +186,13 @@ export class TUI {
   // _namedProcess mirrors namedProcess: the process `witr -i <name>` opens
   // on, the one `witr <name>` explains, or null.
   _namedProcess(rows, name) {
-    const lower = name.toLowerCase();
-    let first = nameMatch(rows, name);
-    let named = (p) => ownName((p.command || '').toLowerCase()).includes(lower);
-    if (first < 0) {
-      const { skip, nameOnly } = this.engine.callerChain();
-      named = (p) => !skip.has(p.pid) && !nameOnly.has(p.pid) && (p.cmdline || '').toLowerCase().includes(lower);
-      first = rows.findIndex(named);
-      if (first < 0) return null;
-    }
-    const groups = this.engine.groupMatches(rows.filter(named).map((p) => p.pid), name);
-    const pid = rows[first].pid;
-    return (groups.find((g) => g.pid === pid || g.under.includes(pid)) || groups[0]).pid;
+    const found = this.engine.findName(name);
+    const answers = answersOf(found);
+    const pick = new Map((answers.length > 0 ? answers : matching(found)).map((f) => [f.pid, f]));
+    const listed = rows.filter((p) => pick.has(p.pid)).map((p) => pick.get(p.pid));
+    if (listed.length === 0) listed.push(...pick.values()); // a service's, whose program is called something else
+    if (listed.length === 0) return null;
+    return this.engine.groupFound(listed, name)[0].pid;
   }
 
   // withTargets: the first target of each type picks the tab, the search and
@@ -269,7 +273,7 @@ export class TUI {
     if (initialName && pid == null) {
       pid = this._namedProcess(rows, initialName);
       // namedPID: a container's program, which only the container's conmon
-      // names, is listed until the search is edited.
+      // names, or a service's is listed until the search is edited.
       if (pid != null && !rows.some((p) => p.pid === pid)) this.namedPid = pid;
     }
     if (pid != null) {
@@ -462,8 +466,26 @@ export class TUI {
     return [rows, error];
   }
 
+  // sortDown + updateDownTable: what `witr down` lists.
+  _downRows() {
+    const { col, desc } = this.sort[DOWN];
+    const list = [...downEndings(this.engine)].sort((a, b) => {
+      let n = 0;
+      if (col === 'ended') n = b.endedAgo - a.endedAgo;
+      else if (col === 'state') n = cmp(a.state, b.state);
+      else if (col === 'source') n = cmp(managerOf(a), managerOf(b));
+      n = n || cmp(a.name.toLowerCase(), b.name.toLowerCase()) || cmp(a.pid || 0, b.pid || 0);
+      return desc ? -n : n;
+    });
+    const words = searchWords(this.inputs[DOWN].value);
+    return list
+      .filter((e) => hasWords(words, e.name, e.description, e.state, managerOf(e), e.cmdline, chainText(e)))
+      .map((e) => ({ e, key: `${e.type}|${e.name}|${e.pid}|${e.endedAgo}` }));
+  }
+
   _rows(t) {
     switch (t) {
+      case DOWN: return this._downRows();
       case PORTS: return this._portRows();
       case CONTAINERS: return this._containerRows();
       case LOCKS: return this._lockData().rows;
@@ -549,14 +571,25 @@ export class TUI {
     // terminal sends it.
     if (k === 'ctrl+v') return;
     e.preventDefault();
+    if (this.helpOpen && k !== 'ctrl+c') { this._helpKey(k); this.render(); return; }
     this.statusMsg = '';
     if (k === 'ctrl+c') { this.close(); return; }
     if (this._acting()) this._actionKey(k);
     else if (k === 'up' || k === 'down') this._pressArrows(k === 'up' ? -1 : 1);
-    else if (/^[1-4]$/.test(k) && !this._searchFocused()) this._switchTab(+k - 1);
+    else if (/^[1-5]$/.test(k) && !this._searchFocused()) this._switchTab(+k - 1);
+    else if (k === '?' && (this.state === 'detail' || !this._searchFocused())) { this.helpOpen = true; this._scroll.help = 0; }
     else if (this.state === 'list') this._listKey(k);
     else this._detailKey(k);
     if (this.open) this.render();
+  }
+
+  // handleHelpKey: the help scrolls, closes, or gives way to a tab.
+  _helpKey(k) {
+    if (['?', 'esc', 'q', 'Q', 'enter', 'backspace'].includes(k)) this.helpOpen = false;
+    else if (/^[1-5]$/.test(k)) { this.helpOpen = false; this._switchTab(+k - 1); }
+    else if (k === 'home' || k === 'g') this._scroll.help = 0;
+    else if (k === 'end' || k === 'G') this._scroll.help = 1e6;
+    else this._scrollPane('help', k);
   }
 
   // handlePaste: a paste types into the renice prompt or the search box that
@@ -596,7 +629,7 @@ export class TUI {
 
   // moveSelection.
   _moveSelection(steps) {
-    if (this.listFocus === 'main' || this.tab === CONTAINERS || this.tab === LOCKS) this._moveCursor(this.tab, steps);
+    if (this.listFocus === 'main' || this.tab >= CONTAINERS) this._moveCursor(this.tab, steps);
     else if (this.tab === PORTS) this._moveOwner(steps);
     else this._stepTree(steps);
   }
@@ -704,6 +737,12 @@ export class TUI {
       if (r && r.l.pid > 0) this._openProcess(r.l.pid);
       return;
     }
+    if (this.tab === DOWN) {
+      const rows = this._rows(DOWN);
+      const r = rows[this._cursorOf(DOWN, rows)];
+      if (r) this._openDown(r.e);
+      return;
+    }
     if (this.tab === CONTAINERS) {
       const rows = this._rows(CONTAINERS);
       const r = rows[this._cursorOf(CONTAINERS, rows)];
@@ -728,7 +767,7 @@ export class TUI {
   // handleListNavKey: the focused table's keys (bubbles' table KeyMap), or
   // the tree pane's cursor (j/k) and viewport keys.
   _navKey(k) {
-    if (this.listFocus === 'main' || this.tab === CONTAINERS || this.tab === LOCKS) {
+    if (this.listFocus === 'main' || this.tab >= CONTAINERS) {
       const d = tableMove(k, this._pageRows(`list-${this.tab}`));
       if (d != null) this._moveCursor(this.tab, d);
     } else if (this.tab === PORTS) {
@@ -761,7 +800,7 @@ export class TUI {
   _setSort(t, col) {
     const s = this.sort[t];
     if (s.col === col) s.desc = !s.desc;
-    else { s.col = col; s.desc = t === PROCS; }
+    else { s.col = col; s.desc = t === PROCS || col === 'ended'; }
   }
 
   // handleDetailKey.
@@ -862,6 +901,11 @@ export class TUI {
     this.actionMenuOpen = true;
   }
 
+  // done: what an action did, which isn't drawn as an error.
+  _done(msg) { this.statusMsg = msg; this.doneMsg = msg; }
+
+  _statusClass() { return this.statusMsg === this.doneMsg ? 'done' : 'err'; }
+
   // closeAction.
   _closeAction() {
     this.actionMenuOpen = false;
@@ -925,11 +969,11 @@ export class TUI {
       else if (action === 'resume') exits = stopped && !!p._termHeld;
     }
     if (ends && stopped && !exits) Object.defineProperty(p, '_termHeld', { value: true, configurable: true, enumerable: false });
-    this.statusMsg = `Signal sent to ${targetLabel(t)}`;
+    this._done(`Signal sent to ${targetLabel(t)}`);
     if (exits) {
       // refreshDetailAfterAction finds the process gone (exitedError).
       const d = this.detail;
-      if (action !== 'kill' && action !== 'term' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this.statusMsg = `${targetLabel(t)} has exited`;
+      if (action !== 'kill' && action !== 'term' && this.state === 'detail' && d && d.kind === 'process' && d.pid === t.pid) this._done(`${targetLabel(t)} has exited`);
       this._exit(t.pid);
     } else if (action === 'pause' || action === 'resume') {
       setStopped(p, action === 'pause');
@@ -960,7 +1004,7 @@ export class TUI {
         this.statusMsg = `Renice failed: renice PID ${t.pid} to ${val} failed: ${perr}`;
       } else {
         p.nice = val;
-        this.statusMsg = `${targetLabel(t)} reniced to ${val}`;
+        this._done(`${targetLabel(t)} reniced to ${val}`);
         this._closeAction();
         this._refreshDetail(t.pid);
         return;
@@ -996,6 +1040,9 @@ export class TUI {
     const pid = this.engine.containerMainPID ? this.engine.containerMainPID(c) : (this._proc(c.pid) ? c.pid : 0);
     this._enterDetail({ kind: pid ? 'process' : 'container', pid, container: c });
   }
+
+  // openDown: the report of what isn't running.
+  _openDown(e) { this._enterDetail({ kind: 'ending', ending: e }); }
 
   // openPort: a port's only owner opens; several get the focus, to pick one.
   _openPort() {
@@ -1035,7 +1082,9 @@ export class TUI {
     const eng = this.engine;
     const flags = { color: true, verbose: true, exact: true };
     let text = '';
-    if (d.kind === 'container') {
+    if (d.kind === 'ending') {
+      text = renderEnding(eng, d.ending.name, [d.ending], true, true);
+    } else if (d.kind === 'container') {
       text = eng.run({ targets: [{ type: 'container', value: d.container.id || d.container.name }], flags }).text;
     } else {
       const proc = this._proc(d.pid);
@@ -1072,8 +1121,9 @@ export class TUI {
     // The backdrop, the disclaimer and the ✕ are the playground's: they close.
     if (el0 === this.root || el0.classList.contains('tui-disclaimer') || el0.closest('[data-close]')) { this.close(); return; }
     if (!el0.closest('.tui-window')) return;
-    // An open action menu or prompt must be answered from the keyboard.
-    if (this._acting()) return;
+    // An open action menu or prompt must be answered from the keyboard, and
+    // the help covers what a click would be on.
+    if (this._acting() || this.helpOpen) return;
     this.statusMsg = '';
     const el = el0.closest('[data-act]');
     const act = el ? el.dataset.act : '';
@@ -1127,6 +1177,7 @@ export class TUI {
     else if (this.tab === PORTS) this._openPort();
     else if (this.tab === CONTAINERS) this._openContainer(r.c);
     else if (this.tab === LOCKS && r.l.pid > 0) this._openProcess(r.l.pid);
+    else if (this.tab === DOWN) this._openDown(r.e);
   }
 
   _ownerClick(i, dbl) {
@@ -1176,7 +1227,8 @@ export class TUI {
 
   render() {
     if (!this.open) return;
-    const html = this.state === 'detail' && this.detail ? this._detailView() : this._listView();
+    const detail = this.state === 'detail' && this.detail;
+    const html = this.helpOpen ? this._helpView() : detail ? this._detailView() : this._listView();
     this.root.innerHTML = html + disclaimer();
     this._afterPaint();
   }
@@ -1255,6 +1307,21 @@ export class TUI {
     });
   }
 
+  // viewHelp.
+  _helpView() {
+    const screen = this.state === 'detail' && this.detail ? this.detail.kind : this.tab;
+    return `
+      <div class="tui-window" role="dialog" aria-label="witr keys">
+        <div class="tui-top">
+          <span class="tui-brand">witr</span><span class="tui-pidbadge">Keys</span>
+          <button class="tui-x" data-close title="Quit (Ctrl+C)">✕</button>
+        </div>
+        <div class="tui-spacer"></div>
+        <div class="tui-main"><div class="tui-pane tui-pane-full"><div class="tui-body-scroll" data-scroll="help">${helpHtml(helpSections(screen), esc)}</div></div></div>
+        <div class="tui-foot">${this._listFooter('?/Esc/q: Close')}</div>
+      </div>`;
+  }
+
   // viewList.
   _listView() {
     const t = this.tab;
@@ -1263,7 +1330,7 @@ export class TUI {
 
     let status = STATUS_NAV;
     let statusClass = '';
-    if (this.statusMsg) { status = this.statusMsg; statusClass = ' err'; }
+    if (this.statusMsg) { status = this.statusMsg; statusClass = ` ${this._statusClass()}`; }
     if (this.inputs[t].focus) { status = STATUS_SEARCH; statusClass = ''; }
 
     let main;
@@ -1283,6 +1350,11 @@ export class TUI {
       if (note) above = `<div class="tui-note">${esc(note)}</div>`;
       const count = rows.length < total ? `${rows.length} of ${total}` : `Total: ${total}`;
       footer = this._listFooter(`${count} [${this.showAllFiles ? 'OPEN' : 'LOCKED'}] | Enter: Detail | a: Toggle Open Files | p/n/t/m/f: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
+    } else if (t === DOWN) {
+      const rows = this._downRows();
+      main = this._downView(rows);
+      if (!downEndings(this.engine).length) above = '<div class="tui-note">Nothing has failed, crashed or been killed since the system started and stayed down.</div>';
+      footer = this._listFooter(`Total: ${rows.length} | Enter: Why | t/n/s/r: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll`);
     } else {
       const rows = this._procRows();
       main = this._procsView(rows);
@@ -1431,6 +1503,17 @@ export class TUI {
     return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-3" data-wheel>${head}${body}</div></div>`;
   }
 
+  _downView(rows) {
+    const sel = this._cursorOf(DOWN, rows);
+    const now = this.engine.now();
+    const head = this._head('t-down', [['Ended', 'ended'], ['Name', 'name'], ['State', 'state'], ['Source', 'source'], ["Why It Isn't Running", '']], this.sort[DOWN], true);
+    const body = rows.map(({ e }, i) =>
+      `<div class="tui-r t-down${i === sel ? ' sel' : ''}" data-act="row" data-i="${i}">` +
+      `<span>${esc(e.endedAgo == null ? '' : formatStartedAt(endedAt(this.engine, e), now)[0])}</span>${midCell(e.name)}<span>${esc(e.state)}</span>` +
+      `<span>${esc(managerOf(e))}</span><span>${esc(chainText(e))}</span></div>`).join('');
+    return `<div class="tui-pane tui-pane-list" data-act="pane" data-pane="main"><div class="tui-rows" data-scroll="list-4" data-wheel>${head}${body}</div></div>`;
+  }
+
   // actionFooter: the menu, a confirmation, or the renice prompt.
   _actionFooter() {
     const label = esc(targetLabel(this.actionTarget));
@@ -1458,12 +1541,17 @@ export class TUI {
     let main;
     let foot;
     let footClass = '';
-    if (d.kind === 'container') {
+    if (d.kind === 'ending') {
+      badge = `<span class="tui-pidbadge">${esc(d.ending.name)}</span>`;
+      main = `<div class="tui-pane tui-pane-full"><div class="tui-hdr accent" data-arrows="detail" data-base="Why It Isn't Running">Why It Isn't Running</div>` +
+        `<div class="tui-body-scroll" data-scroll="detail"><pre>${d.html}</pre></div></div>`;
+      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll | ?: Keys');
+    } else if (d.kind === 'container') {
       const id = shortId(d.container.id);
       if (id) badge = `<span class="tui-pidbadge">ID ${esc(id)}</span>`;
       main = `<div class="tui-pane tui-pane-full"><div class="tui-hdr accent" data-arrows="detail" data-base="Container Detail">Container Detail</div>` +
         `<div class="tui-body-scroll" data-scroll="detail"><pre>${d.html}</pre></div></div>`;
-      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll');
+      foot = this._listFooter('Esc/q: Back | Up/Down: Scroll | ?: Keys');
     } else {
       badge = `<span class="tui-pidbadge">PID ${d.pid}</span>`;
       const envFocus = this.detailFocus === 'env';
@@ -1477,8 +1565,8 @@ export class TUI {
         `<div class="tui-pane tui-pane-env divider${envFocus ? ' focus' : ''}" data-act="pane" data-pane="env"><div class="tui-hdr${envFocus ? ' accent' : ''}" data-arrows="env" data-base="Environment Variables">Environment Variables</div>` +
         `<div class="tui-body-scroll" data-scroll="env"><pre>${env}</pre></div></div>`;
       if (this._acting() && this.actionTarget) [footClass, foot] = this._actionFooter();
-      else if (this.statusMsg) { footClass = 'err'; foot = esc(this.statusMsg); }
-      else foot = this._listFooter('a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll');
+      else if (this.statusMsg) { footClass = this._statusClass(); foot = esc(this.statusMsg); }
+      else foot = this._listFooter('a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll | ?: Keys');
     }
     return `
       <div class="tui-window" role="dialog" aria-label="witr detail">
@@ -1637,14 +1725,6 @@ function hasWords(words, ...fields) {
 
 // processMatches: name, PID, user or command line.
 function processMatches(p, words) { return hasWords(words, p.command, p.pid, p.user, p.cmdline); }
-
-// nameMatch: the first process named name, or else the first whose name
-// contains it.
-function nameMatch(procs, name) {
-  const lower = name.toLowerCase();
-  const i = procs.findIndex((p) => (p.command || '').toLowerCase() === lower);
-  return i >= 0 ? i : procs.findIndex((p) => ownName((p.command || '').toLowerCase()).includes(lower));
-}
 
 // comparePorts: by the column, then port, protocol, address, state and PID.
 function comparePorts(a, b, col) {

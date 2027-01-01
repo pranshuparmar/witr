@@ -1,16 +1,16 @@
-[94mTarget[0m      : ffmpeg
+[38;5;67mTarget[0m      : ffmpeg
 
-[94mProcess[0m     : [92mffmpeg[0m ([90mpid 6001[0m) [91m[high-cpu][0m
-[94mUser[0m        : pranshu
-[94mCommand[0m     : ffmpeg -i input.mov -c:v libx264 -preset veryslow out.mp4
-[95mStarted[0m     : 2 hours ago (Wed 2026-12-23 08:22:49 +00:00)
+[38;5;67mProcess[0m     : [1mffmpeg[0m (pid 6001) [1m[high-cpu][0m
+[38;5;67mUser[0m        : pranshu
+[38;5;67mCommand[0m     : ffmpeg -i input.mov -c:v libx264 -preset veryslow out.mp4
+[38;5;134mStarted[0m     : 2 hours ago (Wed 2026-12-23 08:22:49 +00:00)
 
-[95mWhy It Exists[0m :
-  systemd[0m ([90mpid 1[0m) [95m→[0m systemd[0m ([90mpid 2200[0m) [95m→[0m gnome-terminal-[0m ([90mpid 2280[0m) [95m→[0m bash[0m ([90mpid 2281[0m) [95m→[0m [92mffmpeg[0m ([90mpid 6001[0m)
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m systemd[0m (pid 2200) [38;5;134m→[0m gnome-terminal-[0m (pid 2280) [38;5;134m→[0m bash[0m (pid 2281) [38;5;134m→[0m [1mffmpeg[0m (pid 6001)
 
-[96mSource[0m      : bash (shell)
-[96mDescription[0m : Started from an interactive shell (pid 2281)
+[38;5;31mSource[0m      : bash (shell)
+[38;5;31mDescription[0m : Started from an interactive shell (pid 2281)
 
-[96mWorking Dir[0m : /home/pranshu/videos
+[38;5;31mWorking Dir[0m : /home/pranshu/videos
 
-[93mNotes[0m       : over 2h of CPU time used
+[38;5;136mNotes[0m       : over 2h of CPU time used

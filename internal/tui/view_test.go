@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/pranshuparmar/witr/internal/ending"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -27,12 +28,14 @@ func sized(t *testing.T, w, h int) MainModel {
 	m.updateContainerTable()
 	m.locks = []*model.LockedFile{{PID: 1, Process: "nginx", Path: "/var/run/nginx.pid"}}
 	m.updateLockTable()
+	m.down = []model.Ending{{Name: "web.service", State: model.EndFailed, Chain: []model.EndStep{{Program: "caddy", What: "exited with code 1"}}}}
+	m.updateDownTable()
 	return m
 }
 
 func TestViewListRendersEveryTab(t *testing.T) {
 	for _, sz := range [][2]int{{120, 40}, {80, 24}} {
-		for _, tabName := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks} {
+		for _, tabName := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks, tabDown} {
 			m := sized(t, sz[0], sz[1])
 			m.activeTab = tabName
 			out := m.render()
@@ -136,6 +139,47 @@ func TestViewListActionShowsTarget(t *testing.T) {
 	}
 }
 
+// The end of a prompt has its keys: a long name, or a narrow terminal, must not
+// push them off the one line the footer has.
+func TestActionPromptsKeepTheirKeys(t *testing.T) {
+	long := "com.example.a-program-with-a-very-long-name-that-goes-on.helper"
+	for _, tc := range []struct {
+		width   int
+		command string
+		pending actionKind
+		want    []string
+	}{
+		{80, "firefox", actionNone, []string{"[k]ill", "Esc/q: cancel"}},
+		{80, long, actionNone, []string{"[k]ill", "Esc/q: cancel"}},
+		{80, long, actionKill, []string{"Kill com.example.", "(PID 1234567)? [y]es / [n]o"}},
+		{80, long, actionInterrupt, []string{"(PID 1234567)? [y]es / [n]o"}},
+		{74, "firefox", actionInterrupt, []string{"to PID 1234567? [y]es / [n]o"}},
+		{80, long, actionRenice, []string{"(PID 1234567) (−20…19): "}},
+		{160, long, actionNone, []string{long + " (PID 1234567) → [k]ill", "Esc/q: cancel"}},
+	} {
+		m := sized(t, tc.width, 24)
+		m.actionTarget = &model.Process{PID: 1234567, Command: tc.command, User: "alice", StartedAt: time.Now()}
+		m.pendingAction, m.actionMenuOpen = tc.pending, true
+		m.reniceInput.SetValue("-20")
+		out := m.render()
+		for _, want := range append(tc.want, map[bool]string{true: "-20"}[tc.pending == actionRenice]) {
+			if !strings.Contains(out, want) {
+				t.Errorf("%d columns, %s, %v: no %q in\n%s", tc.width, tc.command, tc.pending, want, out)
+			}
+		}
+	}
+}
+
+// Every search box spans the window.
+func TestSearchBoxesFollowTheWindow(t *testing.T) {
+	m := sized(t, 160, 40)
+	for i, in := range []textInput{m.input, m.portInput, m.containerInput, m.lockInput, m.downInput} {
+		if in.Width != 152 {
+			t.Errorf("box %d is %d columns wide", i+1, in.Width)
+		}
+	}
+}
+
 func TestActionTargetLineFitsWidth(t *testing.T) {
 	p := model.Process{PID: 1, Command: "node", User: "u", Cmdline: strings.Repeat("x", 300)}
 	if got := lipgloss.Width(actionTargetLine(p, 60)); got > 60 {
@@ -197,6 +241,9 @@ func TestViewLocksNote(t *testing.T) {
 	if strings.Contains(out, "use sudo for full paths") {
 		t.Error("the generic sudo hint should give way to the note")
 	}
+	if !strings.Contains(ansi.Strip(out), "xxx…") {
+		t.Error("the note is cut without a sign")
+	}
 	if got := lipgloss.Height(out); got > 40 {
 		t.Errorf("view height %d with a long note, want at most 40", got)
 	}
@@ -220,7 +267,7 @@ func layoutModel(t *testing.T, w, h int) MainModel {
 		})
 	}
 	m, _ = step(t, m, procs)
-	m, _ = step(t, m, treeMsg(model.Result{Process: procs[0], Ancestry: []model.Process{{PID: 1, Command: "init"}, procs[0]}}))
+	m, _ = step(t, m, treeMsg{Result: model.Result{Process: procs[0], Ancestry: []model.Process{{PID: 1, Command: "init"}, procs[0]}}})
 	m, _ = step(t, m, portListMsg{ports: []model.OpenPort{
 		{PID: 100, Port: 8080, Protocol: "TCP6", Address: "fe80::1234:5678:9abc:def0", State: "LISTEN"},
 		{PID: 101, Port: 52000, Protocol: "TCP", Address: "192.168.100.200", State: "ESTABLISHED"},
@@ -235,6 +282,10 @@ func layoutModel(t *testing.T, w, h int) MainModel {
 			Path: "/Users/someone/Library/Application Support/Some App/a/very/long/path/to/database.sqlite-wal"}},
 		note: "a note long enough that a narrow window has to wrap it onto a second line, or cut it short",
 	})
+	m, _ = step(t, m, downListMsg{scan: m.scans[tabDown].started, report: ending.Report{Endings: []model.Ending{{
+		Type: model.SourceSystemd, Manager: "systemd", Name: "a-service-with-a-long-name.service", State: model.EndRestarting, EndedAt: time.Now().Add(-23 * time.Hour),
+		Chain: []model.EndStep{{Program: "a-service", PID: 100, What: "exited with code 1"}, {Program: "systemd", PID: 1, What: "waits before it starts it again: 10 s"}},
+	}}}})
 	m.activeTab = tabProcesses
 	return m
 }
@@ -248,7 +299,7 @@ func TestScreensFitTheWindow(t *testing.T) {
 		w, h := sz[0], sz[1]
 		base := layoutModel(t, w, h)
 		screens := map[string]MainModel{}
-		for _, tb := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks} {
+		for _, tb := range []tab{tabProcesses, tabPorts, tabContainers, tabLocks, tabDown} {
 			m := base
 			m.activeTab = tb
 			screens[fmt.Sprintf("tab %d", tb)] = m
@@ -279,6 +330,7 @@ func TestScreensFitTheWindow(t *testing.T) {
 // The columns of every table fit its width from 80 columns up, so headers
 // stay on one line and rows aren't cut.
 func TestColumnsFitTheirTables(t *testing.T) {
+	t.Parallel()
 	for w := 80; w <= 220; w++ {
 		m := layoutModel(t, w, 40)
 		for name, tbl := range map[string]table.Model{

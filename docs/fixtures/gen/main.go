@@ -27,10 +27,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -44,11 +46,14 @@ import (
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/pranshuparmar/witr/internal/app"
+	"github.com/pranshuparmar/witr/internal/ending"
+	"github.com/pranshuparmar/witr/internal/hint"
 	"github.com/pranshuparmar/witr/internal/output"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/snapshot"
 	witrsource "github.com/pranshuparmar/witr/internal/source"
 	"github.com/pranshuparmar/witr/internal/target"
+	"github.com/pranshuparmar/witr/internal/tui"
 	"github.com/pranshuparmar/witr/pkg/model"
 	"github.com/spf13/cobra"
 )
@@ -70,6 +75,7 @@ type proc struct {
 	PID, PPID                      int
 	ParentExited                   bool
 	Command, Cmdline, User         string
+	LoginUser                      string // the user whose login it comes from
 	Exe                            string // the program, where the prompt user can read it
 	ExeDeleted                     bool   // replaced or removed since the process started
 	Container, ContainerID         string
@@ -90,6 +96,8 @@ type proc struct {
 	IO                             *worldIO
 	Source                         *source
 	Warnings, Notes                []string
+	Clues                          []model.Clue
+	Login                          *model.SSHLogin
 }
 
 // worldMemory and worldIO are a process's numbers; those a world leaves out,
@@ -113,6 +121,7 @@ type world struct {
 	Containers    []container         `json:"containers"`
 	Locks         []lock              `json:"locks"`
 	OpenFiles     []lock              `json:"openFiles"`
+	Endings       []worldEnding       `json:"endings"`
 	FS            map[string][]string `json:"fs"`
 	Files         map[string]string   `json:"files"`
 }
@@ -132,6 +141,18 @@ type lock struct {
 	Path string
 }
 
+// worldEnding is what the machine has on record of something that isn't
+// running, with its times in seconds before the pinned clock.
+type worldEnding struct {
+	model.Ending
+	StartedAgo, EndedAgo *float64
+	Container            *struct { // for a container, what lookups match
+		Runtime, Status, Image         string
+		ComposeProject, ComposeService string
+		Ports                          []int
+	}
+}
+
 // machine is a world as witr would find it, at the pinned time, for the
 // playground's visitor (its promptUser, who isn't root), in their home.
 type machine struct {
@@ -139,6 +160,7 @@ type machine struct {
 	byPID map[int]proc
 	now   time.Time
 	cwd   string
+	line  hint.Line // the command line being answered
 }
 
 func loadMachine(root, name string, now time.Time) *machine {
@@ -262,11 +284,11 @@ func socketPasser(cmdline string) bool {
 	name := path.Base(words[0])
 	interp := strings.ToLower(name)
 	if strings.HasPrefix(interp, "python") || strings.HasPrefix(interp, "ruby") || strings.HasPrefix(interp, "perl") {
-		switch i, module, ok := procpkg.ScriptArg(interp, words[1:]); {
+		switch script, module, ok := procpkg.ScriptArg(interp, words[1:]); {
 		case ok && module:
-			name = words[1+i][strings.LastIndex(words[1+i], ".")+1:]
+			name = script[strings.LastIndex(script, ".")+1:]
 		case ok:
-			name = path.Base(words[1+i])
+			name = path.Base(script)
 		}
 	}
 	switch name {
@@ -299,50 +321,63 @@ func (m *machine) callerChain() (skip, nameOnly map[int]bool) {
 	return target.SplitCallerChain(chain, -1)
 }
 
-// resolveName mirrors target.ResolveName on Linux: processes by name, and by
-// command line only when none has the name; --exact matches the whole name,
-// or a whole argument or any path segment of one (matchesExactToken). witr's
-// own shell isn't matched, nor the rest of its ancestry by command line. With
-// no process, a systemd unit of that name gives its main process.
-func (m *machine) resolveName(name string, exact bool) ([]int, error) {
-	lower := strings.ToLower(name)
+// findName is target.FindName on this machine: its ranking, with the world's
+// processes and systemd units.
+func (m *machine) findName(name string) []target.Found {
 	skip, nameOnly := m.callerChain()
-	var byName, byCmdline []int
+	var candidates []target.Candidate
 	for _, p := range m.w.Processes {
-		if lower == strconv.Itoa(p.PID) || skip[p.PID] {
-			continue
-		}
-		comm := strings.ToLower(p.Command)
-		cut := len(comm) > 15 && comm[:15] == lower
-		if (exact && (comm == lower || cut)) || (!exact && strings.Contains(target.OwnName(comm), lower)) {
-			byName = append(byName, p.PID)
-			continue
-		}
-		if nameOnly[p.PID] {
-			continue
-		}
-		cmd := strings.ToLower(p.Cmdline)
-		if (exact && exactToken(cmd, lower)) || (!exact && strings.Contains(cmd, lower)) {
-			byCmdline = append(byCmdline, p.PID)
+		candidates = append(candidates, target.Candidate{PID: p.PID, Names: []string{p.Command}, Cmdline: p.Cmdline})
+	}
+	return target.WithServices(name, target.FindIn(name, candidates, skip, nameOnly, m.unitMainPID), m.hintSystem().Services)
+}
+
+// unitMainPID is the main process of the systemd unit called name, or 0.
+func (m *machine) unitMainPID(name string) int {
+	if !strings.HasSuffix(name, ".service") {
+		name += ".service"
+	}
+	for _, p := range m.w.Processes {
+		if p.Source != nil && p.Source.Type == "systemd" && p.Source.Name == name {
+			return p.PID
 		}
 	}
-	pids := byName
-	if len(pids) == 0 {
-		pids = byCmdline
-	}
-	if len(pids) == 0 {
-		unit := name
-		if !strings.HasSuffix(unit, ".service") {
-			unit += ".service"
+	return 0
+}
+
+// resolveName mirrors target.ResolveName on Linux: the processes a list of a
+// name's matches has, the closest first, and with --exact (resolveExact) the
+// whole name, a process's or else a running service's, or else a whole argument
+// or any path segment of one.
+func (m *machine) resolveName(name string, exact bool) ([]int, error) {
+	var pids []int
+	if !exact {
+		for _, f := range target.Matching(m.findName(name)) {
+			pids = append(pids, f.PID)
 		}
+	} else {
+		lower := strings.ToLower(name)
+		skip, nameOnly := m.callerChain()
+		var byCmdline []int
 		for _, p := range m.w.Processes {
-			if p.Source != nil && p.Source.Type == "systemd" && p.Source.Name == unit {
-				pids = []int{p.PID}
-				break
+			if lower == strconv.Itoa(p.PID) || skip[p.PID] {
+				continue
+			}
+			comm := strings.ToLower(p.Command)
+			if comm == lower || len(comm) > 15 && comm[:15] == lower {
+				pids = append(pids, p.PID)
+			} else if !nameOnly[p.PID] && exactToken(strings.ToLower(p.Cmdline), lower) {
+				byCmdline = append(byCmdline, p.PID)
 			}
 		}
+		if len(pids) == 0 {
+			pids = target.CalledExactly(name, m.hintSystem().Services)
+		}
+		if len(pids) == 0 {
+			pids = byCmdline
+		}
+		sort.Ints(pids)
 	}
-	sort.Ints(pids)
 	if len(pids) == 0 {
 		return nil, notFound("no running process or service named %q", name)
 	}
@@ -428,20 +463,32 @@ func (m *machine) fileExists(abs string) bool {
 	return false
 }
 
-// resolveContainer mirrors proc.ResolveContainer's matching: an ID prefix of
-// 4 or more hex digits (with --exact the whole ID, or its short 12), or the
-// name, image, command, Compose project or service, whole with --exact.
+// resolveContainer mirrors proc.ResolveContainer: the containers matchContainer
+// finds, or the one that query is the whole name of. When that one isn't
+// running, none is.
 func (m *machine) resolveContainer(query string, exact bool) []*model.ContainerMatch {
 	q := strings.ToLower(query)
-	var out []*model.ContainerMatch
+	var out, named []*model.ContainerMatch
 	for _, c := range m.w.Containers {
 		if matchContainer(c, q, exact) {
 			out = append(out, m.toMatch(c))
+			if strings.EqualFold(c.Name, q) {
+				named = out[len(out)-1:]
+			}
 		}
+	}
+	if named != nil {
+		return named
+	}
+	if slices.ContainsFunc(m.w.Endings, func(e worldEnding) bool { return e.Container != nil && strings.EqualFold(e.Name, q) }) {
+		return nil
 	}
 	return out
 }
 
+// matchContainer mirrors proc.matchContainer: an ID prefix of 4 or more hex
+// digits (with --exact the whole ID, or its short 12), or the name, image,
+// command, Compose project or service, whole with --exact.
 func matchContainer(c container, q string, exact bool) bool {
 	id := strings.ToLower(c.ID)
 	if len(q) >= 4 && strings.Trim(q, "0123456789abcdef") == "" {
@@ -538,7 +585,7 @@ func (m *machine) readProcess(p proc) model.Process {
 	mp := model.Process{
 		PID: p.PID, PPID: p.PPID, ParentExited: p.ParentExited, Command: p.Command, Cmdline: p.Cmdline, Exe: p.Exe, ExeDeleted: p.ExeDeleted,
 		Container: p.Container, ContainerID: p.ContainerID, Service: p.Service,
-		User: p.User, WorkingDir: p.WorkingDir, GitRepo: p.GitRepo, GitBranch: p.GitBranch, GitCommit: p.GitCommit,
+		User: p.User, LoginUser: p.LoginUser, WorkingDir: p.WorkingDir, GitRepo: p.GitRepo, GitBranch: p.GitBranch, GitCommit: p.GitCommit,
 		Forked: p.Forked, Health: p.Health, CPUPercent: p.CPUPercent, Capabilities: p.Capabilities,
 		Env: p.Env, EnvUnreadable: p.User != m.w.PromptUser,
 	}
@@ -568,12 +615,11 @@ func (m *machine) readProcess(p proc) model.Process {
 	return mp
 }
 
-// analyze mirrors pipeline.AnalyzePID on Linux.
-func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *model.ContainerMatch) model.Result {
-	target := m.byPID[pid]
+// chain is what started pid, from the top down to itself.
+func (m *machine) chain(pid int) []model.Process {
 	var chain []model.Process
 	seen := map[int]bool{}
-	cur := target
+	cur := m.byPID[pid]
 	for {
 		chain = append(chain, m.readProcess(cur))
 		seen[cur.PID] = true
@@ -586,6 +632,13 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
 		chain[i], chain[j] = chain[j], chain[i]
 	}
+	return chain
+}
+
+// analyze mirrors pipeline.AnalyzePID on Linux.
+func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *model.ContainerMatch) model.Result {
+	target := m.byPID[pid]
+	chain := m.chain(pid)
 	src := m.resolveSource(target)
 	proc := chain[len(chain)-1]
 
@@ -607,7 +660,8 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 	if verbose || tree {
 		for _, p := range m.w.Processes {
 			if p.PPID == pid && p.PID != pid {
-				kids = append(kids, m.readProcess(p))
+				// witr lists the children without reading each of them.
+				kids = append(kids, model.Process{PID: p.PID, PPID: p.PPID, Command: p.Command})
 			}
 		}
 		sort.Slice(kids, func(i, j int) bool { return kids[i].PID < kids[j].PID })
@@ -664,14 +718,28 @@ func (m *machine) analyze(pid int, verbose, tree bool, t model.Target, cont *mod
 		Source:          src,
 		Warnings:        target.Warnings,
 		Notes:           target.Notes,
+		Clues:           target.Clues,
+		Login:           m.login(pid),
 		Container:       match,
 		ResourceContext: resCtx,
 		FileContext:     fileCtx,
 	}
 }
 
-// wrongWarnings lists the processes whose warnings or notes in the world
-// aren't the ones witr gives such a process, and those credited to a shell
+// login is the SSH login pid comes from: that of what sshd started.
+func (m *machine) login(pid int) *model.SSHLogin {
+	for p, ok := m.byPID[pid]; ok; p, ok = m.byPID[p.PPID] {
+		if p.Login != nil {
+			l := *p.Login
+			l.ConnectedAt = m.readProcess(m.byPID[l.PID]).StartedAt
+			return &l
+		}
+	}
+	return nil
+}
+
+// wrongWarnings lists the processes whose warnings, notes, clues or login in the
+// world aren't the ones witr gives such a process, and those credited to a shell
 // that an SSH session runs, which witr credits to the session (source.detect).
 func (m *machine) wrongWarnings() []string {
 	var wrong []string
@@ -692,6 +760,24 @@ func (m *machine) wrongWarnings() []string {
 				js, _ := json.Marshal(c.want)
 				wrong = append(wrong, fmt.Sprintf("%s %d %s: %s %s", m.w.Hostname, p.PID, p.Command, c.what, js))
 			}
+		}
+		if want := witrsource.Clues(res.Ancestry, res.Source); !slices.Equal(p.Clues, want) {
+			js, _ := json.Marshal(want)
+			wrong = append(wrong, fmt.Sprintf("%s %d %s: clues %s", m.w.Hostname, p.PID, p.Command, js))
+		}
+		// witr looks at the file an sshd runs, which these don't have. The
+		// evidence is about the connections of the machine this runs on.
+		chain := slices.Clone(res.Ancestry)
+		for i := range chain {
+			chain[i].Exe, _ = os.Executable()
+		}
+		login := witrsource.Login(chain, false)
+		if login != nil && res.Login != nil {
+			login.Evidence = res.Login.Evidence
+		}
+		if (login == nil) != (res.Login == nil) || login != nil && *login != *res.Login {
+			js, _ := json.Marshal(login)
+			wrong = append(wrong, fmt.Sprintf("%s %d %s: login %s", m.w.Hostname, p.PID, p.Command, js))
 		}
 		inSSH := slices.ContainsFunc(res.Ancestry, func(a model.Process) bool { return a.Command == "sshd" }) && last.Command != "sshd"
 		if inSSH && res.Source.Type == model.SourceShell {
@@ -782,20 +868,24 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 		if !f.json {
 			return "", 0, fmt.Errorf("%w: %s", errTextFailure, msg)
 		}
-		return jsonEntry(t, msg, nil), code, nil
+		return jsonEntry(t, msg, nil, model.Result{}, hint.Failed(m.line, t, m.hintSystem())), code, nil
 	}
 	if t.Type == model.TargetContainer {
 		matches := m.resolveContainer(t.Value, f.exact)
 		switch {
 		case len(matches) == 0:
-			return fail(fmt.Sprintf("no container found matching %q", t.Value), app.ExitNotFound)
+			return m.notFound(t, m.noContainer(t.Value, f.exact), f, color)
 		case len(matches) > 1:
 			if !f.json {
 				return fail("ambiguous", app.ExitInvalidInput)
 			}
-			return jsonEntry(t, fmt.Sprintf("multiple containers matched (%d results)", len(matches)), matches), app.ExitInvalidInput, nil
+			return jsonEntry(t, fmt.Sprintf("multiple containers matched (%d results)", len(matches)), matches, model.Result{}, nil), app.ExitInvalidInput, nil
 		}
 		return m.explainContainer(t, "container "+matches[0].Name, matches[0], f, color)
+	}
+
+	if t.Type == model.TargetName && !f.exact {
+		return m.routeName(t, f, color)
 	}
 
 	pids, err := m.resolve(t, f.exact)
@@ -806,54 +896,193 @@ func (m *machine) route(t model.Target, f flags, color bool) (string, int, error
 				return m.explainContainer(t, "port "+t.Value, c, f, color)
 			}
 		}
-		return fail(err.Error(), app.ExitNotFound)
+		return m.notFound(t, err.Error(), f, color)
 	}
 	pid := pids[0]
-	var under []model.ProcessMatch
+	var how model.Result
+	if t.Type == model.TargetName {
+		how.NotRunning = m.failed(t, f, m.exactFit(strings.TrimSpace(t.Value)))
+	}
 	if len(pids) > 1 || t.Type == model.TargetName && m.byPID[pid].Command == "conmon" {
-		type processMatch struct {
-			model.ProcessMatch
-			Under int `json:",omitempty"`
-		}
-		var matches []processMatch
 		groups := m.group(t, pids)
-		for _, g := range groups {
-			top := g.Process.PID
-			matches = append(matches, processMatch{ProcessMatch: m.match(top)})
-			for _, p := range g.Under {
-				match := m.match(p.PID)
-				match.SharesSocket = g.SharesSocket
-				matches = append(matches, processMatch{ProcessMatch: match, Under: top})
-				under = append(under, match)
-			}
-		}
 		if len(groups) > 1 {
-			if !f.json {
-				return fail("ambiguous", app.ExitInvalidInput)
-			}
-			return jsonEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches), app.ExitInvalidInput, nil
+			return m.choices(t, groups, how, f, color), app.ExitInvalidInput, nil
 		}
+		how.AlsoMatched = m.under(groups[0])
 		pid = groups[0].Process.PID
 	}
 	if _, ok := m.byPID[pid]; !ok {
-		return fail(fmt.Sprintf("process %d does not exist", pid), app.ExitNotFound)
+		return m.notFound(t, fmt.Sprintf("process %d does not exist", pid), f, color)
 	}
 	if f.env {
-		return m.renderEnv(t, pid, under, f, color)
+		return m.renderEnv(t, pid, how, f, color)
 	}
 	res := m.analyze(pid, f.verbose, f.tree, t, nil)
-	res.AlsoMatched = under
+	setMatched(&res, how)
 	m.addSocketInfo(&res, t)
 	return renderResult(&b, res, f, color)
+}
+
+// routeName mirrors app.processName.
+func (m *machine) routeName(t model.Target, f flags, color bool) (string, int, error) {
+	name := strings.TrimSpace(t.Value)
+	near := func(pid int, fit target.Fit) model.NearMatch {
+		p := m.match(pid)
+		return model.NearMatch{PID: pid, Command: p.Command, Cmdline: p.Cmdline, MatchedBy: fit.String()}
+	}
+	found := m.findName(name)
+	answers := target.Answers(found)
+	if len(answers) == 0 {
+		msg := fmt.Sprintf("no running process or service named %q", name)
+		var mentions []model.NearMatch
+		for _, f := range target.Matching(found) {
+			mentions = append(mentions, near(f.PID, f.Fit))
+		}
+		ended, _ := m.find(t, f.exact)
+		if len(ended) > 0 && !f.env && !f.tree && !f.warn || f.json || len(mentions) == 0 {
+			return m.notFound(t, msg, f, color, mentions...)
+		}
+		inName := target.Matching(found)[0].Fit.ByName()
+		var list []output.Listed
+		for _, p := range mentions {
+			argument := ""
+			if !inName {
+				argument = target.MentionIn(name, p.Cmdline)
+			}
+			list = append(list, output.Mention(m.chain(p.PID), name, argument))
+		}
+		var b strings.Builder
+		if hints := hint.Failed(m.line, t, m.hintSystem()); len(hints) > 0 {
+			b.WriteString(output.DidYouMean(hints, "") + "\n\n")
+		}
+		output.PrintMentions(output.NewPrinter(&b), list, inName, f.env, every(t, f), color)
+		return msg + "\n\n" + b.String(), app.ExitNotFound, nil
+	}
+	best, others := target.Closest(target.GroupFound(answers, name, m.processList(), func(pid int) string { return m.byPID[pid].Cmdline }))
+	how := model.Result{MatchedBy: best[0].Fit.String(), NotRunning: m.failed(t, f, best[0].Fit)}
+	for _, g := range others {
+		how.NearMatches = append(how.NearMatches, near(g.Process.PID, g.Fit))
+	}
+	if len(best) > 1 {
+		return m.choices(t, best, how, f, color), app.ExitInvalidInput, nil
+	}
+	pid := best[0].Process.PID
+	how.AlsoMatched = m.under(best[0])
+	if best[0].Fit == target.Argument {
+		how.MatchedArgument = target.MatchedArgument(name, m.byPID[pid].Cmdline)
+		if !f.env && !f.short && !f.tree && !f.warn {
+			how.Suggestions = hint.NotAName(m.line, t, m.hintSystem())
+		}
+	}
+	if f.env {
+		return m.renderEnv(t, pid, how, f, color)
+	}
+	res := m.analyze(pid, f.verbose, f.tree, t, nil)
+	setMatched(&res, how)
+	return renderResult(new(bytes.Buffer), res, f, color)
+}
+
+// setMatched is app.setMatched.
+func setMatched(res *model.Result, how model.Result) {
+	res.AlsoMatched, res.NearMatches = how.AlsoMatched, how.NearMatches
+	res.MatchedBy, res.MatchedArgument = how.MatchedBy, how.MatchedArgument
+	res.NotRunning, res.Suggestions = how.NotRunning, how.Suggestions
+}
+
+// failed mirrors app.failedByName and ending.Failed: the services that go by t,
+// a name, and failed: those called exactly that, or else, without --exact, those
+// that have it as a word; and containers called that, when the name is only an
+// argument of the process found, as fit says.
+func (m *machine) failed(t model.Target, f flags, fit target.Fit) (out []model.Ending) {
+	if f.env || f.short || f.tree || f.warn || hint.SaysType(m.line, t, m.hintSystem()) {
+		return nil
+	}
+	name := strings.TrimSpace(t.Value)
+	_, err := strconv.Atoi(name)
+	var word []model.Ending
+	for _, e := range m.endings() {
+		names := []string{e.Name, strings.TrimSuffix(e.Name, ".service")}
+		if c := e.Container; c != nil {
+			names = append(names, c.ComposeService)
+		}
+		asked := e.Container != nil && fit == target.Argument && err != nil || e.Container == nil && e.Type != model.SourceUnknown
+		switch {
+		case !asked || !e.State.Bad():
+		case slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, name) }):
+			out = append(out, e.Ending)
+		case e.Container == nil && !f.exact && err != nil && slices.ContainsFunc(names, func(n string) bool { return target.NameFit(n, name) == target.NameWord }):
+			word = append(word, e.Ending)
+		}
+	}
+	if len(out) == 0 {
+		return word
+	}
+	return out
+}
+
+// exactFit is app.exactFit.
+func (m *machine) exactFit(name string) target.Fit {
+	sys := m.hintSystem()
+	candidates, skip := sys.Processes()
+	if _, ok := target.Called(name, candidates, skip, sys.Services, target.Way{Exact: true}); ok {
+		return target.IsName
+	}
+	return target.Argument
+}
+
+// under are the matches that belong to g's process.
+func (m *machine) under(g target.Match) []model.ProcessMatch {
+	var out []model.ProcessMatch
+	for _, p := range g.Under {
+		match := m.match(p.PID)
+		match.SharesSocket = g.SharesSocket
+		out = append(out, match)
+	}
+	return out
+}
+
+// every is the command that explains every match of t (app.allHint, for the
+// targets the cases have).
+func every(t model.Target, f flags) string {
+	s := "witr all " + strings.TrimSpace(t.Value)
+	if f.exact {
+		s += " --exact"
+	}
+	if f.env {
+		s += " --env"
+	}
+	return s
+}
+
+// choices is the answer to an ambiguous target (app.reportChoices).
+func (m *machine) choices(t model.Target, groups []target.Match, how model.Result, f flags, color bool) string {
+	if !f.json {
+		var list []output.Listed
+		for _, g := range groups {
+			list = append(list, output.Choice(m.chain(g.Process.PID), m.under(g)))
+		}
+		pick := "witr --pid <pid>"
+		if f.env {
+			pick += " --env"
+		}
+		var b strings.Builder
+		output.PrintChoices(output.NewPrinter(&b), t.Value, list, how.NearMatches, how.NotRunning, pick, every(t, f), color)
+		return b.String()
+	}
+	var matches []output.Candidate
+	for _, g := range groups {
+		matches = append(matches, output.Candidate{ProcessMatch: m.match(g.Process.PID)})
+		for _, u := range m.under(g) {
+			matches = append(matches, output.Candidate{ProcessMatch: u, Under: g.Process.PID})
+		}
+	}
+	return jsonEntry(t, fmt.Sprintf("multiple processes matched (%d results)", len(matches)), matches, how, hint.Unclear(m.line, t, m.hintSystem()))
 }
 
 // group sorts a target's matches into programs, as target.Group does on a
 // real machine.
 func (m *machine) group(t model.Target, pids []int) []target.Match {
-	list := make([]model.Process, 0, len(m.byPID))
-	for _, p := range m.byPID {
-		list = append(list, model.Process{PID: p.PID, PPID: p.PPID, Command: p.Command})
-	}
+	list := m.processList()
 	if t.Type == model.TargetPort {
 		port, _ := strconv.Atoi(strings.TrimSpace(t.Value))
 		return target.GroupOwners(pids, m.portHolders(port), list)
@@ -863,6 +1092,14 @@ func (m *machine) group(t model.Target, pids []int) []target.Match {
 		query = strings.TrimSpace(t.Value)
 	}
 	return target.GroupMatches(pids, query, list, func(pid int) string { return m.byPID[pid].Cmdline })
+}
+
+func (m *machine) processList() []model.Process {
+	list := make([]model.Process, 0, len(m.byPID))
+	for _, p := range m.byPID {
+		list = append(list, model.Process{PID: p.PID, PPID: p.PPID, Command: p.Command})
+	}
+	return list
 }
 
 func (m *machine) match(pid int) model.ProcessMatch {
@@ -878,9 +1115,9 @@ func (m *machine) explainContainer(t model.Target, label string, match *model.Co
 			if !f.json {
 				return "", 0, errTextFailure
 			}
-			return jsonEntry(t, fmt.Sprintf("container %s has no process visible from here", match.Name), nil), app.ExitNotFound, nil
+			return jsonEntry(t, fmt.Sprintf("container %s has no process visible from here", match.Name), nil, model.Result{}, nil), app.ExitNotFound, nil
 		}
-		return m.renderEnv(t, pid, nil, f, color)
+		return m.renderEnv(t, pid, model.Result{}, f, color)
 	}
 	var b bytes.Buffer
 	if pid == 0 {
@@ -927,15 +1164,16 @@ func (m *machine) addSocketInfo(res *model.Result, t model.Target) {
 }
 
 // renderEnv mirrors app.renderEnv.
-func (m *machine) renderEnv(t model.Target, pid int, under []model.ProcessMatch, f flags, color bool) (string, int, error) {
+func (m *machine) renderEnv(t model.Target, pid int, how model.Result, f flags, color bool) (string, int, error) {
 	p := m.readProcess(m.byPID[pid])
 	if p.EnvUnreadable {
 		if !f.json {
 			return "", 0, errTextFailure
 		}
-		return jsonEntry(t, fmt.Sprintf("can't read the environment of process %d (insufficient permissions)", pid), nil), app.ExitPermission, nil
+		return jsonEntry(t, fmt.Sprintf("can't read the environment of process %d (insufficient permissions)", pid), nil, model.Result{}, nil), app.ExitPermission, nil
 	}
-	res := model.Result{Target: t, Process: p, Ancestry: []model.Process{p}, AlsoMatched: under}
+	res := model.Result{Target: t, Process: p, Ancestry: []model.Process{p}}
+	setMatched(&res, how)
 	if f.json {
 		js, err := output.ToEnvJSON(res)
 		if err != nil {
@@ -977,6 +1215,9 @@ func renderResult(b *bytes.Buffer, res model.Result, f flags, color bool) (strin
 		output.RenderShort(b, res, color)
 	default:
 		output.RenderStandard(b, res, color, f.verbose)
+		if len(res.Suggestions) > 0 {
+			fmt.Fprintf(b, "\n%s\n", output.DidYouMean(res.Suggestions, ""))
+		}
 	}
 	code := app.ExitOK
 	switch {
@@ -988,15 +1229,10 @@ func renderResult(b *bytes.Buffer, res model.Result, f flags, color bool) (strin
 	return b.String(), code, nil
 }
 
-// jsonEntry mirrors app.jsonMatchEntry: a failed lookup, with the candidates
+// jsonEntry is app.jsonMatchEntry: a failed lookup, with the candidates
 // of an ambiguous one.
-func jsonEntry(t model.Target, msg string, matches any) string {
-	type errorEntry struct {
-		Target  model.Target
-		Error   string
-		Matches any `json:",omitempty"`
-	}
-	js, err := output.MarshalJSON(errorEntry{Target: t, Error: msg, Matches: matches})
+func jsonEntry(t model.Target, msg string, matches any, how model.Result, hints []model.Suggestion) string {
+	js, err := output.ToFailureJSON(output.Failure{Target: t, Error: msg, Matches: matches, NotRunning: how.NotRunning, NearMatches: how.NearMatches, Suggestions: hints})
 	if err != nil {
 		panic(err)
 	}
@@ -1028,6 +1264,7 @@ func cmdCases() []cmdCase {
 		{"node_json_verbose", "webbox", named("node"), []string{j, "--verbose"}},
 		{"node_json_short", "webbox", named("node"), []string{j, "--short"}},
 		{"node_json_tree", "webbox", named("node"), []string{j, "--tree"}},
+		{"init_json_tree", "webbox", pid("1"), []string{j, "--tree"}}, // with a child that it adopted
 		{"node_json_warnings", "webbox", named("node"), []string{j, "--warnings"}},
 		{"node_env", "webbox", pid("14233"), []string{"--env"}},
 		{"node_env_json", "webbox", named("node"), []string{j, "--env"}},
@@ -1043,6 +1280,20 @@ func cmdCases() []cmdCase {
 		{"rsync_short", "webbox", pid("27310"), []string{"--short"}},
 		{"rsync_tree", "webbox", pid("27310"), []string{"--tree"}},
 		{"init_json", "webbox", pid("1"), []string{j}},
+		// What isn't running: a service, a container, a program that crashed.
+		{"ending_service", "webbox", named("certbot"), nil},
+		{"ending_service_verbose", "webbox", named("certbot.service"), []string{"--verbose", "--exact"}},
+		{"ending_beside", "webbox", named("worker"), nil},
+		{"ending_beside_exact", "webbox", named("worker"), []string{"--exact"}},
+		{"ending_beside_json", "webbox", named("worker"), []string{j}},
+		{"ending_beside_short", "webbox", named("worker"), []string{"--short"}},
+		{"ending_service_short", "webbox", named("certbot"), []string{"--short"}},
+		{"ending_service_json", "webbox", named("certbot"), []string{j}},
+		{"ending_service_json_tree", "webbox", named("certbot"), []string{j, "--tree"}},
+		{"ending_container", "webbox", model.Target{Type: model.TargetContainer, Value: "worker"}, nil},
+		{"ending_container_json", "webbox", model.Target{Type: model.TargetContainer, Value: "worker"}, []string{j}},
+		{"ending_crash", "webbox", pid("19344"), nil},
+		{"ending_crash_json", "webbox", pid("19344"), []string{j}},
 		// Precedence: --warnings over --tree over --short in text, the
 		// other way round in JSON.
 		{"short_tree", "webbox", named("node"), []string{"--short", "--tree"}},
@@ -1102,8 +1353,42 @@ func cmdCases() []cmdCase {
 		{"postgres_warnings_json", "webbox", named("postgres"), []string{j, "--warnings"}},
 		{"open_file_shared", "webbox", file("/var/log/nginx/access.log"), nil},
 		{"code_env", "devbox", named("code"), []string{"--env"}},
-		// Separate programs, one with others under it.
-		{"ssh_ambiguous_json", "webbox", named("ssh"), []string{j}},
+		// The closest match is explained, and the others named: ssh, not sshd.
+		{"ssh_near", "webbox", named("ssh"), nil},
+		{"ssh_login", "webbox", pid("8123"), nil},
+		{"ssh_login_json", "webbox", pid("40141"), []string{j}},
+		{"ssh_near_json", "webbox", named("ssh"), []string{j}},
+		{"ssh_near_short_json", "webbox", named("ssh"), []string{j, "--short"}},
+		// By part of a name, a script, an argument, a unit, and only mentioned.
+		{"name_start", "webbox", named("postgr"), nil},
+		{"name_script", "webbox", named("unattended-upgrade"), []string{"--short"}},
+		{"name_argument", "webbox", named("expense-manager"), nil},
+		{"name_argument_json", "webbox", named("expense-manager"), []string{j, "--warnings"}},
+		{"name_unit_json", "webbox", named("apt-daily-upgrade"), []string{j, "--short"}},
+		{"name_service_word", "webbox", named("postgresql"), nil},
+		{"name_service_json", "webbox", named("postgresql@16"), []string{j, "--short"}},
+		{"name_service_number_json", "devbox", named("1000"), []string{j}}, // not user@1000.service
+		{"name_mentioned", "webbox", named("download"), nil},
+		{"name_mentioned_ended", "webbox", named("expense"), nil}, // a container of that name has ended
+		{"name_argument_env", "devbox", named("shop"), []string{"--env"}},
+		{"name_mentioned_several", "webbox", named("back"), nil},
+		{"name_mentioned_linked", "devbox", named("modules"), nil},
+		{"name_mentioned_json", "devbox", named("typescript"), []string{j}},
+		{"name_inside", "webbox", named("sy"), nil},
+		// Separate programs.
+		{"node_ambiguous", "devbox", named("node"), nil},
+		{"node_ambiguous_json", "devbox", named("node"), []string{j}},
+		{"systemd_ambiguous", "devbox", named("systemd"), nil},
+		{"worker_ambiguous", "webbox", named("worker"), []string{"--env"}},
+		// What a lookup that finds nothing may have been meant as.
+		{"mistyped_json", "webbox", named("ngnix"), []string{j}},
+		{"mistyped_mentioned_json", "webbox", named("ngnx"), []string{j}},
+		{"mistyped_service_json", "webbox", named("postgresql@16-mian"), []string{j}},
+		// A number that a process only has as an argument is a port too.
+		{"port_as_argument", "webbox", named("5000"), nil},
+		{"port_as_argument_json", "webbox", named("5000"), []string{j}},
+		{"port_as_argument_short", "webbox", named("5000"), []string{"--short"}},
+		{"port_as_name_json", "webbox", named(":5432"), []string{j, "--short"}},
 
 		// devbox: an editor's processes, a zombie, a busy process, a dev server.
 		{"code_json", "devbox", named("code"), []string{j}},
@@ -1138,6 +1423,89 @@ func (c cmdCase) line() string {
 		words = append(words, "--"+string(c.t.Type), quote(c.t.Value))
 	}
 	return strings.Join(append(words, c.modes...), " ")
+}
+
+// fits is how closely each of many names fits many command lines, the worlds'
+// and others, for the engine's copy of target.FitOf.
+func fits(machines map[string]*machine) []byte {
+	type candidate struct {
+		Names   []string `json:"names"`
+		Cmdline string   `json:"cmdline"`
+	}
+	candidates := []candidate{
+		{[]string{"-zsh"}, "-zsh"},
+		{[]string{"Code Helper (Renderer)"}, "/Applications/Code.app/Contents/MacOS/Code Helper --type=renderer"},
+		{[]string{"CodeSigningHelper"}, ""},
+		{[]string{"GPUProcess"}, "GPUProcess"},
+		{[]string{"VTDecoderXPCService"}, ""},
+		{[]string{"bluetoothd"}, "/usr/sbin/bluetoothd"},
+		{[]string{"softwareupdated"}, ""},
+		{[]string{"next-server (v14.1)"}, "next-server (v14.1)"},
+		{[]string{"tmux: server"}, "tmux new -s web"},
+		{[]string{"npm exec vite"}, "npm exec vite"},
+		{[]string{"i3"}, "i3"},
+		{[]string{"python3.12"}, "python3.12 -W ignore -m http.server 8000"},
+		{[]string{"python3"}, "python3 -mhttp.server 8000"},
+		{[]string{"python3"}, "python3 -Bum http.server 8000"},
+		{[]string{"python3"}, "python3 - web"},
+		{[]string{"bash"}, "bash -s -- web"},
+		{[]string{"server"}, "server -p8080 -v"},
+		{[]string{"zsh"}, "-zsh"},
+		{[]string{"nginx"}, "nginx -stop"},
+		{[]string{"python3"}, "python3 -c import app; app.run()"},
+		{[]string{"node-22"}, "node-22 --require dotenv/config /srv/api/server.min.js --port 80"},
+		{[]string{"node"}, "node -e require('api')"},
+		{[]string{"perl"}, "perl -ne print app log"},
+		{[]string{"ruby"}, "ruby -I lib /srv/shop/bin/rails server"},
+		{[]string{"bash"}, "bash -euo pipefail /srv/deploy.sh --shop web"},
+		{[]string{"sh"}, "sh -c devserver --port 3000 --api web"},
+		{[]string{"zsh"}, "/bin/zsh -lc for q in checkout web; do echo $q; done"},
+		{[]string{"java"}, "java -Dcatalina.home=/opt/apache-tomcat-9.0.1 -Dname=kafka -jar /opt/shop/checkout-service-1.4.jar"},
+		{[]string{"conmon"}, "/usr/bin/conmon -c 2095 -u 2095 -n web-1 --exit-dir /run/api"},
+		{[]string{"helper"}, "helper --type=utility --sub-type=node.mojom.NodeService --config=/etc/shop/api.yml"},
+		{[]string{"curl"}, "curl https://api.example.com/web/checkout"},
+		{[]string{"vim"}, `vim C:\srv\shop\notes.api.md`},
+		{[]string{"uwsgi"}, "uwsgi --run /srv/manage.py runserver"},
+		{[]string{"日本node"}, "/opt/日本/node"},
+		{[]string{"ruby"}, "ruby -rdate /srv/shop/deploy.rb web"},
+		{[]string{"perl"}, "perl -MStorable -i.bak -pe s/api/web/ notes.md"},
+		{[]string{"perl"}, "perl -eprint api"},
+		{[]string{"python3"}, "timeout 60 python3 -W ignore -Ic import app; run(web)"},
+		{[]string{"node"}, "node --title api --eval=require('web') shop"},
+		{[]string{"sudo"}, "sudo -u web bash --rcfile /etc/shop.rc -ceuo pipefail api --port 80"},
+		{[]string{"fish"}, "fish --command=checkout web"},
+		{[]string{"docker"}, "docker run --rm --name node -e API=80 -v /srv/shop:/web team/checkout-service:1.2"},
+		{[]string{"docker"}, "docker run --name sh -c 512 web api"},
+		{[]string{"docker"}, "docker exec -it web sh -c deploy --shop api"},
+		{[]string{"rsync"}, "rsync -az build/node -e ssh host:/srv/web"},
+		{[]string{"find"}, "find /srv -exec sh -c deploy web"},
+		{[]string{"java"}, `java -cp api.jar:lib/web-core.jar:C:\srv\shop.jar;lib com.acme.Main`},
+		{[]string{"java"}, "java -cp api.jar:lib/web-core.jar --image=checkout:1.2 --upstream=shop-api:8000"},
+		{[]string{"pwsh"}, "pwsh -NoProfile -Command deploy web"},
+		{[]string{"pwsh"}, "pwsh -NoProfile -File /srv/deploy.ps1 web"},
+		{[]string{"envoy"}, "envoy --config=/etc/shop/api.yml --name=checkout-service --mode=web,api --no-build --lang=go-GO --file=notes.yml"},
+		{[]string{"<defunct>"}, "<defunct>"},
+	}
+	for _, w := range slices.Sorted(maps.Keys(machines)) {
+		for _, p := range machines[w].w.Processes {
+			candidates = append(candidates, candidate{[]string{p.Command}, p.Cmdline})
+		}
+	}
+	names := strings.Split("zsh,code,signing,gpu,decoder,bluetooth,update,next-server,tmux,server,npm,vite,i3,python,python3.12,http.server,http,app,"+
+		"node,api,dotenv,server.min,rails,shop,deploy,deploy.sh,web,devserver,checkout,tomcat,kafka,conmon,type,example,notes,manage.py runserver,runserver,"+
+		"日本,sh,go,d,e,-,.,/,./,/srv,ssh,sshd,postgr,gres,systemd,journal,log,master,docker,container,uploads,gunicorn,rsync,backup,tsserver,esbuild,build,build.sh,wip,"+
+		"zygote,8000,8080,defunct,PM2,GOD, code ,/srv/shop,/srv/shop/,srv/deploy.sh,srv/deploy,./deploy.sh,shop/bin/rails,/shop,shop/,ervice,本,no-build,mode,go-go,yml,c,web-core,1.2,checkout:1.2,team/checkout-service:1.2", ",")
+	rows := make([][]int, len(candidates))
+	for i, c := range candidates {
+		for _, n := range names {
+			rows[i] = append(rows[i], int(target.FitOf(n, target.Candidate{Names: c.Names, Cmdline: c.Cmdline})))
+		}
+	}
+	b, err := json.Marshal(map[string]any{"names": names, "candidates": candidates, "fits": rows})
+	if err != nil {
+		panic(err)
+	}
+	return append(b, '\n')
 }
 
 func main() {
@@ -1184,6 +1552,10 @@ func main() {
 		}
 		exit := -1
 		for _, ext := range exts {
+			// As check-fixtures.mjs runs it.
+			if m.line = lineOf(strings.TrimPrefix(c.line(), "witr ")); ext == ".txt" {
+				m.line.Args = append(m.line.Args, "--no-color")
+			}
 			out, code, err := m.route(c.t, f, ext == ".ansi")
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "fixture %s: %v\n", c.name, err)
@@ -1200,6 +1572,7 @@ func main() {
 
 	for _, c := range allCases() {
 		m := machines[c.world]
+		m.line = lineOf("all " + c.args)
 		snap, exit := m.buildSnapshot(c)
 		exts := []string{".txt", ".ansi"}
 		if c.json {
@@ -1220,7 +1593,11 @@ func main() {
 				if c.view == output.AllShort {
 					// What the terminal shows: --short's errors go to stderr,
 					// whose writer is never coloured.
-					output.RenderAllErrors(&buf, snap, false)
+					if len(snap.Results) == 0 {
+						output.RenderAllFooter(&buf, snap, 0, output.AllOptions{View: c.view})
+					} else {
+						output.RenderAllErrors(&buf, snap, output.AllOptions{View: c.view})
+					}
 				}
 			}
 			write(c.name+ext, buf.Bytes())
@@ -1228,24 +1605,71 @@ func main() {
 		cases = append(cases, map[string]any{"name": c.name, "kind": "all", "world": c.world, "line": "witr all " + c.args, "exit": exit, "exts": exts})
 	}
 
+	for _, c := range downCases() {
+		exts := []string{".txt", ".ansi"}
+		if c.json {
+			exts = []string{".json"}
+		}
+		exit := 0
+		for _, ext := range exts {
+			var out string
+			run := c
+			if ext == ".txt" {
+				run.args += " --no-color"
+			}
+			out, exit = machines[c.world].down(root, run, ext == ".ansi")
+			write(c.name+ext, []byte(out))
+		}
+		cases = append(cases, map[string]any{"name": c.name, "kind": "down", "world": c.world, "line": strings.TrimSpace("witr down " + c.args), "exit": exit, "exts": exts})
+	}
+
 	// A witr all --json command line that can't be parsed still prints the
 	// snapshot document, with the error in Errors (allFlagError); cobra's
 	// message follows on stderr.
 	for _, c := range []struct {
-		name, args string
-		view       output.AllView
+		name, args, flag string
+		view             output.AllView
 	}{
-		{"all_bad_flag_json", "--bogus --json", output.AllStandard},
-		{"all_bad_flag_summary_json", "--summary --json --bogus", output.AllSummary},
+		{"all_bad_flag_json", "--bogus --json", "bogus", output.AllStandard},
+		{"all_bad_flag_summary_json", "--summary --json --bogus", "bogus", output.AllSummary},
+		{"all_mistyped_flag_json", "--json --listenin", "listenin", output.AllStandard},
 	} {
+		msg := "unknown flag: --" + c.flag
+		hints := hint.BadFlag(lineOf("all "+c.args), c.flag)
 		failed := model.Snapshot{CapturedAt: now, Hostname: machines["webbox"].w.Hostname, Version: playgroundVersion(root),
-			Errors: []model.SnapshotError{{Error: "unknown flag: --bogus"}}}
+			Errors: []model.SnapshotError{{Error: msg, Suggestions: hints}}}
 		js, err := output.AllToJSON(failed, c.view)
 		if err != nil {
 			panic(err)
 		}
-		write(c.name+".txt", []byte(js+"\nError: unknown flag: --bogus\n"))
-		cases = append(cases, map[string]any{"name": c.name, "kind": "all", "world": "webbox", "line": "witr all " + c.args, "exit": app.ExitInvalidInput, "exts": []string{".txt"}})
+		if len(hints) > 0 {
+			msg += "\n\n" + output.DidYouMean(hints, "")
+		}
+		write(c.name+".txt", []byte(js+"\nError: "+msg+"\n"))
+		cases = append(cases, map[string]any{"name": c.name, "kind": "usage", "world": "webbox", "line": "witr all " + c.args, "exit": app.ExitInvalidInput, "exts": []string{".txt"}})
+	}
+
+	// So does a witr down --json command line that witr can't use, with the
+	// error in Error (printFailedDown). Only one that can't be parsed has the
+	// message on stderr too (downFlagError).
+	for _, c := range []struct{ name, args, msg, flag string }{
+		{"down_bad_since_json", "--since soon --json", `invalid --since "soon": use a duration (90m, 1h, 2d) or a time (2026-11-29 10:00)`, ""},
+		{"down_empty_name_json", "--json nginx ''", "invalid name: must not be empty", ""},
+		{"down_color_flags_json", "--json --force-color --no-color", "--force-color can't be used with --no-color", ""},
+		{"down_mistyped_flag_json", "--json --shrt", "unknown flag: --shrt", "shrt"},
+	} {
+		failed := model.DownReport{CapturedAt: now, Hostname: machines["webbox"].w.Hostname, Version: playgroundVersion(root), Error: c.msg}
+		stderr := ""
+		if c.flag != "" {
+			failed.Suggestions = hint.BadFlag(lineOf("down "+c.args), c.flag)
+			stderr = "Error: " + c.msg + "\n\n" + output.DidYouMean(failed.Suggestions, "") + "\n"
+		}
+		js, err := output.DownToJSON(failed)
+		if err != nil {
+			panic(err)
+		}
+		write(c.name+".txt", []byte(js+"\n"+stderr))
+		cases = append(cases, map[string]any{"name": c.name, "kind": "usage", "world": "webbox", "line": "witr down " + c.args, "exit": app.ExitInvalidInput, "exts": []string{".txt"}})
 	}
 
 	// The playground's copies of witr's help must match cobra's own.
@@ -1253,7 +1677,8 @@ func main() {
 	witr.InitDefaultHelpCmd()
 	witr.InitDefaultVersionFlag()
 	allCmd, _, _ := witr.Find([]string{"all"})
-	for name, cmd := range map[string]*cobra.Command{"help_witr": witr, "help_witr_all": allCmd} {
+	downCmd, _, _ := witr.Find([]string{"down"})
+	for name, cmd := range map[string]*cobra.Command{"help_witr": witr, "help_witr_all": allCmd, "help_witr_down": downCmd} {
 		cmd.InitDefaultHelpFlag()
 		var buf bytes.Buffer
 		cmd.SetOut(&buf)
@@ -1275,6 +1700,14 @@ func main() {
 	for _, n := range []uint64{1023, 5376, 5888, 1048524, 1048525, 1048575, 1073741823, 1<<40 - 1} {
 		sizes[n] = output.FormatBytes(n)
 	}
+
+	write("_fits.json", fits(machines))
+	write("_hints.json", hints(machines))
+	keys, err := json.MarshalIndent(tui.HelpScreens(), "", " ")
+	if err != nil {
+		panic(err)
+	}
+	write("_keys.json", append(keys, '\n'))
 
 	meta := map[string]any{"generatedAtMs": now.UnixMilli(), "cases": cases, "sizes": sizes}
 	b, _ := json.MarshalIndent(meta, "", "  ")
@@ -1316,7 +1749,7 @@ func usageCases() []usageCase {
 		{"usage_fraction_pid", []string{"--pid", "1.5"}},
 		{"usage_huge_pid", []string{"--pid", "99999999999999999999"}},
 		{"usage_port_range", []string{"--port", "70000"}},
-		{"usage_port_word", []string{"--port", "http"}},
+		{"usage_port_word", []string{"--port", "zz-none"}},
 		{"usage_empty_pid", []string{"--pid", ""}},
 		{"usage_blank_pid", []string{"--pid", " "}},
 		{"usage_empty_file", []string{"--file", ""}},
@@ -1337,6 +1770,14 @@ func usageCases() []usageCase {
 		{"usage_csv_bare_quote", []string{"--pid", `1"2`}},
 		{"usage_bad_since", []string{"all", "--since", "soon"}},
 		{"usage_bad_source", []string{"all", "--source", "magic"}},
+		{"usage_down_empty_name", []string{"down", "nginx", " "}},
+		{"usage_down_bad_since", []string{"down", "--since", "soon"}},
+		{"usage_down_color_flags", []string{"down", "--force-color", "--no-color"}},
+		{"usage_down_bad_flag", []string{"down", "--tree"}},
+		{"usage_down_pid", []string{"down", "--pid", "5", "--short"}},
+		{"usage_down_misspelt_flag", []string{"down", "--shrt"}},
+		{"usage_exact_mcp", []string{"mcp", "--exact"}},
+		{"usage_exact_skill", []string{"-x", "skill", "--json"}},
 		{"usage_help_topic", []string{"help", "nosuch"}},
 		{"usage_help_flag", []string{"help", "--no-color"}},
 		{"usage_help_help_bogus", []string{"--help", "--bogus"}},
@@ -1345,6 +1786,27 @@ func usageCases() []usageCase {
 		{"usage_completion_bash_help", []string{"completion", "bash", "-h"}},
 		{"usage_completion", []string{"completion"}},
 		{"usage_completion_shell", []string{"completion", "tcsh"}},
+		{"usage_help_skill", []string{"help", "skill"}},
+		{"usage_skill_help", []string{"skill", "--help"}},
+		{"usage_skill_argument", []string{"skill", "nginx"}},
+		{"usage_skill_flag", []string{"skill", "--json"}},
+		{"usage_help_mcp", []string{"help", "mcp"}},
+		{"usage_mcp_help", []string{"mcp", "-h"}},
+		{"usage_mcp_argument", []string{"mcp", "nginx"}},
+		// Flags that witr doesn't have, and what they may have been meant as.
+		{"usage_flag_unknown", []string{"--bogus"}},
+		{"usage_flag_mistyped", []string{"--prot", "80", "--json"}},
+		{"usage_flag_mistyped_value", []string{"all", "--usr=root", "--summry"}},
+		{"usage_flag_of_all", []string{"node", "--summary"}},
+		{"usage_flag_of_all_short", []string{"-u", "root", "--sinc", "1h"}},
+		{"usage_flag_version_of_all", []string{"all", "--version"}},
+		{"usage_flag_of_witr", []string{"all", "--interactive"}},
+		{"usage_flag_near_all", []string{"al", "--listening"}},
+		{"usage_flag_near_of_all", []string{"my app", "--summry"}},
+		{"usage_flag_command", []string{"--all", "--tree"}},
+		{"usage_flag_name", []string{"--name", "node"}},
+		{"usage_flag_one_dash", []string{"-json", "--pid", "1"}},
+		{"usage_source_mistyped", []string{"all", "--source", "systmd"}},
 		{"usage_version", []string{"--version"}},
 		{"usage_version_false", []string{"--version=false", "--pid", ""}},
 		// Lookups no machine answers.
@@ -1355,12 +1817,19 @@ func usageCases() []usageCase {
 	}
 }
 
+// machineNotes are a failure's notes in JSON: what witr couldn't read on the
+// machine that generates the fixtures, such as its journal.
+var machineNotes = regexp.MustCompile(`,\n  "Notes": \[[^\]]*\]`)
+
 // runWitr runs witr with args, without a terminal, and returns what it
 // printed and its exit code.
 func runWitr(args []string) ([]byte, int) {
 	cmd := exec.Command(os.Args[0], args...)
-	cmd.Env = append(os.Environ(), runWitrEnv+"=1")
+	// Without the machine's programs: a container runtime that is slow to
+	// answer would be in what witr prints.
+	cmd.Env = append(os.Environ(), runWitrEnv+"=1", "PATH=")
 	out, err := cmd.CombinedOutput()
+	out = machineNotes.ReplaceAll(out, nil)
 	var exitErr *exec.ExitError
 	switch {
 	case err == nil:
@@ -1389,6 +1858,292 @@ func quote(a string) string {
 	return a
 }
 
+// ---- what isn't running (internal/ending, app.explainEnding, app.runDown) ---
+
+// endings are the world's, as witr would have them.
+func (m *machine) endings() []worldEnding {
+	at := func(ago *float64) time.Time {
+		if ago == nil {
+			return time.Time{}
+		}
+		return m.now.Add(-time.Duration(math.Round(*ago*1000)) * time.Millisecond)
+	}
+	out := slices.Clone(m.w.Endings)
+	for i := range out {
+		out[i].Ending.StartedAt, out[i].Ending.EndedAt = at(out[i].StartedAgo), at(out[i].EndedAgo)
+	}
+	return out
+}
+
+// find answers ending.Find's search of the world for one match: a name by how
+// it fits, a container by any part of its names, a process by its PID. named is
+// whether the ending is called exactly that. The playground's worlds have no
+// two endings that one search finds.
+func (m *machine) find(t model.Target, exact bool) (out []model.Ending, named bool) {
+	for _, e := range m.endings() {
+		names := []string{e.Name, strings.TrimSuffix(e.Name, ".service")}
+		if c := e.Container; c != nil {
+			names = []string{e.Name, c.ComposeService, c.ComposeProject, c.Image}
+		}
+		match := func(n string) bool {
+			if exact || e.Container != nil {
+				return strings.EqualFold(n, t.Value) || !exact && strings.Contains(strings.ToLower(n), strings.ToLower(t.Value))
+			}
+			fit := target.NameFit(n, t.Value)
+			return fit >= target.IsName && fit <= target.NameStart
+		}
+		switch t.Type {
+		case model.TargetPID:
+			if strconv.Itoa(e.PID) != t.Value {
+				continue
+			}
+			named = true
+		case model.TargetName, model.TargetContainer:
+			if t.Type == model.TargetContainer && e.Container == nil || !slices.ContainsFunc(names, match) {
+				continue
+			}
+			named = slices.ContainsFunc(names, func(n string) bool { return target.NameFit(n, t.Value) == target.IsName })
+		default:
+			continue
+		}
+		out = append(out, e.Ending)
+	}
+	if len(out) > 1 {
+		panic(fmt.Sprintf("%s finds several endings, which this doesn't rank", t.Value))
+	}
+	return out, named
+}
+
+// notFound is app.explainEnding for a lookup that found nothing running.
+func (m *machine) notFound(t model.Target, msg string, f flags, color bool, near ...model.NearMatch) (string, int, error) {
+	found, named := m.find(t, f.exact)
+	if len(found) == 0 || f.env || f.tree || f.warn || !named && hint.SaysType(m.line, t, m.hintSystem()) {
+		if !f.json {
+			return "", 0, fmt.Errorf("%w: %s", errTextFailure, msg)
+		}
+		return jsonEntry(t, msg, nil, model.Result{NearMatches: near}, hint.Failed(m.line, t, m.hintSystem())), app.ExitNotFound, nil
+	}
+	r := ending.Report{Endings: found, Named: named}
+	var hints []model.Suggestion
+	switch {
+	case f.short:
+	case r.Named:
+		hints = hint.Unclear(m.line, t, m.hintSystem())
+	default:
+		hints = hint.Failed(m.line, t, m.hintSystem())
+	}
+	if f.json {
+		js, err := output.ToFailureJSON(output.Failure{Target: t, Error: msg, NotRunning: r.Endings, NearMatches: near, Suggestions: hints, Notes: r.Notes})
+		return js + "\n", app.ExitNotFound, err
+	}
+	var b bytes.Buffer
+	if f.short {
+		output.RenderEndingShort(&b, found[0], color)
+	} else {
+		output.RenderEnding(&b, t, r, color, f.verbose)
+		if len(hints) > 0 {
+			b.WriteString("\n" + output.DidYouMean(hints, "") + "\n")
+		}
+	}
+	return b.String(), app.ExitNotFound, nil
+}
+
+// noContainer is app.findContainer's message for no running container.
+func (m *machine) noContainer(query string, exact bool) string {
+	for _, e := range m.w.Endings {
+		if found, _ := m.find(model.Target{Type: model.TargetContainer, Value: query}, exact); len(found) > 0 && found[0].Name == e.Name {
+			return fmt.Sprintf("container %s (%s) is not running: %s", e.Name, e.Container.Runtime, e.Container.Status)
+		}
+	}
+	return fmt.Sprintf("no container found matching %q", query)
+}
+
+// downCases are `witr down` fixtures.
+type downCase struct {
+	name, world, args    string
+	short, json, verbose bool
+	since                time.Duration
+	names                []string
+	exact                bool
+}
+
+func downCases() []downCase {
+	return []downCase{
+		{name: "down", world: "webbox"},
+		{name: "down_short", world: "webbox", args: "--short", short: true},
+		{name: "down_verbose", world: "webbox", args: "--verbose", verbose: true},
+		{name: "down_json", world: "webbox", args: "--json", json: true},
+		{name: "down_since", world: "webbox", args: "--since 3h", since: 3 * time.Hour},
+		{name: "down_since_none_json", world: "webbox", args: "--since 5m --json", json: true, since: 5 * time.Minute},
+		{name: "down_none", world: "devbox"},
+		{name: "down_none_short", world: "webbox", args: "--short --since 5m", short: true, since: 5 * time.Minute},
+		// With names.
+		{name: "down_name", world: "webbox", args: "certbot", names: []string{"certbot"}},
+		{name: "down_name_verbose", world: "webbox", args: "certbot --verbose", names: []string{"certbot"}, verbose: true},
+		{name: "down_name_json", world: "webbox", args: "certbot --json", names: []string{"certbot"}, json: true},
+		{name: "down_name_runs_too", world: "webbox", args: "expense", names: []string{"expense"}},
+		{name: "down_name_runs_too_json", world: "webbox", args: "--json expense", names: []string{"expense"}, json: true},
+		{name: "down_names", world: "webbox", args: "certbot worker", names: []string{"certbot", "worker"}},
+		{name: "down_names_short", world: "webbox", args: "-s certbot worker", names: []string{"certbot", "worker"}, short: true},
+		{name: "down_name_up", world: "webbox", args: "nginx", names: []string{"nginx"}},
+		{name: "down_name_up_short", world: "webbox", args: "nginx --short", names: []string{"nginx"}, short: true},
+		{name: "down_name_up_json", world: "webbox", args: "nginx --json", names: []string{"nginx"}, json: true},
+		{name: "down_name_since", world: "webbox", args: "certbot --since 1h", names: []string{"certbot"}, since: time.Hour},
+		{name: "down_name_exact", world: "webbox", args: "--exact certbot certbot.service nginx", names: []string{"certbot", "certbot.service", "nginx"}, exact: true},
+		{name: "down_name_exact_part", world: "webbox", args: "-x expense", names: []string{"expense"}, exact: true},
+		{name: "down_name_mistyped", world: "webbox", args: "certbto", names: []string{"certbto"}},
+		{name: "down_name_mistyped_json", world: "webbox", args: "--json certbto", names: []string{"certbto"}, json: true},
+		{name: "down_name_running_container", world: "webbox", args: "expense-manager-cache-1", names: []string{"expense-manager-cache-1"}},
+		{name: "down_name_port", world: "webbox", args: "5000", names: []string{"5000"}},
+		{name: "down_names_unknown", world: "webbox", args: "certbot nope postgers", names: []string{"certbot", "nope", "postgers"}},
+		{name: "down_names_unknown_short", world: "webbox", args: "certbot nope --short", names: []string{"certbot", "nope"}, short: true},
+		{name: "down_name_devbox", world: "devbox", args: "node", names: []string{"node"}},
+	}
+}
+
+// down renders `witr down`, as app.runDown does, with its exit code.
+func (m *machine) down(root string, c downCase, color bool) (string, int) {
+	r := model.DownReport{CapturedAt: m.now, Hostname: m.w.Hostname, Version: playgroundVersion(root)}
+	for _, p := range m.w.Processes {
+		if p.PID == 1 {
+			r.BootedAt = m.now.Add(-time.Duration(p.StartedAgo) * time.Second)
+		}
+	}
+	r.Since = r.BootedAt
+	if c.since > 0 {
+		r.Since = m.now.Add(-c.since)
+	}
+	if c.names != nil {
+		return m.downNamed(r, c, color)
+	}
+	for _, e := range m.endings() {
+		if e.State.Bad() && !e.EndedAt.Before(r.Since) {
+			r.Down = append(r.Down, e.Ending)
+		}
+	}
+	slices.SortFunc(r.Down, func(a, b model.Ending) int { return b.EndedAt.Compare(a.EndedAt) })
+	var b bytes.Buffer
+	switch {
+	case c.json:
+		js, err := output.DownToJSON(r)
+		if err != nil {
+			panic(err)
+		}
+		b.WriteString(js + "\n")
+	case c.short:
+		for _, e := range r.Down {
+			output.RenderEndingShort(&b, e, color)
+		}
+		if len(r.Down) == 0 { // on stderr
+			output.RenderNothingDown(&b, r, false)
+		}
+	default:
+		output.RenderDown(&b, r, color, c.verbose)
+	}
+	if len(r.Down) > 0 {
+		return b.String(), app.ExitWarnings
+	}
+	return b.String(), app.ExitOK
+}
+
+// downNamed renders `witr down` with names, as app.explainDown does.
+func (m *machine) downNamed(r model.DownReport, c downCase, color bool) (string, int) {
+	m.line = lineOf("down " + c.args)
+	m.line.Several = len(c.names) > 1
+	r.Names = c.names
+	if c.since == 0 {
+		r.Since = time.Time{}
+	}
+	var whole []string // called exactly one of the names: these come first
+	for _, name := range c.names {
+		t := model.Target{Type: model.TargetName, Value: name}
+		found, named := m.find(t, c.exact)
+		for _, e := range found {
+			if named {
+				whole = append(whole, e.Name)
+			}
+			if !slices.ContainsFunc(r.Down, func(d model.Ending) bool { return d.Name == e.Name }) && (r.Since.IsZero() || !e.EndedAt.Before(r.Since)) {
+				r.Down = append(r.Down, e)
+			}
+		}
+		runs := m.runningCalled(name, c.exact)
+		if len(runs) > 0 {
+			r.RunningNames = append(r.RunningNames, name)
+		}
+		for _, p := range runs {
+			if !slices.ContainsFunc(r.Running, func(x model.NearMatch) bool { return x.PID == p.PID }) {
+				r.Running = append(r.Running, p)
+			}
+		}
+		if len(found)+len(runs) == 0 {
+			r.Errors = append(r.Errors, model.SnapshotError{Target: &t, Suggestions: hint.Failed(m.line, t, m.hintSystem()),
+				Error: fmt.Sprintf("no running process or service named %q; nothing on record of one that isn't running either", name)})
+		}
+	}
+	bad := 0
+	slices.SortFunc(r.Down, func(a, b model.Ending) int {
+		rank := func(e model.Ending) int {
+			if slices.Contains(whole, e.Name) {
+				return 0
+			}
+			return 1
+		}
+		return cmp.Or(rank(a)-rank(b), b.EndedAt.Compare(a.EndedAt))
+	})
+	for _, e := range r.Down {
+		if !e.State.Bad() {
+			panic("the order of what was stopped isn't mirrored here")
+		}
+		bad++
+	}
+	var b bytes.Buffer
+	switch {
+	case c.json:
+		js, err := output.DownToJSON(r)
+		if err != nil {
+			panic(err)
+		}
+		b.WriteString(js + "\n")
+	case len(c.names) == 1 && len(r.Errors) > 0:
+		b.WriteString("Error: " + r.Errors[0].Error)
+		if hints := r.Errors[0].Suggestions; len(hints) > 0 {
+			b.WriteString("\n\n" + output.DidYouMean(hints, ""))
+		}
+		b.WriteString("\n")
+	case c.short:
+		for _, e := range r.Down {
+			output.RenderEndingShort(&b, e, color)
+		}
+		if len(r.Down) == 0 {
+			output.RenderNothingDown(&b, r, color)
+		}
+		output.RenderNotKnown(&b, r.Errors, color)
+	default:
+		output.RenderDownNamed(&b, r, color, c.verbose)
+	}
+	switch {
+	case len(r.Errors) > 0:
+		return b.String(), app.ExitNotFound
+	case bad > 0:
+		return b.String(), app.ExitWarnings
+	}
+	return b.String(), app.ExitOK
+}
+
+// runningCalled is app.runningCalled.
+func (m *machine) runningCalled(name string, exact bool) (out []model.NearMatch) {
+	found := slices.DeleteFunc(target.Answers(m.findName(name)), func(f target.Found) bool { return f.Fit == target.Argument || exact && f.Fit != target.IsName })
+	if len(found) == 0 {
+		return nil
+	}
+	best, _ := target.Closest(target.GroupFound(found, name, m.processList(), func(pid int) string { return m.byPID[pid].Cmdline }))
+	for _, g := range best {
+		p := m.match(g.Process.PID)
+		out = append(out, model.NearMatch{PID: p.PID, Command: p.Command, Cmdline: p.Cmdline, MatchedBy: g.Fit.String()})
+	}
+	return out
+}
+
 // ---- witr all (app.resolveAllTargets, pipeline.AnalyzeAll) ------------------
 
 // allCase is a `witr all` fixture: args is the command line the playground
@@ -1412,11 +2167,18 @@ func allCases() []allCase {
 		{name: "all_summary_tree", world: "webbox", args: "--summary --tree", view: output.AllSummaryTree},
 		{name: "all_short", world: "webbox", args: "--short", view: output.AllShort},
 		{name: "all_nginx", world: "webbox", args: "nginx", view: output.AllStandard, names: []string{"nginx"}},
+		{name: "all_ssh", world: "webbox", args: "ssh --short", view: output.AllShort, names: []string{"ssh"}},
+		{name: "all_ssh_summary", world: "webbox", args: "ssh node --summary", view: output.AllSummary, names: []string{"ssh", "node"}},
 		{name: "all_warnings", world: "webbox", args: "--warnings", view: output.AllWarnings, filter: snapshot.Filter{Warnings: true}},
 		{name: "all_tree_deploy", world: "webbox", args: "--tree --user deploy", view: output.AllTree, filter: snapshot.Filter{Users: []string{"deploy"}}},
 		{name: "all_user_uid", world: "webbox", args: "--user 1000 --short", view: output.AllShort, filter: snapshot.Filter{Users: []string{"1000"}}},
 		{name: "all_env_parent", world: "webbox", args: "--env --parent 5034", view: output.AllEnv, filter: snapshot.Filter{Parents: []int{5034}}},
 		{name: "all_listening_tree", world: "webbox", args: "--listening --summary --tree", view: output.AllSummaryTree, filter: snapshot.Filter{Listening: true}},
+		{name: "all_listening_summary", world: "webbox", args: "--listening --summary", view: output.AllSummary, filter: snapshot.Filter{Listening: true}},
+		{name: "devbox_listening_tree", world: "devbox", args: "--listening --summary --tree", view: output.AllSummaryTree, filter: snapshot.Filter{Listening: true}},
+		{name: "all_json_listening", world: "webbox", args: "--listening --summary --json", view: output.AllSummary, json: true, filter: snapshot.Filter{Listening: true}},
+		{name: "all_json_listening_tree", world: "webbox", args: "--listening --summary --tree --json", view: output.AllSummaryTree, json: true, filter: snapshot.Filter{Listening: true}},
+		{name: "all_none_short", world: "webbox", args: "--source cron --short", view: output.AllShort, filter: snapshot.Filter{Sources: []model.SourceType{model.SourceCron}}},
 		{name: "all_since_short", world: "webbox", args: "--since 1h --short", view: output.AllShort, since: time.Hour},
 		{name: "all_containers", world: "webbox", args: "--container expense-manager --summary", view: output.AllSummary, containers: []string{"expense-manager"}},
 		{name: "all_port_pid", world: "webbox", args: "--port 5432 --pid 8123 --source systemd,ssh", view: output.AllStandard, ports: []int{5432}, pids: []int{8123},
@@ -1433,6 +2195,7 @@ func allCases() []allCase {
 		{name: "all_json_tree", world: "webbox", args: "--pid 33871 --tree --json", view: output.AllTree, json: true, pids: []int{33871}},
 		{name: "all_json_env", world: "webbox", args: "--env --json", view: output.AllEnv, json: true},
 		{name: "all_json_summary", world: "webbox", args: "--summary --json", view: output.AllSummary, json: true},
+		{name: "all_mistyped_json", world: "webbox", args: "ngnix --port 40141 --summary --json", view: output.AllSummary, json: true, names: []string{"ngnix"}, ports: []int{40141}},
 		{name: "devbox_summary", world: "devbox", args: "--summary", view: output.AllSummary},
 		{name: "devbox_code_short", world: "devbox", args: "code --short", view: output.AllShort, names: []string{"code"}},
 		{name: "devbox_json_short", world: "devbox", args: "--container shop --short --json", view: output.AllShort, json: true, containers: []string{"shop"}},
@@ -1478,6 +2241,7 @@ func (m *machine) buildSnapshot(c allCase) (model.Snapshot, int) {
 		snap.Filters = rec
 	}
 
+	rank := map[int]target.Fit{} // how closely a name fits each process
 	var allowed map[int]bool
 	type containerTarget struct {
 		match *model.ContainerMatch
@@ -1487,12 +2251,24 @@ func (m *machine) buildSnapshot(c allCase) (model.Snapshot, int) {
 	fail := func(typ model.TargetType, value, msg string) {
 		snap.Errors = append(snap.Errors, model.SnapshotError{Target: &model.Target{Type: typ, Value: value}, Error: msg})
 	}
+	// missing is fail for a target that nothing answers.
+	missing := func(typ model.TargetType, value, msg string) {
+		fail(typ, value, msg)
+		snap.Errors[len(snap.Errors)-1].Suggestions = hint.Failed(m.line, model.Target{Type: typ, Value: value}, m.hintSystem())
+	}
 	if targeted {
 		allowed = map[int]bool{}
 		for _, name := range c.names {
 			pids, err := m.resolveName(name, c.exact)
 			if err != nil {
-				fail(model.TargetName, name, err.Error())
+				missing(model.TargetName, name, err.Error())
+			}
+			if !c.exact {
+				for _, f := range m.findName(name) {
+					if fit, ok := rank[f.PID]; !ok || f.Fit < fit {
+						rank[f.PID] = f.Fit
+					}
+				}
 			}
 			for _, pid := range pids {
 				allowed[pid] = true
@@ -1500,7 +2276,7 @@ func (m *machine) buildSnapshot(c allCase) (model.Snapshot, int) {
 		}
 		for _, pid := range c.pids {
 			if _, ok := m.byPID[pid]; !ok {
-				fail(model.TargetPID, strconv.Itoa(pid), fmt.Sprintf("process %d does not exist", pid))
+				missing(model.TargetPID, strconv.Itoa(pid), fmt.Sprintf("process %d does not exist", pid))
 				continue
 			}
 			allowed[pid] = true
@@ -1513,7 +2289,7 @@ func (m *machine) buildSnapshot(c allCase) (model.Snapshot, int) {
 				if cm := m.containerByPort(port); cm != nil {
 					containers = append(containers, containerTarget{cm, model.Target{Type: model.TargetPort, Value: strconv.Itoa(port)}})
 				} else {
-					fail(model.TargetPort, strconv.Itoa(port), err.Error())
+					missing(model.TargetPort, strconv.Itoa(port), err.Error())
 				}
 			}
 			for _, pid := range pids {
@@ -1523,7 +2299,7 @@ func (m *machine) buildSnapshot(c allCase) (model.Snapshot, int) {
 		for _, fl := range c.files {
 			pids, err := m.resolveFile(fl)
 			if err != nil {
-				fail(model.TargetFile, fl, err.Error())
+				missing(model.TargetFile, fl, err.Error())
 			}
 			for _, pid := range pids {
 				allowed[pid] = true
@@ -1532,7 +2308,7 @@ func (m *machine) buildSnapshot(c allCase) (model.Snapshot, int) {
 		for _, q := range c.containers {
 			found := m.resolveContainer(q, c.exact)
 			if len(found) == 0 {
-				fail(model.TargetContainer, q, fmt.Sprintf("no container found matching %q", q))
+				missing(model.TargetContainer, q, fmt.Sprintf("no container found matching %q", q))
 			}
 			for _, cm := range found {
 				containers = append(containers, containerTarget{cm, model.Target{Type: model.TargetContainer, Value: q}})
@@ -1564,6 +2340,9 @@ func (m *machine) buildSnapshot(c allCase) (model.Snapshot, int) {
 		pids = append(pids, p.PID)
 	}
 	sort.Ints(pids)
+	if c.view != output.AllSummary && c.view != output.AllSummaryTree {
+		slices.SortStableFunc(pids, func(a, b int) int { return cmp.Compare(rank[a], rank[b]) })
+	}
 	shown := 0
 	for _, pid := range pids {
 		if allowed != nil && !allowed[pid] {

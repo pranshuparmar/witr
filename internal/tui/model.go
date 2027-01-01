@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/pranshuparmar/witr/internal/output"
+	"github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -28,6 +29,7 @@ var (
 	activeTabStyle     lipgloss.Style
 	inactiveTabStyle   lipgloss.Style
 	errorStyle         lipgloss.Style
+	doneStyle          lipgloss.Style
 	actionMenuStyle    lipgloss.Style
 	confirmStyle       lipgloss.Style
 	actionTargetStyle  lipgloss.Style
@@ -52,6 +54,7 @@ func buildStyles() {
 		Bold(true).
 		Foreground(colorBrandFg).
 		Background(colorBrandBg).
+		Reverse(basicColors && !noColor).
 		Padding(0, 1)
 
 	tableHeaderStyle = lipgloss.NewStyle().
@@ -65,28 +68,30 @@ func buildStyles() {
 		Foreground(colorAccent).
 		Bold(true)
 
-	placeholderStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors)
+	placeholderStyle = lipgloss.NewStyle().Foreground(colorMuted)
 
 	// noteStyle is a note above the footer, wrapped onto up to maxNoteLines
 	// lines (the Locks table gives up the rows it takes) and cut past them.
-	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).Faint(basicColors).PaddingLeft(1).MaxHeight(maxNoteLines)
+	noteStyle = lipgloss.NewStyle().Foreground(colorMuted).PaddingLeft(1).MaxHeight(maxNoteLines)
 
 	// The layout reserves one line for the footer: text that doesn't fit is
 	// cut rather than wrapped onto a second line.
 	footerStyle = lipgloss.NewStyle().
 		Foreground(colorMuted).
-		Faint(basicColors).
 		Border(lipgloss.NormalBorder(), true, false, false, false).
 		BorderForeground(colorBorderDim).
 		Padding(0, 1).
 		Width(100).
 		MaxHeight(2)
 
+	// Many terminals draw bold text in the bright color, which turns black on
+	// the basic green into grey.
+	badgeBold := !basicColors || noColor
 	activeTabStyle = lipgloss.NewStyle().
 		Foreground(colorOnAccent).
 		Background(colorGreenBg).
 		Padding(0, 1).
-		Bold(true)
+		Bold(badgeBold)
 
 	inactiveTabStyle = lipgloss.NewStyle().
 		Foreground(colorOnAccent).
@@ -95,6 +100,10 @@ func buildStyles() {
 
 	errorStyle = lipgloss.NewStyle().
 		Foreground(colorError).
+		Bold(true)
+
+	doneStyle = lipgloss.NewStyle().
+		Foreground(colorTreeTarget).
 		Bold(true)
 
 	actionMenuStyle = lipgloss.NewStyle().
@@ -116,7 +125,7 @@ func buildStyles() {
 		Background(colorGreenBg).
 		Foreground(colorOnAccent).
 		Padding(0, 1).
-		Bold(true)
+		Bold(badgeBold)
 
 	spacerStyle = lipgloss.NewStyle().Height(1)
 	paddedStyle = lipgloss.NewStyle().PaddingLeft(1)
@@ -149,10 +158,11 @@ const (
 	tabPorts
 	tabContainers
 	tabLocks
+	tabDown
 )
 
 // tabNames are the tabs as the header names them.
-var tabNames = map[tab]string{tabProcesses: "Processes", tabPorts: "Ports", tabContainers: "Containers", tabLocks: "Locks"}
+var tabNames = map[tab]string{tabProcesses: "Processes", tabPorts: "Ports", tabContainers: "Containers", tabLocks: "Locks", tabDown: "Down"}
 
 type modelState int
 
@@ -192,6 +202,8 @@ type MainModel struct {
 	envViewport        viewport.Model
 	processes          []model.Process
 	filtered           []model.Process
+	processRows        []table.Row // m.processes' rows, nil for one no search has shown yet
+	rowLayout          processLayout
 	selectedDetail     *model.Result
 	detailFocus        focusState
 	listFocus          focusState
@@ -202,6 +214,7 @@ type MainModel struct {
 	portDetailKey      string // the port row whose owners portDetailTable lists
 	portInput          textInput
 	ports              []model.OpenPort
+	ownersOld          bool // the process list is newer than the owners portDetailTable names
 	containerTable     table.Model
 	containerInput     textInput
 	containers         []*model.ContainerMatch
@@ -213,14 +226,31 @@ type MainModel struct {
 	locks              []*model.LockedFile
 	filteredLocks      []*model.LockedFile
 	lockNote           string // what the lock scan couldn't cover (macOS, FreeBSD)
-	lockRows           int    // the Locks table's height without a note's extra lines
+	portNote           string // why the Ports tab's list may lack some (macOS)
+	lockRows           int    // the Locks and Down tables' height without a note's extra lines
 	lockHeight         int    // the height the Locks table was last given
+	portRows           int    // the Ports tables' height without a note's extra lines
+	portHeight         int    // the height the Ports table was last given
+	downTable          table.Model
+	downInput          textInput
+	down               []model.Ending
+	filteredDown       []model.Ending
+	downNotes          []string  // what the Down tab's list may be missing
+	downUnlisted       []string  // the jobs one of them names
+	downRead           time.Time // when its list came back
+	downHeight         int       // the height its table was last given
+	selectedEnding     *model.Ending
 	statusMsg          string // transient status/error message shown in status line
+	doneMsg            string // the last status that says what was done, so no error
+	helpOpen           bool   // the help covers the screen
+	helpTop            int    // the help's first line in view
 	width              int
 	height             int
 	quitting           bool
 
 	selectionID int
+	treeShown   int // the selection whose tree the side pane has
+	tree        treeReads
 
 	sortCol           string
 	sortDesc          bool
@@ -230,9 +260,12 @@ type MainModel struct {
 	sortContainerDesc bool
 	sortLockCol       string
 	sortLockDesc      bool
+	sortDownCol       string
+	sortDownDesc      bool
 	showAllPorts      bool
 	showAllFiles      bool
 	showCmdCol        bool
+	need              [ownersTable + 1]widths // what the tables have to show, by tab
 	version           string
 
 	// Mouse double-click tracking
@@ -253,18 +286,14 @@ type MainModel struct {
 	drawn      *drawnScreen
 
 	// Adaptive auto-refresh: refreshEvery is the current cadence (it adapts to
-	// how long refreshes take); lastRefresh gates the next one; refreshStartedAt
-	// marks an in-flight refresh so its duration can be measured and two don't
-	// overlap.
-	refreshEvery     time.Duration
-	lastRefresh      time.Time
-	refreshStartedAt time.Time
-	slowStreak       int
-	fastStreak       int
+	// how long refreshes take); lastRefresh gates the next one.
+	refreshEvery time.Duration
+	lastRefresh  time.Time
+	slowStreak   int
+	fastStreak   int
 
-	// scans tracks the list scans of the Ports, Containers and Locks tabs,
-	// indexed by tab.
-	scans [tabLocks + 1]scanState
+	// scans tracks the scans of each tab's list, indexed by tab.
+	scans [tabDown + 1]scanState
 
 	// detailReq numbers the detail view's reads; only the reply to the
 	// latest is shown.
@@ -383,8 +412,15 @@ func InitialModel(version string) MainModel {
 		table.WithHeight(20),
 	)
 
+	dt := table.New(
+		table.WithColumns((&MainModel{}).getDownColumns()),
+		table.WithFocused(true),
+		table.WithHeight(20),
+	)
+
 	li := newTextInput("Search PID, Process, Type, Mode, Path...", 156, 50)
 	ci := newTextInput("Search ID, Name, Runtime, Image, Status, Ports, Command...", 156, 50)
+	di := newTextInput("Search Name, State, Source, Command, Reason...", 156, 50)
 	ti := newTextInput("Search PID, Name, User, Command...", 156, 50)
 	pi := newTextInput("Search Port, Protocol, Address, State...", 156, 50)
 
@@ -407,6 +443,8 @@ func InitialModel(version string) MainModel {
 		containerInput:    ci,
 		lockTable:         lt,
 		lockInput:         li,
+		downTable:         dt,
+		downInput:         di,
 		input:             ti,
 		portInput:         pi,
 		viewport:          vp,
@@ -424,6 +462,8 @@ func InitialModel(version string) MainModel {
 		sortContainerDesc: false,
 		sortLockCol:       "pid",
 		sortLockDesc:      false,
+		sortDownCol:       "ended",
+		sortDownDesc:      true,
 		version:           version,
 		refreshEvery:      refreshInterval,
 	}
@@ -448,8 +488,7 @@ func (m *MainModel) syncTableStyles() {
 	}
 	m.stylesFor = want
 
-	active := tableHeaderStyle.BorderForeground(colorAccent)
-	dim := tableHeaderStyle.BorderForeground(colorBorderDim)
+	active, dim := focusRule(tableHeaderStyle, true), focusRule(tableHeaderStyle, false)
 	list, side := cachedTableStyles, cachedTableStyles
 	list.Header, side.Header = active, dim
 	if m.listFocus == focusSide {
@@ -459,11 +498,15 @@ func (m *MainModel) syncTableStyles() {
 	m.portTable.SetStyles(list)
 	m.containerTable.SetStyles(list)
 	m.lockTable.SetStyles(list)
+	m.downTable.SetStyles(list)
 	m.portDetailTable.SetStyles(side)
 }
 
 func Start(version string, targets []model.Target, exact bool) error {
 	limitProcs()
+	if bg := consoleBackground(); bg != nil {
+		setTheme(bg)
+	}
 	p := tea.NewProgram(InitialModel(version).withTargets(targets, exact), tea.WithColorProfile(renderProfile(colorProfile)))
 	stop := quitOnHangup(p)
 	_, err := p.Run()
@@ -601,9 +644,16 @@ func (m MainModel) Init() tea.Cmd {
 // resolvedPath is path made absolute with its links followed, as the
 // systems list an open file; path as it is when it can't be.
 func resolvedPath(path string) string {
-	abs, err := filepath.Abs(path)
+	abs, err := proc.AbsPath(path)
 	if err != nil {
 		return path
+	}
+	there, theirs, err := proc.OnOthersMount(abs)
+	if theirs {
+		return there // looking further could hang
+	}
+	if err != nil || !proc.DiskAnswers(abs, proc.DiskWait) {
+		return abs
 	}
 	if real, err := filepath.EvalSymlinks(abs); err == nil {
 		return real

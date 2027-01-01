@@ -1,0 +1,17 @@
+Target      : ssh
+
+Process     : ssh (pid 27311)
+Near matches: sshd (pid 711)
+User        : deploy
+Command     : ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . /backups/uploads/
+Started     : 1 hour ago (Wed 2026-12-23 09:22:49 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → ? (original parent exited) → rsync (pid 27310) → ssh (pid 27311)
+
+Source      : session-3.scope (systemd)
+Description : Session 3 of User deploy
+Logs        : journalctl -u session-3.scope
+Clues       : ssh login from 203.0.113.24 (from the environment of rsync, pid 27310)
+
+Working Dir : /home/deploy

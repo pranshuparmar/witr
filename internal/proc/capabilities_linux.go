@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/pranshuparmar/witr/internal/batch"
 )
 
 // readSecurityLabel returns the security module confining pid and its label:
@@ -38,8 +40,14 @@ func readSecurityLabel(root string, pid int) (module, label string) {
 	return "", ""
 }
 
+var lsmMemo batch.Memo[string, bool]
+
 // lsmActive reports whether the kernel runs the named security module.
 func lsmActive(root, name string) bool {
+	return lsmMemo.Get(root+" "+name, func() bool { return readLSMActive(root, name) })
+}
+
+func readLSMActive(root, name string) bool {
 	if b, err := os.ReadFile(root + "/sys/kernel/security/lsm"); err == nil {
 		return slices.Contains(strings.Split(strings.TrimSpace(string(b)), ","), name)
 	}
@@ -135,20 +143,32 @@ func ReadCapabilities(pid int) []string {
 // then the uid maps, which anyone can read, tell: a namespace of its own maps
 // uids differently. With neither, it reports false and the capabilities stand.
 func inOtherUserNamespace(pid int) bool {
-	own, err := os.Readlink("/proc/self/ns/user")
-	if err != nil {
+	own := ownUserNamespace.Get(struct{}{}, func() userNamespace {
+		link, _ := os.Readlink("/proc/self/ns/user")
+		uids, _ := os.ReadFile("/proc/self/uid_map")
+		return userNamespace{link, uids}
+	})
+	if own.link == "" {
 		return false
 	}
 	if theirs, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/user", pid)); err == nil {
-		return theirs != own
+		return theirs != own.link
 	}
-	ownMap, err := os.ReadFile("/proc/self/uid_map")
-	if err != nil {
+	if len(own.uids) == 0 {
 		return false
 	}
 	theirMap, err := os.ReadFile(fmt.Sprintf("/proc/%d/uid_map", pid))
-	return err == nil && !sameUIDMap(ownMap, theirMap)
+	return err == nil && !sameUIDMap(own.uids, theirMap)
 }
+
+// userNamespace is a user namespace by its link in /proc and by the uids it
+// maps.
+type userNamespace struct {
+	link string
+	uids []byte
+}
+
+var ownUserNamespace batch.Memo[struct{}, userNamespace]
 
 // sameUIDMap reports whether two uid_map files map the same ranges, whatever
 // their column padding.

@@ -2,7 +2,6 @@
 
 import { Shell } from './shell.js';
 import { Terminal } from './terminal.js';
-import { SystemMap } from './map.js';
 import { Tree } from './tree.js';
 import { Incident, INCIDENTS } from './tutorial.js';
 import { TUI } from './tui.js';
@@ -16,7 +15,7 @@ const WORLD_IDS = ['webbox', 'devbox'];
 const COMPLETIONS = ['witr', 'ls', 'cat', 'ps', 'top', 'kill', 'pwd', 'cd', 'whoami', 'hostname', 'uname', 'neofetch', 'clear', 'help', 'scenario'];
 const WITR_FLAGS = ['--pid', '--port', '--file', '--container', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--force-color', '--interactive', '--help', '--version'];
 const WITR_ALL_FLAGS = ['--pid', '--port', '--file', '--container', '--user', '--source', '--since', '--listening', '--parent', '--summary', '--short', '--tree', '--json', '--env', '--warnings', '--verbose', '--exact', '--no-color', '--force-color', '--help'];
-const WITR_COMMANDS = ['all', 'help', 'completion'];
+const WITR_COMMANDS = ['all', 'down', 'skill', 'mcp', 'help', 'completion'];
 const WITR_SOURCE_TYPES = ['container', 'ssh', 'shell', 'systemd', 'launchd', 'bsdrc', 'supervisor', 'cron', 'windows_service', 'init', 'unknown'];
 const INSTALL_CMD = 'curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash';
 // Shown (middle trimmed so it fits without a scrollbar); the full command is copied.
@@ -39,24 +38,21 @@ class App {
   }
 
   async boot() {
-    await this.setupLanguage();
-    for (const id of WORLD_IDS) {
+    await Promise.all([this.setupLanguage(), ...WORLD_IDS.map(async (id) => {
       const res = await fetch(`./worlds/${id}.json`);
       this.pristine[id] = await res.json();
-    }
+    })]);
     this.live = cloneWorld(this.pristine[this.worldId]);
 
     this.shell = new Shell(this.live);
     this.term = new Terminal(document.getElementById('terminal'));
-    this.map = new SystemMap(document.getElementById('map-canvas'), document.getElementById('map-labels'));
+    this.map = null; // made by openMap
     this.tree = new Tree(document.getElementById('tree-view'));
     this.incident = new Incident();
     this.tui = new TUI(document.getElementById('tui'));
 
     this.term.onSubmit = (line) => this.handle(line);
     this.term.completer = (v) => this.complete(v);
-    this.map.onSelect = (proc) => this.launchFromPid(proc.pid);
-    this.map.onClear = () => this.viewClear();
     this.tree.onSelect = (pid) => this.launchFromPid(pid);
     this.tui.onClose = () => this.term.focus();
     this.tui.onKill = (pid) => this.killFromTui(pid);
@@ -71,8 +67,7 @@ class App {
     this.incident.onQuestTried = (q) => { track(`quest-tried-${q.id}`); this.onQuestTried(q); };
 
     this.viewSetWorld(this.live);
-    this.map.start();
-    window.addEventListener('resize', () => { this.map.resize(); this.fitTopbar(); });
+    window.addEventListener('resize', () => { this.map?.resize(); this.fitTopbar(); });
     if (document.fonts) document.fonts.ready.then(() => this.fitTopbar());
 
     this.wireChrome();
@@ -104,7 +99,7 @@ class App {
     if (more && readme) more.href = `${README_URL}/blob/main/${readme}`;
     const sel = document.getElementById('lang-select');
     if (!sel) return;
-    // The button shows the code (the menu on phones the name); the native
+    // The button shows the code (the menu on phones the name); the
     // list it opens shows every language under its own name.
     document.getElementById('lang-code').textContent = lang().toUpperCase();
     document.getElementById('lang-name').textContent = LANGS.find(([c]) => c === lang())[1];
@@ -120,10 +115,36 @@ class App {
 
   // ---- process views (tree + constellation kept in sync) ----------------
 
-  viewSetWorld(w) { this.map.setWorld(w); this.tree.setWorld(w); }
-  viewHighlight(pids) { this.resetLegendUI(); this.map.highlightPids(pids); this.tree.highlightPids(pids); }
-  viewClear() { this.resetLegendUI(); this.map.clearHighlight(); this.tree.clearHighlight(); }
-  viewRemove(pid) { this.map.removeProcess(pid); this.tree.setWorld(this.currentWorld()); }
+  // openMap makes the constellation when it's first shown, as things are by
+  // then: three.js, which draws it, is more than the rest of the page together.
+  async openMap() {
+    if (this.map) { requestAnimationFrame(() => this.map.resize()); return; }
+    if (this._mapLoading) return;
+    this._mapLoading = true;
+    try {
+      const { SystemMap } = await import('./map.js');
+      const map = new SystemMap(document.getElementById('map-canvas'), document.getElementById('map-labels'));
+      map.onSelect = (proc) => this.launchFromPid(proc.pid);
+      map.onClear = () => this.viewClear();
+      map.applyTheme(this.effectiveTheme());
+      map.setWorld(this.currentWorld());
+      const chain = [...this.tree.highlightSet];
+      if (this._legendActive) map.highlightByType(this._legendActive);
+      else if (chain.length && chain.every((pid) => map.nodeByPid.has(pid))) map.highlightPids(chain);
+      map.start();
+      this.map = map;
+    } catch (e) {
+      // Offline, or no WebGL: the tree shows the same, and the next click tries again.
+      if (this.view === 'map') this.showView('tree', t('the constellation can’t be loaded'));
+      // eslint-disable-next-line no-console
+      console.error(e);
+    }
+    this._mapLoading = false;
+  }
+
+  viewSetWorld(w) { this.map?.setWorld(w); this.tree.setWorld(w); }
+  viewHighlight(pids) { this.resetLegendUI(); this.map?.highlightPids(pids); this.tree.highlightPids(pids); }
+  viewClear() { this.resetLegendUI(); this.map?.clearHighlight(); this.tree.clearHighlight(); }
 
   // ---- constellation legend (click a category to light up its nodes) ------
 
@@ -135,12 +156,12 @@ class App {
   toggleLegend(type, btn) {
     if (this._legendActive === type) {
       this._legendActive = null;
-      this.map.clearHighlight();
+      this.map?.clearHighlight();
       this.resetLegendUI();
       return;
     }
     this._legendActive = type;
-    this.map.highlightByType(type);
+    this.map?.highlightByType(type);
     this.tree.clearHighlight();
     document.querySelectorAll('.lg-item').forEach((x) => x.classList.toggle('active', x === btn));
   }
@@ -158,12 +179,16 @@ class App {
   }
 
   setView(v) {
-    this.view = v === 'map' ? 'map' : 'tree';
+    this.showView(v === 'map' ? 'map' : 'tree');
+    try { localStorage.setItem('witr-view', this.view); } catch (_) {}
+    if (this.view === 'map') this.openMap();
+  }
+
+  showView(v, hint) {
+    this.view = v;
     document.getElementById('view-panel').classList.toggle('show-map', this.view === 'map');
     document.querySelectorAll('.vt').forEach((b) => b.classList.toggle('active', b.dataset.view === this.view));
-    document.getElementById('view-hint').textContent = this.view === 'map' ? t('click a node to inspect · empty space to reset') : t('click a row to inspect it');
-    try { localStorage.setItem('witr-view', this.view); } catch (_) {}
-    if (this.view === 'map') requestAnimationFrame(() => this.map.resize());
+    document.getElementById('view-hint').textContent = hint || (this.view === 'map' ? t('click a node to inspect · empty space to reset') : t('click a row to inspect it'));
   }
 
   setupResizer() {
@@ -303,7 +328,11 @@ class App {
       if (t.type === 'pid') pid = eng.procByPid.has(+t.value) ? +t.value : null;
       else if (t.type === 'port') pid = one(eng.resolvePorts(parseInt(t.value, 10)));
       else if (t.type === 'file') pid = one(eng.resolveFile(t.value, this.shell.cwd).pids, t);
-      else if (t.type === 'name') pid = one(eng.resolveName(t.value, ctx.flags.exact), t);
+      else if (t.type === 'name' && ctx.flags.exact) pid = one(eng.resolveName(t.value, true), t);
+      else if (t.type === 'name') {
+        const { best } = eng.nameAnswers(String(t.value).trim());
+        pid = best.length === 1 ? best[0].pid : null;
+      }
       else if (t.type === 'container') {
         // The container's main process when it's visible, else its runtime.
         const m = eng.resolveContainer(t.value, ctx.flags.exact);
@@ -340,7 +369,7 @@ class App {
       if (this._autoTimers[issue.id] || this.incident.resolved.has(issue.id)) continue;
       if (!this.incident.found.has(issue.id)) continue;
       if (cfg.waiting) {
-        this.term.printHtml(`<div class="learned"><span class="learned-badge a-dimyellow">…</span> ${t(cfg.waiting)}</div>`);
+        this.term.printHtml(`<div class="learned"><span class="learned-badge a-yellow">…</span> ${t(cfg.waiting)}</div>`);
       }
       this._autoTimers[issue.id] = setTimeout(() => {
         const w = this.currentWorld();
@@ -348,7 +377,7 @@ class App {
         w.processes = w.processes.filter((p) => !remove.has(p.pid));
         w.locks = (w.locks || []).filter((l) => !remove.has(l.pid));
         this.shell.engine.reindex();
-        for (const pid of remove) this.map.removeProcess(pid);
+        for (const pid of remove) this.map?.removeProcess(pid);
         this.tree.setWorld(w);
         this.refreshHostChip();
         this.incident.observe({ targets: [], flags: {}, world: w });
@@ -550,7 +579,7 @@ class App {
     const w = this.currentWorld();
     const hints = this.worldId === 'devbox'
       ? t('Try <code>witr code</code>, inspect the <code>witr --port 5173</code> dev server, trace the <code>witr --pid 6120</code> zombie, see the whole box with <code>witr all --summary</code>, or open the <code>witr</code> dashboard.')
-      : t('Try <code>witr node</code>, see what’s on <code>witr --port 5000</code>, trace <code>witr nginx</code>, see the whole box with <code>witr all --summary</code>, or open the <code>witr</code> dashboard.');
+      : t('Try <code>witr node</code>, see what’s on <code>witr --port 5000</code>, trace <code>witr nginx</code>, see the whole box with <code>witr all --summary</code>, find what stopped with <code>witr down</code>, or open the <code>witr</code> dashboard.');
     this.term.printHtml(`<div class="welcome">
       <div class="welcome-logo">witr <span>· ${t('why is this running?')}</span></div>
       <div class="welcome-sub">${t('Free play on {machine} — a <span class="sim-badge">simulated</span> {distro}. Nothing here touches your real computer; it’s a recreation, so the real witr may look and behave slightly differently.', { machine: `<b>${escapeHtml(w.promptUser)}@${escapeHtml(w.hostname)}</b>`, distro: escapeHtml(w.distro) })}</div>
@@ -680,7 +709,6 @@ class App {
     try { saved = localStorage.getItem('witr-theme'); } catch (_) {}
     if (saved === 'light' || saved === 'dark') document.documentElement.setAttribute('data-theme', saved);
     this.updateThemeIcon();
-    this.map.applyTheme(this.effectiveTheme());
     document.getElementById('btn-theme').addEventListener('click', () => this.toggleTheme());
   }
 
@@ -696,7 +724,7 @@ class App {
     document.documentElement.setAttribute('data-theme', next);
     try { localStorage.setItem('witr-theme', next); } catch (_) {}
     this.updateThemeIcon();
-    this.map.applyTheme(next);
+    this.map?.applyTheme(next);
   }
 
   updateThemeIcon() {
@@ -713,8 +741,8 @@ class App {
   // syncAfterKill updates the views after processes exited: the map drops
   // them, and lays itself out again when others changed parent.
   syncAfterKill(killed, adopted) {
-    if (adopted && adopted.length) this.map.setWorld(this.currentWorld());
-    else for (const pid of killed) this.map.removeProcess(pid);
+    if (adopted && adopted.length) this.map?.setWorld(this.currentWorld());
+    else for (const pid of killed) this.map?.removeProcess(pid);
     this.tree.setWorld(this.currentWorld());
     this.refreshHostChip();
   }
@@ -741,12 +769,13 @@ class App {
     this.live = cloneWorld(this.pristine[this.worldId]);
     this.shell.setWorld(this.live);
     this.viewSetWorld(this.live);
-    this.map.resize();
+    this.map?.resize();
     this.applyWorld();
   }
 
   startTutorial() {
     this.restoreWorld();
+    this.viewClear();
     this.term.clear();
     this.enterScenario(false);
     this.syncPrompt();
@@ -815,7 +844,7 @@ class App {
     this.syncPrompt();
     this.renderIncident();
     const chips = this.worldId === 'webbox'
-      ? ['witr --port 8000', 'witr all --summary --tree', 'witr --file /var/lib/dpkg/lock', 'witr ng', 'witr']
+      ? ['witr --port 8000', 'witr all --summary --tree', 'witr --file /var/lib/dpkg/lock', 'witr down', 'witr ng', 'witr']
       : ['witr --file /home/pranshu/projects/shop/.git/index.lock', 'witr --pid 6120', 'top', 'witr --pid 6001', 'witr'];
     document.getElementById('chips').innerHTML = chips.map((c) => `<button class="chip" data-cmd="${escapeAttr(c)}">${escapeHtml(c)}</button>`).join('');
   }

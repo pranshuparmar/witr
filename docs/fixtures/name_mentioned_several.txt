@@ -1,0 +1,14 @@
+no running process or service named "back"
+
+3 processes mention it on their command lines:
+  systemd (pid 1) → postgres (pid 2010) → postgres (pid 2012)
+    postgres: 16/main: background writer
+  systemd (pid 1) → ? (original parent exited) → rsync (pid 27310) → ssh (pid 27311)
+    pid 27310: rsync -a --partial /srv/uploads/ backup@10.0.4.20:/backups/uploads/
+    pid 27311: ssh -l backup 10.0.4.20 rsync --server -logDtpre.iLsfxCIvu --partial . …
+
+If that's what you mean, run:
+  witr --pid <pid>
+
+Or explain every one:
+  witr all back

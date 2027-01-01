@@ -3,20 +3,25 @@
 package target
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/pranshuparmar/witr/internal/launchd"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
 
 // isValidServiceLabel validates that a launchd service label contains only
 // safe characters to prevent command injection. Valid labels contain only
-// alphanumeric characters, dots, hyphens, and underscores.
-var validServiceLabelRegex = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
+// alphanumeric characters, dots, hyphens, underscores, and what Homebrew's
+// formulae have in their names: sh.brew.mysql@8.4.
+var validServiceLabelRegex = regexp.MustCompile(`^[a-zA-Z0-9._@+-]+$`)
 
 func isValidServiceLabel(label string) bool {
 	if len(label) == 0 || len(label) > 256 {
@@ -25,124 +30,155 @@ func isValidServiceLabel(label string) bool {
 	return validServiceLabelRegex.MatchString(label)
 }
 
-// ResolveName finds processes by name, and by command line only when no
-// process has that name, as on every OS.
-func ResolveName(name string, exact bool) ([]int, error) {
-	var byName, byCmdline []int
+// FindName finds the processes name fits in any way, the closest first.
+func FindName(name string) ([]Found, error) {
+	l := lookup{name: name, services: jobPIDs}
+	var err error
+	if l.candidates, err = candidates(); err != nil {
+		return nil, err
+	}
+	l.skip, l.nameOnly = callerChain()
+	l.pipeline = pipelineMates
+	found := withServices(name, l.find())
+	if len(found) == 0 {
+		return nil, NameNotFound(name)
+	}
+	return found, nil
+}
 
-	lowerName := strings.ToLower(name)
+// candidates are the running processes as a name lookup sees them.
+func candidates() ([]Candidate, error) {
+	rows, err := nameRows()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Candidate, 0, len(rows))
+	for _, r := range rows {
+		c := Candidate{PID: r.pid, Names: []string{r.name()}, Cmdline: r.args}
+		if strings.HasPrefix(r.comm, "/") {
+			c.Path = r.comm
+		}
+		if r.exe != "" && r.exe != c.Names[0] {
+			c.Names = append(c.Names, r.exe)
+		}
+		if app := AppName(r.comm); app != "" && !slices.Contains(c.Names, app) {
+			c.App, c.Names = app, append(c.Names, app)
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// resolveExact finds processes whose whole name is name, or when there are
+// none, the programs of the app called that ("Visual Studio Code" runs Code),
+// and then those with it as a whole argument, as on every OS.
+func resolveExact(name string) ([]int, error) {
+	rows, err := nameRows()
+	if err != nil {
+		return nil, err
+	}
+	var byName, byApp, byCmdline []int
+	lower := strings.ToLower(name)
 	skip, nameOnly := callerChain()
-
-	// The executable (comm, a full path that may hold spaces) and the command
-	// line come from separate listings, so neither is split at a space.
-	comms, err := psColumn("comm")
-	if err != nil {
-		return nil, fmt.Errorf("failed to list processes: %w", err)
-	}
-	argsByPID, err := psColumn("args")
-	if err != nil {
-		return nil, fmt.Errorf("failed to list processes: %w", err)
-	}
-	listed := make([]int, 0, len(comms))
-	for pid := range comms {
-		listed = append(listed, pid)
-	}
-	exes := procpkg.ExecutableNames(listed)
-
-	for pid, rawComm := range comms {
+	pids := make([]int, 0, len(rows))
+	for _, r := range rows {
+		pids = append(pids, r.pid)
 		// Prevent matching the PID itself as a name
-		if lowerName == strconv.Itoa(pid) {
+		if lower == strconv.Itoa(r.pid) || skip[r.pid] {
 			continue
 		}
-
-		if skip[pid] {
-			continue
+		comm := strings.ToLower(r.comm)
+		switch {
+		case comm == lower, comm[strings.LastIndex(comm, "/")+1:] == lower, strings.ToLower(r.exe) == lower:
+			byName = append(byName, r.pid)
+		case strings.ToLower(AppName(r.comm)) == lower:
+			byApp = append(byApp, r.pid)
+		case !nameOnly[r.pid] && MatchesExactToken(strings.ToLower(r.args), lower):
+			byCmdline = append(byCmdline, r.pid)
 		}
+	}
+	byCmdline = outsidePipeline(byCmdline, skip, pids)
+	if len(byName) == 0 {
+		byName = byApp
+	}
+	label := jobLabel(name)
+	services := oneService(resolveLaunchdServicePID)(label)
+	if len(services) == 0 && len(byName) == 0 && len(byCmdline) == 0 {
+		services = userJobPIDs(label)
+	}
+	if len(services)+len(byName) == 0 {
+		services = calledExactly(name)
+	}
+	if len(services) > 0 {
+		byCmdline = nil // these only have the service's name as an argument
+	}
+	return mergeExact(name, services, byName, byCmdline)
+}
 
-		rawArgs := argsByPID[pid]
+// nameRow is what a name lookup goes by for one process: what ps calls its
+// executable (a full path that may hold spaces), the name of the file it
+// runs, which the process list shows, and its command line.
+type nameRow struct {
+	pid             int
+	comm, exe, args string
+}
+
+// name is the process's name: the file name when ps gives a path, all of it
+// when a program or a login shell called itself something else ("-zsh",
+// "postgres: writer", "npm exec vite").
+func (r nameRow) name() string {
+	program, _, _ := strings.Cut(r.comm, " ")
+	if strings.HasPrefix(r.comm, "/") || strings.Contains(program, "/") {
+		return r.comm[strings.LastIndex(r.comm, "/")+1:]
+	}
+	return r.comm
+}
+
+// nameRows lists every process. The executable and the command line come
+// from separate listings, so neither is split at a space.
+func nameRows() ([]nameRow, error) {
+	var args, comms map[int]string
+	var argsPS, commsPS int
+	var argsErr, commsErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { args, argsPS, argsErr = psColumn("args") })
+	wg.Go(func() { comms, commsPS, commsErr = psColumn("comm") })
+	wg.Wait()
+	if err := cmp.Or(commsErr, argsErr); err != nil {
+		return nil, fmt.Errorf("failed to list processes: %w", err)
+	}
+	// ps lists itself, and the other one. Both have exited by now, so
+	// `witr -x ps` would name a process that no longer exists.
+	delete(comms, argsPS)
+	delete(comms, commsPS)
+	exes := procpkg.ExecutableNames(slices.Collect(maps.Keys(comms)))
+	rows := make([]nameRow, 0, len(comms))
+	for pid, comm := range comms {
+		r := nameRow{pid: pid, comm: comm, exe: exes[pid], args: args[pid]}
 		// ps names a zombie "<defunct>" in both columns; every report and
 		// list names it after its command, as Linux and FreeBSD do, so the
 		// lookup does too.
-		if kernelName := procpkg.Undefunct(pid, rawComm); kernelName != rawComm {
-			rawComm = kernelName
-			if rawArgs == procpkg.DefunctName {
-				rawArgs = kernelName
+		if kernelName := procpkg.Undefunct(pid, comm); kernelName != comm {
+			r.comm = kernelName
+			if r.args == procpkg.DefunctName {
+				r.args = kernelName
 			}
 		}
-		comm := strings.ToLower(rawComm)
-		exe := strings.ToLower(exes[pid])
-		args := strings.ToLower(rawArgs)
-		// Match against what ps calls the executable: its name exactly, or
-		// anywhere in its path for a substring search. Then against the name
-		// of the file it runs, which the process list shows.
-		var match bool
-		if exact {
-			match = comm == lowerName || comm[strings.LastIndex(comm, "/")+1:] == lowerName || exe == lowerName
-		} else {
-			match = strings.Contains(OwnName(comm), lowerName) || strings.Contains(exe, lowerName)
-		}
-		if match {
-			byName = append(byName, pid)
-			continue
-		}
-		if nameOnly[pid] {
-			continue
-		}
-		if exact {
-			match = MatchesExactToken(args, lowerName)
-		} else {
-			match = strings.Contains(args, lowerName)
-		}
-		if match {
-			byCmdline = append(byCmdline, pid)
-		}
+		rows = append(rows, r)
 	}
-	procPIDs := byName
-	if len(procPIDs) == 0 {
-		procPIDs = byCmdline
-	}
-
-	// Service detection (launchd)
-	servicePID, _ := resolveLaunchdServicePID(name)
-
-	// Merge and dedupe matches, keeping service PID first.
-	seen := map[int]bool{}
-	var procUnique []int
-	for _, pid := range procPIDs {
-		if pid == servicePID || seen[pid] {
-			continue
-		}
-		seen[pid] = true
-		procUnique = append(procUnique, pid)
-	}
-	sort.Ints(procUnique)
-
-	var pids []int
-	if servicePID > 0 {
-		pids = append(pids, servicePID)
-	}
-	pids = append(pids, procUnique...)
-
-	if len(pids) == 0 {
-		return nil, NotFound("no running process or service named %q", name)
-	}
-	return pids, nil
+	return rows, nil
 }
 
 // psColumn lists one ps column for every process, by PID, in the locale witr
-// reads ps in.
-func psColumn(column string) (map[int]string, error) {
+// reads ps in. ps is that ps's own PID.
+func psColumn(column string) (rows map[int]string, ps int, err error) {
 	cmd := sysbin.Command("ps", "-axo", "pid=,"+column+"=")
 	cmd.Env = procpkg.PSEnv()
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	rows := parsePSColumn(string(out))
-	// ps lists itself. It has exited by now, so `witr -x ps` would name a
-	// process that no longer exists.
-	delete(rows, cmd.Process.Pid)
-	return rows, nil
+	return parsePSColumn(string(out)), cmd.Process.Pid, nil
 }
 
 // parsePSColumn reads "pid value" lines; the value is the rest of the line,
@@ -158,9 +194,83 @@ func parsePSColumn(out string) map[int]string {
 	return rows
 }
 
+// jobPIDs are the processes of the launchd job labelled name: its own, or the
+// several that launchd started of it, one for each connection for example.
+func jobPIDs(name string) []int {
+	name = jobLabel(name)
+	if pid, err := resolveLaunchdServicePID(name); err == nil {
+		return []int{pid}
+	}
+	return userJobPIDs(name)
+}
+
+// jobLabel is the label to look for a job called name by: name, or when no job
+// has it, the other one that a Homebrew service can have, if a job has that. A
+// job labelled name is the one that's meant, also when it isn't running and
+// the other is. A job is called as its plist is, too: ssh for ssh.plist, whose
+// label is com.openssh.sshd.
+func jobLabel(name string) string {
+	if !isValidServiceLabel(name) {
+		return name
+	}
+	labels := launchd.Labels(name)
+	for _, p := range jobPlists() {
+		if p.Label != name {
+			continue
+		}
+		if own := p.OwnLabel(); !slices.Contains(labels, own) {
+			labels = append(labels, own)
+		}
+	}
+	if len(labels) == 1 {
+		return name
+	}
+	for _, label := range labels {
+		for _, domain := range launchd.UserDomains() {
+			if _, loaded := launchd.Loaded(domain, label); loaded {
+				return label
+			}
+		}
+	}
+	return name
+}
+
+// jobPlists is launchd.JobPlists. A variable for tests.
+var jobPlists = launchd.JobPlists
+
+// userJobPIDs is jobPIDs without the system's jobs of a single process.
+func userJobPIDs(name string) []int {
+	if pid := agentPID(name); pid > 0 {
+		return []int{pid}
+	}
+	if !strings.Contains(name, ".") {
+		return nil // no job of several processes has such a label, and asking takes a while
+	}
+	return instancePIDs(name)
+}
+
+// instancePIDs is launchd.InstancePIDs. A variable for tests.
+var instancePIDs = launchd.InstancePIDs
+
+// agentPID is the PID of the user's own launchd job labelled name, an agent's
+// or an app's, 0 when none runs. A variable for tests.
+var agentPID = func(name string) int {
+	if !isValidServiceLabel(name) {
+		return 0
+	}
+	for _, domain := range launchd.UserDomains() {
+		if domain == "system" {
+			continue // resolveLaunchdServicePID's
+		}
+		if pid, _ := launchd.Loaded(domain, name); pid > 0 {
+			return pid
+		}
+	}
+	return 0
+}
+
 // resolveLaunchdServicePID tries to resolve a launchd service and returns its PID if running.
 func resolveLaunchdServicePID(name string) (int, error) {
-	// Validate input before using in command
 	if !isValidServiceLabel(name) {
 		return 0, fmt.Errorf("invalid service name %q", name)
 	}
@@ -174,22 +284,8 @@ func resolveLaunchdServicePID(name string) (int, error) {
 	}
 
 	for _, label := range labels {
-		// All labels are derived from validated name, so they're safe
-		// launchctl print system/<label> or gui/<uid>/<label>
-		out, err := sysbin.Command("launchctl", "print", "system/"+label).Output()
-		if err == nil {
-			// Parse output to find PID
-			// Look for "pid = <number>"
-			for line := range strings.Lines(string(out)) {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "pid = ") {
-					pidStr := strings.TrimPrefix(line, "pid = ")
-					pid, err := strconv.Atoi(strings.TrimSpace(pidStr))
-					if err == nil && pid > 0 {
-						return pid, nil
-					}
-				}
-			}
+		if pid, _ := launchd.Loaded("system", label); pid > 0 {
+			return pid, nil
 		}
 	}
 

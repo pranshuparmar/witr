@@ -10,7 +10,8 @@ const (
 	TargetContainer TargetType = "container"
 )
 
+// Target is what witr was asked about.
 type Target struct {
-	Type  TargetType
-	Value string
+	Type  TargetType // what it was looked up as
+	Value string     // the name, PID, port, path or container that was looked up; in witr all, mostly the process's own PID
 }

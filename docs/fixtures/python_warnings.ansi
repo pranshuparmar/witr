@@ -1,4 +1,4 @@
-[94mProcess[0m     : [92mpython3[0m ([90mpid 8123[0m)
-[94mCommand[0m     : python3 -m http.server 8000
-[91mWarnings[0m    : [92mNo warnings.[0m
-[93mNotes[0m       : listening on all interfaces
+[38;5;67mProcess[0m     : [1mpython3[0m (pid 8123)
+[38;5;67mCommand[0m     : python3 -m http.server 8000
+[38;5;196mWarnings[0m    : No warnings.
+[38;5;136mNotes[0m       : listening on all interfaces

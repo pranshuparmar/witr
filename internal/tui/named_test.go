@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/table"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/pranshuparmar/witr/internal/target"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -25,10 +26,46 @@ func TestNamedProcess(t *testing.T) {
 		{PID: 51, PPID: 50, Command: "sh", Cmdline: "sh -c vite"},
 		{PID: 52, PPID: 51, Command: "node", Cmdline: "node /app/node_modules/.bin/vite"},
 	}
-	for name, want := range map[string]int{"vite": 52, "npm": 50, "nginx": 10, "NGINX": 10, "devserver": 41, "exporter": 30, "nothing-has-this-name": 0} {
+	for name, want := range map[string]int{"vite": 52, "npm": 50, "nginx": 10, "NGINX": 10, "devserver": 41, "exporter": 30, "mynginx": 30, "nothing-has-this-name": 0} {
 		pid, ok := namedProcess(list, list, name)
 		if pid != want || ok != (want != 0) {
 			t.Errorf("namedProcess(%q) = %d, %v, want %d", name, pid, ok, want)
+		}
+	}
+}
+
+// `witr -i <service>` opens on what the service runs, whatever that is called.
+func TestNamedService(t *testing.T) {
+	defer func(f func(func(string) bool) []target.Service) { services = f }(services)
+	services = func(alike func(string) bool) (out []target.Service) {
+		for _, s := range []target.Service{{Name: "web.shop", PIDs: []int{60}}, {Name: "web.gone", PIDs: []int{61}}} {
+			if alike(s.Name) {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	list := []model.Process{{PID: 1, Command: "init"}, {PID: 60, PPID: 1, Command: "gunicorn", Cmdline: "gunicorn app"}, {PID: 70, PPID: 1, Command: "queued"}}
+	for name, want := range map[string]int{"web.shop": 60, "shop": 60, "queued": 70, "web.gone": 0, "70": 0} {
+		if pid, _ := namedProcess(list, list, name); pid != want {
+			t.Errorf("namedProcess(%q) = %d, want %d", name, pid, want)
+		}
+	}
+}
+
+// The shell witr runs from isn't what "bash" means, and what's further up is
+// found by its own name only, as `witr <name>` has it.
+func TestNamedProcessLeavesOutCallers(t *testing.T) {
+	defer func(f func() (map[int]bool, map[int]bool)) { callers = f }(callers)
+	callers = func() (skip, nameOnly map[int]bool) { return map[int]bool{100: true}, map[int]bool{90: true} }
+	list := []model.Process{
+		{PID: 90, PPID: 1, Command: "tmux", Cmdline: "tmux new witr shop"},
+		{PID: 100, PPID: 90, Command: "bash", Cmdline: "bash"},
+		{PID: 200, PPID: 1, Command: "bash", Cmdline: "bash"},
+	}
+	for name, want := range map[string]int{"bash": 200, "tmux": 90, "shop": 0} {
+		if pid, _ := namedProcess(list, list, name); pid != want {
+			t.Errorf("namedProcess(%q) = %d, want %d", name, pid, want)
 		}
 	}
 }
@@ -49,7 +86,7 @@ func TestNamedContainerIsListed(t *testing.T) {
 		return out
 	}
 	list := func(m MainModel, procs ...model.Process) MainModel {
-		nm, _ := m.handleProcessList(procs)
+		nm, _ := m.handleProcessList(processListMsg{processes: procs})
 		return nm.(MainModel)
 	}
 	for _, exact := range []bool{false, true} {
@@ -80,18 +117,60 @@ func TestNamedContainerIsListed(t *testing.T) {
 	}
 }
 
-// macOS's ps calls a program by its whole path, which `witr <name>` matches
-// too, before any command line; elsewhere only the program's own name counts.
-func TestNamedProcessByPath(t *testing.T) {
-	defer func(v bool) { pathIsName = v }(pathIsName)
+// On macOS a program goes by its file's and its app's name too, but a folder
+// on its path is no name of it.
+func TestNamedProcessByProgram(t *testing.T) {
+	defer func(v bool) { programHasNames = v }(programHasNames)
 	list := []model.Process{
-		{PID: 20, PPID: 1, Command: "vim", Exe: "/usr/bin/vim", Cmdline: "vim node.md"},
-		{PID: 21, PPID: 1, Command: "npm", Exe: "/opt/homebrew/Cellar/node/25.2/bin/npm", Cmdline: "npm start"},
+		{PID: 20, PPID: 1, Command: "vim", Exe: "/usr/bin/vim", Cmdline: "vim editor.md"},
+		{PID: 21, PPID: 1, Command: "Main", Exe: "/Applications/Editor.app/Contents/MacOS/Main", Cmdline: "Main"},
+		{PID: 22, PPID: 1, Command: "copilot", Exe: "/app/node_modules/copilot", Cmdline: "/app/node_modules/copilot"},
+		{PID: 23, PPID: 1, Command: "node", Exe: "/usr/bin/node", Cmdline: "node x.js"},
 	}
-	for path, want := range map[bool]int{true: 21, false: 20} {
-		pathIsName = path
-		if pid, ok := namedProcess(list, list, "node"); !ok || pid != want {
-			t.Errorf("a path counting as a name = %v: %d, %v, want %d", path, pid, ok, want)
+	for has, want := range map[bool]int{true: 21, false: 20} {
+		programHasNames = has
+		if pid, ok := namedProcess(list, list, "editor"); !ok || pid != want {
+			t.Errorf("a program's names count = %v: %d, %v, want %d", has, pid, ok, want)
+		}
+		if pid, _ := namedProcess(list, list, "node"); pid != 23 {
+			t.Errorf("node = %d, want the process of that name", pid)
+		}
+		if pid, _ := namedProcess(list[:3], list, "node"); pid != 22 {
+			t.Errorf("node, which only one mentions = %d, want that one", pid)
+		}
+	}
+}
+
+// With --exact an app's name finds its main program, when no program is called
+// that itself, and comes before a command line that has the name.
+func TestExactMatchApp(t *testing.T) {
+	defer func(v bool) { programHasNames = v }(programHasNames)
+	list := []model.Process{
+		{PID: 20, PPID: 1, Command: "vim", Exe: "/usr/bin/vim", Cmdline: "vim editor"},
+		{PID: 21, PPID: 1, Command: "Main", Exe: "/Applications/Editor.app/Contents/MacOS/Main", Cmdline: "Main"},
+		{PID: 22, PPID: 21, Command: "tool", Exe: "/Applications/Editor.app/Contents/Resources/tool", Cmdline: "tool"},
+		{PID: 23, PPID: 1, Command: "editor", Exe: "/usr/local/bin/editor", Cmdline: "editor x"},
+	}
+	for _, tc := range []struct {
+		has  bool
+		list []model.Process
+		want []int
+	}{
+		{true, list, []int{23}},
+		{true, list[:3], []int{21}},
+		{true, list[:1], []int{20}},
+		{false, list[:3], []int{20}},
+	} {
+		programHasNames = tc.has
+		var got []int
+		matches := exactMatch(tc.list, "Editor")
+		for _, p := range tc.list {
+			if matches(p) {
+				got = append(got, p.PID)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("a program's names count = %v, among %d: %v, want %v", tc.has, len(tc.list), got, tc.want)
 		}
 	}
 }
@@ -124,6 +203,31 @@ func TestSetRowsKeepingSelection(t *testing.T) {
 		setRowsKeepingSelection(&m, tt.after, rowKey)
 		if m.Cursor() != tt.want {
 			t.Errorf("%s: cursor %d, want %d", tt.name, m.Cursor(), tt.want)
+		}
+	}
+}
+
+// A new scan of the Locks tab keeps the selected lock selected among those of
+// the same process and file, and the same one of two that are alike.
+func TestLockScanKeepsTheSelectedLock(t *testing.T) {
+	scan := func(rows ...string) lockListMsg {
+		var msg lockListMsg
+		for _, r := range rows {
+			f := strings.Fields(r)
+			msg.locks = append(msg.locks, &model.LockedFile{PID: 7, Process: "db", Path: f[0], Type: f[1], Mode: f[2]})
+		}
+		return msg
+	}
+	before := []string{"/a FLOCK W", "/a POSIX R", "/a POSIX W", "/b POSIX W", "/b POSIX W"}
+	for i, lock := range before {
+		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+		m.activeTab = tabLocks
+		m, _ = step(t, m, scan(before...))
+		m = pressArrow(t, m, tea.KeyDown, i)
+		m, _ = step(t, m, scan(append([]string{"/a FLOCK R"}, before...)...))
+		row := m.lockTable.SelectedRow()
+		if got := strings.Join([]string{row[4], row[2], row[3]}, " "); m.lockTable.Cursor() != i+1 || got != lock {
+			t.Errorf("row %d (%s): row %d (%s) is selected after a scan with a new first row", i, lock, m.lockTable.Cursor(), got)
 		}
 	}
 }

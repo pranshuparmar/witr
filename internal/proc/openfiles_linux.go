@@ -17,8 +17,8 @@ import (
 // /dev/null, /memfd) are dropped — they're virtually never what a user is
 // searching for and dominate the raw count.
 //
-// Type is set to "OPEN" and Mode is derived from /proc/<pid>/fdinfo flags
-// when readable; missing fdinfo just leaves Mode empty. The program a process
+// Type is set to "OPEN" and Mode is how the file was opened (fdMode), empty
+// when that can't be read. The program a process
 // runs is listed too, with no mode, as lsof lists it on macOS: it's the
 // file a "Text file busy" error is about.
 func ListAllOpenFiles() []*model.LockedFile {
@@ -50,7 +50,8 @@ func ListAllOpenFiles() []*model.LockedFile {
 		}
 
 		for _, fd := range entries {
-			target, err := os.Readlink(fdDir + "/" + fd.Name())
+			link := fdDir + "/" + fd.Name()
+			target, err := os.Readlink(link)
 			if err != nil {
 				continue
 			}
@@ -62,7 +63,7 @@ func ListAllOpenFiles() []*model.LockedFile {
 				Process: lockProcessName(pid, commCache),
 				Path:    target,
 				Type:    "OPEN",
-				Mode:    fdMode(pid, fd.Name()),
+				Mode:    fdMode(pid, fd.Name(), link),
 			})
 		}
 	}
@@ -88,9 +89,35 @@ func isInterestingFile(target string) bool {
 	return false
 }
 
-// fdMode reads /proc/<pid>/fdinfo/<fd> for the O_ACCMODE flag bits and
-// returns "R", "W", or "RW". Returns "" if the file isn't readable.
-func fdMode(pid int, fd string) string {
+// fdMode returns how pid has the file open: "R", "W" or "RW", or "" when that
+// can't be read. link is its /proc/<pid>/fd entry.
+func fdMode(pid int, fd, link string) string {
+	if info, err := os.Lstat(link); err == nil {
+		if mode := linkMode(info.Mode().Perm()); mode != "" {
+			return mode
+		}
+	}
+	return fdinfoMode(pid, fd)
+}
+
+// linkMode reads the mode from the permissions of a /proc/<pid>/fd entry: the
+// kernel gives its owner r for a file open for reading, w for writing, and x.
+// Any others, such as none at all for a file opened with O_PATH, say nothing.
+func linkMode(perm os.FileMode) string {
+	switch perm {
+	case 0o500:
+		return "R"
+	case 0o300:
+		return "W"
+	case 0o700:
+		return "RW"
+	}
+	return ""
+}
+
+// fdinfoMode reads it from the flags in /proc/<pid>/fdinfo/<fd>, several times
+// slower than the entry's permissions.
+func fdinfoMode(pid int, fd string) string {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/fdinfo/%s", pid, fd))
 	if err != nil {
 		return ""

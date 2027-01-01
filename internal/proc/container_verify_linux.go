@@ -20,11 +20,11 @@ func PIDBelongsToContainer(pid int, containerID string) bool {
 	if pid <= 0 || containerID == "" {
 		return false
 	}
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	cgroup, err := ReadCgroup(pid)
 	if err != nil {
 		return false
 	}
-	return cgroupHasContainer(string(data), containerID) || belowConmonOf(pid, containerID)
+	return cgroupHasContainer(cgroup, containerID) || belowConmonOf(pid, containerID)
 }
 
 // belowConmonOf reports whether one of pid's ancestors is the Podman conmon

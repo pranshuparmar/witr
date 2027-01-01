@@ -1,0 +1,12 @@
+[38;5;67mTarget[0m      : 19344
+
+[38;5;67mNot Running[0m : [1mconvert-im6.q16 [crashed][0m
+[38;5;67mUser[0m        : deploy
+[38;5;67mCommand[0m     : convert scan-0412.tiff -resize 1600x scan-0412.webp
+[38;5;67mRan Under[0m   : session-198.scope
+[38;5;134mEnded[0m       : 1 day ago (Tue 2026-12-22 08:50:49 +00:00)
+
+[38;5;134mWhy It Isn't Running[0m :
+  convert-im6.q16 (pid 19344) [1mcrashed with SIGSEGV[0m
+
+[38;5;31mCrash Log[0m   : /var/crash/_usr_bin_convert-im6.q16.1000.crash

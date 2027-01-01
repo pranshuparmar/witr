@@ -9,7 +9,7 @@
 // data-i18n-html or data-i18n-attr, and the tutorial's text in
 // docs/js/tutorial.js. Each language is docs/locales/<code>.json:
 //
-//   { "language": "ja", "readme": "i18n/README.ja.md#2-…", "strings": { "<English>": "<translation>" } }
+//   { "language": "ja", "readme": "i18n/README.ja.md#インストール", "strings": { "<English>": "<translation>" } }
 //
 // Errors (exit 1): a file that isn't valid or names another language, an empty
 // translation, one whose {placeholders}, HTML tags or <code> commands differ

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -83,7 +84,7 @@ func TestTreeMessagePopulatesViewport(t *testing.T) {
 		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, {PID: 42, Command: "x"}},
 		Children: []model.Process{{PID: 100, Command: "child"}},
 	}
-	m, _ = step(t, m, treeMsg(res))
+	m, _ = step(t, m, treeMsg{Result: res})
 
 	// handleTree -> updateTreeViewport -> renderTreeContent: ancestry then child.
 	if want := []int{1, 42, 100}; !equalInts(m.treePIDs, want) {
@@ -106,10 +107,10 @@ func TestEmptyListDropsTheTree(t *testing.T) {
 	}
 	for name, msgs := range empty {
 		m := listWith(t, model.Process{PID: 42, Command: "x"})
-		m, _ = step(t, m, treeMsg(model.Result{
+		m, _ = step(t, m, treeMsg{Result: model.Result{
 			Process:  model.Process{PID: 42, Command: "x"},
 			Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 42, PPID: 1, Command: "x"}},
-		}))
+		}})
 		if len(m.treePIDs) == 0 {
 			t.Fatalf("%s: precondition: the tree should list PIDs", name)
 		}
@@ -143,7 +144,7 @@ func TestTreeShowsExitedParent(t *testing.T) {
 		Process:  model.Process{PID: 42, Command: "x", ParentExited: true},
 		Ancestry: []model.Process{{PID: 1, Command: "systemd"}, {PID: 42, PPID: 1, Command: "x", ParentExited: true}},
 	}
-	m, _ = step(t, m, treeMsg(res))
+	m, _ = step(t, m, treeMsg{Result: res})
 
 	if !strings.Contains(m.treeViewport.View(), "? (original parent exited)") {
 		t.Errorf("tree should mark the exited parent:\n%s", m.treeViewport.View())
@@ -164,7 +165,7 @@ func TestDebounceMessageFetchesSelection(t *testing.T) {
 	m.filterProcesses()
 	m.selectionID = 7 // the debounce must carry the live selection id to fire
 
-	_, cmd := step(t, m, debounceMsg{id: 7, pid: 42})
+	_, cmd := step(t, m, debounceMsg{id: 7})
 	if cmd == nil {
 		t.Error("a debounce matching the current selection should fetch the tree")
 	}
@@ -175,12 +176,12 @@ func TestDebounceMessageFetchesSelection(t *testing.T) {
 // nothing; it used to index the previous tree's rows into the cleared PIDs.
 func TestTreeClickAfterAnEmptyTree(t *testing.T) {
 	m := listWith(t, model.Process{PID: 42, Command: "x"}, model.Process{PID: 0, Command: "kernel"})
-	m, _ = step(t, m, treeMsg(model.Result{
+	m, _ = step(t, m, treeMsg{Result: model.Result{
 		Process:  model.Process{PID: 42, Command: "x"},
 		Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 7, Command: "sh"}, {PID: 42, Command: "x"}},
-	}))
+	}})
 	m, _ = step(t, m, tea.KeyPressMsg{Code: tea.KeyDown}) // the kernel
-	m, _ = step(t, m, treeMsg(model.Result{Process: model.Process{PID: 0, Command: "kernel"}}))
+	m, _ = step(t, m, treeMsg{Result: model.Result{Process: model.Process{PID: 0, Command: "kernel"}}})
 	if len(m.treeRows) != 0 || len(m.treePIDs) != 0 {
 		t.Errorf("the kernel's tree maps rows %v to PIDs %v, want none", m.treeRows, m.treePIDs)
 	}
@@ -208,7 +209,7 @@ func TestTreeLinesAreCutNotWrapped(t *testing.T) {
 	m.processes = []model.Process{{PID: 42, Command: "x"}}
 	m.filterProcesses()
 	m.table.SetCursor(0)
-	m, _ = step(t, m, treeMsg(model.Result{
+	m, _ = step(t, m, treeMsg{Result: model.Result{
 		Process: model.Process{PID: 42, Command: "x", Cmdline: "/usr/bin/x " + strings.Repeat("--a-long-option ", 6)},
 		Ancestry: []model.Process{
 			{PID: 1, Command: "launchd"},
@@ -216,7 +217,7 @@ func TestTreeLinesAreCutNotWrapped(t *testing.T) {
 			{PID: 42, Command: "x"},
 		},
 		Children: []model.Process{{PID: 77, Command: "kid"}},
-	}))
+	}})
 
 	width := m.treeViewport.Width()
 	lines := strings.Split(m.treeViewport.GetContent(), "\n")
@@ -253,11 +254,11 @@ func TestTreeClickOnlyOnDrawnLines(t *testing.T) {
 	for i := range 12 {
 		kids = append(kids, model.Process{PID: 100 + i, PPID: 42, Command: "kid"})
 	}
-	m, _ = step(t, m, treeMsg(model.Result{
+	m, _ = step(t, m, treeMsg{Result: model.Result{
 		Process:  model.Process{PID: 42, Command: "x", Cmdline: "/usr/bin/x --serve"},
 		Ancestry: []model.Process{{PID: 1, Command: "init"}, {PID: 42, PPID: 1, Command: "x"}},
 		Children: kids,
-	}))
+	}})
 	if len(m.treeRows) <= m.treeViewport.Height() {
 		t.Fatalf("setup: the tree's %d lines fit the %d-line pane", len(m.treeRows), m.treeViewport.Height())
 	}
@@ -282,7 +283,7 @@ func treeModel(t *testing.T, height int, res model.Result) MainModel {
 	m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: height})
 	m.processes = []model.Process{res.Process}
 	m.filterProcesses()
-	m, _ = step(t, m, treeMsg(res))
+	m, _ = step(t, m, treeMsg{Result: res})
 	m.listFocus = focusSide
 	return m
 }
@@ -351,7 +352,7 @@ func TestTreeHighlightStaysInView(t *testing.T) {
 	other[2].Cmdline = strings.Repeat("--flag=value ", 200)
 	m.processes = []model.Process{other[2]}
 	m.filterProcesses()
-	if m, _ = step(t, m, treeMsg(model.Result{Process: other[2], Ancestry: other})); m.treeViewport.YOffset() != 0 {
+	if m, _ = step(t, m, treeMsg{Result: model.Result{Process: other[2], Ancestry: other}}); m.treeViewport.YOffset() != 0 {
 		t.Errorf("a new tree opened at line %d, want 0", m.treeViewport.YOffset())
 	}
 }
@@ -442,5 +443,154 @@ func TestTreePaneShowsTheSource(t *testing.T) {
 				t.Errorf("source %q: a click on pid %d (screen row %d) selected %d, want %d", source.Name, pid, y, got.treeCursor, i)
 			}
 		}
+	}
+}
+
+// A tree read for an earlier selection doesn't replace a later one's, though
+// both are of the same PID: the process can have become another program.
+func TestOlderTreeIsDropped(t *testing.T) {
+	p := model.Process{PID: 5, PPID: 1, Command: "sh"}
+	m := listWith(t, p)
+	first := m.selectionID
+	tree := func(id int, name string) treeMsg {
+		named := p
+		named.Command = name
+		return treeMsg{id: id, Result: model.Result{Process: named, Ancestry: []model.Process{{PID: 1, Command: "init"}, named}}}
+	}
+	m.tree.since = time.Now().Add(-maxRefreshInterval) // the read hangs
+	m, _ = step(t, m, []model.Process{p})
+	if m.selectionID == first {
+		t.Fatal("a refresh should read the tree again")
+	}
+	m, _ = step(t, m, tree(m.selectionID, "web"))
+	m, _ = step(t, m, tree(first, "sh"))
+	if v := ansi.Strip(m.render()); !strings.Contains(v, "web (pid 5)") {
+		t.Errorf("the older tree is shown:\n%s", v)
+	}
+	m, _ = step(t, m, tree(m.selectionID, "db"))
+	if v := ansi.Strip(m.render()); !strings.Contains(v, "db (pid 5)") {
+		t.Errorf("the newest tree isn't shown:\n%s", v)
+	}
+}
+
+// A refresh reads the selected process's tree again only while the pane shows
+// it, and only when it's old or the list says that it changed.
+func TestTreeIsReadWhenNeeded(t *testing.T) {
+	at := time.Now().Add(-time.Hour)
+	list := []model.Process{
+		{PID: 5, PPID: 3, Command: "web", Cmdline: "web -p 80", StartedAt: at, MemoryRSS: 9},
+		{PID: 3, PPID: 1, Command: "sh", StartedAt: at},
+		{PID: 1, Command: "init", StartedAt: at},
+		{PID: 6, PPID: 5, Command: "worker", StartedAt: at},
+		{PID: 7, PPID: 1, Command: "other", StartedAt: at},
+	}
+	set := func(i int, f func(*model.Process)) func(*MainModel, *[]model.Process) {
+		return func(_ *MainModel, ps *[]model.Process) { f(&(*ps)[i]) }
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*MainModel, *[]model.Process)
+		read   bool
+	}{
+		{"nothing changed", func(*MainModel, *[]model.Process) {}, false},
+		{"it uses more memory", set(0, func(p *model.Process) { p.MemoryRSS, p.CPUPercent = 90, 50 }), false},
+		{"the boot time moved", func(_ *MainModel, ps *[]model.Process) {
+			for i := range *ps {
+				(*ps)[i].StartedAt = at.Add(time.Second)
+			}
+		}, false},
+		{"another process changed", set(4, func(p *model.Process) { p.Command = "new" }), false},
+		{"its command line changed", set(0, func(p *model.Process) { p.Cmdline = "web -p 81" }), true},
+		{"another process has its PID", set(0, func(p *model.Process) { p.StartedAt = at.Add(time.Minute) }), true},
+		{"it has another parent", set(0, func(p *model.Process) { p.PPID = 1 }), true},
+		{"its grandparent changed", set(1, func(p *model.Process) { p.PPID = 7 }), true},
+		{"its parent became another program", set(1, func(p *model.Process) { p.Command = "bash" }), true},
+		{"a child exited", func(_ *MainModel, ps *[]model.Process) { *ps = slices.Delete(*ps, 3, 4) }, true},
+		{"a child came", func(_ *MainModel, ps *[]model.Process) {
+			*ps = append(*ps, model.Process{PID: 8, PPID: 5, Command: "worker", StartedAt: at})
+		}, true},
+		{"the tree is old", func(m *MainModel, _ *[]model.Process) { m.tree.shown = time.Now().Add(-treeEvery) }, true},
+		{"the tree is old, on another tab", func(m *MainModel, _ *[]model.Process) {
+			m.tree.shown = time.Now().Add(-treeEvery)
+			m.showTab(tabDown)
+		}, false},
+		{"the tree is old, behind a detail view", func(m *MainModel, _ *[]model.Process) {
+			m.tree.shown = time.Now().Add(-treeEvery)
+			m.openDetail(nil)
+		}, false},
+	} {
+		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+		m, cmd := step(t, m, slices.Clone(list))
+		if pid, _ := m.selectedPID(); pid != 5 || cmd == nil {
+			t.Fatalf("%s: the first list selected %d, read a tree %v; want 5, true", tc.name, pid, cmd != nil)
+		}
+		if _, cmd = step(t, m, slices.Clone(list)); cmd != nil {
+			t.Errorf("%s: a second read started while the first runs", tc.name)
+		}
+		m, _ = step(t, m, treeMsg{id: m.tree.id, read: m.tree.since, Result: model.Result{Process: list[0], Ancestry: []model.Process{list[2], list[1], list[0]}}})
+		next := slices.Clone(list)
+		tc.change(&m, &next)
+		if _, cmd = step(t, m, next); (cmd != nil) != tc.read {
+			t.Errorf("%s: read again %v, want %v", tc.name, cmd != nil, tc.read)
+		}
+	}
+}
+
+// Whatever kept the tree from being read, the pane doesn't stay on it: it's
+// read when its tab shows, and again after a read that failed, never came
+// back, or came back while another process was selected.
+func TestTreeIsReadAgain(t *testing.T) {
+	list := []model.Process{{PID: 5, Command: "web", MemoryRSS: 9}, {PID: 6, Command: "db"}}
+	start := func() MainModel {
+		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+		m, _ = step(t, m, slices.Clone(list))
+		return m
+	}
+	tree := func(m MainModel, p model.Process, read time.Time) treeMsg {
+		return treeMsg{id: m.tree.id, read: read, Result: model.Result{Process: p, Ancestry: []model.Process{p}}}
+	}
+
+	// Opened on another tab, the tree hasn't been read when its own shows.
+	hidden := func() MainModel {
+		m, _ := step(t, InitialModel("test"), tea.WindowSizeMsg{Width: 160, Height: 40})
+		m.showTab(tabDown)
+		m, cmd := step(t, m, slices.Clone(list))
+		if cmd != nil || !m.treeStale() {
+			t.Fatal("a tree is read behind another tab")
+		}
+		return m
+	}
+	for name, show := range map[string]func(MainModel) (MainModel, tea.Cmd){
+		"its key":   func(m MainModel) (MainModel, tea.Cmd) { return step(t, m, press("1")) },
+		"its click": func(m MainModel) (MainModel, tea.Cmd) { return step(t, m, click(10, 1)) },
+		"the title": func(m MainModel) (MainModel, tea.Cmd) { return step(t, m, click(3, 1)) },
+		"its key in a detail view": func(m MainModel) (MainModel, tea.Cmd) {
+			m.openDetail(nil)
+			return step(t, m, press("1"))
+		},
+	} {
+		if m, cmd := show(hidden()); m.activeTab != tabProcesses || m.tree.pid != 5 || cmd == nil {
+			t.Errorf("%s shows tab %d and reads the tree of %d, want %d and 5", name, m.activeTab, m.tree.pid, tabProcesses)
+		}
+	}
+
+	m := start()
+	m, _ = step(t, m, tree(m, list[0], time.Time{}))
+	if _, cmd := step(t, m, slices.Clone(list)); cmd == nil {
+		t.Error("not read again after a read that failed")
+	}
+
+	m = start()
+	m.tree.since = time.Now().Add(-maxRefreshInterval)
+	if _, cmd := step(t, m, slices.Clone(list)); cmd == nil {
+		t.Error("not read again when the read before never came back")
+	}
+
+	// Down and up again, the first process's tree arriving in between.
+	m = pressArrow(t, start(), tea.KeyDown, 1)
+	m, _ = step(t, m, tree(m, list[0], m.tree.since))
+	m = pressArrow(t, m, tea.KeyUp, 1)
+	if _, cmd := step(t, m, debounceMsg{id: m.selectionID}); !m.treeStale() || cmd == nil {
+		t.Errorf("loading %v, read again %v; want both", m.treeStale(), cmd != nil)
 	}
 }

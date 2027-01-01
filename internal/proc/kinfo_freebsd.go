@@ -23,6 +23,9 @@ const (
 	kiProcSize = 1088
 	kiPIDOff   = 72
 	kiPPIDOff  = 76
+	kiUIDOff   = 168 // ki_uid, the effective user
+	kiLoginOff = 420
+	kiLoginLen = 18 // LOGNAMELEN + 1
 	kiCommOff  = 447
 	kiCommLen  = 20 // COMMLEN + 1
 	kiJIDOff   = 592
@@ -89,7 +92,35 @@ func kernelNames() (map[int]string, error) {
 }
 
 func parseKinfoProcNames(buf []byte) (map[int]string, error) {
-	names := make(map[int]string, len(buf)/kiProcSize)
+	table, err := parseKinfoProcs(buf)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int]string, len(table))
+	for _, p := range table {
+		names[p.pid] = p.comm
+	}
+	return names, nil
+}
+
+// tableEntry is a process as kern.proc.proc lists it.
+type tableEntry struct {
+	pid, ppid int
+	uid       uint32
+	comm      string
+}
+
+// kernelTable lists every process this user can see.
+func kernelTable() ([]tableEntry, error) {
+	buf, err := sysctlTable("kern.proc.proc")
+	if err != nil {
+		return nil, err
+	}
+	return parseKinfoProcs(buf)
+}
+
+func parseKinfoProcs(buf []byte) ([]tableEntry, error) {
+	table := make([]tableEntry, 0, len(buf)/kiProcSize)
 	for len(buf) > 0 {
 		if len(buf) < kiProcSize {
 			return nil, fmt.Errorf("kern.proc.proc: %d bytes left over", len(buf))
@@ -99,9 +130,13 @@ func parseKinfoProcNames(buf []byte) (map[int]string, error) {
 		}
 		rec := buf[:kiProcSize]
 		buf = buf[kiProcSize:]
-		names[readInt32(rec, kiPIDOff)] = nulTerminated(rec[kiCommOff : kiCommOff+kiCommLen])
+		table = append(table, tableEntry{
+			pid: readInt32(rec, kiPIDOff), ppid: readInt32(rec, kiPPIDOff),
+			uid:  binary.NativeEndian.Uint32(rec[kiUIDOff:]),
+			comm: nulTerminated(rec[kiCommOff : kiCommOff+kiCommLen]),
+		})
 	}
-	return names, nil
+	return table, nil
 }
 
 // kernelName returns one process's name (ki_comm) from kern.proc.pid.

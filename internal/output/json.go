@@ -3,6 +3,7 @@ package output
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -56,18 +57,80 @@ func jsonEscaped(r rune) bool {
 }
 
 func ToJSON(r model.Result) (string, error) {
-	return MarshalJSON(r)
+	return MarshalJSON(reportDocument{SchemaURL("report"), listed(r)})
 }
 
-type shortProcess struct {
-	PID          int
-	Command      string
-	PPID         int           `json:",omitempty"`
-	ParentExited bool          `json:",omitempty"`
-	Target       *model.Target `json:",omitempty"` // on the main command's process, the target it answers
+// listed is r as the full report prints it: a list or map that is always
+// there but has nothing in it is [] or {}, never null, which a script would
+// have to tell apart. r itself, which the caller may still use, stays as it
+// is.
+func listed(r model.Result) model.Result {
+	r.Process = listedProcess(r.Process)
+	r.Ancestry = listedProcesses(r.Ancestry)
+	if len(r.Children) > 0 {
+		r.Children = listedProcesses(r.Children)
+	}
+	r.Warnings = nonNil(r.Warnings)
+	r.NotRunning = listedEndings(r.NotRunning)
+	if r.LastExit != nil {
+		r.LastExit = &listedEndings([]model.Ending{*r.LastExit})[0]
+	}
+	if r.Source.Details == nil {
+		r.Source.Details = map[string]string{}
+	}
+	if r.FileContext != nil {
+		files := *r.FileContext
+		files.LockedFiles = nonNil(files.LockedFiles)
+		r.FileContext = &files
+	}
+	return r
+}
 
-	// On the main command's process, the other matches that belong to it.
-	AlsoMatched []model.ProcessMatch `json:",omitempty"`
+func listedProcess(p model.Process) model.Process {
+	p.Sockets = nonNil(p.Sockets)
+	return p
+}
+
+func listedProcesses(ps []model.Process) []model.Process {
+	out := make([]model.Process, len(ps))
+	for i, p := range ps {
+		out[i] = listedProcess(p)
+	}
+	return out
+}
+
+func listedEndings(ends []model.Ending) []model.Ending {
+	out := slices.Clone(ends)
+	for i := range out {
+		out[i].Chain = nonNil(out[i].Chain)
+	}
+	return out
+}
+
+// shortProcess is a process of a chain, or one that another started, with
+// only what tells it apart.
+type shortProcess struct {
+	PID     int
+	Command string // its name
+	// PPID, ParentExited and SessionLeader are there where the process that
+	// started this one has exited. PPID is then the parent it has now, on
+	// Windows still the PID of the one that exited.
+	PPID          int  `json:",omitempty"`
+	ParentExited  bool `json:",omitempty"` // the process that started this one has exited
+	SessionLeader int  `json:",omitempty"` // the PID of its session's leader, when that is the process above it
+}
+
+// matched is how the main command's target matched the process, which every
+// view's JSON has.
+type matched struct {
+	AlsoMatched     []model.ProcessMatch `json:",omitempty"` // the other processes that the target matched, which belong to the same program
+	MatchedBy       string               `json:",omitempty"` // how a name that was looked up fits the process, in the full report's words
+	MatchedArgument string               `json:",omitempty"` // the argument on its command line that the name fits
+	NearMatches     []model.NearMatch    `json:",omitempty"` // the programs that the name fits less closely
+}
+
+func matchedOf(r model.Result) matched {
+	return matched{r.AlsoMatched, r.MatchedBy, r.MatchedArgument, r.NearMatches}
 }
 
 // toShort trims a process to the fields short and tree JSON carry, keeping
@@ -75,20 +138,23 @@ type shortProcess struct {
 func toShort(p model.Process) shortProcess {
 	s := shortProcess{PID: p.PID, Command: p.Command}
 	if p.ParentExited {
-		s.PPID, s.ParentExited = p.PPID, true
+		s.PPID, s.ParentExited, s.SessionLeader = p.PPID, true, p.SessionLeader
 	}
 	return s
 }
 
-// ToShortJSON is the main command's --short --json: the chain, with the
-// process itself naming the target it answers, so an entry of several
-// targets' list stands on its own.
+// ToShortJSON is the main command's --short --json: the chain, in an object
+// that says what it answers.
 func ToShortJSON(r model.Result) (string, error) {
-	v := shortValue(r)
-	if n := len(v); n > 0 {
-		v[n-1].Target, v[n-1].AlsoMatched = targetOf(r), r.AlsoMatched
-	}
-	return MarshalJSON(v)
+	return MarshalJSON(shortDocument{SchemaURL("short"), shortResult{targetOf(r), shortValue(r), matchedOf(r)}})
+}
+
+// shortResult is a process as the chain that led to it.
+type shortResult struct {
+	Target   *model.Target  `json:",omitempty"` // what was looked up
+	Ancestry []shortProcess // the chain that led to the process, from the top; the process itself is last
+
+	matched
 }
 
 // targetOf is the target a main-command result answers, or nil. witr all's
@@ -111,16 +177,17 @@ func shortValue(r model.Result) []shortProcess {
 
 func ToTreeJSON(r model.Result) (string, error) {
 	v := treeValue(r)
-	v.Target, v.AlsoMatched = targetOf(r), r.AlsoMatched
-	return MarshalJSON(v)
+	v.Target, v.matched = targetOf(r), matchedOf(r)
+	return MarshalJSON(treeDocument{SchemaURL("tree"), v})
 }
 
+// treeResult is a process with the chain that led to it and its children.
 type treeResult struct {
-	Target   *model.Target `json:",omitempty"`
-	Ancestry []shortProcess
-	Children []shortProcess `json:",omitempty"`
+	Target   *model.Target  `json:",omitempty"` // what was looked up
+	Ancestry []shortProcess // the chain that led to the process, from the top; the process itself is last
+	Children []shortProcess `json:",omitempty"` // the processes whose parent it is now, adopted ones included
 
-	AlsoMatched []model.ProcessMatch `json:",omitempty"`
+	matched
 }
 
 func treeValue(r model.Result) treeResult {
@@ -143,19 +210,20 @@ func treeValue(r model.Result) treeResult {
 
 func ToWarningsJSON(r model.Result) (string, error) {
 	v := warningsValue(r)
-	v.Target, v.AlsoMatched = targetOf(r), r.AlsoMatched
-	return MarshalJSON(v)
+	v.Target, v.matched = targetOf(r), matchedOf(r)
+	return MarshalJSON(warningsDocument{SchemaURL("warnings"), v})
 }
 
+// warningResult is a process and what stands out about it.
 type warningResult struct {
-	Target   *model.Target `json:",omitempty"`
+	Target   *model.Target `json:",omitempty"` // what was looked up
 	PID      int
-	Process  string
-	Command  string
-	Warnings []string
-	Notes    []string `json:",omitempty"`
+	Process  string   // its name
+	Command  string   // its command line
+	Warnings []string // what stands out about it
+	Notes    []string `json:",omitempty"` // facts worth knowing that are normal for many processes
 
-	AlsoMatched []model.ProcessMatch `json:",omitempty"`
+	matched
 }
 
 func warningsValue(r model.Result) warningResult {
@@ -172,34 +240,30 @@ func warningsValue(r model.Result) warningResult {
 		cmdLine = r.Process.Command
 	}
 
-	warnings := r.Warnings
-	if warnings == nil {
-		warnings = []string{}
-	}
-
 	return warningResult{
 		PID:      r.Process.PID,
 		Process:  procName,
 		Command:  cmdLine,
-		Warnings: warnings,
+		Warnings: nonNil(r.Warnings),
 		Notes:    r.Notes,
 	}
 }
 
 func ToEnvJSON(r model.Result) (string, error) {
 	v := envValue(r)
-	v.Target, v.AlsoMatched = targetOf(r), r.AlsoMatched
-	return MarshalJSON(v)
+	v.Target, v.matched = targetOf(r), matchedOf(r)
+	return MarshalJSON(envDocument{SchemaURL("env"), v})
 }
 
+// envResult is a process and its environment variables.
 type envResult struct {
-	Target  *model.Target `json:",omitempty"`
+	Target  *model.Target `json:",omitempty"` // what was looked up
 	PID     int
-	Process string
-	Command string
-	Env     []string
+	Process string   // its name
+	Command string   // its command line
+	Env     []string // its environment variables, each as "NAME=value"
 
-	AlsoMatched []model.ProcessMatch `json:",omitempty"`
+	matched
 }
 
 func envValue(r model.Result) envResult {
@@ -215,6 +279,6 @@ func envValue(r model.Result) envResult {
 		PID:     r.Process.PID,
 		Process: procName,
 		Command: r.Process.Cmdline,
-		Env:     r.Process.Env,
+		Env:     nonNil(r.Process.Env),
 	}
 }

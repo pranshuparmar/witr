@@ -1,16 +1,16 @@
-[94mTarget[0m      : unattended-upgr
+[38;5;67mTarget[0m      : unattended-upgr
 
-[94mProcess[0m     : [92munattended-upgr[0m ([90mpid 33871[0m)
-[94mUser[0m        : root
-[94mCommand[0m     : /usr/bin/python3 /usr/bin/unattended-upgrade --download-only
-[95mStarted[0m     : 4 min ago (Wed 2026-12-23 10:48:49 +00:00)
+[38;5;67mProcess[0m     : [1munattended-upgr[0m (pid 33871)
+[38;5;67mUser[0m        : root
+[38;5;67mCommand[0m     : /usr/bin/python3 /usr/bin/unattended-upgrade --download-only
+[38;5;134mStarted[0m     : 4 min ago (Wed 2026-12-23 10:48:49 +00:00)
 
-[95mWhy It Exists[0m :
-  systemd[0m ([90mpid 1[0m) [95m→[0m [92munattended-upgr[0m ([90mpid 33871[0m)
+[38;5;134mWhy It Exists[0m :
+  systemd[0m (pid 1) [38;5;134m→[0m [1munattended-upgr[0m (pid 33871)
 
-[96mSource[0m      : apt-daily-upgrade.service (systemd)
-[96mDescription[0m : Daily apt upgrade and clean activities
-[96mUnit File[0m   : /lib/systemd/system/apt-daily-upgrade.service
-[96mLogs[0m        : journalctl -u apt-daily-upgrade.service
+[38;5;31mSource[0m      : apt-daily-upgrade.service (systemd)
+[38;5;31mDescription[0m : Daily apt upgrade and clean activities
+[38;5;31mUnit File[0m   : /lib/systemd/system/apt-daily-upgrade.service
+[38;5;31mLogs[0m        : journalctl -u apt-daily-upgrade.service
 
-[93mNotes[0m       : running as root
+[38;5;136mNotes[0m       : running as root

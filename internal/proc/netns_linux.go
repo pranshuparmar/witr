@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"maps"
 	"os"
 	"strconv"
 	"sync"
@@ -35,9 +36,21 @@ var networkOf = func(pid int) uint64 {
 
 // inOwnNetwork reports whether pid is in another network than witr, and which.
 func inOwnNetwork(pid int) (uint64, bool) {
-	id, here := networkOf(pid), networkOf(os.Getpid())
+	return apartFrom(witrsNetwork(), pid)
+}
+
+// apartFrom is inOwnNetwork where the network witr is in is already known.
+func apartFrom(here uint64, pid int) (uint64, bool) {
+	id := networkOf(pid)
 	return id, id != 0 && here != 0 && id != here
 }
+
+// witrsNetwork is the network witr is in.
+func witrsNetwork() uint64 {
+	return ownNetwork.Get(struct{}{}, func() uint64 { return networkOf(os.Getpid()) })
+}
+
+var ownNetwork batch.Memo[struct{}, uint64]
 
 // networkSockets keeps the sockets of other networks, by networkOf's ID, as
 // socketCache keeps those of witr's.
@@ -55,10 +68,11 @@ type networkTable struct {
 func socketsIn(id uint64, pid int) map[string]model.Socket {
 	networkSocketsMu.Lock()
 	defer networkSocketsMu.Unlock()
-	if t, ok := networkSockets[id]; ok && batch.Fresh(time.Since(t.at), socketCacheTTL) {
+	if t, ok := networkSockets[id]; ok && batch.Fresh(t.at, socketCacheTTL) {
 		return t.sockets
 	}
 	sockets, _ := readSockets("/proc/" + strconv.Itoa(pid) + "/net")
+	maps.DeleteFunc(networkSockets, func(_ uint64, t networkTable) bool { return !batch.Fresh(t.at, socketCacheTTL) })
 	networkSockets[id] = networkTable{sockets, time.Now()}
 	return sockets
 }
@@ -107,8 +121,9 @@ func ownNetworkPorts(wanted func(model.Socket) bool) []model.OpenPort {
 	pids := processIDs()
 	sockets, uids := make(map[string]model.Socket), make(map[string]uint32)
 	seen := map[uint64]bool{}
+	here := witrsNetwork()
 	for _, pid := range pids {
-		id, own := inOwnNetwork(pid)
+		id, own := apartFrom(here, pid)
 		if !own || seen[id] {
 			continue
 		}

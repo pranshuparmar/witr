@@ -11,10 +11,11 @@ import (
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
-// Cached results of ListOpenPorts to avoid running lsof multiple times during
+// Cached results of ListOpenPorts to avoid reading every process's sockets again during
 // an ancestry walk (typically 5-10 ReadProcess calls within milliseconds).
 var (
 	openPortsCache     []model.OpenPort
+	openPortsCacheErr  error // why the last listing failed, or may lack some
 	openPortsCacheTime time.Time
 	openPortsCacheMu   sync.Mutex
 	openPortsCacheTTL  = 2 * time.Second
@@ -24,20 +25,24 @@ func listOpenPortsCached() []model.OpenPort {
 	openPortsCacheMu.Lock()
 	defer openPortsCacheMu.Unlock()
 
-	if openPortsCache != nil && batch.Fresh(time.Since(openPortsCacheTime), openPortsCacheTTL) {
+	if !openPortsCacheTime.IsZero() && batch.Fresh(openPortsCacheTime, openPortsCacheTTL) {
 		return openPortsCache
 	}
-	ports, err := ListOpenPorts()
-	if err != nil {
-		return nil
-	}
-	openPortsCache = ports
+	openPortsCache, openPortsCacheErr = ListOpenPorts()
 	openPortsCacheTime = time.Now()
-	return ports
+	return openPortsCache
+}
+
+// SocketsUnread is why the processes read last may lack sockets, whichever of
+// them it's asked about; nil when they don't.
+func SocketsUnread(int) error {
+	openPortsCacheMu.Lock()
+	defer openPortsCacheMu.Unlock()
+	return openPortsCacheErr
 }
 
 // socketsForPID returns every IP socket owned by a PID, including non-listening
-// sockets. Backed by `lsof -i -P -n` via ListOpenPorts.
+// sockets.
 func socketsForPID(pid int) []model.Socket {
 	all := listOpenPortsCached()
 	var sockets []model.Socket

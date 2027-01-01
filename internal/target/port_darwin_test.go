@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -59,52 +60,61 @@ func TestHiddenPortError(t *testing.T) {
 	}
 }
 
+// held is one socket of a process, listening when remote is 0.
+func held(pid int, id, protocol, address string, port, remote int) procpkg.HeldSocket {
+	s := procpkg.HeldSocket{OpenPort: model.OpenPort{PID: pid, Protocol: protocol, Address: address, Port: port, RemotePort: remote, State: "OPEN"}, ID: id}
+	if protocol == "TCP" {
+		s.State = "LISTEN"
+		if remote > 0 {
+			s.State = "ESTABLISHED"
+		}
+	}
+	return s
+}
+
 // A socket connected to the port on another machine (a client of :443, over
 // QUIC or TCP) doesn't own it; one whose local end is the port does,
-// connected or not.
-func TestAddLocalHolders(t *testing.T) {
-	out := "p547\nf12\nd0xa1\nn*:5353\nf13\nd0xa2\nn[::]:5353\n" +
-		"p1172\nf40\nd0xb1\nn[2401:4900::7c48]:51550->[2607:6bc0::10]:443\n" +
-		"p1180\nf41\nd0xb2\nn192.168.1.5:51551->140.82.112.3:443\n" +
-		"p900\nf5\nd0xc1\nn127.0.0.1:443->127.0.0.1:60000\n"
-	holders := map[string][]int{}
-	addLocalHolders(holders, "UDP:5353", out, 5353)
-	if want := map[string][]int{"UDP:5353 0xa1": {547}, "UDP:5353 0xa2": {547}}; !reflect.DeepEqual(holders, want) {
-		t.Errorf("port 5353: %v, want %v", holders, want)
+// connected or not. A connection counts only when nothing listens.
+func TestLocalHolders(t *testing.T) {
+	socks := []procpkg.HeldSocket{
+		held(547, "a1", "UDP", "0.0.0.0", 5353, 0), held(547, "a2", "UDP", "::", 5353, 0), held(547, "a2", "UDP", "::", 5353, 0),
+		held(1172, "b1", "UDP", "2401:4900::7c48", 51550, 443), held(1180, "b2", "TCP", "192.168.1.5", 51551, 443),
+		held(900, "c1", "TCP", "127.0.0.1", 443, 60000), held(900, "c2", "TCP", "127.0.0.1", 5353, 60001),
 	}
-	holders = map[string][]int{}
-	addLocalHolders(holders, "TCP:443", out, 443)
-	if want := map[string][]int{"TCP:443 0xc1": {900}}; !reflect.DeepEqual(holders, want) {
-		t.Errorf("port 443: %v, want %v (not the clients 1172 and 1180)", holders, want)
+	for port, want := range map[int]map[string][]int{
+		5353: {"UDP a1": {547}, "UDP a2": {547}},
+		443:  {"TCP c1": {900}}, // not the clients 1172 and 1180
+		80:   {},
+	} {
+		if got := localHolders(socks, port); !reflect.DeepEqual(got, want) {
+			t.Errorf("port %d: %v, want %v", port, got, want)
+		}
 	}
 }
 
-// A forking server's listener is one socket its workers inherit: lsof gives
-// them all the same DEVICE, and the master answers; nginx's workers and a
-// SO_REUSEPORT pair are told apart by their sockets.
+// A forking server's listener is one socket its workers inherit, and the
+// master answers; nginx's workers and a SO_REUSEPORT pair are told apart by
+// their sockets.
 func TestResolvePortGroupsBySocket(t *testing.T) {
 	defer func(f func(int) int) { parentPID = f }(parentPID)
 	parentPID = func(pid int) int { return map[int]int{4100: 1, 4101: 4100, 4102: 4100, 5000: 1, 5001: 1}[pid] }
-	out := "p4100\nf6\nd0xfeed\nn*:8080\np4101\nf6\nd0xfeed\nn*:8080\np4102\nf6\nd0xfeed\nn*:8080\n" +
-		"p5000\nf3\nd0x1\nn*:9090\np5001\nf3\nd0x2\nn*:9090\n"
-	holders := map[string][]int{}
-	addLocalHolders(holders, "TCP:8080", out, 8080)
-	if got := socketOwners(holders, parentPID); !slices.Equal(got, []int{4100}) {
+	socks := []procpkg.HeldSocket{
+		held(4100, "feed", "TCP", "0.0.0.0", 8080, 0), held(4101, "feed", "TCP", "0.0.0.0", 8080, 0), held(4102, "feed", "TCP", "0.0.0.0", 8080, 0),
+		held(5000, "1", "TCP", "0.0.0.0", 9090, 0), held(5001, "2", "TCP", "0.0.0.0", 9090, 0),
+		// Without an ID, the local address groups.
+		held(4100, "", "TCP", "0.0.0.0", 7070, 0), held(4101, "", "TCP", "0.0.0.0", 7070, 0),
+	}
+	if got := socketOwners(localHolders(socks, 8080), parentPID); !slices.Equal(got, []int{4100}) {
 		t.Errorf("forking server: %v, want the master [4100]", got)
 	}
-	holders = map[string][]int{}
-	addLocalHolders(holders, "TCP:9090", out, 9090)
-	if got := socketOwners(holders, parentPID); !slices.Equal(got, []int{5000, 5001}) {
+	if got := socketOwners(localHolders(socks, 9090), parentPID); !slices.Equal(got, []int{5000, 5001}) {
 		t.Errorf("SO_REUSEPORT: %v, want both", got)
 	}
-	// Without a DEVICE, the local address groups.
-	holders = map[string][]int{}
-	addLocalHolders(holders, "TCP:8080", "p4100\nf6\nn*:8080\np4101\nf6\nn*:8080\n", 8080)
-	if got := socketOwners(holders, parentPID); !slices.Equal(got, []int{4100}) {
-		t.Errorf("no DEVICE: %v, want [4100]", got)
+	if got := socketOwners(localHolders(socks, 7070), parentPID); !slices.Equal(got, []int{4100}) {
+		t.Errorf("no ID: %v, want [4100]", got)
 	}
 	// launchd holds a socket-activated job's socket: the job answers.
-	holders = map[string][]int{"TCP 0x9": {1, 702}, "TCP 0xa": {1}}
+	holders := map[string][]int{"TCP 0x9": {1, 702}, "TCP 0xa": {1}}
 	dropLaunchdHolder(holders)
 	if got := socketOwners(holders, func(pid int) int { return map[int]int{702: 1}[pid] }); !slices.Equal(got, []int{702}) {
 		t.Errorf("launchd and its job: %v, want [702]", got)
@@ -162,5 +172,38 @@ func TestSocketPortPIDsClosed(t *testing.T) {
 	open.PID, open.State, open.Closed, open.RemotePort = 701, "CLOSE_WAIT", false, 61001
 	if pids, err := socketPortPIDs([]model.OpenPort{closed, open}, 443); err != nil || !slices.Equal(pids, []int{701}) {
 		t.Errorf("beside a connection a process still holds: %v (%v), want [701]", pids, err)
+	}
+}
+
+// An lsof that gives no answer leaves it to the kernel's socket table, which has
+// every socket: only where that is hidden, or names nobody, can't witr tell.
+func TestResolvePortSilentLsof(t *testing.T) {
+	oldHeld, oldTable, oldHidden := heldSockets, socketTable, socketTableHidden
+	t.Cleanup(func() { heldSockets, socketTable, socketTableHidden = oldHeld, oldTable, oldHidden })
+	heldSockets = func(...int) ([]procpkg.HeldSocket, error) { return nil, procpkg.ErrLsofSilent }
+	table := []model.OpenPort{
+		{PID: 4242, Port: 8080, Protocol: "TCP", State: "LISTEN"},
+		{Port: 8081, Protocol: "TCP", State: "LISTEN"},
+	}
+	for _, tt := range []struct {
+		port   int
+		hidden bool
+		want   []int
+		err    error
+	}{
+		{8080, false, []int{4242}, nil},
+		{8081, false, nil, procpkg.ErrLsofSilent},
+		{8082, false, nil, ErrNotFound},
+		{8082, true, nil, procpkg.ErrLsofSilent},
+	} {
+		socketTable = func() []model.OpenPort { return table }
+		if tt.hidden {
+			socketTable = func() []model.OpenPort { return nil }
+		}
+		socketTableHidden = func() bool { return tt.hidden }
+		pids, err := ResolvePort(tt.port)
+		if !slices.Equal(pids, tt.want) || !errors.Is(err, tt.err) || tt.err == procpkg.ErrLsofSilent && errors.Is(err, ErrNotFound) {
+			t.Errorf("port %d, table hidden %v: %v, %v", tt.port, tt.hidden, pids, err)
+		}
 	}
 }

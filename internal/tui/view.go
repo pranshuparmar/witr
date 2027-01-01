@@ -60,14 +60,17 @@ func (m MainModel) render() string {
 		Height(m.height).
 		Padding(0, 1)
 
+	if m.helpOpen {
+		return m.viewHelp(outerStyle)
+	}
 	switch m.state {
 	case stateList:
 		return m.viewList(outerStyle)
 	case stateDetail:
-		if m.selectedDetail == nil && m.selectedContainer == nil {
+		if m.selectedDetail == nil && !m.onePane() {
 			return m.viewDetailLoading(outerStyle)
 		}
-		if m.selectedContainer != nil {
+		if m.onePane() {
 			return m.viewContainerDetail(outerStyle)
 		}
 		return m.viewProcessDetail(outerStyle)
@@ -75,10 +78,18 @@ func (m MainModel) render() string {
 	return "Unknown state"
 }
 
+// renderStatus is the status message, red unless it says what was done.
+func (m MainModel) renderStatus() string {
+	if m.statusMsg == m.doneMsg {
+		return doneStyle.Render(m.statusMsg)
+	}
+	return errorStyle.Render(m.statusMsg)
+}
+
 func (m MainModel) viewList(outerStyle lipgloss.Style) string {
-	status := "Mode: Navigation (Press / to search)"
+	status := "Mode: Navigation (Press / to search, ? for the keys)"
 	if m.statusMsg != "" {
-		status = errorStyle.Render(m.statusMsg)
+		status = m.renderStatus()
 	}
 	inputView := m.input.View()
 
@@ -98,25 +109,24 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 			status = "Mode: Searching (↑↓ to navigate, Esc/Enter to stop)"
 		}
 		inputView = m.lockInput.View()
+	case tabDown:
+		if m.downInput.Focused() {
+			status = "Mode: Searching (↑↓ to navigate, Esc/Enter to stop)"
+		}
+		inputView = m.downInput.View()
 	default:
 		if m.input.Focused() {
 			status = "Mode: Searching (↑↓ to navigate, Esc/Enter to stop)"
 		}
 	}
 
-	activeBorderColor := colorAccent
-	dimBorderColor := colorBorderDim
-
-	treeBorderColor := dimBorderColor
-	treeHeaderColor := colorHeaderDim
-
-	if m.listFocus == focusSide {
-		treeBorderColor = activeBorderColor
-		treeHeaderColor = activeBorderColor
+	sideFocused := m.listFocus == focusSide
+	sideHeaderColor := colorHeaderDim
+	if sideFocused {
+		sideHeaderColor = colorAccent
 	}
 
-	treeContainerStyle := paneDividerStyle.
-		BorderForeground(treeBorderColor).
+	treeContainerStyle := focusRule(paneDividerStyle, sideFocused).
 		Height(m.table.Height())
 
 	treeHeader := "Details"
@@ -133,7 +143,6 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 			Width(m.treeViewport.Width()).
 			Height(m.treeViewport.Height()).
 			Foreground(colorMuted).
-			Faint(basicColors).
 			Render("Loading...")
 	case !m.treeViewport.AtTop() && !m.treeViewport.AtBottom():
 		treeHeader += " ↕"
@@ -143,10 +152,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		treeHeader += " ↓"
 	}
 
-	treeHeaderStyle := tableHeaderStyle.
-		Width(m.treeViewport.Width()).
-		Foreground(treeHeaderColor).
-		BorderForeground(treeBorderColor)
+	sideHeaderStyle := focusRule(tableHeaderStyle, sideFocused).Foreground(sideHeaderColor)
 
 	availableWidth := m.width - 6
 	processListPaneWidth := int(float64(availableWidth) * listPaneRatio)
@@ -158,7 +164,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		pane(m.table.View(), processListPaneWidth),
 		treeContainerStyle.Render(
 			lipgloss.JoinVertical(lipgloss.Left,
-				paneHeader(treeHeaderStyle, treeHeader, m.treeViewport.Width()),
+				paneHeader(sideHeaderStyle, treeHeader, m.treeViewport.Width()),
 				paddedStyle.Render(treeBody),
 			),
 		),
@@ -172,17 +178,12 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		mainContent = pane(m.lockTable.View(), m.width-4)
 	}
 
+	if m.activeTab == tabDown {
+		mainContent = pane(m.downTable.View(), m.width-4)
+	}
+
 	if m.activeTab == tabPorts {
-		sideBorderColor := dimBorderColor
-		sideHeaderColor := colorHeaderDim
-
-		if m.listFocus == focusSide {
-			sideBorderColor = activeBorderColor
-			sideHeaderColor = activeBorderColor
-		}
-
-		detailContainerStyle := detailDividerStyle.
-			BorderForeground(sideBorderColor).
+		detailContainerStyle := focusRule(detailDividerStyle, sideFocused).
 			Height(m.portTable.Height())
 
 		detailHeader := "Attached Processes"
@@ -190,16 +191,11 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		portPaneWidth := int(float64(availableWidth) * portPaneRatio)
 		headerWidth := availableWidth - portPaneWidth - 3
 
-		detailHeaderStyle := tableHeaderStyle.
-			Width(headerWidth).
-			Foreground(sideHeaderColor).
-			BorderForeground(sideBorderColor)
-
 		mainContent = lipgloss.JoinHorizontal(lipgloss.Top,
 			pane(m.portTable.View(), portPaneWidth),
 			detailContainerStyle.Render(
 				lipgloss.JoinVertical(lipgloss.Left,
-					paneHeader(detailHeaderStyle, detailHeader, headerWidth),
+					paneHeader(sideHeaderStyle, detailHeader, headerWidth),
 					m.portDetailTable.View(),
 				),
 			),
@@ -241,6 +237,9 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 		}
 		helpText = fmt.Sprintf("%s [%s]%s | Enter: Detail | a: Toggle Open Files | p/n/t/m/f: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", countText, mode, hint)
 	}
+	if m.activeTab == tabDown {
+		helpText = fmt.Sprintf("%s | Enter: Why | t/n/s/r: Sort | /: Search | Esc/q: Quit | Up/Down: Scroll", m.listCount(tabDown, len(m.filteredDown)))
+	}
 	footerContent := helpText
 	if m.version != "" {
 		gap := m.width - 6 - lipgloss.Width(helpText) - lipgloss.Width(m.version)
@@ -250,7 +249,13 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	}
 	aboveFooter := spacerStyle.Render("")
 	if m.activeTab == tabLocks && m.lockNote != "" {
-		aboveFooter = noteStyle.Width(m.width - 4).Render(output.SanitizeTerminalLine(m.lockNote))
+		aboveFooter = m.renderNote(m.lockNote)
+	}
+	if m.activeTab == tabPorts && m.portNote != "" {
+		aboveFooter = m.renderNote(m.portNote)
+	}
+	if note := m.downNote(); m.activeTab == tabDown && note != "" {
+		aboveFooter = m.renderNote(note)
 	}
 	if m.actionActive() && m.actionTarget != nil {
 		footerContent = m.actionFooter()
@@ -261,7 +266,10 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	portsTab := inactiveTabStyle.Render("2. Ports")
 	containersTab := inactiveTabStyle.Render("3. Containers")
 	locksTab := inactiveTabStyle.Render("4. Locks")
+	downTab := inactiveTabStyle.Render(downKey + ". Down")
 	switch m.activeTab {
+	case tabDown:
+		downTab = activeTabStyle.Render(downKey + ". Down")
 	case tabProcesses:
 		processesTab = activeTabStyle.Render("1. Processes")
 	case tabPorts:
@@ -281,7 +289,7 @@ func (m MainModel) viewList(outerStyle lipgloss.Style) string {
 	if locksTabEnabled {
 		headerSegs = append(headerSegs, locksTab)
 	}
-	header := lipgloss.JoinHorizontal(lipgloss.Top, headerSegs...)
+	header := lipgloss.JoinHorizontal(lipgloss.Top, append(headerSegs, downTab)...)
 
 	return m.frame(outerStyle,
 		[]string{
@@ -353,29 +361,51 @@ func (m MainModel) actionFooter() string {
 	if m.actionTarget == nil {
 		return ""
 	}
-	label := actionTargetLabel(*m.actionTarget)
+	// The footer is one line, and its end has the keys, or after columns of
+	// input: the name gives way.
+	prompt := func(format string, after int) string {
+		label := actionTargetLabel(*m.actionTarget)
+		if over := ansi.StringWidth(fmt.Sprintf(format, label)) - (m.width - 6 - after); over > 0 {
+			pid := fmt.Sprintf("PID %d", m.actionTarget.PID)
+			if name := output.SanitizeTerminalLine(m.actionTarget.Command); ansi.StringWidth(name)-over >= minNameWidth {
+				label = truncateMiddle(name, ansi.StringWidth(name)-over) + " (" + pid + ")"
+			} else {
+				label = pid
+			}
+		}
+		return fmt.Sprintf(format, label)
+	}
 	switch m.pendingAction {
 	case actionKill:
-		return confirmStyle.Render(fmt.Sprintf("Kill %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Kill %s? [y]es / [n]o", 0))
 	case actionTerm:
-		return confirmStyle.Render(fmt.Sprintf("Terminate %s%s? [y]es / [n]o", label, terminateNote))
+		return confirmStyle.Render(prompt("Terminate %s"+terminateNote+"? [y]es / [n]o", 0))
 	case actionHangup:
-		return confirmStyle.Render(fmt.Sprintf("Send hangup (SIGHUP) to %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Send hangup (SIGHUP) to %s? [y]es / [n]o", 0))
 	case actionInterrupt:
-		return confirmStyle.Render(fmt.Sprintf("Send interrupt (SIGINT, as Ctrl+C) to %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Send interrupt (SIGINT, as Ctrl+C) to %s? [y]es / [n]o", 0))
 	case actionPause:
-		return confirmStyle.Render(fmt.Sprintf("Pause %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Pause %s? [y]es / [n]o", 0))
 	case actionResume:
-		return confirmStyle.Render(fmt.Sprintf("Resume %s? [y]es / [n]o", label))
+		return confirmStyle.Render(prompt("Resume %s? [y]es / [n]o", 0))
 	case actionRenice:
-		return confirmStyle.Render(fmt.Sprintf("Nice value for %s (−20…19): ", label)) + m.reniceInput.View()
+		return confirmStyle.Render(prompt("Nice value for %s (−20…19): ", ansi.StringWidth(m.reniceInput.View()))) + m.reniceInput.View()
 	}
 	signals := ""
 	if signalsSupported {
 		signals = "[h]up [i]nt "
 	}
-	return actionMenuStyle.Render(fmt.Sprintf("%s → [k]ill [t]erm %s[p]ause [r]esume [n]ice | Esc/q: cancel", label, signals))
+	keys := "[k]ill [t]erm " + signals + "[p]ause [r]esume [n]ice | Esc/q: cancel"
+	menu := prompt("%s → "+keys, 0)
+	if ansi.StringWidth(menu) > m.width-6 {
+		menu = keys // the line above it, or the view it's in, names the process
+	}
+	return actionMenuStyle.Render(menu)
 }
+
+// minNameWidth is how little of a process's name still says something in an
+// action's prompt.
+const minNameWidth = 8
 
 // actionTargetLine identifies the action target in the list view, where the
 // highlighted row alone isn't proof of which process was picked: the list
@@ -393,7 +423,7 @@ func actionTargetLine(p model.Process, width int) string {
 }
 
 func (m MainModel) viewDetailLoading(outerStyle lipgloss.Style) string {
-	helpText := "Esc/q: Back"
+	helpText := "Esc/q: Back | ?: Keys"
 	footerContent := helpText
 	if m.version != "" {
 		gap := m.width - 6 - lipgloss.Width(helpText) - lipgloss.Width(m.version)
@@ -409,12 +439,14 @@ func (m MainModel) viewDetailLoading(outerStyle lipgloss.Style) string {
 	)
 }
 
+// viewContainerDetail draws the detail of a container, or of what isn't
+// running, in one pane.
 func (m MainModel) viewContainerDetail(outerStyle lipgloss.Style) string {
-	activeBorderColor := colorAccent
-	detailHeader := tableHeaderStyle.
-		BorderForeground(activeBorderColor).
-		Foreground(activeBorderColor)
+	detailHeader := focusRule(tableHeaderStyle, true)
 	title := "Container Detail"
+	if m.selectedEnding != nil {
+		title = "Why It Isn't Running"
+	}
 	if !m.viewport.AtTop() && !m.viewport.AtBottom() {
 		title += " ↕"
 	} else if !m.viewport.AtTop() {
@@ -424,11 +456,13 @@ func (m MainModel) viewContainerDetail(outerStyle lipgloss.Style) string {
 	}
 
 	headerComponents := []string{titleStyle.Render("witr")}
-	if id := output.ShortContainerID(m.selectedContainer.ID); id != "" {
+	if m.selectedEnding != nil {
+		headerComponents = append(headerComponents, pidStyle.Render(truncateMiddle(output.SanitizeTerminalLine(m.selectedEnding.Name), max(10, m.width-14))))
+	} else if id := output.ShortContainerID(m.selectedContainer.ID); id != "" {
 		headerComponents = append(headerComponents, pidStyle.Render("ID "+id))
 	}
 
-	helpText := "Esc/q: Back | Up/Down: Scroll"
+	helpText := "Esc/q: Back | Up/Down: Scroll | ?: Keys"
 	footerContent := helpText
 	if m.version != "" {
 		gap := m.width - 6 - lipgloss.Width(helpText) - lipgloss.Width(m.version)
@@ -468,25 +502,17 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 	detailWidth := int(float64(availableWidth) * detailPaneRatio)
 	envWidth := availableWidth - detailWidth
 
-	envContainerStyle := envPanelStyle.
+	detailFocused := m.detailFocus == focusDetail
+	envContainerStyle := focusRule(envPanelStyle, !detailFocused).
 		Width(envWidth + envPanelStyle.GetHorizontalBorderSize()).
 		Height(m.viewport.Height() + 2)
 
-	detailHeader := tableHeaderStyle
-	envHeader := tableHeaderStyle
-
-	activeBorderColor := colorAccent
-	dimColor := colorHeaderDim
-	dimBorderColor := colorBorderDim
-
-	if m.detailFocus == focusDetail {
-		detailHeader = detailHeader.BorderForeground(activeBorderColor).Foreground(activeBorderColor)
-		envHeader = envHeader.BorderForeground(dimBorderColor).Foreground(dimColor)
-		envContainerStyle = envContainerStyle.BorderForeground(dimBorderColor)
+	detailHeader := focusRule(tableHeaderStyle, detailFocused)
+	envHeader := focusRule(tableHeaderStyle, !detailFocused)
+	if detailFocused {
+		envHeader = envHeader.Foreground(colorHeaderDim)
 	} else {
-		detailHeader = detailHeader.BorderForeground(dimBorderColor).Foreground(dimColor)
-		envHeader = envHeader.BorderForeground(activeBorderColor).Foreground(activeBorderColor)
-		envContainerStyle = envContainerStyle.BorderForeground(activeBorderColor)
+		detailHeader = detailHeader.Foreground(colorHeaderDim)
 	}
 
 	detailTitle := "Process Detail"
@@ -534,12 +560,12 @@ func (m MainModel) viewProcessDetail(outerStyle lipgloss.Style) string {
 	case m.actionActive():
 		helpText = m.actionFooter()
 	case m.statusMsg != "":
-		helpText = errorStyle.Render(m.statusMsg)
+		helpText = m.renderStatus()
 	default:
 		if actionsSupported {
-			helpText = "a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll"
+			helpText = "a: Actions | Esc/q: Back | Tab: Focus | Up/Down: Scroll | ?: Keys"
 		} else {
-			helpText = "Esc/q: Back | Tab: Focus | Up/Down: Scroll"
+			helpText = "Esc/q: Back | Tab: Focus | Up/Down: Scroll | ?: Keys"
 		}
 	}
 	footerContent := helpText
@@ -637,11 +663,28 @@ func (m MainModel) listCount(t tab, n int) string {
 // maxNoteLines is how many lines the note above the footer may take.
 const maxNoteLines = 3
 
-// noteLines is how many lines the Locks note takes at the window's width.
-func (m MainModel) noteLines() int {
-	if m.lockNote == "" || m.width <= 4 {
+// noteLines is how many lines a note above the footer takes at the window's
+// width.
+func (m MainModel) noteLines(above string) int {
+	if m.width <= 4 {
 		return 1
 	}
-	note := noteStyle.UnsetMaxHeight().Width(m.width - 4).Render(output.SanitizeTerminalLine(m.lockNote))
-	return min(lipgloss.Height(note), maxNoteLines)
+	return min(len(m.wrapNote(above)), maxNoteLines)
+}
+
+// wrapNote is a note above the footer in lines of the window's width.
+func (m MainModel) wrapNote(note string) []string {
+	return strings.Split(ansi.Wrap(output.SanitizeTerminalLine(note), max(1, m.width-4-noteStyle.GetHorizontalFrameSize()), ""), "\n")
+}
+
+// renderNote is a note above the footer, its end cut, with a sign of that,
+// when it takes more than maxNoteLines.
+func (m MainModel) renderNote(note string) string {
+	lines := m.wrapNote(note)
+	if len(lines) > maxNoteLines {
+		lines = lines[:maxNoteLines]
+		last := ansi.Truncate(lines[maxNoteLines-1], max(0, m.width-4-noteStyle.GetHorizontalFrameSize()-1), "")
+		lines[maxNoteLines-1] = strings.TrimRight(last, " ") + "…"
+	}
+	return noteStyle.Width(m.width - 4).Render(strings.Join(lines, "\n"))
 }

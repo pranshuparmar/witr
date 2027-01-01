@@ -5,6 +5,7 @@ package proc
 import (
 	"encoding/binary"
 	"errors"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ const (
 	kfTypeKqueue  = 5   // KF_TYPE_KQUEUE
 	kfFileTypeOff = 32  // kf_file_type, the vnode's type
 	kfVTypeReg    = 1   // KF_VTYPE_VREG
+	kfFileModeOff = 328 // kf_file_mode, the vnode's mode with its type
 	kfPipeAddrOff = 304 // kf_un.kf_pipe.kf_pipe_addr, which tells one pipe from another
 )
 
@@ -32,7 +34,7 @@ type fileRecord struct {
 	locked              bool
 	dev, ino            uint64
 	path                string
-	pipe                uint64 // a pipe's address
+	pipe, pipePeer      uint64 // a pipe's address, and its other end's
 	gone                bool   // the file has no links left
 }
 
@@ -47,12 +49,13 @@ func fileRecords(buf []byte) []fileRecord {
 		rec := buf[:size]
 		buf = buf[size:]
 		flags := readInt32(rec, kfFlagsOff)
-		var pipe uint64
+		var pipe, peer uint64
 		if readInt32(rec, kfTypeOff) == kfTypePipe {
 			pipe = binary.NativeEndian.Uint64(rec[kfPipeAddrOff:])
+			peer = binary.NativeEndian.Uint64(rec[kfPipePeerOff:])
 		}
 		out = append(out, fileRecord{
-			pipe:   pipe,
+			pipe: pipe, pipePeer: peer,
 			fd:     readInt32(rec, kfFDOff),
 			typ:    readInt32(rec, kfTypeOff),
 			vtype:  readInt32(rec, kfFileTypeOff),
@@ -302,4 +305,33 @@ func statFile(path string) (dev, ino uint64, err error) {
 		return 0, 0, errors.ErrUnsupported
 	}
 	return sys.Dev, sys.Ino, nil
+}
+
+// ExeMode is the mode of the file pid runs, as the kernel has it (its text
+// vnode in kern.proc.filedesc): the file may have been replaced or deleted
+// since. Only the process's owner and root may read it.
+func ExeMode(pid int) (fs.FileMode, error) {
+	buf, err := readFiledesc(pid)
+	if errors.Is(err, unix.ESRCH) {
+		return 0, fs.ErrNotExist
+	}
+	if err != nil {
+		return 0, err
+	}
+	for len(buf) >= kfPathOff {
+		size := readInt32(buf, kfStructSizeOff)
+		if size < kfPathOff || size > len(buf) {
+			break
+		}
+		if readInt32(buf, kfFDOff) == kfFDTypeText && binary.NativeEndian.Uint16(buf[kfStatusOff:])&kfAttrValid != 0 {
+			raw := binary.NativeEndian.Uint16(buf[kfFileModeOff:])
+			mode := fs.FileMode(raw) & fs.ModePerm
+			if raw&unix.S_ISUID != 0 {
+				mode |= fs.ModeSetuid
+			}
+			return mode, nil
+		}
+		buf = buf[size:]
+	}
+	return 0, fs.ErrNotExist
 }

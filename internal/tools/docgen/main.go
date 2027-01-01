@@ -78,7 +78,7 @@ func main() {
 	}
 }
 
-// exitCodes mirrors the exit codes in internal/app and the README's Exit Codes
+// exitCodes mirrors the exit codes in internal/app and the README's Exit codes
 // table; cobra has no exit-status section of its own.
 var exitCodes = [][2]string{
 	{"0", "Clean: process found, no warnings (it may have notes)"},
@@ -86,7 +86,7 @@ var exitCodes = [][2]string{
 	{"2", "Not found: no matching process, service or container, or none you may see (the message then says so)"},
 	{"3", "Permission denied: insufficient privileges, or a container runtime that refuses you (retry with sudo)"},
 	{"4", "Invalid input: bad arguments, or several separate programs match"},
-	{"5", "Internal error: an unexpected failure occurred, or a container runtime didn't answer in time"},
+	{"5", "Internal error: an unexpected failure occurred, or a container runtime, a network disk, or macOS's lsof, didn't answer in time"},
 	{"6", "Cause unknown: process found, but what started it can't be traced (its warnings say why)"},
 }
 
@@ -99,10 +99,19 @@ var allExitCodes = [][2]string{
 	{"2", "Not found: the names, --pid, --port, --file or --container match no process"},
 	{"3", "Permission denied: a matching process may be hidden from you, a container runtime refuses you, or the process list can't be read (retry with sudo)"},
 	{"4", "Invalid input: bad arguments"},
-	{"5", "Internal error: the process list couldn't be read, or a container runtime didn't answer in time"},
+	{"5", "Internal error: the process list couldn't be read, or a container runtime, a network disk, or macOS's lsof, didn't answer in time"},
 }
 
 const allNote = "Processes witr couldn't read are listed at the end of the output (Errors in JSON) and don't change the exit code."
+
+// downExitCodes mirrors runDown in internal/app.
+var downExitCodes = [][2]string{
+	{"0", "Nothing is down"},
+	{"1", "Something is down"},
+	{"4", "Invalid input"},
+}
+
+const downNote = "What witr couldn't read is said at the end of the output (Notes in JSON) and doesn't change the exit code."
 
 // exitPages are the generated pages that get an exit-status section.
 var exitPages = []struct {
@@ -112,6 +121,7 @@ var exitPages = []struct {
 }{
 	{"witr", exitCodes, severityNote},
 	{"witr all", allExitCodes, allNote},
+	{"witr down", downExitCodes, downNote},
 }
 
 // insertSection adds text to a generated page just before marker, or at the

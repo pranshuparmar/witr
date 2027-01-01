@@ -1,9 +1,11 @@
 package proc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -23,6 +25,10 @@ import (
 // under load); a runtime that doesn't answer in time is reported as such
 // (RuntimeTimeoutError), never read as having no containers.
 var runtimeQueryTimeout = 10 * time.Second // a variable for tests
+
+// runtimeWaitDelay is how long runtimeOutput still reads a runtime's output
+// once it exited or ran out of time. A variable for tests.
+var runtimeWaitDelay = time.Second
 
 var (
 	healthRe               = regexp.MustCompile(`\(([^)]+)\)\s*$`)
@@ -47,21 +53,25 @@ var rootlessBins = map[string]bool{
 // time, so a lookup that found nothing can't say that nothing matches.
 type RuntimeTimeoutError struct {
 	Runtimes []string
+	// Within is how long they had, zero for runtimeQueryTimeout.
+	Within time.Duration
 }
 
 func (e *RuntimeTimeoutError) Error() string {
-	return strings.Join(e.Runtimes, " and ") + " didn't answer within " + runtimeQueryTimeout.String()
+	return strings.Join(e.Runtimes, " and ") + " didn't answer within " + cmp.Or(e.Within, runtimeQueryTimeout).String()
 }
 
 // timeoutOf combines the runtimes of the errors that are RuntimeTimeoutErrors
 // into one, or returns nil when none is.
 func timeoutOf(errs ...error) error {
 	var names []string
+	var within time.Duration
 	for _, err := range errs {
 		var te *RuntimeTimeoutError
 		if !errors.As(err, &te) {
 			continue
 		}
+		within = te.Within
 		for _, n := range te.Runtimes {
 			if !slices.Contains(names, n) {
 				names = append(names, n)
@@ -71,7 +81,7 @@ func timeoutOf(errs ...error) error {
 	if len(names) == 0 {
 		return nil
 	}
-	return &RuntimeTimeoutError{Runtimes: names}
+	return &RuntimeTimeoutError{Runtimes: names, Within: within}
 }
 
 // RuntimeDeniedError names the container runtimes that don't let witr ask
@@ -210,7 +220,15 @@ func containerStores(bin string) []containerStore {
 // dockerLikeListWithin is dockerLikeList with its own time limit. Every store
 // is listed at once, each within the limit.
 func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...string) ([]*model.ContainerMatch, error) {
+	if err := cmp.Or(silentError(bin), failedBefore(bin)); err != nil {
+		return nil, err
+	}
 	args := append([]string{"ps", "--no-trunc", "--format", listFormat(bin)}, filters...)
+	if bin != "docker" && !slices.Contains(filters, "--all") {
+		// Docker's ps has the paused containers among those that are up.
+		// Podman's and nerdctl's leave them out, unless they're asked for them.
+		args = append(args, "--filter", "status=running", "--filter", "status=paused")
+	}
 	stores := containerStores(bin)
 	found := make([][]*model.ContainerMatch, len(stores))
 	errs := make([]error, len(stores))
@@ -241,18 +259,18 @@ func dockerLikeListWithin(limit time.Duration, bin, runtime string, filters ...s
 	}
 	switch {
 	case timedOut:
-		return matches, &RuntimeTimeoutError{Runtimes: []string{bin}}
+		return matches, listingTimeout(bin)
 	case slices.ContainsFunc(errs, refused) && !answered:
-		return nil, &RuntimeDeniedError{Runtimes: []string{bin}}
+		return nil, failedNow(bin, &RuntimeDeniedError{Runtimes: []string{bin}}, errs...)
 	case !answered:
-		return nil, errs[0]
+		return nil, failedNow(bin, errs[0], errs...)
 	}
 	return matches, nil
 }
 
 // listStore runs one store's listing within limit.
 func listStore(limit time.Duration, s containerStore, args []string, runtime string) ([]*model.ContainerMatch, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	ctx, cancel := listingContext(limit)
 	defer cancel()
 	cmd := s.command(ctx, args...)
 	if cmd == nil {
@@ -271,23 +289,32 @@ func listStore(limit time.Duration, s containerStore, args []string, runtime str
 // containerOwners records which store listed a container (keyed by bin|id):
 // for root without sudo, the user whose rootless runtime it is; under sudo,
 // root (0) for root's own. Commands about the container then run as that
-// user.
+// user. An owner no listing has named for ownersTTL is dropped: a container
+// still there is looked for in each store again.
 var (
 	ownersMu        sync.Mutex
-	containerOwners = map[string]int{}
+	containerOwners = map[string]storeOwner{}
 )
+
+const ownersTTL = 10 * time.Minute
+
+type storeOwner struct {
+	uid int
+	at  time.Time // when the store last had it
+}
 
 func rememberOwner(bin, id string, uid int) {
 	ownersMu.Lock()
-	containerOwners[bin+"|"+id] = uid
-	ownersMu.Unlock()
+	defer ownersMu.Unlock()
+	maps.DeleteFunc(containerOwners, func(_ string, o storeOwner) bool { return time.Since(o.at) > ownersTTL })
+	containerOwners[bin+"|"+id] = storeOwner{uid: uid, at: time.Now()}
 }
 
 func ownerOf(bin, id string) (int, bool) {
 	ownersMu.Lock()
 	defer ownersMu.Unlock()
-	uid, ok := containerOwners[bin+"|"+id]
-	return uid, ok
+	o, ok := containerOwners[bin+"|"+id]
+	return o.uid, ok
 }
 
 // commandAsOwner runs bin as the owner of a container's store: root's own
@@ -307,7 +334,16 @@ func commandAsOwner(ctx context.Context, uid int, bin string, args ...string) *e
 // answered, even when something it started still holds the output open.
 func runtimeOutput(cmd *exec.Cmd) ([]byte, error) {
 	if cmd.WaitDelay == 0 {
-		cmd.WaitDelay = time.Second
+		cmd.WaitDelay = runtimeWaitDelay
+		if listingsBy.Load() != nil {
+			cmd.WaitDelay = min(runtimeWaitDelay, 100*time.Millisecond)
+		}
+	}
+	if stop := cmd.Cancel; stop != nil {
+		cmd.Cancel = func() error {
+			awaitScope(cmd.Process.Pid)
+			return stop()
+		}
 	}
 	out, err := cmd.Output()
 	if errors.Is(err, exec.ErrWaitDelay) { // only after exit status 0
@@ -549,7 +585,7 @@ func parseDockerTime(s string) time.Time {
 	}
 	for _, layout := range dockerCreatedAtLayouts {
 		if t, err := time.Parse(layout, s); err == nil {
-			return t
+			return t.Local()
 		}
 	}
 	return time.Time{}
@@ -626,14 +662,14 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 	inspectMu.Lock()
 	c, hit := inspectCache[key]
 	inspectMu.Unlock()
-	if hit && batch.Fresh(time.Since(c.at), inspectCacheTTL) {
+	if hit && batch.Fresh(c.at, inspectCacheTTL) {
 		return c.doc, c.ok
 	}
 	stalled := runtimeStalled(bin)
 	if stalled.Load() {
 		return containerInspect{}, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
 	c = cachedInspect{}
 	if out, err := runtimeOutputForID(ctx, bin, id, "inspect", "--format", "{{json .}}", id); err == nil {
@@ -645,6 +681,7 @@ func inspectContainer(bin, id string) (containerInspect, bool) {
 	// the calls that follow it.
 	c.at = time.Now()
 	inspectMu.Lock()
+	maps.DeleteFunc(inspectCache, func(_ string, c cachedInspect) bool { return !batch.Fresh(c.at, inspectCacheTTL) })
 	inspectCache[key] = c
 	inspectMu.Unlock()
 	return c.doc, c.ok
@@ -670,6 +707,9 @@ type listing struct {
 // it counts as stalled for the run (runtimeStalled), and nothing more is
 // asked of it.
 func listedContainers(bin string) ([]*model.ContainerMatch, error) {
+	if listingsBy.Load() != nil {
+		return listedInTime(bin)
+	}
 	l := runtimeListings.Get(bin, func() listing {
 		label, ok := dockerLikeRuntimeLabels[bin]
 		if !ok {
@@ -693,6 +733,21 @@ func listedContainers(bin string) ([]*model.ContainerMatch, error) {
 	return l.matches, l.err
 }
 
+// listedInTime is listedContainers within ListingsWithin's time. A listing that
+// wasn't done by then says nothing about the runtime, so the run doesn't keep
+// it: the lookups that need it ask again, with the time they have.
+func listedInTime(bin string) ([]*model.ContainerMatch, error) {
+	if l, ok := runtimeListings.Kept(bin); ok {
+		return l.matches, l.err
+	}
+	matches, err := dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
+	if err != nil {
+		return matches, err
+	}
+	l := runtimeListings.Get(bin, func() listing { return listing{matches: matches} })
+	return l.matches, l.err
+}
+
 // stalledRuntimes marks, for a batch run, each runtime that didn't answer in
 // time. Each inspect of a stalled runtime would wait out its own timeout
 // again, so a run of many containers would take minutes; once one has, the
@@ -709,6 +764,11 @@ func runtimeStalled(bin string) *atomic.Bool {
 // shares the run's one listing (copied, so no caller changes another's);
 // outside one each call lists afresh.
 func runtimeContainers(bin string) ([]*model.ContainerMatch, error) {
+	if listingsBy.Load() != nil {
+		if up, ok := fullListings.running(bin); ok {
+			return up, nil
+		}
+	}
 	if !batch.Active() {
 		return dockerLikeList(bin, dockerLikeRuntimeLabels[bin])
 	}
@@ -761,7 +821,7 @@ func prefetchInspect(bin string) {
 // user uid (-1: the usual command's), and keeps their documents. It reports
 // false when the runtime didn't answer in time.
 func prefetchOwner(bin string, uid int, ids []string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), 2*runtimeQueryTimeout)
 	defer cancel()
 	args := append([]string{"inspect", "--format", "{{json .}}"}, ids...)
 	cmd := runtimeCommand(ctx, bin, args...)
@@ -815,7 +875,7 @@ func applyDockerInspect(match *model.ContainerMatch, c containerInspect) {
 			}
 		}
 	}
-	if t, err := time.Parse(time.RFC3339Nano, c.State.StartedAt); err == nil && !t.IsZero() {
+	if t := runtimeTime(c.State.StartedAt); !t.IsZero() {
 		match.StartedAt = t
 	}
 	match.RestartCount = c.RestartCount

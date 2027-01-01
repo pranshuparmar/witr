@@ -1,4 +1,5 @@
 {
+  "$schema": "https://pranshuparmar.github.io/witr/schema/1/warnings.json",
   "Target": {
     "Type": "name",
     "Value": "node"
@@ -6,5 +7,6 @@
   "PID": 14233,
   "Process": "node",
   "Command": "node /srv/expense-manager/index.js",
-  "Warnings": []
+  "Warnings": [],
+  "MatchedBy": "name"
 }

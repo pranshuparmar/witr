@@ -1,0 +1,362 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pranshuparmar.github.io/witr/schema/1/down.json",
+  "title": "witr down",
+  "description": "What failed, crashed or was killed since a time, without anyone asking for it, and hasn't come back. Printed by: witr down --json",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of this schema.",
+      "type": "string",
+      "const": "https://pranshuparmar.github.io/witr/schema/1/down.json"
+    },
+    "CapturedAt": {
+      "description": "When witr looked",
+      "type": "string",
+      "format": "date-time"
+    },
+    "Hostname": {
+      "type": "string"
+    },
+    "Version": {
+      "description": "The version of witr",
+      "type": "string"
+    },
+    "BootedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Since": {
+      "description": "Since is the time that the report goes back to: --since, else BootedAt. Left out with Names and no --since, which has no such limit.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "Names": {
+      "description": "The names asked for",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "Down": {
+      "description": "Down is what is down, the last to end first. With Names, what ended badly comes first; of more than ten, only the first ten have all their details unless --verbose is given.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Ending"
+      }
+    },
+    "Running": {
+      "description": "Running are the processes called what Names asks for that do run.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/NearMatch"
+      }
+    },
+    "Errors": {
+      "description": "Errors are the names that nothing goes by, running or not.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SnapshotError"
+      }
+    },
+    "Error": {
+      "description": "Error is why witr couldn't look, such as a --since it can't read: Down is then empty without meaning that nothing is down.",
+      "type": "string"
+    },
+    "Suggestions": {
+      "description": "With Error, the command lines that may have been meant",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Suggestion"
+      }
+    },
+    "Notes": {
+      "description": "Notes say what the report may be missing. Their wording isn't part of the JSON contract.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "CapturedAt",
+    "Hostname",
+    "Version",
+    "Down"
+  ],
+  "$defs": {
+    "EndStep": {
+      "description": "EndStep is one link of an Ending's chain: a program (with its PID), what it did, or just what happened.",
+      "type": "object",
+      "properties": {
+        "Program": {
+          "description": "The program that did it; left out when no program did, or none is known",
+          "type": "string"
+        },
+        "PID": {
+          "type": "integer"
+        },
+        "What": {
+          "description": "What it did, or what happened. The wording isn't part of the JSON contract",
+          "type": "string"
+        }
+      }
+    },
+    "Ending": {
+      "description": "Ending is what the system still knows of a service, job, container or process that isn't running: how its last run ended, what led to that, and what would start it again.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "Type is what manages it, in a Source's words (systemd, launchd, container, …), or unknown for a process of which only the end is on record.",
+          "type": "string",
+          "examples": [
+            "container",
+            "systemd",
+            "launchd",
+            "bsdrc",
+            "supervisor",
+            "cron",
+            "ssh",
+            "shell",
+            "windows_service",
+            "init",
+            "unknown"
+          ]
+        },
+        "Manager": {
+          "description": "Manager names the manager where the type doesn't: a container's runtime, a supervisor.",
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "Description": {
+          "description": "What its manager says it is, or a container's image and Compose service",
+          "type": "string"
+        },
+        "File": {
+          "description": "Its unit file, plist or script",
+          "type": "string"
+        },
+        "State": {
+          "description": "How its last run ended, or why there was none",
+          "type": "string",
+          "examples": [
+            "failed",
+            "crashed",
+            "killed",
+            "stopped",
+            "exited",
+            "not started",
+            "disabled",
+            "restarting",
+            "ended"
+          ]
+        },
+        "Under": {
+          "description": "Under is what the last run belonged to, for a process that wasn't a service of its own: what started it, its session, its job or its container.",
+          "type": "string"
+        },
+        "Chain": {
+          "description": "Chain is why it isn't running, from what came first to the end itself.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EndStep"
+          }
+        },
+        "PID": {
+          "description": "The PID its last run had",
+          "type": "integer"
+        },
+        "Command": {
+          "description": "The name of the program that ran",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line",
+          "type": "string"
+        },
+        "User": {
+          "description": "The user it ran as",
+          "type": "string"
+        },
+        "StartedAt": {
+          "description": "When the last run started",
+          "type": "string",
+          "format": "date-time"
+        },
+        "EndedAt": {
+          "description": "When it ended",
+          "type": "string",
+          "format": "date-time"
+        },
+        "ExitCode": {
+          "description": "The code it exited with, 0 included; left out when witr doesn't know it",
+          "type": "integer"
+        },
+        "Signal": {
+          "description": "The signal that ended it, such as SIGKILL",
+          "type": "string"
+        },
+        "OutOfMemory": {
+          "description": "It was ended because memory ran out",
+          "type": "boolean"
+        },
+        "LastOutput": {
+          "description": "LastOutput holds the last lines it wrote, where the system keeps them. An earlier line that says what went wrong can come before them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "OutputMixed": {
+          "description": "OutputMixed says that earlier runs wrote to the same file, so that some of those lines may be theirs.",
+          "type": "boolean"
+        },
+        "Restarts": {
+          "description": "Restarts counts the automatic restarts before the end.",
+          "type": "integer"
+        },
+        "RestartPolicy": {
+          "description": "The setting that restarts it, in its manager's words, such as on-failure",
+          "type": "string"
+        },
+        "Starts": {
+          "description": "Starts says what starts it: \"at boot\", \"when something connects to port 80\", a schedule.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Disabled": {
+          "description": "What starts it is turned off",
+          "type": "boolean"
+        },
+        "Logs": {
+          "description": "Where to read its logs",
+          "type": "string"
+        },
+        "Report": {
+          "description": "The crash report: its file, or the command that shows it",
+          "type": "string"
+        },
+        "Notes": {
+          "description": "What is uncertain about this, or witr couldn't read. Their wording isn't part of the JSON contract",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "Type",
+        "Name",
+        "State",
+        "Chain"
+      ]
+    },
+    "NearMatch": {
+      "description": "NearMatch is a process a name fits less closely than the one explained, in a failed lookup not closely enough to explain it, or in witr down one that runs under the name asked for.",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "description": "Its name; \"unknown\" when witr can't read it",
+          "type": "string"
+        },
+        "Cmdline": {
+          "description": "Its command line; \"(unknown)\" when witr can't read it",
+          "type": "string"
+        },
+        "MatchedBy": {
+          "description": "MatchedBy says how the name fits it, in the full report's words, or \"command-line\" when it is only somewhere on its command line.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "PID",
+        "Command",
+        "Cmdline",
+        "MatchedBy"
+      ]
+    },
+    "SnapshotError": {
+      "description": "SnapshotError is a process a snapshot couldn't explain (PID and Command), or a filter that found nothing (Target).",
+      "type": "object",
+      "properties": {
+        "PID": {
+          "type": "integer"
+        },
+        "Command": {
+          "type": "string"
+        },
+        "Target": {
+          "description": "The filter that found nothing, or couldn't be used",
+          "$ref": "#/$defs/Target"
+        },
+        "Error": {
+          "description": "What went wrong, in words",
+          "type": "string"
+        },
+        "Suggestions": {
+          "description": "Suggestions are the command lines that Target may have been meant as.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Suggestion"
+          }
+        }
+      },
+      "required": [
+        "Error"
+      ]
+    },
+    "Suggestion": {
+      "description": "Suggestion is a command line that may be what the user meant, given with a lookup that failed, or that found something else than was most likely meant.",
+      "type": "object",
+      "properties": {
+        "Args": {
+          "description": "Args are the arguments to run witr with.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "Reason": {
+          "description": "Reason is what witr checked that speaks for it (\"postgres (pid 813) uses port 5432\"). Its wording isn't part of the JSON contract.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Args"
+      ]
+    },
+    "Target": {
+      "description": "Target is what witr was asked about.",
+      "type": "object",
+      "properties": {
+        "Type": {
+          "description": "What it was looked up as",
+          "type": "string",
+          "examples": [
+            "name",
+            "pid",
+            "port",
+            "file",
+            "container"
+          ]
+        },
+        "Value": {
+          "description": "The name, PID, port, path or container that was looked up; in witr all, mostly the process's own PID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "Type",
+        "Value"
+      ]
+    }
+  }
+}

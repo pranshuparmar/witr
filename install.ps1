@@ -8,13 +8,28 @@ Write-Host "Installing witr..."
 
 # 1. Get Latest Tag
 Write-Host "Fetching latest version..."
-$LatestUrl = "https://api.github.com/repos/$Repo/releases/latest"
+# The latest release's page sends on to .../releases/tag/v1.2.3. GitHub's API
+# knows the tag too, but answers each address only so often an hour.
+$LatestTag = $null
 try {
-    $LatestJson = Invoke-RestMethod -Uri $LatestUrl
-    $LatestTag = $LatestJson.tag_name
+    $Request = [System.Net.WebRequest]::Create("https://github.com/$Repo/releases/latest")
+    $Request.AllowAutoRedirect = $false
+    $Request.Timeout = 10000
+    $Response = $Request.GetResponse()
+    if ($Response.Headers["Location"] -match '/releases/tag/([^/]+)$') { $LatestTag = $Matches[1] }
+    $Response.Close()
 } catch {
-    Write-Error "Failed to fetch latest release version. check internet connection."
-    exit 1
+    $LatestTag = $null
+}
+if (-not $LatestTag) {
+    $LatestUrl = "https://api.github.com/repos/$Repo/releases/latest"
+    try {
+        $LatestJson = Invoke-RestMethod -Uri $LatestUrl
+        $LatestTag = $LatestJson.tag_name
+    } catch {
+        Write-Error "Failed to fetch latest release version. check internet connection."
+        exit 1
+    }
 }
 Write-Host "Detected latest version: $LatestTag"
 
@@ -36,8 +51,16 @@ $ChecksumPath = Join-Path $TempDir "SHA256SUMS"
 
 # 3. Download
 Write-Host "Downloading $DownloadUrl..."
-Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath
-Invoke-WebRequest -Uri $ChecksumUrl -OutFile $ChecksumPath
+# Windows PowerShell 5.1 spends more time on its progress bar than on the
+# download. This script often runs in the user's own session, so put it back.
+$OldProgress = $ProgressPreference
+$ProgressPreference = "SilentlyContinue"
+try {
+    Invoke-WebRequest -Uri $DownloadUrl -OutFile $ZipPath
+    Invoke-WebRequest -Uri $ChecksumUrl -OutFile $ChecksumPath
+} finally {
+    $ProgressPreference = $OldProgress
+}
 
 # 4. Verify Checksum
 Write-Host "Verifying checksum..."
@@ -62,11 +85,30 @@ if (-not (Test-Path $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 }
 
-Write-Host "Extracting to $InstallDir..."
-Expand-Archive -Path $ZipPath -DestinationPath $InstallDir -Force
+# Windows doesn't replace a program that runs, such as the "witr mcp" of an AI
+# app, but it can be renamed. The next update removes it.
+$Current = Join-Path $InstallDir "witr.exe"
+$Old = Join-Path $InstallDir "witr-old-$([DateTime]::Now.Ticks).exe"
+Remove-Item (Join-Path $InstallDir "witr-old-*.exe") -ErrorAction SilentlyContinue
+if (Test-Path $Current) {
+    try {
+        [System.IO.File]::Open($Current, "Open", "ReadWrite", "None").Close()
+    } catch {
+        Move-Item $Current $Old
+        Write-Host "witr is running; what runs now stays the old version until it's started again."
+    }
+}
 
-# Cleanup downloads
-Remove-Item $ZipPath, $ChecksumPath -ErrorAction SilentlyContinue
+Write-Host "Extracting to $InstallDir..."
+try {
+    Expand-Archive -Path $ZipPath -DestinationPath $InstallDir -Force
+} catch {
+    if (Test-Path $Old) { Move-Item $Old $Current -Force }
+    throw
+} finally {
+    # Cleanup downloads
+    Remove-Item $ZipPath, $ChecksumPath -ErrorAction SilentlyContinue
+}
 
 # 6. Update PATH
 if ($UserPath -notlike "*$InstallDir*") {
@@ -81,3 +123,10 @@ if ($UserPath -notlike "*$InstallDir*") {
 
 Write-Host "`nwitr ($LatestTag) installed successfully!"
 Write-Host "Try running: witr --help"
+
+# For an AI agent that ran this script; versions before 0.6.0 have no guide.
+$Exe = Join-Path $InstallDir "witr.exe"
+try { $HasGuide = (& $Exe --help) -match '^  skill ' } catch { $HasGuide = $false }
+if ($HasGuide) {
+    Write-Host "AI agents: run & `"$Exe`" skill to learn how to use witr"
+}

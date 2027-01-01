@@ -3,12 +3,17 @@
 package target
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
+	"github.com/pranshuparmar/witr/internal/batch"
 	procpkg "github.com/pranshuparmar/witr/internal/proc"
 	"github.com/pranshuparmar/witr/internal/sysbin"
 )
@@ -28,84 +33,68 @@ func isValidServiceLabel(label string) bool {
 // maxComLen is the longest name FreeBSD keeps for a process (MAXCOMLEN).
 const maxComLen = 19
 
-// ResolveName finds processes by name, and by command line only when no
-// process has that name, as on every OS.
-func ResolveName(name string, exact bool) ([]int, error) {
-	var byName, byCmdline []int
+// FindName finds the processes name fits in any way, the closest first.
+func FindName(name string) ([]Found, error) {
+	l := lookup{name: name, services: oneService(resolveRcServicePID)}
+	var err error
+	if l.candidates, err = candidates(); err != nil {
+		return nil, err
+	}
+	l.skip, l.nameOnly = callerChain()
+	l.pipeline = pipelineMates
+	found := withServices(name, l.find())
+	if len(found) == 0 {
+		return nil, NameNotFound(name)
+	}
+	return found, nil
+}
 
-	lowerName := strings.ToLower(name)
-	skip, nameOnly := callerChain()
-
+// candidates are the running processes as a name lookup sees them.
+func candidates() ([]Candidate, error) {
 	rows, err := nameRows()
 	if err != nil {
 		return nil, err
 	}
+	out := make([]Candidate, len(rows))
+	for i, r := range rows {
+		out[i] = Candidate{PID: r.pid, Names: []string{r.comm}, Cmdline: r.args}
+	}
+	return out, nil
+}
+
+// resolveExact finds processes whose whole name is name, or when there are
+// none, those with it as a whole argument, as on every OS.
+func resolveExact(name string) ([]int, error) {
+	rows, err := nameRows()
+	if err != nil {
+		return nil, err
+	}
+	var byName, byCmdline []int
+	lower := strings.ToLower(name)
+	skip, nameOnly := callerChain()
+	pids := make([]int, 0, len(rows))
 	for _, r := range rows {
-		pid := r.pid
+		pids = append(pids, r.pid)
 		// Prevent matching the PID itself as a name
-		if lowerName == strconv.Itoa(pid) {
+		if lower == strconv.Itoa(r.pid) || skip[r.pid] {
 			continue
 		}
-		if skip[pid] {
-			continue
-		}
-
-		comm := strings.ToLower(r.comm)
-		args := strings.ToLower(r.args)
-
-		// Match against command name
-		var match bool
-		if exact {
-			match = r.namedExactly(lowerName)
-		} else {
-			match = strings.Contains(OwnName(comm), lowerName)
-		}
-		if match {
-			byName = append(byName, pid)
-			continue
-		}
-		if nameOnly[pid] {
-			continue
-		}
-		if exact {
-			match = MatchesExactToken(args, lowerName)
-		} else {
-			match = strings.Contains(args, lowerName)
-		}
-		if match {
-			byCmdline = append(byCmdline, pid)
+		switch {
+		case r.namedExactly(lower):
+			byName = append(byName, r.pid)
+		case !nameOnly[r.pid] && MatchesExactToken(strings.ToLower(r.args), lower):
+			byCmdline = append(byCmdline, r.pid)
 		}
 	}
-	procPIDs := byName
-	if len(procPIDs) == 0 {
-		procPIDs = byCmdline
+	byCmdline = outsidePipeline(byCmdline, skip, pids)
+	services := oneService(resolveRcServicePID)(name)
+	if len(services)+len(byName) == 0 {
+		services = calledExactly(name)
 	}
-
-	// Service detection (rc.d)
-	servicePID, _ := resolveRcServicePID(name)
-
-	// Merge and dedupe matches, keeping service PID first.
-	seen := map[int]bool{}
-	var procUnique []int
-	for _, pid := range procPIDs {
-		if pid == servicePID || seen[pid] {
-			continue
-		}
-		seen[pid] = true
-		procUnique = append(procUnique, pid)
+	if len(services) > 0 {
+		byCmdline = nil // these only have the service's name as an argument
 	}
-	sort.Ints(procUnique)
-
-	var pids []int
-	if servicePID > 0 {
-		pids = append(pids, servicePID)
-	}
-	pids = append(pids, procUnique...)
-
-	if len(pids) == 0 {
-		return nil, nameNotFound(name)
-	}
-	return pids, nil
+	return mergeExact(name, services, byName, byCmdline)
 }
 
 // nameRow is one process's name (untruncated where its first argument shows
@@ -172,6 +161,29 @@ func psNameRows() ([]nameRow, error) {
 	return rows, nil
 }
 
+// serviceStatusWait is how long an rc.d script's status command may take: it can
+// be anyone's program, and hang. A variable for tests.
+var serviceStatusWait = 5 * time.Second
+
+// serviceStatus is what "service name status" prints. When its time is up, the
+// script is ended with all it started.
+func serviceStatus(name string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(batch.Context(), serviceStatusWait)
+	defer cancel()
+	cmd := sysbin.CommandContext(ctx, "service", name, "status")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = time.Second // for a program that left the group and holds the output
+	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) { // only after exit status 0
+		err = nil
+	}
+	return out, err
+}
+
+// hasRcScript is procpkg.HasRcScript. A variable for tests.
+var hasRcScript = procpkg.HasRcScript
+
 // resolveRcServicePID tries to resolve a FreeBSD rc.d service and returns its PID if running.
 func resolveRcServicePID(name string) (int, error) {
 	// Validate input before using in command
@@ -184,8 +196,12 @@ func resolveRcServicePID(name string) (int, error) {
 		return pid, nil
 	}
 
+	if !hasRcScript(name) {
+		return 0, fmt.Errorf("service %q not found", name)
+	}
+
 	// Try service <name> status
-	out, err := sysbin.Command("service", name, "status").Output()
+	out, err := serviceStatus(name)
 	if err == nil {
 		outStr := string(out)
 		// Look for "is running as pid <number>" or "PID: <number>"

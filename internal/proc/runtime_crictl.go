@@ -4,9 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 
-	"github.com/pranshuparmar/witr/internal/sysbin"
+	"github.com/pranshuparmar/witr/internal/batch"
 	"github.com/pranshuparmar/witr/pkg/model"
 )
 
@@ -49,7 +48,6 @@ func crictlList() ([]*model.ContainerMatch, error) {
 
 	var matches []*model.ContainerMatch
 	for _, c := range payload.Containers {
-		started, _ := time.Parse(time.RFC3339Nano, c.CreatedAt)
 		matches = append(matches, &model.ContainerMatch{
 			Runtime:   "k8s",
 			ID:        c.ID,
@@ -57,9 +55,10 @@ func crictlList() ([]*model.ContainerMatch, error) {
 			Image:     c.Image.Image,
 			State:     strings.TrimPrefix(c.State, "CONTAINER_"),
 			Status:    strings.TrimPrefix(c.State, "CONTAINER_"),
-			StartedAt: started,
+			StartedAt: runtimeTime(c.CreatedAt),
 		})
 	}
+	fullListings.keep("k8s", matches) // crictl's own are those that are up
 	return matches, nil
 }
 
@@ -90,10 +89,8 @@ func (crictlRuntime) Enrich(match *model.ContainerMatch) {
 		}
 		match.Mounts = strings.Join(parts, ", ")
 	}
-	if payload.Status.StartedAt != "" {
-		if t, err := time.Parse(time.RFC3339Nano, payload.Status.StartedAt); err == nil {
-			match.StartedAt = t
-		}
+	if t := runtimeTime(payload.Status.StartedAt); !t.IsZero() {
+		match.StartedAt = t
 	}
 	// The kubelet starts a restarted container as a new attempt.
 	match.RestartCount = payload.Status.Metadata.Attempt
@@ -127,9 +124,9 @@ func crictlInspect(id string) (crictlInspectPayload, bool) {
 	if stalled.Load() {
 		return p, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeQueryTimeout)
+	ctx, cancel := context.WithTimeout(batch.Context(), runtimeQueryTimeout)
 	defer cancel()
-	out, err := runtimeOutput(sysbin.Tool(ctx, "crictl", "inspect", id))
+	out, err := runtimeOutput(listingCommand(ctx, "crictl", "inspect", id))
 	if err != nil {
 		if ctx.Err() != nil {
 			stalled.Store(true)
