@@ -9,52 +9,82 @@ import (
 // valueOptions are the options of interpreters that take the next word as
 // their value, by how the interpreter's name begins.
 var valueOptions = map[string][]string{
-	"python": {"-W", "-X", "--check-hash-based-pycs"},
+	"python": {"-W", "-X", "-Q", "--check-hash-based-pycs"},
 	"node":   {"-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--env-file-if-exists", "--title"},
 	"ruby":   {"-r", "-I", "-E", "-C"},
 	"perl":   {"-I"},
+}
+
+// shortFlags describes one-letter options of an interpreter when bundled in a
+// short flag word: code runs inline code instead of a script file; value
+// consumes the rest of the word (so later letters in its value aren't read as
+// flags); nextWord is the subset of value that takes the following word when
+// nothing follows it.
+var shortFlags = map[string]struct{ code, value, nextWord string }{
+	"python": {"c", "mWXQ", "WXQ"},
+	"node":   {"ep", "rC", "rC"},
+	"ruby":   {"e", "rICEFKTWxiX", "rICE"},
+	"perl":   {"eE", "ImMFiCDxV", "I"},
 }
 
 // ScriptArg finds what an interpreter (python3, node, sh; its file name in
 // lower case) runs in args, its command line's words after the first: the
 // script, or the module that Python's -m names, in the same word or the next.
 // An option's value isn't it (python3 -W ignore app.py), nor is an argument of
-// a program that comes from standard input (python3 - app.py). ok is false when
-// args names neither.
+// a program that comes from standard input (python3 - app.py) or inline code
+// (python3 -c, node -e, ruby -e, perl -e/-E). ok is false when args names
+// neither.
 func ScriptArg(interpreter string, args []string) (script string, module, ok bool) {
-	python := strings.HasPrefix(interpreter, "python")
+	var kind string
 	var takesValue []string
 	for name, options := range valueOptions {
 		if strings.HasPrefix(interpreter, name) {
-			takesValue = options
+			kind, takesValue = name, options
+			break
 		}
 	}
+	flags, hasShort := shortFlags[kind]
 	for i := 0; i < len(args); i++ {
-		switch arg := args[i]; {
+		arg := args[i]
+		switch {
 		case !strings.HasPrefix(arg, "-"):
 			return arg, false, true
+		case arg == "--":
+			if i+1 < len(args) && (len(takesValue) == 0 || args[i+1] != "-") {
+				return args[i+1], false, true
+			}
+			return "", false, false
 		case arg == "-" && len(takesValue) > 0: // a shell's only ends its options
 			return "", false, false
-		case python && !strings.HasPrefix(arg, "--"):
-			// Of its letters, these take the rest of the word, or the next one.
-			at := strings.IndexAny(arg, "mcWXQ")
-			if at < 0 || arg[at] != 'm' && arg[at] != 'c' {
-				break
-			}
-			switch rest := arg[at+1:]; {
-			case arg[at] == 'c':
+		case strings.HasPrefix(arg, "--"):
+			option, _, attached := strings.Cut(arg, "=")
+			if kind == "node" && (option == "--eval" || option == "--print") {
 				return "", false, false
-			case rest != "":
-				return rest, true, true
-			case i+1 < len(args):
-				return args[i+1], true, true
 			}
-			return "", false, false
-		}
-		for _, option := range takesValue {
-			if args[i] == option {
+			if !attached && slices.Contains(takesValue, option) {
 				i++
-				break
+			}
+		case hasShort:
+			for j := 1; j < len(arg); j++ {
+				l, rest := arg[j], arg[j+1:]
+				if strings.IndexByte(flags.code, l) >= 0 {
+					return "", false, false
+				}
+				if kind == "python" && l == 'm' {
+					if rest != "" {
+						return rest, true, true
+					}
+					if i+1 < len(args) {
+						return args[i+1], true, true
+					}
+					return "", false, false
+				}
+				if strings.IndexByte(flags.value, l) >= 0 {
+					if rest == "" && strings.IndexByte(flags.nextWord, l) >= 0 {
+						i++
+					}
+					break
+				}
 			}
 		}
 	}

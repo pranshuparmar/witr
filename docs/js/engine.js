@@ -2779,22 +2779,52 @@ function scriptOf(words) {
   return programName(scriptWord(words));
 }
 
+// SHORT_FLAGS mirrors proc.shortFlags: one-letter options of an interpreter
+// when bundled in a short flag word.
+const SHORT_FLAGS = {
+  python: { code: 'c', value: 'mWXQ', nextWord: 'WXQ' },
+  node: { code: 'ep', value: 'rC', nextWord: 'rC' },
+  ruby: { code: 'e', value: 'rICEFKTWxiX', nextWord: 'rICE' },
+  perl: { code: 'eE', value: 'ImMFiCDxV', nextWord: 'I' },
+};
+
 // scriptArg mirrors proc.ScriptArg: the script that words, an interpreter's
 // command line, run, or the module after Python's -m, in the same word or the
 // next; null for neither.
 function scriptArg(interp, words) {
   const options = VALUE_OPTIONS[interp];
   if (!options) return null;
+  const flags = SHORT_FLAGS[interp];
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
     if (!w.startsWith('-')) return { script: w, module: false };
-    if (w === '-') return null; // it comes from standard input
-    const at = interp === 'python' && !w.startsWith('--') ? w.search(/[mcWXQ]/) : -1;
-    if (at >= 0 && 'mc'.includes(w[at])) {
-      const script = w[at] === 'c' ? '' : w.slice(at + 1) || words[i + 1] || '';
-      return script && { script, module: true };
+    if (w === '--') {
+      const next = words[i + 1];
+      return next && next !== '-' ? { script: next, module: false } : null;
     }
-    if (options.includes(w)) i++;
+    if (w === '-') return null; // it comes from standard input
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const opt = eq >= 0 ? w.slice(0, eq) : w;
+      if (interp === 'node' && (opt === '--eval' || opt === '--print')) return null;
+      if (eq < 0 && options.includes(opt)) i++;
+      continue;
+    }
+    if (flags) {
+      for (let j = 1; j < w.length; j++) {
+        const l = w[j];
+        const rest = w.slice(j + 1);
+        if (flags.code.includes(l)) return null;
+        if (interp === 'python' && l === 'm') {
+          const script = rest || words[i + 1] || '';
+          return script ? { script, module: true } : null;
+        }
+        if (flags.value.includes(l)) {
+          if (!rest && flags.nextWord.includes(l)) i++;
+          break;
+        }
+      }
+    }
   }
   return null;
 }
@@ -2830,7 +2860,7 @@ function shellScript(shell, cmdline) {
 // VALUE_OPTIONS mirrors proc.valueOptions: interpreters' options that take the
 // next word as their value.
 const VALUE_OPTIONS = {
-  python: ['-W', '-X', '--check-hash-based-pycs'],
+  python: ['-W', '-X', '-Q', '--check-hash-based-pycs'],
   node: ['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '--env-file', '--env-file-if-exists', '--title'],
   ruby: ['-r', '-I', '-E', '-C'],
   perl: ['-I'],
