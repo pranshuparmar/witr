@@ -77,13 +77,13 @@ The packages at [Repology](https://repology.org/project/witr/versions) are kept 
 | [Conda](https://anaconda.org/conda-forge/witr) | macOS, Linux, Windows | `conda install -c conda-forge witr`, `mamba install -c conda-forge witr`, or `pixi global install witr` |
 | [npm](https://www.npmjs.com/package/@pranshuparmar/witr) | macOS, Linux, Windows | `npm install -g @pranshuparmar/witr` |
 | [mise](https://github.com/jdx/mise/blob/main/registry/witr.toml) | macOS, Linux, Windows | `mise use -g witr` (before mise 2026.7.18, `mise use -g github:pranshuparmar/witr`) |
-| [aqua](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/pranshuparmar/witr) | macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`, then `aqua i` |
-| [pkgx](https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr) | macOS, Linux | `pkgm install witr` |
 | [MacPorts](https://ports.macports.org/port/witr/) | macOS | `sudo port install witr` |
-| [uniget](https://github.com/uniget-org/tools/tree/main/tools/witr) | Linux | `uniget install witr` |
 | [GNU Guix](https://hpc.guix.info/package/witr) | Guix System, and Guix anywhere | `guix install witr` |
-| [AOSC OS](https://packages.aosc.io/packages/witr) | AOSC OS | `oma install witr` |
 | [Gentoo](https://github.com/gentoo-zh/overlay) | Gentoo | see below |
+| [pkgx](https://github.com/pkgxdev/pantry/tree/main/projects/github.com/pranshuparmar/witr) | macOS, Linux | `pkgm install witr` |
+| [aqua](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/pranshuparmar/witr) | macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`, then `aqua i` |
+| [AOSC OS](https://packages.aosc.io/packages/witr) | AOSC OS | `oma install witr` |
+| [uniget](https://github.com/uniget-org/tools/tree/main/tools/witr) | Linux | `uniget install witr` |
 
 **NixOS:** add it to your system configuration:
 

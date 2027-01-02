@@ -8,7 +8,7 @@
 
 <h1><img src="../docs/images/witr.svg" alt="witr" height="76"></h1>
 
-### 它為什麼在執行？
+### 它為什麼在執行？那個又為什麼沒有在執行？
 
 問它一個連接埠、行程、容器或檔案。<br>
 witr 會告訴你是什麼啟動了它、什麼在管理它，以及它的日誌在哪裡。<br>
@@ -17,19 +17,19 @@ witr 會告訴你是什麼啟動了它、什麼在管理它，以及它的日誌
 
 [![最新版本](https://img.shields.io/github/v/release/pranshuparmar/witr?label=release&style=flat-square&color=2da44e)](https://github.com/pranshuparmar/witr/releases/latest) [![setup-witr Action](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square&color=2da44e)](https://github.com/marketplace/actions/setup-witr) [![平台](https://img.shields.io/badge/linux%20·%20macos%20·%20windows%20·%20freebsd-1b8fa6?style=flat-square)](#平台)
 
-<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift 上的 pranshuparmar/witr" width="250" height="55"></a>
-<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift Go 儲存庫月度第一名" width="250" height="55"></a><br>
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News 2025 年 12 月 Show HN 月度第一名" width="250" height="55"></a>
-<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - 它為什麼在執行？追溯行程、連接埠、容器或檔案。| Product Hunt" width="250" height="55" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
-
-**在瀏覽器中試用**：[引導式教學](https://pranshuparmar.github.io/witr/?lang=zh-TW)，或[一台真正的 Linux 機器](https://pranshuparmar.github.io/tabserver/?machine=witr)
+<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift 上的 pranshuparmar/witr" width="205" height="45"></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift Go 儲存庫月度第一名" width="205" height="45"></a>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News 2025 年 12 月 Show HN 月度第一名" width="205" height="45"></a>
+<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - 它為什麼在執行？追溯行程、連接埠、容器或檔案。| Product Hunt" width="205" height="45" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
 
 [安裝](#安裝) &nbsp;·&nbsp; [能回答哪些問題](#向它提問) &nbsp;·&nbsp; [儀表板](#儀表板) &nbsp;·&nbsp; [AI 代理](#供-ai-代理使用) &nbsp;·&nbsp; [GitHub Actions](#在-github-actions-中使用) &nbsp;·&nbsp; [速查](#速查)
 
 <a href="https://pranshuparmar.github.io/witr/?lang=zh-TW"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/images/report-dark.svg">
-  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000 的報告：行程 node（pid 14233）在 2 天前啟動，啟動它的因果鏈是 systemd、PM2、node。它的來源是 pm2，而 pm2 由 systemd 以 pm2-deploy.service 服務的形式執行。報告也列出了它的日誌、工作目錄、Git 儲存庫與連線。">
+  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000 的報告：行程 node（pid 14233）在 2 天前啟動，啟動它的因果鏈是 systemd、PM2、node。它的來源是 pm2，而 pm2 由 systemd 以 pm2-pranshu.service 服務的形式執行。報告也列出了它的日誌、工作目錄、Git 儲存庫與連線。">
 </picture></a>
+
+**在瀏覽器中試用**：[引導式教學](https://pranshuparmar.github.io/witr/?lang=zh-TW)，或[一台真正的 Linux 機器](https://pranshuparmar.github.io/tabserver/?machine=witr)
 
 </div>
 
@@ -47,7 +47,34 @@ systemctl status node      # 也沒有叫這個名稱的服務
 sudo kill 14233            # 過沒多久它又回來了，PID 也換了
 ```
 
-`witr --port 5000` 一次就能回答，如上圖所示：PM2 啟動了它，而 systemd 以 `pm2-deploy.service` 服務的形式執行 PM2。所以要結束它，該用的是 `pm2 stop`，而不是 `kill`。在 Linux、macOS、Windows 與 FreeBSD 上，都是同一個指令。
+`witr --port 5000` 一次就能回答，如上圖所示：PM2 啟動了它，而 systemd 以 `pm2-pranshu.service` 服務的形式執行 PM2。所以要結束它，該用的是 `pm2 stop`，而不是 `kill`。在 Linux、macOS、Windows 與 FreeBSD 上，都是同一個指令。
+
+<details>
+<summary>圖中的報告（文字版）</summary>
+<br>
+
+```console
+$ witr --port 5000
+Target      : node
+
+Process     : node (pid 14233)
+User        : pranshu
+Command     : node /srv/expense-manager/index.js
+Started     : 2 days ago (Wed 2026-12-30 10:15:02 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+
+Source      : pm2 (supervisor)
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service
+Logs        : pm2 logs
+
+Working Dir : /srv/expense-manager
+Git Repo    : expense-manager (main)
+Sockets     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
+              127.0.0.1:51744 → 127.0.0.1:5432 (TCP | ESTABLISHED)
+```
+</details>
 
 witr 認得 systemd、launchd、Windows 服務與 rc.d；Docker、Podman、Kubernetes 及其他容器；cron；PM2、supervisord 等行程管理器；SSH 登入、tmux 與一般的 shell。
 
@@ -68,6 +95,8 @@ witr 認得 systemd、launchd、Windows 服務與 rc.d；Docker、Podman、Kuber
 curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash
 ```
 
+在 FreeBSD 上需要先執行 `pkg install bash curl`，也可以直接用 `pkg install witr` 安裝 witr。
+
 **Windows**，在 PowerShell 中
 
 ```powershell
@@ -82,9 +111,7 @@ brew install witr
 
 <a id="22-package-managers"></a>
 
-<details>
-<summary><b>Debian 與 Ubuntu</b>：witr 自己的 apt 套件庫，每個新版本一推出就能取得</summary>
-<br>
+**Debian 與 Ubuntu**：來自 witr 自己的 apt 套件庫
 
 ```bash
 sudo mkdir -p /etc/apt/keyrings
@@ -94,9 +121,13 @@ sudo apt update
 sudo apt install witr
 ```
 
-在 Dockerfile 中，請先執行 `apt-get install -y curl ca-certificates`，再執行這些指令（不加 `sudo`），最後一個改為 `apt-get install -y witr`。
+<details>
+<summary><b>關於 apt 套件庫的更多資訊</b>：在 Dockerfile 中使用、支援的版本、更新</summary>
+<br>
 
-它支援 Debian 11 與 Ubuntu 20.04 及之後的版本，以及它們的衍生發行版，涵蓋 witr 支援的每一種處理器。`sudo apt upgrade` 會讓 witr 保持在最新版本。
+在 Dockerfile 中，請先執行 `apt-get install -y curl ca-certificates`，再執行上面的指令（不加 `sudo`），最後一個改為 `apt-get install -y witr`。
+
+這個套件庫支援 Debian 11 與 Ubuntu 20.04 及之後的版本，以及它們的衍生發行版，涵蓋 witr 支援的每一種處理器。`sudo apt upgrade` 會讓 witr 保持在最新版本。
 
 Debian testing 與 Ubuntu 26.04 本身也收錄了 witr（`sudo apt install witr`），但通常是較舊的版本。
 </details>
@@ -108,26 +139,26 @@ Debian testing 與 Ubuntu 26.04 本身也收錄了 witr（`sudo apt install witr
 | | 指令 | 版本 |
 |---|---------|---------|
 | **Homebrew** · macOS、Linux | `brew install witr` | [![Homebrew](https://img.shields.io/homebrew/v/witr?style=flat-square&label=&color=0969da)](https://formulae.brew.sh/formula/witr) |
+| **deb、rpm、apk** · 任何 Linux | [下載檔案](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **AUR** · Arch Linux | `yay -S witr-bin` | [![AUR](https://img.shields.io/aur/version/witr-bin?style=flat-square&label=&color=0969da)](https://aur.archlinux.org/packages/witr-bin) |
 | **Nixpkgs** · NixOS、Nix | `nix profile install nixpkgs#witr` | [![Nixpkgs](https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?header=)](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) |
-| **deb、rpm、apk** · 任何 Linux | [下載檔案](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **FreeBSD** | `pkg install witr` | [![FreeBSD port](https://repology.org/badge/version-for-repo/freebsd/witr.svg?header=)](https://www.freshports.org/sysutils/witr/) |
 | **Winget** · Windows | `winget install -e --id PranshuParmar.witr` | [![Winget](https://img.shields.io/winget/v/PranshuParmar.witr?style=flat-square&label=&color=0969da)](https://winstall.app/apps/PranshuParmar.witr) |
 | **Scoop** · Windows | `scoop install main/witr` | [![Scoop](https://img.shields.io/scoop/v/witr?bucket=main&style=flat-square&label=&color=0969da)](https://scoop.sh/#/apps?q=witr) |
 | **Chocolatey** · Windows | `choco install witr` | [![Chocolatey](https://img.shields.io/chocolatey/v/witr?style=flat-square&label=&color=0969da)](https://community.chocolatey.org/packages/witr) |
 | **Conda** · macOS、Linux、Windows | `conda install -c conda-forge witr` | [![Conda](https://img.shields.io/conda/vn/conda-forge/witr?style=flat-square&label=&color=0969da)](https://anaconda.org/conda-forge/witr) |
 | **npm** · macOS、Linux、Windows | `npm install -g @pranshuparmar/witr` | [![npm](https://img.shields.io/npm/v/@pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://www.npmjs.com/package/@pranshuparmar/witr) |
-| **mise** · macOS、Linux、Windows | `mise use -g witr` | 最新版本 |
-| **Go** 1.26+ · 任何系統 | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | 最新版本 |
-| **aqua** · macOS、Linux、Windows | 先執行 `aqua g -i pranshuparmar/witr`，再執行 `aqua i` | 最新版本 |
-| **pkgx** · macOS、Linux | `pkgm install witr` | 最新版本 |
-| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
+| **mise** · macOS、Linux、Windows | `mise use -g witr` | [![mise](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/jdx/mise/blob/main/registry/witr.toml) |
+| **Go** 1.26+ · 任何系統 | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | [![Go](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://pkg.go.dev/github.com/pranshuparmar/witr) |
 | **MacPorts** · macOS | `sudo port install witr` | [![MacPorts](https://repology.org/badge/version-for-repo/macports/witr.svg?header=)](https://ports.macports.org/port/witr/) |
 | **GNU Guix** | `guix install witr` | [![GNU Guix](https://repology.org/badge/version-for-repo/gnuguix/witr.svg?header=)](https://hpc.guix.info/package/witr) |
+| **Gentoo** · [gentoo-zh overlay](https://github.com/gentoo-zh/overlay) | [三個指令](../docs/install.md#package-managers) | [![Gentoo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgentoo-zh%2Foverlay%2Fmaster%2Fsys-process%2Fwitr%2FManifest&search=%5B%5Cs%5CS%5D%2ADIST%20witr-%28%5B0-9.%5D%2B%29%5C.tar%5B%5Cs%5CS%5D%2A&replace=v%241&label=&style=flat-square&color=0969da)](https://github.com/gentoo-zh/overlay/tree/master/sys-process/witr) |
+| **pkgx** · macOS、Linux | `pkgm install witr` | [![pkgx](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fdist.pkgx.dev%2Fgithub.com%2Fpranshuparmar%2Fwitr%2Flinux%2Fx86-64%2Fversions.txt&search=%28%5B0-9.%5D%2B%29%5Cs*%24&replace=v%241&label=&style=flat-square&color=0969da)](https://pkgx.dev/pkgs/github.com/pranshuparmar/witr/) |
+| **aqua** · macOS、Linux、Windows | 先執行 `aqua g -i pranshuparmar/witr`，再執行 `aqua i` | [![aqua](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/pranshuparmar/witr) |
 | **AOSC OS** | `oma install witr` | [![AOSC OS](https://repology.org/badge/version-for-repo/aosc/witr.svg?header=)](https://packages.aosc.io/packages/witr) |
-| **Gentoo** · gentoo-zh overlay | [三個指令](../docs/install.md#package-managers) | [overlay](https://github.com/gentoo-zh/overlay) |
+| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
 
-這些大多由志工維護，所以有些會落後一兩個版本。
+這些大多由志工維護，所以有些會落後一兩個版本。[Repology](https://repology.org/project/witr/versions) 會顯示各個發行版中的 witr 版本。
 </details>
 
 <a id="24-run-without-installation"></a>
@@ -174,7 +205,7 @@ Set up witr from https://github.com/pranshuparmar/witr and read its skill.
 | 這台機器上有什麼在監聽？ | `witr all --listening --summary --tree` |
 | 有哪些東西是透過 SSH 啟動的？ | `witr all --source ssh` |
 | 過去一小時內，`deploy` 啟動了什麼？ | `witr all --since 1h --user deploy` |
-| 哪些東西找不到任何解釋？ | `witr all --source unknown` |
+| 哪些行程無法追查來源？ | `witr all --source unknown` |
 | 可以隨便看看嗎？ | `witr` |
 
 把不同的目標混在一起，就能一次問好幾個：`witr nginx --port 5432 --pid 8123`。接著選擇你想看多少內容：
@@ -186,7 +217,7 @@ Set up witr from https://github.com/pranshuparmar/witr and read its skill.
 | `--verbose` | 完整報告，再加上 CPU、記憶體、I/O、執行緒、開啟的檔案、鎖與子行程 |
 | `--warnings` | 只有它的警告與附註 |
 | `--env` | 它的環境變數，其中可能含有密碼或 token |
-| `--json` | 全部內容，供[腳本](#json)與 AI 代理使用 |
+| `--json` | JSON 格式的報告，供[腳本](#json)與 AI 代理使用。加上 `--verbose` 還會包含記憶體與 I/O |
 
 <a id="610-what-isnt-running-witr-down"></a>
 
@@ -213,9 +244,9 @@ Starts      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
 Logs        : journalctl -u certbot.service
 ```
 
-再往下是程式自己最後的輸出。
+再往下是程式自己最後的輸出。[結束代碼](#結束代碼)為 2，與其他沒有在執行的情況一樣。
 
-如果另有同名的東西在執行，你看到的就是執行中的那個，外加一行說明失敗的那個。`witr down certbot` 只看沒有在執行的，並完整說明每一個符合的項目。
+如果另有同名的東西在執行，你看到的就是執行中的那個，外加一行說明失敗的那個。`witr down certbot` 只看沒有在執行的，並完整說明最多十個符合的項目，加上 `--verbose` 則說明全部。
 
 不帶名稱的 `witr down` 會列出自系統啟動以來失敗、當機或被強制終止，而且沒有恢復的所有程式：
 
@@ -254,7 +285,7 @@ systemd (pid 1)
 Processes   : 7 of 26 match
 ```
 
-有人的 SSH 工作階段還在連接埠 8000 上提供某個資料夾的內容。這個檢視就是用來發現這類事情的。如果需要 JSON，`witr all --listening --summary --json` 會提供同樣的內容，並附上每個來源的 `Ports`。想保存一份快照供日後比較，就把 `witr all --json` 的輸出存下來。
+這裡有兩處值得留意：Docker 的 API 在所有網路介面上監聽（`:2375`），還有人的 SSH 工作階段仍在連接埠 8000 上提供某個資料夾的內容。這個檢視就是用來發現這些的。如果需要 JSON，`witr all --listening --summary --json` 會提供同樣的內容，並附上每個來源的 `Ports`。想保存一份快照供日後比較，就把 `witr all --json` 的輸出存下來。
 
 ### 如果 witr 不確定
 
@@ -371,13 +402,14 @@ Use `witr` instead of chaining lsof/ps/netstat/docker commands:
   systemctl stop, docker stop, pm2 stop, ...), and ask first. witr only reads
 
 Exit codes: 0 found, 1 found with warnings (not a failure), 2 not found
-(or hidden from you: `Error` says so), 3 permission denied (retry with
-sudo), 4 ambiguous name or bad input (re-run with --pid, or witr all
-<name>), 5 something failed or didn't answer in time (retry), 6 found but
-what started it can't be traced. witr all exits 0 whenever it ran, and 2
-when its targets match nothing. witr down exits 1 when anything is down,
-0 when nothing is, and 2 for a name that nothing has. Run `witr --help`
-for all options.
+or not running (`NotRunning` says how it ended, `Error` whether it may be
+hidden from you), 3 permission denied (retry with sudo), 4 ambiguous name
+or bad input (re-run with --pid, or witr all <name>), 5 something failed
+or didn't answer in time (retry), 6 found but what started it can't be
+traced. witr all exits 0 whenever it ran, and 2 (3 when they may be
+hidden) when its targets match nothing. witr down exits 1 when anything is
+down, 0 when nothing is, and 2 for a name that nothing has. Run
+`witr --help` for all options.
 ```
 </details>
 
@@ -421,10 +453,12 @@ witr all                     所有行程，或符合你指定的全部篩選條
                              名稱、--port、--pid、--file、--container、--user、--source、
                              --since 30m（2h、1d）、--listening、--parent <pid>、--warnings
       --summary              依啟動它們的來源分組；加 --tree 則顯示為一棵樹
+      --short, --tree, --verbose, --env, --json     輸出多少內容
 
 witr down                    異常結束後仍未恢復的程式
-witr down <name>             所有叫這個名稱但沒有在執行的，逐一完整說明
+witr down <name>             所有叫這個名稱但沒有在執行的
       --since 1d             只包含在這段時間內結束的
+      --short, --verbose, --json     輸出多少內容
 
 witr skill, witr mcp         供 AI 代理使用
 witr completion <shell>      適用於 bash、zsh、fish 與 powershell
@@ -434,7 +468,7 @@ witr completion <shell>      適用於 bash、zsh、fish 與 powershell
 
 - 目標可以重複，也可以混用。除了 `--file`，其他目標也接受清單：`--port 80,443`。
 - 只有在終端機中才會顯示色彩。`--no-color` 或 `NO_COLOR` 會關閉色彩，`--force-color` 則讓色彩在管線中也保留，供 `less -R` 或 [fzf](../docs/reference.md#fzf-and-skim) 使用。
-- 如果行程本身就叫 `all` 或 `down`，名稱前面需要加上 `--`：`witr -- down`。
+- 如果行程與 witr 自己的某個指令同名（`all`、`down`、`skill`、`mcp`、`completion`、`help`），名稱前面需要加上 `--`：`witr -- down`。
 
 所有選項請見 [CLI 參考](../docs/cli/witr.md)與 `man witr`。
 
@@ -446,8 +480,8 @@ witr completion <shell>      適用於 bash、zsh、fish 與 powershell
 |:----:|---------|
 | 0 | 找到了，看起來沒有問題 |
 | 1 | 找到了，但有警告 |
-| 2 | 找不到。如果它可能只是對你隱藏，訊息會說明這一點 |
-| 3 | 它存在，但系統或容器執行環境不讓你查看，例如被其他使用者的行程佔用的連接埠：請以 `sudo` 重試 |
+| 2 | 找不到，或沒有在執行，即使 witr 能說明它是怎麼結束的。如果它可能只是對你隱藏，訊息會說明這一點 |
+| 3 | 它存在或可能存在，但系統或容器執行環境不讓你查看，例如被其他使用者的行程佔用的連接埠：請以 `sudo` 重試 |
 | 4 | 輸入無效，或有多個程式的符合程度相同 |
 | 5 | 發生錯誤，或者容器執行環境、網路磁碟或 macOS 的 `lsof` 沒有及時回應 |
 | 6 | 找到了，但無法追查是什麼啟動了它 |
@@ -458,7 +492,7 @@ witr completion <shell>      適用於 bash、zsh、fish 與 powershell
 
 ### 警告與附註
 
-**警告**是出現問題的跡象，會讓結束代碼變為 1：
+**警告**是出現問題的跡象。它們會讓結束代碼變為 1；如果無法追查是什麼啟動了行程，則為 6：
 
 - 殭屍行程或已停止的行程
 - 自動重新啟動超過 5 次
@@ -485,7 +519,7 @@ witr completion <shell>      適用於 bash、zsh、fish 與 powershell
     "PID": 14233,
     "Command": "node",
     "Cmdline": "node /srv/expense-manager/index.js",
-    "User": "deploy"
+    "User": "pranshu"
   },
   "Ancestry": [
     { "PID": 1, "Command": "systemd" },
@@ -495,7 +529,7 @@ witr completion <shell>      適用於 bash、zsh、fish 與 powershell
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service",
     "Logs": "pm2 logs"
   },
   "Warnings": []
@@ -504,7 +538,7 @@ witr completion <shell>      適用於 bash、zsh、fish 與 powershell
 
 `Source` 表示是什麼在管理該行程，`Ancestry` 則是啟動它的因果鏈，從第一個行程一直到這個行程。
 
-查詢沒有結果時，輸出同樣是 JSON：`{Target, Error}`；有多個可選時會附上 `Matches`，`Suggestions` 是你可能想找的內容，`NotRunning` 則說明它是怎麼結束的，其中每一項都有 `State`（`failed`、`crashed`、`killed`、`stopped`、`exited`、`not started`、`disabled`、`restarting` 或 `ended`）、說明起因的因果鏈 `Chain`，以及最後的輸出 `LastOutput`。[每一種 JSON 結構](../docs/reference.md#json-shapes)都列出了各自的欄位。
+查詢沒有唯一明確的結果時，輸出同樣是 JSON：`{Target, Error}`；有多個可選時會附上 `Matches`，`Suggestions` 是你可能想找的內容，`NotRunning` 則說明它是怎麼結束的，其中每一項都有 `State`（`failed`、`crashed`、`killed`、`stopped`、`exited`、`not started`、`disabled`、`restarting` 或 `ended`）、說明起因的因果鏈 `Chain`，以及最後的輸出 `LastOutput`。[每一種 JSON 結構](../docs/reference.md#json-shapes)都列出了各自的欄位。
 
 輸出是一份契約：
 
@@ -525,7 +559,7 @@ witr completion <shell>      適用於 bash、zsh、fish 與 powershell
 |---|:---:|:---:|:---:|:---:|---|
 | 為什麼沒有在執行，`witr down` | ✅ | ✅ | ◐ | ◐ | Windows：沒有最後的輸出。FreeBSD：服務自行結束，或 root 不透過 `sudo` 停止服務時，不會留下紀錄 |
 | 上一次執行是怎麼結束的 | ✅ | ✅ | ✅ | ◐ | FreeBSD：僅限容器 |
-| cron 工作 | ✅ | ✅ | – | ✅ | |
+| cron 工作 | ✅ | ✅ | – | ✅ | Windows：工作排程器的工作不會被辨識為排程工作 |
 | 排程 | ✅ | ✅ | – | – | systemd 計時器、launchd 的間隔與行事曆排程 |
 | 重新啟動設定 | ✅ | ✅ | ✅ | – | `Restart=`、KeepAlive、復原動作。容器的重新啟動設定在所有系統上都會顯示 |
 | 重新啟動次數 | ✅ | ◐ | ◐ | ◐ | Linux：服務與容器。其他系統：容器 |
@@ -554,3 +588,16 @@ witr 不需要 root 也能運作，但系統可能會對它隱藏其他使用者
 - **要在 Linux 上查明某個東西為什麼沒有在執行**，需要讀取系統的 journal 日誌，這需要 `sudo`，或屬於 `adm` 或 `systemd-journal` 群組。
 
 各系統會隱藏什麼，請見 [witr 能看到什麼](../docs/reference.md#what-witr-can-see)。
+
+---
+
+<div align="center">
+
+**現在你知道它為什麼在執行了，也知道那個為什麼沒有在執行。**
+
+witr 說錯了，或者沒能給出答案？請[提出 issue](https://github.com/pranshuparmar/witr/issues/new/choose)。<br>
+歡迎在 [Discussions](https://github.com/pranshuparmar/witr/discussions) 提問與分享想法，也歡迎透過 [pull request](../CONTRIBUTING.md) 貢獻程式碼。
+
+[Apache 2.0](../LICENSE) &nbsp;·&nbsp; [安全性](../SECURITY.md) &nbsp;·&nbsp; [GitHub Action](https://github.com/marketplace/actions/setup-witr) &nbsp;·&nbsp; [遊樂場](https://pranshuparmar.github.io/witr/?lang=zh-TW) &nbsp;·&nbsp; [真正的 Linux 機器](https://pranshuparmar.github.io/tabserver/?machine=witr)
+
+</div>

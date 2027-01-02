@@ -8,7 +8,7 @@
 
 <h1><img src="../docs/images/witr.svg" alt="witr" height="76"></h1>
 
-### Чому це запущено?
+### Чому це запущено? І чому не запущено інше?
 
 Запитайте про порт, процес, контейнер чи файл.<br>
 witr розповість, що його запустило, що ним керує і де його журнали.<br>
@@ -17,19 +17,19 @@ witr розповість, що його запустило, що ним кер�
 
 [![Останній реліз](https://img.shields.io/github/v/release/pranshuparmar/witr?label=release&style=flat-square&color=2da44e)](https://github.com/pranshuparmar/witr/releases/latest) [![Action setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square&color=2da44e)](https://github.com/marketplace/actions/setup-witr) [![Платформи](https://img.shields.io/badge/linux%20·%20macos%20·%20windows%20·%20freebsd-1b8fa6?style=flat-square)](#платформи)
 
-<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr на Trendshift" width="250" height="55"></a>
-<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 Go-репозиторій місяця на Trendshift" width="250" height="55"></a><br>
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN місяця на Hacker News, грудень 2025" width="250" height="55"></a>
-<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr — Чому це запущено? Простежте процес, порт, контейнер чи файл. | Product Hunt" width="250" height="55" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
-
-**Спробуйте в браузері:** [покроковий посібник](https://pranshuparmar.github.io/witr/?lang=uk) або [справжня машина з Linux](https://pranshuparmar.github.io/tabserver/?machine=witr)
+<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr на Trendshift" width="205" height="45"></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 Go-репозиторій місяця на Trendshift" width="205" height="45"></a>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN місяця на Hacker News, грудень 2025" width="205" height="45"></a>
+<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr — Чому це запущено? Простежте процес, порт, контейнер чи файл. | Product Hunt" width="205" height="45" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
 
 [Встановлення](#встановлення) &nbsp;·&nbsp; [Що можна запитати](#запитайте-witr) &nbsp;·&nbsp; [Панель](#інтерактивна-панель) &nbsp;·&nbsp; [ШІ-агенти](#для-ші-агентів) &nbsp;·&nbsp; [GitHub Actions](#у-github-actions) &nbsp;·&nbsp; [Довідник](#довідник)
 
 <a href="https://pranshuparmar.github.io/witr/?lang=uk"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/images/report-dark.svg">
-  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000 показує процес node (pid 14233), запущений 2 дні тому ланцюжком systemd, PM2, node. Його джерело — pm2, який systemd запускає як pm2-deploy.service. У звіті також указано журнали, робочий каталог, Git-репозиторій і з’єднання процесу.">
+  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000 показує процес node (pid 14233), запущений 2 дні тому ланцюжком systemd, PM2, node. Його джерело — pm2, який systemd запускає як pm2-pranshu.service. У звіті також указано журнали, робочий каталог, Git-репозиторій і з’єднання процесу.">
 </picture></a>
+
+**Спробуйте в браузері:** [покроковий посібник](https://pranshuparmar.github.io/witr/?lang=uk) або [справжня машина з Linux](https://pranshuparmar.github.io/tabserver/?machine=witr)
 
 </div>
 
@@ -47,7 +47,34 @@ systemctl status node      # і не служба з таким іменем
 sudo kill 14233            # а за мить він знову працює, уже з новим PID
 ```
 
-`witr --port 5000` відповідає на все це одразу, як на зображенні вище: процес запустив PM2, а сам PM2 працює під керуванням systemd як `pm2-deploy.service`. Отже, зупинить його `pm2 stop`, а не `kill`. На Linux, macOS, Windows і FreeBSD команда та сама.
+`witr --port 5000` відповідає на все це одразу, як на зображенні вище: процес запустив PM2, а сам PM2 працює під керуванням systemd як `pm2-pranshu.service`. Отже, зупинить його `pm2 stop`, а не `kill`. На Linux, macOS, Windows і FreeBSD команда та сама.
+
+<details>
+<summary>Звіт із зображення у вигляді тексту</summary>
+<br>
+
+```console
+$ witr --port 5000
+Target      : node
+
+Process     : node (pid 14233)
+User        : pranshu
+Command     : node /srv/expense-manager/index.js
+Started     : 2 days ago (Wed 2026-12-30 10:15:02 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+
+Source      : pm2 (supervisor)
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service
+Logs        : pm2 logs
+
+Working Dir : /srv/expense-manager
+Git Repo    : expense-manager (main)
+Sockets     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
+              127.0.0.1:51744 → 127.0.0.1:5432 (TCP | ESTABLISHED)
+```
+</details>
 
 witr знає systemd, launchd, служби Windows і rc.d; Docker, Podman, Kubernetes та інші контейнери; cron; менеджери процесів, як-от PM2 і supervisord; входи через SSH, tmux і звичайні оболонки.
 
@@ -68,6 +95,8 @@ witr знає systemd, launchd, служби Windows і rc.d; Docker, Podman, Ku
 curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash
 ```
 
+У FreeBSD спершу виконайте `pkg install bash curl`. Або встановіть сам witr командою `pkg install witr`.
+
 **Windows**, у PowerShell
 
 ```powershell
@@ -82,9 +111,7 @@ brew install witr
 
 <a id="22-package-managers"></a>
 
-<details>
-<summary><b>Debian і Ubuntu</b>: власний apt-репозиторій witr, де кожен реліз з’являється одразу</summary>
-<br>
+**Debian і Ubuntu**, з власного apt-репозиторію witr
 
 ```bash
 sudo mkdir -p /etc/apt/keyrings
@@ -94,7 +121,11 @@ sudo apt update
 sudo apt install witr
 ```
 
-У Dockerfile виконуйте ці команди без `sudo`, після `apt-get install -y curl ca-certificates`, а останньою — `apt-get install -y witr`.
+<details>
+<summary><b>Докладніше про apt-репозиторій</b>: у Dockerfile, підтримувані версії, оновлення</summary>
+<br>
+
+У Dockerfile виконуйте команди вище без `sudo`, після `apt-get install -y curl ca-certificates`, а останньою — `apt-get install -y witr`.
 
 Репозиторій підходить для Debian 11, Ubuntu 20.04 і новіших, а також для споріднених дистрибутивів, на всіх процесорах, для яких збирають witr. Надалі witr оновлюється командою `sudo apt upgrade`.
 
@@ -108,26 +139,26 @@ Debian testing та Ubuntu 26.04 мають і власний пакет witr (`
 | | Команда | Версія |
 |---|---------|---------|
 | **Homebrew** · macOS, Linux | `brew install witr` | [![Homebrew](https://img.shields.io/homebrew/v/witr?style=flat-square&label=&color=0969da)](https://formulae.brew.sh/formula/witr) |
+| **deb, rpm, apk** · будь-який Linux | [завантажити файл](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **AUR** · Arch Linux | `yay -S witr-bin` | [![AUR](https://img.shields.io/aur/version/witr-bin?style=flat-square&label=&color=0969da)](https://aur.archlinux.org/packages/witr-bin) |
 | **Nixpkgs** · NixOS, Nix | `nix profile install nixpkgs#witr` | [![Nixpkgs](https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?header=)](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) |
-| **deb, rpm, apk** · будь-який Linux | [завантажити файл](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **FreeBSD** | `pkg install witr` | [![FreeBSD port](https://repology.org/badge/version-for-repo/freebsd/witr.svg?header=)](https://www.freshports.org/sysutils/witr/) |
 | **Winget** · Windows | `winget install -e --id PranshuParmar.witr` | [![Winget](https://img.shields.io/winget/v/PranshuParmar.witr?style=flat-square&label=&color=0969da)](https://winstall.app/apps/PranshuParmar.witr) |
 | **Scoop** · Windows | `scoop install main/witr` | [![Scoop](https://img.shields.io/scoop/v/witr?bucket=main&style=flat-square&label=&color=0969da)](https://scoop.sh/#/apps?q=witr) |
 | **Chocolatey** · Windows | `choco install witr` | [![Chocolatey](https://img.shields.io/chocolatey/v/witr?style=flat-square&label=&color=0969da)](https://community.chocolatey.org/packages/witr) |
 | **Conda** · macOS, Linux, Windows | `conda install -c conda-forge witr` | [![Conda](https://img.shields.io/conda/vn/conda-forge/witr?style=flat-square&label=&color=0969da)](https://anaconda.org/conda-forge/witr) |
 | **npm** · macOS, Linux, Windows | `npm install -g @pranshuparmar/witr` | [![npm](https://img.shields.io/npm/v/@pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://www.npmjs.com/package/@pranshuparmar/witr) |
-| **mise** · macOS, Linux, Windows | `mise use -g witr` | останній реліз |
-| **Go** 1.26+ · будь-яка система | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | останній реліз |
-| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`, потім `aqua i` | останній реліз |
-| **pkgx** · macOS, Linux | `pkgm install witr` | останній реліз |
-| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
+| **mise** · macOS, Linux, Windows | `mise use -g witr` | [![mise](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/jdx/mise/blob/main/registry/witr.toml) |
+| **Go** 1.26+ · будь-яка система | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | [![Go](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://pkg.go.dev/github.com/pranshuparmar/witr) |
 | **MacPorts** · macOS | `sudo port install witr` | [![MacPorts](https://repology.org/badge/version-for-repo/macports/witr.svg?header=)](https://ports.macports.org/port/witr/) |
 | **GNU Guix** | `guix install witr` | [![GNU Guix](https://repology.org/badge/version-for-repo/gnuguix/witr.svg?header=)](https://hpc.guix.info/package/witr) |
+| **Gentoo** · [оверлей gentoo-zh](https://github.com/gentoo-zh/overlay) | [три команди](../docs/install.md#package-managers) | [![Gentoo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgentoo-zh%2Foverlay%2Fmaster%2Fsys-process%2Fwitr%2FManifest&search=%5B%5Cs%5CS%5D%2ADIST%20witr-%28%5B0-9.%5D%2B%29%5C.tar%5B%5Cs%5CS%5D%2A&replace=v%241&label=&style=flat-square&color=0969da)](https://github.com/gentoo-zh/overlay/tree/master/sys-process/witr) |
+| **pkgx** · macOS, Linux | `pkgm install witr` | [![pkgx](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fdist.pkgx.dev%2Fgithub.com%2Fpranshuparmar%2Fwitr%2Flinux%2Fx86-64%2Fversions.txt&search=%28%5B0-9.%5D%2B%29%5Cs*%24&replace=v%241&label=&style=flat-square&color=0969da)](https://pkgx.dev/pkgs/github.com/pranshuparmar/witr/) |
+| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`, потім `aqua i` | [![aqua](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/pranshuparmar/witr) |
 | **AOSC OS** | `oma install witr` | [![AOSC OS](https://repology.org/badge/version-for-repo/aosc/witr.svg?header=)](https://packages.aosc.io/packages/witr) |
-| **Gentoo** · оверлей gentoo-zh | [три команди](../docs/install.md#package-managers) | [оверлей](https://github.com/gentoo-zh/overlay) |
+| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
 
-Більшість цих пакетів підтримують волонтери, тож деякі відстають на реліз чи два.
+Більшість цих пакетів підтримують волонтери, тож деякі відстають на реліз чи два. Яка версія witr у якому дистрибутиві, показує [Repology](https://repology.org/project/witr/versions).
 </details>
 
 <a id="24-run-without-installation"></a>
@@ -174,7 +205,7 @@ Set up witr from https://github.com/pranshuparmar/witr and read its skill.
 | Що прослуховує порти на цій машині? | `witr all --listening --summary --tree` |
 | Що люди запустили через SSH? | `witr all --source ssh` |
 | Що користувач `deploy` запустив за останню годину? | `witr all --since 1h --user deploy` |
-| Що запущено невідомо чим? | `witr all --source unknown` |
+| Походження яких процесів неможливо простежити? | `witr all --source unknown` |
 | Можна просто роззирнутися? | `witr` |
 
 Можна запитати про кілька цілей одразу, у будь-якому поєднанні: `witr nginx --port 5432 --pid 8123`. Потім виберіть, наскільки докладна відповідь вам потрібна:
@@ -186,7 +217,7 @@ Set up witr from https://github.com/pranshuparmar/witr and read its skill.
 | `--verbose` | Звіт, а також CPU, пам’ять, введення/виведення, потоки, відкриті файли, блокування й дочірні процеси |
 | `--warnings` | Лише попередження та примітки |
 | `--env` | Змінні середовища процесу; у них можуть бути паролі чи токени |
-| `--json` | Усе повністю, для [скриптів](#json) і ШІ-агентів |
+| `--json` | Звіт у форматі JSON, для [скриптів](#json) і ШІ-агентів. Пам’ять і ввід-вивід додаються з `--verbose` |
 
 <a id="610-what-isnt-running-witr-down"></a>
 
@@ -213,9 +244,9 @@ Starts      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
 Logs        : journalctl -u certbot.service
 ```
 
-Нижче йде останній вивід самої програми.
+Нижче йде останній вивід самої програми. [Код завершення](#коди-завершення) — 2, як і для всього, що не запущено.
 
-Якщо щось інше з таким іменем усе ж працює, ви отримаєте звіт про нього і рядок про те, що завершилося з помилкою. `witr down certbot` розглядає лише те, що не запущено, і докладно пояснює кожен збіг.
+Якщо щось інше з таким іменем усе ж працює, ви отримаєте звіт про нього і рядок про те, що завершилося з помилкою. `witr down certbot` розглядає лише те, що не запущено, і докладно пояснює до десяти збігів, а з `--verbose` — усі.
 
 `witr down` без імені показує все, що від запуску системи завершилося з помилкою, впало чи було вбите й досі не повернулося:
 
@@ -254,7 +285,7 @@ systemd (pid 1)
 Processes   : 7 of 26 match
 ```
 
-Чийсь SSH-сеанс досі роздає теку на порту 8000. Саме для таких знахідок і потрібен цей вигляд. У форматі JSON те саме дає `witr all --listening --summary --json`, з портами (`Ports`) кожного джерела. Щоб зберегти знімок і згодом порівняти з ним, запишіть у файл вивід `witr all --json`.
+Тут варто звернути увагу на дві речі: API Docker прослуховує всі мережеві інтерфейси (`:2375`), а чийсь SSH-сеанс досі роздає теку на порту 8000. Для цього й потрібен цей вигляд. У форматі JSON те саме дає `witr all --listening --summary --json`, з портами (`Ports`) кожного джерела. Щоб зберегти знімок і згодом порівняти з ним, запишіть у файл вивід `witr all --json`.
 
 ### Якщо witr не впевнений
 
@@ -371,13 +402,14 @@ Use `witr` instead of chaining lsof/ps/netstat/docker commands:
   systemctl stop, docker stop, pm2 stop, ...), and ask first. witr only reads
 
 Exit codes: 0 found, 1 found with warnings (not a failure), 2 not found
-(or hidden from you: `Error` says so), 3 permission denied (retry with
-sudo), 4 ambiguous name or bad input (re-run with --pid, or witr all
-<name>), 5 something failed or didn't answer in time (retry), 6 found but
-what started it can't be traced. witr all exits 0 whenever it ran, and 2
-when its targets match nothing. witr down exits 1 when anything is down,
-0 when nothing is, and 2 for a name that nothing has. Run `witr --help`
-for all options.
+or not running (`NotRunning` says how it ended, `Error` whether it may be
+hidden from you), 3 permission denied (retry with sudo), 4 ambiguous name
+or bad input (re-run with --pid, or witr all <name>), 5 something failed
+or didn't answer in time (retry), 6 found but what started it can't be
+traced. witr all exits 0 whenever it ran, and 2 (3 when they may be
+hidden) when its targets match nothing. witr down exits 1 when anything is
+down, 0 when nothing is, and 2 for a name that nothing has. Run
+`witr --help` for all options.
 ```
 </details>
 
@@ -421,10 +453,12 @@ witr all                     усі процеси або ті, що прохо�
                              ім’я, --port, --pid, --file, --container, --user, --source,
                              --since 30m (2h, 1d), --listening, --parent <pid>, --warnings
       --summary              згруповані за тим, що їх запустило; з --tree — одним деревом
+      --short, --tree, --verbose, --env, --json     наскільки докладна відповідь
 
 witr down                    що завершилося зі збоєм і досі не працює
-witr down <name>             усе з цим іменем, що не запущено, докладно
+witr down <name>             усе з цим іменем, що не запущено
       --since 1d             лише те, що завершилося за цей час
+      --short, --verbose, --json     наскільки докладна відповідь
 
 witr skill, witr mcp         для ШІ-агентів
 witr completion <shell>      для bash, zsh, fish і powershell
@@ -434,7 +468,7 @@ witr completion <shell>      для bash, zsh, fish і powershell
 
 - Цілі можна повторювати й поєднувати. Усі, крім `--file`, приймають і список: `--port 80,443`.
 - Кольори бувають лише в терміналі. `--no-color` або `NO_COLOR` вимикає їх, а `--force-color` зберігає в конвеєрі, для `less -R` або [fzf](../docs/reference.md#fzf-and-skim).
-- Якщо сам процес називається `all` або `down`, поставте перед іменем `--`: `witr -- down`.
+- Якщо процес називається так само, як одна з команд witr (`all`, `down`, `skill`, `mcp`, `completion`, `help`), поставте перед іменем `--`: `witr -- down`.
 
 Усі параметри — у [довіднику командного рядка](../docs/cli/witr.md) і в `man witr`.
 
@@ -446,8 +480,8 @@ witr completion <shell>      для bash, zsh, fish і powershell
 |:----:|---------|
 | 0 | Знайдено, ознак проблем немає |
 | 1 | Знайдено, є попередження |
-| 2 | Не знайдено. Якщо воно може бути просто приховане від вас, про це сказано в повідомленні |
-| 3 | Воно є, але система або середовище виконання контейнерів не дає вам його побачити, наприклад порт, зайнятий процесом іншого користувача: спробуйте ще раз із `sudo` |
+| 2 | Не знайдено або не запущено, навіть якщо witr може сказати, як воно завершилося. Якщо воно може бути просто приховане від вас, про це сказано в повідомленні |
+| 3 | Воно є або може бути, але система або середовище виконання контейнерів не дає вам його побачити, наприклад порт, зайнятий процесом іншого користувача: спробуйте ще раз із `sudo` |
 | 4 | Некоректні вхідні дані, або однаково добре підходять кілька програм |
 | 5 | Стався збій, або середовище виконання контейнерів, мережевий диск чи `lsof` у macOS не відповіли вчасно |
 | 6 | Знайдено, але простежити, що його запустило, неможливо |
@@ -458,7 +492,7 @@ witr completion <shell>      для bash, zsh, fish і powershell
 
 ### Попередження та примітки
 
-**Попередження** — це ознаки того, що щось не так; з ними код завершення дорівнює 1:
+**Попередження** — це ознаки того, що щось не так. З ними код завершення дорівнює 1 або 6, якщо простежити, що запустило процес, неможливо:
 
 - зомбі або зупинений процес
 - понад 5 автоматичних перезапусків
@@ -485,7 +519,7 @@ witr completion <shell>      для bash, zsh, fish і powershell
     "PID": 14233,
     "Command": "node",
     "Cmdline": "node /srv/expense-manager/index.js",
-    "User": "deploy"
+    "User": "pranshu"
   },
   "Ancestry": [
     { "PID": 1, "Command": "systemd" },
@@ -495,7 +529,7 @@ witr completion <shell>      для bash, zsh, fish і powershell
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service",
     "Logs": "pm2 logs"
   },
   "Warnings": []
@@ -504,7 +538,7 @@ witr completion <shell>      для bash, zsh, fish і powershell
 
 `Source` — це те, що керує процесом, а `Ancestry` — ланцюжок, який його запустив, від першого процесу до цього.
 
-Пошук, який нічого не знайшов, — теж JSON: `{Target, Error}`, а також `Matches`, якщо є з чого вибирати, `Suggestions` — що ви могли мати на увазі, і `NotRunning` — як воно завершилося. Кожен запис у цьому полі має `State` (`failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting` або `ended`), `Chain` — ланцюжок того, що до цього призвело, і `LastOutput` — останній вивід. [Усі структури](../docs/reference.md#json-shapes) перелічено разом із їхніми полями.
+Пошук без однозначної відповіді — теж JSON: `{Target, Error}`, а також `Matches`, якщо є з чого вибирати, `Suggestions` — що ви могли мати на увазі, і `NotRunning` — як воно завершилося. Кожен запис у цьому полі має `State` (`failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting` або `ended`), `Chain` — ланцюжок того, що до цього призвело, і `LastOutput` — останній вивід. [Усі структури](../docs/reference.md#json-shapes) перелічено разом із їхніми полями.
 
 Цей вивід — контракт:
 
@@ -525,7 +559,7 @@ witr completion <shell>      для bash, zsh, fish і powershell
 |---|:---:|:---:|:---:|:---:|---|
 | Чому щось не запущено, `witr down` | ✅ | ✅ | ◐ | ◐ | Windows: без останнього виводу. FreeBSD: якщо служба завершилася сама або її зупинив root без `sudo`, записів про це немає |
 | Як завершився попередній запуск | ✅ | ✅ | ✅ | ◐ | FreeBSD: лише контейнери |
-| Завдання cron | ✅ | ✅ | – | ✅ | |
+| Завдання cron | ✅ | ✅ | – | ✅ | Windows: завдання Планувальника завдань не розпізнаються як такі |
 | Розклади | ✅ | ✅ | – | – | Таймери systemd, інтервали й календар launchd |
 | Налаштування перезапуску | ✅ | ✅ | ✅ | – | `Restart=`, KeepAlive, дії відновлення. У контейнерів — скрізь |
 | Кількість перезапусків | ✅ | ◐ | ◐ | ◐ | Linux: служби й контейнери. Інші: контейнери |
@@ -554,3 +588,16 @@ witr працює і без root, але система може прихову�
 - **Щоб дізнатися, чому щось не запущено на Linux,** потрібен доступ до системного журналу: через `sudo` або через членство в групі `adm` чи `systemd-journal`.
 
 Що приховує кожна система, описано в розділі [Що бачить witr](../docs/reference.md#what-witr-can-see).
+
+---
+
+<div align="center">
+
+**Тепер ви знаєте, чому це запущено. І чому не запущено інше.**
+
+witr помилився або не зміг відповісти? [Створіть issue](https://github.com/pranshuparmar/witr/issues/new/choose).<br>
+Запитання та ідеї вітаються в [Discussions](https://github.com/pranshuparmar/witr/discussions), а код — через [pull request](../CONTRIBUTING.md).
+
+[Apache 2.0](../LICENSE) &nbsp;·&nbsp; [Безпека](../SECURITY.md) &nbsp;·&nbsp; [GitHub Action](https://github.com/marketplace/actions/setup-witr) &nbsp;·&nbsp; [Пісочниця](https://pranshuparmar.github.io/witr/?lang=uk) &nbsp;·&nbsp; [Справжня машина з Linux](https://pranshuparmar.github.io/tabserver/?machine=witr)
+
+</div>

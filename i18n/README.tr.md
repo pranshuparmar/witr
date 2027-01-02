@@ -8,7 +8,7 @@
 
 <h1><img src="../docs/images/witr.svg" alt="witr" height="76"></h1>
 
-### Bu neden çalışıyor?
+### Bu neden çalışıyor? Peki şu neden çalışmıyor?
 
 Bir portu, süreci, konteyneri veya dosyayı sorun.<br>
 witr onu neyin başlattığını, neyin yönettiğini ve loglarının nerede olduğunu söyler.<br>
@@ -17,19 +17,19 @@ Bir şey *çalışmıyorsa* da [`witr down`](#bir-şey-çalışmadığında) nas
 
 [![Son sürüm](https://img.shields.io/github/v/release/pranshuparmar/witr?label=release&style=flat-square&color=2da44e)](https://github.com/pranshuparmar/witr/releases/latest) [![setup-witr action'ı](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square&color=2da44e)](https://github.com/marketplace/actions/setup-witr) [![Platformlar](https://img.shields.io/badge/linux%20·%20macos%20·%20windows%20·%20freebsd-1b8fa6?style=flat-square)](#platformlar)
 
-<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift'te pranshuparmar/witr" width="250" height="55"></a>
-<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift'te ayın #1 Go deposu" width="250" height="55"></a><br>
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News'te ayın #1 Show HN gönderisi, Aralık 2025" width="250" height="55"></a>
-<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - Bu neden çalışıyor? Süreci, portu, konteyneri veya dosyayı izleyin. | Product Hunt" width="250" height="55" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
-
-**Tarayıcınızda deneyin:** [rehberli bir tur](https://pranshuparmar.github.io/witr/?lang=tr) ya da [gerçek bir Linux makinesi](https://pranshuparmar.github.io/tabserver/?machine=witr)
+<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="Trendshift'te pranshuparmar/witr" width="205" height="45"></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="Trendshift'te ayın #1 Go deposu" width="205" height="45"></a>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="Hacker News'te ayın #1 Show HN gönderisi, Aralık 2025" width="205" height="45"></a>
+<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - Bu neden çalışıyor? Süreci, portu, konteyneri veya dosyayı izleyin. | Product Hunt" width="205" height="45" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
 
 [Kurulum](#kurulum) &nbsp;·&nbsp; [Yanıtladığı sorular](#witra-sorun) &nbsp;·&nbsp; [Gösterge paneli](#gösterge-paneli) &nbsp;·&nbsp; [Yapay zekâ ajanları](#yapay-zekâ-ajanları-için) &nbsp;·&nbsp; [GitHub Actions](#github-actionsta) &nbsp;·&nbsp; [Başvuru bilgileri](#başvuru-bilgileri)
 
 <a href="https://pranshuparmar.github.io/witr/?lang=tr"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/images/report-dark.svg">
-  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000, 2 gün önce systemd, PM2, node zinciriyle başlatılan node sürecini (pid 14233) bildiriyor. Kaynağı pm2; onu da systemd, pm2-deploy.service olarak çalıştırıyor. Rapor ayrıca sürecin loglarını, çalışma klasörünü, Git deposunu ve bağlantılarını gösteriyor.">
+  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000, 2 gün önce systemd, PM2, node zinciriyle başlatılan node sürecini (pid 14233) bildiriyor. Kaynağı pm2; onu da systemd, pm2-pranshu.service olarak çalıştırıyor. Rapor ayrıca sürecin loglarını, çalışma klasörünü, Git deposunu ve bağlantılarını gösteriyor.">
 </picture></a>
+
+**Tarayıcınızda deneyin:** [rehberli bir tur](https://pranshuparmar.github.io/witr/?lang=tr) ya da [gerçek bir Linux makinesi](https://pranshuparmar.github.io/tabserver/?machine=witr)
 
 </div>
 
@@ -47,7 +47,34 @@ systemctl status node      # bu adda bir servis de yok
 sudo kill 14233            # ve az sonra yeni bir PID ile geri gelir
 ```
 
-`witr --port 5000`, yukarıdaki görselde olduğu gibi bunu tek seferde yanıtlar: süreci PM2 başlatmış, PM2'yi de systemd `pm2-deploy.service` olarak çalıştırıyor. Yani onu sonlandıran `pm2 stop` komutudur, `kill` değil. Komut Linux, macOS, Windows ve FreeBSD'de aynıdır.
+`witr --port 5000`, yukarıdaki görselde olduğu gibi bunu tek seferde yanıtlar: süreci PM2 başlatmış, PM2'yi de systemd `pm2-pranshu.service` olarak çalıştırıyor. Yani onu sonlandıran `pm2 stop` komutudur, `kill` değil. Komut Linux, macOS, Windows ve FreeBSD'de aynıdır.
+
+<details>
+<summary>Görseldeki rapor, metin olarak</summary>
+<br>
+
+```console
+$ witr --port 5000
+Target      : node
+
+Process     : node (pid 14233)
+User        : pranshu
+Command     : node /srv/expense-manager/index.js
+Started     : 2 days ago (Wed 2026-12-30 10:15:02 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+
+Source      : pm2 (supervisor)
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service
+Logs        : pm2 logs
+
+Working Dir : /srv/expense-manager
+Git Repo    : expense-manager (main)
+Sockets     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
+              127.0.0.1:51744 → 127.0.0.1:5432 (TCP | ESTABLISHED)
+```
+</details>
 
 witr şunları tanır: systemd, launchd, Windows servisleri ve rc.d; Docker, Podman, Kubernetes ve diğer konteynerler; cron; PM2 ve supervisord gibi süreç yöneticileri; SSH oturumları, tmux ve sıradan kabuklar.
 
@@ -68,6 +95,8 @@ Nasıl ortaya çıktığını merak mı ediyorsunuz? [Hikâyesini okuyun](https:
 curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash
 ```
 
+FreeBSD'de önce `pkg install bash curl` gerekir. Ya da witr'ı doğrudan `pkg install witr` ile kurun.
+
 **Windows**, PowerShell'de
 
 ```powershell
@@ -82,9 +111,7 @@ brew install witr
 
 <a id="22-package-managers"></a>
 
-<details>
-<summary><b>Debian ve Ubuntu</b>: witr'ın kendi apt deposu, her yeni sürüm hemen burada</summary>
-<br>
+**Debian ve Ubuntu**, witr'ın kendi apt deposundan
 
 ```bash
 sudo mkdir -p /etc/apt/keyrings
@@ -94,7 +121,11 @@ sudo apt update
 sudo apt install witr
 ```
 
-Bir Dockerfile'da bu komutları `apt-get install -y curl ca-certificates` komutundan sonra `sudo` olmadan çalıştırın ve `apt-get install -y witr` ile bitirin.
+<details>
+<summary><b>apt deposu hakkında daha fazlası</b>: Dockerfile içinde, desteklenen sürümler, güncellemeler</summary>
+<br>
+
+Bir Dockerfile'da yukarıdaki komutları `apt-get install -y curl ca-certificates` komutundan sonra `sudo` olmadan çalıştırın ve `apt-get install -y witr` ile bitirin.
 
 Bu depo, witr'ın derlendiği her işlemcide Debian 11, Ubuntu 20.04 ve sonrası ile bunların türevleri içindir. `sudo apt upgrade` witr'ı güncel tutar.
 
@@ -108,26 +139,26 @@ Debian testing ve Ubuntu 26.04 witr'ı kendi depolarında da sunar (`sudo apt in
 | | Komut | Sürüm |
 |---|---------|---------|
 | **Homebrew** · macOS, Linux | `brew install witr` | [![Homebrew](https://img.shields.io/homebrew/v/witr?style=flat-square&label=&color=0969da)](https://formulae.brew.sh/formula/witr) |
+| **deb, rpm, apk** · tüm Linux dağıtımları | [dosyayı indirin](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **AUR** · Arch Linux | `yay -S witr-bin` | [![AUR](https://img.shields.io/aur/version/witr-bin?style=flat-square&label=&color=0969da)](https://aur.archlinux.org/packages/witr-bin) |
 | **Nixpkgs** · NixOS, Nix | `nix profile install nixpkgs#witr` | [![Nixpkgs](https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?header=)](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) |
-| **deb, rpm, apk** · tüm Linux dağıtımları | [dosyayı indirin](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **FreeBSD** | `pkg install witr` | [![FreeBSD port](https://repology.org/badge/version-for-repo/freebsd/witr.svg?header=)](https://www.freshports.org/sysutils/witr/) |
 | **Winget** · Windows | `winget install -e --id PranshuParmar.witr` | [![Winget](https://img.shields.io/winget/v/PranshuParmar.witr?style=flat-square&label=&color=0969da)](https://winstall.app/apps/PranshuParmar.witr) |
 | **Scoop** · Windows | `scoop install main/witr` | [![Scoop](https://img.shields.io/scoop/v/witr?bucket=main&style=flat-square&label=&color=0969da)](https://scoop.sh/#/apps?q=witr) |
 | **Chocolatey** · Windows | `choco install witr` | [![Chocolatey](https://img.shields.io/chocolatey/v/witr?style=flat-square&label=&color=0969da)](https://community.chocolatey.org/packages/witr) |
 | **Conda** · macOS, Linux, Windows | `conda install -c conda-forge witr` | [![Conda](https://img.shields.io/conda/vn/conda-forge/witr?style=flat-square&label=&color=0969da)](https://anaconda.org/conda-forge/witr) |
 | **npm** · macOS, Linux, Windows | `npm install -g @pranshuparmar/witr` | [![npm](https://img.shields.io/npm/v/@pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://www.npmjs.com/package/@pranshuparmar/witr) |
-| **mise** · macOS, Linux, Windows | `mise use -g witr` | son sürüm |
-| **Go** 1.26+ · tüm sistemler | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | son sürüm |
-| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`, ardından `aqua i` | son sürüm |
-| **pkgx** · macOS, Linux | `pkgm install witr` | son sürüm |
-| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
+| **mise** · macOS, Linux, Windows | `mise use -g witr` | [![mise](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/jdx/mise/blob/main/registry/witr.toml) |
+| **Go** 1.26+ · tüm sistemler | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | [![Go](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://pkg.go.dev/github.com/pranshuparmar/witr) |
 | **MacPorts** · macOS | `sudo port install witr` | [![MacPorts](https://repology.org/badge/version-for-repo/macports/witr.svg?header=)](https://ports.macports.org/port/witr/) |
 | **GNU Guix** | `guix install witr` | [![GNU Guix](https://repology.org/badge/version-for-repo/gnuguix/witr.svg?header=)](https://hpc.guix.info/package/witr) |
+| **Gentoo** · [gentoo-zh overlay'i](https://github.com/gentoo-zh/overlay) | [üç komut](../docs/install.md#package-managers) | [![Gentoo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgentoo-zh%2Foverlay%2Fmaster%2Fsys-process%2Fwitr%2FManifest&search=%5B%5Cs%5CS%5D%2ADIST%20witr-%28%5B0-9.%5D%2B%29%5C.tar%5B%5Cs%5CS%5D%2A&replace=v%241&label=&style=flat-square&color=0969da)](https://github.com/gentoo-zh/overlay/tree/master/sys-process/witr) |
+| **pkgx** · macOS, Linux | `pkgm install witr` | [![pkgx](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fdist.pkgx.dev%2Fgithub.com%2Fpranshuparmar%2Fwitr%2Flinux%2Fx86-64%2Fversions.txt&search=%28%5B0-9.%5D%2B%29%5Cs*%24&replace=v%241&label=&style=flat-square&color=0969da)](https://pkgx.dev/pkgs/github.com/pranshuparmar/witr/) |
+| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`, ardından `aqua i` | [![aqua](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/pranshuparmar/witr) |
 | **AOSC OS** | `oma install witr` | [![AOSC OS](https://repology.org/badge/version-for-repo/aosc/witr.svg?header=)](https://packages.aosc.io/packages/witr) |
-| **Gentoo** · gentoo-zh overlay'i | [üç komut](../docs/install.md#package-managers) | [overlay](https://github.com/gentoo-zh/overlay) |
+| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
 
-Bunların çoğuyla gönüllüler ilgilenir; bu yüzden bazıları bir iki sürüm geriden gelir.
+Bunların çoğuyla gönüllüler ilgilenir; bu yüzden bazıları bir iki sürüm geriden gelir. Hangi dağıtımda hangi witr sürümünün olduğunu [Repology](https://repology.org/project/witr/versions) gösterir.
 </details>
 
 <a id="24-run-without-installation"></a>
@@ -174,7 +205,7 @@ Elle kurulum adımları, indirilen dosyanın imzasını kontrol etme, kabuk tama
 | Bu makinede neler dinliyor? | `witr all --listening --summary --tree` |
 | SSH üzerinden neler başlatıldı? | `witr all --source ssh` |
 | `deploy` son bir saatte neler başlattı? | `witr all --since 1h --user deploy` |
-| Hangi süreçlerin açıklaması yok? | `witr all --source unknown` |
+| Hangi süreçlerin kaynağı izlenemiyor? | `witr all --source unknown` |
 | Sadece göz atabilir miyim? | `witr` |
 
 Hedefleri karıştırarak birkaçını birden sorabilirsiniz: `witr nginx --port 5432 --pid 8123`. Ardından ne kadarını okumak istediğinizi seçin:
@@ -186,7 +217,7 @@ Hedefleri karıştırarak birkaçını birden sorabilirsiniz: `witr nginx --port
 | `--verbose` | Rapor; ek olarak CPU, bellek, I/O, iş parçacıkları, açık dosyalar, kilitler ve alt süreçler |
 | `--warnings` | Yalnızca uyarıları ve notları |
 | `--env` | Sürecin ortam değişkenleri; bunlar parola veya token içerebilir |
-| `--json` | Her şey, [betikler](#json) ve yapay zekâ ajanları için |
+| `--json` | JSON olarak rapor, [betikler](#json) ve yapay zekâ ajanları için. Bellek ve G/Ç `--verbose` ile eklenir |
 
 <a id="610-what-isnt-running-witr-down"></a>
 
@@ -213,9 +244,9 @@ Starts      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
 Logs        : journalctl -u certbot.service
 ```
 
-Bunun altında programın kendi son çıktısı yer alır.
+Bunun altında programın kendi son çıktısı yer alır. Çalışmayan her şeyde olduğu gibi [çıkış kodu](#çıkış-kodları) 2'dir.
 
-O adda başka bir şey çalışıyorsa onun raporunu, başarısız olanla ilgili bir satırla birlikte alırsınız. `witr down certbot` ise yalnızca çalışmayanlara bakar ve her eşleşmeyi eksiksiz açıklar.
+O adda başka bir şey çalışıyorsa onun raporunu, başarısız olanla ilgili bir satırla birlikte alırsınız. `witr down certbot` ise yalnızca çalışmayanlara bakar ve en fazla on eşleşmeyi, `--verbose` ile hepsini eksiksiz açıklar.
 
 Ad verilmeden çalıştırılan `witr down`, sistem açıldığından beri başarısız olan, çöken veya öldürülen ve geri gelmeyen her şeyi listeler:
 
@@ -254,7 +285,7 @@ systemd (pid 1)
 Processes   : 7 of 26 match
 ```
 
-Birinin SSH oturumu hâlâ 8000 portunda bir klasör sunuyor. Bu görünüm tam da böyle şeyler içindir. `witr all --listening --summary --json` aynısını JSON olarak, her kaynağın `Ports` alanıyla birlikte verir. Bir anlık görüntüyü saklayıp sonra karşılaştırmak için `witr all --json` çıktısını kaydedin.
+Burada iki şey dikkat çekiyor: Docker'ın API'si tüm ağ arayüzlerinde dinliyor (`:2375`) ve birinin SSH oturumu hâlâ 8000 portunda bir klasör sunuyor. Bu görünüm tam da bunun içindir. `witr all --listening --summary --json` aynısını JSON olarak, her kaynağın `Ports` alanıyla birlikte verir. Bir anlık görüntüyü saklayıp sonra karşılaştırmak için `witr all --json` çıktısını kaydedin.
 
 ### witr emin olmadığında
 
@@ -371,13 +402,14 @@ Use `witr` instead of chaining lsof/ps/netstat/docker commands:
   systemctl stop, docker stop, pm2 stop, ...), and ask first. witr only reads
 
 Exit codes: 0 found, 1 found with warnings (not a failure), 2 not found
-(or hidden from you: `Error` says so), 3 permission denied (retry with
-sudo), 4 ambiguous name or bad input (re-run with --pid, or witr all
-<name>), 5 something failed or didn't answer in time (retry), 6 found but
-what started it can't be traced. witr all exits 0 whenever it ran, and 2
-when its targets match nothing. witr down exits 1 when anything is down,
-0 when nothing is, and 2 for a name that nothing has. Run `witr --help`
-for all options.
+or not running (`NotRunning` says how it ended, `Error` whether it may be
+hidden from you), 3 permission denied (retry with sudo), 4 ambiguous name
+or bad input (re-run with --pid, or witr all <name>), 5 something failed
+or didn't answer in time (retry), 6 found but what started it can't be
+traced. witr all exits 0 whenever it ran, and 2 (3 when they may be
+hidden) when its targets match nothing. witr down exits 1 when anything is
+down, 0 when nothing is, and 2 for a name that nothing has. Run
+`witr --help` for all options.
 ```
 </details>
 
@@ -421,10 +453,12 @@ witr all                     tüm süreçler ya da verdiğiniz her filtreye uyan
                              bir ad, --port, --pid, --file, --container, --user, --source,
                              --since 30m (2h, 1d), --listening, --parent <pid>, --warnings
       --summary              onları neyin başlattığına göre gruplar; --tree ile tek ağaç
+      --short, --tree, --verbose, --env, --json     ne kadarını göreceğiniz
 
 witr down                    sorunlu biçimde sonlanan ve hâlâ ayakta olmayanlar
-witr down <name>             bu adda olup çalışmayan her şey, eksiksiz
+witr down <name>             bu adda olup çalışmayan her şey
       --since 1d             yalnızca bu süre içinde sonlananlar
+      --short, --verbose, --json     ne kadarını göreceğiniz
 
 witr skill, witr mcp         yapay zekâ ajanları için
 witr completion <shell>      bash, zsh, fish ve powershell için
@@ -434,7 +468,7 @@ witr completion <shell>      bash, zsh, fish ve powershell için
 
 - Hedefler tekrarlanabilir ve karıştırılabilir. `--file` dışındakiler liste de alır: `--port 80,443`.
 - Renk yalnızca terminalde kullanılır. `--no-color` veya `NO_COLOR` rengi kapatır; `--force-color` ise `less -R` veya [fzf](../docs/reference.md#fzf-and-skim) için pipe'ta da korur.
-- Adı `all` veya `down` olan bir süreç için adın önüne `--` yazılmalıdır: `witr -- down`.
+- Adı witr'ın komutlarından biriyle (`all`, `down`, `skill`, `mcp`, `completion`, `help`) aynı olan bir sürecin önüne `--` yazılmalıdır: `witr -- down`.
 
 Tüm seçenekler [CLI başvurusunda](../docs/cli/witr.md) ve `man witr` sayfasındadır.
 
@@ -446,8 +480,8 @@ Tüm seçenekler [CLI başvurusunda](../docs/cli/witr.md) ve `man witr` sayfası
 |:----:|---------|
 | 0 | Bulundu ve sorunlu görünen bir şey yok |
 | 1 | Bulundu, uyarılar var |
-| 2 | Bulunamadı. Yalnızca sizden gizleniyor olabilirse mesaj bunu söyler |
-| 3 | Var, ama sistem veya bir konteyner çalışma zamanı onu görmenize izin vermiyor; örneğin başka bir kullanıcının sürecinin tuttuğu bir port: `sudo` ile yeniden deneyin |
+| 2 | Bulunamadı ya da çalışmıyor; witr nasıl sona erdiğini söyleyebilse bile. Yalnızca sizden gizleniyor olabilirse mesaj bunu söyler |
+| 3 | Var ya da olabilir, ama sistem veya bir konteyner çalışma zamanı onu görmenize izin vermiyor; örneğin başka bir kullanıcının sürecinin tuttuğu bir port: `sudo` ile yeniden deneyin |
 | 4 | Geçersiz girdi ya da birden fazla program eşit derecede eşleşiyor |
 | 5 | Bir şey başarısız oldu ya da bir konteyner çalışma zamanı, bir ağ diski veya macOS'un `lsof` aracı zamanında yanıt vermedi |
 | 6 | Bulundu, ama onu neyin başlattığı izlenemiyor |
@@ -458,7 +492,7 @@ Birden fazla hedef varsa en ciddi sonuç geçerli olur; 6, 1'in üstünde, 2 ile
 
 ### Uyarılar ve notlar
 
-**Uyarılar** bir sorun olduğunun belirtileridir ve çıkış kodunu 1 yapar:
+**Uyarılar** bir sorun olduğunun belirtileridir. Çıkış kodunu 1, süreci neyin başlattığı izlenemiyorsa 6 yapar:
 
 - zombi ya da durdurulmuş bir süreç
 - 5'ten fazla otomatik yeniden başlatma
@@ -485,7 +519,7 @@ Birden fazla hedef varsa en ciddi sonuç geçerli olur; 6, 1'in üstünde, 2 ile
     "PID": 14233,
     "Command": "node",
     "Cmdline": "node /srv/expense-manager/index.js",
-    "User": "deploy"
+    "User": "pranshu"
   },
   "Ancestry": [
     { "PID": 1, "Command": "systemd" },
@@ -495,7 +529,7 @@ Birden fazla hedef varsa en ciddi sonuç geçerli olur; 6, 1'in üstünde, 2 ile
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service",
     "Logs": "pm2 logs"
   },
   "Warnings": []
@@ -504,7 +538,7 @@ Birden fazla hedef varsa en ciddi sonuç geçerli olur; 6, 1'in üstünde, 2 ile
 
 `Source` süreci yönetendir; `Ancestry` ise onu başlatan zincirdir, ilk süreçten bu sürece kadar.
 
-Hiçbir şey bulamayan bir arama da JSON döndürür: `{Target, Error}`; seçilecek birden fazla eşleşme varsa `Matches`, kastetmiş olabilecekleriniz için `Suggestions`, nasıl sonlandığı için de `NotRunning` ile birlikte. Oradaki her girdide bir `State` (`failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting` veya `ended`), buna neyin yol açtığını gösteren bir `Chain` ve son çıktıyı içeren `LastOutput` bulunur. [Tüm biçimler](../docs/reference.md#json-shapes) alanlarıyla birlikte listelenmiştir.
+Tek ve net bir yanıtı olmayan bir arama da JSON döndürür: `{Target, Error}`; seçilecek birden fazla eşleşme varsa `Matches`, kastetmiş olabilecekleriniz için `Suggestions`, nasıl sonlandığı için de `NotRunning` ile birlikte. Oradaki her girdide bir `State` (`failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting` veya `ended`), buna neyin yol açtığını gösteren bir `Chain` ve son çıktıyı içeren `LastOutput` bulunur. [Tüm biçimler](../docs/reference.md#json-shapes) alanlarıyla birlikte listelenmiştir.
 
 Çıktı bir sözleşmedir:
 
@@ -525,7 +559,7 @@ Her tür arama dördünde de çalışır; zincir, servis ve süreç yöneticiler
 |---|:---:|:---:|:---:|:---:|---|
 | Bir şeyin neden çalışmadığı, `witr down` | ✅ | ✅ | ◐ | ◐ | Windows: son çıktı yok. FreeBSD: kendiliğinden sonlanan ya da root'un `sudo` olmadan durdurduğu bir servis kayıt bırakmaz |
 | Önceki çalışmanın nasıl sonlandığı | ✅ | ✅ | ✅ | ◐ | FreeBSD: yalnızca konteynerler |
-| Cron görevleri | ✅ | ✅ | – | ✅ | |
+| Cron görevleri | ✅ | ✅ | – | ✅ | Windows: Görev Zamanlayıcı'nın işleri zamanlanmış görev olarak tanınmaz |
 | Zamanlamalar | ✅ | ✅ | – | – | systemd zamanlayıcıları, launchd aralıkları ve takvimleri |
 | Yeniden başlatma ayarı | ✅ | ✅ | ✅ | – | `Restart=`, KeepAlive, kurtarma eylemleri. Konteynerlerinki her yerde |
 | Yeniden başlatma sayısı | ✅ | ◐ | ◐ | ◐ | Linux: servisler ve konteynerler. Diğerleri: konteynerler |
@@ -554,3 +588,16 @@ witr root olmadan çalışır, ancak sistem diğer kullanıcıların süreçleri
 - **Linux'ta bir şeyin neden çalışmadığını öğrenmek için** sistem günlüğünün (journal) okunması gerekir; bu da `sudo` ya da `adm` veya `systemd-journal` grubuna üyelik ister.
 
 Her sistemin neleri gizlediği [witr neleri görebilir](../docs/reference.md#what-witr-can-see) başlığında anlatılır.
+
+---
+
+<div align="center">
+
+**Artık bunun neden çalıştığını biliyorsunuz. Şunun neden çalışmadığını da.**
+
+witr yanıldı mı, yoksa yanıt veremedi mi? [Bir issue açın](https://github.com/pranshuparmar/witr/issues/new/choose).<br>
+Sorularınızı ve fikirlerinizi [Discussions](https://github.com/pranshuparmar/witr/discussions) bölümünde, kodunuzu ise [pull request](../CONTRIBUTING.md) olarak bekliyoruz.
+
+[Apache 2.0](../LICENSE) &nbsp;·&nbsp; [Güvenlik](../SECURITY.md) &nbsp;·&nbsp; [GitHub Action](https://github.com/marketplace/actions/setup-witr) &nbsp;·&nbsp; [Deneme alanı](https://pranshuparmar.github.io/witr/?lang=tr) &nbsp;·&nbsp; [Gerçek Linux makinesi](https://pranshuparmar.github.io/tabserver/?machine=witr)
+
+</div>

@@ -8,7 +8,7 @@
 
 <h1><img src="../docs/images/witr.svg" alt="witr" height="76"></h1>
 
-### لماذا يعمل هذا؟
+### لماذا يعمل هذا؟ ولماذا لا يعمل ذاك؟
 
 اسأل عن منفذ أو عملية أو حاوية أو ملف.<br>
 يخبرك witr بما شغّله، وما يديره، وأين توجد سجلاته.<br>
@@ -17,19 +17,19 @@
 
 [![أحدث إصدار](https://img.shields.io/github/v/release/pranshuparmar/witr?label=release&style=flat-square&color=2da44e)](https://github.com/pranshuparmar/witr/releases/latest) [![إجراء setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square&color=2da44e)](https://github.com/marketplace/actions/setup-witr) [![المنصات](https://img.shields.io/badge/linux%20·%20macos%20·%20windows%20·%20freebsd-1b8fa6?style=flat-square)](#المنصات)
 
-<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr على Trendshift" width="250" height="55"></a>
-<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="المستودع الأول بلغة Go لهذا الشهر على Trendshift" width="250" height="55"></a><br>
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="المركز الأول بين مشاريع Show HN لشهر ديسمبر 2025 على Hacker News" width="250" height="55"></a>
-<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - لماذا يعمل هذا؟ تتبّع أي عملية أو منفذ أو حاوية أو ملف. | Product Hunt" width="250" height="55" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
-
-**جرّبه في متصفحك:** [جولة موجَّهة](https://pranshuparmar.github.io/witr/?lang=ar) أو [جهاز Linux حقيقي](https://pranshuparmar.github.io/tabserver/?machine=witr)
+<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr على Trendshift" width="205" height="45"></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="المستودع الأول بلغة Go لهذا الشهر على Trendshift" width="205" height="45"></a>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="المركز الأول بين مشاريع Show HN لشهر ديسمبر 2025 على Hacker News" width="205" height="45"></a>
+<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - لماذا يعمل هذا؟ تتبّع أي عملية أو منفذ أو حاوية أو ملف. | Product Hunt" width="205" height="45" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
 
 [التثبيت](#التثبيت) &nbsp;·&nbsp; [أسئلة يجيب عنها](#اسأل-witr) &nbsp;·&nbsp; [لوحة التحكم](#لوحة-التحكم) &nbsp;·&nbsp; [وكلاء الذكاء الاصطناعي](#لوكلاء-الذكاء-الاصطناعي) &nbsp;·&nbsp; [GitHub Actions](#في-github-actions) &nbsp;·&nbsp; [مرجع سريع](#مرجع-سريع)
 
 <a href="https://pranshuparmar.github.io/witr/?lang=ar"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/images/report-dark.svg">
-  <img width="1000" src="../docs/images/report-light.svg" alt="يعرض الأمر witr --port 5000 العملية node (pid 14233)، التي شُغّلت قبل يومين عبر السلسلة systemd ثم PM2 ثم node. مصدرها هو pm2، الذي يشغّله systemd باسم pm2-deploy.service. ويذكر التقرير أيضًا سجلاتها ومجلد عملها ومستودع Git الخاص بها واتصالاتها.">
+  <img width="1000" src="../docs/images/report-light.svg" alt="يعرض الأمر witr --port 5000 العملية node (pid 14233)، التي شُغّلت قبل يومين عبر السلسلة systemd ثم PM2 ثم node. مصدرها هو pm2، الذي يشغّله systemd باسم pm2-pranshu.service. ويذكر التقرير أيضًا سجلاتها ومجلد عملها ومستودع Git الخاص بها واتصالاتها.">
 </picture></a>
+
+**جرّبه في متصفحك:** [جولة موجَّهة](https://pranshuparmar.github.io/witr/?lang=ar) أو [جهاز Linux حقيقي](https://pranshuparmar.github.io/tabserver/?machine=witr)
 
 </div>
 
@@ -47,7 +47,34 @@ systemctl status node      # ولا خدمة بهذا الاسم أيضًا
 sudo kill 14233            # وبعد لحظة يعود، بمعرّف عملية جديد
 ```
 
-يجيب الأمر `witr --port 5000` عن ذلك كله دفعة واحدة، كما في الصورة أعلاه: شغّل PM2 هذه العملية، ويشغّل systemd بدوره PM2 باسم `pm2-deploy.service`. لذا فإن ما ينهيها هو `pm2 stop`، لا `kill`. وهو الأمر نفسه على Linux وmacOS وWindows وFreeBSD.
+يجيب الأمر `witr --port 5000` عن ذلك كله دفعة واحدة، كما في الصورة أعلاه: شغّل PM2 هذه العملية، ويشغّل systemd بدوره PM2 باسم `pm2-pranshu.service`. لذا فإن ما ينهيها هو `pm2 stop`، لا `kill`. وهو الأمر نفسه على Linux وmacOS وWindows وFreeBSD.
+
+<details>
+<summary dir="rtl">التقرير الظاهر في الصورة، كنص</summary>
+<br>
+
+```console
+$ witr --port 5000
+Target      : node
+
+Process     : node (pid 14233)
+User        : pranshu
+Command     : node /srv/expense-manager/index.js
+Started     : 2 days ago (Wed 2026-12-30 10:15:02 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+
+Source      : pm2 (supervisor)
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service
+Logs        : pm2 logs
+
+Working Dir : /srv/expense-manager
+Git Repo    : expense-manager (main)
+Sockets     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
+              127.0.0.1:51744 → 127.0.0.1:5432 (TCP | ESTABLISHED)
+```
+</details>
 
 يعرف witr كلًّا من systemd وlaunchd وخدمات Windows وrc.d؛ وDocker وPodman وKubernetes وغيرها من الحاويات؛ وcron؛ ومديري العمليات مثل PM2 وsupervisord؛ وتسجيلات الدخول عبر SSH وtmux والصدفات (shells) العادية.
 
@@ -68,6 +95,8 @@ sudo kill 14233            # وبعد لحظة يعود، بمعرّف عملي�
 curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash
 ```
 
+على FreeBSD، شغّل أولًا `pkg install bash curl`. أو ثبّت witr نفسه بالأمر `pkg install witr`.
+
 **على Windows**، في PowerShell
 
 ```powershell
@@ -82,9 +111,7 @@ brew install witr
 
 <a id="22-package-managers"></a>
 
-<details>
-<summary dir="rtl"><b>على Debian وUbuntu</b>: مستودع apt الخاص بـ witr نفسه، وفيه كل إصدار فور صدوره</summary>
-<br>
+**على Debian وUbuntu**، من مستودع apt الخاص بـ witr نفسه
 
 ```bash
 sudo mkdir -p /etc/apt/keyrings
@@ -94,7 +121,11 @@ sudo apt update
 sudo apt install witr
 ```
 
-في ملف Dockerfile، شغّل هذه الأوامر دون `sudo`، بعد `apt-get install -y curl ca-certificates`، واختمها بالأمر `apt-get install -y witr`.
+<details>
+<summary dir="rtl"><b>المزيد عن مستودع apt</b>: في ملف Dockerfile، والإصدارات المدعومة، والتحديثات</summary>
+<br>
+
+في ملف Dockerfile، شغّل الأوامر أعلاه دون `sudo`، بعد `apt-get install -y curl ca-certificates`، واختمها بالأمر `apt-get install -y witr`.
 
 يدعم المستودع Debian 11 وUbuntu 20.04 وما بعدهما والتوزيعات القريبة منهما، على كل معالج يُبنى witr له. ويُبقي الأمر `sudo apt upgrade` أداة witr محدّثة.
 
@@ -110,28 +141,28 @@ sudo apt install witr
 | | الأمر | الإصدار |
 |---|---------|---------|
 | **Homebrew** · macOS, Linux | `brew install witr` | [![Homebrew](https://img.shields.io/homebrew/v/witr?style=flat-square&label=&color=0969da)](https://formulae.brew.sh/formula/witr) |
+| **deb, rpm, apk** · أي توزيعة Linux | [تنزيل الملف](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **AUR** · Arch Linux | `yay -S witr-bin` | [![AUR](https://img.shields.io/aur/version/witr-bin?style=flat-square&label=&color=0969da)](https://aur.archlinux.org/packages/witr-bin) |
 | **Nixpkgs** · NixOS, Nix | `nix profile install nixpkgs#witr` | [![Nixpkgs](https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?header=)](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) |
-| **deb, rpm, apk** · أي توزيعة Linux | [تنزيل الملف](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **FreeBSD** | `pkg install witr` | [![FreeBSD port](https://repology.org/badge/version-for-repo/freebsd/witr.svg?header=)](https://www.freshports.org/sysutils/witr/) |
 | **Winget** · Windows | `winget install -e --id PranshuParmar.witr` | [![Winget](https://img.shields.io/winget/v/PranshuParmar.witr?style=flat-square&label=&color=0969da)](https://winstall.app/apps/PranshuParmar.witr) |
 | **Scoop** · Windows | `scoop install main/witr` | [![Scoop](https://img.shields.io/scoop/v/witr?bucket=main&style=flat-square&label=&color=0969da)](https://scoop.sh/#/apps?q=witr) |
 | **Chocolatey** · Windows | `choco install witr` | [![Chocolatey](https://img.shields.io/chocolatey/v/witr?style=flat-square&label=&color=0969da)](https://community.chocolatey.org/packages/witr) |
 | **Conda** · macOS, Linux, Windows | `conda install -c conda-forge witr` | [![Conda](https://img.shields.io/conda/vn/conda-forge/witr?style=flat-square&label=&color=0969da)](https://anaconda.org/conda-forge/witr) |
 | **npm** · macOS, Linux, Windows | `npm install -g @pranshuparmar/witr` | [![npm](https://img.shields.io/npm/v/@pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://www.npmjs.com/package/@pranshuparmar/witr) |
-| **mise** · macOS, Linux, Windows | `mise use -g witr` | أحدث إصدار |
-| **Go** 1.26 أو أحدث · أي نظام | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | أحدث إصدار |
-| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`، ثم `aqua i` | أحدث إصدار |
-| **pkgx** · macOS, Linux | `pkgm install witr` | أحدث إصدار |
-| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
+| **mise** · macOS, Linux, Windows | `mise use -g witr` | [![mise](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/jdx/mise/blob/main/registry/witr.toml) |
+| **Go** 1.26 أو أحدث · أي نظام | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | [![Go](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://pkg.go.dev/github.com/pranshuparmar/witr) |
 | **MacPorts** · macOS | `sudo port install witr` | [![MacPorts](https://repology.org/badge/version-for-repo/macports/witr.svg?header=)](https://ports.macports.org/port/witr/) |
 | **GNU Guix** | `guix install witr` | [![GNU Guix](https://repology.org/badge/version-for-repo/gnuguix/witr.svg?header=)](https://hpc.guix.info/package/witr) |
+| **Gentoo** · [gentoo-zh overlay](https://github.com/gentoo-zh/overlay) | [ثلاثة أوامر](../docs/install.md#package-managers) | [![Gentoo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgentoo-zh%2Foverlay%2Fmaster%2Fsys-process%2Fwitr%2FManifest&search=%5B%5Cs%5CS%5D%2ADIST%20witr-%28%5B0-9.%5D%2B%29%5C.tar%5B%5Cs%5CS%5D%2A&replace=v%241&label=&style=flat-square&color=0969da)](https://github.com/gentoo-zh/overlay/tree/master/sys-process/witr) |
+| **pkgx** · macOS, Linux | `pkgm install witr` | [![pkgx](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fdist.pkgx.dev%2Fgithub.com%2Fpranshuparmar%2Fwitr%2Flinux%2Fx86-64%2Fversions.txt&search=%28%5B0-9.%5D%2B%29%5Cs*%24&replace=v%241&label=&style=flat-square&color=0969da)](https://pkgx.dev/pkgs/github.com/pranshuparmar/witr/) |
+| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`، ثم `aqua i` | [![aqua](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/pranshuparmar/witr) |
 | **AOSC OS** | `oma install witr` | [![AOSC OS](https://repology.org/badge/version-for-repo/aosc/witr.svg?header=)](https://packages.aosc.io/packages/witr) |
-| **Gentoo** · gentoo-zh overlay | [ثلاثة أوامر](../docs/install.md#package-managers) | [overlay](https://github.com/gentoo-zh/overlay) |
+| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
 
 </div>
 
-يتولى متطوعون صيانة معظم هذه الحزم، لذا يتأخر بعضها إصدارًا أو إصدارين.
+يتولى متطوعون صيانة معظم هذه الحزم، لذا يتأخر بعضها إصدارًا أو إصدارين. ويعرض موقع [Repology](https://repology.org/project/witr/versions) إصدار witr في كل توزيعة.
 </details>
 
 <a id="24-run-without-installation"></a>
@@ -180,7 +211,7 @@ Set up witr from https://github.com/pranshuparmar/witr and read its skill.
 | ما الذي يستمع على هذا الجهاز؟ | `witr all --listening --summary --tree` |
 | ما الذي شغّله الناس عبر SSH؟ | `witr all --source ssh` |
 | ما الذي شغّله المستخدم `deploy` خلال الساعة الأخيرة؟ | `witr all --since 1h --user deploy` |
-| ما الذي لا يفسّره شيء؟ | `witr all --source unknown` |
+| ما العمليات التي يتعذر تتبّع مصدرها؟ | `witr all --source unknown` |
 | هل يمكنني أن ألقي نظرة فحسب؟ | `witr` |
 
 </div>
@@ -196,7 +227,7 @@ Set up witr from https://github.com/pranshuparmar/witr and read its skill.
 | <code dir="ltr">--verbose</code> | التقرير، إضافةً إلى المعالج والذاكرة والإدخال/الإخراج والخيوط والملفات المفتوحة والأقفال والعمليات الفرعية |
 | <code dir="ltr">--warnings</code> | تحذيراتها وملاحظاتها فقط |
 | <code dir="ltr">--env</code> | متغيرات بيئتها، وقد تحتوي على كلمات مرور أو رموز وصول (tokens) |
-| <code dir="ltr">--json</code> | كل شيء، من أجل [السكربتات](#json) ووكلاء الذكاء الاصطناعي |
+| <code dir="ltr">--json</code> | التقرير بصيغة JSON، من أجل [السكربتات](#json) ووكلاء الذكاء الاصطناعي. وتُضاف الذاكرة والإدخال/الإخراج مع <code dir="ltr">--verbose</code> |
 
 </div>
 
@@ -225,9 +256,9 @@ Starts      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
 Logs        : journalctl -u certbot.service
 ```
 
-وتحت ذلك تأتي آخر مخرجات البرنامج نفسه.
+وتحت ذلك تأتي آخر مخرجات البرنامج نفسه. و[رمز الخروج](#رموز-الخروج) هو 2، كما في كل ما لا يعمل.
 
-إذا كان شيء آخر يحمل الاسم نفسه ويعمل، فستحصل عليه، مع سطر عن الذي فشل. أما الأمر `witr down certbot` فلا ينظر إلا فيما لا يعمل، ويشرح كل تطابق بالكامل.
+إذا كان شيء آخر يحمل الاسم نفسه ويعمل، فستحصل عليه، مع سطر عن الذي فشل. أما الأمر `witr down certbot` فلا ينظر إلا فيما لا يعمل، ويشرح بالكامل ما يصل إلى عشرة تطابقات، أو كلها مع <code dir="ltr">--verbose</code>.
 
 يسرد الأمر `witr down` دون اسم كل ما فشل أو انهار أو أُنهي قسرًا منذ بدء تشغيل النظام ولم يعد إلى العمل:
 
@@ -266,7 +297,7 @@ systemd (pid 1)
 Processes   : 7 of 26 match
 ```
 
-لا تزال جلسة SSH لشخص ما تتيح محتوى مجلد على المنفذ 8000. ولمثل هذا وُجد هذا العرض. وبصيغة JSON، يعطي الأمر `witr all --listening --summary --json` المعلومات نفسها، مع منافذ كل مصدر في `Ports`. وللاحتفاظ بلقطة ومقارنتها لاحقًا، احفظ مخرجات `witr all --json`.
+هنا أمران يستحقان الانتباه: واجهة API الخاصة بـ Docker تستمع على كل واجهات الشبكة (<code dir="ltr">:2375</code>)، ولا تزال جلسة SSH لشخص ما تتيح محتوى مجلد على المنفذ 8000. ولهذا وُجد هذا العرض. وبصيغة JSON، يعطي الأمر `witr all --listening --summary --json` المعلومات نفسها، مع منافذ كل مصدر في `Ports`. وللاحتفاظ بلقطة ومقارنتها لاحقًا، احفظ مخرجات `witr all --json`.
 
 ### عندما لا يكون witr متأكدًا
 
@@ -383,13 +414,14 @@ Use `witr` instead of chaining lsof/ps/netstat/docker commands:
   systemctl stop, docker stop, pm2 stop, ...), and ask first. witr only reads
 
 Exit codes: 0 found, 1 found with warnings (not a failure), 2 not found
-(or hidden from you: `Error` says so), 3 permission denied (retry with
-sudo), 4 ambiguous name or bad input (re-run with --pid, or witr all
-<name>), 5 something failed or didn't answer in time (retry), 6 found but
-what started it can't be traced. witr all exits 0 whenever it ran, and 2
-when its targets match nothing. witr down exits 1 when anything is down,
-0 when nothing is, and 2 for a name that nothing has. Run `witr --help`
-for all options.
+or not running (`NotRunning` says how it ended, `Error` whether it may be
+hidden from you), 3 permission denied (retry with sudo), 4 ambiguous name
+or bad input (re-run with --pid, or witr all <name>), 5 something failed
+or didn't answer in time (retry), 6 found but what started it can't be
+traced. witr all exits 0 whenever it ran, and 2 (3 when they may be
+hidden) when its targets match nothing. witr down exits 1 when anything is
+down, 0 when nothing is, and 2 for a name that nothing has. Run
+`witr --help` for all options.
 ```
 </details>
 
@@ -433,10 +465,12 @@ witr all                     كل العمليات، أو ما يجتاز منه
                              اسم، --port, --pid, --file, --container, --user, --source,
                              --since 30m (2h, 1d), --listening, --parent <pid>, --warnings
       --summary              مجمّعة حسب ما شغّلها؛ ومع --tree في شجرة واحدة
+      --short, --tree, --verbose, --env, --json     مقدار ما تحصل عليه
 
 witr down                    ما انتهى بشكل غير طبيعي ولا يزال متعطّلًا
-witr down <name>             كل ما يحمل هذا الاسم ولا يعمل، بالتفصيل الكامل
+witr down <name>             كل ما يحمل هذا الاسم ولا يعمل
       --since 1d             ما انتهى خلال تلك المدة فقط
+      --short, --verbose, --json     مقدار ما تحصل عليه
 
 witr skill, witr mcp         لوكلاء الذكاء الاصطناعي
 witr completion <shell>      لصدفات bash وzsh وfish وpowershell
@@ -446,7 +480,7 @@ witr completion <shell>      لصدفات bash وzsh وfish وpowershell
 
 - يمكن تكرار الأهداف والمزج بينها. وكلها ما عدا <code dir="ltr">--file</code> تقبل أيضًا قائمة: <code dir="ltr">--port 80,443</code>.
 - الألوان للطرفية فقط. يُطفئها <code dir="ltr">--no-color</code> أو `NO_COLOR`، ويُبقيها <code dir="ltr">--force-color</code> عبر الأنبوب (pipe)، من أجل `less -R` أو [fzf](../docs/reference.md#fzf-and-skim).
-- العملية التي اسمها نفسه `all` أو `down` تحتاج إلى <code dir="ltr">--</code> قبل اسمها: `witr -- down`.
+- العملية التي تحمل اسم أحد أوامر witr (`all` أو `down` أو `skill` أو `mcp` أو `completion` أو `help`) تحتاج إلى <code dir="ltr">--</code> قبلها: `witr -- down`.
 
 تجد كل الخيارات في [مرجع سطر الأوامر](../docs/cli/witr.md) وفي `man witr`.
 
@@ -460,8 +494,8 @@ witr completion <shell>      لصدفات bash وzsh وfish وpowershell
 |:----:|---------|
 | 0 | موجود، ولا يبدو فيه أي خلل |
 | 1 | موجود، مع تحذيرات |
-| 2 | غير موجود. وإذا كان يُحتمل أنه مخفي عنك فحسب، فستقول الرسالة ذلك |
-| 3 | موجود، لكن النظام أو بيئة تشغيل حاويات لا تسمح لك برؤيته، مثل منفذ تحتجزه عملية لمستخدم آخر: أعد المحاولة باستخدام `sudo` |
+| 2 | غير موجود، أو لا يعمل، حتى عندما يستطيع witr أن يقول كيف انتهى. وإذا كان يُحتمل أنه مخفي عنك فحسب، فستقول الرسالة ذلك |
+| 3 | موجود، أو قد يكون موجودًا، لكن النظام أو بيئة تشغيل حاويات لا تسمح لك برؤيته، مثل منفذ تحتجزه عملية لمستخدم آخر: أعد المحاولة باستخدام `sudo` |
 | 4 | مدخلات غير صالحة، أو تطابقت عدة برامج بالقدر نفسه |
 | 5 | فشل شيء ما، أو لم تستجب في الوقت المحدد بيئة تشغيل حاويات أو قرص شبكة أو `lsof` في macOS |
 | 6 | موجود، لكن يتعذر تتبّع ما شغّله |
@@ -474,7 +508,7 @@ witr completion <shell>      لصدفات bash وzsh وfish وpowershell
 
 ### التحذيرات والملاحظات
 
-**التحذيرات** علامات على وجود خلل، وتجعل رمز الخروج 1:
+**التحذيرات** علامات على وجود خلل. وهي تجعل رمز الخروج 1، أو 6 عندما يتعذر تتبّع ما شغّل العملية:
 
 - عملية زومبي أو عملية متوقفة
 - إعادة تشغيل تلقائية أكثر من 5 مرات
@@ -501,7 +535,7 @@ witr completion <shell>      لصدفات bash وzsh وfish وpowershell
     "PID": 14233,
     "Command": "node",
     "Cmdline": "node /srv/expense-manager/index.js",
-    "User": "deploy"
+    "User": "pranshu"
   },
   "Ancestry": [
     { "PID": 1, "Command": "systemd" },
@@ -511,7 +545,7 @@ witr completion <shell>      لصدفات bash وzsh وfish وpowershell
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service",
     "Logs": "pm2 logs"
   },
   "Warnings": []
@@ -520,7 +554,7 @@ witr completion <shell>      لصدفات bash وzsh وfish وpowershell
 
 الحقل `Source` هو ما يدير العملية، و`Ancestry` هو السلسلة التي شغّلتها، من أول عملية حتى هذه العملية.
 
-والبحث الذي لا يعثر على شيء يُرجع JSON أيضًا: <code dir="ltr">{Target, Error}</code>، مع `Matches` عندما تكون هناك عدة تطابقات تختار منها، و`Suggestions` لما ربما قصدته، و`NotRunning` لكيفية انتهائه. ولكل مُدخل في هذا الأخير `State` (`failed` أو `crashed` أو `killed` أو `stopped` أو `exited` أو `not started` أو `disabled` أو `restarting` أو `ended`)، و`Chain` لما أدى إلى ذلك، و`LastOutput` لآخر مخرجاته. وتجد [كل الأشكال](../docs/reference.md#json-shapes) مسرودة مع حقولها.
+والبحث الذي ليس له جواب واحد واضح يُرجع JSON أيضًا: <code dir="ltr">{Target, Error}</code>، مع `Matches` عندما تكون هناك عدة تطابقات تختار منها، و`Suggestions` لما ربما قصدته، و`NotRunning` لكيفية انتهائه. ولكل مُدخل في هذا الأخير `State` (`failed` أو `crashed` أو `killed` أو `stopped` أو `exited` أو `not started` أو `disabled` أو `restarting` أو `ended`)، و`Chain` لما أدى إلى ذلك، و`LastOutput` لآخر مخرجاته. وتجد [كل الأشكال](../docs/reference.md#json-shapes) مسرودة مع حقولها.
 
 المخرجات بمثابة عقد:
 
@@ -543,7 +577,7 @@ witr completion <shell>      لصدفات bash وzsh وfish وpowershell
 |---|:---:|:---:|:---:|:---:|---|
 | سبب عدم عمل شيء ما، `witr down` | ✅ | ✅ | ◐ | ◐ | على Windows: دون آخر المخرجات. على FreeBSD: الخدمة التي تنتهي من تلقاء نفسها، أو التي يوقفها root دون `sudo`، لا تترك أثرًا مسجّلًا |
 | كيف انتهى التشغيل السابق | ✅ | ✅ | ✅ | ◐ | على FreeBSD: الحاويات فقط |
-| مهام cron | ✅ | ✅ | – | ✅ | |
+| مهام cron | ✅ | ✅ | – | ✅ | Windows: لا يتعرّف witr على مهام «برنامج جدولة المهام» بصفتها مهامًا مجدولة |
 | الجدولة | ✅ | ✅ | – | – | مؤقّتات systemd، وفواصل launchd الزمنية وتقويماته |
 | إعداد إعادة التشغيل | ✅ | ✅ | ✅ | – | الإعداد <code dir="ltr">Restart=</code>، وKeepAlive، وإجراءات الاسترداد. وإعداد الحاويات على كل الأنظمة |
 | عدد مرات إعادة التشغيل | ✅ | ◐ | ◐ | ◐ | على Linux: الخدمات والحاويات. على البقية: الحاويات |
@@ -574,3 +608,16 @@ witr completion <shell>      لصدفات bash وzsh وfish وpowershell
 - **لمعرفة سبب عدم عمل شيء ما على Linux،** يلزم لقراءة سجل النظام (journal) استخدام `sudo`، أو عضوية المجموعة `adm` أو `systemd-journal`.
 
 تجد ما يُخفيه كل نظام في [ما يستطيع witr رؤيته](../docs/reference.md#what-witr-can-see).
+
+---
+
+<div align="center">
+
+**الآن تعرف لماذا يعمل هذا. ولماذا لا يعمل ذاك.**
+
+هل أخطأ witr، أو لم يستطع الإجابة؟ [افتح issue](https://github.com/pranshuparmar/witr/issues/new/choose).<br>
+نرحّب بالأسئلة والأفكار في [Discussions](https://github.com/pranshuparmar/witr/discussions)، وبالشيفرة في [طلبات السحب](../CONTRIBUTING.md).
+
+&rlm;[Apache 2.0](../LICENSE) &nbsp;·&nbsp; [الأمان](../SECURITY.md) &nbsp;·&nbsp; [GitHub Action](https://github.com/marketplace/actions/setup-witr) &nbsp;·&nbsp; [ساحة التجربة](https://pranshuparmar.github.io/witr/?lang=ar) &nbsp;·&nbsp; [جهاز Linux حقيقي](https://pranshuparmar.github.io/tabserver/?machine=witr)
+
+</div>

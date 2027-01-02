@@ -8,7 +8,7 @@
 
 <h1><img src="../docs/images/witr.svg" alt="witr" height="76"></h1>
 
-### Mengapa ini berjalan?
+### Mengapa ini berjalan? Dan mengapa yang itu tidak?
 
 Tanyakan tentang sebuah port, proses, container, atau file.<br>
 witr memberi tahu apa yang memulainya, apa yang mengelolanya, dan di mana log-nya.<br>
@@ -17,19 +17,19 @@ Dan jika sesuatu *tidak* berjalan, [`witr down`](#jika-tidak-berjalan) menjelask
 
 [![Rilis terbaru](https://img.shields.io/github/v/release/pranshuparmar/witr?label=release&style=flat-square&color=2da44e)](https://github.com/pranshuparmar/witr/releases/latest) [![Action setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square&color=2da44e)](https://github.com/marketplace/actions/setup-witr) [![Platform](https://img.shields.io/badge/linux%20·%20macos%20·%20windows%20·%20freebsd-1b8fa6?style=flat-square)](#platform)
 
-<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr di Trendshift" width="250" height="55"></a>
-<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 Repositori Go Bulanan di Trendshift" width="250" height="55"></a><br>
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN Bulanan di Hacker News, Desember 2025" width="250" height="55"></a>
-<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - Mengapa ini berjalan? Lacak proses, port, container, atau file. | Product Hunt" width="250" height="55" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
-
-**Coba di browser Anda:** [tutorial terpandu](https://pranshuparmar.github.io/witr/?lang=id) atau [mesin Linux sungguhan](https://pranshuparmar.github.io/tabserver/?machine=witr)
+<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr di Trendshift" width="205" height="45"></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 Repositori Go Bulanan di Trendshift" width="205" height="45"></a>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN Bulanan di Hacker News, Desember 2025" width="205" height="45"></a>
+<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - Mengapa ini berjalan? Lacak proses, port, container, atau file. | Product Hunt" width="205" height="45" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
 
 [Instalasi](#instalasi) &nbsp;·&nbsp; [Pertanyaan yang dijawab](#ajukan-pertanyaan) &nbsp;·&nbsp; [Dasbor](#dasbor) &nbsp;·&nbsp; [Agen AI](#untuk-agen-ai) &nbsp;·&nbsp; [GitHub Actions](#di-github-actions) &nbsp;·&nbsp; [Referensi](#referensi)
 
 <a href="https://pranshuparmar.github.io/witr/?lang=id"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/images/report-dark.svg">
-  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000 melaporkan proses node (pid 14233), yang dimulai 2 hari lalu oleh rantai systemd, PM2, node. Sumbernya adalah pm2, yang dijalankan systemd sebagai pm2-deploy.service. Laporan ini juga menyebutkan log, folder kerja, repositori Git, dan koneksinya.">
+  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000 melaporkan proses node (pid 14233), yang dimulai 2 hari lalu oleh rantai systemd, PM2, node. Sumbernya adalah pm2, yang dijalankan systemd sebagai pm2-pranshu.service. Laporan ini juga menyebutkan log, folder kerja, repositori Git, dan koneksinya.">
 </picture></a>
+
+**Coba di browser Anda:** [tutorial terpandu](https://pranshuparmar.github.io/witr/?lang=id) atau [mesin Linux sungguhan](https://pranshuparmar.github.io/tabserver/?machine=witr)
 
 </div>
 
@@ -47,7 +47,34 @@ systemctl status node      # juga bukan layanan dengan nama itu
 sudo kill 14233            # dan sesaat kemudian ia muncul lagi, dengan PID baru
 ```
 
-`witr --port 5000` menjawab semuanya sekaligus, seperti pada gambar di atas: PM2 yang memulainya, dan systemd menjalankan PM2 sebagai `pm2-deploy.service`. Jadi, yang menghentikannya adalah `pm2 stop`, bukan `kill`. Perintahnya sama di Linux, macOS, Windows, dan FreeBSD.
+`witr --port 5000` menjawab semuanya sekaligus, seperti pada gambar di atas: PM2 yang memulainya, dan systemd menjalankan PM2 sebagai `pm2-pranshu.service`. Jadi, yang menghentikannya adalah `pm2 stop`, bukan `kill`. Perintahnya sama di Linux, macOS, Windows, dan FreeBSD.
+
+<details>
+<summary>Laporan pada gambar, dalam bentuk teks</summary>
+<br>
+
+```console
+$ witr --port 5000
+Target      : node
+
+Process     : node (pid 14233)
+User        : pranshu
+Command     : node /srv/expense-manager/index.js
+Started     : 2 days ago (Wed 2026-12-30 10:15:02 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+
+Source      : pm2 (supervisor)
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service
+Logs        : pm2 logs
+
+Working Dir : /srv/expense-manager
+Git Repo    : expense-manager (main)
+Sockets     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
+              127.0.0.1:51744 → 127.0.0.1:5432 (TCP | ESTABLISHED)
+```
+</details>
 
 witr mengenal systemd, launchd, layanan Windows, dan rc.d; Docker, Podman, Kubernetes, dan container lainnya; cron; manajer proses seperti PM2 dan supervisord; login SSH, tmux, dan shell biasa.
 
@@ -68,6 +95,8 @@ Penasaran bagaimana witr tercipta? [Baca kisahnya](https://medium.com/@pranshu.p
 curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash
 ```
 
+Di FreeBSD, jalankan dulu `pkg install bash curl`. Atau instal witr langsung dengan `pkg install witr`.
+
 **Windows**, di PowerShell
 
 ```powershell
@@ -82,9 +111,7 @@ brew install witr
 
 <a id="22-package-managers"></a>
 
-<details>
-<summary><b>Debian dan Ubuntu</b>: repositori apt milik witr sendiri, yang langsung memuat setiap rilis</summary>
-<br>
+**Debian dan Ubuntu**, dari repositori apt milik witr sendiri
 
 ```bash
 sudo mkdir -p /etc/apt/keyrings
@@ -94,7 +121,11 @@ sudo apt update
 sudo apt install witr
 ```
 
-Di dalam Dockerfile, jalankan perintah-perintah ini tanpa `sudo`, setelah `apt-get install -y curl ca-certificates`, dan akhiri dengan `apt-get install -y witr`.
+<details>
+<summary><b>Selengkapnya tentang repositori apt</b>: di dalam Dockerfile, versi yang didukung, pembaruan</summary>
+<br>
+
+Di dalam Dockerfile, jalankan perintah-perintah di atas tanpa `sudo`, setelah `apt-get install -y curl ca-certificates`, dan akhiri dengan `apt-get install -y witr`.
 
 Repositori ini melayani Debian 11, Ubuntu 20.04, dan versi yang lebih baru, serta turunannya, di semua prosesor yang didukung witr. `sudo apt upgrade` menjaga witr tetap terbaru.
 
@@ -108,26 +139,26 @@ Debian testing dan Ubuntu 26.04 juga punya paket witr sendiri (`sudo apt install
 | | Perintah | Versi |
 |---|---------|---------|
 | **Homebrew** · macOS, Linux | `brew install witr` | [![Homebrew](https://img.shields.io/homebrew/v/witr?style=flat-square&label=&color=0969da)](https://formulae.brew.sh/formula/witr) |
+| **deb, rpm, apk** · semua Linux | [unduh file-nya](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **AUR** · Arch Linux | `yay -S witr-bin` | [![AUR](https://img.shields.io/aur/version/witr-bin?style=flat-square&label=&color=0969da)](https://aur.archlinux.org/packages/witr-bin) |
 | **Nixpkgs** · NixOS, Nix | `nix profile install nixpkgs#witr` | [![Nixpkgs](https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?header=)](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) |
-| **deb, rpm, apk** · semua Linux | [unduh file-nya](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **FreeBSD** | `pkg install witr` | [![FreeBSD port](https://repology.org/badge/version-for-repo/freebsd/witr.svg?header=)](https://www.freshports.org/sysutils/witr/) |
 | **Winget** · Windows | `winget install -e --id PranshuParmar.witr` | [![Winget](https://img.shields.io/winget/v/PranshuParmar.witr?style=flat-square&label=&color=0969da)](https://winstall.app/apps/PranshuParmar.witr) |
 | **Scoop** · Windows | `scoop install main/witr` | [![Scoop](https://img.shields.io/scoop/v/witr?bucket=main&style=flat-square&label=&color=0969da)](https://scoop.sh/#/apps?q=witr) |
 | **Chocolatey** · Windows | `choco install witr` | [![Chocolatey](https://img.shields.io/chocolatey/v/witr?style=flat-square&label=&color=0969da)](https://community.chocolatey.org/packages/witr) |
 | **Conda** · macOS, Linux, Windows | `conda install -c conda-forge witr` | [![Conda](https://img.shields.io/conda/vn/conda-forge/witr?style=flat-square&label=&color=0969da)](https://anaconda.org/conda-forge/witr) |
 | **npm** · macOS, Linux, Windows | `npm install -g @pranshuparmar/witr` | [![npm](https://img.shields.io/npm/v/@pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://www.npmjs.com/package/@pranshuparmar/witr) |
-| **mise** · macOS, Linux, Windows | `mise use -g witr` | rilis terbaru |
-| **Go** 1.26+ · semua sistem | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | rilis terbaru |
-| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`, lalu `aqua i` | rilis terbaru |
-| **pkgx** · macOS, Linux | `pkgm install witr` | rilis terbaru |
-| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
+| **mise** · macOS, Linux, Windows | `mise use -g witr` | [![mise](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/jdx/mise/blob/main/registry/witr.toml) |
+| **Go** 1.26+ · semua sistem | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | [![Go](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://pkg.go.dev/github.com/pranshuparmar/witr) |
 | **MacPorts** · macOS | `sudo port install witr` | [![MacPorts](https://repology.org/badge/version-for-repo/macports/witr.svg?header=)](https://ports.macports.org/port/witr/) |
 | **GNU Guix** | `guix install witr` | [![GNU Guix](https://repology.org/badge/version-for-repo/gnuguix/witr.svg?header=)](https://hpc.guix.info/package/witr) |
+| **Gentoo** · [overlay gentoo-zh](https://github.com/gentoo-zh/overlay) | [tiga perintah](../docs/install.md#package-managers) | [![Gentoo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgentoo-zh%2Foverlay%2Fmaster%2Fsys-process%2Fwitr%2FManifest&search=%5B%5Cs%5CS%5D%2ADIST%20witr-%28%5B0-9.%5D%2B%29%5C.tar%5B%5Cs%5CS%5D%2A&replace=v%241&label=&style=flat-square&color=0969da)](https://github.com/gentoo-zh/overlay/tree/master/sys-process/witr) |
+| **pkgx** · macOS, Linux | `pkgm install witr` | [![pkgx](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fdist.pkgx.dev%2Fgithub.com%2Fpranshuparmar%2Fwitr%2Flinux%2Fx86-64%2Fversions.txt&search=%28%5B0-9.%5D%2B%29%5Cs*%24&replace=v%241&label=&style=flat-square&color=0969da)](https://pkgx.dev/pkgs/github.com/pranshuparmar/witr/) |
+| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr`, lalu `aqua i` | [![aqua](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/pranshuparmar/witr) |
 | **AOSC OS** | `oma install witr` | [![AOSC OS](https://repology.org/badge/version-for-repo/aosc/witr.svg?header=)](https://packages.aosc.io/packages/witr) |
-| **Gentoo** · overlay gentoo-zh | [tiga perintah](../docs/install.md#package-managers) | [overlay](https://github.com/gentoo-zh/overlay) |
+| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
 
-Sebagian besar dikelola oleh sukarelawan, jadi ada yang tertinggal satu atau dua rilis.
+Sebagian besar dikelola oleh sukarelawan, jadi ada yang tertinggal satu atau dua rilis. [Repology](https://repology.org/project/witr/versions) menampilkan versi witr di berbagai distribusi.
 </details>
 
 <a id="24-run-without-installation"></a>
@@ -174,7 +205,7 @@ Langkah-langkah manual, pemeriksaan tanda tangan unduhan, pelengkapan otomatis s
 | Apa saja yang listening di mesin ini? | `witr all --listening --summary --tree` |
 | Apa saja yang dimulai orang lewat SSH? | `witr all --source ssh` |
 | Apa saja yang dimulai oleh `deploy` dalam satu jam terakhir? | `witr all --since 1h --user deploy` |
-| Apa saja yang tidak bisa dijelaskan asalnya? | `witr all --source unknown` |
+| Proses mana yang asalnya tidak dapat dilacak? | `witr all --source unknown` |
 | Bisakah saya sekadar melihat-lihat? | `witr` |
 
 Ajukan beberapa pertanyaan sekaligus dengan mencampurnya: `witr nginx --port 5432 --pid 8123`. Lalu pilih seberapa banyak yang ingin Anda baca:
@@ -186,7 +217,7 @@ Ajukan beberapa pertanyaan sekaligus dengan mencampurnya: `witr nginx --port 543
 | `--verbose` | Laporannya, ditambah CPU, memori, I/O, thread, file yang terbuka, kunci, dan proses anak |
 | `--warnings` | Hanya peringatan dan catatannya |
 | `--env` | Variabel lingkungannya, yang mungkin berisi kata sandi atau token |
-| `--json` | Semuanya, untuk [skrip](#json) dan agen AI |
+| `--json` | Laporan dalam bentuk JSON, untuk [skrip](#json) dan agen AI. Memori dan I/O disertakan dengan `--verbose` |
 
 <a id="610-what-isnt-running-witr-down"></a>
 
@@ -213,9 +244,9 @@ Starts      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
 Logs        : journalctl -u certbot.service
 ```
 
-Di bawahnya ditampilkan output terakhir dari program itu sendiri.
+Di bawahnya ditampilkan output terakhir dari program itu sendiri. [Exit code](#exit-code)-nya adalah 2, seperti untuk apa pun yang tidak berjalan.
 
-Jika ada yang lain dengan nama itu yang sedang berjalan, Anda mendapat laporan tentang yang berjalan itu, ditambah satu baris tentang yang gagal. `witr down certbot` hanya melihat yang tidak berjalan, dan menjelaskan setiap kecocokan secara lengkap.
+Jika ada yang lain dengan nama itu yang sedang berjalan, Anda mendapat laporan tentang yang berjalan itu, ditambah satu baris tentang yang gagal. `witr down certbot` hanya melihat yang tidak berjalan, dan menjelaskan hingga sepuluh kecocokan secara lengkap, atau semuanya dengan `--verbose`.
 
 `witr down` tanpa nama menampilkan semua yang gagal, crash, atau dihentikan paksa sejak sistem dinyalakan dan belum kembali berjalan:
 
@@ -254,7 +285,7 @@ systemd (pid 1)
 Processes   : 7 of 26 match
 ```
 
-Sesi SSH seseorang masih menyajikan sebuah folder di port 8000. Untuk menemukan hal seperti itulah tampilan ini dibuat. Dalam bentuk JSON, `witr all --listening --summary --json` berisi hal yang sama, dengan `Ports` dari setiap sumber. Untuk menyimpan snapshot dan membandingkannya nanti, simpan hasil `witr all --json`.
+Ada dua hal yang patut diperhatikan di sini: API Docker listening di semua interface jaringan (`:2375`), dan sesi SSH seseorang masih menyajikan sebuah folder di port 8000. Untuk itulah tampilan ini dibuat. Dalam bentuk JSON, `witr all --listening --summary --json` berisi hal yang sama, dengan `Ports` dari setiap sumber. Untuk menyimpan snapshot dan membandingkannya nanti, simpan hasil `witr all --json`.
 
 ### Jika witr tidak yakin
 
@@ -371,13 +402,14 @@ Use `witr` instead of chaining lsof/ps/netstat/docker commands:
   systemctl stop, docker stop, pm2 stop, ...), and ask first. witr only reads
 
 Exit codes: 0 found, 1 found with warnings (not a failure), 2 not found
-(or hidden from you: `Error` says so), 3 permission denied (retry with
-sudo), 4 ambiguous name or bad input (re-run with --pid, or witr all
-<name>), 5 something failed or didn't answer in time (retry), 6 found but
-what started it can't be traced. witr all exits 0 whenever it ran, and 2
-when its targets match nothing. witr down exits 1 when anything is down,
-0 when nothing is, and 2 for a name that nothing has. Run `witr --help`
-for all options.
+or not running (`NotRunning` says how it ended, `Error` whether it may be
+hidden from you), 3 permission denied (retry with sudo), 4 ambiguous name
+or bad input (re-run with --pid, or witr all <name>), 5 something failed
+or didn't answer in time (retry), 6 found but what started it can't be
+traced. witr all exits 0 whenever it ran, and 2 (3 when they may be
+hidden) when its targets match nothing. witr down exits 1 when anything is
+down, 0 when nothing is, and 2 for a name that nothing has. Run
+`witr --help` for all options.
 ```
 </details>
 
@@ -421,10 +453,12 @@ witr all                     semua proses, atau yang lolos semua filter yang And
                              nama, --port, --pid, --file, --container, --user, --source,
                              --since 30m (2h, 1d), --listening, --parent <pid>, --warnings
       --summary              dikelompokkan menurut yang memulainya; dengan --tree, sebagai satu pohon
+      --short, --tree, --verbose, --env, --json     seberapa banyak yang Anda dapat
 
 witr down                    yang berakhir buruk dan masih mati
-witr down <name>             semua dengan nama itu yang tidak berjalan, secara lengkap
+witr down <name>             semua dengan nama itu yang tidak berjalan
       --since 1d             hanya yang berakhir dalam rentang waktu itu
+      --short, --verbose, --json     seberapa banyak yang Anda dapat
 
 witr skill, witr mcp         untuk agen AI
 witr completion <shell>      untuk bash, zsh, fish, dan powershell
@@ -434,7 +468,7 @@ witr completion <shell>      untuk bash, zsh, fish, dan powershell
 
 - Target dapat diulang dan dicampur. Semua kecuali `--file` juga menerima daftar: `--port 80,443`.
 - Warna hanya untuk terminal. `--no-color` atau `NO_COLOR` mematikannya, dan `--force-color` mempertahankannya di dalam pipe, untuk `less -R` atau [fzf](../docs/reference.md#fzf-and-skim).
-- Proses yang namanya sendiri `all` atau `down` memerlukan `--` sebelum namanya: `witr -- down`.
+- Proses yang namanya sama dengan salah satu perintah witr (`all`, `down`, `skill`, `mcp`, `completion`, `help`) memerlukan `--` di depannya: `witr -- down`.
 
 Semua opsi ada di [referensi CLI](../docs/cli/witr.md) dan di `man witr`.
 
@@ -446,8 +480,8 @@ Semua opsi ada di [referensi CLI](../docs/cli/witr.md) dan di `man witr`.
 |:----:|---------|
 | 0 | Ditemukan, dan tidak ada yang tampak bermasalah |
 | 1 | Ditemukan, dengan peringatan |
-| 2 | Tidak ditemukan. Jika mungkin hanya tersembunyi dari Anda, pesannya menyebutkan hal itu |
-| 3 | Ada, tetapi sistem atau runtime container tidak mengizinkan Anda melihatnya, misalnya port yang dipegang proses milik user lain: coba lagi dengan `sudo` |
+| 2 | Tidak ditemukan, atau tidak berjalan, meskipun witr dapat mengatakan bagaimana ia berakhir. Jika mungkin hanya tersembunyi dari Anda, pesannya menyebutkan hal itu |
+| 3 | Ada, atau mungkin ada, tetapi sistem atau runtime container tidak mengizinkan Anda melihatnya, misalnya port yang dipegang proses milik user lain: coba lagi dengan `sudo` |
 | 4 | Input tidak valid, atau beberapa program sama-sama cocok |
 | 5 | Ada yang gagal, atau runtime container, disk jaringan, atau `lsof` milik macOS tidak menjawab tepat waktu |
 | 6 | Ditemukan, tetapi apa yang memulainya tidak dapat dilacak |
@@ -458,7 +492,7 @@ Dengan beberapa target, yang paling parah yang menentukan; 6 berada di atas 1 da
 
 ### Peringatan dan catatan
 
-**Peringatan** adalah tanda bahwa ada yang tidak beres, dan membuat exit code menjadi 1:
+**Peringatan** adalah tanda bahwa ada yang tidak beres. Exit code menjadi 1, atau 6 jika apa yang memulai proses itu tidak dapat dilacak:
 
 - proses berstatus zombie atau stopped
 - lebih dari 5 kali restart otomatis
@@ -485,7 +519,7 @@ Dengan beberapa target, yang paling parah yang menentukan; 6 berada di atas 1 da
     "PID": 14233,
     "Command": "node",
     "Cmdline": "node /srv/expense-manager/index.js",
-    "User": "deploy"
+    "User": "pranshu"
   },
   "Ancestry": [
     { "PID": 1, "Command": "systemd" },
@@ -495,7 +529,7 @@ Dengan beberapa target, yang paling parah yang menentukan; 6 berada di atas 1 da
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service",
     "Logs": "pm2 logs"
   },
   "Warnings": []
@@ -504,7 +538,7 @@ Dengan beberapa target, yang paling parah yang menentukan; 6 berada di atas 1 da
 
 `Source` adalah yang mengelola proses, dan `Ancestry` adalah rantai yang memulainya, dari proses pertama sampai proses ini.
 
-Pencarian yang tidak menemukan apa pun juga berupa JSON: `{Target, Error}`, dengan `Matches` jika ada beberapa yang dapat dipilih, `Suggestions` untuk yang mungkin Anda maksud, dan `NotRunning` untuk bagaimana ia berakhir. Setiap entri di bagian terakhir itu memiliki `State` (`failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting`, atau `ended`), `Chain` berisi rangkaian penyebabnya, dan `LastOutput`. [Semua bentuk JSON](../docs/reference.md#json-shapes) tercantum beserta field-nya.
+Pencarian tanpa satu jawaban yang jelas juga berupa JSON: `{Target, Error}`, dengan `Matches` jika ada beberapa yang dapat dipilih, `Suggestions` untuk yang mungkin Anda maksud, dan `NotRunning` untuk bagaimana ia berakhir. Setiap entri di bagian terakhir itu memiliki `State` (`failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting`, atau `ended`), `Chain` berisi rangkaian penyebabnya, dan `LastOutput`. [Semua bentuk JSON](../docs/reference.md#json-shapes) tercantum beserta field-nya.
 
 Output-nya adalah sebuah kontrak:
 
@@ -525,7 +559,7 @@ Semua jenis pencarian berfungsi di keempatnya, begitu pula rantai, manajer layan
 |---|:---:|:---:|:---:|:---:|---|
 | Mengapa sesuatu tidak berjalan, `witr down` | ✅ | ✅ | ◐ | ◐ | Windows: tanpa output terakhir. FreeBSD: layanan yang keluar sendiri, atau yang dihentikan root tanpa `sudo`, tidak meninggalkan jejak |
 | Bagaimana proses sebelumnya berakhir | ✅ | ✅ | ✅ | ◐ | FreeBSD: hanya container |
-| Cron job | ✅ | ✅ | – | ✅ | |
+| Cron job | ✅ | ✅ | – | ✅ | Windows: tugas dari Penjadwal Tugas tidak dikenali sebagai tugas terjadwal |
 | Jadwal | ✅ | ✅ | – | – | timer systemd, interval dan kalender launchd |
 | Pengaturan restart | ✅ | ✅ | ✅ | – | `Restart=`, KeepAlive, recovery action. Untuk container, di semua sistem |
 | Jumlah restart | ✅ | ◐ | ◐ | ◐ | Linux: layanan dan container. Yang lain: container |
@@ -554,3 +588,16 @@ witr dapat digunakan tanpa root, tetapi sistem mungkin menyembunyikan proses mil
 - **Untuk mengetahui mengapa sesuatu tidak berjalan di Linux,** membaca jurnal sistem memerlukan `sudo`, atau keanggotaan di grup `adm` atau `systemd-journal`.
 
 Apa yang disembunyikan setiap sistem dijelaskan di [Apa yang dapat dilihat witr](../docs/reference.md#what-witr-can-see).
+
+---
+
+<div align="center">
+
+**Sekarang Anda tahu mengapa ini berjalan. Dan mengapa yang itu tidak.**
+
+witr keliru, atau tidak bisa menjawab? [Buka issue](https://github.com/pranshuparmar/witr/issues/new/choose).<br>
+Pertanyaan dan ide diterima dengan senang hati di [Discussions](https://github.com/pranshuparmar/witr/discussions), dan kode melalui [pull request](../CONTRIBUTING.md).
+
+[Apache 2.0](../LICENSE) &nbsp;·&nbsp; [Keamanan](../SECURITY.md) &nbsp;·&nbsp; [GitHub Action](https://github.com/marketplace/actions/setup-witr) &nbsp;·&nbsp; [Playground](https://pranshuparmar.github.io/witr/?lang=id) &nbsp;·&nbsp; [Mesin Linux sungguhan](https://pranshuparmar.github.io/tabserver/?machine=witr)
+
+</div>

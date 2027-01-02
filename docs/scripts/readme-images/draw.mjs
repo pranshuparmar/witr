@@ -16,9 +16,13 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const OUT = join(ROOT, 'docs', 'images');
 const NOW = Date.parse('2027-01-01T10:15:02Z'); // the time in both pictures
 
-// run is what the playground's witr prints for a command line on webbox.
+// world is the playground's webbox with its user called pranshu, as in the
+// README's examples. dashboard_test.go does the same.
+const world = () => JSON.parse(readFileSync(join(ROOT, 'docs', 'worlds', 'webbox.json'), 'utf8').replaceAll('deploy', 'pranshu'));
+
+// run is what the playground's witr prints for a command line on that webbox.
 function run(line) {
-  const sh = new Shell(JSON.parse(readFileSync(join(ROOT, 'docs', 'worlds', 'webbox.json'), 'utf8')));
+  const sh = new Shell(world());
   sh.engine.setNow(() => NOW);
   return sh.exec(line);
 }
@@ -145,7 +149,7 @@ function report(name) {
       `<text x="${nx + 14}" y="${n(sub ? mid - 3.5 : mid + 5)}" font-size="14.5" font-weight="600" fill="${t.strong}">${head}</text>` +
       (sub ? `<text x="${nx + 14}" y="${n(mid + 14)}" font-size="12.5" fill="${t.dim}">${sub}</text>` : '') + '</g>';
   }).join('\n');
-  return frame({ w: W, h, t, title: 'deploy@webbox: ~', css, desc: 'witr --port 5000 explains that systemd started PM2, which started the Node.js server on port 5000',
+  return frame({ w: W, h, t, title: 'pranshu@webbox: ~', css, desc: 'witr --port 5000 explains that systemd started PM2, which started the Node.js server on port 5000',
     body: `<g class="m" font-size="${fs}" fill="${t.text}" color="${t.text}">${ps}${type}\n${out}</g>\n<g class="s">${side}</g>` });
 }
 

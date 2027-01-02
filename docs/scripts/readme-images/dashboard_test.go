@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ func TestReadmeDashboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	raw = bytes.ReplaceAll(raw, []byte("deploy"), []byte("pranshu")) // its user, as in draw.mjs
 	var w struct {
 		MemTotalBytes uint64
 		Processes     []struct {

@@ -8,7 +8,7 @@
 
 <h1><img src="../docs/images/witr.svg" alt="witr" height="76"></h1>
 
-### ¿Por qué se está ejecutando esto?
+### ¿Por qué se está ejecutando esto? ¿Y por qué aquello no?
 
 Pregunta por un puerto, un proceso, un contenedor o un archivo.<br>
 witr te dice qué lo inició, qué lo gestiona y dónde están sus logs.<br>
@@ -17,19 +17,19 @@ Y cuando algo *no* se está ejecutando, [`witr down`](#cuando-no-se-está-ejecut
 
 [![Última versión](https://img.shields.io/github/v/release/pranshuparmar/witr?label=release&style=flat-square&color=2da44e)](https://github.com/pranshuparmar/witr/releases/latest) [![Acción setup-witr](https://img.shields.io/github/v/release/pranshuparmar/setup-witr?label=setup-witr%20action&style=flat-square&color=2da44e)](https://github.com/marketplace/actions/setup-witr) [![Plataformas](https://img.shields.io/badge/linux%20·%20macos%20·%20windows%20·%20freebsd-1b8fa6?style=flat-square)](#plataformas)
 
-<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr en Trendshift" width="250" height="55"></a>
-<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 repositorio de Go del mes en Trendshift" width="250" height="55"></a><br>
-<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN del mes en Hacker News, diciembre de 2025" width="250" height="55"></a>
-<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - ¿Por qué se está ejecutando esto? Rastrea procesos, puertos, contenedores o archivos. | Product Hunt" width="250" height="55" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
-
-**Pruébalo en tu navegador:** [un recorrido guiado](https://pranshuparmar.github.io/witr/?lang=es) o [una máquina Linux real](https://pranshuparmar.github.io/tabserver/?machine=witr)
+<a href="https://trendshift.io/repositories/18714" target="_blank"><img src="https://trendshift.io/api/badge/repositories/18714" alt="pranshuparmar/witr en Trendshift" width="205" height="45"></a>
+<a href="https://trendshift.io/repositories/18714?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-18714" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/18714/monthly?language=Go" alt="#1 repositorio de Go del mes en Trendshift" width="205" height="45"></a>
+<a href="https://news.ycombinator.com/item?id=46392910" target="_blank"><img src="https://github.com/user-attachments/assets/fa3e30bb-2602-4076-9fbc-002b6c349f04" alt="#1 Show HN del mes en Hacker News, diciembre de 2025" width="205" height="45"></a>
+<a href="https://www.producthunt.com/products/witr?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-witr" target="_blank" rel="noopener noreferrer"><img alt="witr - ¿Por qué se está ejecutando esto? Rastrea procesos, puertos, contenedores o archivos. | Product Hunt" width="205" height="45" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1211309&amp;theme=light&amp;t=1785480480150"></a>
 
 [Instalación](#instalación) &nbsp;·&nbsp; [Preguntas que responde](#hazle-una-pregunta) &nbsp;·&nbsp; [Panel](#el-panel) &nbsp;·&nbsp; [Agentes de IA](#para-agentes-de-ia) &nbsp;·&nbsp; [GitHub Actions](#en-github-actions) &nbsp;·&nbsp; [Referencia rápida](#referencia-rápida)
 
 <a href="https://pranshuparmar.github.io/witr/?lang=es"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/images/report-dark.svg">
-  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000 muestra el informe del proceso node (pid 14233), iniciado hace 2 días por la cadena systemd, PM2, node. Su origen es pm2, que systemd ejecuta como pm2-deploy.service. El informe también indica sus logs, su carpeta de trabajo, su repositorio de Git y sus conexiones.">
+  <img width="1000" src="../docs/images/report-light.svg" alt="witr --port 5000 muestra el informe del proceso node (pid 14233), iniciado hace 2 días por la cadena systemd, PM2, node. Su origen es pm2, que systemd ejecuta como pm2-pranshu.service. El informe también indica sus logs, su carpeta de trabajo, su repositorio de Git y sus conexiones.">
 </picture></a>
+
+**Pruébalo en tu navegador:** [un recorrido guiado](https://pranshuparmar.github.io/witr/?lang=es) o [una máquina Linux real](https://pranshuparmar.github.io/tabserver/?machine=witr)
 
 </div>
 
@@ -47,7 +47,34 @@ systemctl status node      # tampoco es un servicio con ese nombre
 sudo kill 14233            # y al momento está de vuelta, con un PID nuevo
 ```
 
-`witr --port 5000` lo responde de una sola vez, como en la imagen de arriba: lo inició PM2, y systemd ejecuta PM2 como `pm2-deploy.service`. Por eso, lo que lo detiene es `pm2 stop`, no `kill`. El comando es el mismo en Linux, macOS, Windows y FreeBSD.
+`witr --port 5000` lo responde de una sola vez, como en la imagen de arriba: lo inició PM2, y systemd ejecuta PM2 como `pm2-pranshu.service`. Por eso, lo que lo detiene es `pm2 stop`, no `kill`. El comando es el mismo en Linux, macOS, Windows y FreeBSD.
+
+<details>
+<summary>El informe de la imagen, como texto</summary>
+<br>
+
+```console
+$ witr --port 5000
+Target      : node
+
+Process     : node (pid 14233)
+User        : pranshu
+Command     : node /srv/expense-manager/index.js
+Started     : 2 days ago (Wed 2026-12-30 10:15:02 +00:00)
+
+Why It Exists :
+  systemd (pid 1) → PM2 v5.3.1: God (pid 5034) → node (pid 14233)
+
+Source      : pm2 (supervisor)
+Description : Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service
+Logs        : pm2 logs
+
+Working Dir : /srv/expense-manager
+Git Repo    : expense-manager (main)
+Sockets     : 127.0.0.1:5000 (TCP | LISTENING, 2 connections)
+              127.0.0.1:51744 → 127.0.0.1:5432 (TCP | ESTABLISHED)
+```
+</details>
 
 witr conoce systemd, launchd, los servicios de Windows y rc.d; Docker, Podman, Kubernetes y otros contenedores; cron; gestores de procesos como PM2 y supervisord; inicios de sesión por SSH, tmux y shells normales.
 
@@ -68,6 +95,8 @@ witr conoce systemd, launchd, los servicios de Windows y rc.d; Docker, Podman, K
 curl -fsSL https://raw.githubusercontent.com/pranshuparmar/witr/main/install.sh | bash
 ```
 
+En FreeBSD hace falta antes `pkg install bash curl`. O instala el propio witr con `pkg install witr`.
+
 **Windows**, en PowerShell
 
 ```powershell
@@ -82,9 +111,7 @@ brew install witr
 
 <a id="22-package-managers"></a>
 
-<details>
-<summary><b>Debian y Ubuntu</b>: el repositorio apt propio de witr, con cada nueva versión desde el primer momento</summary>
-<br>
+**Debian y Ubuntu**, desde el repositorio apt del propio witr
 
 ```bash
 sudo mkdir -p /etc/apt/keyrings
@@ -94,7 +121,11 @@ sudo apt update
 sudo apt install witr
 ```
 
-En un Dockerfile, ejecuta estos comandos sin `sudo`, después de `apt-get install -y curl ca-certificates`, y termina con `apt-get install -y witr`.
+<details>
+<summary><b>Más sobre el repositorio apt</b>: en un Dockerfile, versiones compatibles, actualizaciones</summary>
+<br>
+
+En un Dockerfile, ejecuta los comandos anteriores sin `sudo`, después de `apt-get install -y curl ca-certificates`, y termina con `apt-get install -y witr`.
 
 El repositorio sirve para Debian 11, Ubuntu 20.04 y versiones posteriores, así como para sus derivadas, en todos los procesadores para los que se compila witr. `sudo apt upgrade` mantiene witr actualizado.
 
@@ -108,26 +139,26 @@ Debian testing y Ubuntu 26.04 también incluyen witr en sus propios repositorios
 | | Comando | Versión |
 |---|---------|---------|
 | **Homebrew** · macOS, Linux | `brew install witr` | [![Homebrew](https://img.shields.io/homebrew/v/witr?style=flat-square&label=&color=0969da)](https://formulae.brew.sh/formula/witr) |
+| **deb, rpm, apk** · cualquier Linux | [descarga el archivo](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **AUR** · Arch Linux | `yay -S witr-bin` | [![AUR](https://img.shields.io/aur/version/witr-bin?style=flat-square&label=&color=0969da)](https://aur.archlinux.org/packages/witr-bin) |
 | **Nixpkgs** · NixOS, Nix | `nix profile install nixpkgs#witr` | [![Nixpkgs](https://repology.org/badge/version-for-repo/nix_unstable/witr.svg?header=)](https://search.nixos.org/packages?channel=unstable&show=witr&query=witr) |
-| **deb, rpm, apk** · cualquier Linux | [descarga el archivo](../docs/install.md#deb-rpm-and-apk-files) | [![GitHub release](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/pranshuparmar/witr/releases/latest) |
 | **FreeBSD** | `pkg install witr` | [![FreeBSD port](https://repology.org/badge/version-for-repo/freebsd/witr.svg?header=)](https://www.freshports.org/sysutils/witr/) |
 | **Winget** · Windows | `winget install -e --id PranshuParmar.witr` | [![Winget](https://img.shields.io/winget/v/PranshuParmar.witr?style=flat-square&label=&color=0969da)](https://winstall.app/apps/PranshuParmar.witr) |
 | **Scoop** · Windows | `scoop install main/witr` | [![Scoop](https://img.shields.io/scoop/v/witr?bucket=main&style=flat-square&label=&color=0969da)](https://scoop.sh/#/apps?q=witr) |
 | **Chocolatey** · Windows | `choco install witr` | [![Chocolatey](https://img.shields.io/chocolatey/v/witr?style=flat-square&label=&color=0969da)](https://community.chocolatey.org/packages/witr) |
 | **Conda** · macOS, Linux, Windows | `conda install -c conda-forge witr` | [![Conda](https://img.shields.io/conda/vn/conda-forge/witr?style=flat-square&label=&color=0969da)](https://anaconda.org/conda-forge/witr) |
 | **npm** · macOS, Linux, Windows | `npm install -g @pranshuparmar/witr` | [![npm](https://img.shields.io/npm/v/@pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://www.npmjs.com/package/@pranshuparmar/witr) |
-| **mise** · macOS, Linux, Windows | `mise use -g witr` | última versión |
-| **Go** 1.26+ · cualquier sistema | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | última versión |
-| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr` y luego `aqua i` | última versión |
-| **pkgx** · macOS, Linux | `pkgm install witr` | última versión |
-| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
+| **mise** · macOS, Linux, Windows | `mise use -g witr` | [![mise](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/jdx/mise/blob/main/registry/witr.toml) |
+| **Go** 1.26+ · cualquier sistema | `go install github.com/pranshuparmar/witr/cmd/witr@latest` | [![Go](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://pkg.go.dev/github.com/pranshuparmar/witr) |
 | **MacPorts** · macOS | `sudo port install witr` | [![MacPorts](https://repology.org/badge/version-for-repo/macports/witr.svg?header=)](https://ports.macports.org/port/witr/) |
 | **GNU Guix** | `guix install witr` | [![GNU Guix](https://repology.org/badge/version-for-repo/gnuguix/witr.svg?header=)](https://hpc.guix.info/package/witr) |
+| **Gentoo** · [overlay gentoo-zh](https://github.com/gentoo-zh/overlay) | [tres comandos](../docs/install.md#package-managers) | [![Gentoo](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Fgentoo-zh%2Foverlay%2Fmaster%2Fsys-process%2Fwitr%2FManifest&search=%5B%5Cs%5CS%5D%2ADIST%20witr-%28%5B0-9.%5D%2B%29%5C.tar%5B%5Cs%5CS%5D%2A&replace=v%241&label=&style=flat-square&color=0969da)](https://github.com/gentoo-zh/overlay/tree/master/sys-process/witr) |
+| **pkgx** · macOS, Linux | `pkgm install witr` | [![pkgx](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fdist.pkgx.dev%2Fgithub.com%2Fpranshuparmar%2Fwitr%2Flinux%2Fx86-64%2Fversions.txt&search=%28%5B0-9.%5D%2B%29%5Cs*%24&replace=v%241&label=&style=flat-square&color=0969da)](https://pkgx.dev/pkgs/github.com/pranshuparmar/witr/) |
+| **aqua** · macOS, Linux, Windows | `aqua g -i pranshuparmar/witr` y luego `aqua i` | [![aqua](https://img.shields.io/github/v/release/pranshuparmar/witr?style=flat-square&label=&color=0969da)](https://github.com/aquaproj/aqua-registry/blob/main/pkgs/pranshuparmar/witr) |
 | **AOSC OS** | `oma install witr` | [![AOSC OS](https://repology.org/badge/version-for-repo/aosc/witr.svg?header=)](https://packages.aosc.io/packages/witr) |
-| **Gentoo** · overlay gentoo-zh | [tres comandos](../docs/install.md#package-managers) | [overlay](https://github.com/gentoo-zh/overlay) |
+| **uniget** · Linux | `uniget install witr` | [![uniget](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Funiget-org%2Ftools%2Fmain%2Ftools%2Fwitr%2Fmanifest.yaml&query=%24.version&label=&prefix=v&style=flat-square&color=0969da)](https://github.com/uniget-org/tools/tree/main/tools/witr) |
 
-La mayoría los mantienen voluntarios, así que algunos van una o dos versiones por detrás.
+La mayoría los mantienen voluntarios, así que algunos van una o dos versiones por detrás. [Repology](https://repology.org/project/witr/versions) muestra la versión de witr en las distintas distribuciones.
 </details>
 
 <a id="24-run-without-installation"></a>
@@ -174,7 +205,7 @@ Los pasos para instalarlo a mano, cómo comprobar la firma de una descarga, el a
 | ¿Qué está a la escucha en esta máquina? | `witr all --listening --summary --tree` |
 | ¿Qué inició la gente por SSH? | `witr all --source ssh` |
 | ¿Qué inició `deploy` en la última hora? | `witr all --since 1h --user deploy` |
-| ¿Qué se está ejecutando sin que nada lo explique? | `witr all --source unknown` |
+| ¿Qué procesos no se pueden rastrear? | `witr all --source unknown` |
 | ¿Puedo simplemente echar un vistazo? | `witr` |
 
 Pregunta varias cosas a la vez combinándolas: `witr nginx --port 5432 --pid 8123`. Después elige cuánto quieres leer:
@@ -186,7 +217,7 @@ Pregunta varias cosas a la vez combinándolas: `witr nginx --port 5432 --pid 812
 | `--verbose` | El informe, más CPU, memoria, E/S, hilos, archivos abiertos, bloqueos y procesos hijos |
 | `--warnings` | Solo sus advertencias y notas |
 | `--env` | Sus variables de entorno, que pueden contener contraseñas o tokens |
-| `--json` | Todo, para [scripts](#json) y agentes de IA |
+| `--json` | El informe en JSON, para [scripts](#json) y agentes de IA. La memoria y la E/S se añaden con `--verbose` |
 
 <a id="610-what-isnt-running-witr-down"></a>
 
@@ -213,9 +244,9 @@ Starts      : on a timer: OnCalendar=*-*-* 00,12:00:00, next: in 6h
 Logs        : journalctl -u certbot.service
 ```
 
-Debajo aparece la última salida del propio programa.
+Debajo aparece la última salida del propio programa. El [código de salida](#códigos-de-salida) es 2, como con todo lo que no se está ejecutando.
 
-Si hay otra cosa con ese nombre que sí se está ejecutando, witr explica esa y añade una línea sobre la que falló. `witr down certbot` mira solo lo que no se está ejecutando y explica por completo cada coincidencia.
+Si hay otra cosa con ese nombre que sí se está ejecutando, witr explica esa y añade una línea sobre la que falló. `witr down certbot` mira solo lo que no se está ejecutando y explica por completo hasta diez coincidencias, o todas con `--verbose`.
 
 `witr down` sin un nombre lista todo lo que, desde que arrancó el sistema, falló, se cerró de forma inesperada o fue terminado a la fuerza y no ha vuelto a ejecutarse:
 
@@ -254,7 +285,7 @@ systemd (pid 1)
 Processes   : 7 of 26 match
 ```
 
-La sesión SSH de alguien sigue sirviendo una carpeta en el puerto 8000. Para ese tipo de cosas sirve esta vista. En JSON, `witr all --listening --summary --json` da lo mismo, con los `Ports` de cada origen. Para conservar una instantánea y compararla más adelante, guarda la salida de `witr all --json`.
+Aquí hay dos cosas que merecen atención: la API de Docker escucha en todas las interfaces de red (`:2375`), y la sesión SSH de alguien sigue sirviendo una carpeta en el puerto 8000. Para eso sirve esta vista. En JSON, `witr all --listening --summary --json` da lo mismo, con los `Ports` de cada origen. Para conservar una instantánea y compararla más adelante, guarda la salida de `witr all --json`.
 
 ### Cuando no está seguro
 
@@ -371,13 +402,14 @@ Use `witr` instead of chaining lsof/ps/netstat/docker commands:
   systemctl stop, docker stop, pm2 stop, ...), and ask first. witr only reads
 
 Exit codes: 0 found, 1 found with warnings (not a failure), 2 not found
-(or hidden from you: `Error` says so), 3 permission denied (retry with
-sudo), 4 ambiguous name or bad input (re-run with --pid, or witr all
-<name>), 5 something failed or didn't answer in time (retry), 6 found but
-what started it can't be traced. witr all exits 0 whenever it ran, and 2
-when its targets match nothing. witr down exits 1 when anything is down,
-0 when nothing is, and 2 for a name that nothing has. Run `witr --help`
-for all options.
+or not running (`NotRunning` says how it ended, `Error` whether it may be
+hidden from you), 3 permission denied (retry with sudo), 4 ambiguous name
+or bad input (re-run with --pid, or witr all <name>), 5 something failed
+or didn't answer in time (retry), 6 found but what started it can't be
+traced. witr all exits 0 whenever it ran, and 2 (3 when they may be
+hidden) when its targets match nothing. witr down exits 1 when anything is
+down, 0 when nothing is, and 2 for a name that nothing has. Run
+`witr --help` for all options.
 ```
 </details>
 
@@ -421,10 +453,12 @@ witr all                     todos los procesos, o los que cumplen todos los fil
                              un nombre, --port, --pid, --file, --container, --user, --source,
                              --since 30m (2h, 1d), --listening, --parent <pid>, --warnings
       --summary              agrupados por lo que los inició; con --tree, en un solo árbol
+      --short, --tree, --verbose, --env, --json     cuánto se muestra
 
 witr down                    lo que terminó mal y sigue caído
-witr down <name>             todo lo de ese nombre que no se está ejecutando, con todo detalle
+witr down <name>             todo lo de ese nombre que no se está ejecutando
       --since 1d             solo lo que terminó en ese plazo
+      --short, --verbose, --json     cuánto se muestra
 
 witr skill, witr mcp         para agentes de IA
 witr completion <shell>      para bash, zsh, fish y powershell
@@ -434,7 +468,7 @@ witr completion <shell>      para bash, zsh, fish y powershell
 
 - Los objetivos se pueden repetir y combinar. Todos menos `--file` aceptan también una lista: `--port 80,443`.
 - El color es solo para terminales. `--no-color` o `NO_COLOR` lo desactiva, y `--force-color` lo conserva en una tubería, para `less -R` o [fzf](../docs/reference.md#fzf-and-skim).
-- Un proceso que se llame precisamente `all` o `down` necesita `--` delante del nombre: `witr -- down`.
+- Un proceso que se llame como uno de los comandos de witr (`all`, `down`, `skill`, `mcp`, `completion`, `help`) necesita `--` delante: `witr -- down`.
 
 Todas las opciones están en la [referencia de la CLI](../docs/cli/witr.md) y en `man witr`.
 
@@ -446,8 +480,8 @@ Todas las opciones están en la [referencia de la CLI](../docs/cli/witr.md) y en
 |:----:|---------|
 | 0 | Encontrado, y nada parece ir mal |
 | 1 | Encontrado, con advertencias |
-| 2 | No encontrado. Si es posible que solo esté oculto para ti, el mensaje lo dice |
-| 3 | Está ahí, pero el sistema o un runtime de contenedores no te deja verlo, como un puerto que ocupa el proceso de otro usuario: vuelve a intentarlo con `sudo` |
+| 2 | No encontrado, o no se está ejecutando, aunque witr pueda decir cómo terminó. Si es posible que solo esté oculto para ti, el mensaje lo dice |
+| 3 | Está ahí, o puede que esté, pero el sistema o un runtime de contenedores no te deja verlo, como un puerto que ocupa el proceso de otro usuario: vuelve a intentarlo con `sudo` |
 | 4 | Entrada no válida, o varios programas coinciden igual de bien |
 | 5 | Algo falló, o un runtime de contenedores, un disco de red o el `lsof` de macOS no respondió a tiempo |
 | 6 | Encontrado, pero no se puede rastrear qué lo inició |
@@ -458,7 +492,7 @@ Con varios objetivos, cuenta el resultado más grave; el 6 está por encima del 
 
 ### Advertencias y notas
 
-Las **advertencias** son señales de que algo va mal, y hacen que el código de salida sea 1:
+Las **advertencias** son señales de que algo va mal. Hacen que el código de salida sea 1, o 6 cuando no se puede rastrear qué inició el proceso:
 
 - un proceso zombi o detenido
 - más de 5 reinicios automáticos
@@ -485,7 +519,7 @@ Las **notas** son datos que conviene saber, pero normales: ejecución como root,
     "PID": 14233,
     "Command": "node",
     "Cmdline": "node /srv/expense-manager/index.js",
-    "User": "deploy"
+    "User": "pranshu"
   },
   "Ancestry": [
     { "PID": 1, "Command": "systemd" },
@@ -495,7 +529,7 @@ Las **notas** son datos que conviene saber, pero normales: ejecución como root,
   "Source": {
     "Type": "supervisor",
     "Name": "pm2",
-    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-deploy.service",
+    "Description": "Started by pm2 (pid 5034), which systemd runs as pm2-pranshu.service",
     "Logs": "pm2 logs"
   },
   "Warnings": []
@@ -504,7 +538,7 @@ Las **notas** son datos que conviene saber, pero normales: ejecución como root,
 
 `Source` es lo que gestiona el proceso, y `Ancestry`, la cadena que lo inició, desde el primer proceso hasta este.
 
-Una búsqueda que no encuentra nada también devuelve JSON: `{Target, Error}`, con `Matches` cuando hay varios entre los que elegir, `Suggestions`, con lo que quizá querías decir, y `NotRunning`, que dice cómo terminó. Cada entrada de este último tiene un `State` (`failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting` o `ended`), una `Chain` con lo que llevó a ese final y su `LastOutput`. [Todas las estructuras](../docs/reference.md#json-shapes) están descritas con sus campos.
+Una búsqueda sin una respuesta única también devuelve JSON: `{Target, Error}`, con `Matches` cuando hay varios entre los que elegir, `Suggestions`, con lo que quizá querías decir, y `NotRunning`, que dice cómo terminó. Cada entrada de este último tiene un `State` (`failed`, `crashed`, `killed`, `stopped`, `exited`, `not started`, `disabled`, `restarting` o `ended`), una `Chain` con lo que llevó a ese final y su `LastOutput`. [Todas las estructuras](../docs/reference.md#json-shapes) están descritas con sus campos.
 
 La salida es un contrato:
 
@@ -525,7 +559,7 @@ Todos los tipos de búsqueda funcionan en los cuatro sistemas, al igual que la c
 |---|:---:|:---:|:---:|:---:|---|
 | Por qué algo no se está ejecutando, `witr down` | ✅ | ✅ | ◐ | ◐ | Windows: sin la última salida. FreeBSD: un servicio que termina por sí mismo, o que root detiene sin `sudo`, no deja constancia |
 | Cómo terminó la ejecución anterior | ✅ | ✅ | ✅ | ◐ | FreeBSD: solo contenedores |
-| Tareas de cron | ✅ | ✅ | – | ✅ | |
+| Tareas de cron | ✅ | ✅ | – | ✅ | Windows: las tareas del Programador de tareas no se reconocen como tales |
 | Programaciones | ✅ | ✅ | – | – | Temporizadores de systemd, intervalos y calendarios de launchd |
 | Ajuste de reinicio | ✅ | ✅ | ✅ | – | `Restart=`, KeepAlive, acciones de recuperación. El de los contenedores, en todos los sistemas |
 | Número de reinicios | ✅ | ◐ | ◐ | ◐ | Linux: servicios y contenedores. Los demás: contenedores |
@@ -554,3 +588,16 @@ witr funciona sin root, pero el sistema puede ocultarle los procesos de otros us
 - **Para saber por qué algo no se está ejecutando en Linux,** hace falta `sudo`, o pertenecer al grupo `adm` o `systemd-journal`, para leer el journal del sistema.
 
 Lo que oculta cada sistema está en [Qué puede ver witr](../docs/reference.md#what-witr-can-see).
+
+---
+
+<div align="center">
+
+**Ahora ya sabes por qué se está ejecutando esto. Y por qué aquello no.**
+
+¿witr se equivocó o no supo responder? [Abre una issue](https://github.com/pranshuparmar/witr/issues/new/choose).<br>
+Las preguntas y las ideas son bienvenidas en [Discussions](https://github.com/pranshuparmar/witr/discussions), y el código, en [pull requests](../CONTRIBUTING.md).
+
+[Apache 2.0](../LICENSE) &nbsp;·&nbsp; [Seguridad](../SECURITY.md) &nbsp;·&nbsp; [GitHub Action](https://github.com/marketplace/actions/setup-witr) &nbsp;·&nbsp; [Zona de pruebas](https://pranshuparmar.github.io/witr/?lang=es) &nbsp;·&nbsp; [Máquina Linux real](https://pranshuparmar.github.io/tabserver/?machine=witr)
+
+</div>
